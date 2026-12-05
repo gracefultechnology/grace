@@ -33,7 +33,7 @@ import { sameLoadedSite, websiteAddress } from "./origin.ts"
 import { withhold } from "./private.ts"
 import { desktopHost } from "./surfacePlugin.ts"
 import {
-  extractKeyPageDetails, incompatibleOperationReason, isRadioControl, resolveSelectOption, sameSiteOrigin, summarizeRedactedPage,
+  extractKeyPageDetails, incompatibleOperationReason, isRadioControl, resolveSelectOption, sameSiteOrigin, splitInlineFieldLabels, summarizeRedactedPage,
   type NotedPageDetail, type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
 } from "./walkthrough.schema.ts"
 
@@ -1258,14 +1258,14 @@ effect function recordObservedCommitmentOutcome(
   }
   const raw = try Ref.get(deps.lastObservation)
   const rawText = raw?.result.text
-    ? (try Effect.orDie(Effect.try(() => withhold({ text: raw.result.text ?? "", passwords: [] })))).slice(0, 4000)
+    ? (try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels(raw.result.text ?? ""), passwords: [] })))).slice(0, 4000)
     : ""
   const classified = classifyObservedOutcome(after, rawText, w.commitment.key.kind, pending)
   if (classified === undefined) return false
   const rawEvidence = classified.result === "NotSubmitted"
     ? (after.url || "Intermediate review page; final submission not yet completed")
     : buildOutcomeEvidence(after, rawText, pending, classified.reference)
-  const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: rawEvidence, passwords: [] }))))
+  const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels(rawEvidence), passwords: [] }))))
     .replace(/\n+/gu, " — ")
     .slice(0, 160) || "Confirmed on website"
   const currentOutcome = {

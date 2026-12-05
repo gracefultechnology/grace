@@ -132,6 +132,13 @@ const alertDetailLinePattern = /\b(?:error|invalid|can['’]?t|cannot|must\s+be|
 const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?(?:\s*[-–—]\s*\$?[\d,]+(?:\.\d{2})?)?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount|price(?:\s+range)?|subtotal|grand\s+total|sku)\b|\border(?:\s*(?:#|no\.?|number|id))?\s*[:#-]?\s*[A-Z0-9-]*\d{3,}\b|#\d{5,}\b|(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\b\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b|\b(?:phone|tel(?:ephone)?)\s*[:#]|\b\d+(?:\.\d+)?\s*(?:km|mi|miles?|m|ft|meters?|kilometers?)\b|\b\d+\s*(?:min(?:ute)?s?|hrs?|hours?)\s*(?:walk(?:ing)?|driv(?:e|ing)|away|transit)\b|\b\d(?:\.\d)?\s*(?:\/\s*5|out\s+of\s+5|stars?)\b|\b\d{1,3}%\s*(?:rating|positive)\b|\b\d+\s+reviews?\b/iu
 const productCodeLinePattern = /\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,16}\b/u
 
+const inlineFieldLabelPattern = /(?<=\d)\s+(?=(?:Account\s*(?:number|#|no\.?)|Routing\s*(?:number|#|no\.?)|Card\s*(?:number|ending)|Service\s+address|Payment\s+(?:amount|method|date)|Confirmation\s*(?:number|code|#|id)?|Reference\s*(?:number|code|#|id)?|Receipt\s*(?:number|#|id)?|Total|Fee|Status|Balance)\s*[:#]?\s*[\d$*])/giu
+
+/** @throws {never} */
+export function splitInlineFieldLabels(text: string): string {
+  return text.replace(inlineFieldLabelPattern, "\n")
+}
+
 function joinSentences(parts: readonly string[]): string {
   return parts
     .map((part) => part.trim())
@@ -141,11 +148,13 @@ function joinSentences(parts: readonly string[]): string {
 
 function cleanText(text: string | null | undefined, maxLength: number): string {
   if (!text) return ""
-  const lineSafe = text
-    .normalize("NFC")
-    .replace(/\r\n?/gu, "\n")
-    .replace(/[^\S\n]+/gu, " ")
-    .replace(/[\p{Cc}\p{Cf}]/gu, (ch) => (ch === "\n" ? "\n" : " "))
+  const lineSafe = splitInlineFieldLabels(
+    text
+      .normalize("NFC")
+      .replace(/\r\n?/gu, "\n")
+      .replace(/[^\S\n]+/gu, " ")
+      .replace(/[\p{Cc}\p{Cf}]/gu, (ch) => (ch === "\n" ? "\n" : " ")),
+  )
   const redacted = joinSentences(withhold({ text: lineSafe, passwords: [] }).split("\n"))
   return redacted.length > maxLength ? redacted.slice(0, maxLength - 1) + "…" : redacted
 }
@@ -288,6 +297,9 @@ export function incompatibleOperationReason(
     if (desired !== "" && current === desired) {
       return `Input [${targetId}] already contains “${cleanText(desired, 64)}” — do not fill it again; click the Search, Submit, or Next button instead.`
     }
+  }
+  if ((operation === "click" || operation === "select") && isRadioControl(element) && element.checked === true) {
+    return `Control [${targetId}] is already selected — move to the next control on the page instead.`
   }
   if (operation === "select" && isRadioControl(element)) {
     const req = normalizeOptionText(requestedOption ?? requestedValue ?? "")

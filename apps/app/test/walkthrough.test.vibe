@@ -9,7 +9,7 @@ import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, 
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
-import { formatRedactedPageLines, incompatibleOperationReason, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { formatRedactedPageLines, incompatibleOperationReason, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent } from "../src/context.vibe"
@@ -1135,6 +1135,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let realCodeStillPrivate = false
   let filenamePlusCodeStillPrivate = false
   let ancestorNavRefused = false
+  let checkedRadioClickRefused = false
+  let inlineFieldSplitPreservesConfirmation = false
+  let trailingAccountLabelStillRedacted = false
   let confirmationNotMaskedByAccountLine = false
   let reviewBtnConsequence: string | undefined = undefined
   let nextReviewConsequence: string | undefined = undefined
@@ -1231,6 +1234,15 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
         priorSteps: [{ step: 1, timestamp: "2026-12-05T00:00:00Z", urlOriginPath: `${baseOrigin}/`, domRevision: 1, candidateCount: 1, blockerKinds: [], darkPatternFlags: [], action: "click", targetRef: "e-top-cat", targetLabel: "Clothing & Shoes", consequence: "Routine", gateVerdict: "allowed", readbackVerified: true, latencyMs: 1 }],
       },
     ) !== undefined
+    checkedRadioClickRefused = incompatibleOperationReason(
+      "click",
+      { id: "e-echeck-radio", tag: "input", type: "radio", role: "radio", label: "eCheck", checked: true, href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#echeck-radio", consequence: "stage" },
+      "e-echeck-radio",
+    ) !== undefined
+    const splitConfirmed = try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels("Confirmation number: 89346515 Account number 2048106"), passwords: [] })))
+    inlineFieldSplitPreservesConfirmation = splitConfirmed.includes("89346515") && !splitConfirmed.includes("2048106") && splitConfirmed.includes("*******")
+    const trailingAcct = try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels("12345678 Account number."), passwords: [] })))
+    trailingAccountLabelStillRedacted = !trailingAcct.includes("12345678") && trailingAcct.includes("********")
     invalidSelectKind = (try guide.step({ operation: "select", target: "e-deductible", option: "$9,999 Deductible" })).kind
     phaseAfterInvalidSelect = (try desk.get()).execution.phase
     toReviewKind = (try guide.step({ operation: "click", target: "e-review-btn" })).kind
@@ -1389,6 +1401,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     realCodeStillPrivate,
     filenamePlusCodeStillPrivate,
     ancestorNavRefused,
+    checkedRadioClickRefused,
+    inlineFieldSplitPreservesConfirmation,
+    trailingAccountLabelStillRedacted,
     confirmationNotMaskedByAccountLine,
     invalidSelectKind,
     phaseAfterInvalidSelect,
@@ -1466,6 +1481,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     realCodeStillPrivate: true,
     filenamePlusCodeStillPrivate: true,
     ancestorNavRefused: true,
+    checkedRadioClickRefused: true,
+    inlineFieldSplitPreservesConfirmation: true,
+    trailingAccountLabelStillRedacted: true,
     confirmationNotMaskedByAccountLine: true,
     invalidSelectKind: "Refused",
     phaseAfterInvalidSelect: "Observed",
