@@ -182,13 +182,29 @@ function routedControls(native: Pick<ReturnType<typeof fakePlugin>, "route">) {
   return { routeTo, tap };
 }
 
+function askAboutCurrentPage(runtime: { readonly runPromise: <A>(effect: Effect.Effect<A, unknown, Workspaces>) => Promise<A> }) {
+  return act(() =>
+    runtime.runPromise(
+      Effect.flatMap(Workspaces, (m) =>
+        Effect.flatMap(m.get(), (w) =>
+          m.send(
+            { type: "askAboutPage", pageQuestion: { deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision } },
+            sentBy("Person"),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 async function cloudReadPlan(native: ReturnType<typeof fakePlugin>, cloud: string, secret: string) {
   const runtime = ManagedRuntime.make(application(native.plugin, undefined, { url: cloud, key: secret }));
   const view = tabletView(runtime);
   await view.render();
   const checkStep = () => runtime.runPromise(Effect.flatMap(Conversation, (conversation) => conversation.checkGuidedRead()));
   const requestHelp = () => runtime.runPromise(Effect.flatMap(Conversation, (conversation) => conversation.help("connectEmail")));
-  return { ...routedControls(native), dispose: view.dispose, checkStep, requestHelp };
+  const allowBrowserReading = () => askAboutCurrentPage(runtime);
+  return { ...routedControls(native), dispose: view.dispose, checkStep, requestHelp, allowBrowserReading };
 }
 
 const sentTurn = (body: unknown) => {
@@ -3251,15 +3267,15 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await tap(page.getByRole("button", { name: "Start read plan" }));
     expect(check.query()).toBeNull();
     expect(showLink.query()).toBeNull();
-    const allowReading = page.getByRole("button", { name: "Allow Grace to read this browser", exact: true });
     const resumeReading = page.getByRole("button", { name: "Resume Grace" });
-    await tap(allowReading);
+    await tablet.allowBrowserReading();
     await tap(resumeReading);
     await routeTo(showLink);
-    await tap(page.getByRole("button", { name: "Turn off browser reading", exact: true }));
+    await tap(page.getByRole("button", { name: "Close Grace", exact: true }));
+    await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
     expect(check.query()).toBeNull();
     expect(showLink.query()).toBeNull();
-    await tap(allowReading);
+    await tablet.allowBrowserReading();
     await tap(resumeReading);
     await tap(check);
     await expect.element(pending).toHaveAttribute("aria-current", "step");
@@ -3386,10 +3402,11 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await expect.element(pending).toHaveAttribute("aria-current", "step");
     expect(plan.getByText(/^Open page:/).query()).toBeNull();
     addChallengeDuringRead = false;
-    await tap(page.getByRole("button", { name: "Turn off browser reading", exact: true }));
+    await tap(page.getByRole("button", { name: "Close Grace", exact: true }));
+    await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
     expect(check.query()).toBeNull();
     challengeShown = false;
-    await tap(allowReading);
+    await tablet.allowBrowserReading();
     await tap(resumeReading);
     await expect.element(pending).toHaveAttribute("aria-current", "step");
     const blockedNewsletters = [
@@ -3990,7 +4007,7 @@ it('Approve the website’s exact label for one step (spec/app/workspace.md, "St
     accountNetwork.mockRestore();
     localStorage.clear();
   });
-  const { routeTo, tap, dispose } = await cloudReadPlan(native, cloud, secret);
+  const { routeTo, tap, dispose, allowBrowserReading } = await cloudReadPlan(native, cloud, secret);
   const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
   const status = (name: string) => page.getByRole("status", { name });
   const plan = page.getByRole("region", { name: "Task plan" });
@@ -4013,7 +4030,7 @@ it('Approve the website’s exact label for one step (spec/app/workspace.md, "St
     await routeTo(page.getByRole("list", { name: "Read plan" }).getByText(requested, { exact: true }));
     await tap(button("Collapse"));
     await tap(button("Start read plan"));
-    await tap(button("Allow Grace to read this browser"));
+    await allowBrowserReading();
     await tap(resume);
     await routeTo(pending(requested));
     await tap(showLink);
@@ -4426,7 +4443,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     await routeTo(page.getByRole("region", { name: "Review read plan" }));
     if (button("Collapse").query()) await tap(button("Collapse"));
     await tap(button("Start read plan"));
-    await tap(button("Allow Grace to read this browser"));
+    await askAboutCurrentPage(runtime);
     await tap(button("Resume Grace"));
 
     browserCookieOwner = firstOwner;
@@ -4467,7 +4484,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     const pending = runtime.runPromise(Effect.flatMap(Conversation, (conversation) => conversation.checkGuidedRead()));
     try {
       await Effect.runPromise(probing.await);
-      await tap(button("Turn off browser reading"));
+      await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (m) => m.send({ type: "closeGrace" }, sentBy("Person")))));
     } finally {
       resumeProbe.openUnsafe();
     }
@@ -4475,7 +4492,8 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     expect(await receipts()).toEqual([]);
 
     privatePage = false;
-    await tap(button("Allow Grace to read this browser"));
+    await tap(button("Ask Grace"));
+    await askAboutCurrentPage(runtime);
     await tap(button("Resume Grace"));
     await tap(button("Check page"));
     await expect.poll(receipts).toEqual(["Open page: " + browserUrl]);
@@ -4566,7 +4584,7 @@ it.each(["acknowledged", "lost"] as const)('Save a separately approved appointme
     await tap(button("Internet"));
     await visitExampleSite(native);
     await tap(button("Ask Grace"));
-    await tap(button("Allow Grace to read this browser"));
+    await view.allowBrowserReading();
     await say(start);
     await routeTo(page.getByRole("region", { name: "Review read plan" }).getByText(start, { exact: true }));
     await tap(button("Collapse"));

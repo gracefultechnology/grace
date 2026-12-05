@@ -21,7 +21,7 @@ describe("Notice queue and ordering", () => {
     const view = tabletView(runtime);
     const toasts: (string | null)[] = [null];
     const watcher = new MutationObserver(() => {
-      const shown = [...document.querySelectorAll("[role=status]")].find((x) => x.querySelector("b") === null)?.textContent ?? null;
+      const shown = [...document.querySelectorAll("[role=status]")].map((x) => x.textContent).find((text) => text !== null && !/Not connected|Connected, but no internet|needs you to sign in/.test(text)) ?? null;
       if (toasts.at(-1) !== shown) toasts.push(shown);
     });
     onTestFinished(async () => {

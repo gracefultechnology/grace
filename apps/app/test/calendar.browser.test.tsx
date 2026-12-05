@@ -658,6 +658,7 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await tapHomeCalendar();
   await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
   await addToday("Pill pickup", "7 am");
+  await expireToast("NoOffer");
   await addToday("Tea with Joan", "8 am");
   await click("Close Calendar");
   await expireToast("NoOffer");

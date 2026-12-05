@@ -360,7 +360,7 @@ type CommitmentSectionProps = {
 
 function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuperseded: boolean): number | undefined {
   const { commitment, execution, assistant } = workspace;
-  if (commitment.stage === "Guarded") {
+  if (commitment.stage === "Guarded" && !(commitment.confirmed && resolvedSuperseded)) {
     return Math.min(560, 412 + reviewRowsFor(commitment.proposal).length * 44);
   }
   if (commitment.stage === "Checking" || commitment.saveError || (commitment.stage === "Resolved" && !resolvedSuperseded)) {
@@ -530,7 +530,7 @@ function ReadPlanReviewSection({
 
 function useCompactCommitmentLayout(workspace: Workspace | undefined, onHeightChange: (height: number) => void) {
   const [resolvedAt, setResolvedAt] = useState<{ key: string; messages: number }>();
-  const resolvedKey = workspace && workspace.commitment.stage === "Resolved" && !workspace.commitment.saveError
+  const resolvedKey = workspace && (workspace.commitment.stage === "Resolved" || (workspace.commitment.stage === "Guarded" && workspace.commitment.confirmed)) && !workspace.commitment.saveError
     ? `${workspace.commitment.key.origin}|${workspace.commitment.key.ref}|${workspace.commitment.revision}|${workspace.commitment.attempt}`
     : undefined;
   const messageCount = workspace?.assistant.conversation.messages.length ?? 0;

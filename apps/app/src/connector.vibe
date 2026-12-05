@@ -312,7 +312,9 @@ function details(e: ProviderEvent, startAt: number, endAt: number, timezone: str
 }
 
 function sameDetails(a: EntryDetails, b: EntryDetails) {
-  return (Object.keys(a) as (keyof EntryDetails)[]).every((k) => a[k] === b[k])
+  return (Object.keys(a) as (keyof EntryDetails)[]).every((k) =>
+    k === "reminder" ? JSON.stringify(a.reminder) === JSON.stringify(b.reminder) : a[k] === b[k]
+  )
 }
 
 const seriesVersionOf = (view: CalendarView, seriesId: string) => seriesId === "" ? 0 : Math.max(0, seriesAt(view, seriesId).version)
