@@ -182,29 +182,13 @@ function routedControls(native: Pick<ReturnType<typeof fakePlugin>, "route">) {
   return { routeTo, tap };
 }
 
-function askAboutCurrentPage(runtime: { readonly runPromise: <A>(effect: Effect.Effect<A, unknown, Workspaces>) => Promise<A> }) {
-  return act(() =>
-    runtime.runPromise(
-      Effect.flatMap(Workspaces, (m) =>
-        Effect.flatMap(m.get(), (w) =>
-          m.send(
-            { type: "askAboutPage", pageQuestion: { deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision } },
-            sentBy("Person"),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 async function cloudReadPlan(native: ReturnType<typeof fakePlugin>, cloud: string, secret: string) {
   const runtime = ManagedRuntime.make(application(native.plugin, undefined, { url: cloud, key: secret }));
   const view = tabletView(runtime);
   await view.render();
   const checkStep = () => runtime.runPromise(Effect.flatMap(Conversation, (conversation) => conversation.checkGuidedRead()));
   const requestHelp = () => runtime.runPromise(Effect.flatMap(Conversation, (conversation) => conversation.help("connectEmail")));
-  const allowBrowserReading = () => askAboutCurrentPage(runtime);
-  return { ...routedControls(native), dispose: view.dispose, checkStep, requestHelp, allowBrowserReading };
+  return { ...routedControls(native), dispose: view.dispose, checkStep, requestHelp };
 }
 
 const sentTurn = (body: unknown) => {
@@ -3271,11 +3255,14 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await tap(page.getByRole("button", { name: "Start read plan" }));
     const resumeReading = page.getByRole("button", { name: "Resume Grace" });
     const collapseGrace = page.getByRole("button", { name: "Collapse", exact: true });
+    const reopenPausedGrace = async () => {
+      await tap(page.getByRole("button", { name: "Close Grace" }));
+      await tap(page.getByRole("button", { name: "Ask Grace" }));
+      if (collapseGrace.query()) await tap(collapseGrace);
+      expect(check.query()).toBeNull();
+    };
     await routeTo(showLink);
-    await tap(page.getByRole("button", { name: "Close Grace" }));
-    await tap(page.getByRole("button", { name: "Ask Grace" }));
-    if (collapseGrace.query()) await tap(collapseGrace);
-    expect(check.query()).toBeNull();
+    await reopenPausedGrace();
     expect(showLink.query()).toBeNull();
     await tap(resumeReading);
     await tap(check);
@@ -3401,10 +3388,7 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await expect.element(pending).toHaveAttribute("aria-current", "step");
     expect(plan.getByText(/^Open page:/).query()).toBeNull();
     addChallengeDuringRead = false;
-    await tap(page.getByRole("button", { name: "Close Grace" }));
-    await tap(page.getByRole("button", { name: "Ask Grace" }));
-    if (collapseGrace.query()) await tap(collapseGrace);
-    expect(check.query()).toBeNull();
+    await reopenPausedGrace();
     challengeShown = false;
     await tap(resumeReading);
     await expect.element(pending).toHaveAttribute("aria-current", "step");
@@ -4006,7 +3990,7 @@ it('Approve the website’s exact label for one step (spec/app/workspace.md, "St
     accountNetwork.mockRestore();
     localStorage.clear();
   });
-  const { routeTo, tap, dispose, allowBrowserReading } = await cloudReadPlan(native, cloud, secret);
+  const { routeTo, tap, dispose } = await cloudReadPlan(native, cloud, secret);
   const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
   const status = (name: string) => page.getByRole("status", { name });
   const plan = page.getByRole("region", { name: "Task plan" });

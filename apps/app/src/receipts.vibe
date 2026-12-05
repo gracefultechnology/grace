@@ -72,7 +72,7 @@ export effect function receiveFiles(raw: unknown, actor: FileActor) {
   const proven = try files.receive(event, sentBy(actor))
   const receipts: readonly FilesReceipt[] = event.type === "saveFiles"
     ? [try recordFilesReceipt("save-files", proven)]
-    : event.type === "deletePhoto"
+    : event.type === "deleteFile"
       ? [try recordFilesReceipt("delete-photo", proven)]
       : []
   return { state: proven.state, out: proven.out, receipts }
