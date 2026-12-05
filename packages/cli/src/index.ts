@@ -202,6 +202,7 @@ export {
   buildWebArenaCredentials,
   describeWebArenaSiteName,
   executeWebArenaSeniorFlow,
+  extractStrictWebArenaAnswer,
   selectWebArenaSeniorFlows,
   type WebArenaFlowExecutionArgs,
   type WebArenaGradedFlowOutcome,

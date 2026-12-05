@@ -166,7 +166,7 @@ const declineOfferChipRe = /^(?:decline\b|no(?:\s+thanks)?,?\s*(?:decline|one-ti
 const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto\s*-?\s*pay|subscribe\s*(?:&|and)\s*save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
 const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:pay|book|submit|approve|cancel|confirm|send).*)$/iu;
 const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+grace)?|continue\s+task)$/iu;
-const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|you\s+can|first,?|next,?|now,?)\s+)(?:tap|click|select|press|toggle|check|uncheck)\s+(?:(?:(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+)?[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|make|keep|close)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
+const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|you\s+can|first,?|next,?|now,?)\s+)(?:tap|click|select|press|toggle|check|uncheck)\s+(?:(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+)?(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|make|keep|close)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
 const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
 const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+numbers?|cvv|zip\s*code|date\s+of\s+birth|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
@@ -1789,7 +1789,10 @@ async function runAppSimTurnLoop(args: {
       recentSteps.some((step) => {
         if (step.gateVerdict !== "allowed" || !step.targetLabel) return false;
         const a = step.targetLabel.toLowerCase();
-        const b = rawPrompt.targetLabel.toLowerCase();
+        const b = rawPrompt.targetLabel.trim().toLowerCase();
+        if (/^(?:the\s+)?(?:link|button|result|option|item|page)$/iu.test(b)) {
+          return step.plannerActionKind === "click" || step.plannerActionKind === "follow";
+        }
         return a.includes(b) || b.includes(a);
       });
     const needsDownloadTurn =

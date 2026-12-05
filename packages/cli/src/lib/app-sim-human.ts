@@ -329,6 +329,12 @@ export async function locateInFrame(
         }
         return false;
       };
+      if (/\b(?:box|input|field|textbox|search\s*bar)\b/iu.test(wantedNorm) && !/\bcheck\s*box\b/iu.test(wantedNorm)) {
+        const fieldKey = wantedNorm.replace(/^(?:the\s+)?/u, "").replace(/\b(?:box|input|field|textbox|bar)\b/gu, "").trim();
+        const textboxes = all.filter((el): el is HTMLElement => el.nodeType === 1 && visible(el) && (el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase()) || el.tagName === "TEXTAREA" || el.getAttribute("role") === "textbox" || el.getAttribute("role") === "searchbox"));
+        const boxMatch = fieldKey ? textboxes.find((el) => hasWordPhrase(normText(hintOf(el as HTMLInputElement)), fieldKey)) : textboxes[0];
+        return boxMatch ? elementPoint(boxMatch) : null;
+      }
       let match =
         clickables.find((el) => norm(el) === wantedNorm) ??
         clickables.find((el) => hasWordPhrase(norm(el), wantedNorm)) ??

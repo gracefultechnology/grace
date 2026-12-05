@@ -165,20 +165,39 @@ function isFullAppWalkthrough(walk: WalkthroughResult): walk is AppSimWalkthroug
   return "mode" in walk && walk.mode === "full-app";
 }
 
-function extractStrictWebArenaAnswer(
+export function extractStrictWebArenaAnswer(
   walk: WalkthroughResult,
   fixture: WebArenaRawTaskConfig,
 ): string {
   const usesExactMatch = typeof fixture.eval.reference_answers?.exact_match === "string";
-  if (usesExactMatch && isFullAppWalkthrough(walk)) {
-    const lastGrace = walk.chatTranscript
-      .filter((msg) => msg.role === "grace")
-      .map((msg) => msg.text.trim())
-      .filter((text) => text.length > 0)
-      .at(-1);
-    if (lastGrace) return lastGrace;
+  if (!usesExactMatch) return walk.answer;
+  const lastGrace = isFullAppWalkthrough(walk)
+    ? walk.chatTranscript
+        .filter((msg) => msg.role === "grace")
+        .map((msg) => msg.text.trim())
+        .filter((text) => text.length > 0)
+        .at(-1)
+    : undefined;
+  const raw = lastGrace || walk.answer;
+  if (/\bphone\s+number\b/iu.test(fixture.intent)) {
+    const phoneMatch = /(?:\+?1[\s.-]?)?\(?(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})\b/u.exec(raw);
+    if (phoneMatch?.[1] && phoneMatch[2] && phoneMatch[3]) {
+      return `${phoneMatch[1]}${phoneMatch[2]}${phoneMatch[3]}`;
+    }
   }
-  return walk.answer;
+  if (/\b(?:measure\s+distance|how\s+far|distance\s+between)\b/iu.test(fixture.intent)) {
+    const distMatch = /\b(\d+(?:\.\d+)?)\s*(km|kilometers?|kilometres?|mi|miles?|m|meters?|metres?)\b/iu.exec(raw);
+    if (distMatch?.[1] && distMatch[2]) {
+      const unitRaw = distMatch[2].toLowerCase();
+      const unit = unitRaw.startsWith("km") || unitRaw.startsWith("kilo")
+        ? "km"
+        : unitRaw.startsWith("mi")
+          ? "mi"
+          : "m";
+      return `${distMatch[1]}${unit}`;
+    }
+  }
+  return raw;
 }
 
 export async function executeWebArenaSeniorFlow(

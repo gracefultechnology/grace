@@ -39,6 +39,7 @@ import {
   describeWebArenaSiteName,
   encodeFramesToMp4,
   extractStrictChatAnswerFields,
+  extractStrictWebArenaAnswer,
   fetchLatestSmsCode,
   findBillworldSite,
   generatePrototypeTokensCss,
@@ -2281,6 +2282,59 @@ describe("project CLI", () => {
       kind: "person_tap_instruction",
       targetLabel: "it to agree to the terms",
     });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap the link for Pittsburgh." }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "person_tap_instruction",
+      targetLabel: "Pittsburgh",
+    });
+    const fakeExactWalk = {
+      ok: true,
+      status: "completed" as const,
+      startUrl: "https://127.0.0.1:4101/",
+      finalUrl: "https://127.0.0.1:4101/",
+      answer: "The phone number for Western Pennsylvania Hospital is 412-578-5000.",
+      evidence: "",
+      steps: 2,
+      commitsApproved: 0,
+      commitsBlocked: 0,
+      handoffs: 0,
+      darkPatternWarnings: [],
+      piiLeakDetected: false,
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, plannerCalls: 0, avgPromptPerCall: 0, avgCompletionPerCall: 0 },
+      trajectory: [],
+      totalMs: 100,
+    };
+    const exactBaseFixture = {
+      sites: ["map"],
+      task_id: 254,
+      require_login: false,
+      storage_state: null,
+      start_url: "__MAP__",
+      geolocation: null,
+      intent_template: "",
+      instantiation_dict: {},
+      intent: "What is the phone number of Western Pennsylvania Hospital",
+      require_reset: false,
+      eval: { eval_types: ["string_match" as const], reference_answers: { exact_match: "4125785000" }, reference_url: "", program_html: [] },
+      intent_template_id: 501,
+    };
+    expect(extractStrictWebArenaAnswer(fakeExactWalk, exactBaseFixture)).toBe("4125785000");
+    expect(
+      extractStrictWebArenaAnswer(
+        { ...fakeExactWalk, answer: "The walking route is 1.7 km, about 21 minutes." },
+        {
+          ...exactBaseFixture,
+          task_id: 364,
+          intent: "Measure distance between Carnegie Mellon University and UPMC Shadyside by walking",
+          eval: { eval_types: ["string_match" as const], reference_answers: { exact_match: "1.7km" }, reference_url: "", program_html: [] },
+        },
+      ),
+    ).toBe("1.7km");
     expect(
       verifyTaskReviewCard({
         cardText: "Action\nSubmit $420.00 claim (CLM-8845)\nAmount\n$420.00\nFrequency\nOne-time",
