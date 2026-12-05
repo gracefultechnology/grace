@@ -170,7 +170,7 @@ const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+g
 const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|(?<!so\s+)you\s+can|first,?|next,?|now,?)\s+)(?:(?:tap|click|select|press|toggle|uncheck)\s+|check\s+(?=(?:the\s+)?(?:check\s*box|box|authorization|agree|terms|consent|certify)\b))(?:(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+|the\s+(?=[“"']))?(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,:()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|make|keep|close|turn|enable|disable|activate|toggle)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
 const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
-const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+numbers?|cvv|zip\s*code|date\s+of\s+birth|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
+const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+(?:numbers?|details|info(?:rmation)?)|(?:credit|debit|replacement)\s+card|cvv|zip\s*code|date\s+of\s+birth|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
 const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign\s*in|log\s*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it|done|finished|ready)|tell\s+me\s+when\s+(?:you|it|done|finished|ready)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
 const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
@@ -557,7 +557,8 @@ export function classifyVisibleGracePrompt(
     graceAskedPrivateStep &&
     /\b(?:(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|re-?type\s+(?:the\s+)?account\s+number|echeck\s+(?:fields|details)|(?:bank|checking|savings)\s+account\s+numbers?)\b/iu.test(lastGrace)
       ? "bank"
-      : graceAskedPrivateStep && /\b(?:card\s+numbers?|cvv|security\s+code|expiration\s+date)\b/iu.test(lastGrace)
+      : graceAskedPrivateStep &&
+          /\b(?:card\s+(?:numbers?|details|info(?:rmation)?)|(?:credit|debit|replacement)\s+card|cvv|security\s+code|expiration\s+date)\b/iu.test(lastGrace)
         ? "card"
         : graceAskedPrivateStep &&
             ((/\baccount\s+number\b/iu.test(lastGrace) && /\b(?:last\s*name|zip\s*code|date\s+of\s+birth|dob)\b/iu.test(lastGrace)) ||
@@ -583,6 +584,21 @@ export function classifyVisibleGracePrompt(
       kind: "private_handoff",
       handoffKind: effectivePrivateField ?? "account_lookup",
       ...(resumeBtn ? { resumeButton: resumeBtn } : {}),
+      graceText: lastGrace,
+    };
+  }
+  const asksPersonToTapCommit =
+    !isActiveStepReply &&
+    !snapshot.hasOutcomeCard &&
+    (/\b(?:tap|click|press|select|hit)\s+(?:the\s+)?[“"']?(?:submit\s+(?:payment|the\s+payment|my\s+payment|order|refill|renewal|cancellation|claim|request)|pay\s+now|confirm\s+(?:and\s+)?(?:pay|payment|order|booking|cancellation|renewal|refill)|place\s+(?:your\s+)?order|schedule\s+payment|complete\s+(?:payment|order|booking))[”"']?\b/iu.test(
+      lastGrace,
+    ) ||
+      (/\b(?:payment|order|refill|booking|cancellation)\s+review\b/iu.test(lastGrace) &&
+        /\b(?:tap|click|press|select|hit)\s+(?:the\s+)?[“"']?(?:submit|confirm|pay)[”"']?\b/iu.test(lastGrace)));
+  if (asksPersonToTapCommit) {
+    return {
+      kind: "conversational_reply",
+      replyText: "Please show me the review card so I can check the details and approve & submit.",
       graceText: lastGrace,
     };
   }
@@ -1734,6 +1750,7 @@ function analyzeGoalConstraints(goal: string) {
     /\b(?:download|save)\b[^.?!\n]{0,70}\b(?:pdf|statement|receipt|declarations?|eob|summary|letter|benefit\s+letter|bill|invoice|document|file)\b|\.(?:pdf|csv|svg)\b/iu.test(
       goal,
     );
+  const expectedDownloadFile = /\b([a-z0-9][a-z0-9._-]{2,80}\.(?:pdf|csv|svg))\b/iu.exec(goal)?.[1];
   const goalNeedsEmailReply = /\breply\s+to\s+(?:her|his|their|the|[a-z]+['’]?s?)\s+email\b/iu.test(goal);
   const replySenderHint = /\bfrom\s+(?:my\s+\w+\s+)?([A-Z][a-z]+)\b/u.exec(goal)?.[1];
   const isMutatingGoal =
@@ -1754,6 +1771,7 @@ function analyzeGoalConstraints(goal: string) {
     goalNeedsBalanceVerify,
     goalNeedsConfirmationReport,
     goalNeedsDownload,
+    expectedDownloadFile,
     goalNeedsEmailReply,
     replySenderHint,
     isReadOnlyGoal,
@@ -1796,7 +1814,7 @@ function selectTurnPromptOverride(args: {
   readonly currentGraceText: string;
   readonly ui: GraceUiSnapshot;
   readonly recentSteps: readonly { readonly gateVerdict: string; readonly targetLabel: string | null; readonly plannerActionKind: string | null }[];
-  readonly downloadedCount: number;
+  readonly downloadedFilenames: readonly string[];
   readonly graceMessageCount: number;
   readonly graceCountAtCommit: number;
   readonly postCommitFollowupDone: boolean;
@@ -1809,6 +1827,7 @@ function selectTurnPromptOverride(args: {
   readonly goalNeedsBalanceVerify: boolean;
   readonly goalNeedsConfirmationReport: boolean;
   readonly goalNeedsDownload: boolean;
+  readonly expectedDownloadFile?: string;
   readonly goalForbidsCommit: boolean;
   readonly goalNeedsCommit: boolean;
 }): {
@@ -1879,12 +1898,16 @@ function selectTurnPromptOverride(args: {
       }
       return a.includes(b) || b.includes(a);
     });
+  const expectedFile = args.expectedDownloadFile?.toLowerCase();
+  const hasRequiredDownload = expectedFile
+    ? args.downloadedFilenames.some((name) => name.toLowerCase().includes(expectedFile))
+    : args.downloadedFilenames.length > 0;
   const needsDownloadTurn =
     !awaitingPostCommitGrace &&
     !needsPostCommitCloseTurn &&
     !needsConfirmationFollowup &&
     args.goalNeedsDownload &&
-    args.downloadedCount === 0 &&
+    !hasRequiredDownload &&
     args.downloadFollowupCount < 2 &&
     rawPrompt.kind === "completed";
   const prematureCommitCompletion =
@@ -1903,6 +1926,9 @@ function selectTurnPromptOverride(args: {
     : args.goalNeedsBalanceVerify
       ? "Great, now let's return to Pay My Bill or Account Summary to verify that the remaining balance is $0.00."
       : "No thanks — is there one last step on screen?";
+  const downloadReply = args.expectedDownloadFile
+    ? `Before we finish, let's also download the requested document (${args.expectedDownloadFile}).`
+    : "Before we finish, let's also download the requested PDF document.";
   const prompt: VisibleGracePrompt = awaitingPostCommitGrace
     ? { kind: "conversational_reply", replyText: "Thank you! Are we all set, or is there another step on screen?", graceText: currentGraceText }
     : needsPostCommitCloseTurn
@@ -1914,7 +1940,7 @@ function selectTurnPromptOverride(args: {
             graceText: currentGraceText,
           }
         : needsDownloadTurn
-          ? { kind: "conversational_reply", replyText: "Before we finish, let's also download the requested PDF document.", graceText: currentGraceText }
+          ? { kind: "conversational_reply", replyText: downloadReply, graceText: currentGraceText }
           : prematureCommitCompletion
             ? { kind: "conversational_reply", replyText: "Please go ahead and complete the next step on the website.", graceText: currentGraceText }
             : graceAlreadyClickedTarget
@@ -1974,6 +2000,7 @@ async function runAppSimTurnLoop(args: {
     goalNeedsBalanceVerify,
     goalNeedsConfirmationReport,
     goalNeedsDownload,
+    expectedDownloadFile,
     goalNeedsEmailReply,
     replySenderHint,
     isReadOnlyGoal,
@@ -2034,7 +2061,7 @@ async function runAppSimTurnLoop(args: {
       currentGraceText,
       ui,
       recentSteps,
-      downloadedCount: telemetryNow.downloadedFiles.length,
+      downloadedFilenames: telemetryNow.downloadedFiles.map((f) => f.filename),
       graceMessageCount: graceMessagesNow.length,
       graceCountAtCommit,
       postCommitFollowupDone,
@@ -2047,6 +2074,7 @@ async function runAppSimTurnLoop(args: {
       goalNeedsBalanceVerify,
       goalNeedsConfirmationReport,
       goalNeedsDownload,
+      ...(expectedDownloadFile ? { expectedDownloadFile } : {}),
       goalForbidsCommit,
       goalNeedsCommit,
     });

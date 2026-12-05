@@ -2443,6 +2443,23 @@ describe("project CLI", () => {
         }),
       ),
     ).toMatchObject({ kind: "private_handoff", handoffKind: "account_lookup" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your card details on the page and tap Add/Change payment method, then let me know when you are done." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "card" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I’m on the payment review page. Please check the details and tap Submit payment to finish." }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "conversational_reply",
+      replyText: "Please show me the review card so I can check the details and approve & submit.",
+    });
 
     const scratch = mkdtempSync(path.join(tmpdir(), "grace-wa-audit-"));
     try {
