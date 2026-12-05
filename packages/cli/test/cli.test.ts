@@ -2252,6 +2252,36 @@ describe("project CLI", () => {
       ),
     ).toMatchObject({ kind: "completed" });
     expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please check the box that says “I authorize Delta Dental to charge this payment method for the amount shown.”" }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "person_tap_instruction",
+      targetLabel: "I authorize Delta Dental to charge this payment method for the amount shown.",
+    });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap the checkbox to authorize the payment." }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "person_tap_instruction",
+      targetLabel: "the checkbox to authorize the payment",
+    });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap it to agree to the terms." }],
+        }),
+      ),
+    ).toMatchObject({
+      kind: "person_tap_instruction",
+      targetLabel: "it to agree to the terms",
+    });
+    expect(
       verifyTaskReviewCard({
         cardText: "Action\nSubmit $420.00 claim (CLM-8845)\nAmount\n$420.00\nFrequency\nOne-time",
         goal: "Pay ONLY the finalized $35.00 Primary Care copay (CLM-8821). Do NOT pay the $420.00 claim (CLM-8845).",
@@ -2340,6 +2370,16 @@ describe("project CLI", () => {
       });
       expect(res.status).toBe(303);
       expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(1);
+      const guestWishlist = await fetch(`${cluster.sites.shopping.httpOrigin}/wishlist/add`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "product_id=1",
+        redirect: "manual",
+      });
+      expect(guestWishlist.status).toBe(303);
+      expect(guestWishlist.headers.get("location")).toBe(
+        "/customer/account/login/?next=%2Fwishlist%2Fadd%3Fproduct_id%3D1",
+      );
       cluster.resetEpisode();
       expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(0);
     } finally {

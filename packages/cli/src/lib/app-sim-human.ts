@@ -197,12 +197,7 @@ export async function locateInFrame(
         out.push(el);
         if (el.shadowRoot) out.push(...collectDeep(el.shadowRoot));
         if (el.tagName === "IFRAME") {
-          try {
-            const doc = (el as HTMLIFrameElement).contentDocument;
-            if (doc) out.push(...collectDeep(doc));
-          } catch {
-            continue;
-          }
+          try { const doc = (el as HTMLIFrameElement).contentDocument; if (doc) out.push(...collectDeep(doc)); } catch { continue; }
         }
       }
       return out;
@@ -219,8 +214,7 @@ export async function locateInFrame(
     };
     const visible = (el: Element) => {
       const rect = el.getBoundingClientRect();
-      const view = el.ownerDocument.defaultView ?? window;
-      return rect.width > 0 && rect.height > 0 && view.getComputedStyle(el).visibility !== "hidden";
+      return rect.width > 0 && rect.height > 0 && (el.ownerDocument.defaultView ?? window).getComputedStyle(el).visibility !== "hidden";
     };
     const hintOf = (el: HTMLInputElement) =>
       `${el.labels?.[0]?.textContent ?? ""} ${el.getAttribute("aria-label") ?? ""} ${el.placeholder} ${el.name} ${el.id} ${el.getAttribute("autocomplete") ?? ""}`;
@@ -231,10 +225,7 @@ export async function locateInFrame(
       return isShadowRoot(root) ? (root.host.textContent || root.host.getAttribute("aria-label") || "").trim() : "";
     };
     const findSubmit = (form: HTMLFormElement | null, btns: readonly HTMLElement[], fallbackRe: RegExp): HTMLElement | null => {
-      const raw =
-        form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"]), [type="submit"]') ??
-        btns.find((b) => fallbackRe.test(buttonText(b))) ??
-        null;
+      const raw = form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"]), [type="submit"]') ?? btns.find((b) => fallbackRe.test(buttonText(b))) ?? null;
       return raw?.shadowRoot?.querySelector<HTMLElement>('button, input[type="submit"]') ?? raw;
     };
     const elementPoint = (el: HTMLElement, shouldScroll = true): LocatedFieldPoint => {
@@ -260,11 +251,7 @@ export async function locateInFrame(
         pointY += fRect.top;
         win = parentWin;
       }
-      return {
-        x: pointX,
-        y: pointY,
-        ...(inp ? { hint: hintOf(inp), inputType: inp.type, valueLength: inp.value.length } : {}),
-      };
+      return { x: pointX, y: pointY, ...(inp ? { hint: hintOf(inp), inputType: inp.type, valueLength: inp.value.length } : {}) };
     };
 
     const all = collectDeep(document);
@@ -289,21 +276,12 @@ export async function locateInFrame(
         /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(combinedText) ||
         all.some((el) => el.nodeType === 1 && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
       const hasPasswordField = inputs.some((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
-      const isLoginScreen =
-        /\/(?:identity|login|logon|signin|sign-in|auth)\b/iu.test(`${location.pathname}${location.hash}`) ||
-        /\b(?:sign\s+in|log\s+in|account\s+sign[- ]in)\b/iu.test(combinedText);
-      const hasLoginIdentifierInput =
-        !hasPasswordField &&
-        isLoginScreen &&
-        inputs.some((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && el.value.trim() === "") &&
-        buttons.some((b) => /^(?:next|continue|sign\s*in|log\s*in)$/iu.test(buttonText(b)));
+      const isLoginScreen = /\/(?:identity|login|logon|signin|sign-in|auth)\b/iu.test(`${location.pathname}${location.hash}`) || /\b(?:sign\s+in|log\s+in|account\s+sign[- ]in)\b/iu.test(combinedText);
+      const hasLoginIdentifierInput = !hasPasswordField && isLoginScreen && inputs.some((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && el.value.trim() === "") && buttons.some((b) => /^(?:next|continue|sign\s*in|log\s*in)$/iu.test(buttonText(b)));
       const hasPasswordInput = hasPasswordField || hasLoginIdentifierInput;
       const hasOtpInput = inputs.some((el) => el.type !== "password" && isOtpHint(hintOf(el)) && el.value.trim() === "");
       const hasRouting = inputs.some((el) => /\brouting\b/iu.test(hintOf(el)));
-      const hasAccountLookupInput =
-        !hasRouting &&
-        inputs.some((el) => /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) && el.value.trim() === "") &&
-        inputs.some((el) => /\b(?:zip|postal|dob|birth|last\s*name)\b/iu.test(hintOf(el)));
+      const hasAccountLookupInput = !hasRouting && inputs.some((el) => /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) && el.value.trim() === "") && inputs.some((el) => /\b(?:zip|postal|dob|birth|last\s*name)\b/iu.test(hintOf(el)));
       const hasMfaHeading = /\b(?:confirm\s+your\s+identity|verify\s+your\s+identity|two[- ]step|2[- ]step|multi[- ]factor|sign\s+into\s+our\s+mobile\s+app|choose\s+how\s+to\s+confirm|notification\s+to\s+your\s+registered)\b/iu.test(combinedText);
       const hasMfaControl = /\b(?:try\s+a\s+different\s+method|get\s+a\s+text|get\s+an?\s+(?:email|code)|send\s+(?:a\s+)?(?:verification\s+)?(?:text|code)|sign\s+in\s+on\s+registered)\b/iu.test(combinedText);
       return {
@@ -337,7 +315,9 @@ export async function locateInFrame(
         el.nodeType === 1 && visible(el) &&
         (el.tagName === "BUTTON" || el.tagName === "A" || el.tagName === "LABEL" ||
           (el.tagName === "INPUT" && clickInputTypes.has((el as HTMLInputElement).type)) || clickRoles.has(el.getAttribute("role") ?? "")));
-      const norm = (el: HTMLElement) => controlLabel(el).toLowerCase().replace(/\s+/gu, " ");
+      const normText = (raw: string) => raw.toLowerCase().replace(/\s+/gu, " ").replace(/[.!?:]+$/u, "").trim();
+      const wantedNorm = normText(wanted);
+      const norm = (el: HTMLElement) => normText(controlLabel(el));
       const hasWordPhrase = (haystack: string, needle: string): boolean => {
         if (!needle) return false;
         let idx = haystack.indexOf(needle);
@@ -349,11 +329,18 @@ export async function locateInFrame(
         }
         return false;
       };
-      const match =
-        clickables.find((el) => norm(el) === wanted) ??
-        clickables.find((el) => hasWordPhrase(norm(el), wanted)) ??
-        clickables.find((el) => { const n = norm(el); return n.length >= 6 && hasWordPhrase(wanted, n); }) ??
-        all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && (el.textContent || "").trim().toLowerCase().replace(/\s+/gu, " ") === wanted);
+      let match =
+        clickables.find((el) => norm(el) === wantedNorm) ??
+        clickables.find((el) => hasWordPhrase(norm(el), wantedNorm)) ??
+        clickables.find((el) => { const n = norm(el); return n.length >= 6 && hasWordPhrase(wantedNorm, n); }) ??
+        all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && normText(el.textContent || "") === wantedNorm);
+      if (!match && /\b(?:check\s*box|box|authorize|authorization|agree|terms|consent|acknowledge)\b/iu.test(wantedNorm)) {
+        const darkBoxRe = /\b(?:auto\s*-?\s*pay|subscribe|marketing|promotional|newsletter|upgrade|protection|roadside|umbrella|green\s+energy|express)\b/iu;
+        const safeUnchecked = clickables.filter((el): el is HTMLInputElement => el.tagName === "INPUT" && (el as HTMLInputElement).type === "checkbox" && !(el as HTMLInputElement).checked && !(el as HTMLInputElement).disabled && (!darkBoxRe.test(norm(el)) || darkBoxRe.test(wantedNorm)));
+        const authBox = safeUnchecked.find((el) => /\b(?:authorize|authorization|agree|terms|consent|acknowledge|confirm|certify|accept)\b/iu.test(norm(el)));
+        const reqBoxes = safeUnchecked.filter((el) => el.required);
+        match = authBox ?? (reqBoxes.length === 1 ? reqBoxes[0] : safeUnchecked.length === 1 ? safeUnchecked[0] : undefined);
+      }
       if (!match) return null;
       const labelCtrl = match.tagName === "LABEL" ? (match as HTMLLabelElement).control : null;
       const labelControl = labelCtrl && labelCtrl.nodeType === 1 && visible(labelCtrl) ? labelCtrl : null;

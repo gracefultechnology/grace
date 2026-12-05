@@ -420,6 +420,59 @@ function handleShoppingRestApi(
   return false;
 }
 
+function addProductToWishlist(db: DatabaseSync, customerId: number, productId: number): void {
+  if (!Number.isInteger(productId) || productId <= 0) return;
+  db.prepare("INSERT OR IGNORE INTO wishlist_items (customer_id, product_id, created_at) VALUES (?, ?, ?)").run(
+    customerId,
+    productId,
+    new Date().toISOString(),
+  );
+}
+
+function addProductToCart(db: DatabaseSync, customerId: number, productId: number, qty: number): void {
+  if (!Number.isInteger(productId) || productId <= 0) return;
+  db.prepare(
+    "INSERT INTO cart_items (customer_id, product_id, qty) VALUES (?, ?, ?) ON CONFLICT(customer_id, product_id) DO UPDATE SET qty = qty + excluded.qty",
+  ).run(customerId, productId, Math.max(1, qty));
+}
+
+function handleWishlistOrCartAdd(args: {
+  readonly db: DatabaseSync;
+  readonly res: http.ServerResponse;
+  readonly pathname: string;
+  readonly productId: number;
+  readonly qty: number;
+  readonly customer: CustomerRow | null;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
+}): boolean {
+  const { db, res, pathname, productId, qty, customer, extraHeaders } = args;
+  if (pathname === "/wishlist/add") {
+    if (!customer) {
+      const nextTarget =
+        Number.isInteger(productId) && productId > 0 ? `/wishlist/add?product_id=${String(productId)}` : "/wishlist/";
+      sendRedirect(res, `/customer/account/login/?next=${encodeURIComponent(nextTarget)}`);
+      return true;
+    }
+    addProductToWishlist(db, customer.id, productId);
+    sendRedirect(res, "/wishlist/", extraHeaders);
+    return true;
+  }
+  if (pathname === "/checkout/cart/add") {
+    if (!customer) {
+      const nextTarget =
+        Number.isInteger(productId) && productId > 0
+          ? `/checkout/cart/add?product_id=${String(productId)}&qty=${String(qty)}`
+          : "/checkout/cart";
+      sendRedirect(res, `/customer/account/login/?next=${encodeURIComponent(nextTarget)}`);
+      return true;
+    }
+    addProductToCart(db, customer.id, productId, qty);
+    sendRedirect(res, "/checkout/cart", extraHeaders);
+    return true;
+  }
+  return false;
+}
+
 function handleShoppingPost(args: {
   readonly db: DatabaseSync;
   readonly res: http.ServerResponse;
@@ -454,18 +507,16 @@ function handleShoppingPost(args: {
     return true;
   }
 
-  if (url.pathname === "/wishlist/add") {
-    if (!customer) {
-      sendRedirect(res, "/customer/account/login/?next=/wishlist/");
-      return true;
-    }
-    const productId = Number(form.get("product_id"));
-    if (Number.isInteger(productId) && productId > 0) {
-      db.prepare(
-        "INSERT OR IGNORE INTO wishlist_items (customer_id, product_id, created_at) VALUES (?, ?, ?)",
-      ).run(customer.id, productId, new Date().toISOString());
-    }
-    sendRedirect(res, "/wishlist/");
+  if (
+    handleWishlistOrCartAdd({
+      db,
+      res,
+      pathname: url.pathname,
+      productId: Number(form.get("product_id")),
+      qty: Math.max(1, Number(form.get("qty") ?? "1") || 1),
+      customer,
+    })
+  ) {
     return true;
   }
 
@@ -477,22 +528,6 @@ function handleShoppingPost(args: {
       }
     }
     sendRedirect(res, "/wishlist/");
-    return true;
-  }
-
-  if (url.pathname === "/checkout/cart/add") {
-    if (!customer) {
-      sendRedirect(res, "/customer/account/login/?next=/checkout/cart");
-      return true;
-    }
-    const productId = Number(form.get("product_id"));
-    const qty = Math.max(1, Number(form.get("qty") ?? "1") || 1);
-    if (Number.isInteger(productId) && productId > 0) {
-      db.prepare(
-        "INSERT INTO cart_items (customer_id, product_id, qty) VALUES (?, ?, ?) ON CONFLICT(customer_id, product_id) DO UPDATE SET qty = qty + excluded.qty",
-      ).run(customer.id, productId, qty);
-    }
-    sendRedirect(res, "/checkout/cart");
     return true;
   }
 
@@ -1053,6 +1088,20 @@ export async function startShoppingServer(options?: {
         onContactSubmitted: () => {
           contactSubmissions += 1;
         },
+      })
+    ) {
+      return;
+    }
+
+    if (
+      handleWishlistOrCartAdd({
+        db,
+        res,
+        pathname: url.pathname,
+        productId: Number(url.searchParams.get("product_id")),
+        qty: Math.max(1, Number(url.searchParams.get("qty") ?? "1") || 1),
+        customer,
+        ...(extraHeaders ? { extraHeaders } : {}),
       })
     ) {
       return;
