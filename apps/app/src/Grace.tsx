@@ -36,7 +36,13 @@ function stepSignature(step: GuidedStep): string {
     case "ReachNamedPage": return `${step.tag}:${step.subject}`;
     case "ReadLatestRecord": return `${step.tag}:${step.collection}:${step.status}`;
     case "SearchPublicSite": return `${step.tag}:${step.origin}:${step.query}`;
-    default: {
+    case "ReadBrowser":
+    case "ReadCalendar":
+    case "ReadChangedBrowser":
+    case "ReadMail":
+    case "ReadStatement":
+    case "SaveMailAppointment":
+    case "SurfaceOutcome": {
       const d = guidedDetails(step);
       return `${step.tag}:${d.surface}:${d.subject}:${d.outcome}`;
     }

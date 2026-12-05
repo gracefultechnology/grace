@@ -38,11 +38,11 @@ describe("run links: limits and images", () => {
   }, 300_000);
 
   it("stops a check at its own timeoutMinutes, counted from the command's start and not while the box was suspended, or once it has written nothing for its own stallMinutes, and says which key lengthens each", async () => {
-    const stopped = async (runId: string, script: string, limits: Record<string, number>, setup: string[] = [], meanwhile: (run: ReturnType<typeof link>) => Promise<void> = () => Promise.resolve()) => {
+    const stopped = async (runId: string, script: string, limits: Record<string, number>, setup: string[] = [], meanwhile: (run: ReturnType<typeof link>, home: string) => Promise<void> = () => Promise.resolve()) => {
       const { home, request, worktree } = boxFor(script);
       const project = parseRemoteProject({ setup, include: [], node: process.versions.node, timeoutMinutes: 600, commands: { check: limits } }, "vibestack.json: remote", "strict");
       const run = await startRun(home, runId, { ...request, script: "check", needs: requirementsFor([project], "check") });
-      await meanwhile(run);
+      await meanwhile(run, home);
       const exit = await until(() => run.find("exit"), "the exit frame");
       run.send({ t: "bye" }, 2);
       await run.closed;
@@ -51,11 +51,19 @@ describe("run links: limits and images", () => {
     };
     // The box is suspended for 20 s, its runner and command with it, as a stop and resume that keeps its memory does:
     // that time counts towards neither the ceiling (15 s) nor the command's 10 s of sleeps.
-    const suspend = async (run: ReturnType<typeof link>) => {
+    const suspend = async (run: ReturnType<typeof link>, home: string) => {
       await until(() => (text(run.frames()).includes("started") ? true : undefined), "the suspended check to start");
-      spawnSync("pkill", ["-STOP", "-f", "suspend-1"]);
-      await sleep(20_000);
-      spawnSync("pkill", ["-CONT", "-f", "suspend-1"]);
+      const pids = new Set<number>();
+      const state = JSON.parse(fs.readFileSync(path.join(home, ".vibestack", "runs", "suspend-1", "job.json"), "utf8")) as { pid?: number };
+      if (state.pid) pids.add(state.pid);
+      const childPid = Number(fs.readFileSync(path.join(home, "suspend.pid"), "utf8").trim());
+      if (Number.isSafeInteger(childPid) && childPid > 0) pids.add(childPid);
+      for (const pid of pids) { try { process.kill(pid, "SIGSTOP"); } catch { /* exited */ } }
+      try {
+        await sleep(20_000);
+      } finally {
+        for (const pid of pids) { try { process.kill(pid, "SIGCONT"); } catch { /* exited */ } }
+      }
     };
     const [ceiling, stall, prepared, suspended] = await Promise.all([
       stopped("limit-1", "echo started; sleep 60; touch late", { timeoutMinutes: 0.04 }),
@@ -63,7 +71,7 @@ describe("run links: limits and images", () => {
       stopped("stall-1", "for i in 1 2 3 4 5; do echo $i; sleep 0.6; done; sleep 60; touch late", { stallMinutes: 0.05 }),
       // Its setup alone takes longer than its timeoutMinutes, which count from the command's start.
       stopped("late-1", "echo ran", { timeoutMinutes: 0.08 }, ["sleep 6"]),
-      stopped("suspend-1", "echo started; for i in 1 2 3 4; do sleep 1; done; echo finished # suspend-1", { timeoutMinutes: 0.25 }, [], suspend),
+      stopped("suspend-1", "echo $$ > \"$HOME/suspend.pid\"; echo started; for i in 1 2 3 4; do sleep 1; done; echo finished", { timeoutMinutes: 0.25 }, [], suspend),
     ]);
     expect(suspended).toMatchObject({ record: { outcome: "exited", exitCode: 0 }, out: "started\nfinished\n" });
     expect(prepared).toMatchObject({ record: { outcome: "exited", exitCode: 0 }, out: "ran\n" });

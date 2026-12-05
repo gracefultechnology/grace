@@ -8,6 +8,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
+import {
+  CorruptStateError,
+  authenticateOrderSender,
+  parseOrderEventRowsStrict,
+  parseStoredOrderLogStrict,
+} from "./lib.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
@@ -65,7 +71,14 @@ test(
     yield* noRoute.text;
     const otherMethod = yield* HttpClient.get(`${base}/api/orders/${id}/addItem`);
     expect(otherMethod.status).toBe(405);
+    expect(otherMethod.headers.allow).toBe("POST");
     yield* otherMethod.text;
+    const wrongContentType = yield* HttpClient.post(`${base}/api/orders/${id}/addItem`, {
+      body: HttpBody.text("plain"),
+      headers: { authorization: `Bearer ${Redacted.value(senderTokens.Shopper)}` },
+    });
+    expect(wrongContentType.status).toBe(415);
+    yield* wrongContentType.text;
     const bodySender = yield* post(
       "addItem",
       { qty: 3, by: "Staff" },
@@ -125,5 +138,62 @@ test(
       order: { status: "Paid", units: 3, due: 15, paid: 15 },
       balance: 0,
     });
+
+    const deleteNormal = yield* HttpClient.del(`${base}/api/orders/${id}`, {
+      headers: { authorization: `Bearer ${Redacted.value(senderTokens.Staff)}` },
+    });
+    expect(deleteNormal.status).toBe(403);
+    yield* deleteNormal.text;
+
+    const smokeId = `smoke-${Date.now()}`;
+    const smokeAdd = yield* HttpClient.post(`${base}/api/orders/${smokeId}/addItem`, {
+      body: HttpBody.jsonUnsafe({ qty: 1 }),
+      headers: { authorization: `Bearer ${Redacted.value(senderTokens.Shopper)}` },
+    });
+    expect(smokeAdd.status).toBe(200);
+    yield* smokeAdd.text;
+    const purged = yield* HttpClient.del(`${base}/api/orders/${smokeId}`, {
+      headers: { authorization: `Bearer ${Redacted.value(senderTokens.Shopper)}` },
+    });
+    expect(purged.status).toBe(200);
+    yield* purged.text;
+    const afterPurge = yield* HttpClient.get(`${base}/api/orders/${smokeId}`);
+    expect(afterPurge.status).toBe(200);
+    expect(yield* afterPurge.json).toMatchObject({
+      id: smokeId,
+      order: { status: "Draft", units: 0, due: 0, paid: 0 },
+      balance: 0,
+      log: [],
+    });
+  }),
+);
+
+test(
+  'fails closed on corrupt persisted order logs and refreshes rotated SENDER_TOKENS (spec/index.md, "Story: Check out")',
+  Effect.gen(function* () {
+    expect(() => parseOrderEventRowsStrict([{ event: "{not-json", by_role: "Shopper" }])).toThrow(CorruptStateError);
+    expect(() => parseOrderEventRowsStrict([{ event: JSON.stringify({ type: "bogus" }), by_role: "Shopper" }])).toThrow(
+      CorruptStateError,
+    );
+    expect(() => parseStoredOrderLogStrict({ not: "an array" })).toThrow(CorruptStateError);
+    expect(() => parseStoredOrderLogStrict([{ event: { type: "submit" }, by: "Stranger" }])).toThrow(CorruptStateError);
+
+    const malformed = yield* Effect.promise(() => authenticateOrderSender("{bad", "Bearer x"));
+    expect(malformed).toMatchObject({ ok: false, status: 500 });
+
+    const first = yield* Effect.promise(() =>
+      authenticateOrderSender(JSON.stringify({ "tok-a": "Shopper" }), "Bearer tok-a"),
+    );
+    expect(first).toEqual({ ok: true, role: "Shopper" });
+
+    const rotatedOld = yield* Effect.promise(() =>
+      authenticateOrderSender(JSON.stringify({ "tok-b": "Staff" }), "Bearer tok-a"),
+    );
+    expect(rotatedOld).toMatchObject({ ok: false, status: 401 });
+
+    const rotatedNew = yield* Effect.promise(() =>
+      authenticateOrderSender(JSON.stringify({ "tok-b": "Staff" }), "Bearer tok-b"),
+    );
+    expect(rotatedNew).toEqual({ ok: true, role: "Staff" });
   }),
 );

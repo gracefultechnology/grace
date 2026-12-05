@@ -2,6 +2,20 @@ import { DurableObject } from "cloudflare:workers";
 import * as Projects from "../gen/projects.ts";
 import * as TrackerModel from "../gen/tracker.ts";
 import type { DashboardWorkerEnv } from "../alchemy.run.ts";
+import {
+  CorruptStateError,
+  MAX_BODY_BYTES,
+  SAFE_ROOM,
+  type TrackerMetaRow,
+  authenticateDashboardSender,
+  authorizeProjectsEvent,
+  authorizeTrackerEvent,
+  isJsonContentType,
+  isRecord,
+  parseLegacyDashboardStrict,
+  parseProjectsSqlStrict,
+  parseTrackerSqlStrict,
+} from "./lib.ts";
 
 interface DashboardState {
   readonly tracker: TrackerModel.Tracker;
@@ -22,12 +36,11 @@ type EventResult =
     }
   | {
       readonly ok: false;
-      readonly status: 400 | 409;
+      readonly status: 400 | 403 | 409;
       readonly error: string;
     };
 
-const MAX_BODY_BYTES = 16_384;
-const SAFE_ROOM = /^[a-zA-Z0-9._-]{1,64}$/;
+const SMOKE_TTL_MS = 60_000;
 
 const securityHeaders = {
   "x-content-type-options": "nosniff",
@@ -57,6 +70,7 @@ const inspectorHtml = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Vibestack Dashboard Example</title>
     <style>
+      :root { color-scheme: light dark; }
       body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
       code { font-family: ui-monospace, monospace; }
     </style>
@@ -66,34 +80,11 @@ const inspectorHtml = `<!doctype html>
     <p>Verified task tracker and project registry running on Cloudflare Workers + SQLite Durable Objects via Alchemy.</p>
     <ul>
       <li><code>GET /api/health</code></li>
-      <li><code>GET /api/state</code></li>
+      <li><code>GET /api/state</code> with <code>Authorization: Bearer &lt;token&gt;</code></li>
       <li><code>POST /api/events</code> with <code>Authorization: Bearer &lt;token&gt;</code> (the token names the sender) and <code>{"event":{"type":"create"}}</code> or <code>{"target":"projects","event":{"type":"connect","key":"p1","sheet":"s1","channel":"c1"}}</code></li>
     </ul>
   </body>
 </html>`;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const parseSenderTokens = (raw: string): ReadonlyMap<string, string> | TypeError => {
-  const malformed = new TypeError("SENDER_TOKENS is not a JSON object from token to sender");
-  let table: unknown;
-  try {
-    table = JSON.parse(raw);
-  } catch {
-    return malformed;
-  }
-  if (!isRecord(table)) return malformed;
-  const senders = new Map<string, string>();
-  for (const [token, name] of Object.entries(table)) {
-    const by = TrackerModel.parseSender(name);
-    if (by === undefined) return malformed;
-    senders.set(token, by);
-  }
-  return senders;
-};
-
-let senderTokens: ReadonlyMap<string, string> | TypeError | undefined;
 
 const readJsonBounded = async (
   request: Request,
@@ -141,29 +132,146 @@ const readJsonBounded = async (
 
 export class TrackerDO extends DurableObject {
   private cache?: DashboardState;
+  private tablesReady = false;
 
-  private ensureLoaded(): DashboardState {
+  private hasTables(): boolean {
+    if (this.tablesReady) return true;
+    const found = this.ctx.storage.sql
+      .exec<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('tracker_meta', 'tracker_sent', 'projects_meta')",
+      )
+      .toArray();
+    if (found.length === 3) {
+      this.tablesReady = true;
+      return true;
+    }
+    return false;
+  }
+
+  private ensureTables(): void {
+    if (this.tablesReady) return;
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS tracker_meta (id INTEGER PRIMARY KEY CHECK (id = 1), tasks TEXT NOT NULL, owners TEXT NOT NULL, last_id INTEGER NOT NULL, now INTEGER NOT NULL, last TEXT NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS tracker_sent (idx INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS projects_meta (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL)",
+    );
+    this.tablesReady = true;
+  }
+
+  private writeTrackerMeta(tracker: TrackerModel.Tracker): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO tracker_meta (id, tasks, owners, last_id, now, last) VALUES (1, ?, ?, ?, ?, ?)",
+      JSON.stringify(tracker.tasks),
+      JSON.stringify(tracker.owners),
+      tracker.lastId,
+      tracker.now,
+      tracker.last,
+    );
+  }
+
+  private writeProjectsMeta(projects: Projects.Registry): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO projects_meta (id, state) VALUES (1, ?)",
+      JSON.stringify(projects),
+    );
+  }
+
+  private ensureLoaded(createIfMissing: boolean): DashboardState {
     if (this.cache) return this.cache;
-    const tracker = TrackerModel.parseState(this.ctx.storage.kv.get<unknown>("tracker")) ?? TrackerModel.initial;
-    const projects = Projects.parseState(this.ctx.storage.kv.get<unknown>("projects")) ?? Projects.initial;
-    this.cache = { tracker, projects };
+    const tablesExist = this.hasTables();
+    const rawLegacyTracker = this.ctx.storage.kv.get<unknown>("tracker");
+    const rawLegacyProjects = this.ctx.storage.kv.get<unknown>("projects");
+    const hasLegacy = rawLegacyTracker !== undefined || rawLegacyProjects !== undefined;
+    if (!tablesExist && !hasLegacy) {
+      if (!createIfMissing) {
+        return { tracker: TrackerModel.initial, projects: Projects.initial };
+      }
+      this.ensureTables();
+      this.cache = { tracker: TrackerModel.initial, projects: Projects.initial };
+      return this.cache;
+    }
+    if (createIfMissing || hasLegacy) {
+      this.ensureTables();
+    }
+    const metaRow = tablesExist
+      ? this.ctx.storage.sql
+          .exec<TrackerMetaRow>("SELECT tasks, owners, last_id, now, last FROM tracker_meta WHERE id = 1")
+          .toArray()[0]
+      : undefined;
+    const sentRows = tablesExist
+      ? this.ctx.storage.sql
+          .exec<{ note: string }>("SELECT note FROM tracker_sent ORDER BY idx ASC")
+          .toArray()
+      : [];
+    const projectsRow = tablesExist
+      ? this.ctx.storage.sql
+          .exec<{ state: string }>("SELECT state FROM projects_meta WHERE id = 1")
+          .toArray()[0]
+      : undefined;
+
+    let tracker = parseTrackerSqlStrict(metaRow, sentRows);
+    let projects = parseProjectsSqlStrict(projectsRow);
+
+    if (hasLegacy) {
+      const legacy = parseLegacyDashboardStrict(rawLegacyTracker, rawLegacyProjects);
+      this.ctx.storage.transactionSync(() => {
+        if (tracker === undefined && legacy.tracker !== undefined) {
+          this.writeTrackerMeta(legacy.tracker);
+          for (const note of legacy.tracker.sent) {
+            this.ctx.storage.sql.exec("INSERT INTO tracker_sent (note) VALUES (?)", JSON.stringify(note));
+          }
+          tracker = legacy.tracker;
+        }
+        if (projects === undefined && legacy.projects !== undefined) {
+          this.writeProjectsMeta(legacy.projects);
+          projects = legacy.projects;
+        }
+        if (rawLegacyTracker !== undefined) this.ctx.storage.kv.delete("tracker");
+        if (rawLegacyProjects !== undefined) this.ctx.storage.kv.delete("projects");
+      });
+    }
+
+    this.cache = {
+      tracker: tracker ?? TrackerModel.initial,
+      projects: projects ?? Projects.initial,
+    };
     return this.cache;
   }
 
   async getState(): Promise<DashboardState> {
-    return this.ensureLoaded();
+    return this.ensureLoaded(false);
   }
 
-  async applyEvent(payload: unknown, by: string): Promise<EventResult> {
+  async purgeSmoke(): Promise<void> {
+    this.cache = undefined;
+    this.tablesReady = false;
+    await this.ctx.storage.deleteAll();
+  }
+
+  async alarm(): Promise<void> {
+    this.cache = undefined;
+    this.tablesReady = false;
+    await this.ctx.storage.deleteAll();
+  }
+
+  async applyEvent(room: string, payload: unknown, by: string): Promise<EventResult> {
     if (!isRecord(payload)) {
       return { ok: false, status: 400, error: "body must be a JSON object" };
     }
     const target = payload.target === undefined ? "tracker" : payload.target;
-    const current = this.ensureLoaded();
+    const current = this.ensureLoaded(true);
     if (target === "projects") {
       const event = Projects.parseEvent(payload.event);
       if (event === undefined) {
         return { ok: false, status: 400, error: "not a well-formed projects event" };
+      }
+      const forbidden = authorizeProjectsEvent(current.tracker, event, by);
+      if (forbidden !== undefined) {
+        return { ok: false, status: 403, error: forbidden };
       }
       if (!Projects.enabled(current.projects, event)) {
         return { ok: false, status: 409, error: `${event.type} is not allowed for projects` };
@@ -171,8 +279,11 @@ export class TrackerDO extends DurableObject {
       const next = Projects.step(current.projects, event);
       try {
         this.ctx.storage.transactionSync(() => {
-          this.ctx.storage.kv.put("projects", next);
+          this.writeProjectsMeta(next);
         });
+        if (room.startsWith("smoke-")) {
+          await this.ctx.storage.setAlarm(Date.now() + SMOKE_TTL_MS);
+        }
       } catch (error) {
         this.cache = undefined;
         throw error;
@@ -187,14 +298,24 @@ export class TrackerDO extends DurableObject {
     if (event === undefined) {
       return { ok: false, status: 400, error: "not a well-formed tracker event" };
     }
+    const forbidden = authorizeTrackerEvent(event, by);
+    if (forbidden !== undefined) {
+      return { ok: false, status: 403, error: forbidden };
+    }
     if (!TrackerModel.enabled(current.tracker, event, by)) {
       return { ok: false, status: 409, error: `${event.type} is not allowed` };
     }
     const notified = TrackerModel.step(current.tracker, event, by);
     try {
       this.ctx.storage.transactionSync(() => {
-        this.ctx.storage.kv.put("tracker", notified.state);
+        this.writeTrackerMeta(notified.state);
+        for (const note of notified.out) {
+          this.ctx.storage.sql.exec("INSERT INTO tracker_sent (note) VALUES (?)", JSON.stringify(note));
+        }
       });
+      if (room.startsWith("smoke-")) {
+        await this.ctx.storage.setAlarm(Date.now() + SMOKE_TTL_MS);
+      }
     } catch (error) {
       this.cache = undefined;
       throw error;
@@ -206,45 +327,64 @@ export class TrackerDO extends DurableObject {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/") {
-      return new Response(inspectorHtml, { headers: htmlHeaders });
-    }
-    if (request.method === "GET" && url.pathname === "/api/health") {
-      return jsonResponse({ ok: true, example: "dashboard" });
-    }
-    const room = url.searchParams.get("room") ?? "default";
-    if (!SAFE_ROOM.test(room)) {
-      return jsonResponse({ ok: false, error: "invalid room" }, 400);
-    }
-    const stub = env.TRACKER.getByName(room);
-    if (request.method === "GET" && url.pathname === "/api/state") {
-      return jsonResponse(await stub.getState());
-    }
-    if (request.method === "POST" && url.pathname === "/api/events") {
-      senderTokens ??= parseSenderTokens(env.SENDER_TOKENS);
-      if (senderTokens instanceof TypeError) {
-        return jsonResponse({ ok: false, error: senderTokens.message }, 500);
+    try {
+      const url = new URL(request.url);
+      if (request.method === "GET" && url.pathname === "/") {
+        return new Response(inspectorHtml, { headers: htmlHeaders });
       }
-      const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-      const by = token === undefined ? undefined : senderTokens.get(token);
-      if (by === undefined) {
-        return jsonResponse({ ok: false, error: "sign in with Authorization: Bearer <token>" }, 401);
+      if (request.method === "GET" && url.pathname === "/api/health") {
+        return jsonResponse({ ok: true, example: "dashboard" });
       }
-      const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
-      if (!parsed.ok) {
-        return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      const room = url.searchParams.get("room") ?? "default";
+      if (!SAFE_ROOM.test(room)) {
+        return jsonResponse({ ok: false, error: "invalid room" }, 400);
       }
-      const body = parsed.data;
-      if (isRecord(body) && Object.hasOwn(body, "by")) {
-        return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
+      if (request.method === "GET" && url.pathname === "/api/state") {
+        const auth = await authenticateDashboardSender(env.SENDER_TOKENS, request.headers.get("authorization"));
+        if (!auth.ok) {
+          return jsonResponse({ ok: false, error: auth.error }, auth.status);
+        }
+        return jsonResponse(await env.TRACKER.getByName(room).getState());
       }
-      const result = await stub.applyEvent(body, by);
-      if (!result.ok) {
-        return jsonResponse({ ok: false, error: result.error }, result.status);
+      if (request.method === "DELETE" && url.pathname === "/api/state") {
+        const auth = await authenticateDashboardSender(env.SENDER_TOKENS, request.headers.get("authorization"));
+        if (!auth.ok) {
+          return jsonResponse({ ok: false, error: auth.error }, auth.status);
+        }
+        if (!room.startsWith("smoke-")) {
+          return jsonResponse({ ok: false, error: "only smoke rooms may be deleted" }, 403);
+        }
+        await env.TRACKER.getByName(room).purgeSmoke();
+        return jsonResponse({ ok: true, purged: room });
       }
-      return jsonResponse(result);
+      if (request.method === "POST" && url.pathname === "/api/events") {
+        const auth = await authenticateDashboardSender(env.SENDER_TOKENS, request.headers.get("authorization"));
+        if (!auth.ok) {
+          return jsonResponse({ ok: false, error: auth.error }, auth.status);
+        }
+        if (!isJsonContentType(request.headers.get("content-type"))) {
+          return jsonResponse({ ok: false, error: "send application/json" }, 415);
+        }
+        const parsed = await readJsonBounded(request, MAX_BODY_BYTES);
+        if (!parsed.ok) {
+          return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+        }
+        const body = parsed.data;
+        if (isRecord(body) && Object.hasOwn(body, "by")) {
+          return jsonResponse({ ok: false, error: "the sender comes from sign-in, not from the body" }, 400);
+        }
+        const result = await env.TRACKER.getByName(room).applyEvent(room, body, auth.by);
+        if (!result.ok) {
+          return jsonResponse({ ok: false, error: result.error }, result.status);
+        }
+        return jsonResponse(result);
+      }
+      return jsonResponse({ error: "not found" }, 404);
+    } catch (error) {
+      if (error instanceof CorruptStateError) {
+        return jsonResponse({ ok: false, error: "corrupt persisted state" }, 500);
+      }
+      return jsonResponse({ ok: false, error: "internal server error" }, 500);
     }
-    return jsonResponse({ error: "not found" }, 404);
   },
 } satisfies ExportedHandler<DashboardWorkerEnv>;

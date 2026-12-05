@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
 import { eventsRoute, snapshotRoute, streamRoute } from "../gen/server.ts";
+import { CorruptStateError, isJsonContentType, parseLegacyTodoStrict, parseTodoSqlStrict } from "./lib.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
@@ -180,5 +181,55 @@ test(
         { id: "item-3", title: "Burst two", done: false, deleted: false },
       ],
     });
+
+    const jsonlRejected = yield* Effect.promise(() =>
+      fetch(eventsUrl, {
+        method: "POST",
+        headers: { "content-type": "application/jsonl" },
+        body: JSON.stringify({
+          type: "request",
+          client: "alice",
+          seq: 5,
+          op: { tag: "Remove", id: "item-1" },
+        }),
+      }),
+    );
+    expect(jsonlRejected.status).toBe(415);
+
+    const deleteNormal = yield* HttpClient.del(`${base}/api/smoke?room=${encodeURIComponent(room)}`);
+    expect(deleteNormal.status).toBe(403);
+    yield* deleteNormal.text;
+
+    const smokeRoom = `smoke-${Date.now()}`;
+    const smokeCreate = yield* HttpClient.post(`${base}${eventsRoute.path}?room=${encodeURIComponent(smokeRoom)}`, {
+      body: HttpBody.jsonUnsafe({
+        type: "request",
+        client: "smoke",
+        seq: 1,
+        op: { tag: "Create", id: "s1", title: "Smoke" },
+      }),
+    });
+    expect(smokeCreate.status).toBe(200);
+    yield* smokeCreate.text;
+    const smokePurge = yield* HttpClient.del(`${base}/api/smoke?room=${encodeURIComponent(smokeRoom)}`);
+    expect(smokePurge.status).toBe(200);
+    yield* smokePurge.text;
+    const afterPurge = yield* HttpClient.get(`${base}${snapshotRoute.path}?room=${encodeURIComponent(smokeRoom)}`);
+    expect(afterPurge.status).toBe(200);
+    expect(yield* afterPurge.json).toEqual({ version: 0, todos: [] });
+  }),
+);
+
+test(
+  'fails closed on corrupt SQLite/KV todo state and enforces exact JSON media types (spec/server.md, "The server holds the list, its version and a log of every request it answered")',
+  Effect.gen(function* () {
+    expect(() => parseTodoSqlStrict({ version: 1, todos: "{bad" }, [])).toThrow(CorruptStateError);
+    expect(() => parseTodoSqlStrict({ version: 99, todos: "[]" }, [])).toThrow(CorruptStateError);
+    expect(() =>
+      parseTodoSqlStrict(undefined, [{ client: "a", seq: 1, op: "{}", ok: 1 }]),
+    ).toThrow(CorruptStateError);
+    expect(() => parseLegacyTodoStrict({ version: -1, todos: [], log: [] })).toThrow(CorruptStateError);
+    expect(isJsonContentType("Application/JSON; charset=utf-8")).toBe(true);
+    expect(isJsonContentType("application/jsonl")).toBe(false);
   }),
 );

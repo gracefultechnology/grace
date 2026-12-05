@@ -484,8 +484,8 @@ describe("depot", () => {
     const began = Date.now();
     expect([await pullPool(want, new Promise(() => undefined), 300), Date.now() - began < 5_000]).toEqual([nothing, true]);
     const cancelledAt = Date.now();
-    expect([await pullPool(want, Promise.resolve(), 8_000), Date.now() - cancelledAt < 4_000]).toEqual([nothing, true]);
-    await sleep(Math.max(0, cancelledAt + 8_500 - Date.now()));
+    expect([await pullPool(want, Promise.resolve(), 1_200), Date.now() - cancelledAt < 800]).toEqual([nothing, true]);
+    await sleep(Math.max(0, cancelledAt + 1_500 - Date.now()));
     release();
     await other;
   }, 60_000);

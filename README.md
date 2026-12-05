@@ -312,7 +312,7 @@ The format is in the [spec reference](SPEC.md#writing-a-spec).
 
 ### 2. Sync and check
 
-Ask the agent to sync: it follows the [`sync` skill](.agents/skills/sync/SKILL.md).
+Ask the agent to sync: it follows [AGENTS.md](AGENTS.md) and [SPEC.md](SPEC.md).
 
 ```mermaid
 flowchart LR
@@ -341,7 +341,7 @@ in place of `machine()`, over a `KeyValueStore` layer (`layerFileSystem`,
 `layerStorage` or `layerMemory`). A React component reads and drives a
 `Machine` with `useMachine` from `gen/<name>.react.ts`. If the spec uses a
 sender parameter named `by`, authenticate that sender in your shell and pass
-it separately ([`shell` skill](.agents/skills/shell/SKILL.md)).
+it separately ([SPEC.md](SPEC.md#proofs-receipts-and-senders)).
 
 `pnpm dev` keeps the app on `localhost`. Studio's App drawer finds the app where a dev server of the project answers on this computer (on Vite's ports 5173 to 5192, whoever started it, or where Studio started it), looking when the drawer opens, when Studio starts or stops the app, and when you ask it to look again, and shows how a device opens it: while it answers on the network, as under `pnpm cli device`, its address and a QR code; otherwise the `pnpm cli device` commands for a phone, the iOS Simulator and an Android emulator. While the app is on the network over http, the simulator commands reuse that server; over https they start one of their own on `127.0.0.1`. Studio never puts the app on the network itself.
 
@@ -349,8 +349,8 @@ Studio prints its address (`studio: http://localhost:4321/…`, or the next free
 
 | Write | In | Following |
 |---|---|---|
-| HTTP, storage and other I/O | `src/*.vibe` | the [`shell` skill](.agents/skills/shell/SKILL.md) |
-| The interface: components that read the state and send events through hooks over `Machine` | `src/*.tsx`, on `@repo/ui` and the design tokens | the [`design` skill](.agents/skills/design/SKILL.md) |
+| HTTP, storage and other I/O | `src/*.vibe` | [AGENTS.md](AGENTS.md#the-stack) |
+| The interface: components that read the state and send events through hooks over `Machine` | `src/*.tsx`, on `@repo/ui` and the design tokens | [AGENTS.md](AGENTS.md#the-stack) |
 | Logic Quint cannot express, such as a loop | `src/*.ts` with `//@` contracts | the [`prove` skill](.agents/skills/prove/SKILL.md) |
 | Whole-journey tests | `test/*.test.{vibe,tsx}` | [AGENTS.md, "Tests"](AGENTS.md#tests) |
 | A driver, when the shell keeps the machine's state itself, through which `check` compares the application with the spec | `test/drivers/<name>.ts` | [SPEC.md, "Conformance"](SPEC.md#conformance) |

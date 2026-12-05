@@ -34,11 +34,11 @@ export function route<I extends Endpoint, In, Ev extends { readonly type: string
 ): Route<I, Proof, Undecoded | Refused, Needs> {
   const endpoint = bound.instance
   const sends = (event: Ev): event is Sends<I, Ev> => event.type === endpoint.does
-  const sentAs = (by: Sender<string>): by is Sender<I["as"]> => by === endpoint.as
+  const hasRole = (actor: string): actor is I["as"] => actor === endpoint.as
   return {
     endpoint,
     effect answer(by) {
-      if (!sentAs(by)) throw new NotThisSender({ path: endpoint.path, as: endpoint.as })
+      if (!hasRole(by)) throw new NotThisSender({ path: endpoint.path, as: endpoint.as })
       const event = try decode({ type: endpoint.does })
       if (!sends(event)) return try die(`${endpoint.path} decoded another event than ${endpoint.does}`)
       const proof = try send(event, by)

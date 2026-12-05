@@ -7,7 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { lasting } from "./installed.ts";
 import { stamp } from "./run.ts";
-import { vibestackCommand } from "./skill-links.ts";
+import { shellQuote, vibestackCommand } from "./skill-links.ts";
 
 type BrowserInstall = "both" | "full" | "shell";
 
@@ -50,8 +50,6 @@ async function run(cwd: string, command: string, args: string[], stdout: NodeJS.
   if (result.stopped || result.status !== 0) throw new Error(result.stopped ?? `${command} ${args.join(" ")} exited ${result.status}`);
 }
 
-const shellWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
-
 /**
  * Who runs `install-deps`, the arguments of Playwright's command that installs packages as root and otherwise through
  * sudo: the check, when that needs no password; the check on this terminal, where sudo can ask for one; or the person,
@@ -59,7 +57,7 @@ const shellWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${
  */
 export function depsInstaller(host: { linux: boolean; root: boolean; terminal: boolean; passwordlessSudo: () => boolean }, installDeps: string[]): { by: "check" } | { by: "terminal" } | { by: "person"; command: string } {
   if (!host.linux || host.root || host.passwordlessSudo()) return { by: "check" };
-  return host.terminal ? { by: "terminal" } : { by: "person", command: ["sudo", ...installDeps].map(shellWord).join(" ") };
+  return host.terminal ? { by: "terminal" } : { by: "person", command: ["sudo", ...installDeps].map(shellQuote).join(" ") };
 }
 
 async function attached(cwd: string, command: string, args: string[]) {
@@ -81,13 +79,49 @@ async function installDeps(cwd: string, cli: string) {
   throw new Error(`Chromium cannot launch without system libraries that need root, and sudo has no terminal to ask for a password on: run \`${installer.command}\`, then \`${vibestackCommand("doctor --install")}\``);
 }
 
-function chromiumVerificationFiles(mode: BrowserInstall, fullExecutable?: string): string[] | undefined {
+export const MISSING_PLAYWRIGHT_MESSAGE =
+  'Playwright is not installed; add "playwright" to devDependencies (e.g. `pnpm add -D playwright`) to install Chromium, or skip the explore stage.';
+
+/** Locate an installed `playwright` package directory, searching `cwd` first and then beside Vibestack. */
+export function resolvePlaywrightDir(cwd = process.cwd(), options?: { searchSelf?: boolean }): string | undefined {
+  const bases = [path.join(path.resolve(cwd), "package.json")];
+  if (options?.searchSelf !== false) bases.push(import.meta.url);
+  for (const base of bases) {
+    try {
+      return path.dirname(createRequire(base).resolve("playwright/package.json"));
+    } catch { /* try next search root */ }
+  }
+  return undefined;
+}
+
+async function loadPlaywrightChromium(pwDir: string): Promise<{ executablePath(): string }> {
+  const entry = path.join(pwDir, "index.mjs");
+  const mod = (fs.existsSync(entry)
+    ? await import(pathToFileURL(entry).href)
+    : await import("playwright")) as { chromium: { executablePath(): string } };
+  return mod.chromium;
+}
+
+function playwrightBrowsersRoot(fullExecutable: string): { baseDir: string; revision?: string } | undefined {
+  for (let dir = path.dirname(fullExecutable); ; dir = path.dirname(dir)) {
+    const match = /^chromium-(\d+)$/.exec(path.basename(dir));
+    if (match) return { baseDir: path.dirname(dir), revision: match[1] };
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+  }
+}
+
+export function chromiumVerificationFiles(mode: BrowserInstall, fullExecutable?: string, cwd = process.cwd()): string[] | undefined {
   if (mode === "shell") {
-    const browsersJson = findPlaywrightBrowsersJson();
+    const browsersJson = findPlaywrightBrowsersJson(cwd);
     if (!browsersJson || !fs.existsSync(browsersJson)) return undefined;
-    const baseDir = fullExecutable ? path.dirname(path.dirname(path.dirname(fullExecutable))) : undefined;
+    const located = fullExecutable ? playwrightBrowsersRoot(fullExecutable) : undefined;
+    const baseDir = located?.baseDir ?? (fullExecutable ? path.dirname(path.dirname(path.dirname(fullExecutable))) : undefined);
     if (baseDir && fs.existsSync(baseDir)) {
-      const headlessDir = fs.readdirSync(baseDir).find((name) => name.startsWith("chromium_headless_shell-"));
+      const entries = fs.readdirSync(baseDir);
+      const preferred = located?.revision ? `chromium_headless_shell-${located.revision}` : undefined;
+      const headlessDir = (preferred && entries.includes(preferred) ? preferred : undefined)
+        ?? entries.filter((name) => name.startsWith("chromium_headless_shell-")).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
       if (headlessDir) {
         const shellRoot = path.join(baseDir, headlessDir);
         const candidates = [
@@ -97,6 +131,7 @@ function chromiumVerificationFiles(mode: BrowserInstall, fullExecutable?: string
           path.join(shellRoot, "chrome-headless-shell-mac-arm64", "chrome-headless-shell"),
           path.join(shellRoot, "chrome-headless-shell-mac-x64", "chrome-headless-shell"),
           path.join(shellRoot, "chrome-mac", "headless_shell"),
+          path.join(shellRoot, "chrome-headless-shell-win64", "chrome-headless-shell.exe"),
         ];
         const found = candidates.find((candidate) => fs.existsSync(candidate));
         if (found) return [found];
@@ -106,7 +141,7 @@ function chromiumVerificationFiles(mode: BrowserInstall, fullExecutable?: string
   }
   if (!fullExecutable || !fs.existsSync(fullExecutable)) return undefined;
   if (mode === "full") return [fullExecutable];
-  const shellFiles = chromiumVerificationFiles("shell", fullExecutable);
+  const shellFiles = chromiumVerificationFiles("shell", fullExecutable, cwd);
   return shellFiles ? [fullExecutable, ...shellFiles] : undefined;
 }
 
@@ -114,9 +149,12 @@ function verificationKey(mode: BrowserInstall, files: readonly string[]): string
   return `chromium-verified:${mode}:${process.platform}:${process.arch}:${os.release()}:${files.join("\0")}`;
 }
 
-export async function isChromiumVerified(mode: BrowserInstall): Promise<boolean> {
-  const fullExecutable = await chromiumPath().catch(() => undefined);
-  const files = chromiumVerificationFiles(mode, fullExecutable);
+export async function isChromiumVerified(mode: BrowserInstall, cwd = process.cwd()): Promise<boolean> {
+  const fullExecutable = await resolveChromiumPath(cwd);
+  return verifiedChromiumFiles(mode, chromiumVerificationFiles(mode, fullExecutable, cwd));
+}
+
+function verifiedChromiumFiles(mode: BrowserInstall, files: string[] | undefined): boolean {
   if (!files) return false;
   if (process.env.VIBESTACK_CHROMIUM_CACHE_HIT === "true" || process.env.VIBESTACK_CHROMIUM_CACHE_HIT === "1") {
     return true;
@@ -125,8 +163,7 @@ export async function isChromiumVerified(mode: BrowserInstall): Promise<boolean>
   return value === "ok";
 }
 
-function recordChromiumVerified(mode: BrowserInstall, fullExecutable?: string): void {
-  const files = chromiumVerificationFiles(mode, fullExecutable);
+function recordChromiumVerified(mode: BrowserInstall, files: string[] | undefined): void {
   if (!files) return;
   const { keep } = lasting(verificationKey(mode, files), files);
   keep("ok");
@@ -146,14 +183,15 @@ async function probeChromium(mode: BrowserInstall, cwd: string, playwright: stri
 
 /** Checks whether the requested Chromium binary is already installed and launchable without re-running `playwright install`. */
 export async function checkChromiumReady(mode: BrowserInstall, cwd = process.cwd()): Promise<boolean> {
-  if (await isChromiumVerified(mode)) return true;
-  const fullExecutable = await chromiumPath().catch(() => undefined);
-  const files = chromiumVerificationFiles(mode, fullExecutable);
+  const playwright = resolvePlaywrightDir(cwd);
+  if (!playwright) return false;
+  const fullExecutable = await resolveChromiumPath(cwd, { resolvePlaywright: () => playwright });
+  const files = chromiumVerificationFiles(mode, fullExecutable, cwd);
   if (!files) return false;
+  if (verifiedChromiumFiles(mode, files)) return true;
   try {
-    const playwright = path.dirname(createRequire(import.meta.url).resolve("playwright/package.json"));
     await probeChromium(mode, cwd, playwright);
-    recordChromiumVerified(mode, fullExecutable);
+    recordChromiumVerified(mode, files);
     return true;
   } catch {
     return false;
@@ -161,12 +199,17 @@ export async function checkChromiumReady(mode: BrowserInstall, cwd = process.cwd
 }
 
 /** Installs the Chromium of Vibestack's own Playwright, which explore and `doctor` look for, and the system libraries it fails to launch without. */
-export async function installChromium(mode: BrowserInstall, cwd = process.cwd()) {
-  if (await isChromiumVerified(mode)) return;
-  const playwright = path.dirname(createRequire(import.meta.url).resolve("playwright/package.json"));
+export async function installChromium(
+  mode: BrowserInstall,
+  cwd = process.cwd(),
+  options?: { resolvePlaywright?: (dir: string) => string | undefined },
+) {
+  const playwright = (options?.resolvePlaywright ?? resolvePlaywrightDir)(cwd);
+  if (!playwright) throw new Error(MISSING_PLAYWRIGHT_MESSAGE);
   const cli = path.join(playwright, "cli.js");
-  const fullExecutable = await chromiumPath().catch(() => undefined);
-  const existingFiles = chromiumVerificationFiles(mode, fullExecutable);
+  const fullExecutable = await resolveChromiumPath(cwd, { resolvePlaywright: () => playwright });
+  const existingFiles = chromiumVerificationFiles(mode, fullExecutable, cwd);
+  if (verifiedChromiumFiles(mode, existingFiles)) return;
   if (!existingFiles) {
     const flags = mode === "full" ? ["--no-shell"] : mode === "shell" ? ["--only-shell"] : [];
     await run(cwd, process.execPath, [cli, "install", "chromium", ...flags]);
@@ -180,7 +223,7 @@ export async function installChromium(mode: BrowserInstall, cwd = process.cwd())
     await installDeps(cwd, cli);
     await probeChromium(mode, cwd, playwright);
   }
-  recordChromiumVerified(mode, await chromiumPath().catch(() => fullExecutable));
+  recordChromiumVerified(mode, chromiumVerificationFiles(mode, fullExecutable, cwd));
 }
 
 export async function prepareChromiumShell(): Promise<boolean> {
@@ -191,15 +234,23 @@ export async function prepareChromiumShell(): Promise<boolean> {
   return true;
 }
 
-function findPlaywrightBrowsersJson(): string | undefined {
+function findPlaywrightBrowsersJson(cwd = process.cwd(), pwDir = resolvePlaywrightDir(cwd)): string | undefined {
   try {
-    const req = createRequire(import.meta.url);
-    let coreEntry: string;
-    try {
-      coreEntry = createRequire(req.resolve("playwright/package.json")).resolve("playwright-core");
-    } catch {
-      coreEntry = req.resolve("playwright-core");
+    let coreEntry: string | undefined;
+    if (pwDir) {
+      try {
+        coreEntry = createRequire(path.join(pwDir, "package.json")).resolve("playwright-core");
+      } catch { /* fall through */ }
     }
+    if (!coreEntry) {
+      for (const base of [path.join(path.resolve(cwd), "package.json"), import.meta.url]) {
+        try {
+          coreEntry = createRequire(base).resolve("playwright-core");
+          break;
+        } catch { /* try next */ }
+      }
+    }
+    if (!coreEntry) return undefined;
     for (let dir = path.dirname(coreEntry); ; dir = path.dirname(dir)) {
       const candidate = path.join(dir, "browsers.json");
       if (fs.existsSync(candidate)) return candidate;
@@ -211,11 +262,16 @@ function findPlaywrightBrowsersJson(): string | undefined {
   }
 }
 
-async function chromiumPath(): Promise<string> {
-  const browsersJson = findPlaywrightBrowsersJson();
+async function chromiumPath(
+  cwd = process.cwd(),
+  resolvePlaywright: (dir: string) => string | undefined = resolvePlaywrightDir,
+): Promise<string | undefined> {
+  const pwDir = resolvePlaywright(cwd);
+  if (!pwDir) return undefined;
+  const browsersJson = findPlaywrightBrowsersJson(cwd, pwDir);
   if (browsersJson) {
     const rawBrowsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH ?? "";
-    const resolvedBrowsersPath = rawBrowsersPath && rawBrowsersPath !== "0" ? path.resolve(process.cwd(), rawBrowsersPath) : rawBrowsersPath;
+    const resolvedBrowsersPath = rawBrowsersPath && rawBrowsersPath !== "0" ? path.resolve(cwd, rawBrowsersPath) : rawBrowsersPath;
     const keyStamp = JSON.stringify([
       stamp([browsersJson]),
       resolvedBrowsersPath,
@@ -229,16 +285,19 @@ async function chromiumPath(): Promise<string> {
     ]);
     const { value, keep } = lasting(`playwright-chromium ${browsersJson}`, [browsersJson], keyStamp);
     if (value) return value;
-    const resolved = (await import("playwright")).chromium.executablePath();
+    const resolved = (await loadPlaywrightChromium(pwDir)).executablePath();
     if (resolved) keep(resolved);
     return resolved;
   }
-  return (await import("playwright")).chromium.executablePath();
+  return (await loadPlaywrightChromium(pwDir)).executablePath();
 }
 
-export async function resolveChromiumPath(): Promise<string | undefined> {
+export async function resolveChromiumPath(
+  cwd = process.cwd(),
+  options?: { resolvePlaywright?: (dir: string) => string | undefined },
+): Promise<string | undefined> {
   try {
-    return await chromiumPath();
+    return await chromiumPath(cwd, options?.resolvePlaywright ?? resolvePlaywrightDir);
   } catch {
     return undefined;
   }
@@ -258,6 +317,7 @@ export async function chromiumForExplore(): Promise<NodeJS.ProcessEnv> {
   const hosted = hostedVerify();
   if (hosted && fs.lstatSync(hosted.directory, { throwIfNoEntry: false })?.isDirectory()) {
     const executable = await chromiumPath();
+    if (!executable) return {};
     if (!fullReady(readinessPath(hosted.directory, executable), executable)) {
       await run(hosted.workspace, "flock", ["--no-fork", hosted.lock, process.execPath, import.meta.filename], process.stderr);
     }
@@ -271,6 +331,7 @@ if (import.meta.main) {
   const hosted = hostedVerify();
   if (!hosted || !fs.lstatSync(hosted.directory, { throwIfNoEntry: false })?.isDirectory()) throw new Error("Chromium shell setup is required");
   const executable = await chromiumPath();
+  if (!executable) throw new Error(MISSING_PLAYWRIGHT_MESSAGE);
   const ready = readinessPath(hosted.directory, executable);
   if (!fullReady(ready, executable)) {
     await installChromium("full", hosted.workspace);

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { installChromium, prepareChromiumShell } from "./chromium.ts";
-import { cacheDirectory, loadConfig } from "./config.ts";
+import { cacheDirectory, loadConfig, ownerConfigFor } from "./config.ts";
 import { conformance, type Machine } from "./conform.ts";
 import { explore } from "./explore.ts";
 import { readSpecs } from "./parse.ts";
@@ -16,12 +16,13 @@ import { platformClass, type PackRemote } from "./remote/packs.ts";
 import { harvest, pullPool, seedPool } from "./remote/warm.ts";
 import { findBin, onPath, startAttached } from "./run.ts";
 import { simulation, type Simulation } from "./simulate.ts";
+import { getTarget } from "./targets/index.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
-import { holding } from "./kinds.ts";
-import { generated, instantiated, mirrorGen, typecheckAll } from "./units.ts";
+import { holding, type Held } from "./kinds.ts";
+import { emitTargetOwners, generated, instantiated, mirrorGen, publishGen, typecheckAll } from "./units.ts";
 import { resolvePackageAssets } from "./skill-links.ts";
 import { type ReleasePackage, versionedReleaseTarballUrl } from "./upgrade.ts";
-import { allDone, codeDirs, manifest, packageScripts, writeTypecheckReceipt, type Reported } from "./util.ts";
+import { allDone, codeDirs, fileDigest, manifest, packageScripts, writeTypecheckReceipt, type Reported } from "./util.ts";
 import type { Model } from "./gen.ts";
 import type { Spec } from "./parse.ts";
 
@@ -113,14 +114,21 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
     const loaded = fs.mkdtempSync(path.join(cache, "conformance-"));
     try {
       const models = new Map<string, Model>();
-      const typed = typecheckAll(memory, specs, root);
+      const heldMap = new Map<string, Held>();
+      const staged = new Map<string, string>();
+      const typed = typecheckAll(memory, specs, root, staged);
       const started: { model: Model; domain: any; simulated: Promise<Simulation> }[] = [];
       fs.writeFileSync(path.join(loaded, "package.json"), '{"type":"module"}\n');
       for (const spec of specs) {
         const ir = await typed.get(spec.name)!;
-        const generatedModel = generated(root, spec, ir, models);
+        const generatedModel = generated(root, spec, ir, models, staged);
         const kinds = new Map([...models.values()].flatMap((m) => (m.kind ? [[m.name, m.kind] as const] : [])));
-        const model = spec.instances.length ? instantiated(root, spec, generatedModel, await holding(memory, spec, specs, generatedModel, kinds)) : generatedModel;
+        let model = generatedModel;
+        if (spec.instances.length) {
+          const held = await holding(memory, spec, specs, generatedModel, kinds);
+          heldMap.set(spec.name, held);
+          model = instantiated(root, spec, generatedModel, held, staged);
+        }
         models.set(spec.name, model);
         const file = path.join(loaded, `${spec.name}.ts`);
         fs.writeFileSync(file, model.ts);
@@ -131,7 +139,9 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
         simulated.catch(() => {});
         started.push({ model, domain, simulated });
       }
-      mirrorGen(root, specs);
+      publishGen(root, staged, false);
+      mirrorGen(root, specs, undefined, staged, models);
+      await emitTargetOwners(root, specs, models, undefined, heldMap);
       const settled = await allDone(started.map((s) => s.simulated));
       for (let i = 0; i < started.length; i++) {
         const { model, domain } = started[i];
@@ -146,14 +156,24 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
         throw new Error(`no simulatable state machine named "${moduleName}" (available: ${known || "none"})`);
       }
       const wrote = new Map<string, string>();
-      attemptResults.push(...await mapCodeDirs(root, (dir) => conformance(
-        path.join(root, dir),
-        machines,
-        packageScripts(path.join(root, dir)),
-        (key, ran, keep) => remembered(memory, entry(root, "traces", dir, { inputs: key }), ran, keep),
-        wrote,
-        mode,
-      )));
+      attemptResults.push(...await mapCodeDirs(root, (dir) => {
+        const ownerCfg = ownerConfigFor(root, dir);
+        const backend = getTarget(ownerCfg.lang);
+        return conformance(
+          path.join(root, dir),
+          machines,
+          packageScripts(path.join(root, dir)),
+          (key, ran, keep) => remembered(memory, entry(root, "traces", dir, { inputs: key }), ran, keep),
+          wrote,
+          mode,
+          {
+            owner: ownerCfg,
+            inputFingerprint: backend?.inputFingerprint
+              ? (kind, m) => backend.inputFingerprint!(path.join(root, dir), kind, m)
+              : undefined,
+          },
+        );
+      }));
       return attemptResults;
     } finally {
       fs.rmSync(loaded, { recursive: true, force: true });
@@ -166,12 +186,17 @@ export async function runConformanceCommand(root: string, moduleName?: string, m
 
 export async function runExploreCommand(root: string, mode: TestProfile = "normal", lockProject?: (root: string, cache?: string) => () => void): Promise<boolean> {
   const results = await runLockedCommand(root, mode, lockProject, (memory) =>
-    mapCodeDirs(root, (dir) => explore(
-      path.join(root, dir),
-      (key, ran, keep) => remembered(memory, entry(root, "explore", dir, { inputs: key }), ran, keep),
-      mode,
-      root,
-    )));
+    mapCodeDirs(root, (dir) => {
+      const ownerCfg = ownerConfigFor(root, dir);
+      if (ownerCfg.stages.explore === "skip") return Promise.resolve([]);
+      return explore(
+        path.join(root, dir),
+        (key, ran, keep) => remembered(memory, entry(root, "explore", dir, { inputs: key }), ran, keep),
+        mode,
+        root,
+        { owner: ownerCfg },
+      );
+    }));
 
   if (!results.length) {
     console.log("- explore   no explorable pages found");
@@ -287,7 +312,6 @@ async function runCiPrecomputeSimulations(root: string, args: string[], prepareS
     ? fs.globSync("simulate-*.json.*", { cwd: cacheDir })
       .filter((name) => aggregate(name) && fs.lstatSync(path.join(cacheDir, name)).isFile())
     : [];
-  const fileDigest = (file: string) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
   const restored = new Map<string, string>();
   for (const name of listSimulations()) {
@@ -312,14 +336,24 @@ async function runCiPrecomputeSimulations(root: string, args: string[], prepareS
       if (!(process.env.RESTORED_KEY ?? "").startsWith(prefix)) {
         const key = `${prefix}${process.env.GITHUB_RUN_ID ?? "0"}-${process.env.GITHUB_RUN_ATTEMPT ?? "1"}`;
         const staged = path.join(outParent, "cached-simulation-receipts");
+        let stagedOk = false;
         try {
-          fs.rmSync(staged, { recursive: true, force: true });
-          fs.renameSync(checkpoint, staged);
-          if (path.basename(checkpoint) === "seed") fs.rmSync(path.dirname(checkpoint), { recursive: true, force: true });
+          if (path.resolve(checkpoint) !== path.resolve(staged)) {
+            fs.rmSync(staged, { recursive: true, force: true });
+            fs.renameSync(checkpoint, staged);
+            if (path.basename(checkpoint) === "seed") fs.rmSync(path.dirname(checkpoint), { recursive: true, force: true });
+          }
           transfer = staged;
-          fs.appendFileSync(githubOutput, `cache-key=${key}\ncache-prefix=${prefix}\n`);
+          stagedOk = true;
         } catch (error) {
           console.log(`::warning::Could not stage the simulation cache: ${(error as Error).message}`);
+        }
+        if (stagedOk) {
+          try {
+            fs.appendFileSync(githubOutput, `cache-key=${key}\ncache-prefix=${prefix}\n`);
+          } catch (error) {
+            console.log(`::warning::Could not write simulation cache outputs: ${(error as Error).message}`);
+          }
         }
       }
     }
@@ -442,8 +476,12 @@ async function runCiCache(root: string, args: string[]): Promise<number> {
   }
   const json = rest.includes("--json");
   const timeoutArg = readFlag(rest, "--timeout");
-  const timeoutMs = timeoutArg ? Math.max(1, Number(timeoutArg)) * 1000 : 120_000;
-  if (!Number.isFinite(timeoutMs)) throw new Error(`invalid --timeout: ${timeoutArg}`);
+  let timeoutMs = 120_000;
+  if (timeoutArg !== undefined) {
+    const parsedTimeout = Number(timeoutArg);
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout <= 0) throw new Error(`invalid --timeout: ${timeoutArg}`);
+    timeoutMs = parsedTimeout * 1000;
+  }
   const { apiUrl, token, slug, repoKey } = resolveRemoteCacheConfig(root, rest);
   if (!apiUrl || !token) {
     const reason = !apiUrl ? "TURBO_API (or turbo.json remoteCache.apiUrl) is not configured" : "TURBO_TOKEN is not configured";
@@ -498,11 +536,16 @@ async function runCiPrecomputeProofs(root: string, args: string[], prepareProofR
 
 function runCiTypecheckReceipt(root: string, args: string[]): number {
   const compilerArg = readFlag(args, "--compiler");
-  const compiler: "vibelang" | "tsc" = compilerArg === "tsc" ? "tsc" : compilerArg === undefined || compilerArg === "vibelang"
-    ? (loadConfig(root).stages.types === "tsc" ? "tsc" : "vibelang")
-    : (() => { throw new Error(`spec ci typecheck-receipt: expected --compiler vibelang|tsc (got ${compilerArg})`); })();
   const targetArg = args.find((arg, i) => !arg.startsWith("-") && args[i - 1] !== "--compiler");
   const dir = targetArg ? path.resolve(root, targetArg) : root;
+  let compiler: "vibelang" | "tsc";
+  if (compilerArg === "tsc" || compilerArg === "vibelang") {
+    compiler = compilerArg;
+  } else if (compilerArg === undefined) {
+    compiler = loadConfig(dir).stages.types === "tsc" ? "tsc" : "vibelang";
+  } else {
+    throw new Error(`spec ci typecheck-receipt: expected --compiler vibelang|tsc (got ${compilerArg})`);
+  }
   const wrote = writeTypecheckReceipt(dir, compiler);
   if (!wrote) {
     console.log(`ci typecheck-receipt: skipped (inputs not fingerprintable for ${dir})`);
