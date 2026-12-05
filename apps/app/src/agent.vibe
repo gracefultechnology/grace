@@ -1,8 +1,12 @@
-// spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"
+// spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
 import type { Refusal } from "../gen/app__agentActions.effect.vibe"
-import { brightnessChoice, type DisplayPreferences, muteChoice, volumeChoice } from "../gen/app__preferences.effect.vibe"
+import { brightnessChoice, muteChoice, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { Request } from "../gen/app__request.effect.vibe"
-import type { Event, Workspace, WorkspaceActor } from "../gen/app__workspace.effect.vibe"
+import {
+  openSurfaceAction, setBrightnessAction, setMutedAction, setPaceAction, setTextSizeAction, setVoiceOutputAction, setVolumeAction, showSettingAction, undoSettingAction,
+  type Event, type Workspace, type WorkspaceActor,
+} from "../gen/app__workspace.effect.vibe"
+import { workspaceStep } from "./kinds/agentAction.vibe"
 import type { Action } from "./reply.schema.ts"
 import { websiteAddress } from "./origin.ts"
 
@@ -17,19 +21,18 @@ export service Agent { apply(actions: readonly GraceAction[], request: Request &
 export type Step = { readonly event: Event; readonly by: WorkspaceActor }
 
 const asPerson = (event: Event): Step => ({ event, by: "Person" })
-const preview = (settings: DisplayPreferences) => [asPerson({ type: "changePreferences", settings })]
 
 export function workspaceSteps(action: GraceAction, w: Workspace): readonly Step[] | undefined {
   const session = w.preferences.session
   return match (action) {
-    when { kind: "open", let surface }: [asPerson({ type: "visit", destination: surface })];
-    when { kind: "setTextSize", let size }: preview({ ...session, textSize: size });
-    when { kind: "setPace", let pace }: preview({ ...session, pace });
-    when { kind: "setVolume", let volume }: preview(volumeChoice(session, volume));
-    when { kind: "setMuted", let muted }: preview(muteChoice(session, muted));
-    when { kind: "setBrightness", let brightness }: preview(brightnessChoice(session, brightness));
-    when { kind: "setVoiceOutput", let on }: preview({ ...session, voiceOutput: on });
-    when { kind: "undoSetting" }: [asPerson({ type: "undoPreferences" })];
+    when { kind: "open", let surface }: [workspaceStep(openSurfaceAction, (type) => ({ type, destination: surface }))];
+    when { kind: "setTextSize", let size }: [workspaceStep(setTextSizeAction, (type) => ({ type, settings: { ...session, textSize: size } }))];
+    when { kind: "setPace", let pace }: [workspaceStep(setPaceAction, (type) => ({ type, settings: { ...session, pace } }))];
+    when { kind: "setVolume", let volume }: [workspaceStep(setVolumeAction, (type) => ({ type, settings: volumeChoice(session, volume) }))];
+    when { kind: "setMuted", let muted }: [workspaceStep(setMutedAction, (type) => ({ type, settings: muteChoice(session, muted) }))];
+    when { kind: "setBrightness", let brightness }: [workspaceStep(setBrightnessAction, (type) => ({ type, settings: brightnessChoice(session, brightness) }))];
+    when { kind: "setVoiceOutput", let on }: [workspaceStep(setVoiceOutputAction, (type) => ({ type, settings: { ...session, voiceOutput: on } }))];
+    when { kind: "undoSetting" }: [workspaceStep(undoSettingAction, (type) => ({ type }))];
     when { kind: "navigate", let url }: openWebsite(url, w);
     default: undefined;
   }
@@ -42,9 +45,9 @@ function openWebsite(target: string, w: Workspace): readonly Step[] | undefined 
 }
 
 export const settingSteps = (page: Extract<Event, { type: "chooseSettingsPage" }>["page"], w: Workspace): readonly Step[] => [
-  ...w.device.surface === "DeviceSettings" ? [] : [asPerson({ type: "visit", destination: "DeviceSettings" })],
-  asPerson({ type: "chooseSettingsPage", page })
+  ...visitSteps("DeviceSettings", w),
+  workspaceStep(showSettingAction, (type) => ({ type, page })),
 ]
 
 export const visitSteps = (destination: Extract<Event, { type: "visit" }>["destination"], w: Workspace): readonly Step[] =>
-  w.device.surface === destination ? [] : [asPerson({ type: "visit", destination })]
+  w.device.surface === destination ? [] : [workspaceStep(openSurfaceAction, (type) => ({ type, destination }))]

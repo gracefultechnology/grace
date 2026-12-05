@@ -54,7 +54,7 @@ describe("run links: client and transport", () => {
     expect(refused.said.err).toContain("[remote] no box available: the box is shutting down: its user services are gone");
 
     // A VM over ssh whose user lingers with no user bus is not shutting down: it runs the command, unscoped.
-    const vm = laptopFor({}, { boxEnv: sshEnv });
+    const vm = laptopFor({}, { boxEnv: `BOAT_ID= ${sshEnv}` });
     lingers(vm.home);
     const plain = vm.client(command);
     expect({ code: await plain.code, out: plain.said.out, ran: read(vm.home, "ran") }).toEqual({ code: 0, out: "ran\n", ran: "once\n" });
