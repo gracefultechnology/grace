@@ -1,7 +1,7 @@
 // spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/files.md, "Opening and retrying load the authoritative local library"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/files.md, "A photo taken or a file chosen on the device has its own local source identity"
 import type { Accepted } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState, initial, Machine as Files, machine, type SavedFile, validFile, type ValidFile } from "../gen/app__files.effect.vibe"
+import { canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState, initial, Machine as Files, machine, type SavedFile, validCatalog, type ValidCatalog, validFile, type ValidFile } from "../gen/app__files.effect.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
@@ -109,9 +109,10 @@ export const library = Layer.effect(Library, effect {
     try files.send({ type: "loadForSave", owner: lease }, sentBy("FileHost"))
     const loading = try files.get()
     const catalog = Schema.decodeUnknownEffect(FileCatalog)(try tryPromise(() => actual.list({ lease }))) catch () => undefined
-    const entries = catalog?.entries.flatMap((entry) => entry.source ? [entry.source] : []) ?? []
+    const candidate = catalog?.entries.flatMap((entry) => entry.source ? [entry.source] : []) ?? []
+    const checked: ValidCatalog | undefined = validCatalog(candidate) ? candidate : undefined
     try files.send({ type: "loadCatalog", catalogReport: { owner: lease, generation: loading.generation,
-      entries, succeeded: catalog !== undefined, evidence: catalog ? lease : "" } }, sentBy("FileStore"))
+      entries: checked ?? [], succeeded: catalog !== undefined && checked !== undefined, evidence: catalog && checked ? lease : "" } }, sentBy("FileStore"))
     const library = try files.get()
     if (!library.loaded) return library.feedback
     const validEntries: ValidFile[] = []

@@ -49,8 +49,6 @@ export type GraceDesktopHost = {
   readonly allowExtraOrigins?: readonly string[];
 };
 
-export type DesktopHost = GraceDesktopHost;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }

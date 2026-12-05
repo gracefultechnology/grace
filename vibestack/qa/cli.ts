@@ -692,13 +692,40 @@ async function executeQaRun(
   const allFileResults = new Map<string, VitestFileOutcome>();
   const batchByFile = new Map<string, VitestRunOutcome>();
 
-  for (const batch of plannedBatches) {
+  const runBatch = async (batch: (typeof plannedBatches)[number]) => {
     const pkgRelFiles = batch.files.map((file) => batch.prefix ? file.slice(batch.prefix.length) : file);
     const project = batch.browser && hasBrowserProjectConfig(batch.pkgDir) ? "browser" : undefined;
     const outcome = await runVitestBatch(plan.root, batch.pkgDir, pkgRelFiles, {
       ...(project ? { project } : {}),
       ...(batch.testNamePattern ? { testNamePattern: batch.testNamePattern } : {}),
     });
+    return { batch, outcome };
+  };
+
+  const runPool = async <T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> => {
+    if (items.length === 0) return [];
+    const results = new Array<R>(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(Math.max(1, concurrency), items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await fn(items[index]!);
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  };
+
+  const nodeBatches = plannedBatches.filter((batch) => !batch.browser);
+  const browserBatches = plannedBatches.filter((batch) => batch.browser);
+  const nodeConcurrency = Math.min(4, Math.max(1, os.availableParallelism()));
+  const browserConcurrency = Math.min(2, Math.max(1, Math.floor(os.availableParallelism() / 2)));
+  const [nodeOutcomes, browserOutcomes] = await Promise.all([
+    runPool(nodeBatches, nodeConcurrency, runBatch),
+    runPool(browserBatches, browserConcurrency, runBatch),
+  ]);
+
+  for (const { batch, outcome } of [...nodeOutcomes, ...browserOutcomes]) {
     for (const file of batch.files) batchByFile.set(file, outcome);
     for (const [file, res] of outcome.fileResults) {
       allFileResults.set(file, res);

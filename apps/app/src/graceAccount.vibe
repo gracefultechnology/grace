@@ -2,17 +2,14 @@
 import { sentBy } from "./actors.auth.vibe"
 import { sendBrowserCodeVerify, sendTabletCodeVerify } from "./accountAuth.egress.vibe"
 import {
-  type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, type GracePlan, type MailLeaseUpgradePhase, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
+  type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { checkoutFromResponse, normalizeSubscriptionCode, snapshotFromResponse, type BillingSnapshot } from "@elizaos/cloud"
 import { accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
 import type { AccountRequest, accountRequests, TabletGoogleRead } from "./cloudRequests.vibe"
+import { recordSetupReceipt } from "./receipts.vibe"
 import { activeAccountPlugin, activePrivateView, desktopHost, webView } from "./surfacePlugin.ts"
-
-export function isSetUp(account: GraceAccount | undefined): boolean {
-  return account?.tag !== "GraceSignedOut" && account?.tag !== "GraceDeviceSignedOut" && account?.tag !== "GraceDeviceSignInNeedsCleanup"
-}
 
 const filesScope = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Session = Schema.Struct({ account: Schema.NullOr(Schema.Struct({ id: Schema.NonEmptyString, email: Schema.NullOr(Schema.String) })) })
@@ -261,8 +258,6 @@ export effect function currentManagedMailGrant(scope: { accountId: string; grant
   return link.tag === "GoogleLinkConnected" && link.mail && link.grant === grant
 }
 
-const googlePermissions = { mail: true, calendar: true, sendMail: true, trashMail: true, writeCalendar: true }
-
 effect function connectGoogle(transport: Transport, expectedEmail: string) {
   const response = try accepted(transport, "/api/v1/eliza/google/connect/initiate", "POST", {
     ...googlePermissions, expectedEmail,
@@ -468,6 +463,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
       if (device === undefined) return false
       const confirmed = setup.send({ type: "confirmTabletSignIn", accountId: operation.expectedAccountId }) catch () => undefined
       if (confirmed === undefined) return false
+      try recordSetupReceipt(confirmed)
       const stillConfirmed = effect () => (try Ref.get(attempt)) === device && tabletSignInConfirmed(try setup.get())
       try refresh()
       if (!(try tabletHandoff.withPermit(stillConfirmed()))) return false
@@ -509,10 +505,8 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     }
     if (operation.kind === "connectGoogle") {
       const link = (try setup.get()).googleLink
-      if (!mayOfferGoogleLink(account, link)) return false
-      const expectedEmail = link.tag === "GoogleLinkConnected" ? link.email : operation.expectedEmail
-      if (account.email === "" && expectedEmail === "") return false
-      try connectGoogle(transport, expectedEmail)
+      if (!mayStartGoogleConsent(account, link, operation.expectedEmail)) return false
+      try connectGoogle(transport, googleAddress(link, operation.expectedEmail))
       return true
     }
     if (operation.kind === "disconnectGoogle") {

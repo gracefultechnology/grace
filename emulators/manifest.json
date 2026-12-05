@@ -12,7 +12,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "6fc33d6e0ab70a9342845d994c7c8272bec498f23821557c23793a345e3eb98a",
+      "contractHash": "ba55de84ef4045331315a4a0821b2099666eeecffc9d220ee444cc4e2f0a2e5b",
       "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator."
     },
     {
@@ -90,7 +90,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "6fc33d6e0ab70a9342845d994c7c8272bec498f23821557c23793a345e3eb98a",
+      "contractHash": "ba55de84ef4045331315a4a0821b2099666eeecffc9d220ee444cc4e2f0a2e5b",
       "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
     },
     {

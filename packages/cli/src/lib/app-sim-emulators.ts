@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import type { GmailAuditSummary } from "./app-sim-capture.ts";
 import { createCloudflareClient } from "./cloudflare-ai.ts";
 import { asString, isRecord } from "./guards.ts";
-import type { LlmConfig } from "./llm.ts";
+import { llmApiKey, type LlmConfig } from "./llm.ts";
 import { redactPii } from "./walkthrough-runner.ts";
 
 export type GraceCloudLlmUpstreamMode = "cerebras-live" | "openai-live" | "ollama-live" | "emulator";
@@ -113,10 +113,11 @@ export async function resolveGraceCloudLlmUpstream(args: {
       : llm.provider === "ollama"
         ? "ollama-live"
         : "openai-live";
+  const apiKey = llmApiKey(llm);
   return {
     mode,
     baseUrl: llm.baseUrl,
-    ...(llm.apiKey ? { apiKey: llm.apiKey } : {}),
+    ...(apiKey ? { apiKey } : {}),
     model: llm.model,
     maxTokens: llm.maxTokens,
     disableReasoning: llm.disableReasoning,

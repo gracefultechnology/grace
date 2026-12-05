@@ -1,7 +1,11 @@
 // spec/app/deviceKeys.md, "Story: Answer a website before Grace goes on"; spec/app/workspace.md, "Story: Wait for my answer to a website"
+import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { decodeEvent as websiteEvent, initial as noRequests, machineOver as requestsOver, Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe"
-import { decodeEvent as workspaceEvent, enabled, heldByWebsite, step, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { type admits as workspaceAdmits, decodeEvent as workspaceEvent, enabled, type Event as WorkspaceEvent, heldByWebsite, step, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { recordWebsiteReceipt } from "./receipts.vibe"
+
+type HostWorkspaceEvent = SentBy<WorkspaceEvent, typeof workspaceAdmits, "Host">
 
 export service WebsiteTask {
   readonly clear: boolean!!
@@ -32,8 +36,14 @@ export const websiteTask = Layer.unwrap(effect {
       try Effect.interruptible(released)
     }
   }
-  const requests = try requestsOver(() => Effect.map(workspace.get(), (w) => w.website), (website) => Effect.asVoid(Effect.orDie(workspace.send({ type: "followWebsite", website }, sentBy("Host")))))
-  const answer: WebsiteRequests.Shape["send"] = (event, by, isCurrent) => serial(requests.send(event, by, isCurrent))
+  const followWebsite = (website: typeof noRequests): HostWorkspaceEvent => ({ type: "followWebsite", website })
+  const requests = try requestsOver(() => Effect.map(workspace.get(), (w) => w.website), (website) => Effect.asVoid(Effect.orDie(workspace.send(followWebsite(website), sentBy("Host")))))
+  const answer: WebsiteRequests.Shape["send"] = effect (event, by, isCurrent) => {
+    const proven = try serial(requests.send(event, by, isCurrent))
+    if (event.type === "answer") try recordWebsiteReceipt("answer-website-request", proven)
+    if (event.type === "answerClearBrowsingData") try recordWebsiteReceipt("clear-browsing-data", proven)
+    return proven
+  }
   return Layer.mergeAll(
     Layer.succeed(Workspaces, { ...workspace, send, receive: effect (input, by) => try send(try workspaceEvent(input), by) }),
     Layer.succeed(WebsiteRequests, { ...requests, send: answer, receive: effect (input, by) => try answer(try websiteEvent(input), by) }),

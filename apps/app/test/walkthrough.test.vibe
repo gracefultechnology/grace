@@ -4,7 +4,8 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { validKey } from "../gen/app__task.effect.vibe"
+import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
+import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
@@ -59,6 +60,25 @@ function stubNativePage(
     grant: () => Effect.succeed("AndroidGranted" as const),
     purge: () => Effect.succeed(true),
     events: Stream.empty,
+  })
+}
+
+function decodeMainObservation(
+  documentId: string,
+  stage: string,
+  domRevision: number,
+  fields: Record<string, unknown>,
+) {
+  return Schema.decodeUnknownSync(LinkObservation)({
+    documentId,
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${stage}-${domRevision}`,
+      complete: true,
+      readyState: "complete",
+      domRevision,
+      ...fields,
+    },
   })
 }
 
@@ -168,36 +188,32 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     const uncheckAutoPay = try guide.step({ operation: "click", target: "e-autopay" })
     const commitBlocked = try guide.step({ operation: "click", target: "e-submit" })
     const commitSubject = { kind: "WebWalkthrough" as const, owner: "owner-1", origin: "https://secure.portal.example", account: "acct-1", ref: "checkout-1" }
-    const staged = validKey(commitSubject) ? try guide.stageCommitment({
+    const commitFacts = {
+      goal: "Pay one-time bill without AutoPay",
+      summary: "Submit Utility Payment",
+      targetRef: "e-submit",
+      priced: true,
+      cost: 8412,
+      currency: "USD",
+      recurringOffered: true,
+      asks: ["name"],
+      alreadyCompleted: false,
+      actionAvailable: true,
+      blockedReason: "",
+    }
+    const commitTerms = {
+      summary: "Submit Utility Payment",
+      targetRef: "e-submit",
+      priced: true,
+      cost: 8412,
+      currency: "USD",
+      recurring: false,
+      shares: ["name"],
+    }
+    const staged = validKey(commitSubject) && validWalkthroughFacts(commitFacts) && validWalkthrough(commitTerms) ? try guide.stageCommitment({
       subject: commitSubject,
-      facts: {
-        tag: "WalkthroughRead",
-        walkthrough: {
-          goal: "Pay one-time bill without AutoPay",
-          summary: "Submit Utility Payment",
-          targetRef: "e-submit",
-          priced: true,
-          cost: 8412,
-          currency: "USD",
-          recurringOffered: true,
-          asks: ["name"],
-          alreadyCompleted: false,
-          actionAvailable: true,
-          blockedReason: "",
-        },
-      },
-      terms: {
-        tag: "WalkthroughTerms",
-        walkthrough: {
-          summary: "Submit Utility Payment",
-          targetRef: "e-submit",
-          priced: true,
-          cost: 8412,
-          currency: "USD",
-          recurring: false,
-          shares: ["name"],
-        },
-      },
+      facts: { tag: "WalkthroughRead", walkthrough: commitFacts },
+      terms: { tag: "WalkthroughTerms", walkthrough: commitTerms },
       evidence: "https://payments.portal.example/checkout",
     }) : false
     try desk.send({ type: "talk" }, sentBy("Person"))
@@ -438,24 +454,17 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
         domRevision += 1
       }
     }
-    return Schema.decodeUnknownSync(LinkObservation)({
-      documentId: "doc-spa",
-      frameScope: "main",
-      result: {
-        snapshotId: `snap-${stage}-${domRevision}`,
-        url: urlFor(),
-        complete: true,
-        readyState: "complete",
-        title: stage === "confirmed" ? "Scheduled payment summary" : "Portal",
-        text: stage === "confirmed"
-          ? "Scheduled payment summary\nWe scheduled a payment. Total amount: $1.00\nConfirmation #CHBP-20261202-4821\nAvailable balance $4,819.50"
-          : stage === "verify"
-            ? "Does everything look OK?\nTotal amount: $1.00"
-            : stage === "paybills"
-              ? "Pay bills\nSend on date can't be in the past."
-              : "Portal",
-        domRevision,
-        blockers: [],
+    return decodeMainObservation("doc-spa", stage, domRevision, {
+      url: urlFor(),
+      title: stage === "confirmed" ? "Scheduled payment summary" : "Portal",
+      text: stage === "confirmed"
+        ? "Scheduled payment summary\nWe scheduled a payment. Total amount: $1.00\nConfirmation #CHBP-20261202-4821\nAvailable balance $4,819.50"
+        : stage === "verify"
+          ? "Does everything look OK?\nTotal amount: $1.00"
+          : stage === "paybills"
+            ? "Pay bills\nSend on date can't be in the past."
+            : "Portal",
+      blockers: [],
         structuredRegions: {
           complete: true,
           pageHeading: stage === "frontpage"
@@ -498,7 +507,6 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
                     { id: "e-schedule", tag: "button", role: "button", label: "Schedule payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#schedule", consequence: "commit" },
                   ]
                 : [],
-      },
     })
   }
   const fakePage = stubNativePage(
@@ -950,30 +958,23 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
           : stage === "wizardStep"
             ? `${baseOrigin}/membership/cancel/step-1`
             : `${baseOrigin}/checkout/confirmed`
-  const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
-    documentId: `doc-${stage}`,
-    frameScope: "main",
-    result: {
-      snapshotId: `snap-${stage}-${domRevision}`,
-      url: urlFor(),
-      complete: true,
-      readyState: "complete",
-      title: stage === "confirmed" ? "Payment Confirmed" : stage === "loginRedirect" ? "Customer Login" : stage === "wizardStep" ? "Cancel Membership" : "Utility Portal",
-      text: stage === "home"
-        ? "HOME\nTotal due $84.32\nOrder #000000180 (SKU: B087QJN9W1)\nMake A Payment"
-        : stage === "checkout"
-          ? "Checkout\nPayment Amount: $84.32"
-          : stage === "review"
-            ? "Review and Confirm\n2026-10-1048\nPayment: $84.32 · Fee: $0.00 · Total: $84.32\nReceipt Email: alex@example.test"
-            : stage === "loginRedirect"
-              ? "Customer Login\nRegistered Customers\nSign in to continue."
-              : stage === "wizardStep"
-                ? "Step 1 of 4 · Before You Go\nNeed a Break? Pause Instead of Losing Your Watchlist!"
-                : "Payment Confirmed\nPayment receipt #CONF-2026-4410\nConfirmation number: 89346515\nAccount number 2048106\nAmount: $84.32",
-      domRevision,
-      blockers: stage === "home"
-        ? [{ kind: "cookie-consent", covers: "partial", text: "We use cookies", ref: "e-accept-cookies" }]
-        : [],
+  const currentObservation = () => decodeMainObservation(`doc-${stage}`, stage, domRevision, {
+    url: urlFor(),
+    title: stage === "confirmed" ? "Payment Confirmed" : stage === "loginRedirect" ? "Customer Login" : stage === "wizardStep" ? "Cancel Membership" : "Utility Portal",
+    text: stage === "home"
+      ? "HOME\nTotal due $84.32\nOrder #000000180 (SKU: B087QJN9W1)\nMake A Payment"
+      : stage === "checkout"
+        ? "Checkout\nPayment Amount: $84.32"
+        : stage === "review"
+          ? "Review and Confirm\n2026-10-1048\nPayment: $84.32 · Fee: $0.00 · Total: $84.32\nReceipt Email: alex@example.test"
+          : stage === "loginRedirect"
+            ? "Customer Login\nRegistered Customers\nSign in to continue."
+            : stage === "wizardStep"
+              ? "Step 1 of 4 · Before You Go\nNeed a Break? Pause Instead of Losing Your Watchlist!"
+              : "Payment Confirmed\nPayment receipt #CONF-2026-4410\nConfirmation number: 89346515\nAccount number 2048106\nAmount: $84.32",
+    blockers: stage === "home"
+      ? [{ kind: "cookie-consent", covers: "partial", text: "We use cookies", ref: "e-accept-cookies" }]
+      : [],
       structuredRegions: {
         complete: true,
         pageHeading: stage === "home"
@@ -1041,7 +1042,6 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
                     { id: "e-continue-final", tag: "button", role: "button", label: "Continue to Final Confirmation", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#continue-final", consequence: "navigate" },
                   ]
                 : [],
-    },
   })
   const fakePage = stubNativePage(
     currentObservation,

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { executableDigest, InstallationChanged, lasting } from "./installed.ts";
+import { executableDigest, InstallationChanged, isRestoredCiCache, lasting } from "./installed.ts";
 import { exec, findDafny, formatStamp, NEEDS_DAFNY, onPath, stamp } from "./run.ts";
 import { vibestackCommand } from "./skill-links.ts";
 
@@ -60,12 +60,25 @@ export function parseStamps(entries: Stamps): ParsedStamp[] {
 
 export function sameParsed(entries: readonly ParsedStamp[], follow: boolean): boolean {
   const statFn = follow ? fs.statSync : fs.lstatSync;
+  const allowRestored = isRestoredCiCache();
   for (let i = 0; i < entries.length; i++) {
     const [file, empty, dev, ino, size, mtimeNs, ctimeNs] = entries[i];
     let stat: fs.BigIntStats | undefined;
     try { stat = statFn(file, { bigint: true, throwIfNoEntry: false }); } catch { stat = undefined; }
     if (empty) { if (stat !== undefined) return false; }
-    else if (!stat || stat.dev !== dev || stat.ino !== ino || stat.size !== size || stat.mtimeNs !== mtimeNs || stat.ctimeNs !== ctimeNs) return false;
+    else if (!stat) return false;
+    else if (stat.dev === dev && stat.ino === ino) {
+      if (stat.size !== size || stat.mtimeNs !== mtimeNs || stat.ctimeNs !== ctimeNs) return false;
+    } else if (!allowRestored) {
+      return false;
+    } else {
+      if (stat.size !== size) return false;
+      if (stat.mtimeNs !== mtimeNs) {
+        const secMatch = (stat.mtimeNs % 1_000_000_000n === 0n && stat.mtimeNs === (mtimeNs / 1_000_000_000n) * 1_000_000_000n)
+          || (mtimeNs % 1_000_000_000n === 0n && mtimeNs === (stat.mtimeNs / 1_000_000_000n) * 1_000_000_000n);
+        if (!secMatch) return false;
+      }
+    }
   }
   return true;
 }
@@ -376,6 +389,10 @@ export async function findVibelangBinary(): Promise<string | null> {
 export interface ToolchainFingerprintOptions {
   /** Include Dafny & Z3 (1,007-file walk). Defaults to true for full backward compatibility. */
   formal?: boolean;
+}
+
+export function runtimeToolchainFrom<T extends { dafny: unknown; z3: unknown }>(full: T): T {
+  return { ...full, dafny: null, z3: null };
 }
 
 export async function toolchainFingerprint(options?: ToolchainFingerprintOptions) {

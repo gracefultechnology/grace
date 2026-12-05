@@ -9,7 +9,7 @@ import { loadConfig } from "../config.ts";
 import { InstallationChanged } from "../installed.ts";
 import { heading, isKind, isStd, type Spec } from "../parse.ts";
 import { escapeRegex, exec, relativeTo } from "../run.ts";
-import { cachedFileCitations, citations, companions, fileDigest, fileDigestIfExists, fileStampText, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, readFileWithDigest, testInputs, testReceipt, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
+import { cachedFileCitations, citations, companions, fileDigest, fileDigestIfExists, fileStampText, hasCompleteTestReceipt, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, readFileWithDigest, testInputs, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
 import type { TestProfile } from "./profile.ts";
 
 /** The configuration every package shares (vibestack/testing/vitest.ts): `spec init` writes it, and `check` where test/ has nothing to run it. */
@@ -18,6 +18,7 @@ export const VITEST_CONFIG = `import { project } from "vibestack/testing/vitest"
 export interface TestsOptions {
   maxWorkers?: number;
   onCitations?: (citations: readonly Citation[]) => void;
+  skipRun?: boolean;
 }
 
 function resolveTsconfigExtends(fromFile: string, specifier: string): string | undefined {
@@ -147,8 +148,8 @@ export async function tests(
   fresh = false,
   autoVitest = true,
   options?: TestsOptions,
-): Promise<Reported<"tests">[]> {
-  const said: Reported<"tests">[] = [];
+): Promise<Reported<"tests" | "skipped">[]> {
+  const said: Reported<"tests" | "skipped">[] = [];
   const root = path.join(checking, dir);
   try {
     const scripts = packageScripts(root);
@@ -180,15 +181,15 @@ export async function tests(
       script = "vitest run";
     }
     if (!script) return said;
+    if (options?.skipRun) {
+      said.push([true, "skipped", "tests skipped (--skip-tests): running test suite separately"]);
+      return said;
+    }
     const manager = packageManager(root);
     const fingerprint = testInputs(root, mode);
-    if (!fresh && fingerprint !== undefined) {
-      try {
-        if (JSON.parse(fs.readFileSync(testReceipt(root, mode), "utf8")).fingerprint === fingerprint) {
-          said.push([true, "tests", "pass: the test runner recorded success for these inputs"]);
-          return said;
-        }
-      } catch { /* no matching successful test run */ }
+    if (!fresh && fingerprint !== undefined && hasCompleteTestReceipt(root, mode, fingerprint)) {
+      said.push([true, "tests", "pass: the test runner recorded success for these inputs"]);
+      return said;
     }
     const runTests = async (): Promise<Reported<"tests">> => {
       const { NODE_TEST_CONTEXT: _, ...env } = process.env;

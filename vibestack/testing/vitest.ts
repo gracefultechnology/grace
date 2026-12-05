@@ -5,7 +5,7 @@ import type { Reporter } from "vitest/node";
 import type { PluginOption } from "vite";
 import { withCheckMemo } from "../installed.ts";
 import { escapeRegex } from "../run.ts";
-import { manifest, packageFiles, testInputs, testReceipt, workspacePackages, writeWhole } from "../util.ts";
+import { manifest, packageFiles, testInputs, testReceipt, testShardReceipt, workspacePackages, writeWhole } from "../util.ts";
 
 export interface Project {
   root: string;
@@ -65,7 +65,9 @@ function usesVibe(root: string): boolean {
 export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnType<typeof defineConfig> =>
   defineConfig(async ({ mode }) => {
     const browser = wantsBrowserProject(process.argv) && fs.globSync(BROWSER, { cwd: root }).length > 0;
-    const selected = mode === "nightly" ? "nightly" : "normal", receipt = testReceipt(root, selected);
+    const selected = mode === "nightly" ? "nightly" : "normal", defaultReceipt = testReceipt(root, selected);
+    let activeReceipt = defaultReceipt;
+    let activeShard: { index: number; count: number } | undefined;
     let fingerprint: string | undefined, complete = false;
     let vitestCtx: { filenamePattern?: readonly string[] } | undefined;
     const scheduled = new Set<string>();
@@ -84,9 +86,18 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnT
         const config = ctx.config as typeof ctx.config & { _cliFilters?: readonly string[]; standalone?: boolean };
         vitestCtx = ctx as typeof ctx & { filenamePattern?: readonly string[] };
         if ((mode !== "test" && mode !== "nightly") || config.project.some((name) => name !== "node" && name !== "!browser")) return;
-        fs.rmSync(receipt, { force: true });
+        const shard = config.shard;
+        if (shard && Number.isInteger(shard.index) && Number.isInteger(shard.count) && shard.count >= 1 && shard.index >= 1 && shard.index <= shard.count) {
+          activeShard = { index: shard.index, count: shard.count };
+          activeReceipt = testShardReceipt(root, selected, shard.index, shard.count);
+        } else {
+          activeShard = undefined;
+          activeReceipt = defaultReceipt;
+        }
+        fs.rmSync(activeReceipt, { force: true });
         if (underSpecCheck || config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
-          || config.testNamePattern || config.related?.length || config.changed || config.shard || config.cliExclude?.length || config.tagsFilter?.length) return;
+          || config.testNamePattern || config.related?.length || config.changed || config.cliExclude?.length || config.tagsFilter?.length
+          || (shard && !activeShard)) return;
         fingerprint = withCheckMemo(() => testInputs(root, selected));
       },
       onTestRunStart(specifications) {
@@ -99,7 +110,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnT
         if (!complete || reason !== "passed" || errors.length || modules.length !== scheduled.size
           || modules.some((module) => !module.ok() || !scheduled.has(module.moduleId))
           || fingerprint !== withCheckMemo(() => testInputs(root, selected))) return;
-        writeWhole(receipt, JSON.stringify({ fingerprint }));
+        writeWhole(activeReceipt, JSON.stringify(activeShard ? { fingerprint, shard: activeShard } : { fingerprint }));
       },
     };
     const generatedTests = {

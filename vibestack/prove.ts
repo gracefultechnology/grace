@@ -926,7 +926,7 @@ export interface BatchAuditor {
 }
 
 const AUDIT_BATCH_MAX = 16;
-const AUDIT_BATCH_WINDOW_MS = 35;
+const AUDIT_BATCH_WINDOW_MS = 150;
 const AUDIT_STDIN_LINE = /^<stdin>\((\d+),(\d+)\): (Warning|Error): (.*)$/;
 const AUDIT_BENIGN_LINE = /^(?:$|Dafny auditor completed with \d+ findings?$|Dafny program verifier did not attempt verification$)/;
 const signalIds = new WeakMap<AbortSignal, number>();

@@ -377,11 +377,11 @@ describe("emulate/server", () => {
 
     // RequestLog ring buffer cap & FaultArmory unit test
     const log = new RequestLog(2);
-    const fakeReq = (p: string) => ({
+    const fakeReq = (p: string, namespace = "default") => ({
       method: "GET",
       url: new URL(`http://127.0.0.1${p}`),
       pathname: p,
-      namespace: "default",
+      namespace,
       cookies: {},
       query: {},
       headers: {},
@@ -391,9 +391,18 @@ describe("emulate/server", () => {
       params: {},
     });
     log.record(fakeReq("/1"));
-    log.record(fakeReq("/2"));
+    log.record(fakeReq("/2", "secondary"));
     log.record(fakeReq("/3"));
     expect(log.list().map((r) => r.path)).toEqual(["/2", "/3"]);
+    expect(log.list({ namespace: "secondary" }).map((r) => r.path)).toEqual(["/2"]);
+    log.clear("secondary");
+    expect(log.list().map((r) => r.path)).toEqual(["/3"]);
+    log.record(fakeReq("/4"));
+    log.record(fakeReq("/5", "secondary"));
+    expect(log.list().map((r) => [r.path, r.seq])).toEqual([["/4", 4], ["/5", 5]]);
+    log.clear();
+    expect(log.size).toBe(0);
+    expect(log.record(fakeReq("/6")).seq).toBe(6);
 
     const armory = new FaultArmory();
     armory.arm({ path: "/api/*", status: 500, remaining: 1 });
