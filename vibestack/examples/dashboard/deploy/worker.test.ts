@@ -8,6 +8,13 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import { resolveStage, workerOnlyProviders } from "vibestack/alchemy";
 import Stack from "../alchemy.run.ts";
+import {
+  CorruptStateError,
+  authenticateDashboardSender,
+  parseLegacyDashboardStrict,
+  parseProjectsSqlStrict,
+  parseTrackerSqlStrict,
+} from "./lib.ts";
 
 const stage = resolveStage({ mode: "test", cwd: path.resolve(import.meta.dirname, "..") }).stage;
 const providers = await workerOnlyProviders<Providers>({ from: import.meta.url });
@@ -23,9 +30,9 @@ const stack = beforeAll(deploy(Stack));
 afterAll(destroy(Stack));
 
 test(
-  "serves inspector page, health check, and validates room input in local workerd",
+  "serves inspector page, health check, validates room input, and requires auth on /api/state in local workerd",
   Effect.gen(function* () {
-    const { url } = yield* stack;
+    const { url, senderTokens } = yield* stack;
     expect(url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
     const page = yield* HttpClient.get(url);
     expect(page.status).toBe(200);
@@ -35,23 +42,59 @@ test(
     const health = yield* HttpClient.get(`${url}/api/health`);
     expect(health.status).toBe(200);
     expect(yield* health.json).toEqual({ ok: true, example: "dashboard" });
-    const badRoom = yield* HttpClient.get(`${url}/api/state?room=${encodeURIComponent("../bad room")}`);
+    const badRoom = yield* HttpClient.get(`${url}/api/state?room=${encodeURIComponent("../bad room")}`, {
+      headers: { authorization: `Bearer ${Redacted.value(senderTokens.ana)}` },
+    });
     expect(badRoom.status).toBe(400);
     yield* badRoom.text;
+    const unauthState = yield* HttpClient.get(`${url}/api/state`);
+    expect(unauthState.status).toBe(401);
+    yield* unauthState.text;
   }),
 );
 
 test(
-  'persists signed-in tracker and project transitions with at-most-once notify dedupe (spec/tracker.md, "Only a project member can edit through the dashboard")',
+  'persists signed-in tracker and project transitions with strict per-role authorization and at-most-once notify dedupe (spec/tracker.md, "Only a project member can edit through the dashboard")',
   Effect.gen(function* () {
     const { url, senderTokens } = yield* stack;
     const base = url.replace(/\/$/, "");
     const room = `test-${Date.now()}`;
     const eventsUrl = `${base}/api/events?room=${encodeURIComponent(room)}`;
+    const authHeader = (by: keyof typeof senderTokens) => ({
+      authorization: `Bearer ${Redacted.value(senderTokens[by])}`,
+    });
     const post = (body: unknown, headers: Record<string, string> = {}) =>
       HttpClient.post(eventsUrl, { body: HttpBody.jsonUnsafe(body), headers });
     const send = (by: keyof typeof senderTokens, body: unknown) =>
-      post(body, { authorization: `Bearer ${Redacted.value(senderTokens[by])}` });
+      post(body, authHeader(by));
+
+    const wrongContentType = yield* HttpClient.post(eventsUrl, {
+      body: HttpBody.text("plain"),
+      headers: authHeader("ana"),
+    });
+    expect(wrongContentType.status).toBe(415);
+    yield* wrongContentType.text;
+
+    const clockProjectConnect = yield* send("clock", {
+      target: "projects",
+      event: { type: "connect", key: "hijack", sheet: "s-hijack", channel: "#hijack" },
+    });
+    expect(clockProjectConnect.status).toBe(403);
+    yield* clockProjectConnect.text;
+
+    const notifierProjectConnect = yield* send("notifier", {
+      target: "projects",
+      event: { type: "connect", key: "hijack", sheet: "s-hijack", channel: "#hijack" },
+    });
+    expect(notifierProjectConnect.status).toBe(403);
+    yield* notifierProjectConnect.text;
+
+    const sheetProjectConnect = yield* send("sheet", {
+      target: "projects",
+      event: { type: "connect", key: "hijack", sheet: "s-hijack", channel: "#hijack" },
+    });
+    expect(sheetProjectConnect.status).toBe(403);
+    yield* sheetProjectConnect.text;
 
     const connect1 = yield* send("ana", {
       target: "projects",
@@ -59,6 +102,13 @@ test(
     });
     expect(connect1.status).toBe(200);
     yield* connect1.text;
+
+    const clockDisconnect = yield* send("clock", {
+      target: "projects",
+      event: { type: "disconnect", key: "alpha" },
+    });
+    expect(clockDisconnect.status).toBe(403);
+    yield* clockDisconnect.text;
 
     const conflict = yield* send("ana", {
       target: "projects",
@@ -89,6 +139,22 @@ test(
     expect(create.status).toBe(200);
     yield* create.text;
 
+    const clockHandDelete = yield* send("clock", { event: { type: "handDeleteTask", id: 1 } });
+    expect(clockHandDelete.status).toBe(403);
+    yield* clockHandDelete.text;
+
+    const notifierHandDeleteOwner = yield* send("notifier", { event: { type: "handDeleteOwner", owner: "ana" } });
+    expect(notifierHandDeleteOwner.status).toBe(403);
+    yield* notifierHandDeleteOwner.text;
+
+    const anaTick = yield* send("ana", { event: { type: "tick" } });
+    expect(anaTick.status).toBe(403);
+    yield* anaTick.text;
+
+    const anaNotify = yield* send("ana", { event: { type: "notify" } });
+    expect(anaNotify.status).toBe(403);
+    yield* anaNotify.text;
+
     const assign = yield* send("ana", { event: { type: "addOwner", id: 1, owner: "ben" } });
     expect(assign.status).toBe(200);
     yield* assign.text;
@@ -114,15 +180,75 @@ test(
     const secondJson = (yield* second.json) as { readonly out: readonly unknown[] };
     expect(secondJson.out).toEqual([]);
 
-    const stateRes = yield* HttpClient.get(`${base}/api/state?room=${encodeURIComponent(room)}`);
+    const stateRes = yield* HttpClient.get(`${base}/api/state?room=${encodeURIComponent(room)}`, {
+      headers: authHeader("ana"),
+    });
     expect(stateRes.status).toBe(200);
     const stateJson = (yield* stateRes.json) as {
-      readonly tracker: { readonly tasks: readonly { readonly id: number; readonly status: string; readonly updatedBy: string }[] };
+      readonly tracker: {
+        readonly tasks: readonly { readonly id: number; readonly status: string; readonly updatedBy: string }[];
+        readonly sent: readonly unknown[];
+      };
       readonly projects: { readonly entries: readonly { readonly key: string }[] };
     };
     expect(stateJson.tracker.tasks.map(({ id, status, updatedBy }) => ({ id, status, updatedBy }))).toEqual([
       { id: 1, status: "Doing", updatedBy: "ana" },
     ]);
+    expect(stateJson.tracker.sent.length).toBe(firstJson.out.length);
     expect(stateJson.projects.entries.map((entry) => entry.key)).toEqual(["alpha"]);
+
+    const deleteNormal = yield* HttpClient.del(`${base}/api/state?room=${encodeURIComponent(room)}`, {
+      headers: authHeader("ana"),
+    });
+    expect(deleteNormal.status).toBe(403);
+    yield* deleteNormal.text;
+
+    const smokeRoom = `smoke-${Date.now()}`;
+    const smokeCreate = yield* HttpClient.post(`${base}/api/events?room=${encodeURIComponent(smokeRoom)}`, {
+      body: HttpBody.jsonUnsafe({ event: { type: "create" } }),
+      headers: authHeader("ana"),
+    });
+    expect(smokeCreate.status).toBe(200);
+    yield* smokeCreate.text;
+    const smokeDelete = yield* HttpClient.del(`${base}/api/state?room=${encodeURIComponent(smokeRoom)}`, {
+      headers: authHeader("ana"),
+    });
+    expect(smokeDelete.status).toBe(200);
+    yield* smokeDelete.text;
+  }),
+);
+
+test(
+  'fails closed on corrupt SQLite/KV tracker state and refreshes rotated SENDER_TOKENS (spec/tracker.md, "Story: Edit through the dashboard")',
+  Effect.gen(function* () {
+    expect(() =>
+      parseTrackerSqlStrict(
+        { tasks: "{bad", owners: "[]", last_id: 0, now: 0, last: "Clock" },
+        [],
+      ),
+    ).toThrow(CorruptStateError);
+    expect(() =>
+      parseTrackerSqlStrict(undefined, [{ note: "{}" }]),
+    ).toThrow(CorruptStateError);
+    expect(() => parseProjectsSqlStrict({ state: "{}" })).toThrow(CorruptStateError);
+    expect(() => parseLegacyDashboardStrict({ bogus: true }, undefined)).toThrow(CorruptStateError);
+
+    const malformed = yield* Effect.promise(() => authenticateDashboardSender("{bad", "Bearer x"));
+    expect(malformed).toMatchObject({ ok: false, status: 500 });
+
+    const first = yield* Effect.promise(() =>
+      authenticateDashboardSender(JSON.stringify({ "tok-1": "ana" }), "Bearer tok-1"),
+    );
+    expect(first).toEqual({ ok: true, by: "ana" });
+
+    const rotatedOld = yield* Effect.promise(() =>
+      authenticateDashboardSender(JSON.stringify({ "tok-2": "clock" }), "Bearer tok-1"),
+    );
+    expect(rotatedOld).toMatchObject({ ok: false, status: 401 });
+
+    const rotatedNew = yield* Effect.promise(() =>
+      authenticateDashboardSender(JSON.stringify({ "tok-2": "clock" }), "Bearer tok-2"),
+    );
+    expect(rotatedNew).toEqual({ ok: true, by: "clock" });
   }),
 );

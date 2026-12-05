@@ -34,6 +34,7 @@ export default {
         "vibestack/machine.ts",
         "vibestack/lsc-worker.ts",
         "vibestack/conform-worker.ts",
+        "vibestack/memory-preload.ts",
         "vibestack/remote/box.ts",
         "vibestack/design/cli.ts",
         "vibestack/stories/cli.ts",
@@ -57,6 +58,9 @@ export default {
       ],
       "ignoreBinaries": [
         "boat",
+        "forge",
+        "ruff",
+        "semgrep",
         "systemd-run",
         "xz"
       ]

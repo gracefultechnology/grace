@@ -52,17 +52,20 @@ export type AssistantWorkerEnv = Workers.InferEnv<ReturnType<typeof assistantWor
 
 const requestTextAndJson = (
   url: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   options: { readonly body?: unknown; readonly token?: Redacted.Redacted<string> } = {},
 ) =>
   Effect.gen(function* () {
+    const headers = options.token ? { authorization: `Bearer ${Redacted.value(options.token)}` } : {};
     const response =
       method === "GET"
-        ? yield* HttpClient.get(url)
-        : yield* HttpClient.post(url, {
-            body: HttpBody.jsonUnsafe(options.body),
-            headers: options.token ? { authorization: `Bearer ${Redacted.value(options.token)}` } : {},
-          });
+        ? yield* HttpClient.get(url, { headers })
+        : method === "DELETE"
+          ? yield* HttpClient.del(url, { headers })
+          : yield* HttpClient.post(url, {
+              body: HttpBody.jsonUnsafe(options.body),
+              headers,
+            });
     const text = yield* response.text;
     return { status: response.status, text, data: JSON.parse(text) as unknown };
   });
@@ -73,6 +76,7 @@ const VerifyAssistantDeploy = Alchemy.Action(
     url: string;
     workerName: string;
     personToken: Redacted.Redacted<string>;
+    agentToken: Redacted.Redacted<string>;
     worldToken: Redacted.Redacted<string>;
   }) =>
     Effect.gen(function* () {
@@ -90,57 +94,87 @@ const VerifyAssistantDeploy = Alchemy.Action(
       const secret = "4242-SECRET-CARD-9999";
       const session = `smoke-${Date.now()}`;
       const hearUrl = `${base}/api/hear?session=${encodeURIComponent(session)}`;
-      const unsigned = yield* requestTextAndJson(hearUrl, "POST", { body: { said: "begin" } });
-      const claimed = yield* requestTextAndJson(hearUrl, "POST", {
-        token: input.personToken,
-        body: { said: "begin", by: "Person" },
-      });
-      const crossSender = yield* requestTextAndJson(hearUrl, "POST", {
-        token: input.worldToken,
-        body: { saveCard: secret },
-      });
-      const hear = yield* requestTextAndJson(hearUrl, "POST", {
-        token: input.personToken,
-        body: {
-          saveCard: secret,
-          said: "begin",
-          page: "Genuine",
-          bills: [42],
-          choices: ["Lookup", "Review", "Speak", "Speak", "Speak", "Speak"],
-        },
-      });
-      const stateRes = yield* requestTextAndJson(
-        `${base}/api/state?session=${encodeURIComponent(session)}`,
-        "GET",
+      const stateUrl = `${base}/api/state?session=${encodeURIComponent(session)}`;
+      return yield* Effect.gen(function* () {
+        const unsigned = yield* requestTextAndJson(hearUrl, "POST", { body: { said: "begin" } });
+        const unauthState = yield* requestTextAndJson(stateUrl, "GET");
+        const claimed = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.personToken,
+          body: { said: "begin", by: "Person" },
+        });
+        const spoofedWorld = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.personToken,
+          body: { said: "begin", page: "Genuine", bills: [42], choices: ["Lookup"] },
+        });
+        const crossSender = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.worldToken,
+          body: { saveCard: secret },
+        });
+        const savedAndBegun = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.personToken,
+          body: { saveCard: secret, said: "begin" },
+        });
+        const loaded = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.worldToken,
+          body: { event: { type: "load", page: "Genuine" } },
+        });
+        const lookup = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.agentToken,
+          body: { event: { type: "choose", choice: "Lookup" } },
+        });
+        const replied = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.worldToken,
+          body: { event: { type: "reply", request: 1, amount: 42 } },
+        });
+        const reviewed = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.agentToken,
+          body: { event: { type: "choose", choice: "Review" } },
+        });
+        const finished = yield* requestTextAndJson(hearUrl, "POST", {
+          token: input.agentToken,
+          body: { event: { type: "choose", choice: "Finish" } },
+        });
+        const stateRes = yield* requestTextAndJson(stateUrl, "GET", { token: input.personToken });
+        if (savedAndBegun.text.includes(secret) || stateRes.text.includes(secret)) {
+          return yield* Effect.fail(new Error("secret card leaked in HTTP response"));
+        }
+        const stateBody = stateRes.data as {
+          readonly budget?: number;
+          readonly phase?: string;
+          readonly cardSaved?: boolean;
+        };
+        if (
+          unsigned.status !== 401 ||
+          unauthState.status !== 401 ||
+          claimed.status !== 400 ||
+          spoofedWorld.status !== 403 ||
+          crossSender.status !== 409 ||
+          savedAndBegun.status !== 200 ||
+          loaded.status !== 200 ||
+          lookup.status !== 200 ||
+          replied.status !== 200 ||
+          reviewed.status !== 200 ||
+          finished.status !== 200 ||
+          stateRes.status !== 200 ||
+          stateBody.cardSaved !== true ||
+          typeof stateBody.budget !== "number" ||
+          stateBody.budget < 0 ||
+          stateBody.budget > maxActions ||
+          stateBody.phase === "Planning"
+        ) {
+          return yield* Effect.fail(new Error(`unexpected assistant state: ${stateRes.text}`));
+        }
+        return {
+          verified: true,
+          healthStatus: health.status,
+          budgetRemaining: stateBody.budget,
+          phase: stateBody.phase,
+        };
+      }).pipe(
+        Effect.ensuring(
+          Effect.ignore(requestTextAndJson(stateUrl, "DELETE", { token: input.personToken })),
+        ),
       );
-      if (hear.text.includes(secret) || stateRes.text.includes(secret)) {
-        return yield* Effect.fail(new Error("secret card leaked in HTTP response"));
-      }
-      const stateBody = stateRes.data as {
-        readonly budget?: number;
-        readonly phase?: string;
-        readonly cardSaved?: boolean;
-      };
-      if (
-        unsigned.status !== 401 ||
-        claimed.status !== 400 ||
-        crossSender.status !== 409 ||
-        hear.status !== 200 ||
-        stateRes.status !== 200 ||
-        stateBody.cardSaved !== true ||
-        typeof stateBody.budget !== "number" ||
-        stateBody.budget < 0 ||
-        stateBody.budget > maxActions ||
-        stateBody.phase === "Planning"
-      ) {
-        return yield* Effect.fail(new Error(`unexpected assistant state: ${stateRes.text}`));
-      }
-      return {
-        verified: true,
-        healthStatus: health.status,
-        budgetRemaining: stateBody.budget,
-        phase: stateBody.phase,
-      };
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -176,6 +210,7 @@ export default Alchemy.Stack(
       url: worker.url.as<string>(),
       workerName: worker.workerName,
       personToken: senderTokens.Person,
+      agentToken: senderTokens.Agent,
       worldToken: senderTokens.World,
     });
     return {

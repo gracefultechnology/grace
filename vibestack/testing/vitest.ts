@@ -40,7 +40,8 @@ const entries = (route: unknown): string[] => typeof route === "string" ? [route
 /** Whether every entry of a workspace package, but its static assets, is JavaScript built into its `dist/`. */
 const built = (directory: string) => {
   const pkg = manifest(directory);
-  return entries(pkg.exports ?? [pkg.main ?? "index.js", pkg.module]).every((file) => /^(?:\.\/)?dist\/.*\.[cm]?js$|\.(?!(?:[cm]?[jt]sx?|vibex?)$)\w+$/.test(file));
+  const files = entries(pkg.exports ?? [pkg.main ?? "index.js", pkg.module]);
+  return files.length > 0 && files.every((file) => /^(?:\.\/)?dist\/.*\.[cm]?js$|\.(?!(?:[cm]?[jt]sx?|vibex?)$)\w+$/.test(file));
 };
 
 /**
@@ -120,7 +121,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ReturnT
           .map((file) => file.split(path.sep).join("/"))
           .filter((file) => !/(?:^|\/)test\/fixtures?\//.test(file))
           .sort();
-        if (fs.existsSync(path.join(root, GENERATED)) || sources.length > 0 || fs.globSync("gen/*.effect.vibe", { cwd: root }).length > 0)
+        if (fs.existsSync(path.join(root, GENERATED)) || sources.length > 0 || fs.globSync(["gen/*.effect.{ts,vibe}", "gen/*.store.ts"], { cwd: root }).length > 0)
           await (await import("./generate.ts")).main(root, sources);
       },
     };

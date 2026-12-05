@@ -173,16 +173,11 @@ lemma lawRetirementPreservesOtherDrafts_ensures(m: Mailbox, draftId: string)
   ensures (lawRetirementPreservesOtherDrafts(m, draftId) == true)
 {
   if draftId != m.draftId && m.draftId != "" {
-    var key := "$" + draftId;
-    var changed := "$" + m.draftId;
-    assert key[1..] == draftId;
-    assert changed[1..] == m.draftId;
-    assert key != changed;
-    if key in m.retiredDrafts {
-      assert key in retireCurrentDraft(m);
-      assert retireCurrentDraft(m)[key] == m.retiredDrafts[key];
+    if draftId in m.retiredDrafts {
+      assert draftId in retireCurrentDraft(m);
+      assert retireCurrentDraft(m)[draftId] == m.retiredDrafts[draftId];
     } else {
-      assert key !in retireCurrentDraft(m);
+      assert draftId !in retireCurrentDraft(m);
     }
   }
 }

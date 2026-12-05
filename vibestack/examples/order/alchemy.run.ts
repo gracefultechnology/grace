@@ -40,18 +40,21 @@ export type OrderWorkerEnv = Workers.InferEnv<ReturnType<typeof OrderWorker>>;
 
 const requestJson = (
   url: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   body?: unknown,
   token?: Redacted.Redacted<string>,
 ) =>
   Effect.gen(function* () {
+    const headers = token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` };
     const response =
       method === "GET"
-        ? yield* HttpClient.get(url)
-        : yield* HttpClient.post(url, {
-            body: HttpBody.jsonUnsafe(body),
-            headers: token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` },
-          });
+        ? yield* HttpClient.get(url, { headers })
+        : method === "DELETE"
+          ? yield* HttpClient.del(url, { headers })
+          : yield* HttpClient.post(url, {
+              body: HttpBody.jsonUnsafe(body),
+              headers,
+            });
     const data = yield* response.json;
     return { status: response.status, data };
   });
@@ -74,38 +77,44 @@ const VerifyOrderDeploy = Alchemy.Action(
       const orderId = `smoke-${Date.now()}`;
       const send = ({ type, ...carried }: { type: string; [field: string]: unknown }) =>
         requestJson(`${base}/api/orders/${orderId}/${type}`, "POST", carried, input.shopper);
-      const anonymous = yield* requestJson(`${base}/api/orders/${orderId}/addItem`, "POST", { qty: 2 });
-      if (anonymous.status !== 401) {
-        return yield* Effect.fail(new Error(`expected unsigned request rejection 401, got ${anonymous.status}`));
-      }
-      const added = yield* send({ type: "addItem", qty: 2 });
-      if (added.status !== 200) {
-        return yield* Effect.fail(new Error(`addItem failed with ${added.status}`));
-      }
-      const submitted = yield* send({ type: "submit" });
-      if (submitted.status !== 200) {
-        return yield* Effect.fail(new Error(`submit failed with ${submitted.status}`));
-      }
-      const overpaid = yield* send({ type: "pay", amount: 15 });
-      if (overpaid.status !== 409) {
-        return yield* Effect.fail(new Error(`expected overpayment rejection 409, got ${overpaid.status}`));
-      }
-      const paid = yield* send({ type: "pay", amount: 10 });
-      const paidBody = paid.data as {
-        readonly ok?: boolean;
-        readonly balance?: number;
-        readonly order?: { readonly status?: string };
-      };
-      if (paid.status !== 200 || paidBody.order?.status !== "Paid" || paidBody.balance !== 0) {
-        return yield* Effect.fail(new Error(`expected Paid with balance 0, got ${JSON.stringify(paidBody)}`));
-      }
-      return {
-        verified: true,
-        healthStatus: health.status,
-        orderId,
-        finalStatus: paidBody.order.status,
-        finalBalance: paidBody.balance,
-      };
+      return yield* Effect.gen(function* () {
+        const anonymous = yield* requestJson(`${base}/api/orders/${orderId}/addItem`, "POST", { qty: 2 });
+        if (anonymous.status !== 401) {
+          return yield* Effect.fail(new Error(`expected unsigned request rejection 401, got ${anonymous.status}`));
+        }
+        const added = yield* send({ type: "addItem", qty: 2 });
+        if (added.status !== 200) {
+          return yield* Effect.fail(new Error(`addItem failed with ${added.status}`));
+        }
+        const submitted = yield* send({ type: "submit" });
+        if (submitted.status !== 200) {
+          return yield* Effect.fail(new Error(`submit failed with ${submitted.status}`));
+        }
+        const overpaid = yield* send({ type: "pay", amount: 15 });
+        if (overpaid.status !== 409) {
+          return yield* Effect.fail(new Error(`expected overpayment rejection 409, got ${overpaid.status}`));
+        }
+        const paid = yield* send({ type: "pay", amount: 10 });
+        const paidBody = paid.data as {
+          readonly ok?: boolean;
+          readonly balance?: number;
+          readonly order?: { readonly status?: string };
+        };
+        if (paid.status !== 200 || paidBody.order?.status !== "Paid" || paidBody.balance !== 0) {
+          return yield* Effect.fail(new Error(`expected Paid with balance 0, got ${JSON.stringify(paidBody)}`));
+        }
+        return {
+          verified: true,
+          healthStatus: health.status,
+          orderId,
+          finalStatus: paidBody.order.status,
+          finalBalance: paidBody.balance,
+        };
+      }).pipe(
+        Effect.ensuring(
+          Effect.ignore(requestJson(`${base}/api/orders/${orderId}`, "DELETE", undefined, input.shopper)),
+        ),
+      );
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
