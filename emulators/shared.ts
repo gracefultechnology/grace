@@ -12,6 +12,8 @@ interface ChatCompletionPayload {
   readonly created: number;
   readonly stream: boolean;
   readonly prompt: string;
+  readonly extraFields?: Readonly<Record<string, unknown>>;
+  readonly extraUsage?: Readonly<Record<string, unknown>>;
 }
 
 export interface DraftRecord {
@@ -22,7 +24,33 @@ export interface DraftRecord {
 }
 
 export function requestOrigin(req: ParsedRequest): string {
-  return req.headers.host ? `http://${req.headers.host}` : req.url.origin;
+  const proto = req.headers["x-forwarded-proto"]?.split(",")[0]?.trim() || "http";
+  return req.headers.host ? `${proto}://${req.headers.host}` : req.url.origin;
+}
+
+export function requestCorsHeaders(req: ParsedRequest): Record<string, string> {
+  const origin = req.headers.origin;
+  if (!origin) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-credentials": "true",
+    vary: "Origin",
+  };
+}
+
+export function formatEmulatedReply(reply: string, responseFormat: unknown): string {
+  const formatType = asString(asRecord(responseFormat)?.type);
+  if (formatType !== "json_object") return reply;
+  const trimmed = reply.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (asRecord(parsed)) return trimmed;
+    } catch {
+      return JSON.stringify({ text: reply, isQuestion: trimmed.endsWith("?"), answers: [], actions: [] });
+    }
+  }
+  return JSON.stringify({ text: reply, isQuestion: trimmed.endsWith("?"), answers: [], actions: [] });
 }
 
 export function handleScriptControl(
@@ -85,7 +113,9 @@ export async function sendChatCompletionResponse(res: ServerResponse, payload: C
       prompt_tokens: Math.max(1, prompt.length),
       completion_tokens: Math.max(1, reply.length),
       total_tokens: Math.max(2, prompt.length + reply.length),
+      ...payload.extraUsage,
     },
+    ...payload.extraFields,
   });
 }
 
@@ -132,7 +162,7 @@ export function handleModelsList(
   if (req.method !== "GET" || (req.pathname !== "/v1/models" && req.pathname !== "/models")) return false;
   sendJson(res, 200, {
     object: "list",
-    data: models.map((m) => ({ id: m.id, object: "model", owned_by: m.ownedBy })),
+    data: models.map((m) => ({ id: m.id, object: "model", created: 0, owned_by: m.ownedBy })),
   });
   return true;
 }
