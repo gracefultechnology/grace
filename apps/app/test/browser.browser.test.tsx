@@ -162,11 +162,13 @@ it('Browse and return to the page I left (spec/app/browser.md, "Story: Browse an
   await expect.poll(frames).toEqual([]);
 });
 
-it('Enter a website and understand loading or failure (spec/app/browser.md, "Story: Enter a website and understand loading or failure")', async () => {
+it(`Enter a website and understand loading or failure (spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/websiteRequests.md, "While Grace is pinned, a website's link opens no other app")`, async () => {
   const unavailable = Object.assign(new Error("No app on this device opens this link"), { code: "EXTERNAL_APP_UNAVAILABLE" });
   let opening = (): Promise<{ status: "dispatched" }> => Promise.reject(unavailable);
   const device = androidPagePluginAtItsBoundary({ openExternalLink: () => opening() });
-  const { runtime, workspace } = await launch(device.plugin, undefined, undefined, true);
+  const lockTask = { active: false };
+  const display = { getDevice: () => Promise.resolve({ lockTaskActive: lockTask.active }), setBrightness: () => Promise.resolve(), setVolume: () => Promise.resolve() };
+  const { runtime, workspace } = await launch(device.plugin, { native: false, display }, undefined, true);
   const tab = () => workspace().browser.tabs[0];
   const address = page.getByRole("textbox", { name: "Address" });
   const at = () => ({ url: tab().history[tab().cursor], load: tab().load, address: document.querySelector<HTMLInputElement>("input[aria-label=Address]")?.value });
@@ -352,17 +354,36 @@ it('Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await offer(fallback);
   await expect.poll(() => ({ navigated: count("navigate"), openings: openings() })).toEqual({ navigated: before + 1, openings: [] });
 
+  const expectFailedOffer = async (url: string) => {
+    await offer(url);
+    await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
+    expect(count("navigate")).toBe(before + 1);
+    await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+    await expect.poll(openings).toEqual([]);
+  };
+
   opening = () => Promise.reject(Object.assign(new Error("Android refused the link"), { code: "EXTERNAL_LINK_DENIED" }));
-  await offer(fallback);
-  await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
-  expect(count("navigate")).toBe(before + 1);
-  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
-  await expect.poll(openings).toEqual([]);
+  await expectFailedOffer(fallback);
 
   opening = () => Promise.reject(unavailable);
-  await offer("http://example.com/pay");
+  await expectFailedOffer("http://example.com/pay");
+
+  opening = () => Promise.resolve({ status: "dispatched" });
+  const dialed = count("openExternalLink");
+  const call = { url: "tel:5551234", handoff: "dial", fallbackUrl: null };
+  lockTask.active = true;
+  device.ask("externalLinkRequested", call);
+  await expect.element(question.getByText("This link can't open here.")).toBeVisible();
+  await expect.element(question.getByRole("button", { name: "Open" })).not.toBeInTheDocument();
+  await userEvent.click(question.getByRole("button", { name: "Close" }));
+  await expect.element(question).not.toBeInTheDocument();
+  lockTask.active = false;
+  device.ask("externalLinkRequested", call);
+  await expect.element(question.getByText("Open the phone to call?")).toBeVisible();
+  lockTask.active = true;
+  await userEvent.click(question.getByRole("button", { name: "Open" }));
   await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
-  expect(count("navigate")).toBe(before + 1);
+  expect(count("openExternalLink")).toBe(dialed);
 }, 180_000);
 
 it("Website downloads, file chooser, and blocked sign-in", async () => {
