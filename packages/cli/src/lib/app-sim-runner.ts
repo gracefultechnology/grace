@@ -1844,9 +1844,12 @@ function selectTurnPromptOverride(args: {
     !ui.hasCommitmentCard &&
     !ui.iframeSignals.hasPasswordInput &&
     !/\b(?:i['’]ll|i\s+will|let\s+me|now\s+i\s+will)\s+(?:fill|open|go\s+to|look\s+up|check)\b/iu.test(currentGraceText) &&
-    (/\b(?:filled\s+(?:in|out)|drafted|ready\s+for\s+(?:your\s+)?(?:review|check)|ready\s+for\s+you\s+to\s+(?:check|review))\b/iu.test(
+    (/\b(?:filled(?:\s+(?:in|out))?|drafted|entered|completed)\b[^.?!]{0,120}\b(?:form|fields?|message|request)\b/iu.test(
       currentGraceText,
     ) ||
+      /\b(?:filled\s+(?:in|out)|drafted|ready\s+for\s+(?:your\s+)?(?:review|check)|ready\s+for\s+you\s+to\s+(?:check|review)|please\s+review\s+the\s+form)\b/iu.test(
+        currentGraceText,
+      ) ||
       (rawPrompt.kind === "person_tap_instruction" && /\bsubmit\b/iu.test(rawPrompt.targetLabel)));
   if (draftFormReadyWithoutSubmit) {
     return {
