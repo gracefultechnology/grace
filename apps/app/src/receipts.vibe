@@ -1,0 +1,111 @@
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
+import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+import type { Event as CalendarEvent } from "../gen/app__calendarView.effect.vibe"
+import { decodeEvent as decodeMailEvent, machine as mailMachine, Machine as MailMachine, type Event as MailEvent, type MailActor, type Mailbox, type NotAnEvent as MailNotAnEvent, type Rejected as MailRejected } from "../gen/app__email.effect.vibe"
+import { decodeEvent as decodeFilesEvent, machine as filesMachine, Machine as FilesMachine, type Event as FileEvent, type FileActor } from "../gen/app__files.effect.vibe"
+import { decodeEvent as decodePreferenceEvent, machine as preferencesMachine, Machine as PreferencesMachine, type Event as PreferenceEvent, type PreferenceActor } from "../gen/app__preferences.effect.vibe"
+import { decodeEvent as decodeSetupEvent, machine as setupMachine, Machine as SetupMachine, type Event as SetupEvent } from "../gen/app__setup.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+
+type MailSendReceipt = Receipt<"app__email", "send-mail", MailEvent["type"]>
+type FilesReceipt = Receipt<"app__files", "save-files" | "delete-photo", FileEvent["type"]>
+type PreferenceReceipt = Receipt<"app__preferences", "save-preferences", PreferenceEvent["type"]>
+type SetupReceipt = Receipt<"app__setup", "confirm-tablet-sign-in", SetupEvent["type"]>
+
+export effect function recordMailSendReceipt<E extends MailEvent>(proof: Accepted<"app__email", E>): Receipt<"app__email", "send-mail", E["type"]>!! {
+  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__email", "send-mail", proof), catch: (e) => e }))
+}
+
+export effect function recordCalendarReceipt<E extends CalendarEvent>(name: "calendar-store" | "calendar-delete", proof: Accepted<"app__calendarView", E>) {
+  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__calendarView", name, proof), catch: (e) => e }))
+}
+
+export effect function recordFilesReceipt<E extends FileEvent>(name: "save-files" | "delete-photo", proof: Accepted<"app__files", E>): Receipt<"app__files", "save-files" | "delete-photo", E["type"]>!! {
+  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__files", name, proof), catch: (e) => e }))
+}
+
+effect function recordPreferenceReceipt(proof: Accepted<"app__preferences", PreferenceEvent>): PreferenceReceipt!! {
+  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__preferences", "save-preferences", proof), catch: (e) => e }))
+}
+
+effect function recordSetupReceipt(proof: Accepted<"app__setup", SetupEvent>): SetupReceipt!! {
+  return try Effect.orDie(Effect.try({ try: () => fileReceipt("app__setup", "confirm-tablet-sign-in", proof), catch: (e) => e }))
+}
+
+export service MailboxDriver {
+  read(key: string): Mailbox!!
+  receive(key: string, raw: unknown, actor: MailActor): { readonly state: Mailbox; readonly receipts: readonly MailSendReceipt[] }!(MailNotAnEvent | MailRejected)
+}
+
+export const mailboxDriver = Layer.effect(MailboxDriver, effect {
+  const boxes = new Map<string, MailMachine.Shape>()
+  effect function boxFor(key: string) {
+    const existing = boxes.get(key)
+    if (existing !== undefined) return existing
+    const created = try Effect.provide(MailMachine, mailMachine())
+    boxes.set(key, created)
+    return created
+  }
+  return {
+    read: effect (key) => try (try boxFor(key)).get(),
+    receive: effect (key, raw, actor) => {
+      const box = try boxFor(key)
+      const event = try decodeMailEvent(raw)
+      const proven = try box.receive(event, sentBy(actor))
+      const receipts: readonly MailSendReceipt[] = event.type === "sendDraft" || event.type === "dispatchQueued"
+        ? [try recordMailSendReceipt(proven)]
+        : []
+      return { state: proven, receipts }
+    },
+  }
+})
+
+export const filesMachineLayer = filesMachine()
+
+export effect function readFiles() {
+  return try (try FilesMachine).get()
+}
+
+export effect function receiveFiles(raw: unknown, actor: FileActor) {
+  const files = try FilesMachine
+  const event = try decodeFilesEvent(raw)
+  const proven = try files.receive(event, sentBy(actor))
+  const receipts: readonly FilesReceipt[] = event.type === "saveFiles"
+    ? [try recordFilesReceipt("save-files", proven)]
+    : event.type === "deleteFile"
+      ? [try recordFilesReceipt("delete-photo", proven)]
+      : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const preferencesMachineLayer = preferencesMachine()
+
+export effect function readPreferences() {
+  return try (try PreferencesMachine).get()
+}
+
+export effect function receivePreferences(raw: unknown, actor: PreferenceActor) {
+  const preferences = try PreferencesMachine
+  const event = try decodePreferenceEvent(raw)
+  const proven = try preferences.receive(event, sentBy(actor))
+  const receipts: readonly PreferenceReceipt[] = event.type === "save"
+    ? [try recordPreferenceReceipt(proven)]
+    : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const setupMachineLayer = setupMachine()
+
+export effect function readSetup() {
+  return try (try SetupMachine).get()
+}
+
+export effect function receiveSetup(raw: unknown) {
+  const setup = try SetupMachine
+  const event = try decodeSetupEvent(raw)
+  const proven = try setup.receive(event)
+  const receipts: readonly SetupReceipt[] = event.type === "confirmTabletSignIn"
+    ? [try recordSetupReceipt(proven)]
+    : []
+  return { state: proven.state, out: proven.out, receipts }
+}

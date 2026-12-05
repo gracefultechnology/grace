@@ -261,7 +261,7 @@ pure val askValues = Set(alertMessage, WR::WebsiteMessage({ dialog: WR::ConfirmM
   WR::WebsiteMessage({ dialog: WR::PromptMessage }), WR::WebsiteMessage({ dialog: WR::LeavePageMessage }),
   WR::DownloadOffer({ fileName: "form.pdf" }), WR::FileChoice,
   WR::SitePermission({ origin: "https://clinic.example", kinds: WR::clinicCamera }),
-  WR::OtherApp({ handoff: WR::NoPhone, fallback: "" }), WR::OtherApp({ handoff: WR::RefusedLink, fallback: "" }),
+  WR::OtherApp({ handoff: WR::DialApp, fallback: "" }), WR::OtherApp({ handoff: WR::RefusedLink, fallback: "" }),
   WR::BlockedSignIn({ provider: "Google" }))
 ```
 

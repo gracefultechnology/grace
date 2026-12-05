@@ -27,11 +27,26 @@ export function isSafePathSegmentId(value: string): boolean {
 const SafePathSegmentId = Schema.NonEmptyString.check(Schema.makeFilter(isSafePathSegmentId))
 
 /** @throws {never} */
+export function isAllowedProviderUrl(parsed: URL): boolean {
+  if (parsed.username !== "" || parsed.password !== "") return false
+  if (parsed.protocol === "https:") return true
+  if (parsed.protocol === "http:") {
+    return (
+      parsed.hostname === "127.0.0.1"
+      || parsed.hostname === "localhost"
+      || parsed.hostname === "::1"
+      || parsed.hostname === "[::1]"
+    )
+  }
+  return false
+}
+
+/** @throws {never} */
 export function parseHttpsUrl(raw: string | undefined): URL | undefined {
   const trimmed = raw?.trim() ?? ""
   if (trimmed === "") return undefined
   const parsed = URL.parse(trimmed)
-  return parsed !== null && parsed.protocol === "https:" ? parsed : undefined
+  return parsed !== null && isAllowedProviderUrl(parsed) ? parsed : undefined
 }
 
 /** @throws {never} */
@@ -168,8 +183,8 @@ export function parseHttpTimeoutMs(raw: string | undefined): number {
 
 function buildHttpsUrl(baseUrl: string, path: string): URL {
   const target = new URL(path, baseUrl)
-  if (target.protocol !== "https:") {
-    throw new Error(`Concierge provider URL must use HTTPS: ${target.protocol}`)
+  if (!isAllowedProviderUrl(target)) {
+    throw new Error(`Concierge provider URL must use HTTPS or loopback HTTP: ${target.protocol}//${target.hostname}`)
   }
   return target
 }

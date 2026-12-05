@@ -322,6 +322,7 @@ waiting for the company or not sure yet (next story).
 pure def paymentMadeOrUnsure(source: TaskSource, commitment: CM::Commitment): bool =
   sourceMatchesCommitment(source, commitment) and
     (CM::positiveOutcome(commitment.result) or commitment.result == CM::Pending or
+     CM::waitsForSusan(commitment) or
      (commitment.result == CM::Unknown and commitment.attempt > 0))
 pure def offersHelpToPay(source: TaskSource, commitment: CM::Commitment): bool =
   usableSource(source) and source.key.kind == T::BillPay and not(paymentMadeOrUnsure(source, commitment))

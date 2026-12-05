@@ -4,10 +4,14 @@ import {
   Machine,
   machine,
   NotAnEvent,
+  NotAState,
   Rejected,
+  Schemas,
   type admits,
   callingGlance,
+  decodeState,
   evaluateRemoteCommand,
+  initial,
   maxKillTeardownMs,
   maxPeople,
   managedCountdownSec,
@@ -26,17 +30,24 @@ import {
   type ScreenKind,
   type ScreenMsg,
   type ScreenTarget,
+  type SecretCallContext,
   type SharePhase,
 } from "../gen/shared__calling.effect.vibe"
 import type { Sender } from "../gen/_machine.ts"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 
+export const sealCallContext = (value: string): SecretCallContext =>
+  Schema.decodeUnknownSync(Schemas.SecretCallContext)(value)
+
 export {
   NotAnEvent as CallingNotAnEvent,
+  NotAState as CallingNotAState,
   Rejected as CallingRejected,
   callingGlance,
+  decodeState as decodeCallState,
   evaluateRemoteCommand,
+  initial as initialCall,
   maxKillTeardownMs,
   maxPeople,
   managedCountdownSec,
@@ -57,6 +68,7 @@ export type {
   ScreenKind,
   ScreenMsg,
   ScreenTarget,
+  SecretCallContext,
   SharePhase,
 }
 
@@ -72,12 +84,8 @@ export const callingLive = (start?: Call) =>
     Layer.effect(
       CallingService,
       effect {
-        const m = try Machine
-        return {
-          state: () => m.get(),
-          send: (event, by) => m.send(event, by),
-          receive: (input, by) => m.receive(input, by),
-        }
+        const svc = try Machine
+        return { state: svc.get, send: svc.send, receive: svc.receive }
       },
     ),
     machine(start),

@@ -1,5 +1,5 @@
 name: setup
-description: Node 26, pnpm from packageManager and its cache, and Dafny from its pinned release; with verification, Quint's evaluator, Chromium and the spec cache; Turborepo's local cache on pull requests and local-only branch pushes.
+description: Node 26, pnpm from packageManager and its cache, and optional verification tools (Dafny, Quint evaluator, Chromium, spec cache); Turborepo local cache only when R2 remote cache is not configured.
 inputs:
   job:
     description: Names the caches this job saves, so that jobs of one run do not save under one key, and what the spec cache holds for it; a job that saves nothing leaves it.
@@ -11,8 +11,20 @@ inputs:
     description: Restore prior verification results. Nightly checks run fresh.
     default: "true"
   skip-prepare:
-    description: Skip the root prepare script during pnpm install so jobs run only their scoped Turbo tasks.
+    description: Skip the root prepare script during pnpm install so jobs run only their scoped Turbo tasks with remote caching.
     default: "false"
+  install-eliza:
+    description: Install pinned vendor/eliza workspace dependencies.
+    default: "true"
+  install-dafny:
+    description: Install Dafny (auto follows verification and skips simulate-* jobs).
+    default: "auto"
+  install-quint:
+    description: Install the pinned Quint Rust evaluator (auto follows verification).
+    default: "auto"
+  install-chromium:
+    description: Install Playwright Chromium (auto follows verification and skips non-browser jobs).
+    default: "auto"
 outputs:
   spec-cache-path:
     description: What the spec cache holds, for the step that saves it at the end of a job.
@@ -20,6 +32,9 @@ outputs:
   spec-cache-key:
     description: The key to save the spec cache under, unique to this run attempt and present when verification results are restored.
     value: ${{ steps.spec-cache.outputs.key }}
+  spec-cache-inventory:
+    description: SHA-256 fingerprint of restored spec-cache files so jobs skip redundant cache uploads when nothing changed.
+    value: ${{ steps.spec-cache-inventory.outputs.hash }}
   spec-evaluator-restored:
     description: Whether the fixture job reused its pinned evaluator from a spec cache for the same lockfile.
     value: ${{ steps.install-quint-evaluator.outputs.spec-evaluator-restored }}
@@ -27,11 +42,47 @@ outputs:
     description: Inventory of the bulk cache restored from this fixture job’s pull request.
     value: ${{ steps.fixture-turbo-inventory.outputs.path }}
   turbo-cache-key:
-    description: The key for Turborepo's local cache on pull requests and local-only branch pushes, unique to this run attempt.
+    description: The key for Turborepo's local cache when R2 remote cache is inactive, unique to this run attempt.
     value: ${{ steps.turbo-cache.outputs.key }}
 runs:
   using: composite
   steps:
+    - id: tool-flags
+      shell: bash
+      env:
+        VERIFICATION: ${{ inputs.verification }}
+        JOB: ${{ inputs.job }}
+        DAFNY: ${{ inputs.install-dafny }}
+        QUINT: ${{ inputs.install-quint }}
+        CHROMIUM: ${{ inputs.install-chromium }}
+        CACHE_VERIFICATION: ${{ inputs.cache-verification }}
+      run: |
+        dafny=$DAFNY
+        if [[ $dafny == auto ]]; then
+          [[ $VERIFICATION == true && $JOB != simulate-* ]] && dafny=true || dafny=false
+        fi
+        quint=$QUINT
+        if [[ $quint == auto ]]; then
+          [[ $VERIFICATION == true ]] && quint=true || quint=false
+        fi
+        chromium=$CHROMIUM
+        if [[ $chromium == auto ]]; then
+          if [[ $VERIFICATION == true && $JOB != selftest-b && $JOB != selftest-c && $JOB != selftest-rest && $JOB != simulate-* ]]; then
+            chromium=true
+          else
+            chromium=false
+          fi
+        fi
+        {
+          echo "dafny=$dafny"
+          echo "quint=$quint"
+          echo "chromium=$chromium"
+        } >> "$GITHUB_OUTPUT"
+    - name: Check Turborepo remote cache configuration
+      if: env.TURBO_TOKEN == '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      shell: bash
+      run: |
+        echo "::warning::TURBO_TOKEN is not set; Turborepo R2 remote cache (https://vibestack-turbo-cache.shawmakesmagic.workers.dev) is disabled and CI is falling back to local cache. Provision TURBO_TOKEN in turbo-cache-read and turbo-cache-publish environments."
     - id: setup-pnpm
       uses: pnpm/action-setup@v6
     - name: Install Redis for the Grace Cloud release checks
@@ -43,14 +94,14 @@ runs:
           sudo apt-get -qq install -y --no-install-recommends redis-server redis-tools
         fi
     - id: restore-dafny
-      if: inputs.verification == 'true' && !startsWith(inputs.job, 'simulate-')
+      if: steps.tool-flags.outputs.dafny == 'true'
       continue-on-error: true
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/dafny
         key: dafny-extracted-v1-${{ runner.os }}-${{ runner.arch }}-a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179
     - name: Install Dafny
-      if: inputs.verification == 'true' && !startsWith(inputs.job, 'simulate-')
+      if: steps.tool-flags.outputs.dafny == 'true'
       shell: bash
       run: |
         version=4.11.0
@@ -66,7 +117,7 @@ runs:
         fi
         "$dafny_dir/dafny" --version
         echo "$dafny_dir" >> "$GITHUB_PATH"
-    - if: inputs.verification == 'true' && inputs.job == 'product' && steps.restore-dafny.outputs.cache-hit != 'true'
+    - if: steps.tool-flags.outputs.dafny == 'true' && (inputs.job == 'product' || inputs.job == 'check') && steps.restore-dafny.outputs.cache-hit != 'true'
       continue-on-error: true
       uses: actions/cache/save@v6
       with:
@@ -98,20 +149,13 @@ runs:
         key: ${{ steps.pnpm-store.outputs.key }}
         restore-keys: |
           ${{ steps.pnpm-store.outputs.prefix }}
-    # Turborepo skips a task whose inputs it has seen; spec skips a simulation or proof it has seen, and the selftest's
-    # shared projects skip a tool run an earlier selftest made (nightly, fuzz.yml runs it without them).
-    # Quint downloads its evaluator to ~/.quint from GitHub's rate-limited API: once per cache, not per run.
-    # Only restored here: ci.yml saves it at the end, except a complete fixture replay with a restored evaluator
-    # or cancelled verification of a superseded default-branch push. A job tries both key layouts for this lockfile first.
-    # Each entry is named by the tools and inputs that produced it. A selftest-* job holds the selftest's tool runs,
-    # which no other job adds to, and any other job the spec caches of the projects, which no selftest-* job checks.
     - id: spec-cache
       if: inputs.verification == 'true' && inputs.cache-verification == 'true'
       shell: bash
       env:
         JOB: ${{ inputs.job }}
       run: |
-        [[ $JOB != simulate-* ]] || JOB=product
+        [[ $JOB != simulate-* && $JOB != check ]] || JOB=product
         lock='${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}'
         named="spec-${{ runner.os }}-${{ runner.arch }}-${JOB}-"
         prefix="${named}${lock}-"
@@ -149,8 +193,35 @@ runs:
         path: ${{ steps.spec-cache.outputs.path }}
         key: ${{ steps.spec-cache.outputs.key }}
         restore-keys: ${{ steps.spec-cache.outputs.restore }}
+    - id: spec-cache-inventory
+      if: steps.spec-cache.outputs.key != ''
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+      run: |
+        shopt -s nullglob
+        files=()
+        if [[ $JOB == selftest-* ]]; then
+          [[ -d .cache/selftest/.spec-cache ]] && mapfile -t files < <(find .cache/selftest/.spec-cache -type f | LC_ALL=C sort)
+        else
+          for dir in .spec-cache apps/*/.spec-cache packages/*/.spec-cache vibestack/studio/.spec-cache vibestack/examples/*/.spec-cache; do
+            [[ -d "$dir" ]] || continue
+            for f in "$dir"/*.json.zst "$dir"/*.json.gz; do
+              files+=("$f")
+            done
+          done
+        fi
+        hash=$(
+          if (( ${#files[@]} )); then
+            printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs -r stat -c '%n:%s' | sha256sum | cut -d' ' -f1
+          else
+            printf 'empty'
+          fi
+        )
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+    # Only use GitHub Actions Cache for .turbo/cache when R2 remote caching is inactive (no TURBO_TOKEN).
     - id: turbo-cache
-      if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch' && env.TURBO_CACHE == 'local:rw')
+      if: env.TURBO_TOKEN == '' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch' && env.TURBO_CACHE == 'local:rw'))
       shell: bash
       env:
         JOB: ${{ inputs.job }}
@@ -181,15 +252,15 @@ runs:
           echo "path=$inventory" >> "$GITHUB_OUTPUT"
         fi
     - name: Install pinned Eliza backend workspaces
-      if: github.job != 'vibestack-fixture-selftests'
+      if: inputs.install-eliza == 'true' && github.job != 'vibestack-fixture-selftests'
       run: pnpm --dir vendor/eliza --filter @elizaos/cloud-worker... --filter @elizaos/agent-host... --filter @elizaos/os... --filter @elizaos/os-bridges... install --frozen-lockfile --ignore-scripts
       shell: bash
     - id: eliza-submodule-sha
-      if: github.job != 'vibestack-fixture-selftests' && inputs.job == 'product'
+      if: inputs.install-eliza == 'true' && github.job != 'vibestack-fixture-selftests' && inputs.job != 'deploy-verify' && inputs.job != 'deploy-cloud'
       shell: bash
       run: |
         echo "sha=$(git rev-parse HEAD:vendor/eliza)" >> "$GITHUB_OUTPUT"
-        echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
+        echo "node=v$(tr -d 'v\r\n ' < .nvmrc)" >> "$GITHUB_OUTPUT"
     - name: Restore pinned Eliza cloud build cache
       if: steps.eliza-submodule-sha.outputs.sha != ''
       continue-on-error: true
@@ -202,9 +273,34 @@ runs:
           vendor/eliza/packages/cloud-worker/gen
           vendor/eliza/packages/design-system/generated
         key: eliza-cloud-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.eliza-submodule-sha.outputs.node }}-${{ steps.eliza-submodule-sha.outputs.sha }}
+    - id: eliza-gen-turbo-key
+      if: env.TURBO_TOKEN == '' && inputs.install-eliza == 'true' && github.job != 'vibestack-fixture-selftests' && inputs.job != 'prepare-eliza'
+      shell: bash
+      run: |
+        h=$(printf '%s\n' "$(git rev-parse HEAD:vendor/eliza)" "$(git rev-parse HEAD:vibestack)" "$(sha256sum .nvmrc pnpm-workspace.yaml tsconfig.base.json turbo.json | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
+        echo "key=eliza-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$h" >> "$GITHUB_OUTPUT"
+    - id: restore-eliza-gen-turbo
+      if: steps.eliza-gen-turbo-key.outputs.key != ''
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      with:
+        path: .turbo/eliza-gen-cache
+        key: ${{ steps.eliza-gen-turbo-key.outputs.key }}
+    - name: Import cached //#gen:eliza Turbo artifact
+      if: steps.restore-eliza-gen-turbo.outputs.cache-hit == 'true'
+      continue-on-error: true
+      shell: bash
+      run: |
+        mkdir -p .turbo/cache
+        shopt -s nullglob
+        for f in .turbo/eliza-gen-cache/*.tar.zst .turbo/eliza-gen-cache/*-meta.json; do
+          cp -f "$f" .turbo/cache/
+        done
     - id: gen-seed
       if: >-
-        (inputs.job == 'product' || inputs.job == 'android') && inputs.cache-verification == 'true' &&
+        env.TURBO_TOKEN == '' &&
+        (inputs.job == 'product' || inputs.job == 'android' || inputs.job == 'build-and-typecheck') &&
+        inputs.cache-verification == 'true' &&
         env.TURBO_CACHE == 'local:rw' && steps.turbo-cache.outputs.key != ''
       shell: bash
       env:
@@ -336,7 +432,7 @@ runs:
         key: ${{ steps.publish-gen-seed.outputs.key }}
     - id: lookup-pnpm-store
       if: >-
-        inputs.job == 'product' && inputs.verification == 'true' && inputs.cache-verification == 'true' &&
+        (inputs.job == 'product' || inputs.job == 'build-and-typecheck') &&
         github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
         steps.pnpm-store.outputs.key != '' && steps.restore-pnpm-store.outputs.cache-hit != 'true'
       continue-on-error: true
@@ -353,22 +449,20 @@ runs:
         key: ${{ steps.pnpm-store.outputs.key }}
     - name: Read the pinned Quint evaluator version
       id: quint-evaluator
-      if: inputs.verification == 'true'
+      if: steps.tool-flags.outputs.quint == 'true'
       shell: bash
       run: |
         version=$(node -p "require('@informalsystems/quint/dist/src/rust/binaryManager.js').QUINT_EVALUATOR_VERSION")
         echo "version=$version" >> "$GITHUB_OUTPUT"
     - id: quint-cache
-      if: inputs.verification == 'true' && inputs.cache-verification == 'false'
+      if: steps.tool-flags.outputs.quint == 'true' && inputs.cache-verification == 'false'
       uses: actions/cache/restore@v6
       with:
         path: ~/.quint/rust-evaluator-${{ steps.quint-evaluator.outputs.version }}
         key: quint-evaluator-${{ runner.os }}-${{ runner.arch }}-${{ steps.quint-evaluator.outputs.version }}
-    # Quint's first-run downloader uses the unauthenticated GitHub API.
-    # Fetch its pinned release directly before concurrent checks need it.
     - name: Install Quint evaluator
       id: install-quint-evaluator
-      if: inputs.verification == 'true'
+      if: steps.tool-flags.outputs.quint == 'true'
       env:
         EVALUATOR_VERSION: ${{ steps.quint-evaluator.outputs.version }}
         RESTORED_EVALUATORS: ${{ steps.install-workspace.outputs.evaluators }}
@@ -384,13 +478,13 @@ runs:
         fi
         "$evaluator_dir/quint_evaluator" --help
       shell: bash
-    - if: (inputs.job == 'product' || inputs.job == 'verify') && steps.quint-cache.outputs.cache-primary-key != '' && steps.quint-cache.outputs.cache-hit != 'true'
+    - if: (inputs.job == 'product' || inputs.job == 'verify' || inputs.job == 'check') && steps.quint-cache.outputs.cache-primary-key != '' && steps.quint-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ~/.quint/rust-evaluator-${{ steps.quint-evaluator.outputs.version }}
         key: ${{ steps.quint-cache.outputs.cache-primary-key }}
     - id: playwright-version
-      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-c' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-') && !(inputs.job == 'selftest-a' && inputs.cache-verification == 'true')
+      if: steps.tool-flags.outputs.chromium == 'true' && !(inputs.job == 'selftest-a' && inputs.cache-verification == 'true')
       shell: bash
       run: |
         ver=$(node --input-type=module <<'JS'
@@ -410,15 +504,15 @@ runs:
         ) || true
         echo "version=${ver:-unknown}" >> "$GITHUB_OUTPUT"
     - id: playwright-cache
-      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-c' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-') && !(inputs.job == 'selftest-a' && inputs.cache-verification == 'true') && steps.playwright-version.outputs.version != 'unknown'
+      if: steps.tool-flags.outputs.chromium == 'true' && !(inputs.job == 'selftest-a' && inputs.cache-verification == 'true') && steps.playwright-version.outputs.version != 'unknown'
       uses: actions/cache@v6
       with:
         path: ~/.cache/ms-playwright
-        key: playwright-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}-${{ inputs.job }}
+        key: playwright-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
     - name: Install Chromium
-      if: inputs.verification == 'true' && inputs.job != 'selftest-b' && inputs.job != 'selftest-c' && inputs.job != 'selftest-rest' && !startsWith(inputs.job, 'simulate-')
+      if: steps.tool-flags.outputs.chromium == 'true'
       run: |
-        node --input-type=module - "${{ inputs.job == 'selftest-a' }}" "${{ inputs.job == 'product' && github.event.inputs.cross_app_only != 'true' }}" "${{ inputs.cache-verification == 'true' }}" <<'JS'
+        node --input-type=module - "${{ inputs.job == 'selftest-a' }}" "${{ (inputs.job == 'product' || inputs.job == 'check') && github.event.inputs.cross_app_only != 'true' }}" "${{ inputs.cache-verification == 'true' }}" <<'JS'
         import { installChromium, prepareChromiumShell } from "./vibestack/chromium.ts";
         import { hostedCachedFixture } from "./vibestack/selftests/install.ts";
         const [fullOnly, verify, cacheVerification] = process.argv.slice(2);

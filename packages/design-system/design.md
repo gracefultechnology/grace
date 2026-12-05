@@ -1,7 +1,7 @@
 # Design system
 
 Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 product surface, from
-`prototype/Grace Prototype.html`. Color carries meaning; position and weight carry hierarchy.
+`prototype/index.html`. Color carries meaning; position and weight carry hierarchy.
 
 - **Surfaces.** The `screen` sits under `bg-gradient-frame`. The rail and the browser window are glass
   over it; app windows and Grace's window are white (`background`). `panel` is a row or panel on white; `card` a white
@@ -73,7 +73,7 @@ What the tablet says because she cannot, such as that she needs the internet, is
 calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.
 
 When her words ask for one step, it is inside her bubble, under them: a `GraceBubbleAction`, a white (`card`) pill with
-an icon and `primary` words ("Connect"). One to a bubble, on the newest message only; indigo stays for a page's or a
+`primary` words ("Connect"). One to a bubble; indigo stays for a page's or a
 form's one main button.
 
 The conversation scrolls to the window's edges, under the header and the answer row, as on iOS. Near each edge a
@@ -106,10 +106,8 @@ A card is empty for a reason, and says which; it never goes blank.
 - **Status line, always.** What is in the card ("2 new", "Nothing today", "All caught up"), or why it is empty
   ("Nothing planned", "No photos yet", "None saved yet").
 - **Its shape stays.** `PlaceholderRows` fade where rows would be; Files keeps dashed frames where photos go.
-- **One cause, one banner.** A cause that empties more than one card is said once, in Home's light `Banner`,
-  with its one fix, and the cards stay quiet with no buttons of their own. One banner at a time, first of: no
-  Wi‑Fi (Connect, which opens Settings › Wi‑Fi), an account signed out (Sign in), no email added (Add email). A
-  card asks only for what is its own: Passwords' Grace offer.
+- **One cause, one notice.** A cause that empties more than one card is said once, in the notice, with its one fix,
+  and the cards stay quiet with no buttons of their own. A card asks only for what is its own: Passwords' Grace offer.
 - **Saved still shows.** Offline or signed out, Calendar and Email keep what they have and their status becomes
   "Last updated 9:02 AM" ("a few minutes ago", "yesterday at 6 PM"); only then. Internet drops its status; a tap
   on it opens the browser to its grey offline page ("You're offline", Connect), never a blank one.
@@ -173,30 +171,43 @@ it is missing, where it is missing it.
 
 - **One mark.** The rail's struck-through Wi‑Fi mark is the one signal always on screen. Tapping it opens a note
   with Connect.
-- **One fix.** Each screen has at most one Connect, in its one banner: Home's, or the open app's. Connect opens
-  Settings › Wi‑Fi. It says the goal, not "Fix": often nothing is broken and no network is chosen yet. Grace needs
-  the internet to talk, so she is never the first stop; Home's banner names her ("Grace, email and websites need
-  it.") so nothing else has to.
+- **One fix.** Connect, words only, opens Settings › Wi‑Fi. It says the goal, not "Fix": often nothing is broken and no
+  network is chosen yet. Grace needs the internet to talk, so she is never the first stop; it closes her window.
 - **Two causes.** No Wi‑Fi: the struck-through mark and Connect. On Wi‑Fi with no internet through it: the full mark with
-  a red exclamation point and Get help (no icon), which opens what to try under Settings › Wi‑Fi. Connect would be
-  wrong there.
-- **Her words.** A draft stays in the field, and words she was saying join it; nothing sends by itself. Back online,
-  Grace answers a question she missed or says a cut-off reply again, unless she has written something since.
-- **One step at a time.** An open note, or Grace's window, takes Home's banner's button.
+  a red exclamation point and Get help, which opens what to try under Settings › Wi‑Fi. Connect would be wrong there.
+- **Told once.** The notice appears 2 seconds after the drop, on any screen, so a short drop is never told. Email,
+  Internet and Settings › Wi‑Fi say it themselves, so there it leaves after 8 seconds.
+- **Grace's chat is quiet.** It says nothing on an idle drop or when opened offline. When something is blocked (she
+  sends, taps Mic, or a drop cuts off an answer), one grey `bubble-system` message says why, with the step in it; it
+  goes when the internet is back.
+- **Her words.** What she sends waits in the chat as her bubble, marked "Waiting to send" with Remove. Words she was
+  saying stay in the field. Back online, the waiting messages go together, with a question Grace missed, and get one
+  answer; with nothing to answer, Grace says a cut-off reply again.
 - **One colour.** What the tablet says about having no internet is grey (`bubble-system`) with a white pill, in Grace's
-  window and in an app's banner alike. A dark `primary` banner is kept for what needs her, such as signing in again.
+  chat and in an app's banner alike. A dark `primary` banner is kept for what needs her, such as signing in again.
 - **Quiet consequences.** What is saved stays, with "Last updated" in place of its status. Controls stay as they
   are and explain when tapped ("Websites need the internet."), never greyed into looking broken.
-- **Grace.** The Ask Grace orb is the one exception to greying: her voice is in the cloud, so offline she cannot
-  answer, and a grey, still orb keeps anyone from talking to her in vain. It carries no mark of its own. A tap
-  opens a note beside it, "Grace is offline. Grace needs the internet to talk. Connect to Wi‑Fi and she'll be right
-  back.", with Connect. With her
-  window already open, a grey `bubble-system` message says the same, with Connect in it. Back online, that Connect goes, the
-  orb wakes and a toast says she can talk again.
+- **Grace.** The Ask Grace orb is the one exception to greying: her voice is in the cloud, so offline it is grey and
+  still, and carries no mark of its own. A tap still opens her chat, with its history, and closes an open rail note.
+
+## Notices
+
+`Notice` is the one short message: a white card centered 24px above the screen's bottom edge, over everything, on every
+screen. Nothing under it moves. A 56px icon tile, a bold title, at most one line, at most two 56px buttons (the first
+indigo, Undo tinted) and always a 56px ✕. Tapping any button puts it away. What just happened leaves after 8 seconds,
+10 with Undo; what needs her (a reminder, no internet, sign in again) stays until she acts, closes it or it ends. One at
+a time: what just happened, then what needs her. A dark or grey `Banner` is only inside an app's window.
+
+## Rail notes
+
+Volume's and Wi‑Fi's notes are solid white, beside their rail button, with a plain title (Volume adds "60%"). The screen
+behind dims and the rail stays bright; a tap on the dimmed screen closes the note. Wi‑Fi's network is a card: connected,
+it opens that network's page; with no internet it has no chevron, and Get help is the step. With no Wi‑Fi the note says
+"Not connected", with Connect.
 
 ## Screens
 
-Each screen-level component's stories against the state of `prototype/Grace Prototype.html` that they show, by
+Each screen-level component's stories against the state of `prototype/index.html` that they show, by
 the line of the function that draws it. The prototype draws from today's date; the stories hold it at 8:56 or 8:57 PM
 on Friday, November 13, 2026. Open the story and that line side by side. Unless its row maps it, an `Empty` or
 `Placement …` story is the bare component and its props (`hdr()` 1885 draws the header's icon and title);

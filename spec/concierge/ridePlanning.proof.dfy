@@ -364,6 +364,42 @@ lemma markNoLongerFits_ensures(rs: Rides, calendarRef: string, by_: RideActor)
   }
 }
 
+lemma quoteRide_ensures(rs: Rides, id: string, provider: RideProvider, fareCents: int, fareMaxCents: int, returnFareCents: int, pickupEtaMin: int, quoteRef: string, expiresAt: int, by_: RideActor)
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysNoRideBeforeSetUp(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysPickupLeavesTimeForTheDoor(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysRequestedFareWasShown(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysOnlyATapBooksARide(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysCancelledOnlyByATap(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysDeclineLeavesTheRideUnbooked(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysLiveRideCameFromTheService(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysRideHomeFollowsTheArrival(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysNoCarCameIsShownAsIs(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysOnlyLinkedRidesStopFitting(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> alwaysCardShowsOnlyARideUnderWayOrToday(quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+  ensures (inv(rs) ==> canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) ==> stepLivePhasesOnlyFromTheService(rs, "quoteRide", quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_)))
+{
+  if inv(rs) && canQuoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_) {
+    var a := quoteRide(rs, id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt, by_);
+    forall y | y in a.rides
+      ensures (pickupLeavesTimeForTheDoor(y) && appointmentPlansTheWayHome(y))
+      ensures fareWasShown(y)
+      ensures ((((onlyATapBooked(y) && coSignedWhenNeeded(y)) && returnAgreedByTheSameTap(y)) && (y.attempts >= 0)) && (!((isBookedPhase(y.phase) || y.phase.NoCarCame?)) || (y.attempts > 0)))
+      ensures ((!(y.phase.Cancelled?) || (!y.cancelledBy.NoTap?)) && (y.cancelFeeCents >= 0))
+      ensures declinedOnlyWhileQuoted(y)
+      ensures liveRideIsKnown(y)
+      ensures homeLegIsLinked(y)
+      ensures noCarIsNeverSuccess(y)
+      ensures flagOnlyOnALinkedRide(y)
+      ensures cardLineIsCurrent(y, a.clock)
+    {
+      var i :| 0 <= i < |a.rides| && a.rides[i] == y;
+      if i < |rs.rides| {
+        assert rs.rides[i] in rs.rides;
+      }
+    }
+  }
+}
+
 lemma requoteRide_ensures(rs: Rides, id: string, whenMin: int, by_: RideActor)
   ensures (inv(rs) ==> canRequoteRide(rs, id, whenMin, by_) ==> alwaysNoRideBeforeSetUp(requoteRide(rs, id, whenMin, by_)))
   ensures (inv(rs) ==> canRequoteRide(rs, id, whenMin, by_) ==> alwaysPickupLeavesTimeForTheDoor(requoteRide(rs, id, whenMin, by_)))

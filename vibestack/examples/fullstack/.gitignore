@@ -5,3 +5,4 @@ generated/
 storybook-static/
 .alchemy/
 .wrangler/
+node_modules/

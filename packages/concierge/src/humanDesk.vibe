@@ -12,13 +12,14 @@ import {
   Rejected as HumanDeskRejected,
   type TicketPhase,
   type VaultTarget,
+  decodeState as decodeHumanDeskState,
   evaluateDeskAccess,
   initial as humanDeskInitial,
   machine,
 } from "../gen/concierge__humanDesk.effect.vibe"
 import { sendAuditedStep } from "./auditedMachine.vibe"
 
-export { HumanDeskRejected, evaluateDeskAccess, humanDeskInitial }
+export { HumanDeskRejected, decodeHumanDeskState, evaluateDeskAccess, humanDeskInitial }
 export type {
   AccessDecision,
   AuthPosture,

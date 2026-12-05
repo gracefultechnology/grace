@@ -1,4 +1,4 @@
-// spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"; spec/shared/documentVault.md, "Story: Enforce five visibility scopes and 15-minute step-up read leases"; spec/shared/emergencyResponse.md, "Story: Issue 15-minute Emergency Medical Break-Glass strictly barred from vault and billing"
+// spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"; spec/shared/documentVault.md, "Story: Enforce five visibility scopes and 15-minute step-up read leases"
 import {
   DocumentVaultRejected,
   DocumentVaultService,
@@ -250,7 +250,7 @@ export effect function handleDocumentsDelete(url: URL, db: EnclaveDbClient, acco
     throw new InvalidRequestBody({ detail: "missing_document_id" })
   }
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    if (caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver") {
+    if (caller.actorRole !== "PrimaryCaregiver" && caller.actorRole !== "SeniorOwner") {
       return try auditedDeny(tx, caller.householdId, "Phi", `documents.delete.role_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         deleted: false,
         error: "document_actor_denied",

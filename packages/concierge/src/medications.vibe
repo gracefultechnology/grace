@@ -23,10 +23,12 @@ import {
   type Fulfilment,
   type RefillStatus,
   Rejected as MedicationsRejected,
+  Schemas,
   type SecretPatientIdentity,
   allowedNonSamdAction,
   canLookupDrugInfo,
   canRequestPharmacyRefill,
+  decodeState as decodeMedicationsState,
   initial as medicationsInitial,
   machine,
   medicinesToRefill,
@@ -42,7 +44,7 @@ import {
   isValidRxCui,
 } from "./providers.vibe"
 
-export { MedicationsRejected, allowedNonSamdAction, medicationsInitial, medicinesToRefill }
+export { MedicationsRejected, allowedNonSamdAction, decodeMedicationsState, medicationsInitial, medicinesToRefill }
 export type {
   ClinicalAction,
   EscalationReason,
@@ -72,7 +74,7 @@ export type AddMedicineRequest = {
   readonly refillsLeft: number
   readonly controlled: boolean
   readonly expectedCopay: number
-  readonly patientId: SecretPatientIdentity
+  readonly patientId: string
   readonly by: Sender<MedActor>
 }
 
@@ -195,7 +197,7 @@ export const medicationsFromMachine = Layer.effect(
             refillsLeft: req.refillsLeft,
             controlled: req.controlled,
             expectedCopay: req.expectedCopay,
-            patientId: req.patientId,
+            patientId: Schema.decodeUnknownSync(Schemas.SecretPatientIdentity)(req.patientId),
           },
           req.by,
           "med_schedule_ocr_verified",

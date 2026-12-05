@@ -19,6 +19,7 @@ import {
   Machine,
   type OutboundCall,
   Rejected as OutboundVoiceRejected,
+  Schemas,
   type SecretPhiCallDetail,
   type VoiceActor,
   canBridgeWarmConference,
@@ -81,7 +82,7 @@ export type PlaceOutboundCallRequest = {
   readonly poolDid: string
   readonly destinationRef: string
   readonly brandedReason: string
-  readonly phiDetail: SecretPhiCallDetail
+  readonly phiDetail: string
   readonly by: Sender<VoiceActor>
 }
 
@@ -156,12 +157,14 @@ function consentAuditCode(choice: ConsentState): string {
   }
 }
 
+function sealVoicePhi(value: string): SecretPhiCallDetail {
+  return Schema.decodeUnknownSync(Schemas.SecretPhiCallDetail)(value)
+}
+
 function redactVoiceRejected(err: OutboundVoiceRejected): OutboundVoiceRejected {
-  const safeState: OutboundCall = err.state.privatePhiContext === ""
-    ? err.state
-    : { ...err.state, privatePhiContext: "[REDACTED_PHI]" }
-  const safeEvent: VoiceEvent = err.event.type === "placeOutboundCall" && err.event.phiDetail !== ""
-    ? { ...err.event, phiDetail: "[REDACTED_PHI]" }
+  const safeState: OutboundCall = { ...err.state, privatePhiContext: sealVoicePhi("[REDACTED_PHI]") }
+  const safeEvent: VoiceEvent = err.event.type === "placeOutboundCall"
+    ? { ...err.event, phiDetail: sealVoicePhi("[REDACTED_PHI]") }
     : err.event
   return new OutboundVoiceRejected({ event: safeEvent, state: safeState, by: err.by })
 }
@@ -301,7 +304,7 @@ export const outboundVoicePoolFromMachine = Layer.effect(
             const attestation = req.attestation ?? "StirShakenA"
             const current = try callMachine.get()
             if (!canPlaceOutboundCall(current, source, attestation, brandedReason, req.by)) {
-              try sendVoiceSafe({ type: "placeOutboundCall", source, attestation, brandedReason, phiDetail: "" }, req.by)
+              try sendVoiceSafe({ type: "placeOutboundCall", source, attestation, brandedReason, phiDetail: sealVoicePhi("") }, req.by)
             }
             try phiEnclave.admitPhiRoute({
               rlsHousehold: req.enclaveHouseholdId ?? 0,
@@ -310,7 +313,7 @@ export const outboundVoicePoolFromMachine = Layer.effect(
               baaExecuted: req.baaExecuted === true,
               by: platformSentBy("HouseholdMember"),
             })
-            const phiMarker = req.phiDetail.trim() !== "" ? "[REDACTED_PHI]" : ""
+            const phiMarker = sealVoicePhi(req.phiDetail.trim() !== "" ? "[REDACTED_PHI]" : "")
             const preview = previewPlaceOutboundCall(current, source, attestation, brandedReason, phiMarker, req.by)
             return try Effect.uninterruptibleMask((restore) =>
               effect {

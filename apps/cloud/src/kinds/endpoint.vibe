@@ -1,0 +1,49 @@
+// spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"
+import type { Accepted, Bound, Receipt, Sender } from "../../gen/_machine.ts"
+
+export interface Endpoint {
+  readonly method: "Get" | "Post" | "Put" | "Patch" | "Delete"
+  readonly path: string
+  readonly does: string
+  readonly as: string
+  readonly machine: { readonly spec: string }
+}
+
+export error NotThisSender { path: string; as: string }
+
+type Sends<I extends Endpoint, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
+
+export interface Route<I extends Endpoint, Proof, Failure, Needs> {
+  readonly endpoint: I
+  readonly answer: (by: Sender<string>) => { readonly proof: Proof; readonly receipt: Receipt<I["machine"]["spec"], I["path"], I["does"]> }!(Failure | NotThisSender)!Needs
+}
+
+export function matchesEndpoint(endpoint: Endpoint, method: string, pathname: string, idPattern?: RegExp): boolean {
+  if (endpoint.method.toUpperCase() !== method.toUpperCase()) return false
+  if (!endpoint.path.includes(":id")) return pathname === endpoint.path
+  const [before = "", after = ""] = endpoint.path.split(":id")
+  if (!pathname.startsWith(before) || !pathname.endsWith(after)) return false
+  const id = pathname.slice(before.length, pathname.length - after.length)
+  return id !== "" && !id.includes("/") && (idPattern === undefined || idPattern.test(id))
+}
+
+export function route<I extends Endpoint, In, Ev extends { readonly type: string }, Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>, Undecoded, Refused, Needs>(
+  bound: Bound<I, In, Ev, I["machine"]["spec"]>,
+  decode: (input: unknown) => Ev!Undecoded,
+  send: (event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Refused!Needs,
+): Route<I, Proof, Undecoded | Refused, Needs> {
+  const endpoint = bound.instance
+  const sends = (event: Ev): event is Sends<I, Ev> => event.type === endpoint.does
+  const sentAs = (by: Sender<string>): by is Sender<I["as"]> => by === endpoint.as
+  return {
+    endpoint,
+    effect answer(by) {
+      if (!sentAs(by)) throw new NotThisSender({ path: endpoint.path, as: endpoint.as })
+      const event = try decode({ type: endpoint.does })
+      if (!sends(event)) return try die(`${endpoint.path} decoded another event than ${endpoint.does}`)
+      const proof = try send(event, by)
+      const receipt = try Effect.orDie(Effect.try({ try: () => bound.receipt(endpoint.path, proof), catch: (e) => e }))
+      return { proof, receipt }
+    },
+  }
+}

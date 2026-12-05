@@ -39,6 +39,7 @@ import {
   conciergeOrchestratorLive,
   groceryInitial,
   groceryLive,
+  sealClinicalNote,
   homeServicesLive,
   humanDeskLive,
   isSpikeOver25Percent,
@@ -56,6 +57,84 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { conciergeProvidersMockLayer, makeConciergeProvidersMockLayer } from "./providerMocks.vibe"
 
 module node {
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+
+  export interface LoopbackProviderServer {
+    readonly origin: string
+    readonly paths: readonly string[]
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {Error} */
+  export async function startLoopbackProviderServer(): Promise<LoopbackProviderServer> {
+    const paths: string[] = []
+    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        const rawUrl = req.url ?? "/"
+        paths.push(`${req.method ?? "GET"} ${rawUrl}`)
+        const send = (status: number, body: unknown) => {
+          res.writeHead(status, { "content-type": "application/json" })
+          res.end(JSON.stringify(body))
+        }
+        if (rawUrl === "/v2/calls") return send(200, { data: { call_control_id: "telnyx-loopback-1" } })
+        if (rawUrl.startsWith("/v2/calls/")) return send(200, { data: { result: "ok" } })
+        if (rawUrl === "/v1/trips") {
+          const auth = req.headers.authorization ?? ""
+          return send(200, { trip_id: auth.includes("lyft") ? "lyft-loopback-2" : "uber-loopback-1" })
+        }
+        if (rawUrl.startsWith("/v1/trips/") && rawUrl.endsWith("/cancel")) return send(200, { cancelled: true })
+        if (rawUrl.startsWith("/REST/rxcui/") && rawUrl.endsWith("/properties.json")) {
+          return send(200, { properties: { rxcui: "314076", name: "lisinopril 10 MG Oral Tablet" } })
+        }
+        if (rawUrl.startsWith("/drug/label.json")) {
+          return send(200, {
+            results: [
+              {
+                openfda: { generic_name: ["LISINOPRIL"] },
+                indications_and_usage: ["Indicated for hypertension."],
+                storage_and_handling: ["Store at room temperature."],
+              },
+            ],
+          })
+        }
+        if (rawUrl === "/v1/orders") return send(200, { order_id: "grocery-loopback-1" })
+        if (rawUrl === "/v3/payment/portal") return send(200, { paymentRef: "portal-loopback-1" })
+        if (rawUrl === "/v3/check/digital") return send(200, { check_id: "digital-loopback-1" })
+        if (rawUrl === "/v3/check/physical") return send(200, { check_id: "physical-loopback-1" })
+        if (rawUrl === "/v1/rolling-average") return send(200, { rolling_average_cents: 14200 })
+        if (rawUrl === "/v1/places:searchText") {
+          return send(200, {
+            places: [
+              {
+                id: "gplace-loopback-1",
+                displayName: { text: "Loopback Plumbing Co" },
+                primaryType: "plumber",
+                rating: 4.8,
+              },
+            ],
+          })
+        }
+        return send(404, { error: "not_found" })
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => resolve())
+    })
+    const address = server.address()
+    if (address === null || typeof address === "string") {
+      throw new Error("Failed to bind loopback test server")
+    }
+    const origin = `http://127.0.0.1:${String(address.port)}`
+    return {
+      origin,
+      paths,
+      close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+    }
+  }
+
   /** @throws {never} */
   export function makeJsonResponse(body: unknown, status = 200): Response {
     return new Response(JSON.stringify(body), {
@@ -107,6 +186,7 @@ import {
   makeTrackedCancelResponse,
   requestHeaderOf,
   requestUrlOf,
+  startLoopbackProviderServer,
 } from node
 
 effect function assertDeep(got: unknown, want: unknown) {
@@ -751,24 +831,17 @@ it.effect(
         const voice = try OutboundVoicePoolService
         const audit = try AuditLogService
         try meds.addMedicine(addMed(2, false, 7, "Secret-Patient-IVR-88"))
+        const ivrBase = { enclaveHouseholdId: 1, kmsHouseholdId: 1, poolDid: "+18005550199", pharmacyRef: "pharmacy-ivr-1" } as const
         try assertDeep(
           try captureErrorTag(
-            meds.requestPharmacyRefill(HOUSEHOLD, MED, "Pickup", sentBy("SeniorOwner"), {
-              enclaveHouseholdId: 1,
-              kmsHouseholdId: 1,
-              poolDid: "+18005550199",
-              pharmacyRef: "pharmacy-ivr-1",
-            }),
+            meds.requestPharmacyRefill(HOUSEHOLD, MED, "Pickup", sentBy("SeniorOwner"), ivrBase),
           ),
           "PhiRouteDenied",
         )
         try assertDeep([medOf(try meds.state())?.refillStatus, (try voice.state()).phase], ["RefillIdle", "CallIdle"])
         const ivrStep = try meds.requestPharmacyRefill(HOUSEHOLD, MED, "Pickup", sentBy("SeniorOwner"), {
-          enclaveHouseholdId: 1,
-          kmsHouseholdId: 1,
+          ...ivrBase,
           baaExecuted: true,
-          poolDid: "+18005550199",
-          pharmacyRef: "pharmacy-ivr-1",
         })
         try assertDeep([medOf(ivrStep.state)?.refillStatus, (try voice.state()).phase], ["RefillRequested", "Dialing"])
         try assertDeep(JSON.stringify(try audit.chain()).includes("Secret-Patient-IVR-88"), false)
@@ -1042,7 +1115,7 @@ it.effect(
           caregiverDeclined: false,
           tappedBy: "NoTap",
           deliveryNote: "For diabetes chemotherapy diet, ring bell",
-          clinicalNote: "",
+          clinicalNote: sealClinicalNote(""),
           receiptRef: "",
           evidence: "NoEvidence",
           problem: "NoProblem",
@@ -2064,22 +2137,11 @@ it.effect(
             brandedReason: req.brandedReason,
           }
         },
-        effect playDisclosure(callRef, disclosureText) {
-          return { callRef, disclosed: true as const, disclosureText }
-        },
-        effect setHoldMonitor(callRef, active) {
-          return { callRef, holdMonitorActive: active }
-        },
-        effect bridgeConference(callRef, participantRef) {
-          return { callRef, participantRef, bridged: true as const }
-        },
-        effect leaveVoicemail(callRef, message) {
-          return { callRef, message }
-        },
-        effect hangup(callRef) {
-          hungUpCalls.push(callRef)
-          return { callRef, ended: true as const }
-        },
+        effect playDisclosure(id, msg) { return { callRef: id, disclosed: true as const, disclosureText: msg } },
+        effect setHoldMonitor(id, active) { return { callRef: id, holdMonitorActive: active } },
+        effect bridgeConference(id, participantRef) { return { callRef: id, participantRef, bridged: true as const } },
+        effect leaveVoicemail(id, message) { return { callRef: id, message } },
+        effect hangup(id) { hungUpCalls.push(id); return { callRef: id, ended: true as const } },
       })
 
       provide Layer.provideMerge(
@@ -2100,5 +2162,150 @@ it.effect(
           [true, ["call-orphan-guard-1"], "CallIdle", undefined],
         )
       }
+    },
+)
+
+it.effect(
+  'All six concierge HTTP provider adapters operate against loopback HTTP emulator servers while rejecting non-loopback HTTP (spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help")',
+  () =>
+    effect {
+      const server = try tryPromise(() => startLoopbackProviderServer())
+      try Effect.ensuring(
+        effect {
+          const loopbackEnv = {
+            TELNYX_BAA_EXECUTED: "true",
+            TELNYX_BAA_API_URL: server.origin,
+            TELNYX_BAA_API_KEY: "telnyx-loopback-key",
+            TELNYX_CONNECTION_ID: "conn-loopback-1",
+            LIVEKIT_BAA_URL: server.origin,
+            RXNAV_BASE_URL: server.origin,
+            OPENFDA_BASE_URL: server.origin,
+            UBER_HEALTH_API_URL: server.origin,
+            UBER_HEALTH_API_KEY: "uber-loopback-key",
+            LYFT_HEALTHCARE_API_URL: server.origin,
+            LYFT_HEALTHCARE_API_KEY: "lyft-loopback-key",
+            GROCERY_API_URL: server.origin,
+            GROCERY_API_KEY: "grocery-loopback-key",
+            CHECKBOOK_API_URL: server.origin,
+            CHECKBOOK_API_KEY: "checkbook-loopback-key",
+            PLAID_API_URL: server.origin,
+            PLAID_API_KEY: "plaid-loopback-key",
+            GOOGLE_PLACES_API_URL: server.origin,
+            GOOGLE_PLACES_API_KEY: "places-loopback-key",
+          }
+
+          provide makeConciergeProvidersHttpLayer(loopbackEnv) {
+            const places = try PlaceSearchProvider
+            const bill = try BillPayProvider
+            const grocery = try GroceryMerchantProvider
+            const ride = try RideDispatchProvider
+            const drug = try DrugLookupProvider
+            const voice = try OutboundVoiceProvider
+
+            const dialed = try voice.dialFromSharedPool({
+              brandedReason: "Appointment Scheduling",
+              destinationRef: "+12065550100",
+              attestation: "StirShakenA",
+              poolDid: "+18005550199",
+            })
+            try voice.playDisclosure(dialed.callRef, "Automated assistant call.")
+            try voice.setHoldMonitor(dialed.callRef, true)
+            try voice.setHoldMonitor(dialed.callRef, false)
+            try voice.bridgeConference(dialed.callRef, "participant-2")
+            try voice.leaveVoicemail(dialed.callRef, "Please call back about scheduling.")
+            try voice.hangup(dialed.callRef)
+
+            const label = try drug.lookupByRxcui("314076")
+            const uberTrip = try ride.dispatchTrip({
+              provider: "UberHealth",
+              pickupTimeMin: 600,
+              mobilityClass: "Standard",
+              driverNote: "Front entrance",
+            })
+            const lyftTrip = try ride.dispatchTrip({
+              provider: "LyftConcierge",
+              pickupTimeMin: 615,
+              mobilityClass: "WheelchairAccessible",
+              driverNote: "Side ramp",
+            })
+            const cancelledUber = try ride.cancelTrip(uberTrip.tripRef)
+            const order = try grocery.submitCart({
+              channel: "InstacartList",
+              totalCents: 3800,
+              deliveryNote: "Leave at front door",
+              substitution: "SkipAndRefund",
+            })
+            const portal = try bill.dispatchPortalPayment({
+              payeeRef: "city-electric",
+              amountCents: 8200,
+              fundingTokenRef: "tok_bank_1",
+            })
+            const digital = try bill.dispatchCheckbookCheck({
+              payeeRef: "city-water",
+              amountCents: 4100,
+              checkMode: "DigitalCheckAch",
+            })
+            const physical = try bill.dispatchCheckbookCheck({
+              payeeRef: "lawn-care",
+              amountCents: 6500,
+              checkMode: "PhysicalMailedCheck",
+            })
+            const avg = try bill.fetchRollingAverageCents(HOUSEHOLD)
+            const vendors = try places.searchCategory("plumber near 98101")
+
+            try assertDeep(
+              [
+                dialed.callRef,
+                server.paths.includes("POST /v2/calls/telnyx-loopback-1/actions/transcription_stop"),
+                server.paths.includes("POST /v2/calls/telnyx-loopback-1/actions/transcription_start"),
+                label.genericName,
+                uberTrip.tripRef,
+                lyftTrip.tripRef,
+                cancelledUber.cancelled,
+                order.orderRef,
+                portal.paymentRef,
+                digital.paymentRef,
+                physical.paymentRef,
+                avg,
+                vendors[0]?.vendorId,
+              ],
+              [
+                "telnyx-loopback-1",
+                true,
+                true,
+                "lisinopril 10 MG Oral Tablet",
+                "uber-loopback-1",
+                "lyft-loopback-2",
+                true,
+                "grocery-loopback-1",
+                "portal-loopback-1",
+                "digital-loopback-1",
+                "physical-loopback-1",
+                14200,
+                "gplace-loopback-1",
+              ],
+            )
+          }
+
+          provide makeConciergeProvidersHttpLayer({
+            UBER_HEALTH_API_URL: "http://non-loopback.example",
+            UBER_HEALTH_API_KEY: "uber-key",
+          }) {
+            const ride = try RideDispatchProvider
+            try assertDeep(
+              try captureErrorTag(
+                ride.dispatchTrip({
+                  provider: "UberHealth",
+                  pickupTimeMin: 600,
+                  mobilityClass: "Standard",
+                  driverNote: "Front entrance",
+                }),
+              ),
+              "ProviderBoundaryError",
+            )
+          }
+        },
+        Effect.promise(() => server.close()),
+      )
     },
 )

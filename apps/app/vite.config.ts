@@ -1,6 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import vibelang from "vibelang-vite";
+import { vibestackVite } from "vibestack/vite";
 import { defaultClientConditions, defineConfig } from "vite";
 
 function manualChunks(id: string): string | undefined {
@@ -17,7 +18,7 @@ function manualChunks(id: string): string | undefined {
 }
 
 export default defineConfig({
-  plugins: [vibelang(), react(), tailwindcss()],
+  plugins: [vibelang(), react(), tailwindcss(), ...vibestackVite()],
   resolve: {
     dedupe: ["effect", "vibelang-runtime", "react", "react-dom"],
     conditions: ["eliza-source", ...defaultClientConditions],

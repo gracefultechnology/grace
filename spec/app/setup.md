@@ -472,6 +472,17 @@ pure def sometimesWaitsForGraceAtTheHandOver(s: Setup): bool = s.phase == Away a
 > As a person using Grace, I can sign in to my own Grace account, see my
 > subscription, manage it with the payment provider, or sign out from Settings.
 
+### Sign-in verification codes are secret and leave only to verify sign-in
+
+A one-time email or SMS sign-in code stays branded as a secret in the shell
+and leaves only into the cloud or tablet verification call.
+
+```quint
+type SecretSignInCode = str
+pure def declassifySignInCodeEntered(code: SecretSignInCode): bool = code != ""
+pure def declassifyToAuthVerify(code: SecretSignInCode): str = code
+```
+
 ### Subscription actions belong to the Grace account that is signed in
 
 The acknowledged tablet can keep its delegated mail and calendar access

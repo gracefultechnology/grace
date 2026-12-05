@@ -1,13 +1,24 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
+import { Machine as PairingMachine, machine as pairingMachine } from "../gen/companion.effect.vibe"
 import { Machine as NotificationsMachine, machine as notificationsMachine } from "../gen/companion__notifications.effect.vibe"
 import { Machine as SharedCalendarMachine, machine as sharedCalendarMachine } from "../gen/companion__sharedCalendar.effect.vibe"
 import { Machine as TodayDigestMachine, machine as todayDigestMachine } from "../gen/companion__todayDigest.effect.vibe"
 import { Machine as VaultManagerMachine, machine as vaultManagerMachine } from "../gen/companion__vaultManager.effect.vibe"
-import type { HouseholdSession } from "./companionTypes.ts"
+import { Machine as DeliveriesMachine, machine as deliveriesMachine } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import { Machine as ServicesMachine, machine as servicesMachine } from "../gen/concierge__homeServices.effect.vibe"
+import { Machine as RidesMachine, machine as ridesMachine } from "../gen/concierge__ridePlanning.effect.vibe"
+import { Machine as CallingMachine, machine as callingMachine } from "../gen/shared__calling.effect.vibe"
+import { Machine as CareCircleMachine, machine as careCircleMachine } from "../gen/shared__careCircle.effect.vibe"
+import type { CompanionBillState, CompanionMediaState, HouseholdSession } from "./companionTypes.ts"
 import { makeCalendarActions } from "./domains/calendar.vibe"
+import { makeCallingActions } from "./domains/calling.vibe"
 import { makeCircleActions } from "./domains/circle.vibe"
 import { makeDocumentActions } from "./domains/documents.vibe"
+import { MediaShareStore, makeMediaActions } from "./domains/media.vibe"
 import { makeNotificationActions } from "./domains/notifications.vibe"
+import { makePairingActions } from "./domains/pairing.vibe"
+import { createReactiveStore } from "./domains/reactiveStore.ts"
+import { BillCoSignStore, makeServicesHubActions } from "./domains/servicesHub.vibe"
 import { CompanionSession } from "./domains/session.vibe"
 import { makeVaultActions } from "./domains/vault.vibe"
 import { EnclaveClient, enclaveClientLive } from "./enclaveClient.vibe"
@@ -22,7 +33,11 @@ export interface CompanionOptions {
 type ActionsOf<F extends (...args: never[]) => unknown> = ReturnType<F>
 
 export type CompanionActions =
+  & ActionsOf<typeof makePairingActions>
   & ActionsOf<typeof makeCircleActions>
+  & ActionsOf<typeof makeCallingActions>
+  & ActionsOf<typeof makeServicesHubActions>
+  & ActionsOf<typeof makeMediaActions>
   & ActionsOf<typeof makeVaultActions>
   & ActionsOf<typeof makeDocumentActions>
   & ActionsOf<typeof makeCalendarActions>
@@ -38,25 +53,50 @@ const companionShellLive = (bridge: CompanionNativeBridge) =>
     effect {
       const session = (try CompanionSession).current
       const enclave = try EnclaveClient
+      const pairing = try PairingMachine
+      const today = try TodayDigestMachine
+      const calendar = try SharedCalendarMachine
       const vault = try VaultManagerMachine
+      const notifications = try NotificationsMachine
+      const calling = try CallingMachine
+      const circle = try CareCircleMachine
+      const rides = try RidesMachine
+      const deliveries = try DeliveriesMachine
+      const services = try ServicesMachine
+      const mediaStore = (try MediaShareStore).store
+      const billStore = (try BillCoSignStore).store
       return {
-        ...makeCircleActions(session, try TodayDigestMachine, enclave),
+        ...makePairingActions(session, pairing, circle, enclave),
+        ...makeCircleActions(session, today, circle, enclave),
+        ...makeCallingActions(session, bridge, calling, enclave),
+        ...makeServicesHubActions(session, bridge, rides, deliveries, services, calendar, billStore, enclave),
+        ...makeMediaActions(session, mediaStore, enclave),
         ...makeVaultActions(session, bridge, vault, enclave),
         ...makeDocumentActions(session, vault),
-        ...makeCalendarActions(session, try SharedCalendarMachine),
-        ...makeNotificationActions(bridge, try NotificationsMachine),
+        ...makeCalendarActions(session, calendar, rides),
+        ...makeNotificationActions(bridge, notifications, circle, enclave),
       }
     },
   )
 
 export function companionApplication(options: CompanionOptions = {}) {
+  const mediaStore = createReactiveStore<CompanionMediaState>({ items: [], stations: [] })
+  const billStore = createReactiveStore<CompanionBillState>({ bills: [] })
   return Layer.provideMerge(
     companionShellLive(options.bridge ?? createCompanionNativeBridge()),
     Layer.mergeAll(
+      pairingMachine(),
       todayDigestMachine(),
       sharedCalendarMachine(),
       vaultManagerMachine(),
       notificationsMachine(),
+      callingMachine(),
+      careCircleMachine(),
+      ridesMachine(),
+      deliveriesMachine(),
+      servicesMachine(),
+      Layer.succeed(MediaShareStore, { store: mediaStore }),
+      Layer.succeed(BillCoSignStore, { store: billStore }),
       Layer.succeed(CompanionSession, { current: options.session ?? { kind: "NotConnected" } }),
       options.enclaveLayer ?? enclaveClientLive(),
     ),
@@ -73,15 +113,31 @@ export function createCompanionRuntime(options: CompanionOptions = {}): Companio
 export effect function readCompanion() {
   return try all({
     session: effect { return (try CompanionSession).current },
+    pairing: effect { return try (try PairingMachine).get() },
     today: effect { return try (try TodayDigestMachine).get() },
     calendar: effect { return try (try SharedCalendarMachine).get() },
     vault: effect { return try (try VaultManagerMachine).get() },
     notifications: effect { return try (try NotificationsMachine).get() },
+    calling: effect { return try (try CallingMachine).get() },
+    circle: effect { return try (try CareCircleMachine).get() },
+    rides: effect { return try (try RidesMachine).get() },
+    deliveries: effect { return try (try DeliveriesMachine).get() },
+    services: effect { return try (try ServicesMachine).get() },
+    mediaStore: effect { return (try MediaShareStore).store },
+    billStore: effect { return (try BillCoSignStore).store },
   })
 }
 
 export {
+  BillCoSignStore,
+  CallingMachine,
+  CareCircleMachine,
+  DeliveriesMachine,
+  MediaShareStore,
   NotificationsMachine,
+  PairingMachine,
+  RidesMachine,
+  ServicesMachine,
   SharedCalendarMachine,
   TodayDigestMachine,
   VaultManagerMachine,

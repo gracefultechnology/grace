@@ -1,0 +1,296 @@
+// spec/companion/index.md, "Story: Join Margaret's circle"
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Input,
+  Label,
+  Panel,
+} from "@repo/ui";
+import { Exit } from "effect";
+import { Bell, Camera, CheckCircle2, Phone } from "lucide-react";
+import { useState } from "react";
+import {
+  canAskAgain,
+  grantLines,
+  type CompanionPairing,
+} from "../../gen/companion.ts";
+import { useActionFeedback, usePairingSelector } from "../useCompanion.ts";
+
+const selectPairing = (pairing: CompanionPairing) => pairing;
+
+function personalizeGrantLine(line: string, firstName: string): string {
+  if (!firstName) return line;
+  return line
+    .replace("her screen", `${firstName}'s screen`)
+    .replace("her calendar", `${firstName}'s calendar`)
+    .replace("her alerts", `${firstName}'s alerts`)
+    .replace("call her", `call ${firstName}`);
+}
+
+function pairingTitle(pairing: CompanionPairing): string {
+  switch (pairing.stage) {
+    case "Unpaired":
+      return "Join a circle";
+    case "InviteOpened":
+      return `${pairing.invitedBy} invited you to ${pairing.firstName}'s circle`;
+    case "PhotoStep":
+      return `Add your photo for ${pairing.firstName}`;
+    case "AwaitingSeniorYes":
+      return `Waiting for ${pairing.firstName}`;
+    case "SeniorSaidNotNow":
+      return `${pairing.firstName} said not now`;
+    case "NotificationsStep":
+      return "Finish setup";
+    case "Paired":
+      return `You're in ${pairing.firstName}'s circle`;
+  }
+}
+
+function PairingNotificationsStep({
+  pairing,
+  onDone,
+  run,
+}: {
+  readonly pairing: CompanionPairing;
+  readonly onDone: () => void;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  const [callsHerWord, setCallsHerWord] = useState("");
+  const nameChoices = ["Mom", pairing.firstName, "Grandma"].filter(
+    (value, index, all) => value !== "" && all.indexOf(value) === index,
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="pairing-calls-her">What do you call her?</Label>
+        <div className="flex flex-wrap gap-2">
+          {nameChoices.map((choice) => (
+            <Button
+              key={choice}
+              variant={callsHerWord === choice ? "prominent" : "outline"}
+              size="sm"
+              className="min-h-11 rounded-full"
+              onClick={() => setCallsHerWord(choice)}
+            >
+              {choice}
+            </Button>
+          ))}
+        </div>
+        <Input
+          id="pairing-calls-her"
+          placeholder="Or type your own word"
+          value={callsHerWord}
+          onChange={(event) => setCallsHerWord(event.currentTarget.value)}
+          className="h-12 text-detail"
+        />
+      </div>
+      <DialogActions>
+        <Button
+          variant="prominent"
+          size="md"
+          className="min-h-12 rounded-full text-control font-bold"
+          onClick={() =>
+            void run((shell) => shell.finishPairingNotifications(true, callsHerWord)).then((exit) => {
+              if (Exit.isSuccess(exit)) onDone();
+            })
+          }
+        >
+          <Bell aria-hidden size={18} />
+          Turn on notifications
+        </Button>
+        <Button
+          variant="outline"
+          size="md"
+          className="min-h-12 rounded-full"
+          onClick={() =>
+            void run((shell) => shell.skipPairingNotifications(callsHerWord)).then((exit) => {
+              if (Exit.isSuccess(exit)) onDone();
+            })
+          }
+        >
+          Not now
+        </Button>
+      </DialogActions>
+    </div>
+  );
+}
+
+export function PairingFlow({
+  open,
+  onOpenChange,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const pairing = usePairingSelector(selectPairing);
+  const { error, run } = useActionFeedback();
+  const [inviteCode, setInviteCode] = useState("");
+  const [photoHash, setPhotoHash] = useState("");
+
+  if (!open) return null;
+
+  const grants = grantLines(pairing.shownGrants).map((line) => personalizeGrantLine(line, pairing.firstName));
+
+  const cancelBtn = (
+    <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.cancelPairing())}>
+      Cancel
+    </Button>
+  );
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent closeLabel="Close pairing">
+        <DialogTitle>{pairingTitle(pairing)}</DialogTitle>
+
+        {error ? <Alert variant="caution">{error}</Alert> : null}
+
+        {pairing.stage === "Unpaired" ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="pairing-invite-code">Invite code</Label>
+              <Input
+                id="pairing-invite-code"
+                placeholder="JOIN42"
+                value={inviteCode}
+                onChange={(event) => setInviteCode(event.currentTarget.value)}
+                className="h-12 text-detail"
+              />
+            </div>
+            <DialogActions>
+              <Button
+                variant="prominent"
+                size="md"
+                disabled={inviteCode.trim() === ""}
+                className="min-h-12 rounded-full text-control font-bold"
+                onClick={() => void run((shell) => shell.openInvite(inviteCode))}
+              >
+                Open invite
+              </Button>
+            </DialogActions>
+          </div>
+        ) : null}
+
+        {pairing.stage === "InviteOpened" ? (
+          <div className="flex flex-col gap-3">
+            <p className="m-0 text-detail text-muted-foreground">{pairing.firstName} says yes on her tablet</p>
+            <Panel variant="tinted" className="flex flex-col gap-2 rounded-tile px-4 py-3">
+              {grants.map((line) => (
+                <div key={line} className="flex items-center gap-2 text-detail font-semibold text-foreground">
+                  <CheckCircle2 aria-hidden size={16} className="text-ok" />
+                  <span>{line}</span>
+                </div>
+              ))}
+            </Panel>
+            <DialogActions>
+              <Button
+                variant="prominent"
+                size="md"
+                className="min-h-12 rounded-full text-control font-bold"
+                onClick={() => void run((shell) => shell.joinCircle())}
+              >
+                Join
+              </Button>
+              {cancelBtn}
+            </DialogActions>
+          </div>
+        ) : null}
+
+        {pairing.stage === "PhotoStep" ? (
+          <div className="flex flex-col gap-3">
+            <p className="m-0 text-detail text-muted-foreground">
+              {pairing.firstName} sees your face when she approves your phone.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="pairing-photo-hash">Calling photo</Label>
+              <Input
+                id="pairing-photo-hash"
+                placeholder="Choose a photo"
+                value={photoHash}
+                onChange={(event) => setPhotoHash(event.currentTarget.value)}
+                className="h-12 text-detail"
+              />
+            </div>
+            <DialogActions>
+              <Button
+                variant="prominent"
+                size="md"
+                disabled={photoHash.trim() === ""}
+                className="min-h-12 rounded-full text-control font-bold"
+                onClick={() => void run((shell) => shell.storeCallingPhoto(photoHash))}
+              >
+                <Camera aria-hidden size={18} />
+                Save photo
+              </Button>
+              <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.skipPairingPhoto())}>
+                Later
+              </Button>
+              {cancelBtn}
+            </DialogActions>
+          </div>
+        ) : null}
+
+        {pairing.stage === "AwaitingSeniorYes" ? (
+          <div className="flex flex-col gap-3">
+            <Alert variant="info">Waiting for {pairing.firstName} to tap Yes on her tablet.</Alert>
+            <DialogActions>
+              {cancelBtn}
+            </DialogActions>
+          </div>
+        ) : null}
+
+        {pairing.stage === "SeniorSaidNotNow" ? (
+          <div className="flex flex-col gap-3">
+            <p className="m-0 text-detail text-muted-foreground">You can call her phone or ask her tablet once more.</p>
+            <DialogActions>
+              <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => onOpenChange(false)}>
+                <Phone aria-hidden size={18} />
+                Call her phone
+              </Button>
+              <Button
+                variant="prominent"
+                size="md"
+                disabled={!canAskAgain(pairing, "CaregiverTap")}
+                className="min-h-12 rounded-full text-control font-bold"
+                onClick={() => void run((shell) => shell.askAgainToJoin())}
+              >
+                Ask again
+              </Button>
+              <Button
+                variant="outline"
+                size="md"
+                className="min-h-12 rounded-full"
+                onClick={() =>
+                  void run((shell) => shell.cancelPairing()).then((exit) => {
+                    if (Exit.isSuccess(exit)) onOpenChange(false);
+                  })
+                }
+              >
+                Close
+              </Button>
+            </DialogActions>
+          </div>
+        ) : null}
+
+        {pairing.stage === "NotificationsStep" ? (
+          <PairingNotificationsStep pairing={pairing} onDone={() => onOpenChange(false)} run={run} />
+        ) : null}
+
+        {pairing.stage === "Paired" ? (
+          <div className="flex flex-col gap-3">
+            <Alert variant="info">{pairing.notificationsOn ? "Notifications are on." : "Notifications are off."}</Alert>
+            <DialogActions>
+              <Button variant="prominent" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={() => onOpenChange(false)}>
+                Done
+              </Button>
+            </DialogActions>
+          </div>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}

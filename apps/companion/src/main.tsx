@@ -2,7 +2,9 @@
 import { RetryNotice } from "@repo/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App, createCompanionRuntime, primeCompanion } from "./App.tsx";
+import { App } from "./App.tsx";
+import { createCompanionRuntime } from "./companion.vibe";
+import { primeCompanion } from "./useCompanion.ts";
 import "./main.css";
 
 const container = document.getElementById("root");

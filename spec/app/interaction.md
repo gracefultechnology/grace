@@ -42,6 +42,7 @@ type Interaction = TypeIntoChat | StopVoice | ReadLatest | ShowChat | DismissKey
   | DismissGuidance({ revision: int }) | ShowGuidance({ revision: int })
   | HostTurn({ turnOrigin: C::TurnOrigin })
   | KeepHeard({ token: int, text: str }) | AnswerAgain({ token: int })
+  | WaitToSend({ revision: int }) | RemoveWaiting({ position: int, text: str }) | ForgetOutage({ token: int })
 
 pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationActor): bool = match input {
   | DismissGuidance(data) => A::canDismissGuidance(a, data.revision, by)
@@ -71,6 +72,9 @@ pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationAct
   | HostTurn(data) => A::canHostTurn(a, data.turnOrigin, by)
   | KeepHeard(data) => A::canKeepHeard(a, data.token, data.text, by)
   | AnswerAgain(data) => A::canAnswerAgain(a, data.token, by)
+  | WaitToSend(data) => A::canWaitToSend(a, data.revision, by)
+  | RemoveWaiting(data) => A::canRemoveWaiting(a, data.position, data.text, by)
+  | ForgetOutage(data) => A::canForgetOutage(a, data.token, by)
 }
 pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor): A::Assistant = match input {
   | DismissGuidance(data) => A::dismissGuidance(a, data.revision, by)
@@ -100,6 +104,9 @@ pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor)
   | HostTurn(data) => A::hostTurn(a, data.turnOrigin, by)
   | KeepHeard(data) => A::keepHeard(a, data.token, data.text, by)
   | AnswerAgain(data) => A::answerAgain(a, data.token, by)
+  | WaitToSend(data) => A::waitToSend(a, data.revision, by)
+  | RemoveWaiting(data) => A::removeWaiting(a, data.position, data.text, by)
+  | ForgetOutage(data) => A::forgetOutage(a, data.token, by)
 }
 pure def lawInteractionPreservesAssistant(a: A::Assistant, input: Interaction, by: C::ConversationActor): bool =
   A::validAssistant(a) and canInteract(a, input, by) implies A::validAssistant(interact(a, input, by))
@@ -179,7 +186,8 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   SpeechFailure({ token: 0, failure: C::MicrophoneProblem }), Silence({ token: 1 }),
   UnusableSpeech({ token: 1, owner: C::HumanAudio }), UnusableSpeech({ token: 2, owner: C::HumanAudio }),
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
-  KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }))
+  KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }),
+  WaitToSend({ revision: 1 }), RemoveWaiting({ position: 0, text: "Hello" }), ForgetOutage({ token: 0 }))
 ```
 
 ## Story: Grace knows what is on my screen, and nothing private on it

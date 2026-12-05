@@ -1,12 +1,12 @@
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Review and authorize the exact payment"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
 import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { OperationKind } from "../gen/app__execution.effect.vibe"
 import { Machine as Preparations, machine as prepMachine } from "../gen/app__prep.effect.vibe"
-import type { Subject, TaskKind, Terms } from "../gen/app__task.effect.vibe"
+import { validKey, validWalkthrough, type Subject, type TaskKind, type Terms, type ValidKey, type Walkthrough as WalkthroughTerms } from "../gen/app__task.effect.vibe"
 import { captureWebsiteCommand, convertPreparedReview, fillPermitted, journaledTaskAttempt, type TaskProgress } from "../gen/app__taskBridge.effect.vibe"
-import { factsFit, standing, termsFit, type Facts } from "../gen/app__taskKinds.effect.vibe"
+import { factsFit, standing, termsFit, validWalkthroughFacts, type Facts, type WalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import {
   Machine as Workspaces,
   canConfirmCommitment,
@@ -69,7 +69,7 @@ export type StepWalkthroughRequest = {
 }
 
 export type CommitWalkthroughReview = {
-  readonly subject: Subject
+  readonly subject: ValidKey
   readonly facts: Facts
   readonly terms: Terms
   readonly evidence: string
@@ -161,42 +161,40 @@ export function buildWalkthroughReview(input: {
   const cost = priced ? input.amountCents : 0
   const currency = cost > 0 ? (input.currency?.trim() || "USD") : ""
   const recurring = input.recurring === true
+  const subject: Subject = {
+    kind: "WebWalkthrough",
+    owner: input.owner,
+    origin,
+    account,
+    ref: `${taskId}-${cleanTarget}`,
+  }
+  const walkthroughFacts: WalkthroughFacts = {
+    goal,
+    summary: cleanSummary,
+    targetRef: cleanTarget,
+    priced,
+    cost,
+    currency,
+    recurringOffered: recurring,
+    asks: [],
+    alreadyCompleted: false,
+    actionAvailable: true,
+    blockedReason: "",
+  }
+  const walkthroughTerms: WalkthroughTerms = {
+    summary: cleanSummary,
+    targetRef: cleanTarget,
+    priced,
+    cost,
+    currency,
+    recurring,
+    shares: [],
+  }
+  if (!validKey(subject) || !validWalkthroughFacts(walkthroughFacts) || !validWalkthrough(walkthroughTerms)) return undefined
   return {
-    subject: {
-      kind: "WebWalkthrough",
-      owner: input.owner,
-      origin,
-      account,
-      ref: `${taskId}-${cleanTarget}`,
-    },
-    facts: {
-      tag: "WalkthroughRead",
-      walkthrough: {
-        goal,
-        summary: cleanSummary,
-        targetRef: cleanTarget,
-        priced,
-        cost,
-        currency,
-        recurringOffered: recurring,
-        asks: [],
-        alreadyCompleted: false,
-        actionAvailable: true,
-        blockedReason: "",
-      },
-    },
-    terms: {
-      tag: "WalkthroughTerms",
-      walkthrough: {
-        summary: cleanSummary,
-        targetRef: cleanTarget,
-        priced,
-        cost,
-        currency,
-        recurring,
-        shares: [],
-      },
-    },
+    subject,
+    facts: { tag: "WalkthroughRead", walkthrough: walkthroughFacts },
+    terms: { tag: "WalkthroughTerms", walkthrough: walkthroughTerms },
     evidence,
     targetRef: cleanTarget,
   }
@@ -845,47 +843,6 @@ function isPreSubmitQuestion(after: RedactedPageSummary, preHeading: string): bo
   return prior === "" || trimmed.toLowerCase() === prior.toLowerCase()
 }
 
-function isCommitmentOutcomeSettled(
-  after: RedactedPageSummary,
-  rawText: string,
-  pending: PendingCommitTarget,
-  preHeading: string,
-  preUrl: string,
-): boolean {
-  const visible = outcomeVisibleText(after, rawText)
-  if (failureOutcomePattern.test(visible)) return true
-  const headingTrimmed = after.primaryHeading.trim()
-  const hasRef = referencePattern.test(visible) || structuredCodePattern.test(visible)
-  if (hasRef && !headingTrimmed.endsWith("?")) return true
-  const headingChanged = headingTrimmed !== "" && !headingTrimmed.endsWith("?") &&
-    (preHeading.trim() === "" || headingTrimmed.toLowerCase() !== preHeading.trim().toLowerCase())
-  const urlChanged = preUrl !== "" && after.url !== preUrl
-  const docChanged = after.documentId !== pending.documentId
-  const hasPositive = scheduledOutcomePattern.test(visible) || positiveOutcomePattern.test(visible)
-  if (headingChanged && (hasPositive || urlChanged || docChanged)) return true
-  if ((urlChanged || docChanged) && hasPositive && !headingTrimmed.endsWith("?")) return true
-  return false
-}
-
-effect function waitForCommitmentOutcome(
-  deps: WalkthroughDeps,
-  pending: PendingCommitTarget,
-  preHeading: string,
-  preUrl: string,
-): (RedactedPageSummary | undefined)!! {
-  let latest = try observeCurrent(deps)
-  for (let attempt = 0; attempt < 14; attempt++) {
-    const raw = try Ref.get(deps.lastObservation)
-    if (latest !== undefined && isCommitmentOutcomeSettled(latest, raw?.result.text ?? "", pending, preHeading, preUrl)) {
-      return latest
-    }
-    try sleep("150 millis")
-    const next = try observeCurrent(deps)
-    if (next !== undefined) latest = next
-  }
-  return latest
-}
-
 function stripDuplicateReference(text: string, reference: string): string {
   const ref = reference.trim()
   if (ref === "" || !text.includes(ref)) return text
@@ -1081,7 +1038,9 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   if (readBack === undefined) return false
   const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens: commitmentTokensOf(readBack.state), succeeded: true }, sentBy("Store")) catch () => undefined
   if (journaled === undefined) return false
-  const linked = journaledTaskAttempt(handed.state, journaled.state, { task: journaled.state.commitmentTask, transfer })
+  const checked = deps.workspace.send({ type: "checkSusansOk", commitmentTokens: commitmentTokensOf(journaled.state), coSignRequired: false }, sentBy("Host")) catch () => undefined
+  if (checked === undefined) return false
+  const linked = journaledTaskAttempt(handed.state, checked.state, { task: checked.state.commitmentTask, transfer })
   try Ref.set(deps.progress, linked)
   if (linked.tag !== "Following") return false
   try Ref.set(deps.lastReview, review)

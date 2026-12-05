@@ -68,6 +68,7 @@ export function webPage() {
 
     try addFinalizer(() => sync(() => { for (const id of [...frames.keys()]) remove(id) }))
     return {
+      privateSignIn: false,
       opensWebsites: false,
       readRecordText: () => Effect.fail(new PageFailed({ cause: "This browser cannot inspect another website." })),
       readPrimaryHeading: () => Effect.fail(new PageFailed({ cause: "This browser cannot inspect another website." })),

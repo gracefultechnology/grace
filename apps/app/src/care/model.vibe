@@ -1,13 +1,28 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+import type { Deliveries, Medicines, Rides, Services } from "@repo/concierge"
 import type { NonSamdGuard, WellnessEnrichment } from "@repo/platform"
-import type { Call } from "@repo/shared"
+import type { Benefits, Call, CareCircle } from "@repo/shared"
+import type { Music } from "../../gen/app__music.effect.vibe"
+import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
+import type { Videos } from "../../gen/app__videos.effect.vibe"
 import type { CareServiceSurface } from "./availability.ts"
+import type { TabletReminder } from "./reminders.ts"
 
 export type { CareServiceSurface }
 
 export type CarePlatformSnapshot = {
   readonly activeSurface: CareServiceSurface | null
   readonly remote: Call
+  readonly circle: CareCircle
+  readonly benefits: Benefits
+  readonly music: Music
+  readonly videos: Videos
+  readonly savedDetails: SavedDetails
+  readonly rides: Rides
+  readonly deliveries: Deliveries
+  readonly medicines: Medicines
+  readonly services: Services
+  readonly reminders: readonly TabletReminder[]
   readonly nonSamd: NonSamdGuard
   readonly wellness: WellnessEnrichment
   readonly morningMood: string | null

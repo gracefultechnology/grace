@@ -64,7 +64,7 @@ const categoryMeta: Record<ApprovalCategory, { label: string; tone: SignalBadgeT
  * Caregiver co-sign approval card for bills, groceries, rides, pharmacy refills, appointments, and vetted home service quotes.
  * Presents the formatted amount, anomaly or spend-cap warning badge, itemized quote lines,
  * privacy note, and `>= 44px` Approve and Decline controls.
- * @model spec/companion/servicesHub.md
+ * @model spec/concierge/homeServices.md, spec/concierge/groceryAndErrands.md, spec/concierge/ridePlanning.md, spec/concierge/billPayGuardrails.md
  * @design packages/design-system/design.md#windows
  */
 export function ApprovalCard({

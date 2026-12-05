@@ -5,47 +5,46 @@ import type { HomeServiceCardProps } from "./HomeServiceCard.tsx";
 
 const openService = fn();
 
-export const callFamilyCard: HomeServiceCardProps = {
-  title: "Call Family",
-  status: "Trusted circle video & voice",
-  badge: "Live captions",
-  badgeTone: "info",
-  rows: [{ id: "anna", label: "Anna", detail: "Available now", badge: "Online", badgeTone: "ok" }],
+export const videoCallingCard: HomeServiceCardProps = {
+  title: "Video calling",
+  status: "Susan · available",
+  badge: "Ready",
+  badgeTone: "ok",
+  rows: [{ id: "susan", label: "Susan", detail: "Daughter · video call", badge: "Available", badgeTone: "ok" }],
   actionLabel: "Call",
   onClick: openService,
 };
 
-export const medicationsCard: HomeServiceCardProps = {
-  title: "Medications",
-  status: "2 of 3 taken today",
+export const remindersCard: HomeServiceCardProps = {
+  title: "Reminders",
+  status: "2 of 3 done today",
   badge: "1 due",
   badgeTone: "signal",
   rows: [
-    { id: "lisinopril", label: "Lisinopril 10mg", detail: "Morning · 8:00 am", badge: "Taken", badgeTone: "ok" },
-    { id: "atorvastatin", label: "Atorvastatin 20mg", detail: "Evening · 8:00 pm", badge: "Due", badgeTone: "warn" },
+    { id: "morning-pills", label: "Morning pills", detail: "Done 8:04 am", badge: "Done", badgeTone: "ok" },
+    { id: "evening-pills", label: "Evening pills", detail: "8:00 pm", badge: "Next", badgeTone: "warn" },
   ],
   onClick: openService,
 };
 
-export const emergencyHelpCard: HomeServiceCardProps = {
-  title: "Emergency Help",
-  status: "24/7 SOS & care circle alert",
-  badge: "SOS Ready",
-  tone: "emergency",
-  rows: [{ id: "tier1", label: "Press for immediate help", detail: "Calls responder & alerts family" }],
-  actionLabel: "Open SOS",
+export const ridesCard: HomeServiceCardProps = {
+  title: "Rides",
+  status: "To Dr. Patel · 9:20 am",
+  badge: "Booked",
+  badgeTone: "info",
+  rows: [{ id: "ride", label: "Dr. Patel · Main St Clinic", detail: "Pickup 9:20 am" }],
   onClick: openService,
 };
 
 export const meta: ComponentMeta<HomeServiceCardProps> = {
-  args: { ...callFamilyCard, className: "h-[270px] w-[511px]" },
+  args: { ...videoCallingCard, className: "h-[270px] w-[470px]" },
   examples: {
-    Medications: { ...medicationsCard, className: "h-[270px] w-[511px]" },
-    Emergency: { ...emergencyHelpCard, className: "h-[270px] w-[511px]" },
-    Compact: { ...callFamilyCard, compact: true, className: "h-[200px] w-[334px]" },
+    Reminders: { ...remindersCard, className: "h-[270px] w-[470px]" },
+    Rides: { ...ridesCard, className: "h-[270px] w-[470px]" },
+    Compact: { ...videoCallingCard, compact: true, className: "h-[200px] w-[334px]" },
   },
   decorator: (story) => <div className="bg-gradient-frame-soft p-12">{story()}</div>,
   play: {
-    Default: tapCalls("Call Family Trusted circle video & voice", openService, { rest: true }),
+    Default: tapCalls("Video calling Susan · available", openService, { rest: true }),
   },
 };

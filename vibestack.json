@@ -1,0 +1,45 @@
+{
+  "remote": {
+    "memoryGb": 8,
+    "cpus": 4,
+    "lazyOutputs": [
+      "gen/traces/**",
+      "**/gen/traces/**"
+    ],
+    "setup": [
+      "pnpm --dir vendor/eliza --filter @elizaos/cloud-worker... --filter @elizaos/agent-host... --filter @elizaos/os... --filter @elizaos/os-bridges... install --frozen-lockfile --ignore-scripts --prefer-offline",
+      "pnpm install --frozen-lockfile --prefer-offline"
+    ],
+    "setupInputs": [
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "package.json",
+      ".npmrc",
+      "patches/**",
+      "vendor/eliza/pnpm-lock.yaml"
+    ],
+    "commands": {
+      "check": {
+        "memoryGb": 14
+      },
+      "all": {
+        "memoryGb": 12
+      },
+      "selftest": {
+        "memoryGb": 14
+      },
+      "lint": {
+        "memoryGb": 14
+      },
+      "lint:js": {
+        "memoryGb": 14
+      },
+      "verify": {
+        "memoryGb": 14
+      }
+    },
+    "env": [
+      "CEREBRAS_API_KEY"
+    ]
+  }
+}

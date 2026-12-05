@@ -1,0 +1,14 @@
+// spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway"
+import { Digest } from "effect/crypto"
+import { declassifyToBearerHeader, declassifyToScopeDigest, type SecretSessionToken } from "../gen/cloud.effect.vibe"
+import { forwardedRequest } from "./workerRequest.ts"
+
+export function withSessionBearer(request: Request, token: SecretSessionToken): Request {
+  return forwardedRequest(request, "authorization", `Bearer ${declassifyToBearerHeader(token)}`)
+}
+
+export effect function sessionScopeDigest(owner: string, cookiePrefix: string, token: SecretSessionToken) {
+  const bytes = new TextEncoder().encode(`["grace/files/session","${owner}","${cookiePrefix}${declassifyToScopeDigest(token)}"]`)
+  const digest = try (try Digest.Digest).digest(Digest.sha256, bytes)
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}

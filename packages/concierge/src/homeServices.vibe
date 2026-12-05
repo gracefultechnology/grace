@@ -1,12 +1,12 @@
 // spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Only the person's own tap, or a caregiver's in the Companion, hires and releases the address"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"
-import type { Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
+import type { Sender } from "../gen/_machine.ts"
 import {
-  type ScrubDecision,
-  type ZoneTwoRejected,
-  ZoneTwoScrubberService,
   detectPhiLeak,
   platformSentBy,
+  ZoneTwoScrubberService,
+  type ScrubDecision,
+  type ZoneTwoRejected,
 } from "@repo/platform"
 import {
   type Category,
@@ -19,11 +19,13 @@ import {
   type ProAsk,
   type ProSource,
   Rejected as HomeServicesRejected,
+  Schemas,
   type SecretHomeAddress,
   type Services,
   type ServicesGlance,
   canPlaceVendorQuoteCall,
   canSelectGooglePlacesVendor,
+  decodeState as decodeHomeServicesState,
   initial as homeServicesInitial,
   isHomeCaregiver,
   isHomeHousehold,
@@ -42,7 +44,7 @@ import {
   type ProviderBoundaryError,
 } from "./providers.vibe"
 
-export { HomeServicesRejected, homeServicesInitial, isHomeCaregiver, isHomeHousehold, servicesGlance }
+export { HomeServicesRejected, decodeHomeServicesState, homeServicesInitial, isHomeCaregiver, isHomeHousehold, servicesGlance }
 export type {
   Category,
   HomeActor,
@@ -126,7 +128,7 @@ export service HomeServicesService {
   static readonly key = "@repo/concierge/HomeServicesService"
   state(): Services!!
   glance(): ServicesGlance!!
-  setUpServices(homeAddress: SecretHomeAddress, by: Sender<HomeActor>): Services!HomeServicesRejected
+  setUpServices(homeAddress: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>): Services!HomeServicesRejected
   addTrustedPro(proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   askForHelp(req: AskForHelpRequest): Services!(HomeServicesRejected | HomeServiceBoundaryBlocked)
@@ -163,6 +165,7 @@ export const homeServicesFromMachine = Layer.effect(
     const voicePool = try OutboundVoicePoolService
     const scrubber = try ZoneTwoScrubberService
     const gate = try Semaphore.make(1)
+    let lastAddressLower = ""
 
     effect function send(event: HomeServiceEvent, by: Sender<HomeActor>) {
       return try gate.withPermits(1)(homeMachine.send<HomeServiceEvent>(event, by))
@@ -175,8 +178,13 @@ export const homeServicesFromMachine = Layer.effect(
       effect glance() {
         return servicesGlance(try homeMachine.get())
       },
-      effect setUpServices(homeAddress: SecretHomeAddress, by: Sender<HomeActor>) {
-        return try send({ type: "setUpServices", homeAddress }, by)
+      effect setUpServices(homeAddress: string, by: Sender<HomeActor>) {
+        const next = try send(
+          { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(Schemas.SecretHomeAddress)(homeAddress) },
+          by,
+        )
+        lastAddressLower = homeAddress.trim().toLowerCase()
+        return next
       },
       effect setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>) {
         return try send({ type: "setServiceCap", serviceCapCents, askEveryTime }, by)
@@ -194,9 +202,7 @@ export const homeServicesFromMachine = Layer.effect(
                 detail: "The job summary must contain zero PHI",
               })
             }
-            const current = try homeMachine.get()
-            const secretAddr = current.homeAddress.trim().toLowerCase()
-            if (secretAddr !== "" && summary.toLowerCase().includes(secretAddr)) {
+            if (lastAddressLower !== "" && summary.toLowerCase().includes(lastAddressLower)) {
               throw new HomeServiceBoundaryBlocked({
                 reason: "AddressLeakInQuoteSummary",
                 detail: "The street address stays withheld until a hire",

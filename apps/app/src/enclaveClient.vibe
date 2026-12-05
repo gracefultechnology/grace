@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"
 import type { AuditCategory, AuditResultKind } from "@repo/shared"
 
 const HealthResponse = Schema.Struct({
@@ -12,10 +12,16 @@ const SyncAckResponse = Schema.Struct({
   status: Schema.optionalKey(Schema.String),
 })
 
+const JsonObjectResponse = Schema.Record(Schema.String, Schema.Unknown)
+
 const decodeHealth = Schema.decodeUnknownEffect(HealthResponse)
 const decodeSyncAck = Schema.decodeUnknownEffect(SyncAckResponse)
+const decodeJsonObject = Schema.decodeUnknownEffect(JsonObjectResponse)
 
 export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
+export type EnclavePayload = Schema.Schema.Type<typeof JsonObjectResponse>
+export type EnclaveConciergeVertical = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk"
+
 export type EnclaveAuditInput = {
   readonly category: AuditCategory
   readonly resultKind: AuditResultKind
@@ -23,7 +29,7 @@ export type EnclaveAuditInput = {
   readonly sealBatch?: boolean
 }
 
-export error EnclaveRequestError {
+error EnclaveRequestError {
   readonly path: string
   readonly status: number
 }
@@ -35,6 +41,16 @@ export type EnclaveSyncClient = {
   readonly origin: string
   checkHealth(): (EnclaveHealth | undefined)!unknown
   appendAudit(body: EnclaveAuditInput): boolean!unknown
+  getCircle(): (EnclavePayload | undefined)!unknown
+  postCircle(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getCalling(): (EnclavePayload | undefined)!unknown
+  postCalling(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getBenefits(): (EnclavePayload | undefined)!unknown
+  postBenefits(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getDocuments(): (EnclavePayload | undefined)!unknown
+  postDocuments(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getConcierge(vertical: EnclaveConciergeVertical): (EnclavePayload | undefined)!unknown
+  postConcierge(vertical: EnclaveConciergeVertical, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
 }
 
 function normalizeEnclaveOrigin(raw: string | undefined): string {
@@ -103,6 +119,16 @@ export function createEnclaveClient(
     }
   }
 
+  effect function getObject(path: string): (EnclavePayload | undefined)!unknown {
+    if (!configured) return undefined
+    return try sendJson(path, "GET", decodeJsonObject)
+  }
+
+  effect function postObject(path: string, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown {
+    if (!configured) return undefined
+    return try sendJson(path, "POST", decodeJsonObject, body)
+  }
+
   return {
     configured,
     origin,
@@ -115,5 +141,15 @@ export function createEnclaveClient(
       try sendJson("/api/product/enclave/audit", "POST", decodeSyncAck, body)
       return true
     },
+    getCircle: () => getObject("/api/product/enclave/circle"),
+    postCircle: (body) => postObject("/api/product/enclave/circle", body),
+    getCalling: () => getObject("/api/product/enclave/calling"),
+    postCalling: (body) => postObject("/api/product/enclave/calling", body),
+    getBenefits: () => getObject("/api/product/enclave/benefits"),
+    postBenefits: (body) => postObject("/api/product/enclave/benefits", body),
+    getDocuments: () => getObject("/api/product/enclave/documents"),
+    postDocuments: (body) => postObject("/api/product/enclave/documents", body),
+    getConcierge: (vertical) => getObject(`/api/product/enclave/concierge/${vertical}`),
+    postConcierge: (vertical, body) => postObject(`/api/product/enclave/concierge/${vertical}`, body),
   }
 }

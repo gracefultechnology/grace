@@ -97,15 +97,19 @@ function stubWebViewMic(events: string[]) {
   };
 }
 
-it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) without deadlocking (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
-  stubAccountFetch();
-  const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+function makeSpeechRuntime(wake: ReturnType<typeof makeFakeWakePort>) {
+  return ManagedRuntime.make(application(undefined, undefined, {
     native: false,
     cloud: { url: "https://cloud.example.test", key: "test" },
     wake: wake.port,
     care: { call: liveCallWithAnna, remoteRequests: caregiverRequest },
   }));
+}
+
+it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) without deadlocking (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
+  stubAccountFetch();
+  const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
+  const runtime = makeSpeechRuntime(wake);
   await runtime.runPromise(Effect.void);
   await wake.waitUntilArmed();
   expect(wake.isRemoteStopArmed()).toBe(true);
@@ -128,12 +132,7 @@ it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re
   stubAccountFetch();
   const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
   const restoreMic = stubWebViewMic(wake.events);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: false,
-    cloud: { url: "https://cloud.example.test", key: "test" },
-    wake: wake.port,
-    care: { call: liveCallWithAnna, remoteRequests: caregiverRequest },
-  }));
+  const runtime = makeSpeechRuntime(wake);
   try {
     await runtime.runPromise(Effect.gen(function* () {
       const workspace = yield* Workspaces;

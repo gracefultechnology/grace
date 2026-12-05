@@ -2,11 +2,9 @@
 import { CompanionTabBar, RetryNotice, Spinner } from "@repo/ui";
 import { Component, Suspense, lazy, useState, type ReactNode } from "react";
 import { tabRoute, type CompanionTab } from "../gen/companion.ts";
-import { createCompanionRuntime } from "./companion.vibe";
+import { CallOverlay } from "./sheets/CallOverlay.tsx";
 import { TodayTab } from "./tabs/TodayTab.tsx";
-import { CompanionContext, primeCompanion, type PrimedCompanion } from "./useCompanion.ts";
-
-export { createCompanionRuntime, primeCompanion };
+import { CompanionContext, type PrimedCompanion } from "./useCompanion.ts";
 
 export interface AppProps {
   readonly companion: PrimedCompanion;
@@ -78,10 +76,11 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
       className="h-dvh w-full overflow-y-auto scroll-pb-32 bg-background font-sans text-foreground"
     >
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
-        <main className="flex-1 scroll-pb-32 px-4 pt-6 pb-36">
+        <main className="flex flex-1 flex-col gap-4 scroll-pb-32 px-4 pt-6 pb-36">
+          <CallOverlay />
           <Suspense fallback={tabLoadingFallback}>
             {activeTab === "HomeTab" ? (
-              <TodayTab />
+              <TodayTab onOpenCalendar={() => setActiveTab("CalendarTab")} />
             ) : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
             {activeTab === "PeopleTab" ? <VaultCircleTab /> : null}

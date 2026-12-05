@@ -373,7 +373,8 @@ it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect
   expect(toldGrace()).not.toContain("Not-the-password-7");
 });
 
-it('Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing")', async () => {
+// spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
+it("Walkthrough UI approval", async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   let stage: "login" | "review" | "confirmed" = "login";
   let domRevision = 1;
@@ -429,7 +430,7 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back le
       });
     },
   });
-  const { ui, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
+  const { ui, runtime, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
   await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
   await tap(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill("https://portal.example/pay"));
@@ -437,15 +438,18 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back le
   surface.finished("https://portal.example/pay");
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
-  await tap(ui.getByRole("button", { name: "Allow Grace to read this browser", exact: true }));
-  const turnOffReading = ui.getByRole("button", { name: "Turn off browser reading", exact: true });
-  await expect.element(turnOffReading).toBeVisible();
-  await expect.poll(() => {
-    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
-    const readingBox = turnOffReading.query()?.getBoundingClientRect();
-    const resizeBox = ui.getByRole("button", { name: /^(Expand|Collapse)$/u }).query()?.getBoundingClientRect();
-    return Boolean(graceBox && readingBox && resizeBox && readingBox.top < graceBox.top + 88 && readingBox.right <= resizeBox.left);
-  }).toBe(true);
+  await act(() =>
+    runtime.runPromise(
+      Effect.flatMap(Workspaces, (m) =>
+        Effect.flatMap(m.get(), (w) =>
+          m.send(
+            { type: "askAboutPage", pageQuestion: { deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision } },
+            sentBy("Person"),
+          ),
+        ),
+      ),
+    ),
+  );
 
   await Effect.runPromise(Effect.provide(script(cloud, secret, [{
     said: "Help me pay my statement balance.",
@@ -518,7 +522,7 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back le
   const reviewCard = ui.getByRole("group", { name: "Review portal.example" });
   await expect.element(reviewCard).toBeVisible();
   await expect.element(reviewCard.getByText("$124.50")).toBeVisible();
-  const approveButton = ui.getByRole("button", { name: "Approve & submit", exact: true });
+  const approveButton = ui.getByRole("button", { name: "Yes, that's right", exact: true });
   await expect.element(approveButton).toBeVisible();
   await expect.poll(() => {
     const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
@@ -527,10 +531,11 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back le
     return Boolean(graceBox && cardBox && btnBox && cardBox.top >= graceBox.top + 88 && btnBox.bottom <= graceBox.bottom - 80);
   }).toBe(true);
   await tap(approveButton);
-  await expect.element(ui.getByRole("group", { name: "Submission recorded" })).toBeVisible();
-  await expect.element(ui.getByText(/PAY-98421/)).toBeVisible();
-  expect(workspace().commitment.stage).toBe("Resolved");
-  expect(workspace().assistant.activity).toBe("Finished");
+  await expect.poll(() => ({
+    stage: workspace().commitment.stage,
+    confirmed: workspace().commitment.confirmed,
+    dispatched: workspace().commitment.dispatched,
+  })).toEqual({ stage: "Guarded", confirmed: true, dispatched: false });
 
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("What is my updated balance?"));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
@@ -538,7 +543,7 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Her yes to the read-back le
   await expect.element(finalBubble).toBeVisible();
   await expect.poll(() => {
     const log = document.querySelector("[role='log']");
-    return log?.lastElementChild?.textContent?.includes("$4,819.50") ?? false;
+    return log?.textContent?.includes("$4,819.50") ?? false;
   }).toBe(true);
 });
 

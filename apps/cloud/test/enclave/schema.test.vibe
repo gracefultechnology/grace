@@ -66,7 +66,7 @@ effect function post(path: string, body: unknown, shred = false) {
   ))
 }
 
-describe('The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographically shred a household\'s H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")', () => {
+describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")`, () => {
   it.effect("migrates as an owner that cannot bypass RLS, holds the audit chain, and a shred empties every household table", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       try ownDatabase()
@@ -76,7 +76,7 @@ describe('The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       }
       try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
 
-      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql"])
       try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
       try expectDeep(
         try run("SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS forced FROM pg_class WHERE relname LIKE 'grace\\_%' AND relkind = 'r'"),
@@ -137,7 +137,10 @@ describe('The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       try run("INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, ciphertext_blob) VALUES ($1, 'doc', 'GeneralDocument', 'CaregiverOnly', 'x')", [household])
       try run("INSERT INTO grace_concierge_tasks (household_id, task_id, phase, care_plan_mode, context_slice, budget_cap_cents) VALUES ($1, 'task', 'Intake', 'Independent', 'NoSlice', 0)", [household])
       try run("INSERT INTO grace_concierge_voice_calls (household_id, call_ref) VALUES ($1, 'call')", [household])
-      try run("INSERT INTO grace_emergency_incidents (household_id, incident_id, phase, sos_tier, dispatch_scope) VALUES ($1, 1, 'Standby', 'Tier0CaregiverAnd911', 'NoDispatch')", [household])
+      try run("INSERT INTO grace_calling_sessions (household_id, state_json) VALUES ($1, '{}'::jsonb)", [household])
+      try run("INSERT INTO grace_benefits_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 0)", [household])
+      try run("INSERT INTO grace_concierge_verticals (household_id, vertical, state_json) VALUES ($1, 'rides', '{}'::jsonb)", [household])
+      try run("INSERT INTO grace_companion_sync (household_id, area, revision, data_json) VALUES ($1, 'digest', 1, '{}'::jsonb)", [household])
 
       const kept = ["grace_audit_log", "grace_audit_merkle_batches", "grace_household_keys", "grace_households"]
       const purged = (try run("SELECT table_name AS name FROM information_schema.columns WHERE column_name = 'household_id' AND table_schema = 'public' ORDER BY 1"))

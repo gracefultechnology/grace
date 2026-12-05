@@ -1,5 +1,13 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 import {
+  handleBenefitsGet,
+  handleBenefitsPost,
+  handleCallingGet,
+  handleCallingPost,
+  handleCompanionSyncGet,
+  handleCompanionSyncPost,
+} from "./enclaveRoutesCallingBenefits.vibe"
+import {
   handleCarrierVoiceWebhook,
   handleConciergeTasksGet,
   handleConciergeTasksPost,
@@ -22,12 +30,6 @@ import {
   handleDocumentsPost,
 } from "./enclaveRoutesDocuments.vibe"
 import {
-  handleEmergencyBreakGlassGet,
-  handleEmergencyBreakGlassPost,
-  handleEmergencySosGet,
-  handleEmergencySosPost,
-} from "./enclaveRoutesEmergency.vibe"
-import {
   CryptoShredUnavailable,
   type EnclaveDependencies,
   type EnclaveSession,
@@ -42,7 +44,21 @@ import {
   handleVaultRecoveryGet,
   handleVaultRecoveryPost,
 } from "./enclaveRoutesVault.vibe"
-import type { EnclaveDbClient, EnclaveEnv } from "./enclaveSchemas.ts"
+import {
+  handleConciergeBillPayGet,
+  handleConciergeBillPayPost,
+  handleConciergeGroceryGet,
+  handleConciergeGroceryPost,
+  handleConciergeHomeServicesGet,
+  handleConciergeHomeServicesPost,
+  handleConciergeHumanDeskGet,
+  handleConciergeHumanDeskPost,
+  handleConciergeMedicationsGet,
+  handleConciergeMedicationsPost,
+  handleConciergeRidesGet,
+  handleConciergeRidesPost,
+} from "./enclaveRoutesVerticals.vibe"
+import type { CompanionSyncArea, EnclaveDbClient, EnclaveEnv } from "./enclaveSchemas.ts"
 import {
   CallerMembershipDenied,
   EnclaveDbError,
@@ -54,6 +70,24 @@ export type {
   EnclaveDependencies,
   EnclaveEnv,
   EnclaveSession,
+}
+
+const COMPANION_SYNC_PREFIX = "/api/product/enclave/companion/"
+
+function resolveCompanionArea(pathname: string): CompanionSyncArea | undefined {
+  if (!pathname.startsWith(COMPANION_SYNC_PREFIX)) return undefined
+  const suffix = pathname.slice(COMPANION_SYNC_PREFIX.length)
+  if (
+    suffix === "digest" ||
+    suffix === "calendar" ||
+    suffix === "services" ||
+    suffix === "notifications" ||
+    suffix === "pairing" ||
+    suffix === "media"
+  ) {
+    return suffix
+  }
+  return undefined
 }
 
 effect function dispatchEnclaveRoute(
@@ -74,6 +108,10 @@ effect function dispatchEnclaveRoute(
   if (routeKey === "POST /api/product/enclave/privacy/shred") return try handlePrivacyShred(request, env, db, account, deps)
   if (routeKey === "GET /api/product/enclave/circle") return try handleCircleGet(db, account)
   if (routeKey === "POST /api/product/enclave/circle") return try handleCirclePost(request, db, account)
+  if (routeKey === "GET /api/product/enclave/calling") return try handleCallingGet(db, account)
+  if (routeKey === "POST /api/product/enclave/calling") return try handleCallingPost(request, db, account)
+  if (routeKey === "GET /api/product/enclave/benefits") return try handleBenefitsGet(db, account)
+  if (routeKey === "POST /api/product/enclave/benefits") return try handleBenefitsPost(request, db, account)
   if (routeKey === "GET /api/product/enclave/vault/envelopes") return try handleVaultEnvelopesGet(db, account)
   if (routeKey === "POST /api/product/enclave/vault/envelopes") return try handleVaultEnvelopesPost(request, db, account)
   if (routeKey === "GET /api/product/enclave/vault/recovery") return try handleVaultRecoveryGet(db, account)
@@ -82,13 +120,26 @@ effect function dispatchEnclaveRoute(
   if (routeKey === "POST /api/product/enclave/concierge/tasks") return try handleConciergeTasksPost(request, db, account)
   if (routeKey === "GET /api/product/enclave/concierge/voice") return try handleConciergeVoiceGet(db, account)
   if (routeKey === "POST /api/product/enclave/concierge/voice") return try handleConciergeVoicePost(request, env, db, account, deps)
-  if (routeKey === "GET /api/product/enclave/emergency/sos") return try handleEmergencySosGet(db, account)
-  if (routeKey === "POST /api/product/enclave/emergency/sos") return try handleEmergencySosPost(request, env, db, account)
-  if (routeKey === "GET /api/product/enclave/emergency/break-glass") return try handleEmergencyBreakGlassGet(db, account)
-  if (routeKey === "POST /api/product/enclave/emergency/break-glass") return try handleEmergencyBreakGlassPost(request, db, account)
+  if (routeKey === "GET /api/product/enclave/concierge/rides") return try handleConciergeRidesGet(db, account)
+  if (routeKey === "POST /api/product/enclave/concierge/rides") return try handleConciergeRidesPost(request, env, db, account, deps)
+  if (routeKey === "GET /api/product/enclave/concierge/grocery") return try handleConciergeGroceryGet(db, account)
+  if (routeKey === "POST /api/product/enclave/concierge/grocery") return try handleConciergeGroceryPost(request, env, db, account, deps)
+  if (routeKey === "GET /api/product/enclave/concierge/medications") return try handleConciergeMedicationsGet(db, account)
+  if (routeKey === "POST /api/product/enclave/concierge/medications") return try handleConciergeMedicationsPost(request, env, db, account, deps)
+  if (routeKey === "GET /api/product/enclave/concierge/bill-pay") return try handleConciergeBillPayGet(db, account)
+  if (routeKey === "POST /api/product/enclave/concierge/bill-pay") return try handleConciergeBillPayPost(request, env, db, account, deps)
+  if (routeKey === "GET /api/product/enclave/concierge/home-services") return try handleConciergeHomeServicesGet(db, account)
+  if (routeKey === "POST /api/product/enclave/concierge/home-services") return try handleConciergeHomeServicesPost(request, env, db, account, deps)
+  if (routeKey === "GET /api/product/enclave/concierge/human-desk") return try handleConciergeHumanDeskGet(db, account)
+  if (routeKey === "POST /api/product/enclave/concierge/human-desk") return try handleConciergeHumanDeskPost(request, db, account)
   if (routeKey === "GET /api/product/enclave/documents") return try handleDocumentsGet(db, account)
   if (routeKey === "POST /api/product/enclave/documents") return try handleDocumentsPost(request, db, account)
   if (routeKey === "DELETE /api/product/enclave/documents") return try handleDocumentsDelete(url, db, account)
+  const companionArea = resolveCompanionArea(url.pathname)
+  if (companionArea !== undefined) {
+    if (request.method === "GET") return try handleCompanionSyncGet(companionArea, db, account)
+    if (request.method === "POST") return try handleCompanionSyncPost(companionArea, request, db, account)
+  }
   return enclaveJson(404, { error: "not_found" })
 }
 

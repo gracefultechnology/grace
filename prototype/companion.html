@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" class="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Grace · Caregiver Companion Prototype</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./platform.css">
+  <script src="./companion.js" defer></script>
+</head>
+<body class="p-body p-companion-page">
+  <header class="p-topbar" data-proto-id="companion-topbar">
+    <div class="p-topbar-brand">
+      <h1 class="p-topbar-title">Grace · Companion</h1>
+    </div>
+    <nav class="p-nav-pills" aria-label="Grace prototype surfaces" data-proto-id="platform-nav">
+      <a class="p-nav-link" href="./index.html" data-proto-id="nav-tablet">Tablet</a>
+      <a class="p-nav-link" href="./companion.html" aria-current="page" data-proto-id="nav-companion">Companion</a>
+      <a class="p-nav-link" href="./concierge.html" data-proto-id="nav-concierge">Concierge &amp; Enclave</a>
+    </nav>
+    <div class="p-topbar-actions">
+      <button type="button" class="p-btn sm" id="themeToggle" data-proto-id="companion-theme-toggle" aria-pressed="false">Dark</button>
+      <button type="button" class="p-btn sm" id="resetCompanion" data-proto-id="companion-reset">Reset</button>
+    </div>
+  </header>
+
+  <main class="c-stage" id="companionStage" data-proto-id="companion-stage">
+    <div class="c-route-bar" id="routeBar" role="navigation" aria-label="Quick prototype states" data-proto-id="companion-routes"></div>
+
+    <div class="c-phone-bezel" data-proto-id="companion-bezel">
+      <div class="c-phone-screen light" id="phoneScreen" data-proto-id="companion-phone"></div>
+    </div>
+  </main>
+</body>
+</html>

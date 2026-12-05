@@ -74,7 +74,7 @@ function caregiverRequests() {
   };
 }
 
-it('Reach the five Home service cards past Page 3 while preserving Pages 1-3 and the left rail (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
+it('Reach all five Home pages and real surfaces while keeping the left rail clean (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
   const rail = page.getByRole("navigation", { name: "Rail" });
@@ -88,29 +88,29 @@ it('Reach the five Home service cards past Page 3 while preserving Pages 1-3 and
   const next = page.getByRole("button", { name: "More apps" });
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 2", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: /^Files\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Passwords", exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /^Video calling\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
 
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 3", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: "Passwords", exact: true })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Call Family\b/ })).not.toBeInTheDocument();
-
-  await act(() => userEvent.click(next));
-  await expect.element(page.getByRole("button", { name: /^Call Family\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Medications\b/ })).toBeVisible();
-
-  await act(() => userEvent.click(next));
-  await expect.element(page.getByRole("button", { name: /^Rides & Groceries\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Photos\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Music\b/ })).toBeVisible();
-  expect(page.getByRole("button", { name: /Emergency/i }).query()).toBeNull();
+  await expect.element(page.getByRole("button", { name: /^Videos\b/ })).toBeVisible();
 
   await act(() => userEvent.click(next));
-  await expect.element(page.getByRole("button", { name: /^Home & Concierge\b/ })).toBeVisible();
-  expect(page.getByRole("button", { name: /Games & Music/i }).query()).toBeNull();
-  expect(page.getByRole("button", { name: /Sleep Screen/i }).query()).toBeNull();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Benefits\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /Emergency|SOS/i }).query()).toBeNull();
 
+  await act(() => userEvent.click(next));
+  await expect.element(page.getByRole("button", { name: "Page 5", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: /^Delivery\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Services\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
   await expect.element(rail.getByRole("button", { name: "Home", exact: true })).not.toHaveAttribute("aria-current", "true");
@@ -119,32 +119,17 @@ it('Reach the five Home service cards past Page 3 while preserving Pages 1-3 and
   expect(await pressHardwareBack()).toBe(true);
   await expect.element(page.getByRole("button", { name: "Quieter", exact: true })).not.toBeInTheDocument();
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
-  await expect.element(page.getByText("Not set up on this tablet yet")).toBeVisible();
-  expect(page.getByRole("button", { name: "Play", exact: true }).query()).toBeNull();
   await act(() => userEvent.click(rail.getByRole("button", { name: "Home", exact: true })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "Page 1", exact: true })).toHaveAttribute("aria-current", "true");
 
-  for (let step = 0; step < 3; step += 1) {
-    await act(() => userEvent.click(next));
-  }
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Medications\b/ })));
-  await expect.element(page.getByRole("region", { name: "Medications", exact: true })).toBeVisible();
-  await expect.element(page.getByText("Not set up on this tablet yet")).toBeVisible();
-  expect(page.getByRole("button", { name: "Mark Taken" }).query()).toBeNull();
-  expect(page.getByRole("button", { name: "Snooze Check-In" }).element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Reminders\b/ })));
+  await expect.element(page.getByRole("region", { name: "Reminders", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Feeling Well" })));
   const snapMeds = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(snapMeds.wellness.checkInStatus).toBe("CheckInCompleted");
   expect(snapMeds.nonSamd.diagnosticOutputEverEmitted).toBe(false);
   expect(snapMeds.nonSamd.dosingOutputEverEmitted).toBe(false);
-
-  for (const [surface, name] of [["CallFamily", "Call Family"], ["RidesAndGroceries", "Rides & Groceries"], ["HomeAndConcierge", "Home & Concierge"]] as const) {
-    await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.openServiceSurface(surface))));
-    await expect.element(page.getByRole("region", { name, exact: true })).toBeVisible();
-    await expect.element(page.getByText("Not set up on this tablet yet")).toBeVisible();
-    expect(page.getByRole("button", { name: /Video|Voice|Book|Place Order|Review Cart|Quote/ }).query()).toBeNull();
-  }
 });
 
 it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePill, hardware chord and local voice (spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
@@ -268,9 +253,7 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).remote.sharePhase).toBe("NotSharing");
 
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.openServiceSurface("HomeAndConcierge"))));
-  await expect.element(page.getByRole("region", { name: "Home & Concierge", exact: true })).toBeVisible();
-  expect(page.getByRole("button", { name: "Request Home Help Quote" }).query()).toBeNull();
-  expect(page.getByRole("button", { name: /Approve Quote/ }).query()).toBeNull();
+  await expect.element(page.getByRole("region", { name: "Services", exact: true })).toBeVisible();
 });
 
 it('Agent refuses consent care actions while ReplyControls tap executes (spec/shared/calling.md, "Story: Help on the screen during a call")', async () => {

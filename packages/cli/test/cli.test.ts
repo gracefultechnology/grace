@@ -1,15 +1,19 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcessByStdio } from "node:child_process";
 import crypto, { X509Certificate } from "node:crypto";
-import fs, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import fs, { closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
+import type { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { AuditLogService, auditLogLive, minRetentionDays, sentBy, type ChainedAuditRecord } from "@repo/shared";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
+import { buildTokenProject } from "vibestack/design/project";
 import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
@@ -30,16 +34,21 @@ import {
   defineCommand,
   encodeFramesToMp4,
   findBillworldSite,
+  generatePrototypeTokensCss,
+  loadWorkspaceTokens,
   normalizeFrameHeaders,
+  parseFontsourceFaces,
   parseWranglerOAuthToml,
   probeVideo,
   redactPii,
   renderShowcaseGalleryHtml,
   resolveCloudflareClefModel,
   resolveCloudflareCredentials,
+  resolveFontPackageDir,
   resolveLlmConfig,
   resolveShowcaseCategory,
   runCli,
+  runPrototypeSync,
   sameSiteOrigin,
   scaledDwellMs,
   startAppSimHost,
@@ -52,6 +61,7 @@ import {
   type CliIo,
   type DrRestoreManifest,
   type GraceUiSnapshot,
+  type PrototypeSyncReport,
   type UnsignedDrRestoreManifest,
 } from "../src/index.ts";
 import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
@@ -215,7 +225,7 @@ function requestLoopbackHttps(args: {
       {
         method: args.method ?? "GET",
         headers: args.headers,
-        rejectUnauthorized: false,
+        ca: createLoopbackTlsCert("127.0.0.1").cert,
       },
       (res) => {
         void (async () => {
@@ -267,7 +277,24 @@ describe("project CLI", () => {
     const human = await runRecorded(["--help"]);
     expect(human.exitCode).toBe(0);
     expect(human.out).toContain("Usage: pnpm cli <command> [options]");
-    const names = ["status", "deploy", "verify-live", "walkthrough", "benchmark", "audit", "dr", "privacy", "enclave", "tour", "companion", "proto"];
+    const names = [
+      "status",
+      "deploy",
+      "device",
+      "verify-live",
+      "walkthrough",
+      "benchmark",
+      "audit",
+      "dr",
+      "privacy",
+      "enclave",
+      "tour",
+      "companion",
+      "proto",
+      "prototype-sync",
+      "emulate",
+      "qa",
+    ];
     for (const name of names) expect(human.out).toContain(name);
 
     const structured = await runRecorded(["help", "--json"]);
@@ -2625,6 +2652,585 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
         }
       }
     } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("prototype-sync generates tokens.css, copies real Figtree fonts, and enforces check rules", async () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-proto-sync-test-"));
+    try {
+      const realTokensPath = path.join(templateRoot, "packages/design-system/tokens.json");
+      const realFontDir = resolveFontPackageDir(templateRoot);
+      mkdirSync(path.join(scratch, "packages/design-system"), { recursive: true });
+      mkdirSync(path.join(scratch, "packages/ui/node_modules/@fontsource-variable"), { recursive: true });
+      cpSync(realTokensPath, path.join(scratch, "packages/design-system/tokens.json"));
+      cpSync(realFontDir, path.join(scratch, "packages/ui/node_modules/@fontsource-variable/figtree"), { recursive: true });
+
+      const firstSync = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--json"], commands, rootDir: scratch, cwd: scratch, io: firstSync.io }),
+      ).toBe(0);
+      const firstPayload = parseJson(firstSync.out()) as {
+        readonly ok: boolean;
+        readonly command: string;
+        readonly data: PrototypeSyncReport;
+      };
+      expect(firstPayload.ok).toBe(true);
+      expect(firstPayload.command).toBe("prototype-sync");
+      expect(firstPayload.data.mode).toBe("sync");
+      expect(firstPayload.data.tokensCss.status).toBe("created");
+      expect(firstPayload.data.tokensCss.fontFaceCount).toBe(4);
+      expect(firstPayload.data.tokensCss.keyframeCount).toBe(21);
+      expect(firstPayload.data.fonts).toHaveLength(4);
+      expect(firstPayload.data.fonts.every((font) => font.status === "created")).toBe(true);
+
+      const readRegularFile = (filePath: string): Buffer => {
+        const fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          expect(fstatSync(fd).isFile()).toBe(true);
+          return readFileSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+      };
+
+      const generatedCssPath = path.join(scratch, "prototype/tokens.css");
+      const generatedCss = readRegularFile(generatedCssPath).toString("utf8");
+      buildTokenProject(path.join(scratch, "packages/design-system"));
+      const referenceTokensCss = readFileSync(path.join(scratch, "packages/design-system/generated/tokens.css"), "utf8");
+      const lightIndex = referenceTokensCss.indexOf(".light {");
+      expect(lightIndex).toBeGreaterThan(0);
+      const darkMediaSlice = referenceTokensCss.slice(lightIndex);
+      expect(generatedCss).toContain(darkMediaSlice);
+      const afterDarkMedia = generatedCss.slice(generatedCss.indexOf(darkMediaSlice) + darkMediaSlice.length);
+      expect(afterDarkMedia).toContain(".light {");
+      expect(afterDarkMedia).toContain("--shadow-field-focus:");
+      expect(afterDarkMedia).toContain("--shadow-field-error:");
+      expect(afterDarkMedia).toContain("--shadow-guide-ok:");
+      expect(afterDarkMedia).toContain("--drop-shadow-label:");
+      expect(afterDarkMedia).toContain("--drop-shadow-calendar:");
+      expect(afterDarkMedia).toContain("--gradient-frame:");
+      expect(afterDarkMedia).toContain("--gradient-frame-soft:");
+      expect(afterDarkMedia).toContain("--gradient-ring:");
+      expect(afterDarkMedia).toContain("--gradient-sheen:");
+      for (const line of referenceTokensCss.slice(0, lightIndex).split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("--")) {
+          expect(generatedCss).toContain(`  ${trimmed}\n`);
+        }
+      }
+      expect(generatedCss).not.toContain("@theme");
+      expect(generatedCss).toContain('font-family: "Figtree Variable";');
+      expect(generatedCss).toContain("font-weight: 300 900;");
+      expect(generatedCss).toContain("font-style: normal;");
+      expect(generatedCss).toContain("font-style: italic;");
+      expect(generatedCss).toContain("font-display: swap;");
+      expect(generatedCss).toContain('src: url("./fonts/figtree-latin-wght-normal.woff2") format("woff2-variations");');
+      expect(generatedCss).toContain('src: url("./fonts/figtree-latin-wght-italic.woff2") format("woff2-variations");');
+      expect(generatedCss).toContain('src: url("./fonts/figtree-latin-ext-wght-normal.woff2") format("woff2-variations");');
+      expect(generatedCss).toContain('src: url("./fonts/figtree-latin-ext-wght-italic.woff2") format("woff2-variations");');
+      expect(generatedCss).toContain(":root {");
+      expect(generatedCss).toContain(".light {");
+      expect(generatedCss).toContain(".dark {");
+      expect(generatedCss).toContain("@media (prefers-color-scheme: dark) {");
+      expect(generatedCss).toContain("--radius-sm: calc(var(--radius) - 4px);");
+      expect(generatedCss).toContain("--radius-md: calc(var(--radius) - 2px);");
+      expect(generatedCss).toContain("--radius-lg: var(--radius);");
+      expect(generatedCss).toContain("--radius-xl: calc(var(--radius) + 4px);");
+      expect(generatedCss).toContain("--radius-device: 48px;");
+      expect(generatedCss).toContain("--text-clock: 9.375rem;");
+      expect(generatedCss).toContain("--blur-capsule: 16px;");
+      expect(generatedCss).toContain("--drop-shadow-calendar:");
+      expect(generatedCss).toContain("--animate-spin-slow: spin 14s linear infinite;");
+      expect(generatedCss).toContain("@keyframes arc { 0%,100%{stroke-opacity:.25}40%{stroke-opacity:1} }");
+      expect(generatedCss).toContain("@keyframes spin { to { transform: rotate(360deg); } }");
+
+      for (const font of firstPayload.data.fonts) {
+        const absFontPath = path.join(scratch, font.path);
+        const sourceFontPath = path.join(realFontDir, "files", path.basename(font.path));
+        expect(readRegularFile(absFontPath).equals(readFileSync(sourceFontPath))).toBe(true);
+      }
+
+      const workspaceTokens = loadWorkspaceTokens(scratch);
+      const withStructuredText = generatePrototypeTokensCss(
+        {
+          ...workspaceTokens,
+          text: {
+            ...workspaceTokens.text,
+            heading: { size: "2rem", leading: "2.5rem", tracking: "-0.02em" },
+          },
+        },
+        parseFontsourceFaces(resolveFontPackageDir(scratch)),
+      );
+      expect(withStructuredText.css).toContain("--text-heading: 2rem;");
+      expect(withStructuredText.css).toContain("--text-heading--line-height: 2.5rem;");
+      expect(withStructuredText.css).toContain("--text-heading--letter-spacing: -0.02em;");
+
+      const secondSync = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--json"], commands, rootDir: scratch, cwd: scratch, io: secondSync.io }),
+      ).toBe(0);
+      const secondPayload = parseJson(secondSync.out()) as { readonly data: PrototypeSyncReport };
+      expect(secondPayload.data.tokensCss.status).toBe("unchanged");
+      expect(secondPayload.data.fonts.every((font) => font.status === "unchanged")).toBe(true);
+
+      writeFileSync(
+        path.join(scratch, "prototype/index.html"),
+        '<!doctype html><link rel="stylesheet" href="./tokens.css"><link rel="stylesheet" href="./grace.css"><script src="./grace.js"></script>\n',
+        "utf8",
+      );
+      writeFileSync(path.join(scratch, "prototype/grace.css"), "body { font-family: var(--font-sans); }\n", "utf8");
+      writeFileSync(path.join(scratch, "prototype/grace.js"), "const state = { view: 'home' };\n", "utf8");
+
+      const cleanCheck = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--check", "--json"], commands, rootDir: scratch, cwd: scratch, io: cleanCheck.io }),
+      ).toBe(0);
+      const cleanPayload = parseJson(cleanCheck.out()) as {
+        readonly ok: boolean;
+        readonly data: PrototypeSyncReport;
+      };
+      expect(cleanPayload.ok).toBe(true);
+      expect(cleanPayload.data.violations).toEqual([]);
+      expect(cleanPayload.data.scannedFiles).toEqual(["prototype/grace.css", "prototype/grace.js", "prototype/index.html"]);
+
+      writeFileSync(generatedCssPath, `${generatedCss}\n/* drift */\n`, "utf8");
+      writeFileSync(
+        path.join(scratch, "prototype/index.html"),
+        '<link href="https://fonts.googleapis.com/css2?family=Figtree">\n<script src="https://cdn.jsdelivr.net/npm/x"></script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/grace.js"),
+        "localStorage.setItem('a', '1');\nsessionStorage.getItem('a');\nhistory.pushState({}, '', '/x');\nhistory.replaceState({}, '', '/y');\n",
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/grace.css"),
+        '@import url("https://example.net/theme.css");\n@import "https://example.net/base.css";\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/extra.htm"),
+        '<link rel="stylesheet" href="https://example.com/site.css">\n<script src="http://example.org/app.js"></script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/helper.mjs"),
+        "export const load = () => sessionStorage.getItem('k');\n",
+        "utf8",
+      );
+      const droppedFont = path.join(scratch, "prototype/fonts/figtree-latin-wght-italic.woff2");
+      unlinkSync(droppedFont);
+      writeFileSync(path.join(scratch, "prototype/fonts/stale.woff2"), "stale", "utf8");
+      writeFileSync(path.join(scratch, "prototype/fonts/extra.css"), "body{}", "utf8");
+      mkdirSync(path.join(scratch, "prototype/fonts/sub"), { recursive: true });
+      writeFileSync(path.join(scratch, "prototype/fonts/sub/nested.woff2"), "nested", "utf8");
+      mkdirSync(path.join(scratch, "prototype/fonts/empty-dir"), { recursive: true });
+      symlinkSync(realTokensPath, path.join(scratch, "prototype/linked-tokens.json"));
+
+      const dirtyCheck = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--check", "--json"], commands, rootDir: scratch, cwd: scratch, io: dirtyCheck.io }),
+      ).toBe(1);
+      const dirtyPayload = parseJson(dirtyCheck.out()) as {
+        readonly ok: boolean;
+        readonly data: PrototypeSyncReport;
+      };
+      expect(dirtyPayload.ok).toBe(false);
+      expect(dirtyPayload.data.scannedFiles).toEqual([
+        "prototype/extra.htm",
+        "prototype/grace.css",
+        "prototype/grace.js",
+        "prototype/helper.mjs",
+        "prototype/index.html",
+      ]);
+      const kinds = dirtyPayload.data.violations.map((item) => item.kind);
+      expect(kinds).toContain("drift");
+      expect(kinds).toContain("missing_file");
+      expect(kinds).toContain("unexpected_font");
+      expect(kinds).toContain("symlink");
+      expect(kinds).toContain("external_cdn");
+      expect(kinds).toContain("opaque_origin_api");
+      expect(
+        dirtyPayload.data.violations.filter((item) => item.kind === "unexpected_font").map((item) => item.file),
+      ).toEqual([
+        "prototype/fonts/extra.css",
+        "prototype/fonts/stale.woff2",
+        "prototype/fonts/sub/nested.woff2",
+        "prototype/fonts/empty-dir",
+      ]);
+      expect(
+        dirtyPayload.data.violations.filter((item) => item.kind === "external_cdn").map((item) => item.match),
+      ).toEqual([
+        "https://example.com/site.css",
+        "http://example.org/app.js",
+        "https://example.net/theme.css",
+        "https://example.net/base.css",
+        "fonts.googleapis.com",
+        "cdn.jsdelivr.net",
+      ]);
+      expect(
+        dirtyPayload.data.violations.filter((item) => item.kind === "opaque_origin_api").map((item) => item.match),
+      ).toEqual(["localStorage", "sessionStorage", "history.pushState", "history.replaceState", "sessionStorage"]);
+
+      unlinkSync(path.join(scratch, "prototype/linked-tokens.json"));
+      unlinkSync(path.join(scratch, "prototype/extra.htm"));
+      unlinkSync(path.join(scratch, "prototype/helper.mjs"));
+      writeFileSync(path.join(scratch, "prototype/index.html"), '<!doctype html><link rel="stylesheet" href="./tokens.css">\n', "utf8");
+      writeFileSync(path.join(scratch, "prototype/grace.css"), "body { font-family: var(--font-sans); }\n", "utf8");
+      writeFileSync(path.join(scratch, "prototype/grace.js"), "const state = { view: 'home' };\n", "utf8");
+      unlinkSync(generatedCssPath);
+      symlinkSync(realTokensPath, generatedCssPath);
+      const resync = runPrototypeSync({ rootDir: scratch, check: false });
+      expect(resync.tokensCss.status).toBe("updated");
+      expect(resync.removedFonts).toEqual([
+        "prototype/fonts/empty-dir",
+        "prototype/fonts/extra.css",
+        "prototype/fonts/stale.woff2",
+        "prototype/fonts/sub",
+      ]);
+      expect(existsSync(path.join(scratch, "prototype/fonts/extra.css"))).toBe(false);
+      expect(existsSync(path.join(scratch, "prototype/fonts/sub"))).toBe(false);
+      expect(existsSync(path.join(scratch, "prototype/fonts/empty-dir"))).toBe(false);
+      expect(lstatSync(generatedCssPath).isSymbolicLink()).toBe(false);
+
+      const postResyncCheck = createRecorder();
+      expect(
+        await runCli({ argv: ["prototype-sync", "--check", "--json"], commands, rootDir: scratch, cwd: scratch, io: postResyncCheck.io }),
+      ).toBe(0);
+      const postResyncPayload = parseJson(postResyncCheck.out()) as {
+        readonly ok: boolean;
+        readonly data: PrototypeSyncReport;
+      };
+      expect(postResyncPayload.ok).toBe(true);
+      expect(postResyncPayload.data.violations).toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("emulate and qa commands report help manifests and summary QA status", async () => {
+    const emulateHelp = createRecorder();
+    expect(await runCli({ argv: ["emulate", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emulateHelp.io })).toBe(0);
+    expect(parseJson(emulateHelp.out())).toMatchObject({
+      ok: true,
+      command: "help",
+      data: {
+        name: "emulate",
+        flags: {
+          header: { kind: "string", multiple: true },
+          "ignore-key": { kind: "string", multiple: true },
+        },
+      },
+    });
+
+    const qaHelp = createRecorder();
+    expect(await runCli({ argv: ["qa", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: qaHelp.io })).toBe(0);
+    expect(parseJson(qaHelp.out())).toMatchObject({
+      ok: true,
+      command: "help",
+      data: {
+        name: "qa",
+        flags: {
+          summary: { kind: "boolean" },
+        },
+      },
+    });
+
+    const scratch = mkdtempSync(path.join(tmpdir(), "cli-qa-summary-"));
+    try {
+      mkdirSync(path.join(scratch, "spec"), { recursive: true });
+      writeFileSync(path.join(scratch, "package.json"), JSON.stringify({ name: "qa-fixture", private: true, type: "module" }), "utf8");
+      writeFileSync(
+        path.join(scratch, "spec/index.md"),
+        ["# Demo", "", "## Story: Greet the user", "", "> As a user, I see a greeting.", ""].join("\n"),
+        "utf8",
+      );
+
+      const qaStatus = createRecorder();
+      expect(await runCli({ argv: ["qa", "status", "--summary", "--json"], commands, rootDir: scratch, cwd: scratch, io: qaStatus.io })).toBe(0);
+      const qaStatusParsed = parseJson(qaStatus.out()) as {
+        readonly ok: boolean;
+        readonly command: string;
+        readonly data: {
+          readonly ok: boolean;
+          readonly stories?: unknown;
+          readonly summary: { readonly total: number; readonly uncovered: number };
+        };
+      };
+      expect(qaStatusParsed.ok).toBe(true);
+      expect(qaStatusParsed.command).toBe("qa");
+      expect(qaStatusParsed.data.ok).toBe(true);
+      expect(qaStatusParsed.data.stories).toBeUndefined();
+      expect(qaStatusParsed.data.summary.total).toBe(1);
+      expect(qaStatusParsed.data.summary.uncovered).toBe(1);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves repeated multiple flags for --header and --ignore-key in emulate", async () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "cli-emulate-multi-"));
+    const seenHeaders: Record<string, string | undefined>[] = [];
+    const makeServer = (body: Record<string, unknown>) =>
+      http.createServer((req, res) => {
+        seenHeaders.push({
+          a: typeof req.headers["x-first"] === "string" ? req.headers["x-first"] : undefined,
+          b: typeof req.headers["x-second"] === "string" ? req.headers["x-second"] : undefined,
+        });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      });
+    const liveServer = makeServer({ id: "live-1", volatileA: "one", volatileB: 1, stable: true });
+    const emuServer = makeServer({ id: "emu-1", volatileA: 999, volatileB: "two", stable: true });
+    await Promise.all([
+      new Promise<void>((resolve) => {
+        liveServer.listen(0, "127.0.0.1", resolve);
+      }),
+      new Promise<void>((resolve) => {
+        emuServer.listen(0, "127.0.0.1", resolve);
+      }),
+    ]);
+    try {
+      const livePort = (liveServer.address() as AddressInfo).port;
+      const emuPort = (emuServer.address() as AddressInfo).port;
+      const captureFile = "captures/multi.json";
+      const captureRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "emulate",
+            "capture",
+            "--service",
+            "demo",
+            "--url",
+            `http://127.0.0.1:${String(livePort)}/v1/check`,
+            "--header",
+            "X-First: alpha",
+            "--header",
+            "X-Second: beta",
+            "--out",
+            captureFile,
+            "--json",
+          ],
+          commands,
+          rootDir: scratch,
+          cwd: scratch,
+          io: captureRec.io,
+        }),
+      ).toBe(0);
+      expect(seenHeaders[0]).toEqual({ a: "alpha", b: "beta" });
+
+      const verifyRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "emulate",
+            "verify",
+            "--service",
+            "demo",
+            "--capture",
+            captureFile,
+            "--emulator-url",
+            `http://127.0.0.1:${String(emuPort)}`,
+            "--path",
+            "/v1/check",
+            "--header",
+            "X-First: gamma",
+            "--header",
+            "X-Second: delta",
+            "--ignore-key",
+            "volatileA",
+            "--ignore-key",
+            "volatileB",
+            "--json",
+          ],
+          commands,
+          rootDir: scratch,
+          cwd: scratch,
+          io: verifyRec.io,
+        }),
+      ).toBe(0);
+      expect(seenHeaders[1]).toEqual({ a: "gamma", b: "delta" });
+      expect(parseJson(verifyRec.out())).toMatchObject({ ok: true, command: "emulate", data: { ok: true } });
+    } finally {
+      await Promise.all([
+        new Promise<void>((resolve) => {
+          liveServer.close(() => {
+            resolve();
+          });
+        }),
+        new Promise<void>((resolve) => {
+          emuServer.close(() => {
+            resolve();
+          });
+        }),
+      ]);
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("device command exposes help manifest, validates flags, and serves and reuses a loopback app", async () => {
+    const helpRec = createRecorder();
+    expect(await runCli({ argv: ["device", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: helpRec.io })).toBe(0);
+    expect(parseJson(helpRec.out())).toMatchObject({
+      ok: true,
+      command: "help",
+      data: {
+        name: "device",
+        flags: {
+          app: { kind: "string", short: "a" },
+          port: { kind: "string", short: "p" },
+          host: { kind: "string" },
+          ios: { kind: "boolean" },
+          android: { kind: "boolean" },
+          target: { kind: "string" },
+          https: { kind: "boolean" },
+        },
+      },
+    });
+
+    const invalidCases: readonly (readonly [readonly string[], string])[] = [
+      [["device", "--port", "99999", "--json"], "--port takes a port number"],
+      [["device", "--host", "not-an-ip", "--json"], "--host takes an IPv4 address"],
+      [["device", "--app", "apps/does-not-exist", "--json"], "No app package at apps/does-not-exist"],
+      [["device", "--target", "iPhone 16", "--json"], "--target names one device"],
+      [["device", "--ios", "--host", "10.0.0.1", "--json"], "--ios and --android open the app at localhost"],
+      [["device", "--ios", "--https", "--json"], "drop --https"],
+    ];
+
+    for (const [argv, expectedError] of invalidCases) {
+      const rec = createRecorder();
+      expect(await runCli({ argv, commands, rootDir: templateRoot, cwd: templateRoot, io: rec.io })).toBe(2);
+      const parsed = parseJson(rec.out()) as { readonly ok: boolean; readonly command: string; readonly error: string };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.command).toBe("device");
+      expect(parsed.error).toContain(expectedError);
+    }
+
+    const probeServer = http.createServer();
+    await new Promise<void>((resolve) => {
+      probeServer.listen(0, "127.0.0.1", resolve);
+    });
+    const freePort = (probeServer.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => {
+      probeServer.close(() => {
+        resolve();
+      });
+    });
+
+    const scratch = mkdtempSync(path.join(tmpdir(), "cli-device-loopback-"));
+    let child: ChildProcessByStdio<null, Readable, Readable> | undefined;
+    try {
+      mkdirSync(path.join(scratch, "apps/app"), { recursive: true });
+      writeFileSync(
+        path.join(scratch, "package.json"),
+        JSON.stringify({ name: "device-fixture", private: true, type: "module", packageManager: "pnpm@10.24.0" }),
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "pnpm-workspace.yaml"),
+        "packages:\n  - apps/*\n",
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "turbo.json"),
+        JSON.stringify({ tasks: { build: {} } }),
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "apps/app/package.json"),
+        JSON.stringify({ name: "@fixture/app", private: true, type: "module" }),
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "apps/app/index.html"),
+        "<!doctype html><html><body>device-fixture-ok</body></html>\n",
+        "utf8",
+      );
+      symlinkSync(path.join(templateRoot, "node_modules"), path.join(scratch, "node_modules"), "dir");
+      const entryUrl = pathToFileURL(path.resolve(import.meta.dirname, "../src/index.ts")).href;
+      const runnerPath = path.join(scratch, "run-device.ts");
+      writeFileSync(
+        runnerPath,
+        [
+          `import { commands, runCli } from ${JSON.stringify(entryUrl)};`,
+          `process.exitCode = await runCli({`,
+          `  argv: process.argv.slice(2),`,
+          `  commands,`,
+          `  rootDir: ${JSON.stringify(scratch)},`,
+          `  cwd: ${JSON.stringify(scratch)},`,
+          `  io: {`,
+          `    writeOut: (text) => { process.stdout.write(text); },`,
+          `    writeErr: (text) => { process.stderr.write(text); },`,
+          `  },`,
+          `});`,
+        ].join("\n"),
+        "utf8",
+      );
+
+      child = spawn(
+        process.execPath,
+        [runnerPath, "device", "--host", "127.0.0.1", "--port", String(freePort), "--json"],
+        { cwd: scratch, stdio: ["ignore", "pipe", "pipe"] },
+      );
+
+      let stderrText = "";
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderrText += chunk.toString("utf8");
+      });
+      let rawReport = "";
+      for await (const chunk of child.stdout) {
+        rawReport += String(chunk);
+        if (rawReport.endsWith("}\n")) break;
+      }
+      expect(rawReport, stderrText).not.toBe("");
+      const started = parseJson(rawReport) as {
+        readonly ok: boolean;
+        readonly command: string;
+        readonly data: {
+          readonly app: string;
+          readonly reused: boolean;
+          readonly port: number;
+          readonly urls: readonly string[];
+        };
+      };
+      expect(started.ok).toBe(true);
+      expect(started.command).toBe("device");
+      expect(started.data.app).toBe("apps/app");
+      expect(started.data.reused).toBe(false);
+      expect(started.data.port).toBe(freePort);
+      expect(started.data.urls).toEqual([`http://127.0.0.1:${String(freePort)}/`]);
+
+      const pageResponse = await fetch(started.data.urls[0] ?? "");
+      expect(pageResponse.status).toBe(200);
+      expect(await pageResponse.text()).toContain("device-fixture-ok");
+
+      const reuseRec = createRecorder();
+      expect(
+        await runCli({
+          argv: ["device", "--host", "127.0.0.1", "--port", String(freePort), "--json"],
+          commands,
+          rootDir: scratch,
+          cwd: scratch,
+          io: reuseRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(reuseRec.out())).toMatchObject({
+        ok: true,
+        command: "device",
+        data: {
+          app: "apps/app",
+          reused: true,
+          port: freePort,
+        },
+      });
+    } finally {
+      if (child && child.exitCode === null) {
+        child.kill("SIGTERM");
+        await once(child, "exit");
+      }
       rmSync(scratch, { recursive: true, force: true });
     }
   });

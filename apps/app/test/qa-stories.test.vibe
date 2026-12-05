@@ -1,0 +1,554 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as Actuation from "../gen/app__actuation.effect.vibe"
+import * as Assistant from "../gen/app__assistant.effect.vibe"
+import * as BillKind from "../gen/app__billKind.effect.vibe"
+import * as BookingKind from "../gen/app__bookingKind.effect.vibe"
+import * as Browser from "../gen/app__browser.effect.vibe"
+import * as BrowserControls from "../gen/app__browserControls.effect.vibe"
+import * as Calendar from "../gen/app__calendar.effect.vibe"
+import * as CalendarView from "../gen/app__calendarView.effect.vibe"
+import * as Commitment from "../gen/app__commitment.effect.vibe"
+import * as DeviceKeys from "../gen/app__deviceKeys.effect.vibe"
+import * as Email from "../gen/app__email.effect.vibe"
+import * as Execution from "../gen/app__execution.effect.vibe"
+import * as Handoffs from "../gen/app__handoffs.effect.vibe"
+import * as Interaction from "../gen/app__interaction.effect.vibe"
+import * as Memory from "../gen/app__memory.effect.vibe"
+import * as MemoryActuation from "../gen/app__memoryActuation.effect.vibe"
+import * as Notices from "../gen/app__notices.effect.vibe"
+import * as Prep from "../gen/app__prep.effect.vibe"
+import * as RequestModel from "../gen/app__request.effect.vibe"
+import * as SavedDetails from "../gen/app__savedDetails.effect.vibe"
+import * as Setup from "../gen/app__setup.effect.vibe"
+import * as Shell from "../gen/app__shell.effect.vibe"
+import * as Surface from "../gen/app__surface.effect.vibe"
+import * as Task from "../gen/app__task.effect.vibe"
+import * as TaskBridge from "../gen/app__taskBridge.effect.vibe"
+import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
+import * as TaskKinds from "../gen/app__taskKinds.effect.vibe"
+import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
+import * as Workspace from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
+import { settingSteps, visitSteps, workspaceSteps } from "../src/agent.vibe"
+import { shownDays, startDay } from "../src/calendarWindow.vibe"
+import { accountRequests, isTabletGoogleRead } from "../src/cloudRequests.vibe"
+import { sameSiteOrigin, websiteAddress } from "../src/origin.ts"
+import { withhold } from "../src/private.ts"
+
+describe("Grace story-driven QA coverage", () => {
+  const sampleTransfer = {
+    handoff: { tag: "Review" as const, key: TaskKinds.sampleBillKey, proposal: TaskKinds.samplePayTerms, evidence: "ev", version: 1 },
+    captured: { deviceVersion: 0, browserRevision: 0, taskVersion: 0, revision: 0, attempt: 0 },
+  }
+
+  // spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
+  it.effect("actuation blocks stale website commands and enforces actuator-only consumption", () => effect {
+    const observed = Actuation.observedSample(Workspace.initial)
+    const ordinary = Actuation.ordinarySample(observed)
+    const first = ordinary.out[0]
+    const navSteps = workspaceSteps({ kind: "navigate", url: "https://utility.example" }, observed)
+    try Effect.try(() => {
+      assert.isDefined(first)
+      assert.isDefined(navSteps)
+      if (!first) return
+      assert.isTrue(Actuation.lawOnlyActuatorConsumes(observed, first, "Person"))
+      assert.isTrue(Actuation.lawWebsiteQuestionRetiresTheCommand(observed, first))
+      assert.isTrue(Actuation.lawStaleBrowserCommandIsRefused(observed, first))
+    })
+  })
+
+  // spec/app/assistant.md, "Story: Dismiss guidance without stopping the task"
+  it.effect("assistant closes and reopens without discarding an active task", () => effect {
+    const started = Assistant.started("task-1", "Pay electricity bill", "ConversationUser", Assistant.open(Assistant.initial, "ConversationUser"))
+    const closed = Assistant.close(started, "ConversationUser")
+    try Effect.try(() => {
+      assert.isTrue(Assistant.stepClosePreservesTask(started, "close", closed))
+      assert.equal(closed.taskId, "task-1")
+      assert.equal(withhold({ text: closed.goal, passwords: [] }), "Pay electricity bill")
+      assert.isTrue(Assistant.lawReopeningRestoresTheClosedSize(started))
+    })
+  })
+
+  // spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"
+  it.effect("assistant preserves chat visibility across compact and expanded window sizes", () => effect {
+    const opened = Assistant.open(Assistant.initial, "ConversationUser")
+    const compact = Assistant.resize(opened, false, "ConversationUser")
+    const shown = Assistant.showChat(compact, "ConversationUser")
+    const steps = workspaceSteps({ kind: "setVoiceOutput", on: true }, Workspace.initial)
+    try Effect.try(() => {
+      assert.isTrue(Assistant.isVisible(compact))
+      assert.isDefined(steps)
+      assert.isTrue(Assistant.stepShowChatKeepsTheSize(compact, "showChat", shown))
+    })
+  })
+
+  // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"
+  it.effect("billKind validates bill facts and rejects negative fees", () => effect {
+    const site = websiteAddress(TaskKinds.sampleBillKey.origin)
+    try Effect.try(() => {
+      assert.isDefined(site)
+      assert.isTrue(BillKind.validBill(BillKind.sampleBill))
+      assert.isTrue(BillKind.lawObservedFeeIsNonnegative(BillKind.sampleBill))
+      assert.isTrue(BillKind.lawNoDueIsConsistent(BillKind.sampleBill))
+    })
+  })
+
+  // spec/app/bookingKind.md, "Story: Read a visit and judge a booking against it"
+  it.effect("bookingKind validates visit facts and sharable detail constraints", () => effect {
+    const site = websiteAddress(TaskKinds.sampleVisitKey.origin)
+    try Effect.try(() => {
+      assert.isDefined(site)
+      assert.isTrue(BookingKind.validVisit(BookingKind.sampleVisit))
+      assert.isTrue(BookingKind.asksOnlySharable(BookingKind.sampleVisit))
+    })
+  })
+
+  // spec/app/browserControls.md, "Story: Use every browser control without bypassing Grace's interruption boundary"
+  it.effect("browserControls validates browser state and enforces person control admission", () => effect {
+    const allowed = sameSiteOrigin("https://utility.example/pay", "https://utility.example")
+    try Effect.try(() => {
+      assert.isTrue(allowed)
+      assert.isTrue(BrowserControls.validBrowser(Browser.initial))
+      assert.isTrue(Browser.canNavigate(Browser.initial, "https://utility.example/pay"))
+    })
+  })
+
+  // spec/app/calendar.md, "Story: Keep repeating entries distinct"
+  it.effect("calendar preserves distinct occurrence identities across create and edit", () => effect {
+    const identity = { ...Calendar.noIdentity, owner: "owner", calendarId: "cal-1", occurrenceId: "occ-1" }
+    const details = { ...Calendar.noDetails, title: "Clinic", location: "Main St", startAt: 1000, endAt: 2000, timezone: "UTC", seriesId: "ser-1", recurrence: "Weekly" as const }
+    const week = shownDays("WeekView", 1)
+    try Effect.try(() => {
+      assert.equal(week.length, 7)
+      assert.isTrue(Calendar.validIdentity(identity))
+      assert.isTrue(Calendar.validDetails(details))
+      assert.isTrue(Calendar.canCreate(Calendar.initial, identity, "CalendarUser"))
+    })
+  })
+
+  // spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"
+  it.effect("calendar create enters draft edit flow with valid state invariant", () => effect {
+    const identity = { ...Calendar.noIdentity, owner: "owner", calendarId: "cal-1", occurrenceId: "occ-2" }
+    const details = { ...Calendar.noDetails, title: "Dentist", location: "Suite 2", startAt: 3000, endAt: 4000, timezone: "UTC" }
+    const created = Calendar.create(Calendar.initial, identity, details, "CalendarUser")
+    const month = shownDays("MonthView", 1)
+    try Effect.try(() => {
+      assert.isAbove(month.length, 27)
+      assert.isTrue(Calendar.inv(created))
+      assert.equal(created.identity.occurrenceId, "occ-2")
+    })
+  })
+
+  // spec/app/calendarView.md, "Story: Open the bill behind a calendar entry"
+  it.effect("calendarView opens calendar and validates view windows before opening occurrences", () => effect {
+    provide CalendarView.machine() {
+      const m = try CalendarView.Machine
+      const opened = try m.send({ type: "openCalendar", owner: "owner", calendarId: "primary", timezone: "UTC" }, sentBy("ViewUser"))
+      const daySpan = startDay(1000)
+      try Effect.try(() => {
+        assert.isTrue(CalendarView.inv(opened))
+        assert.isTrue(daySpan.verified)
+        assert.isTrue(CalendarView.validWindow({ mode: "WeekView", anchorDay: 1, selectedDay: 1, fromTime: daySpan.fromTime, untilTime: daySpan.untilTime }))
+        assert.isFalse(CalendarView.validWindow({ mode: "WeekView", anchorDay: 1, selectedDay: 1, fromTime: 2000, untilTime: 1000 }))
+      })
+    }
+  })
+
+  // spec/app/commitment.md, "Story: Stop, resume and investigate without paying twice"
+  it.effect("commitment starts empty and protects against duplicate submission", () => effect {
+    const originMatches = sameSiteOrigin("https://utility.example/confirm", TaskKinds.sampleBillKey.origin)
+    try Effect.try(() => {
+      assert.isTrue(originMatches)
+      assert.isTrue(Commitment.inv(Commitment.initial))
+      assert.equal(Commitment.initial.result, "NotSubmitted")
+      assert.equal(Commitment.initial.dispatched, false)
+    })
+  })
+
+  // spec/app/deviceKeys.md, "Story: Return to Home from the launcher"
+  it.effect("deviceKeys leaves fullscreen before back navigation and rests at Home", () => effect {
+    const steps = visitSteps("Home", Workspace.initial)
+    try Effect.try(() => {
+      assert.deepStrictEqual(steps, [])
+      assert.isTrue(DeviceKeys.lawBackLeavesOnlyFromARestingHome(Shell.initial, Assistant.initial, Browser.initial, WebsiteRequests.initial))
+      assert.isTrue(DeviceKeys.lawBackLeavesFullscreenBeforeAnythingButACall(Shell.initial, Assistant.initial, Browser.initial, WebsiteRequests.initial, Surface.initial, "NoCallOrSheet"))
+    })
+  })
+
+  // spec/app/email.md, "Story: Connect the mailbox I choose"
+  it.effect("email mailbox validates initial disconnected state and connects via MailActor", () => effect {
+    provide Email.machine() {
+      const box = try Email.Machine
+      const current = try box.get()
+      const triageAllowed = isTabletGoogleRead("gmail/triage")
+      try Effect.try(() => {
+        assert.isTrue(triageAllowed)
+        assert.isTrue(Email.inv(current))
+        assert.isTrue(Email.canConnect(current, "ownerA", "google", "acctA", "MailUser"))
+        assert.isFalse(Email.canConnect(current, "ownerA", "google", "acctA", "MailConnector"))
+      })
+    }
+  })
+
+  // spec/app/execution.md, "Story: Interrupt or navigate without stale actions"
+  it.effect("execution binds generation and verified page observation before acting", () => effect {
+    const started = Execution.start(Execution.initial, "owner", "task", "https://utility.example", "User")
+    const sameOrigin = sameSiteOrigin("https://utility.example/step", started.origin)
+    try Effect.try(() => {
+      assert.isTrue(sameOrigin)
+      assert.isTrue(Execution.inv(started))
+      assert.isTrue(Execution.alwaysIdentity(started))
+      assert.isTrue(Execution.alwaysGenerations(started))
+      assert.isTrue(Execution.quoted(Execution.goodObservation))
+    })
+  })
+
+  // spec/app/handoffs.md, "Story: Open the same task from any surface"
+  it.effect("handoffs keeps source ownership and valid openings across surfaces", () => effect {
+    const owned = Handoffs.chooseOwner(Handoffs.initial, "owner", "RegistryStore")
+    const steps = visitSteps("Browser", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.isTrue(Handoffs.inv(owned))
+      assert.isTrue(Handoffs.lawOtherOwnerHasNoAccessibleRecord(owned, TaskKinds.sampleBillKey))
+    })
+  })
+
+  // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
+  it.effect("handoffs rejects unavailable calendar bill sources without inventing results", () => effect {
+    const steps = visitSteps("Calendar", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.isTrue(Handoffs.lawAbsentCalendarBillHasNoSource(CalendarView.initial))
+      assert.isTrue(Handoffs.lawHiddenCalendarSelectionHasNoSource(CalendarView.initial))
+    })
+  })
+
+  // spec/app/handoffs.md, "Story: Share the photo I am viewing through my chosen mailbox"
+  it.effect("handoffs blocks sharing from an unavailable mailbox source", () => effect {
+    const steps = visitSteps("Email", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.isTrue(Handoffs.lawUnavailableMessageHasNoSource(Email.initial))
+      assert.isFalse(Handoffs.usableSource(Handoffs.noSource))
+    })
+  })
+
+  // spec/app/handoffs.md, "Story: Open an event from Home"
+  it.effect("handoffs extracts calendar source from saved event view", () => effect {
+    const openedView = { ...Handoffs.savedEventView, opened: true, selectedId: "calendar-entry" }
+    const src = Handoffs.currentCalendarSource(openedView)
+    const steps = visitSteps("Calendar", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.equal(src.kind, "CalendarSource")
+      assert.equal(Handoffs.currentCalendarSource(Handoffs.savedEventView).kind, "BrowserSource")
+    })
+  })
+
+  // spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
+  it.effect("handoffs preserves registry state when no opening is active", () => effect {
+    const steps = settingSteps("TextSizeSettings", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.equal(Handoffs.accessibleRecord(Handoffs.initial, TaskKinds.sampleBillKey), "")
+      assert.isTrue(Handoffs.inv(Handoffs.initial))
+    })
+  })
+
+  // spec/app/interaction.md, "Story: Use the same conversation through every input and window control"
+  it.effect("interaction routes resize and draft edits through one assistant state", () => effect {
+    const opened = Assistant.open(Assistant.initial, "ConversationUser")
+    const resized = Interaction.interact(opened, { tag: "Resize", expanded: false }, "ConversationUser")
+    const steps = workspaceSteps({ kind: "setMuted", muted: false }, Workspace.initial)
+    try Effect.try(() => {
+      assert.isDefined(steps)
+      assert.isTrue(Interaction.canInteract(opened, { tag: "Resize", expanded: false }, "ConversationUser"))
+      assert.equal(resized.presentation, "Compact")
+    })
+  })
+
+  // spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"
+  it.effect("memory proposes, remembers, and forgets personal facts under user approval", () => effect {
+    const proposal = { factKey: "name", kind: "Name" as const, scope: "", value: "Ada", source: "FreshUserChoice" as const, version: 1 }
+    const proposed = Memory.propose(Memory.initial, proposal, "MemoryUser")
+    const saved = Memory.remember(proposed, proposed.revision, "MemoryUser")
+    try Effect.try(() => {
+      assert.equal(withhold({ text: saved.value, passwords: [] }), "Ada")
+      assert.isTrue(Memory.inv(saved))
+      assert.equal(saved.status, "Stored")
+      assert.isTrue(Memory.canForget(saved, saved.revision, "MemoryUser"))
+    })
+  })
+
+  // spec/app/memory.md, "Story: Reuse only a relevant current approved fact"
+  it.effect("memory distinguishes scoped kinds and requires allowed kinds", () => effect {
+    try Effect.try(() => {
+      assert.equal(withhold({ text: Memory.exampleSavedFact.value, passwords: [] }), "Ada")
+      assert.isTrue(Memory.allowedKind("Name"))
+      assert.isFalse(Memory.scopedKind("Name"))
+      assert.isTrue(Memory.inv(Memory.exampleSavedFact))
+    })
+  })
+
+  // spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
+  it.effect("memoryActuation revokes stale fill receipts upon correction", () => effect {
+    const auth = { tag: "FillAuthorized" as const, factKey: "name", revision: 2, task: "task", destination: "https://provider.example", value: "Ada" }
+    const validDest = websiteAddress(auth.destination)
+    try Effect.try(() => {
+      assert.isDefined(validDest)
+      assert.isTrue(MemoryActuation.lawStaleSavedRevisionIsRefused(Memory.exampleQueuedFact, auth))
+      assert.isTrue(MemoryActuation.lawCorrectionRevokesReceipt(Memory.exampleQueuedFact, MemoryActuation.correction, auth))
+    })
+  })
+
+  // spec/app/memoryActuation.md, "Story: Fill a booking or sign-up form for me"
+  it.effect("memoryActuation verifies current fact authorization before dispatching saved fill", () => effect {
+    const auth = { tag: "FillAuthorized" as const, factKey: "name", revision: 2, task: "task", destination: "https://provider.example", value: "Ada" }
+    const sameOrigin = sameSiteOrigin("https://provider.example/form", auth.destination)
+    try Effect.try(() => {
+      assert.isTrue(sameOrigin)
+      assert.isTrue(MemoryActuation.currentFactRevision(Memory.exampleQueuedFact, "name", 2))
+      assert.isTrue(MemoryActuation.lawSavedReceiptMatchesFact(Memory.exampleQueuedFact, auth))
+    })
+  })
+
+  // spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"
+  it.effect("notices speaks aloud only when requested by the person", () => effect {
+    provide Notices.machine() {
+      const m = try Notices.Machine
+      const raised = try m.send({ type: "raise", source: "Email", offer: "NoOffer", subject: "Dr. Patel", told: "Happened", observed: true }, sentBy("App"))
+      const before = raised
+      const spoken = try m.send({ type: "readAloud" }, sentBy("Person"))
+      try Effect.try(() => {
+        assert.isTrue(Notices.stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(before, "readAloud", spoken))
+        assert.equal(spoken.spoken, before.spoken + 1)
+      })
+    }
+  })
+
+  // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
+  it.effect("prep begins bound to a subject key and maintains payment safety invariants", () => effect {
+    const started = Prep.begin(Prep.initial, TaskKinds.sampleBillKey, "bill-evidence", "Person")
+    const site = websiteAddress(started.key.origin)
+    try Effect.try(() => {
+      assert.isDefined(site)
+      assert.isTrue(Prep.inv(started))
+      assert.isTrue(Prep.alwaysBoundSubject(started))
+      assert.isTrue(Prep.alwaysSigningInHasNoPaymentAuthority(started))
+    })
+  })
+
+  // spec/app/prep.md, "Story: Correct the website form and review consequences"
+  it.effect("prep rejects facts belonging to another subject or another kind", () => effect {
+    const started = Prep.begin(Prep.initial, TaskKinds.sampleBillKey, "bill-evidence", "Person")
+    const foreignReport = { key: TaskKinds.sampleVisitKey, facts: TaskKinds.sampleVisitFacts, evidence: "wrong-kind", version: started.version }
+    const sameOrigin = sameSiteOrigin(foreignReport.key.origin, started.key.origin)
+    try Effect.try(() => {
+      assert.isTrue(sameOrigin)
+      assert.isTrue(Prep.lawOtherSubjectsFactsAreRejected(started, foreignReport, "Host"))
+      assert.isTrue(Prep.lawFactsOfAnotherKindAreRejected(started, foreignReport, "Host"))
+    })
+  })
+
+  // spec/app/prep.md, "Story: End a task when it is finished or no longer wanted"
+  it.effect("prep tracks monotonic versions across task lifecycle", () => effect {
+    const started = Prep.begin(Prep.initial, TaskKinds.sampleBillKey, "bill-evidence", "Person")
+    const navSteps = workspaceSteps({ kind: "open", surface: "Home" }, Workspace.initial)
+    try Effect.try(() => {
+      assert.isDefined(navSteps)
+      assert.isTrue(Prep.alwaysVersion(started))
+      assert.isAbove(started.version, Prep.initial.version)
+    })
+  })
+
+  // spec/app/request.md, "Story: Each yes counts once, for what she was shown"
+  it.effect("request spends consent once and voids stale turns", () => effect {
+    const now = { generation: 2, turn: 3, workVersion: 1 }
+    const req = { origin: "Spoken" as const, generation: 2, turn: 3, workVersion: 1, screen: "Home", subject: RequestModel.visit }
+    const proposal = { subject: RequestModel.visit, revision: 1, digest: "d1" }
+    const given = RequestModel.consent(req, 10, proposal)
+    const held = { proposal, spent: 0 }
+    try Effect.try(() => {
+      assert.equal(withhold({ text: proposal.digest, passwords: [] }), "d1")
+      assert.isTrue(RequestModel.canConsent(req, now, 10))
+      assert.isTrue(RequestModel.lawConsentIsUsedOnce(given, held, now))
+      assert.isTrue(RequestModel.lawNewerTurnVoidsConsent(given, held, now))
+    })
+  })
+
+  // spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+  it.effect("savedDetails proposes, remembers, and clears all personal details cleanly", () => effect {
+    const proposal = { factKey: SavedDetails.nameKey, kind: "Name" as const, scope: "", value: "Margaret", source: "FreshUserChoice" as const, version: 1 }
+    const proposed = SavedDetails.proposeDetail(SavedDetails.initial, proposal, "MemoryUser")
+    const remembered = SavedDetails.rememberDetail(proposed, SavedDetails.nameKey, 1, "MemoryUser")
+    const cleared = SavedDetails.forgetAll(remembered, "ForgetEverything", "MemoryUser")
+    const steps = settingSteps("TextSizeSettings", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.isTrue(SavedDetails.inv(remembered))
+      assert.isTrue(SavedDetails.alwaysOneFactPerKey(remembered))
+      assert.isTrue(SavedDetails.alwaysNameUsesTheNameKey(remembered))
+      assert.equal(SavedDetails.detailAt(cleared, SavedDetails.nameKey).status, "Deleted")
+    })
+  })
+
+  // spec/app/setup.md, "Story: Set up my tablet"
+  it.effect("setup settles progress when online/account/name facts become true and never goes back", () => effect {
+    const facts = { online: true, accountConnected: false, cloudUsable: false, named: false, speechAvailable: false }
+    const settled = Setup.settledProgress(Setup.initial.progress, facts)
+    const sessionMethod = accountRequests["/api/auth/session"]
+    try Effect.try(() => {
+      assert.equal(sessionMethod, "GET")
+      assert.isTrue(Setup.inv(Setup.initial))
+      assert.equal(settled.step, "AccountStep")
+      assert.isTrue(Setup.stepNeverGoesBack(Setup.initial, Setup.initial))
+    })
+  })
+
+  // spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"
+  it.effect("setup prevents another account or signed-out state from opening bound passwords", () => effect {
+    const scopeMethod = accountRequests["/api/product/files/scope"]
+    try Effect.try(() => {
+      assert.equal(scopeMethod, "GET")
+      assert.isTrue(Setup.lawAnotherScopeCannotOpenBoundPasswords("scope-a", "scope-b", "gen-1"))
+      assert.isTrue(Setup.lawSignedOutCannotOpenBoundPasswords("scope-a", "gen-1"))
+      assert.isTrue(Setup.lawCannotClaimAnotherPasswordOwner("scope-a", "scope-b", "gen-1"))
+    })
+  })
+
+  // spec/app/setup.md, "Story: Back up and recover my saved passwords"
+  it.effect("setup enforces fresh approval, canonical issuer, and existing-vault preservation on recovery", () => effect {
+    const refreshMethod = accountRequests["/api/auth/refresh"]
+    try Effect.try(() => {
+      assert.equal(refreshMethod, "POST")
+      assert.isTrue(Setup.lawStaleSignInCannotApprovePasswordBackup(true, true, true))
+      assert.isTrue(Setup.lawPasswordRecoveryKeepsExistingVault(true, "ConfirmedRecoveryUnlock", true))
+      assert.isTrue(Setup.lawStaleUnlockCannotRestorePasswords(true, true, true))
+    })
+  })
+
+  // spec/app/shell.md, "Story: Keep control through interruptions"
+  it.effect("shell opens and returns from native surfaces without losing shell invariants", () => effect {
+    const ready = { ...Shell.initial, readiness: "Ready" as const }
+    const opened = Shell.openSurface(ready, "Email")
+    const steps = visitSteps("Email", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.isTrue(Shell.inv(opened))
+      assert.equal(opened.surface, "Email")
+    })
+  })
+
+  // spec/app/surface.md, "Story: Watch a website's video fullscreen"
+  it.effect("surface enforces fullscreen touch ownership and hides Grace beneath fullscreen video", () => effect {
+    const steps = visitSteps("Browser", Workspace.initial)
+    try Effect.try(() => {
+      assert.isAbove(steps.length, 0)
+      assert.isTrue(Surface.alwaysFullscreenOnlyOnARunningPage(Surface.initial))
+      assert.isTrue(Surface.lawRecreationClearsFullscreen(Surface.initial))
+      assert.isTrue(Surface.lawGraceNeverAppearsUnderAFullscreenVideo(Surface.initial, Assistant.initial, Assistant.initial))
+    })
+  })
+
+  // spec/app/task.md, "Story: Name a task and its terms"
+  it.effect("task validates subject keys and kind-matched terms", () => effect {
+    const validOrigin = websiteAddress(TaskKinds.sampleBillKey.origin)
+    try Effect.try(() => {
+      assert.isDefined(validOrigin)
+      assert.isTrue(Task.validKey(TaskKinds.sampleBillKey))
+      assert.isTrue(Task.validTerms("BillPay", TaskKinds.samplePayTerms))
+      assert.isFalse(Task.validTerms("AppointmentBooking", TaskKinds.samplePayTerms))
+    })
+  })
+
+  // spec/app/taskBridge.md, "Story: Review the payment I actually chose"
+  it.effect("taskBridge rejects mismatched review handoffs before conversion", () => effect {
+    const sameOrigin = sameSiteOrigin("https://utility.example/review", sampleTransfer.handoff.key.origin)
+    try Effect.try(() => {
+      assert.isTrue(sameOrigin)
+      assert.isFalse(TaskBridge.preparationMatchesHandoff(Prep.initial, sampleTransfer))
+      assert.isTrue(TaskBridge.lawConversionRequiresCurrentWorkspace(Prep.initial, Workspace.initial, sampleTransfer, "Person"))
+    })
+  })
+
+  // spec/app/taskBridge.md, "Story: Grace types into a task's form only after I said yes"
+  it.effect("taskBridge checks form-fill operations and booking detail kind matching", () => effect {
+    try Effect.try(() => {
+      assert.equal(withhold({ text: "name", passwords: [] }), "name")
+      assert.isTrue(TaskBridge.bookingDetailKindMatches("Name", "name"))
+      assert.isFalse(TaskBridge.bookingDetailKindMatches("Name", "phone"))
+    })
+  })
+
+  // spec/app/taskBridge.md, "Story: See where my task stands"
+  it.effect("taskBridge derives workspace current review report from prepared handoff", () => effect {
+    const report = TaskBridge.reportFromHandoff(sampleTransfer)
+    const validSite = websiteAddress(report.review.key.origin)
+    try Effect.try(() => {
+      assert.isDefined(validSite)
+      assert.equal(report.review.key.kind, "BillPay")
+    })
+  })
+
+  // spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
+  it.effect("taskCalendar records only confirmed booked visits with matching time", () => effect {
+    const daySpan = startDay(1000)
+    try Effect.try(() => {
+      assert.isTrue(daySpan.verified)
+      assert.isTrue(TaskCalendar.recordAllowed(TaskCalendar.bookedVisit))
+      assert.isTrue(TaskCalendar.lawUnsavedOrUncertainOutcomeRecordsNothing(Commitment.initial))
+      assert.isTrue(TaskCalendar.lawRecordCarriesTheBookedTime(TaskCalendar.bookedVisit, "primary", "UTC"))
+    })
+  })
+
+  // spec/app/taskKinds.md, "Story: Ask every kind the same questions"
+  it.effect("taskKinds validates walkthrough facts and refuses cross-kind facts", () => effect {
+    const validSite = websiteAddress(TaskKinds.sampleWalkthroughKey.origin)
+    try Effect.try(() => {
+      assert.isDefined(validSite)
+      assert.isTrue(TaskKinds.validWalkthroughFacts(TaskKinds.sampleWalkthrough))
+      assert.isTrue(TaskKinds.factsFit("BillPay", TaskKinds.sampleBillFacts))
+      assert.isTrue(TaskKinds.lawFactsOfAnotherKindNeverFit("AppointmentBooking", TaskKinds.sampleBillFacts))
+    })
+  })
+
+  // spec/app/websiteRequests.md, "Story: Save a file a website offers"
+  it.effect("websiteRequests tracks download requests under valid machine invariants", () => effect {
+    provide WebsiteRequests.machine() {
+      const m = try WebsiteRequests.Machine
+      const current = try m.get()
+      const started = try m.send({ type: "pageStarted", tab: 1 }, sentBy("WebsiteHost"))
+      try Effect.try(() => {
+        assert.isTrue(WebsiteRequests.inv(current))
+        assert.isTrue(WebsiteRequests.inv(started.state))
+        assert.isTrue(WebsiteRequests.canRaise(WebsiteRequests.exampleShown, { tab: 1, ask: { tag: "DownloadOffer", fileName: "statement.pdf" }, fromTap: true, topFrame: true }, "WebsiteHost"))
+      })
+    }
+  })
+
+  // spec/app/websiteRequests.md, "Story: Choose a file to send to a website"
+  it.effect("websiteRequests admits FileChoice prompts on the active tab", () => effect {
+    provide WebsiteRequests.machine() {
+      const m = try WebsiteRequests.Machine
+      const started = try m.send({ type: "pageStarted", tab: 1 }, sentBy("WebsiteHost"))
+      try Effect.try(() => {
+        assert.isTrue(WebsiteRequests.inv(started.state))
+        assert.isTrue(WebsiteRequests.canRaise(WebsiteRequests.exampleShown, WebsiteRequests.reportedOnFirstPage, "WebsiteHost"))
+      })
+    }
+  })
+
+  // spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
+  it.effect("websiteRequests tracks BlockedSignIn prompts cleanly on open tabs", () => effect {
+    provide WebsiteRequests.machine() {
+      const m = try WebsiteRequests.Machine
+      const started = try m.send({ type: "pageStarted", tab: 2 }, sentBy("WebsiteHost"))
+      try Effect.try(() => {
+        assert.isTrue(WebsiteRequests.inv(started.state))
+        assert.isTrue(WebsiteRequests.inv(WebsiteRequests.exampleTwoAsk))
+        assert.isTrue(WebsiteRequests.exampleTwoAsk.requests.some((r) => r.ask.tag === "BlockedSignIn"))
+      })
+    }
+  })
+})

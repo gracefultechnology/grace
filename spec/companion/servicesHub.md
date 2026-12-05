@@ -197,11 +197,12 @@ pure def lawFaceIdAboveTheLimit(k: OkFor, totalCents: int, rs: RP::Rides, ds: GE
 
 pure val totalCentsValues = Set(2400, 5000, 8500, 13000, 16000)
 pure val rsValues = Set(RP::initial)
-pure val awaitingOrder: GE::Deliveries =
+pure val dsValues = Set(
+  GE::initial,
   GE::requestCoSign(
     GE::buildReviewableCart(GE::setUpStore(GE::initial, GE::Groceries, GE::PrimaryCaregiver), "order-1", GE::Groceries,
       GE::KrogerCart, 12, 15000, true, false, "Leave bags inside", "low-glycemic diet", GE::GroceryAgent),
     "order-1", GE::SeniorOwner)
-pure val dsValues = Set(GE::initial, awaitingOrder)
+)
 pure val ssValues = Set(HS::initial)
 ```

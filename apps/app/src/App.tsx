@@ -2,9 +2,9 @@
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, type HomeServiceCardProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
+import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailCallTile, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
 import { Effect } from "effect";
-import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX, Wifi } from "lucide-react";
+import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX } from "lucide-react";
 import { lazy, type ReactNode, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
@@ -20,22 +20,39 @@ import { Browser } from "./Browser.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
-import { type CarePlatformSnapshot, type CareServiceSurface, isRemoteStopPillVisible } from "./carePlatform.vibe";
+import { type CarePlatformSnapshot, isRemoteStopPillVisible } from "./carePlatform.vibe";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
+import { ActiveHazardSheet } from "./HazardSheet.tsx";
+import {
+  activeCallNameOf,
+  buildBenefitsCard,
+  buildDeliveryCard,
+  buildDocumentsCard,
+  buildMusicCard,
+  buildRemindersCard,
+  buildRidesCard,
+  buildServicesCard,
+  buildVideoCallingCard,
+  buildVideosCard,
+  greetingNameOf,
+} from "./homeCards.ts";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
-import { NetworkMark, NetworkStepWords } from "./NoInternet.tsx";
-import { networkReading, networkStepEvent } from "./noInternet.ts";
+import { NetworkMark } from "./NoInternet.tsx";
+import { networkReading, networkStepEvent, networkStepWords } from "./noInternet.ts";
+import { showJoinedNetwork, showNetworkList } from "./wifiStore.ts";
 import { NoticeBanner, Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
+import { IncomingCallOverlay } from "./VideoCalling.tsx";
 import { homePhotosHint, homePhotosStatus, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
+  NoticeLayerContext,
   RuntimeContext,
   type Runtime,
   canAskGrace,
@@ -54,6 +71,7 @@ import {
   useAccounts,
   useCalendarActions,
   useCalendarKeys,
+  useCarePlatform,
   useCarePlatformActions,
   useCarePlatformSelector,
   useFilesHome,
@@ -79,6 +97,14 @@ import type { GraceHand } from "./walkthrough.vibe";
 import { site } from "./origin.ts";
 
 const LazyCareSurfaceOverlay = lazy(() => import("./CareSurfaces.tsx").then((module) => ({ default: module.CareSurfaceOverlay })));
+const LazyVideoCalling = lazy(() => import("./VideoCalling.tsx").then((module) => ({ default: module.VideoCalling })));
+const LazyReminders = lazy(() => import("./Reminders.tsx").then((module) => ({ default: module.Reminders })));
+const LazyMusic = lazy(() => import("./Music.tsx").then((module) => ({ default: module.Music })));
+const LazyVideos = lazy(() => import("./Videos.tsx").then((module) => ({ default: module.Videos })));
+const LazyBenefits = lazy(() => import("./Benefits.tsx").then((module) => ({ default: module.Benefits })));
+const LazyRides = lazy(() => import("./Rides.tsx").then((module) => ({ default: module.Rides })));
+const LazyDelivery = lazy(() => import("./Delivery.tsx").then((module) => ({ default: module.Delivery })));
+const LazyServices = lazy(() => import("./Services.tsx").then((module) => ({ default: module.Services })));
 
 // spec/app/deviceKeys.md, "Each Back action is one event its guard allows"
 const websiteBackEvents: Record<"CancelClearData" | "DismissWebsiteRequest", (r: WebsiteRequests) => WebsiteEvent> = {
@@ -96,11 +122,6 @@ const backEvents: Record<Exclude<BackAction, "Unconsumed" | keyof typeof website
   ShowMainCards: { type: "chooseHomePage", page: "MainCards" },
 };
 
-type CardPage = NonNullable<HomeScreenProps["page"]>;
-const cardPages: Record<HomePage, CardPage> = {
-  MainCards: "MainCards", CallsAndReminders: "FilesCard", PhotosAndMusic: "FilesCard", DocumentsAndRides: "PasswordsCard", DeliveryAndPasswords: "PasswordsCard",
-};
-const homePages: Record<CardPage, HomePage> = { MainCards: "MainCards", FilesCard: "PhotosAndMusic", PasswordsCard: "DeliveryAndPasswords" };
 const lifted = "absolute top-1.5 right-1.5";
 const railClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const railDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -124,13 +145,22 @@ const visitHome: WorkspaceEvent = { type: "visit", destination: "Home" };
 const visitCalendar: WorkspaceEvent = { type: "visit", destination: "Calendar" };
 const visitEmail: WorkspaceEvent = { type: "visit", destination: "Email" };
 const visitBrowser: WorkspaceEvent = { type: "visit", destination: "Browser" };
+const visitVideoCalling: WorkspaceEvent = { type: "visit", destination: "VideoCalling" };
+const visitReminders: WorkspaceEvent = { type: "visit", destination: "Reminders" };
 const visitPhotos: WorkspaceEvent = { type: "visit", destination: "Photos" };
+const visitDocuments: WorkspaceEvent = { type: "visit", destination: "Documents" };
+const visitMusic: WorkspaceEvent = { type: "visit", destination: "Music" };
+const visitVideos: WorkspaceEvent = { type: "visit", destination: "Videos" };
+const visitBenefits: WorkspaceEvent = { type: "visit", destination: "Benefits" };
+const visitRides: WorkspaceEvent = { type: "visit", destination: "Rides" };
+const visitDelivery: WorkspaceEvent = { type: "visit", destination: "Delivery" };
+const visitServices: WorkspaceEvent = { type: "visit", destination: "Services" };
 const visitPasswords: WorkspaceEvent = { type: "visit", destination: "Passwords" };
 const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSettings" };
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
 const toggleWifiEvent: WorkspaceEvent = { type: "togglePopover", popover: "WifiPopover" };
 const toggleVolumeEvent: WorkspaceEvent = { type: "togglePopover", popover: "VolumePopover" };
-const toggleAskEvent: WorkspaceEvent = { type: "togglePopover", popover: "AskPopover" };
+const closeGraceEvent: WorkspaceEvent = { type: "closeGrace" };
 const dismissPopoverEvent: WorkspaceEvent = { type: "dismissPopover" };
 const networkSettingsEvent: WorkspaceEvent = { type: "chooseSettingsPage", page: "NetworkSettings" };
 const showChatEvent: WorkspaceEvent = { type: "interact", input: { tag: "ShowChat" } };
@@ -258,7 +288,6 @@ const selectRailSlice = (workspace: Workspace | undefined) => {
     canWifi: enabled(workspace, toggleWifiEvent, "Person"),
     canVolume: enabled(workspace, toggleVolumeEvent, "Person"),
     canOpenGrace: enabled(workspace, openGraceEvent, "Person"),
-    canAskNote: enabled(workspace, toggleAskEvent, "Person"),
   };
 };
 
@@ -266,8 +295,6 @@ const sameOptionalSlice = <T extends Record<string, unknown>>(a: T | undefined, 
   a === b || (a !== undefined && b !== undefined && shallowEqual(a, b));
 
 function popoverLayout(anchor: number) {
-  const fromBottom = window.innerHeight - anchor;
-  if (anchor > 0 && fromBottom < 300) return { bottom: 20, arrowBottom: Math.max(58, fromBottom - 20) };
   const top = anchor > 0 ? Math.max(20, anchor - 58) : 20;
   return { top, arrowTop: anchor > 0 ? Math.max(58, anchor - top) : 58 };
 }
@@ -279,24 +306,8 @@ const selectCanVisitHome = (w: Workspace | undefined) =>
   w !== undefined && enabled(w, visitHome, "Person");
 
 const selectCareSurfaceOpen = (snapshot: CarePlatformSnapshot) => snapshot.activeSurface !== null;
-
-const plannedServices: readonly { surface: CareServiceSurface; title: string }[] = [
-  { surface: "CallFamily", title: "Call Family" },
-  { surface: "Medications", title: "Medications" },
-  { surface: "RidesAndGroceries", title: "Rides & Groceries" },
-  { surface: "Music", title: "Music" },
-  { surface: "HomeAndConcierge", title: "Home & Concierge" },
-];
-
-function buildHomeServiceCards(openSurface: (surface: CareServiceSurface) => void): readonly HomeServiceCardProps[] {
-  return plannedServices.map(({ surface, title }) => ({
-    title,
-    status: "Not set up",
-    rows: [],
-    actionLabel: "Open",
-    onClick: () => openSurface(surface),
-  }));
-}
+const selectRailCallLive = (snapshot: CarePlatformSnapshot) =>
+  snapshot.remote.phase === "Live" ? activeCallNameOf(snapshot) : null;
 
 function VolumePopover({ anchor }: { anchor: number }) {
   const volume = useWorkspaceSelector(selectPreferencesSession);
@@ -305,7 +316,7 @@ function VolumePopover({ anchor }: { anchor: number }) {
   if (!volume) return null;
   const layout = popoverLayout(anchor);
   return (
-    <RailPopover className="left-3" {...layout} icon={volume.muted ? <VolumeX size={30} strokeWidth={2} /> : <Volume2 size={30} strokeWidth={2} />} title="Volume"
+    <RailPopover className="left-3" {...layout} title="Volume"
       value={volume.muted ? "Muted" : `${volume.volume}%`} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
       note={volume.muted ? "Grace will show her words on screen while you’re muted." : "Grace’s voice, videos and sounds all use this volume."}
       actions={<Button variant={volume.muted ? "prominent" : "tinted"} size="pill" disabled={!canMuteToggle} onClick={() => {
@@ -333,48 +344,35 @@ const selectWifiPopoverSlice = (workspace: Workspace | undefined) => workspace &
   canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
 };
 
-function WifiPopover({ anchor, wifiSsid }: { anchor: number; wifiSsid: string | null }) {
+// spec/app/shell.md, "Wi-Fi with no internet offers Get help, every other lost connection offers Connect"
+function WifiPopover({ anchor, wifiSsid, strength }: { anchor: number; wifiSsid: string | null; strength: string | undefined }) {
   const slice = useWorkspaceSelector(selectWifiPopoverSlice, sameOptionalSlice);
   const { current, send } = useWorkspaceActions();
   if (!slice) return null;
   const online = slice.connectivity === "Online";
   const layout = popoverLayout(anchor);
+  const leaveFor = (page: WorkspaceEvent, after?: () => void) => {
+    if (enabled(current(), closeGraceEvent, "Person")) void send(closeGraceEvent);
+    void send(page).then(after);
+  };
+  const another = () => leaveFor(networkSettingsEvent, showNetworkList);
+  const step = <Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => leaveFor(networkStepEvent(slice.connectivity))}>{networkStepWords(slice.connectivity)}</Button>;
   return (
-    <RailPopover className="left-3" {...layout} icon={online ? <Wifi size={30} strokeWidth={2} /> : <NetworkMark connectivity={slice.connectivity} />} title="Wi-Fi"
-      value={wifiWords[slice.connectivity]} onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note={online ? undefined : "Grace, email and websites need it."}
-      actions={online ? (
-        <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={() => void send(networkSettingsEvent)}>Choose another network</Button>
-      ) : (
-        <Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>
-      )}>
-      {online && <ListRow className="mt-[18px] bg-glass/70" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"} subtitle="Strong signal" />}
-      {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-glass/70" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
+    <RailPopover className="left-3" {...layout} title="Wi-Fi" onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
+      actions={online ? <Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={another}>Choose another network</Button>
+        : slice.connectivity === "WifiOnly" ? <>{step}<Button variant="tinted" size="pill" disabled={!slice.canNetworkSettings} onClick={another}>Choose another network</Button></> : step}>
+      {online && <ListRow className="mt-[18px] bg-muted" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"}
+        subtitle={strength ? `Connected · ${strength} signal` : "Connected"} chevron={wifiSsid !== null} onClick={wifiSsid === null ? undefined : () => leaveFor(networkSettingsEvent, showJoinedNetwork)} />}
+      {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-muted" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
+      {!online && slice.connectivity !== "WifiOnly" && <p className="mt-3 text-body leading-[26px] font-medium text-muted-foreground">{wifiWords[slice.connectivity]}</p>}
     </RailPopover>
-  );
-}
-
-const selectAskNote = (workspace: Workspace | undefined) => workspace && {
-  connectivity: workspace.device.connectivity,
-  canStep: enabled(workspace, networkStepEvent(workspace.device.connectivity), "Person"),
-};
-
-function AskPopover({ anchor }: { anchor: number }) {
-  const slice = useWorkspaceSelector(selectAskNote, sameOptionalSlice);
-  const { current, send } = useWorkspaceActions();
-  if (!slice) return null;
-  const layout = popoverLayout(anchor);
-  return (
-    <RailPopover className="left-3" {...layout} icon={<NetworkMark connectivity={slice.connectivity} />} title="Grace is offline"
-      onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note={slice.connectivity === "WifiOnly" ? "Your Wi-Fi is connected, but the internet isn’t coming through. Grace will be right back when it does." : "Grace needs the internet to talk. Connect to Wi-Fi and she’ll be right back."}
-      actions={<Button variant="prominent" size="pill" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}><NetworkStepWords connectivity={slice.connectivity} /></Button>} />
   );
 }
 
 const railSignal = networkReading((plugin) => plugin.getWifiState().then((state) => (state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined)));
 
 const strengthWords = ["no", "weak", "good", "strong"];
+const strengthName = [undefined, "Weak", "Good", "Strong"];
 
 function railWifi(connectivity: Connectivity, bars: number | undefined): { icon: ReactNode; label: string } {
   switch (connectivity) {
@@ -390,6 +388,7 @@ function railWifi(connectivity: Connectivity, bars: number | undefined): { icon:
 function RailSection({ onGoHome }: { onGoHome: () => void }) {
   const slice = useWorkspaceSelector(selectRailSlice, sameOptionalSlice);
   const careSurfaceOpen = useCarePlatformSelector(selectCareSurfaceOpen);
+  const liveCallName = useCarePlatformSelector(selectRailCallLive);
   const now = useMinute();
   const battery = useBattery();
   const bars = useSyncExternalStore(railSignal.subscribe, railSignal.get, railSignal.get);
@@ -429,24 +428,25 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
       <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
         status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} {...toggle("WifiPopover", slice.canWifi)} />}
+        callTile={liveCallName && slice.surface !== "VideoCalling" ? (
+          <RailCallTile name={liveCallName} onClick={() => void send(visitVideoCalling)} />
+        ) : undefined}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
-        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online && !slice.graceOpen} glow={slice.graceOpen ? "off" : "rest"}
-          onClick={(event) => {
-            if (slice.canAskNote && !slice.graceOpen) {
-              const { top, height } = event.currentTarget.getBoundingClientRect();
-              setAnchor(top + height / 2);
-              void send(toggleAskEvent);
-            } else if (slice.canOpenGrace) void send(openGraceEvent);
+        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen ? "off" : "rest"}
+          onClick={() => {
+            if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
+            if (slice.canOpenGrace) void send(openGraceEvent);
+            else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
           }} />}>
         <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home" && !careSurfaceOpen} disabled={!slice.canHome} onClick={onGoHome} />
         <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
       {popoverOpen && (
-        <OverPage className={cn(besideRail, "inset-y-0 right-0 z-[5]")} onPointerDown={(event) => {
+        <OverPage className={cn(besideRail, "inset-y-0 right-0 z-[20] bg-grace-ink/28")} onPointerDown={(event) => {
           if (event.target === event.currentTarget && enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
         }}>
           <div ref={bindPopoverEscape} hidden />
-          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> : slice.railPopover === "AskPopover" ? <AskPopover anchor={anchor} /> : <WifiPopover anchor={anchor} wifiSsid={wifiSsid} />}
+          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> : <WifiPopover anchor={anchor} wifiSsid={wifiSsid} strength={bars ? strengthName[bars] : undefined} />}
         </OverPage>
       )}
     </>
@@ -521,7 +521,16 @@ const selectHomeSlice = (workspace: Workspace | undefined) => {
     canCalendar: enabled(workspace, visitCalendar, "Person"),
     canEmail: enabled(workspace, visitEmail, "Person"),
     canBrowser: enabled(workspace, visitBrowser, "Person"),
-    canFiles: enabled(workspace, visitPhotos, "Person"),
+    canVideoCalling: enabled(workspace, visitVideoCalling, "Person"),
+    canReminders: enabled(workspace, visitReminders, "Person"),
+    canPhotos: enabled(workspace, visitPhotos, "Person"),
+    canDocuments: enabled(workspace, visitDocuments, "Person"),
+    canMusic: enabled(workspace, visitMusic, "Person"),
+    canVideos: enabled(workspace, visitVideos, "Person"),
+    canBenefits: enabled(workspace, visitBenefits, "Person"),
+    canRides: enabled(workspace, visitRides, "Person"),
+    canDelivery: enabled(workspace, visitDelivery, "Person"),
+    canServices: enabled(workspace, visitServices, "Person"),
     canPasswords: enabled(workspace, visitPasswords, "Person"),
     canAskGrace: canAskGrace(workspace),
   };
@@ -551,7 +560,16 @@ type HomeVisitProps = {
   readonly calendar: { readonly disabled: boolean; readonly onClick: () => void };
   readonly email: { readonly disabled: boolean; readonly onClick: () => void };
   readonly browser: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly files: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly videoCalling: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly reminders: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly photos: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly documents: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly music: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly videos: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly benefits: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly rides: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly delivery: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly services: { readonly disabled: boolean; readonly onClick: () => void };
   readonly passwords: { readonly disabled: boolean; readonly onClick: () => void };
 };
 
@@ -571,15 +589,22 @@ function HomeScreenConnected({
   docked,
   keyboard,
   covered,
+  greetingName,
   visitProps,
   internet,
-  filesCard,
+  videoCalling,
+  reminders,
+  photosCard,
+  music,
+  videos,
+  documents,
+  benefits,
+  rides,
+  delivery,
+  services,
   passwords,
-  serviceCards,
   readable,
   onAskGrace,
-  extraPage,
-  onExtraPageChange,
   onPageChange,
 }: {
   runtime: Runtime;
@@ -597,16 +622,23 @@ function HomeScreenConnected({
   docked: boolean;
   keyboard: number;
   covered: boolean;
+  greetingName?: string;
   visitProps: HomeVisitProps;
   internet: HomeScreenProps["internet"];
-  filesCard: HomeScreenProps["files"];
+  videoCalling: HomeScreenProps["videoCalling"];
+  reminders: HomeScreenProps["reminders"];
+  photosCard: HomeScreenProps["photos"];
+  music: HomeScreenProps["music"];
+  videos: HomeScreenProps["videos"];
+  documents: HomeScreenProps["documents"];
+  benefits: HomeScreenProps["benefits"];
+  rides: HomeScreenProps["rides"];
+  delivery: HomeScreenProps["delivery"];
+  services: HomeScreenProps["services"];
   passwords: HomeScreenProps["passwords"];
-  serviceCards: readonly HomeServiceCardProps[];
   readable: ManagedReadable;
   onAskGrace: (() => void) | undefined;
-  extraPage: number;
-  onExtraPageChange: (next: number) => void;
-  onPageChange: (page: CardPage) => boolean;
+  onPageChange: (page: HomePage) => boolean;
 }) {
   const ours = owner === "Ours";
   const nowMs = now.getTime();
@@ -651,25 +683,32 @@ function HomeScreenConnected({
     <HomeScreen className="inset-0"
       bottomInset={Math.max(0, bottom - 6)}
       banner={<NoticeBanner reminders={accounts && ours ? reminderNotice(accounts, calendars, nowMs, calendarActions, slice.canCalendar) : undefined} />}
-      layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} line="Here’s your day"
+      layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} name={greetingName} line="Here’s your day"
       calendar={calendarProps}
       email={emailProps}
       internet={internet}
-      files={filesCard}
+      videoCalling={videoCalling}
+      reminders={reminders}
+      photos={photosCard}
+      music={music}
+      videos={videos}
+      documents={documents}
+      benefits={benefits}
+      rides={rides}
+      delivery={delivery}
+      services={services}
       passwords={passwords}
-      serviceCards={serviceCards}
-      extraPage={extraPage}
-      onExtraPageChange={onExtraPageChange}
-      page={cardPages[slice.homePage]}
+      page={slice.homePage}
       onPageChange={onPageChange} />
   );
 }
 
 // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Photos says No photos yet, and how photos arrive, while it holds none"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"
-function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtraPageChange }: { top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
+function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
   const { current, send, help } = useWorkspaceActions();
+  const care = useCarePlatform();
   const careActions = useCarePlatformActions();
   const owner = useSetupSelector(selectOwner);
   const cards = useHomeCards();
@@ -683,34 +722,56 @@ function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtr
   const read = useMailContent();
   const updated = useUpdated();
   const now = useMinute();
-  const onPageChange = useCallback((page: CardPage) => {
-    const event: WorkspaceEvent = { type: "chooseHomePage", page: homePages[page] };
+  const onPageChange = useCallback((page: HomePage) => {
+    const event: WorkspaceEvent = { type: "chooseHomePage", page };
     const allowed = enabled(current(), event, "Person");
-    if (allowed) {
-      onExtraPageChange(0);
-      void send(event);
-    }
+    if (allowed) void send(event);
     return allowed;
-  }, [current, send, onExtraPageChange]);
+  }, [current, send]);
   const openSurface = useCallback((destination: Surface) => () => void send({ type: "visit", destination }), [send]);
-  const openCareSurface = useCallback((destination: CareServiceSurface) => {
-    void careActions.run((care) => care.openServiceSurface(destination));
-  }, [careActions]);
-  const serviceCards = useMemo(() => buildHomeServiceCards(openCareSurface), [openCareSurface]);
+  const toggleHomeMusic = useCallback(() => {
+    void careActions.run((service) => {
+      const m = care.music;
+      if (m.playback === "Playing") return service.pauseMusic();
+      if (m.playback === "Paused" || m.playback === "PausedForCall" || m.playback === "PausedForVideo") return service.resumeMusic();
+      const firstId = m.station || m.stations[0]?.id || "classical";
+      return service.playMusic(firstId);
+    });
+  }, [careActions, care.music]);
+
   const canCalendar = slice?.canCalendar ?? false;
   const canEmail = slice?.canEmail ?? false;
   const canBrowser = slice?.canBrowser ?? false;
-  const canFiles = slice?.canFiles ?? false;
+  const canVideoCalling = slice?.canVideoCalling ?? false;
+  const canReminders = slice?.canReminders ?? false;
+  const canPhotos = slice?.canPhotos ?? false;
+  const canDocuments = slice?.canDocuments ?? false;
+  const canMusic = slice?.canMusic ?? false;
+  const canVideos = slice?.canVideos ?? false;
+  const canBenefits = slice?.canBenefits ?? false;
+  const canRides = slice?.canRides ?? false;
+  const canDelivery = slice?.canDelivery ?? false;
+  const canServices = slice?.canServices ?? false;
   const canPasswords = slice?.canPasswords ?? false;
   const visitProps = useMemo<HomeVisitProps>(() => ({
     calendar: { disabled: !canCalendar, onClick: openSurface("Calendar") },
     email: { disabled: !canEmail, onClick: openSurface("Email") },
     browser: { disabled: !canBrowser, onClick: openSurface("Browser") },
-    files: { disabled: !canFiles, onClick: openSurface("Photos") },
+    videoCalling: { disabled: !canVideoCalling, onClick: openSurface("VideoCalling") },
+    reminders: { disabled: !canReminders, onClick: openSurface("Reminders") },
+    photos: { disabled: !canPhotos, onClick: openSurface("Photos") },
+    documents: { disabled: !canDocuments, onClick: openSurface("Documents") },
+    music: { disabled: !canMusic, onClick: openSurface("Music") },
+    videos: { disabled: !canVideos, onClick: openSurface("Videos") },
+    benefits: { disabled: !canBenefits, onClick: openSurface("Benefits") },
+    rides: { disabled: !canRides, onClick: openSurface("Rides") },
+    delivery: { disabled: !canDelivery, onClick: openSurface("Delivery") },
+    services: { disabled: !canServices, onClick: openSurface("Services") },
     passwords: { disabled: !canPasswords, onClick: openSurface("Passwords") },
-  }), [canCalendar, canEmail, canBrowser, canFiles, canPasswords, openSurface]);
+  }), [canCalendar, canEmail, canBrowser, canVideoCalling, canReminders, canPhotos, canDocuments, canMusic, canVideos, canBenefits, canRides, canDelivery, canServices, canPasswords, openSurface]);
 
   const connectivity = slice?.connectivity ?? "Offline";
+  const online = slice?.online ?? false;
   const publicUrl = slice?.publicUrl ?? "";
   const internetProps = useMemo<HomeScreenProps["internet"]>(() => ({
     ...visitProps.browser,
@@ -719,15 +780,25 @@ function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtr
   }), [visitProps.browser, connectivity, publicUrl]);
 
   const photos = files?.photos ?? emptyPhotos;
-  const filesDocument = files?.document;
   const hasFiles = files !== undefined;
-  const filesCardProps = useMemo<HomeScreenProps["files"]>(() => ({
+  const photosCardProps = useMemo<HomeScreenProps["photos"]>(() => ({
+    title: "Photos",
     photos,
-    document: filesDocument,
     status: hasFiles && homePhotosStatus(photos.length) === "NoPhotosYet" ? "No photos yet" : undefined,
     hint: hasFiles && homePhotosHint(photos.length) ? "Photos your family sends will appear here." : undefined,
-    ...visitProps.files,
-  }), [photos, filesDocument, hasFiles, visitProps.files]);
+    ...visitProps.photos,
+  }), [photos, hasFiles, visitProps.photos]);
+
+  const videoCallingProps = useMemo(() => buildVideoCallingCard(care, online, visitProps.videoCalling), [care, online, visitProps.videoCalling]);
+  const remindersProps = useMemo(() => buildRemindersCard(care, visitProps.reminders), [care, visitProps.reminders]);
+  const musicProps = useMemo(() => buildMusicCard(care, online, visitProps.music, toggleHomeMusic), [care, online, visitProps.music, toggleHomeMusic]);
+  const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
+  const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
+  const benefitsProps = useMemo(() => buildBenefitsCard(care, visitProps.benefits), [care, visitProps.benefits]);
+  const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides), [care, online, visitProps.rides]);
+  const deliveryProps = useMemo(() => buildDeliveryCard(care, online, visitProps.delivery), [care, online, visitProps.delivery]);
+  const servicesProps = useMemo(() => buildServicesCard(care, online, visitProps.services), [care, online, visitProps.services]);
+  const greetingName = greetingNameOf(care);
 
   const passwordsCardProps = useMemo(
     () => passwordsProps(saved, visitProps.passwords),
@@ -756,15 +827,22 @@ function HomeSurface({ top, bottom, docked, keyboard, covered, extraPage, onExtr
             docked={docked}
             keyboard={keyboard}
             covered={covered}
+            greetingName={greetingName}
             visitProps={visitProps}
             internet={internetProps}
-            filesCard={filesCardProps}
+            videoCalling={videoCallingProps}
+            reminders={remindersProps}
+            photosCard={photosCardProps}
+            music={musicProps}
+            videos={videosProps}
+            documents={documentsProps}
+            benefits={benefitsProps}
+            rides={ridesProps}
+            delivery={deliveryProps}
+            services={servicesProps}
             passwords={passwordsCardProps}
-            serviceCards={serviceCards}
             readable={readable}
             onAskGrace={slice.canAskGrace ? () => void help("addToCalendar") : undefined}
-            extraPage={extraPage}
-            onExtraPageChange={onExtraPageChange}
             onPageChange={onPageChange}
           />
         )}</WithCalendars>
@@ -807,12 +885,31 @@ function PasswordsSurface({ covered }: { covered: boolean }) {
   );
 }
 
-function FilesSurface({ covered }: { covered: boolean }) {
+function useCloseToHome() {
   const { current, send } = useWorkspaceActions();
-  const onClose = useCallback(() => {
+  return useCallback(() => {
     if (enabled(current(), visitHome, "Person")) void send(visitHome);
   }, [current, send]);
-  return <Files {...under(covered)} onClose={onClose} />;
+}
+
+function FilesSurface({ mode, covered }: { mode: "photos" | "documents"; covered: boolean }) {
+  const onClose = useCloseToHome();
+  return <Files mode={mode} {...under(covered)} onClose={onClose} />;
+}
+
+function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" | "Browser" | "Calendar" | "Email" | "DeviceSettings" | "Passwords" | "Photos" | "Documents">; covered: boolean }) {
+  const onClose = useCloseToHome();
+  const cover = under(covered);
+  switch (surface) {
+    case "VideoCalling": return <LazyVideoCalling {...cover} onClose={onClose} />;
+    case "Reminders": return <LazyReminders {...cover} onClose={onClose} />;
+    case "Music": return <LazyMusic {...cover} onClose={onClose} />;
+    case "Videos": return <LazyVideos {...cover} onClose={onClose} />;
+    case "Benefits": return <LazyBenefits {...cover} onClose={onClose} />;
+    case "Rides": return <LazyRides {...cover} onClose={onClose} />;
+    case "Delivery": return <LazyDelivery {...cover} onClose={onClose} />;
+    case "Services": return <LazyServices {...cover} onClose={onClose} />;
+  }
 }
 
 const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
@@ -880,7 +977,7 @@ const surfaceFallback = (
   </div>
 );
 
-function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleeping, extraPage, onExtraPageChange }: { surface: Surface; top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean; extraPage: number; onExtraPageChange: (next: number) => void }) {
+function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleeping }: { surface: Surface; top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean }) {
   const owner = useSetupSelector(selectOwner);
   const activeSurface = useCarePlatformSelector(selectActiveSurfaceCare);
   if (sleeping && surface !== "Browser") return null;
@@ -896,7 +993,7 @@ function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleepi
         </OverPage>
       );
     }
-    return <HomeSurface top={top} bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} extraPage={extraPage} onExtraPageChange={onExtraPageChange} />;
+    return <HomeSurface top={top} bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} />;
   }
   return (
     <>
@@ -905,7 +1002,15 @@ function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleepi
       {surface === "Email" && ours && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><Email {...under(covered)} /></OverPage>}
       {surface === "DeviceSettings" && <OverPage className={cn(lifted, besideRail, "z-[2] max-sm:left-1.5")} style={boxStyle}><SettingsSurface covered={covered} /></OverPage>}
       {surface === "Passwords" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><PasswordsSurface covered={covered} /></OverPage>}
-      {(surface === "Photos" || surface === "Documents") && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface covered={covered} /></OverPage>}
+      {surface === "Photos" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="photos" covered={covered} /></OverPage>}
+      {surface === "Documents" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="documents" covered={covered} /></OverPage>}
+      {(surface === "VideoCalling" || surface === "Reminders" || surface === "Music" || surface === "Videos" || surface === "Benefits" || surface === "Rides" || surface === "Delivery" || surface === "Services") && (
+        <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}>
+          <Suspense fallback={surfaceFallback}>
+            <RoutedSurface surface={surface} covered={covered} />
+          </Suspense>
+        </OverPage>
+      )}
       {!ours && (surface === "Email" || surface === "Calendar") && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><ManagedSurface surface={surface} covered={covered} /></OverPage>}
     </>
   );
@@ -969,8 +1074,8 @@ function Screen() {
   const top = 6;
   const keyboard = useKeyboardHeight();
   const [graceHeight, setGraceHeight] = useState(260);
-  const [extraPage, setExtraPage] = useState(0);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
+  const [noticeLayer, setNoticeLayer] = useState<HTMLDivElement | null>(null);
   const [portalActive, setPortalActive] = useState(false);
   const portalContainerRef = useRef<HTMLDivElement | null>(null);
   const bindPortal = useCallback((element: HTMLDivElement | null) => {
@@ -986,7 +1091,6 @@ function Screen() {
   const goHome = useCallback(() => {
     const actions = workspaceActionsFor(runtime);
     const care = carePlatformActionsFor(runtime);
-    setExtraPage(0);
     if (care.current().activeSurface !== null) void care.run((service) => service.closeServiceSurface());
     if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
   }, [runtime]);
@@ -1030,7 +1134,6 @@ function Screen() {
       }
       if (action === "Unconsumed") return;
       event.preventDefault();
-      if (action === "ShowMainCards") setExtraPage(0);
       void actions.send(backEvents[action]);
     };
     window.addEventListener("hardware-back", back);
@@ -1043,27 +1146,28 @@ function Screen() {
 
   if (!slice) return null;
   const bottom = keyboard + (slice.docked ? 6 + graceHeight + 6 : slice.showCaption ? 6 + 80 + 6 : 6);
-  const toastAbove = slice.covered ? keyboard + 92 : bottom - 6;
 
   return (
     <TextScaleBridge>
       <div ref={bindKeys} data-benchmark-observable={slice.benchmarkObservable} className="fixed inset-0 overflow-clip font-sans text-foreground select-none">
         <div className="contents" {...under(slice.sleeping || remoteApprovalOpen)}>
-          <PortalContainerProvider container={portalContainer}>
+          <NoticeLayerContext value={noticeLayer}><PortalContainerProvider container={portalContainer}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
             <RailSection onGoHome={goHome} />
-            <ActiveSurface surface={slice.surface} top={top} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} extraPage={extraPage} onExtraPageChange={setExtraPage} />
-            {!slice.privateSurface && !slice.sleeping && <Notices above={toastAbove} />}
+            <ActiveSurface surface={slice.surface} top={top} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} />
+            {!slice.privateSurface && !slice.sleeping && <div ref={setNoticeLayer} className="group/notices contents"><Notices keyboard={keyboard} /></div>}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
             {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace top={top} onHeightChange={setGraceHeight} />}
             {!slice.privateSurface && !slice.sleeping && <GraceHandLayer />}
-          </PortalContainerProvider>
+          </PortalContainerProvider></NoticeLayerContext>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
         </div>
         <div className="contents" {...under(remoteApprovalOpen)}>
           {slice.sleeping && <SleepOverlay />}
         </div>
+        <IncomingCallOverlay />
+        <ActiveHazardSheet />
         <RemoteApprovalOverlay />
         <RemoteStopSafeZone top={16} />
       </div>

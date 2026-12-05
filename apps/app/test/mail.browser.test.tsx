@@ -484,41 +484,45 @@ it("See all my email in one place", async () => {
 
   await click(page.getByRole("button", { name: "Close Email" }));
   await expect.element(card).toHaveAccessibleDescription(/Your Riverside Power bill is ready/);
-  await click(page.getByRole("button", { name: "Page 2", exact: true }));
-  await click(page.getByRole("button", { name: /^Files/ }));
-  await expect.element(page.getByText("Sign in to see your files")).toBeVisible();
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await expect.element(page.getByText("Sign in to see your photos")).toBeVisible();
   await changeSession(true);
   const piano = page.getByRole("button", { name: "Piano.png", exact: true });
   await expect.element(piano).toBeVisible();
   await click(piano);
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toHaveAttribute("src", expect.stringMatching(png));
   await changeSession(false);
-  await expect.element(page.getByText("Sign in to see your files")).toBeVisible();
+  await expect.element(page.getByText("Sign in to see your photos")).toBeVisible();
   await expect.element(page.getByRole("img", { name: "Piano.png" })).not.toBeInTheDocument();
   await changeSession(true);
   await expect.element(piano).toBeVisible();
   // spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/email.md, "Back and Close keep a composer worth keeping and close an empty one"
   await expect.element(page.getByText("From Ruth · Lunch on Sunday?")).toBeVisible();
-  await click(page.getByRole("radio", { name: "Documents" }));
+  await click(page.getByRole("button", { name: "Close Photos" }));
+  await click(page.getByRole("button", { name: "Page 4", exact: true }));
+  await click(page.getByRole("button", { name: /^Documents/ }));
   await expect.element(page.getByText(/^From Main St Clinic · Saved /)).toBeVisible();
-  await click(page.getByRole("radio", { name: "Photos" }));
-  await click(piano);
+  await click(page.getByRole("button", { name: "Close Documents" }));
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
   const share = page.getByRole("button", { name: "Share" });
   const recipients = page.getByRole("heading", { name: "Who is it to?" });
-  await expect.element(share).toBeVisible();
-  await click(share);
-  // spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"
-  await expect.element(recipients).toBeVisible();
+  const openPhotoEmailCompose = async () => {
+    await click(page.getByRole("button", { name: /^Photos/ }));
+    await click(piano);
+    await expect.element(share).toBeVisible();
+    await click(share);
+    await click(page.getByRole("button", { name: "Email it to someone else" }));
+    // spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"
+    await expect.element(recipients).toBeVisible();
+  };
+  await openPhotoEmailCompose();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
   await expect.element(page.getByText("Email discarded")).toBeVisible();
   await expect.element(row("Inbox")).toHaveAttribute("aria-current", "page");
   await click(page.getByRole("button", { name: "Close Email" }));
-  await click(page.getByRole("button", { name: "Page 2", exact: true }));
-  await click(page.getByRole("button", { name: /^Files/ }));
-  await click(piano);
-  await expect.element(share).toBeVisible();
-  await click(share);
-  await expect.element(recipients).toBeVisible();
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await openPhotoEmailCompose();
   await click(page.getByRole("button", { name: "Susan" }));
   await expect.element(subject()).toHaveValue("A photo");
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toBeVisible();
@@ -777,22 +781,33 @@ it("Write or reply and confirm before sending", async () => {
   await act(() => userEvent.keyboard("{Enter}"));
   await expect.element(page.getByRole("group", { name: tip }).getByRole("button", { name: /Recital photos/ })).toBeVisible();
   await click(page.getByRole("button", { name: "Close this tip" }));
-  // spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
+  // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"; spec/app/conversation.md, "Offline, the no-internet message offers the tablet's one step"
   const grace = page.getByRole("region", { name: "Grace", exact: true });
   const told = grace.getByText(/^Grace needs the internet to talk\./);
   const message = page.getByRole("textbox", { name: "Message to Grace" });
+  await Effect.runPromise(Effect.provide(script(cloud, secret, [{ said: "And Susan?", answer: JSON.stringify({ text: "You’re welcome. Susan is fine.", isQuestion: false, answers: [], actions: [] }) }]), client));
   await host("Offline");
-  await expect.element(told).toBeVisible();
+  expect(told.elements()).toHaveLength(0);
   await act(() => message.fill("Thank you"));
   await act(() => userEvent.keyboard("{Enter}"));
-  await expect.element(message).toHaveValue("Thank you");
+  await expect.element(told).toBeVisible();
+  await expect.element(message).toHaveValue("");
+  await act(() => message.fill("Call Joan"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await act(() => message.fill("And Susan?"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.poll(() => grace.getByText("Waiting to send").elements().length).toBe(3);
+  await click(grace.getByRole("button", { name: "Remove", exact: true }).nth(1));
+  await expect.poll(() => grace.getByText("Waiting to send").elements().length).toBe(2);
   expect(told.elements()).toHaveLength(1);
   await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  // spec/app/conversation.md, "Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again"
   await host("Online");
-  await expect.element(grace.getByRole("button", { name: "Connect", exact: true })).not.toBeInTheDocument();
-  await expect.element(told).toBeVisible();
-  await expect.element(message).toHaveValue("Thank you");
-  await act(() => message.fill(""));
+  await expect.element(grace.getByText("You’re welcome. Susan is fine.")).toBeVisible();
+  await expect.element(told).not.toBeInTheDocument();
+  await expect.element(grace.getByText("Waiting to send")).not.toBeInTheDocument();
+  await expect.element(grace.getByText("Thank you", { exact: true })).toBeVisible();
+  await expect.element(grace.getByText("Call Joan")).not.toBeInTheDocument();
   await click(page.getByRole("button", { name: "Close Grace", exact: true }));
   await expect.poll(async () => {
     if (refused.query()) await click(refused);

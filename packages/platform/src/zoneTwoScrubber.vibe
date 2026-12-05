@@ -8,6 +8,7 @@ import {
   type Event,
   Machine,
   Rejected as ZoneTwoRejected,
+  Schemas,
   type ScrubDecision,
   type SecretPhiField,
   type ZoneTwoEffect,
@@ -97,10 +98,10 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
   const boundary = try Machine
   const serial = try Semaphore.make(1)
 
+  const sealPhi = (value: string): SecretPhiField => Schema.decodeUnknownSync(Schemas.SecretPhiField)(value)
+
   function scrubRejected(err: ZoneTwoRejected): ZoneTwoRejected {
-    const safeState: BoundaryState = err.state.zoneOnePhiContext === ""
-      ? err.state
-      : { ...err.state, zoneOnePhiContext: "[REDACTED_PHI]" }
+    const safeState: BoundaryState = { ...err.state, zoneOnePhiContext: sealPhi("[REDACTED_PHI]") }
     return new ZoneTwoRejected({ event: err.event, state: safeState, by: err.by })
   }
 
@@ -112,12 +113,13 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     by: Sender<BoundaryActor>,
   ) {
     const current = try boundary.get()
-    const eventType = !canDispatchZoneTwo(current, vendor, fieldKind, safePublicValue, attachedPhi, by)
-      && canBlockZoneTwo(current, vendor, fieldKind, safePublicValue, attachedPhi, by)
+    const sealedPhi = sealPhi(attachedPhi)
+    const eventType = !canDispatchZoneTwo(current, vendor, fieldKind, safePublicValue, sealedPhi, by)
+      && canBlockZoneTwo(current, vendor, fieldKind, safePublicValue, sealedPhi, by)
       ? "blockZoneTwo" as const
       : "dispatchZoneTwo" as const
     return boundary.send<Event>(
-      { type: eventType, vendor, fieldKind, publicValue: safePublicValue, attachedPhi },
+      { type: eventType, vendor, fieldKind, publicValue: safePublicValue, attachedPhi: sealedPhi },
       by,
     ) catch effect (err) => {
       throw scrubRejected(err)
@@ -131,7 +133,7 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     effect stageZoneOnePhi(phiNote: string, by: Sender<BoundaryActor>) {
       return try serial.withPermits(1)(
         effect {
-          return boundary.send<Event>({ type: "stageZoneOnePhi", phiNote: phiNote.trim() !== "" ? "[REDACTED_PHI]" : "" }, by) catch effect (err) => {
+          return boundary.send<Event>({ type: "stageZoneOnePhi", phiNote: sealPhi(phiNote.trim() !== "" ? "[REDACTED_PHI]" : "") }, by) catch effect (err) => {
             throw scrubRejected(err)
           }
         },

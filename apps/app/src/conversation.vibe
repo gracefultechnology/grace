@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { Digest } from "effect/crypto"
@@ -20,7 +20,7 @@ import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
 import { accountFetch, apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
-import { confidentialMail, type Help, helpWith, type Last, looker, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
+import { confidentialMail, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
@@ -32,6 +32,7 @@ import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
 import { type LinkObservation, PageId } from "./nativePage.schema.ts"
 import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
+import { withInferenceBearer } from "./inference.egress.vibe"
 import { sentBy } from "./actors.auth.vibe"
 
 export type CloudLink = { readonly url: string; readonly key: string; readonly model?: string }
@@ -101,6 +102,8 @@ effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolea
 
 effect function greet(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, token: number) {
   if (try Ref.get(helping)) return undefined
+  const { device, assistant } = try workspace.get()
+  if (device.connectivity !== "Online" && assistant.conversation.messages.length > 0) return undefined
   const hour = new Date(try Clock.currentTimeMillis).getHours()
   const opened = workspace.send({ type: "greetOnOpen", token, hour }, sentBy("Host")) catch () => undefined
   return opened?.state.assistant.conversation.generation
@@ -123,7 +126,9 @@ effect function ask(access: ChatAccess, messages: readonly { role: string; conte
     model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", stream: true, response_format: { type: "json_object" }
   })
   const id = try Effect.try(() => webView.window.crypto.randomUUID())
-  const authenticated = hosted ? HttpClientRequest.setHeader(request, "x-eliza-account-id", access.accountId) : HttpClientRequest.bearerToken(request, access.key)
+  const authenticated = hosted
+    ? HttpClientRequest.setHeader(request, "x-eliza-account-id", access.accountId)
+    : withInferenceBearer(request, try Effect.orDie(Schema.decodeUnknownEffect(ConversationSchemas.SecretInferenceKey)(access.key)))
   const execute = HttpClient.execute(HttpClientRequest.setHeader(authenticated, "idempotency-key", id))
   const dispatch = hosted ? Effect.provideService(execute, FetchHttpClient.Fetch, accountFetch) :
     Effect.provideService(execute, FetchHttpClient.RequestInit, { credentials: "omit", cache: "no-store", redirect: "error" })
@@ -532,12 +537,29 @@ effect function watchNews(
   try fork.scoped Stream.runForEach(news.reports, effect (report) => tell(toldOfCalendar(try look(false), report)))
 }
 
-// spec/app/conversation.md, "Losing the connection, or Send without it, shows the no-internet message and keeps the draft"
+export effect function purgePrivateMessages(workspace: Workspaces.Shape, token: number) {
+  let current = try workspace.get()
+  if (current.assistant.conversation.generation !== token) return false
+  let purged = false
+  while (true) {
+    const bad = try Effect.orDie(Effect.try(() => privateMessageIndex(current.assistant.conversation)))
+    if (bad < 0) return purged
+    const next = workspace.send({ type: "purgePrivate", token: current.assistant.conversation.generation, messageIndex: bad, purgeDraft: false }, sentBy("Host")) catch () => undefined
+    if (next === undefined) return true
+    current = next.state
+    purged = true
+  }
+}
+
+// spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
 export effect function tellNoInternet(workspace: Workspaces.Shape, kept = false) {
   const { assistant: { conversation }, device } = try workspace.get()
-  const newest = conversation.messages.at(-1)
-  if (localPasswordCommands(device) || (newest !== undefined && toldByTablet(newest))) return
-  workspace.send({ type: "interact", input: { tag: "SpeechFailure", token: conversation.generation, failure: offlineFailure(device.connectivity === "WifiOnly", kept) } }, sentBy("Host")) catch () => undefined
+  if (localPasswordCommands(device) || device.connectivity === "Online" || (conversation.outage !== "" && !kept)) return
+  const failure = offlineFailure(device.connectivity === "WifiOnly", kept)
+  const input = conversation.turn === "Thinking"
+    ? { tag: "ServiceFailure" as const, token: conversation.generation, text: speechFailureText(failure) }
+    : { tag: "SpeechFailure" as const, token: conversation.generation, failure }
+  workspace.send({ type: "interact", input }, sentBy("Host")) catch () => undefined
 }
 
 export const noInternetText = ({ device }: { readonly device: { readonly connectivity: string } }) => speechFailureText(offlineFailure(device.connectivity === "WifiOnly", false))
@@ -548,19 +570,20 @@ effect function sayOnline(workspace: Workspaces.Shape, input: PersonTurn, say: E
   if (input.tag === "SendDraft" && device.surface === "Browser" && !device.observationAllowed) {
     workspace.send({ type: "askAboutPage", pageQuestion: { deviceVersion: device.contextVersion, browserRevision: browser.revision } }, sentBy("Person")) catch () => undefined
   }
-  if (input.tag !== "SendDraft" || device.connectivity === "Online") return try say
+  if (device.connectivity === "Online") return try say
+  const waits = input.tag !== "SendDraft" ? undefined : workspace.send({ type: "interact", input: { tag: "WaitToSend", revision: input.revision } }, sentBy("Person")) catch () => undefined
   try tellNoInternet(workspace)
-  return false
+  return waits !== undefined
 }
 
-// spec/app/conversation.md, "Back online, Grace answers the question she missed or says her cut-off reply again"
+// spec/app/conversation.md, "Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again"
 effect function resumeReply(workspace: Workspaces.Shape, cut: boolean) {
   const { assistant: { conversation }, device, preferences } = try workspace.get()
   if (device.connectivity !== "Online") return false
   const answered = workspace.send({ type: "interact", input: { tag: "AnswerAgain", token: conversation.generation } }, sentBy("Host")) catch () => undefined
   if (answered !== undefined) return true
-  if (!cut) return false
-  const repeated = workspace.send({ type: "interact", input: { tag: "RepeatReply", audible: audible(preferences.session) } }, sentBy("Host")) catch () => undefined
+  const repeated = !cut ? undefined : workspace.send({ type: "interact", input: { tag: "RepeatReply", audible: audible(preferences.session) } }, sentBy("Host")) catch () => undefined
+  if (repeated === undefined) workspace.send({ type: "interact", input: { tag: "ForgetOutage", token: conversation.generation } }, sentBy("Host")) catch () => undefined
   return repeated !== undefined
 }
 
@@ -677,8 +700,13 @@ effect function resumeReadPlanFor(
   setup: Setup.Shape,
   native: NativePage.Shape,
 ) {
-  const state = try workspace.get()
+  let state = try workspace.get()
   if (!hasNext(state.plan) || !(try recovery.canAccess(state))) return false
+  if (state.device.surface === "Browser" && !state.device.observationAllowed &&
+      guidedDetails(nextOutcome(state.plan)).surface === "Browser") {
+    workspace.send({ type: "askAboutPage", pageQuestion: { deviceVersion: state.device.contextVersion, browserRevision: state.browser.revision } }, sentBy("Person")) catch () => undefined
+    state = try workspace.get()
+  }
   if (!needsRecoveredPublicTab(state.plan)) return (workspace.send({ type: "resume" }, sentBy("Person")) catch () => undefined) !== undefined
   if (!(try website.clear)) return false
   const account = try browserReadAccount(setup)
@@ -743,12 +771,12 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (privateSurfaceActive(w)) return
     const outgoing = try Effect.orDie(Effect.try(() => sendable(w.assistant.conversation)))
     if (outgoing === undefined) {
-      workspace.send({ type: "purgePrivate", token, messageIndex: w.assistant.conversation.messages.findLastIndex((said) => !toldByTablet(said)), purgeDraft: false }, sentBy("Host")) catch () => undefined
+      try purgePrivateMessages(workspace, token)
       return
     }
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
     const source = try turnSource(token)
-    const lastWords = w.assistant.conversation.origin === "HerRequest" ? w.assistant.conversation.messages.findLast((said) => !toldByTablet(said)) : undefined
+    const lastWords = w.assistant.conversation.origin === "HerRequest" ? w.assistant.conversation.messages.findLast((said) => !toldByTablet(said.text)) : undefined
     if (try openingOffers.answer(lastWords?.author === "HumanMessage" ? lastWords.text : undefined, token, source.origin, authority)) return
     const snapshot = try Ref.get(told)
     const news = snapshot.items.map((item) => item.text)

@@ -200,8 +200,8 @@ describe("AuditLogService SHA-256 hash chain, Merkle sealing, secret purge, and 
           const outOfRangeIso = shared.formatIsoTimestamp(1e20)
 
           try Effect.try(() => {
-            assert.strictEqual(first.state.ephemeralRaw, "")
-            assert.strictEqual(second.state.ephemeralRaw, "")
+            assert.strictEqual(first.state.ephemeralRaw, shared.sealAuditPayload(""))
+            assert.strictEqual(second.state.ephemeralRaw, shared.sealAuditPayload(""))
             assert.strictEqual(JSON.stringify(records).includes(secretPhi), false)
             assert.strictEqual(first.record.prevHashHex, shared.GENESIS_AUDIT_HASH_HEX)
             assert.strictEqual(second.record.prevHashHex, first.record.entryHashHex)
@@ -669,13 +669,13 @@ describe("CallingService video calls with screen help", () => {
       provide shared.callingLive() {
         const calls = try shared.CallingService
         const strangerDenied = try exit(
-          calls.send({ type: "ringFromPhone", who: "stranger1", wantsScreen: false, privateContext: "note" }, shared.sentBy("Phone")),
+          calls.send({ type: "ringFromPhone", who: "stranger1", wantsScreen: false, privateContext: shared.sealCallContext("note") }, shared.sentBy("Phone")),
         )
         const graceDenied = try exit(
           calls.receive({ type: "placeCall", callee: "susan", wantsScreen: false, privateContext: "note" }, shared.sentBy("GraceAgent")),
         )
         const placed = try calls.send(
-          { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: "PRIVATE-BLOOD-PRESSURE-CHECK" },
+          { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: shared.sealCallContext("PRIVATE-BLOOD-PRESSURE-CHECK") },
           shared.sentBy("Tablet"),
         )
         const tabletJoined = try calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer"))
@@ -771,7 +771,7 @@ describe("CallingService video calls with screen help", () => {
           { type: "syncCircle", callableIds: ["susan", "david"], seeIds: ["susan", "david"], helpIds: ["susan"], primaryId: "susan", primaryCaregiverId: "susan" },
           shared.sentBy("CallServer"),
         )
-        const ring = try calls.send({ type: "ringFromPhone", who: "susan", wantsScreen: true, privateContext: "help" }, shared.sentBy("Phone"))
+        const ring = try calls.send({ type: "ringFromPhone", who: "susan", wantsScreen: true, privateContext: shared.sealCallContext("help") }, shared.sentBy("Phone"))
         const tabletEarly = try exit(calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer")))
         try calls.send({ type: "answerCall" }, shared.sentBy("Tablet"))
         try calls.send({ type: "sfuJoined", who: "susan" }, shared.sentBy("CallServer"))
@@ -780,7 +780,7 @@ describe("CallingService video calls with screen help", () => {
         try calls.send({ type: "askScreen", who: "susan" }, shared.sentBy("Phone"))
         const counted = try calls.send({ type: "tickShare", elapsedSec: 6 }, shared.sentBy("Tablet"))
         try calls.send({ type: "leaveCall", who: "senior" }, shared.sentBy("Tablet"))
-        try calls.send({ type: "placeCall", callee: "david", wantsScreen: false, privateContext: "hello" }, shared.sentBy("Tablet"))
+        try calls.send({ type: "placeCall", callee: "david", wantsScreen: false, privateContext: shared.sealCallContext("hello") }, shared.sentBy("Tablet"))
         const missed = try calls.send({ type: "tickRing", elapsedSec: 60 }, shared.sentBy("CallServer"))
         const toldDavid = try calls.send({ type: "confirmMissedPush" }, shared.sentBy("CallServer"))
         try Effect.try(() => {
@@ -796,6 +796,168 @@ describe("CallingService video calls with screen help", () => {
           assert.strictEqual(missed.state.missedNotified, false)
           assert.deepStrictEqual(missed.out, [{ tag: "MissedCallPushSent", missedCallId: 2 }])
           assert.strictEqual(toldDavid.state.missedNotified, true)
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+describe("CareCircleService Pass 6 photos, callsHer, home hazards, and Susan alerts", () => {
+  it.effect("manages offered senior photos, callsHer labels, home hazard visit pauses, and Susan alert delivery states", () =>
+    effect {
+      provide shared.careCircleLive() {
+        const circle = try shared.CareCircleService
+        const initialCallsHer = shared.callsHerFor(try circle.state(), "primary")
+        const chosenCallsHer = try circle.chooseCallsHer("primary", "Mom", shared.sentBy("PrimaryCaregiver"))
+        const blankCallsHerDenied = try exit(circle.chooseCallsHer("primary", "", shared.sentBy("PrimaryCaregiver")))
+        const seniorCallsHerDenied = try exit(circle.chooseCallsHer("senior", "Margaret", shared.sentBy("PrimaryCaregiver")))
+
+        const offered = try circle.offerSeniorPhoto("p123", shared.sentBy("PrimaryCaregiver"))
+        const declined = try circle.answerSeniorPhoto(false, shared.sentBy("SeniorOwner"))
+        const reoffered = try circle.offerSeniorPhoto("p456", shared.sentBy("PrimaryCaregiver"))
+        const accepted = try circle.answerSeniorPhoto(true, shared.sentBy("SeniorOwner"))
+
+        const waterReported = try circle.reportHomeHazard("WaterWontStop", shared.sentBy("SeniorOwner"))
+        const waterPlumberPaused = shared.visitPaused(waterReported.openProblems, "PlumberVisit")
+        const waterOtherPaused = shared.visitPaused(waterReported.openProblems, "OtherVisit")
+        const offlineAlert = try circle.susanAlertOffline("HomeProblem", shared.sentBy("SeniorOwner"))
+        const backOnlineAlert = try circle.susanAlertBackOnline("HomeProblem", shared.sentBy("SeniorOwner"))
+        const timedOutAlert = try circle.susanAlertTimedOut("HomeProblem", shared.sentBy("SeniorOwner"))
+        const wrongNumberDenied = try exit(circle.confirmSusanAlert("HomeProblem", 99, shared.sentBy("PrimaryCaregiver")))
+        const confirmedHazard = try circle.confirmSusanAlert("HomeProblem", 1, shared.sentBy("PrimaryCaregiver"))
+
+        const gasAdded = try circle.reportHomeHazard("GasSmell", shared.sentBy("SeniorOwner"))
+        const gasPlumberPaused = shared.visitPaused(gasAdded.openProblems, "PlumberVisit")
+        const hazardClosed = try circle.closeHomeHazard(shared.sentBy("PrimaryCaregiver"))
+        const closeAgainDenied = try exit(circle.closeHomeHazard(shared.sentBy("SeniorOwner")))
+
+        const helpAsked = try circle.askSusanForHelp(shared.sentBy("SeniorOwner"))
+        const helpConfirmed = try circle.confirmSusanAlert("HelpAsked", 3, shared.sentBy("PrimaryCaregiver"))
+        const helpClosed = try circle.closeHelpAlert(shared.sentBy("SeniorOwner"))
+
+        try Effect.try(() => {
+          assert.strictEqual(initialCallsHer, "Margaret")
+          assert.strictEqual(shared.callsHerFor(chosenCallsHer, "primary"), "Mom")
+          assert.strictEqual(Exit.isFailure(blankCallsHerDenied), true)
+          assert.strictEqual(Exit.isFailure(seniorCallsHerDenied), true)
+          assert.strictEqual(offered.proposedSeniorPhoto, "p123")
+          assert.strictEqual(declined.proposedSeniorPhoto, "")
+          assert.deepStrictEqual(shared.photoOf(declined, "senior"), { tag: "NoPhoto" })
+          assert.strictEqual(reoffered.proposedSeniorPhoto, "p456")
+          assert.deepStrictEqual(shared.photoOf(accepted, "senior"), { tag: "PhotoRef", hash: "p456" })
+          assert.strictEqual(shared.homePaused(waterReported), true)
+          assert.strictEqual(waterPlumberPaused, false)
+          assert.strictEqual(waterOtherPaused, true)
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(waterReported, "HomeProblem")), "LeaveNowTellingSusan")
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(offlineAlert, "HomeProblem")), "NoInternetCallSusan")
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(backOnlineAlert, "HomeProblem")), "LeaveNowTellingSusan")
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(timedOutAlert, "HomeProblem")), "CouldNotReachSusan")
+          assert.strictEqual(Exit.isFailure(wrongNumberDenied), true)
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(confirmedHazard, "HomeProblem")), "SusanHasYourMessage")
+          assert.strictEqual(gasAdded.openProblems.includes("WaterWontStop"), true)
+          assert.strictEqual(gasAdded.openProblems.includes("GasSmell"), true)
+          assert.strictEqual(gasPlumberPaused, true)
+          assert.strictEqual(shared.homePaused(hazardClosed), false)
+          assert.deepStrictEqual(shared.alertOf(hazardClosed, "HomeProblem"), { tag: "NoAlert" })
+          assert.strictEqual(Exit.isFailure(closeAgainDenied), true)
+          assert.strictEqual(shared.homePaused(helpAsked), false)
+          assert.strictEqual(shared.alertLine("HelpAsked", shared.alertOf(helpAsked, "HelpAsked")), "UseYourPhoneTellingSusan")
+          assert.strictEqual(shared.alertLine("HelpAsked", shared.alertOf(helpConfirmed, "HelpAsked")), "SusanHasYourMessage")
+          assert.deepStrictEqual(shared.alertOf(helpClosed, "HelpAsked"), { tag: "NoAlert" })
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/benefits.md, "Story: See benefits on Home"; spec/shared/benefits.md, "Story: Apply only with my own tap"; spec/shared/benefits.md, "Story: Follow an application by what really happened"; spec/shared/benefits.md, "Story: Let my caregiver help with benefits"
+describe("BenefitsService screening, human-tap applications, evidence, and access control", () => {
+  it.effect("enforces proposed fact confirmation, screening, scam-fee stop, evidence tracking, and caregiver access", () =>
+    effect {
+      provide shared.benefitsLive() {
+        const benefits = try shared.BenefitsService
+        const initialGlance = try benefits.glance()
+        const proposed = try benefits.proposeFact("MedicareA", { tag: "YesNo", yes: true }, "card1", shared.sentBy("BenefitsEnclave"))
+        const proposedCounts = shared.benefitFactCounts(proposed.facts, "MedicareA")
+        const glanceAfterProposed = try benefits.glance()
+
+        const editorDenied = try exit(benefits.setFact("HouseholdSize", { tag: "Count", n: 1 }, shared.sentBy("EditorInCompanion")))
+        try benefits.syncEditorAccess(true, shared.sentBy("BenefitsEnclave"))
+        try benefits.confirmFact("MedicareA", shared.sentBy("SeniorOnTablet"))
+        try benefits.setFact("HouseholdSize", { tag: "Count", n: 1 }, shared.sentBy("EditorInCompanion"))
+        try benefits.setFact("MonthlyIncome", { tag: "Amount", lo: 100000, hi: 120000 }, shared.sentBy("PrimaryInCompanion"))
+
+        const extraHelpScreen = try benefits.screenProgram("extraHelp")
+        const lifelineScreen = try benefits.screenProgram("lifeline")
+        const mspScreenBeforePlace = try benefits.screenProgram("msp")
+        const homeCareScreen = try benefits.screenProgram("homeCare")
+        const nextQ = try benefits.nextQuestion()
+
+        const declinedLifeline = try benefits.sayNotForMe("lifeline", shared.sentBy("SeniorOnTablet"))
+        try benefits.prepareCase("c1", "extraHelp", shared.sentBy("SeniorOnTablet"))
+        const waitingGlance = try benefits.glance()
+        try benefits.openAgencySite("c1", shared.sentBy("SeniorOnTablet"))
+        const feeFlagged = try benefits.feeAsked("c1", shared.sentBy("BenefitsEnclave"))
+        const revised = try benefits.revisePacket("c1", shared.sentBy("SeniorOnTablet"))
+        try benefits.openAgencySite("c1", shared.sentBy("SeniorOnTablet"))
+        const tapped = try benefits.recordTap("c1", shared.sentBy("SeniorOnTablet"))
+        const evidenced = try benefits.recordEvidence("c1", "ConfirmationPage", shared.sentBy("BenefitsEnclave"))
+        const moreAsked = try benefits.confirmLetter("c1", "AsksForMore", 150, shared.sentBy("SeniorOnTablet"))
+        const answered = try benefits.answerMoreAsked("c1", shared.sentBy("SeniorOnTablet"))
+        const approved = try benefits.confirmLetter("c1", "SaysApproved", 465, shared.sentBy("PrimaryInCompanion"))
+
+        try benefits.setFact("Residence", { tag: "Place", stateCode: "OH", countyFips: "39049" }, shared.sentBy("PrimaryInCompanion"))
+        const mspScreenOhio = try benefits.screenProgram("msp")
+        try benefits.prepareCase("c2", "msp", shared.sentBy("SeniorOnTablet"))
+        const withdrawn = try benefits.withdrawCase("c2", shared.sentBy("SeniorOnTablet"))
+        try benefits.markAlreadyHas("msp", shared.sentBy("SeniorOnTablet"))
+        const extraHelpDeemed = try benefits.screenProgram("extraHelp")
+
+        try benefits.setFact("Residence", { tag: "Place", stateCode: "NV", countyFips: "32003" }, shared.sentBy("SeniorOnTablet"))
+        const mspUncovered = try benefits.screenProgram("msp")
+        try benefits.loadCatalog(
+          { ...shared.firstBenefitsCatalog, version: 2, fpl: { baseCents: 1596000, perExtraCents: 560000, expires: 800 } },
+          shared.sentBy("BenefitsEnclave"),
+        )
+        const afterDay = try benefits.observeDay(500, shared.sentBy("BenefitsEnclave"))
+        const staleExtraHelp = try benefits.screenProgram("extraHelp")
+
+        try Effect.try(() => {
+          assert.deepStrictEqual(initialGlance, { tag: "NothingCheckedYet" })
+          assert.strictEqual(proposedCounts, false)
+          assert.deepStrictEqual(glanceAfterProposed, { tag: "NothingCheckedYet" })
+          assert.strictEqual(Exit.isFailure(editorDenied), true)
+          assert.strictEqual(shared.mayViewBenefits(proposed, "ConciergeDesk"), false)
+          assert.strictEqual(shared.mayViewBenefits(proposed, "GraceAgent"), false)
+          assert.deepStrictEqual(extraHelpScreen, { tag: "MayQualify", path: 0 })
+          assert.deepStrictEqual(lifelineScreen, { tag: "MayQualify", path: 1 })
+          assert.deepStrictEqual(mspScreenBeforePlace, { tag: "NeedAnswers", neededField: "Residence" })
+          assert.deepStrictEqual(homeCareScreen, { tag: "ReferOnlyResult" })
+          assert.deepStrictEqual(nextQ, { tag: "Ask", askField: "Residence" })
+          assert.strictEqual(declinedLifeline.notForMe.includes("lifeline"), true)
+          assert.deepStrictEqual(waitingGlance, { tag: "WaitsOnHer", waitingProgram: "extraHelp", sendBy: 0, soon: false })
+          assert.strictEqual(shared.benefitCaseOf(feeFlagged, "c1").phase, "Ready")
+          assert.strictEqual(shared.benefitCaseOf(feeFlagged, "c1").scamFlagged, true)
+          assert.strictEqual(shared.benefitCaseOf(revised, "c1").packetRevision, 2)
+          assert.strictEqual(shared.benefitCaseOf(revised, "c1").scamFlagged, false)
+          assert.strictEqual(shared.benefitCaseOf(tapped, "c1").phase, "SentUnconfirmed")
+          assert.strictEqual(shared.benefitCaseOf(evidenced, "c1").phase, "Submitted")
+          assert.strictEqual(shared.benefitCaseOf(moreAsked, "c1").phase, "MoreAsked")
+          assert.strictEqual(shared.benefitCaseOf(moreAsked, "c1").deadlineOnCalendar, true)
+          assert.strictEqual(shared.benefitCaseOf(answered, "c1").moreAnswered, true)
+          assert.strictEqual(shared.benefitCaseOf(approved, "c1").phase, "Approved")
+          assert.strictEqual(shared.benefitCaseOf(approved, "c1").deadline, 465)
+          assert.deepStrictEqual(mspScreenOhio, { tag: "MayQualify", path: 0 })
+          assert.strictEqual(shared.benefitCaseOf(withdrawn, "c2").phase, "Withdrawn")
+          assert.deepStrictEqual(extraHelpDeemed, { tag: "Deemed" })
+          assert.deepStrictEqual(mspUncovered, { tag: "NotSetUp" })
+          assert.strictEqual(afterDay.today, 500)
+          assert.deepStrictEqual(staleExtraHelp, { tag: "NotSetUp" })
+          assert.strictEqual(shared.graceMayFillOn("NameField", "https://www.ssa.gov", "https://www.ssa.gov"), true)
+          assert.strictEqual(shared.graceMayFillOn("NameField", "https://evil.example", "https://www.ssa.gov"), false)
+          assert.strictEqual(shared.graceMayFillOn("SsnField", "https://www.ssa.gov", "https://www.ssa.gov"), false)
+          assert.strictEqual(shared.isSecretIdentifier("MedicareNumberField"), true)
         })
       }
     },

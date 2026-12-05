@@ -1,10 +1,10 @@
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"; spec/app/accounts.md, "Other email connects through its own servers, asking for them when the tablet cannot find them"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/accounts.md, "Signing in again renews the same account"; spec/app/accounts.md, "The settings pages go back one step at a time"; spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"
 import { sentBy } from "./actors.auth.vibe"
-import { accountAt, accountWith, freshName, initial as initialAccounts, lookupFinds, Machine as Accounts, parseState as parseAccounts, stored as storedAccounts, told, type Accounts as Registry, type Event, type FoundServer, type OtherReport, type Provider, type Security, type ServerKind, type SheetReport } from "../gen/app__accounts.effect.vibe"
+import { accountAt, accountWith, freshName, initial as initialAccounts, lookupFinds, Machine as Accounts, parseState as parseAccounts, stored as storedAccounts, told, type Accounts as Registry, type Event, type FoundServer, type OtherReport, type Provider, type SecretEmailPassword, type Security, type ServerKind, type SheetReport } from "../gen/app__accounts.effect.vibe"
 import { parseState as parseProposal, stored as storedProposal } from "../gen/app__proposal.effect.vibe"
 import { type GraceAccount, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
-import { Connector, type OtherForm, type SecretPassword, type ShownPage } from "./connector.vibe"
+import { Connector, type OtherForm, type ShownPage } from "./connector.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { compatibleStore, Instances } from "./instances.vibe"
 import { Resolved, serversIn, serversListed, validHostname } from "./mailSettings.ts"
@@ -53,7 +53,7 @@ const proposalStorage = Layer.unwrap(effect {
 
 export const accounts = Layer.mergeAll(Layer.provideMerge(restarted, accountStorage), proposalStorage)
 
-export type OtherDetails = { readonly name: string; readonly address: string; readonly password: SecretPassword }
+export type OtherDetails = { readonly name: string; readonly address: string; readonly password: SecretEmailPassword }
 export type MailServers = { readonly incoming: string; readonly outgoing: string }
 
 export type Note = { readonly id: number; readonly text: string }
@@ -91,7 +91,7 @@ const signedInAs = (account: GraceAccount) => account.tag === "GraceSignedIn" ? 
 
 const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Email" }
 const internetCompanies: Record<string, string> = { "comcast.net": "Comcast", "att.net": "AT&T", "verizon.net": "Verizon", "cox.net": "Cox", "charter.net": "Charter" }
-const noteFor = "2600 millis"
+const noteFor = "8 seconds"
 
 export const domainOf = (address: string) => {
   const at = address.lastIndexOf("@")
@@ -124,11 +124,26 @@ function noteOf(before: Registry, after: Registry): string | undefined {
 type Held = OtherForm & { readonly name: string; readonly domain: string }
 
 const lookupDeadline = "8 seconds"
-const setupFiles = (domain: string) => [
-  `https://autoconfig.${domain}/mail/config-v1.1.xml`,
-  `https://${domain}/.well-known/autoconfig/mail/config-v1.1.xml`,
-  `https://autoconfig.thunderbird.net/v1.1/${encodeURIComponent(domain)}`
-]
+effect function configuredLookupBase(envKey: string) {
+  const viteEnv: Readonly<Record<string, unknown>> = import.meta.env
+  const fromVite = viteEnv[`VITE_${envKey}`]
+  if (typeof fromVite === "string" && fromVite.trim() !== "") return fromVite.trim().replace(/\/+$/, "")
+  const fromConfig = (effect { return try Config.withDefault(Config.String(envKey), "") }) catch () => ""
+  if (fromConfig.trim() !== "") return fromConfig.trim().replace(/\/+$/, "")
+  return undefined
+}
+const setupFiles = (domain: string, base: string | undefined) =>
+  base !== undefined
+    ? [
+        `${base}/autoconfig/${encodeURIComponent(domain)}/mail/config-v1.1.xml`,
+        `${base}/well-known/${encodeURIComponent(domain)}/mail/config-v1.1.xml`,
+        `${base}/v1.1/${encodeURIComponent(domain)}`
+      ]
+    : [
+        `https://autoconfig.${domain}/mail/config-v1.1.xml`,
+        `https://${domain}/.well-known/autoconfig/mail/config-v1.1.xml`,
+        `https://autoconfig.thunderbird.net/v1.1/${encodeURIComponent(domain)}`
+      ]
 const records: readonly { readonly service: string; readonly kind: ServerKind; readonly security: Security }[] = [
   { service: "_imaps._tcp", kind: "ImapServer", security: "SecureDirect" },
   { service: "_submission._tcp", kind: "SmtpServer", security: "SecureUpgrade" }
@@ -245,7 +260,8 @@ export const signIns = Layer.effect(SignIns, effect {
   }
 
   effect function listedIn(service: string, domain: string) {
-    const url = `https://dns.google/resolve?name=${encodeURIComponent(`${service}.${domain}`)}&type=SRV`
+    const dohBase = (try configuredLookupBase("DNS_BASE_URL")) ?? "https://dns.google"
+    const url = `${dohBase}/resolve?name=${encodeURIComponent(`${service}.${domain}`)}&type=SRV`
     return try Schema.decodeUnknownEffect(Schema.fromJsonString(Resolved))(try fetchedText(url))
   }
 
@@ -265,7 +281,7 @@ export const signIns = Layer.effect(SignIns, effect {
 
   effect function serversOf(domain: string) {
     if (!(Effect.try(() => validHostname(domain)) catch () => false)) return [] as FoundServer[]
-    const files = setupFiles(domain)
+    const files = setupFiles(domain, try configuredLookupBase("AUTOCONFIG_BASE_URL"))
     const asked: Fiber.Fiber<readonly FoundServer[]>[] = []
     for (const url of files) asked.push(try fork fromFile(url, domain))
     for (const record of records) asked.push(try fork fromRecord(record, domain))

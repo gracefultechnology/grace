@@ -13,7 +13,7 @@ export type CompanionTabItem = {
   readonly route: string;
 };
 
-export const companionTabs: readonly CompanionTabItem[] = [
+const companionTabs: readonly CompanionTabItem[] = [
   { id: "HomeTab", label: "Home", route: "home" },
   { id: "CalendarTab", label: "Calendar", route: "calendar" },
   { id: "PeopleTab", label: "People", route: "people" },

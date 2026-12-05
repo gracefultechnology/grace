@@ -35,12 +35,6 @@ export effect function ensureAllowed(allowed: boolean, reason: string): void!Act
   if (!allowed) throw new ActionRefused({ reason })
 }
 
-export effect function unlessBusy<A, E>(gate: Semaphore.Semaphore, action: A!E): A!(E | ActionRefused) {
-  const done = try gate.withPermitsIfAvailable(1)(action)
-  if (Option.isNone(done)) throw new ActionRefused({ reason: "That's already in progress." })
-  return done.value
-}
-
 export function bridgeCall<A>(plugin: string, run: () => Promise<A>) {
   return tryPromise({
     try: run,

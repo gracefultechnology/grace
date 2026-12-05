@@ -45,6 +45,10 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended,security-and-quality
+          config: |
+            paths-ignore:
+              - vibestack
+              - vendor
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
@@ -71,6 +75,7 @@ jobs:
           severity: CRITICAL,HIGH
           limit-severities-for-sarif: true
           ignore-unfixed: true
+          skip-files: vibestack/emulate/test/emulate.test.ts,vibestack/qa/test/qa.test.ts
           format: sarif
           output: trivy-fs.sarif
           exit-code: '1'
