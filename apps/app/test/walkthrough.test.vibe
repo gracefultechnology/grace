@@ -6,7 +6,7 @@ import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
-import { canConfirmCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { canConfirmCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -100,6 +100,16 @@ effect function openWalkthroughTab(url: string, microphone: boolean, collapse = 
   const preLoad = try desk.get()
   try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
   return { desk, guide }
+}
+
+function tokensOf(w: Workspace) {
+  return {
+    deviceVersion: w.device.contextVersion,
+    browserRevision: w.browser.revision,
+    taskVersion: w.assistant.workVersion,
+    revision: w.commitment.revision,
+    attempt: w.commitment.attempt,
+  }
 }
 
 effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProgress" | "CommitmentProgress", destination: string) {
@@ -354,13 +364,6 @@ it.live("Starting on current page, correlated navigation progress, her yes and t
     })
     const staged = review !== undefined && (try guide.stageCommitment(review))
     const guarded = try desk.get()
-    const tokensOf = (w: typeof guarded) => ({
-      deviceVersion: w.device.contextVersion,
-      browserRevision: w.browser.revision,
-      taskVersion: w.assistant.workVersion,
-      revision: w.commitment.revision,
-      attempt: w.commitment.attempt,
-    })
     const yesAllowed = canConfirmCommitment(guarded, tokensOf(guarded), false, "Person")
     const approved = try guide.approveCommitment()
     const pointed = try desk.get()
@@ -930,10 +933,13 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
     })
     const staged = review !== undefined && (try guide.stageCommitment(review))
     const approved = try guide.approveCommitment()
-    const guardedStage = (try desk.get()).commitment.stage
+    const guardedWs = try desk.get()
+    const guardedStage = guardedWs.commitment.stage
     const commitCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#schedule-pay")
+    try Effect.orDie(desk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(guardedWs) }, sentBy("Host")))
     stage = "confirmed"
     viewportEpoch += 1
+    try reportCorrelatedLoad(desk, "CommitmentProgress", urlFor())
     try guide.checkCommitmentOutcome()
     const final = try desk.get()
 
@@ -1329,8 +1335,10 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     staged = review !== undefined && (try guide.stageCommitment(review))
     approved = try guide.approveCommitment()
+    try Effect.orDie(desk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try desk.get()) }, sentBy("Host")))
     stage = "confirmed"
     domRevision += 1
+    try reportCorrelatedLoad(desk, "CommitmentProgress", urlFor())
     try guide.checkCommitmentOutcome()
     const final = try desk.get()
     finalStage = final.commitment.stage
@@ -1371,8 +1379,10 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     premStaged = premReview !== undefined && (try premGuide.stageCommitment(premReview))
     premApproved = try premGuide.approveCommitment()
+    try Effect.orDie(premDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try premDesk.get()) }, sentBy("Host")))
     stage = "review"
     domRevision += 1
+    try reportCorrelatedLoad(premDesk, "CommitmentProgress", urlFor())
     try premGuide.checkCommitmentOutcome()
     const afterPremWs = try premDesk.get()
     premStageAfterReview = afterPremWs.commitment.stage
@@ -1391,8 +1401,10 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     stagedAfterDraft = finalReview !== undefined && (try premGuide.stageCommitment(finalReview))
     approvedAfterDraft = try premGuide.approveCommitment()
+    try Effect.orDie(premDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try premDesk.get()) }, sentBy("Host")))
     stage = "confirmed"
     domRevision += 1
+    try reportCorrelatedLoad(premDesk, "CommitmentProgress", urlFor())
     try premGuide.checkCommitmentOutcome()
     const afterFinalWs = try premDesk.get()
     finalAfterDraftStage = afterFinalWs.commitment.stage
@@ -1413,8 +1425,10 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     if (authReview !== undefined && (try authGuide.stageCommitment(authReview))) {
       try authGuide.approveCommitment()
+      try Effect.orDie(authDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try authDesk.get()) }, sentBy("Host")))
       stage = "loginRedirect"
       domRevision += 1
+      try reportCorrelatedLoad(authDesk, "CommitmentProgress", urlFor())
       try authGuide.checkCommitmentOutcome()
     }
     const afterAuthWs = try authDesk.get()
@@ -1438,8 +1452,10 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     if (cancelReview !== undefined && (try wizardGuide.stageCommitment(cancelReview))) {
       try wizardGuide.approveCommitment()
+      try Effect.orDie(wizardDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try wizardDesk.get()) }, sentBy("Host")))
       stage = "wizardStep"
       domRevision += 1
+      try reportCorrelatedLoad(wizardDesk, "CommitmentProgress", urlFor())
       try wizardGuide.checkCommitmentOutcome()
     }
     const afterWizardWs = try wizardDesk.get()

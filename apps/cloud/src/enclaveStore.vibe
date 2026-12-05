@@ -927,9 +927,9 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
     [householdId],
   )).rows
   const knownIds: string[] = []
-  const roles: Record<string, ActorRole> = {}
-  const statuses: Record<string, MemberStatus> = {}
-  const people: Record<string, Person> = {}
+  const roles: Record<string, ActorRole> = Object.create(null) as Record<string, ActorRole>
+  const statuses: Record<string, MemberStatus> = Object.create(null) as Record<string, MemberStatus>
+  const people: Record<string, Person> = Object.create(null) as Record<string, Person>
   let maxMemberRevision = 0
   let anyPendingProposal = false
   for (const row of memberRows) {
@@ -949,9 +949,9 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
     const photoHash = readString(row, "photo_hash", "")
     const photo: Photo = photoHash.length > 0 ? { tag: "PhotoRef", hash: photoHash } : { tag: "NoPhoto" }
     knownIds.push(memberId)
-    roles[`$${memberId}`] = role
-    statuses[`$${memberId}`] = status
-    people[`$${memberId}`] = {
+    roles[memberId] = role
+    statuses[memberId] = status
+    people[memberId] = {
       name: rawName.length > 0 ? rawName : defaultPersonName(memberId),
       photo,
       hasCompanion: readBool(row, "has_companion", false),
@@ -1173,7 +1173,7 @@ export effect function loadSharedVaultState(db: EnclaveDbQueryable, householdId:
   const epoch = header.epoch
   const activeMemberIds: string[] = []
   const revokedMemberIds: string[] = []
-  const memberEpoch: Record<string, number> = {}
+  const memberEpoch: Record<string, number> = Object.create(null) as Record<string, number>
   const memberRoles = new Map<string, { readonly role: ActorRole; readonly status: MemberStatus }>()
   for (const row of memberRows) {
     const basic = try decodeMemberBasics(row)
@@ -1182,7 +1182,7 @@ export effect function loadSharedVaultState(db: EnclaveDbQueryable, householdId:
     memberRoles.set(memberId, { role, status })
     if (status === "ActiveMember" && (role === "SeniorOwner" || role === "PrimaryCaregiver")) {
       activeMemberIds.push(memberId)
-      memberEpoch[`$${memberId}`] = epoch
+      memberEpoch[memberId] = epoch
     } else if (status === "RevokedMember") {
       revokedMemberIds.push(memberId)
     }
@@ -1206,7 +1206,7 @@ export effect function loadSharedVaultState(db: EnclaveDbQueryable, householdId:
       const memberId = readString(row, "origin")
       if (memberId.length > 0 && !revokedMemberIds.includes(memberId) && !activeMemberIds.includes(memberId)) {
         activeMemberIds.push(memberId)
-        memberEpoch[`$${memberId}`] = readInt(row, "vault_epoch", epoch)
+        memberEpoch[memberId] = readInt(row, "vault_epoch", epoch)
       }
     }
   }

@@ -78,7 +78,7 @@ export effect function handleCallingPost(request: Request, db: EnclaveDbClient, 
             })
             const helpIds = seeIds.filter((id) => personOf(circle, id).access === "HelpOnScreen")
             const primaryCaregiverId = circle.knownIds.find(
-              (id) => circle.roles[`$${id}`] === "PrimaryCaregiver" && circle.statuses[`$${id}`] === "ActiveMember",
+              (id) => circle.roles[id] === "PrimaryCaregiver" && circle.statuses[id] === "ActiveMember",
             ) ?? ""
             const primaryId = helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
             try calls.send(
