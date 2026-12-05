@@ -616,8 +616,12 @@ export function classifyVisibleGracePrompt(
       : null;
   const rawTapCandidate = (tapMatch?.[1] ?? tapMatch?.[2] ?? "")
     .replace(/^(?:the\s+)?(?:check[ \t]*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+/iu, "");
-  const tapPurposeIdx = rawTapCandidate.search(/\s+to\s+(?:turn\s+it\s+(?:on|off)|enable\s+it|disable\s+it|continue|proceed|confirm|submit|finish)\b/iu);
-  const rawTapLabel = (tapPurposeIdx >= 0 ? rawTapCandidate.slice(0, tapPurposeIdx) : rawTapCandidate).trim();
+  const tapPurposeIdx = rawTapCandidate.search(/\bto\s+(?:turn\s+it\s+(?:on|off)|enable\s+it|disable\s+it|continue|proceed|confirm|submit|finish)\b/iu);
+  const rawTapLabel = (
+    tapPurposeIdx > 0 && /\s/u.test(rawTapCandidate.charAt(tapPurposeIdx - 1))
+      ? rawTapCandidate.slice(0, tapPurposeIdx)
+      : rawTapCandidate
+  ).trim();
   const pronounRef =
     /^(?:it|that|this|the\s+(?:link|button|option|tab|check\s*box|box))$/iu.test(rawTapLabel)
       ? /\b(?:see|tap|click|open|use|find)\s+(?:the\s+)?(?:[“"']([^”"']{2,120})[”"']|([A-Z][A-Za-z0-9 &/'.,:-]{1,80}?))\s+(?:link|button|tab|option|check\s*box|box)\b/u.exec(lastGrace)
