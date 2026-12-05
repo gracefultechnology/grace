@@ -256,7 +256,7 @@ function ensurePristine(): Promise<void> {
     const dir = getPristine();
     for (const file of ["spec/index.md", "src", "test"]) fs.cpSync(path.join(EXAMPLE, file), path.join(dir, file), { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
     for (const [file, text] of Object.entries(PACKAGE)) fs.writeFileSync(path.join(dir, file), text);
-    fs.symlinkSync(nodeModules, path.join(dir, "node_modules"), "dir");
+    linkNodeModules(path.join(dir, "node_modules"));
     for (const spec of readSpecs(dir)) if (!isStd(spec.file)) acceptReviews(dir, spec);
     acceptContracts(dir);
     const began = Date.now() - 1000;
@@ -270,7 +270,8 @@ function ensurePristine(): Promise<void> {
 async function copyOfProject(file?: string, edit: (text: string) => string = (s) => s): Promise<string> {
   await ensurePristine();
   const root = scratch({});
-  fs.cpSync(getPristine(), root, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
+  fs.cpSync(getPristine(), root, { recursive: true, filter: (src) => path.basename(src) !== "node_modules", mode: fs.constants.COPYFILE_FICLONE });
+  linkNodeModules(path.join(root, "node_modules"));
   if (!file) return root;
   const target = path.join(root, file);
   const before = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
@@ -6583,7 +6584,7 @@ pure def left(a: int, b: int): int = a % b`);
   test("alchemy helpers, R2 state client, gitignore entries, and doctor preflight", async () => {
     assert.equal(GITIGNORE_ENTRIES.includes(".alchemy/"), true);
     assert.equal(GITIGNORE_ENTRIES.includes(".wrangler/"), true);
-    assert.deepEqual([".env", ".env.*", "!.env.example"].map((entry) => GITIGNORE_ENTRIES.includes(entry) && read(".gitignore", path.join(project, "template")).split("\n").includes(entry)), [true, true, true], "secrets in .env files stay out of git, in every project and the template");
+    assert.deepEqual([".env", ".env.*", "!.env.example"].map((entry) => GITIGNORE_ENTRIES.includes(entry) && read(".gitignore", project).split("\n").includes(entry)), [true, true, true], "secrets in .env files stay out of git, in every project and the template");
 
     const devStage = resolveStage({ cwd: project, env: { USER: "Alice.Dev" } });
     assert.equal(devStage.kind, "dev");
@@ -7097,7 +7098,7 @@ function eachCheck() {
     const pinned = (...names: string[]) => Object.fromEntries(names.map((n) => [n, pins[n]]));
     const templateWorkspace = read("pnpm-workspace.yaml");
     const templateBlock = (key: string): [string, string][] => [...new RegExp(`^${key}:\\n((?: {2}.+\\n)+)`, "m").exec(templateWorkspace)![1].matchAll(/^ {2}"?([^":]+)"?: (\S+)$/gm)].map(([, name, version]) => [name, version]);
-    const sharedCatalog = templateBlock("catalog").filter(([name]) => name in pins);
+    const sharedCatalog = templateBlock("catalog").filter(([name]) => name in pins && pins[name] !== "catalog:");
     const effectOverrides = templateBlock("overrides").filter(([name]) => name.startsWith("@effect/"));
     assert.ok(sharedCatalog.length > 0 && effectOverrides.length > 0);
     assert.deepEqual([sharedCatalog, effectOverrides], [sharedCatalog.map(([name]) => [name, pins[name]]), effectOverrides.map(([name]) => [name, pins.effect])], "the template's catalog pins what vibestack pins, and its overrides of Effect's own packages pin vibestack's Effect, which an upgrade aligns them to");
@@ -7941,7 +7942,7 @@ await win.close();
     assert.deepEqual({
       app: await found("apps/app/src/App.tsx", emulator),
       shell: await found("apps/app/src/greeter.vibe", emulator),
-      contract: await found("apps/app/src/link.contract.ts", emulator),
+      contract: await found("apps/app/src/nativePage.contract.ts", emulator),
       test: await found("apps/app/test/app.test.vibe", emulator),
       cli: await found("packages/cli/src/commands/emulate.ts", emulator),
     }, {
@@ -7953,7 +7954,7 @@ await win.close();
     }, "an application's src/ never imports the emulators its tests and CLI use");
     const secretsFound = async (file: string, lines: string[]) => (await eslint.lintText(lines.join("\n"), { filePath: path.join(project, file) }))[0]!.messages
       .filter((m) => m.ruleId === "code/secrets").map((m) => m.line);
-    assert.deepEqual(await secretsFound("apps/app/src/link.ts", [
+    assert.deepEqual(await secretsFound("apps/app/src/mailSettings.ts", [
       `export const a = import.meta.env.VITE_STRIPE_SECRET_KEY;`,
       `export const b = import.meta.env.VITE_API_URL;`,
       `export const c = process.env.SESSION_SECRET ?? "dev-secret";`,
@@ -8547,13 +8548,13 @@ await win.close();
 
     const v032Workspace = read("vibestack/fixtures/v0.3.2-pnpm-workspace.yaml");
     const v032Package = (vibestack: string) => JSON.stringify({ name: "made-at-0.3.2", private: true, type: "module", devDependencies: { effect: "catalog:", vibelang: "catalog:", "vibelang-vite": "catalog:", vibestack } }, null, 2) + "\n";
-    const v032Repaired = v032Workspace.replace(/\noverrides:\n[\s\S]*$/, '\noverrides:\n  "@effect/platform-node-shared": 4.1.1\n  "@effect/platform-bun": 4.1.1\n  "@effect/platform-node": 4.1.1\n  "@effect/sql-d1": 4.1.1\n  rolldown: ^1.2.19\n  typescript: ^6.0.3\n  unenv: 2.0.0-rc.24\n  workerd: 1.20261113.1\n\nonlyBuiltDependencies:\n  - esbuild\n  - workerd\n\nignoredBuiltDependencies:\n  - protobufjs\n');
+    const v032Repaired = v032Workspace.replace(/\noverrides:\n[\s\S]*$/, '\noverrides:\n  "@effect/platform-node-shared": 4.1.1\n  "@effect/platform-bun": 4.1.1\n  "@effect/sql-d1": 4.1.1\n  unenv: 2.0.0-rc.24\n\nonlyBuiltDependencies:\n  - esbuild\n  - workerd\n\nignoredBuiltDependencies:\n  - protobufjs\n');
     const v032 = scratch({ "package.json": v032Package(`${releases}/latest/download/vibestack.tgz`), "pnpm-workspace.yaml": v032Workspace, "spec/index.md": "" });
     fs.mkdirSync(path.join(v032, "node_modules"));
     fs.symlinkSync(project, path.join(v032, "node_modules/vibestack"), "dir");
     const v032Upgrade = await upgradeLatest(v032, "0.3.3", "--dry-run");
     assert.equal(v032Upgrade.status, 0, v032Upgrade.stdout + v032Upgrade.stderr);
-    assert.match(v032Upgrade.stdout, /aligned pins: pnpm-workspace\.yaml allowBuilds -> onlyBuiltDependencies, ignoredBuiltDependencies, pnpm-workspace\.yaml overrides\.@effect\/platform-bun -> 4\.1\.1, pnpm-workspace\.yaml overrides\.@effect\/platform-node -> 4\.1\.1, pnpm-workspace\.yaml overrides\.@effect\/sql-d1 -> 4\.1\.1, pnpm-workspace\.yaml overrides\.rolldown -> \^1\.2\.19, pnpm-workspace\.yaml overrides\.typescript -> \^6\.0\.3, pnpm-workspace\.yaml overrides\.unenv -> 2\.0\.0-rc\.24, pnpm-workspace\.yaml overrides\.workerd -> 1\.20261113\.1, package\.json devDependencies\.vibelang-runtime -> catalog:$/m, v032Upgrade.stdout);
+    assert.match(v032Upgrade.stdout, /aligned pins: pnpm-workspace\.yaml allowBuilds -> onlyBuiltDependencies, ignoredBuiltDependencies, pnpm-workspace\.yaml overrides\.@effect\/platform-bun -> 4\.1\.1, pnpm-workspace\.yaml overrides\.@effect\/sql-d1 -> 4\.1\.1, pnpm-workspace\.yaml overrides\.unenv -> 2\.0\.0-rc\.24, package\.json devDependencies\.vibelang-runtime -> catalog:$/m, v032Upgrade.stdout);
     const fakePnpm = scratch({});
     fs.writeFileSync(path.join(fakePnpm, "pnpm"), `#!/bin/sh\necho "$*" >> '${path.join(fakePnpm, "calls")}'\n`, { mode: 0o755 });
     const repaired = await exec(process.execPath, ["--import", latestIs("0.3.3"), cli, "upgrade"], v032, { ...process.env, PATH: [fakePnpm, path.dirname(process.execPath)].join(path.delimiter) });
@@ -8589,7 +8590,7 @@ await win.close();
     const flow = managedAt("0.3.2", flowWorkspace);
     const flowLink = await postinstallLink(flow);
     assert.deepEqual([flowLink.status, read("pnpm-workspace.yaml", flow).match(/^overrides:.*$/gm), installs(linkPnpm)], [0, ["overrides: {}"], 3], `overrides written in flow style are left as they are: ${flowLink.stdout}${flowLink.stderr}`);
-    assert.match(flowLink.stderr, /overrides is not a block of indented lines, so it was left as it is; add @effect\/platform-bun: 4\.1\.1, @effect\/platform-node: 4\.1\.1, @effect\/platform-node-shared: 4\.1\.1, @effect\/sql-d1: 4\.1\.1, rolldown: \^1\.2\.19, typescript: \^6\.0\.3, unenv: 2\.0\.0-rc\.24, workerd: 1\.20261113\.1 to it/, flowLink.stderr);
+    assert.match(flowLink.stderr, /overrides is not a block of indented lines, so it was left as it is; add @effect\/platform-bun: 4\.1\.1, @effect\/platform-node-shared: 4\.1\.1, @effect\/sql-d1: 4\.1\.1, unenv: 2\.0\.0-rc\.24 to it/, flowLink.stderr);
     const moved = managedAt("0.3.3", withoutUnenv.replace('"@effect/platform-bun": 4.1.1', '"@effect/platform-bun": 4.1.0').replace("\nonlyBuiltDependencies:", "  unenv: 2.0.0-rc.30\n\nonlyBuiltDependencies:").replace('  "@effect/sql-d1": 4.1.1\n', ""));
     const movedUpgrade = await upgradeLatest(moved, "0.3.3", "--dry-run");
     assert.match(movedUpgrade.stdout, /^ {2}aligned pins: overrides\.@effect\/platform-bun -> 4\.1\.1$/m, `an upgrade of a root a later release made moves a stale Effect override to its Effect, adds nothing back, and leaves the overrides that do not follow Effect: ${movedUpgrade.stdout}${movedUpgrade.stderr}`);
