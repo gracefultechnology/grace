@@ -303,6 +303,8 @@ export function createLoopbackTlsCert(commonName = "127.0.0.1"): LoopbackTlsCert
 }
 
 async function listenLoopbackServer(server: https.Server): Promise<number> {
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());
