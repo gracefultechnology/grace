@@ -869,8 +869,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   resolvedId = targetControl?.id ?? requestedTarget
   const targetInfo = current.targets.find((item) => item.id === resolvedId)
   const consequence = targetInfo?.consequence ?? "Routine"
+  const history = try Ref.get(deps.trace)
   const baseTrace: StepTraceBase = {
-    step: (try Ref.get(deps.trace)).length + 1,
+    step: history.length + 1,
     timestamp: new Date(startedAt).toISOString(),
     urlOriginPath: originPathOf(current.url),
     domRevision: current.domRevision,
@@ -925,7 +926,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       raw.result.elements.find((item) => item.scroll !== undefined)
     : undefined
   const element = scrollFallback ?? raw.result.elements.find((item) => item.id === resolvedId)
-  const mismatch = incompatibleOperationReason(request.operation, element, resolvedId, request.value, request.option)
+  const mismatch = incompatibleOperationReason(request.operation, element, resolvedId, request.value, request.option, { currentUrl: current.url, priorSteps: history })
   if (mismatch !== undefined) {
     try recordTrace(deps, {
       ...baseTrace,

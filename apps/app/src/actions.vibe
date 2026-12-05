@@ -26,7 +26,7 @@ import { Mail } from "./mail.vibe"
 import type { Remind } from "./reply.schema.ts"
 import { dayNumber } from "./schedule.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
-import { isRoutineProgressLabel, walkthroughStepPayload } from "./walkthrough.schema.ts"
+import { isRoutineProgressLabel, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
 import { buildWalkthroughReview, Walkthrough, type WalkthroughStepOutcome } from "./walkthrough.vibe"
 
 type HostWorkspaceEvent = SentBy<WorkspaceEvent, typeof workspaceAdmits, "Host">
@@ -297,6 +297,7 @@ effect function performWalkthroughAction(
   s: Scene,
   request: Request,
   hasExplicitStage: boolean,
+  beginOnly: boolean,
 ): ({ readonly outcome: Outcome; readonly detail?: string } | undefined)!! {
   if (action.kind !== "beginTask" && action.kind !== "walkthroughStep" && action.kind !== "dismissBlocker" &&
       action.kind !== "fill" && action.kind !== "stageCommitment" && action.kind !== "approveCommitment" && action.kind !== "declineCommitment") return undefined
@@ -307,6 +308,17 @@ effect function performWalkthroughAction(
   const owner = walkthroughOwner((try setup.get()).graceAccount)
   switch (action.kind) {
     case "beginTask": {
+      const activeTabUrl = tabUrl(activeTab(s.workspace.browser))
+      const alreadyActiveOnPage = s.workspace.execution.phase !== "Idle" && s.workspace.execution.phase !== "Paused" &&
+        s.workspace.commitment.stage === "Empty" &&
+        action.site === undefined &&
+        (s.pageSummary !== undefined || (activeTabUrl !== "" && sameSiteOrigin(activeTabUrl, s.workspace.execution.origin)))
+      if (beginOnly && alreadyActiveOnPage) {
+        return {
+          outcome: "OwnerRefused",
+          detail: "The walkthrough is already active on this page — do NOT emit beginTask again; emit walkthroughStep (click, fill, select) for the next control in Visible controls.",
+        }
+      }
       const goal = action.goal?.trim() || words.trim() || action.task
       return { outcome: (try guide.begin({ kind: action.task, goal, owner, ...(action.site !== undefined ? { site: action.site } : {}), ...(action.watch !== undefined ? { watch: action.watch } : {}), ...(action.name !== undefined ? { name: action.name } : {}) })) ? "Applied" : "OwnerRefused" }
     }
@@ -504,14 +516,14 @@ export const agent = Layer.effect(Agent, effect {
     return try sendHostWorkspace({ type: "offerReadReview", offer })
   }
 
-  effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }, hasExplicitStage: boolean): Done!! {
+  effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }, hasExplicitStage: boolean, beginOnly: boolean): Done!! {
     if (mailActions.has(action.kind)) {
       try Effect.forEach(shownOf(try look(false)), (source) => settled(source.account), { concurrency: "unbounded", discard: true })
     }
     const s = try look(false)
     const stamp = try Clock.currentTimeMillis
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
-    const walked = try performWalkthroughAction(workspace, setup, walkthrough, action, s, request, hasExplicitStage)
+    const walked = try performWalkthroughAction(workspace, setup, walkthrough, action, s, request, hasExplicitStage, beginOnly)
     if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }
     const refusedGuide = refuseRoutineWalkthroughGuide(action, s, request)
     if (refusedGuide !== undefined) return refusedGuide
@@ -549,6 +561,7 @@ export const agent = Layer.effect(Agent, effect {
       const applied: Applied[] = []
       const mixedReadPlan = actions.length > 1 && actions.some((action) => action.kind === "proposeReadPlan")
       const hasExplicitStage = actions.some((action) => action.kind === "stageCommitment")
+      const beginOnly = actions.length > 0 && actions.every((action) => action.kind === "beginTask")
       const initialWs = try workspace.get()
       const beforeMessages = initialWs.assistant.conversation.messages.length
       let currentUrl = tabUrl(activeTab(initialWs.browser))
@@ -562,7 +575,7 @@ export const agent = Layer.effect(Agent, effect {
           ? { outcome: "OwnerRefused", showsEmail: false }
           : staleAfterNav
             ? { outcome: "OwnerRefused", showsEmail: false, detail: "The page navigated on the previous action; inspect the new page's Visible controls before taking the next step." }
-            : try perform(action, currentRequest, hasExplicitStage)
+            : try perform(action, currentRequest, hasExplicitStage, beginOnly)
         try logInfo("Grace's action", { kind: action.kind, outcome: done.outcome })
         applied.push({ action, outcome: done.outcome, ...(done.detail ? { detail: done.detail } : {}) })
         showsEmail = showsEmail || done.showsEmail

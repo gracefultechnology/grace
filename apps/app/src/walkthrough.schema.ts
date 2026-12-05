@@ -243,6 +243,17 @@ export function resolveSelectOption(
   return { kind: "none", available: candidates.map((entry) => cleanText(entry.label || entry.value, 64)).filter(Boolean).slice(0, 10) }
 }
 
+function isAncestorCategoryLink(element: PageElement, currentUrl: string | undefined): boolean {
+  if (!currentUrl || element.tag !== "a" || !element.href) return false
+  if (!headerOrNavSelectorPattern.test(element.targetSelector ?? "")) return false
+  const current = URL.parse(currentUrl)
+  const target = URL.parse(element.href, currentUrl)
+  if (!current || !target || current.origin !== target.origin) return false
+  const curPath = current.pathname.replace(/\.html?$/iu, "").replace(/\/+$/u, "")
+  const tgtPath = target.pathname.replace(/\.html?$/iu, "").replace(/\/+$/u, "")
+  return tgtPath !== "" && tgtPath !== "/" && curPath.startsWith(`${tgtPath}/`)
+}
+
 /** @throws {never} */
 export function incompatibleOperationReason(
   operation: WalkthroughStepOperation,
@@ -250,12 +261,19 @@ export function incompatibleOperationReason(
   targetId: string,
   requestedValue?: string,
   requestedOption?: string,
+  context?: { readonly currentUrl: string; readonly priorSteps: readonly WalkthroughTrajectoryEntry[] },
 ): string | undefined {
   if (element === undefined) return undefined
   const role = controlRoleLabel(element)
   const label = cleanText(element.label ?? element.title, 96)
   if ((operation === "dismissBlocker" || operation === "click") && label !== "" && consentAcceptPattern.test(label)) {
     return "Cannot auto-accept cookies; ignore the non-blocking cookie banner and interact directly with the task controls on the page."
+  }
+  if ((operation === "click" || operation === "follow") && label !== "" && context !== undefined &&
+      isAncestorCategoryLink(element, context.currentUrl) &&
+      context.priorSteps.some((entry) => entry.gateVerdict === "allowed" && (entry.targetLabel ?? "").trim().toLowerCase() === label.toLowerCase())) {
+    const path = URL.parse(context.currentUrl)?.pathname ?? context.currentUrl
+    return `You already navigated through “${label}” and are currently on deeper page ${path} — apply the visible filter, sort, or task control on this page instead of navigating back up.`
   }
   if (element.scrollOnly === true && operation !== "scroll") {
     return `Control [${targetId}] is a scroll-region, not clickable or editable — use scroll or choose an interactive control from Visible controls.`
@@ -454,7 +472,8 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   if (upstreamTier === "commit" && isChoiceControl && !isDismiss) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
-  if (upstreamTier === "commit" && isButtonLike && isRoutineProgress && !isDismiss && !pageCommandSafeButtonPattern.test(label)) {
+  if (upstreamTier === "commit" && isButtonLike && isRoutineProgress && !isDismiss &&
+      (context?.hasPrivateInputs === true || !pageCommandSafeButtonPattern.test(label))) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
   if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
@@ -665,7 +684,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     if (darkPatterns.includes("sponsored-listing")) {
       warnings.add(`Sponsored or promotional content detected near: ${label || element.id}`)
     }
-    if (label !== "" || element.role || isEditableControl(element)) {
+    if ((label !== "" || element.role || isEditableControl(element)) && !consentAcceptPattern.test(label)) {
       candidateControls.push({
         index,
         priority: controlPriority(element, consequence),
@@ -745,12 +764,11 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
   } else if (summary.hasUnfilledRequiredPrivateInputs) {
     lines.push("Private payment fields on page: sensitive card, bank, or account inputs are PERSON ONLY — do NOT emit walkthroughStep for them; ask the person to enter them directly on the website and let you know when done.")
   }
-  if (summary.blockers.length > 0) {
-    lines.push(`Page overlays: ${summary.blockers.map((b) => b.dismissRef
+  const visibleBlockers = summary.blockers.filter((b) => !(b.kind === "cookie-consent" && b.covers === "partial" && b.dismissRef === undefined))
+  if (visibleBlockers.length > 0) {
+    lines.push(`Page overlays: ${visibleBlockers.map((b) => b.dismissRef
       ? `${b.kind} (${b.covers}) [dismiss: ${b.dismissRef}]`
-      : b.kind === "cookie-consent" && b.covers === "partial"
-        ? `${b.kind} (partial, non-blocking — ignore it and interact directly with task controls on the page)`
-        : `${b.kind} (${b.covers})`).join("; ")}.`)
+      : `${b.kind} (${b.covers})`).join("; ")}.`)
   }
   if (summary.darkPatternWarnings.length > 0) {
     lines.push(`Caution flags: ${summary.darkPatternWarnings.slice(0, 6).join("; ")}.`)

@@ -9,7 +9,7 @@ import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, 
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
-import { formatRedactedPageLines, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { formatRedactedPageLines, incompatibleOperationReason, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent } from "../src/context.vibe"
@@ -1018,6 +1018,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
               { id: "e-next-review", tag: "button", type: "button", role: "button", label: "Next: Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-review", consequence: "navigate" },
               { id: "e-next-review-commit", tag: "button", type: "submit", submits: true, role: "button", label: "Next: Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-review-commit", consequence: "commit" },
               { id: "e-next-submit", tag: "button", type: "submit", submits: true, role: "button", label: "Next: Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-submit", consequence: "commit" },
+              { id: "e-private-next", tag: "button", type: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#private-next", consequence: "commit" },
               { id: "e-confirm-step", tag: "button", role: "button", label: "Confirm Step", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-step", consequence: "commit" },
               { id: "e-auth-gate", tag: "button", role: "button", label: "Confirm Wishlist", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-wish", consequence: "commit" },
               { id: "e-cancel-membership", tag: "button", role: "button", label: "Cancel Membership", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#cancel-membership", consequence: "commit" },
@@ -1133,11 +1134,13 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let filenameYearAllowed = false
   let realCodeStillPrivate = false
   let filenamePlusCodeStillPrivate = false
+  let ancestorNavRefused = false
   let confirmationNotMaskedByAccountLine = false
   let reviewBtnConsequence: string | undefined = undefined
   let nextReviewConsequence: string | undefined = undefined
   let nextReviewCommitConsequence: string | undefined = undefined
   let nextSubmitConsequence: string | undefined = undefined
+  let privateNextConsequence: string | undefined = undefined
   let toReviewKind = ""
   let submitBtnConsequence: string | undefined = undefined
   let staged = false
@@ -1164,7 +1167,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     const activeTargets = browserPointTargets(try desk.get(), homeSummary)
     idleGuideTargetsIncludeRoutine = idleTargets.includes("e-search-box") && idleTargets.includes("e-pay-link")
     activeGuideTargetsOnlyPersonOnly = !activeTargets.includes("e-search-box") && !activeTargets.includes("e-pay-link") && activeTargets.includes("e-sms-opt") && activeTargets.includes("e-search-inv")
-    cookieOverlayIgnoresAccept = !homeLines.includes("[dismiss: e-accept-cookies]") && homeLines.includes("non-blocking")
+    cookieOverlayIgnoresAccept = !homeLines.includes("Accept all cookies") && !homeLines.includes("Page overlays:")
     searchInvoicesConsequence = homeSummary?.targets.find((item) => item.id === "e-search-inv")?.consequence
     applySortConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort")?.consequence
     applySortCommitConsequence = homeSummary?.targets.find((item) => item.id === "e-apply-sort-commit")?.consequence
@@ -1205,6 +1208,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     nextReviewConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-review")?.consequence
     nextReviewCommitConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-review-commit")?.consequence
     nextSubmitConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-submit")?.consequence
+    privateNextConsequence = checkoutSummary?.targets.find((item) => item.id === "e-private-next")?.consequence
     const fuzzySelect = try guide.step({ operation: "select", target: "e-deductible", option: "$1,000 Deductible — $1,380.00/yr (or $115.00/mo)" })
     fuzzySelectKind = fuzzySelect.kind
     const lastSelectCmd = executed.at(-1)
@@ -1216,6 +1220,17 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     filenameYearAllowed = !hasPrivateMessageContent("Download medicare-benefit-verification-2026.pdf for Alex Morgan.")
     realCodeStillPrivate = hasPrivateMessageContent("My verification code is 482910.")
     filenamePlusCodeStillPrivate = hasPrivateMessageContent("Download medicare-benefit-verification-2026.pdf and my verification code is 482910.")
+    ancestorNavRefused = incompatibleOperationReason(
+      "click",
+      { id: "e-top-cat", tag: "a", role: "link", label: "Clothing & Shoes", href: `${baseOrigin}/clothing.html`, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "header nav a.cat", consequence: "navigate" },
+      "e-top-cat",
+      undefined,
+      undefined,
+      {
+        currentUrl: `${baseOrigin}/clothing/women/shoes.html`,
+        priorSteps: [{ step: 1, timestamp: "2026-12-05T00:00:00Z", urlOriginPath: `${baseOrigin}/`, domRevision: 1, candidateCount: 1, blockerKinds: [], darkPatternFlags: [], action: "click", targetRef: "e-top-cat", targetLabel: "Clothing & Shoes", consequence: "Routine", gateVerdict: "allowed", readbackVerified: true, latencyMs: 1 }],
+      },
+    ) !== undefined
     invalidSelectKind = (try guide.step({ operation: "select", target: "e-deductible", option: "$9,999 Deductible" })).kind
     phaseAfterInvalidSelect = (try desk.get()).execution.phase
     toReviewKind = (try guide.step({ operation: "click", target: "e-review-btn" })).kind
@@ -1373,6 +1388,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     filenameYearAllowed,
     realCodeStillPrivate,
     filenamePlusCodeStillPrivate,
+    ancestorNavRefused,
     confirmationNotMaskedByAccountLine,
     invalidSelectKind,
     phaseAfterInvalidSelect,
@@ -1381,6 +1397,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     nextReviewConsequence,
     nextReviewCommitConsequence,
     nextSubmitConsequence,
+    privateNextConsequence,
     premStaged,
     premApproved,
     premStageAfterReview,
@@ -1448,6 +1465,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     filenameYearAllowed: true,
     realCodeStillPrivate: true,
     filenamePlusCodeStillPrivate: true,
+    ancestorNavRefused: true,
     confirmationNotMaskedByAccountLine: true,
     invalidSelectKind: "Refused",
     phaseAfterInvalidSelect: "Observed",
@@ -1456,6 +1474,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     nextReviewConsequence: "Routine",
     nextReviewCommitConsequence: "PersonOnly",
     nextSubmitConsequence: "Commit",
+    privateNextConsequence: "PersonOnly",
     premStaged: true,
     premApproved: true,
     premStageAfterReview: "Draft",
