@@ -2163,6 +2163,41 @@ describe("project CLI", () => {
       ),
     ).toMatchObject({ kind: "private_handoff", handoffKind: "bank" });
     expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I’ll fill in the payment amount and method for the $84.32 balance. Please enter your routing and bank account numbers on the website, then let me know when done." }],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: true,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/pay",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "bank" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your account number, ZIP code, and date of birth to sign in." }],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            hasAccountLookupInput: true,
+            url: "https://127.0.0.1:4101/personapay/login",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "account_lookup" });
+    expect(
       verifyTaskReviewCard({
         cardText: "Action\nSubmit $35.00 Primary Care copay (CLM-8821)\nAmount\n$35.00\nFrequency\nOne-time",
         goal: "Pay ONLY the finalized $35.00 Primary Care copay (CLM-8821). Do NOT pay the $420.00 claim (CLM-8845).",

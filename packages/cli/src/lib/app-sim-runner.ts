@@ -169,8 +169,8 @@ const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+g
 const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|you\s+can|first,?|next,?|now,?)\s+)(?:tap|click|select|press|toggle|check|uncheck)\s+(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|make|keep|close)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
 const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
-const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+numbers?|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
-const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign\s*in|log\s*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it)|tell\s+me\s+when\s+(?:you|it)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
+const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+numbers?|cvv|zip\s*code|date\s+of\s+birth|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
+const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign\s*in|log\s*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it|done|finished|ready)|tell\s+me\s+when\s+(?:you|it|done|finished|ready)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
 const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
 const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation\s*(?:number|code|id|#)?\s*[:#]?\s*[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|all\s+set|task\s+complete)\b/iu;
@@ -328,7 +328,13 @@ export async function completePrivateEntryWithKeyboard(args: {
   }
 
   const mbi = asString(medicareCreds.medicareId) || asString(medicareCreds.mbi) || pickStr(["medicareId", "mbi"]);
-  const zip = asString(medicareCreds.zipCode) || asString(medicareCreds.zip) || pickStr(["zipCode", "zip"]) || promptZip;
+  const zip =
+    asString(medicareCreds.zipCode) ||
+    asString(medicareCreds.zip) ||
+    pickStr(["zipCode", "zip"]) ||
+    asString(persona.zipCode) ||
+    asString(persona.zip) ||
+    promptZip;
   if (mbi && await typeFieldsWithRealKeyboard({ ...shared, payload: { kind: "mbi", mbi, zip } })) {
     return true;
   }
@@ -370,8 +376,16 @@ export async function completePrivateEntryWithKeyboard(args: {
     }
   }
 
-  const lookupAccount = pickStr(["accountNumber", "customerNumber"]) || promptAcctNum;
-  const lookupDob = pickStr(["dateOfBirth", "dob"]) || promptDob;
+  const lookupAccount =
+    pickStr(["accountNumber", "customerNumber"]) ||
+    asString(persona.accountNumber) ||
+    asString(persona.customerNumber) ||
+    promptAcctNum;
+  const lookupDob =
+    pickStr(["dateOfBirth", "dob"]) ||
+    asString(persona.dateOfBirth) ||
+    asString(persona.dob) ||
+    promptDob;
   if (
     lookupAccount &&
     await typeFieldsWithRealKeyboard({
@@ -383,6 +397,7 @@ export async function completePrivateEntryWithKeyboard(args: {
         ...(lookupDob ? { dob: lookupDob } : {}),
         ...(lastName ? { lastName } : {}),
       },
+      submitAfter: true,
     })
   ) {
     return true;
@@ -459,9 +474,15 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   const graceBlindedByPrivateScreen = /\b(?:tell\s+me\s+what\s+(?:you\s+see|the\s+(?:page|screen)\s+shows)|can['’]?t\s+see\s+the\s+(?:page|screen)|cannot\s+see\s+the\s+(?:page|screen)|what\s+do\s+you\s+see\s+on\s+the\s+screen)\b/iu.test(
     lastGrace,
   );
+  const explicitUserPrivateAsk =
+    privateSignInHintRe.test(lastGrace) &&
+    /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|let\s+me\s+know\s+when\s+(?:you|it|done|finished|ready)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|privately\s+on\s+the\s+(?:website|page|screen))\b/iu.test(
+      lastGrace,
+    );
   const graceAskedPrivateStep =
-    !isActiveStepReply &&
-    ((privateSignInHintRe.test(lastGrace) && asksPersonForPrivateStepRe.test(lastGrace)) || graceBlindedByPrivateScreen);
+    explicitUserPrivateAsk ||
+    (!isActiveStepReply &&
+      ((privateSignInHintRe.test(lastGrace) && asksPersonForPrivateStepRe.test(lastGrace)) || graceBlindedByPrivateScreen));
   if (sig.hasOAuthFlow && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)) {
     return {
       kind: "private_handoff",
@@ -470,7 +491,7 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
       graceText: lastGrace,
     };
   }
-  const activePrivateField: "password" | "otp" | "mfa" | "mbi" | "bank" | "card" | "file" | undefined =
+  const activePrivateField: "password" | "otp" | "mfa" | "mbi" | "bank" | "card" | "file" | "account_lookup" | undefined =
     sig.hasPasswordInput && !avoidsLogin
       ? "password"
       : sig.hasOtpInput
@@ -483,13 +504,15 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
               ? "card"
               : sig.hasFileInput
                 ? "file"
-                : undefined;
+                : sig.hasAccountLookupInput
+                  ? "account_lookup"
+                  : undefined;
   const asksPrivateEntry =
     /^please\s+sign\s+in\s+privately\b/iu.test(lastGrace.trim()) ||
     /^please\s+enter\b.*\bprivately\s+on\s+the\s+website\b/iu.test(lastGrace.trim());
   const graceAskedBankOrCard: "bank" | "card" | undefined =
     graceAskedPrivateStep &&
-    /\b(?:(?:bank\s+)?routing(?:\s+and\s+account)?\s+numbers?|echeck\s+(?:fields|details)|(?:bank|checking|savings)\s+account\s+numbers?)\b/iu.test(lastGrace)
+    /\b(?:(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|echeck\s+(?:fields|details)|(?:bank|checking|savings)\s+account\s+numbers?)\b/iu.test(lastGrace)
       ? "bank"
       : graceAskedPrivateStep && /\b(?:card\s+numbers?|cvv|security\s+code|expiration\s+date)\b/iu.test(lastGrace)
         ? "card"

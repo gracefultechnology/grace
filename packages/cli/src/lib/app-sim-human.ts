@@ -54,6 +54,7 @@ export type FrameSignals = {
   readonly hasBankInput: boolean;
   readonly hasCardInput: boolean;
   readonly hasFileInput: boolean;
+  readonly hasAccountLookupInput?: boolean;
   readonly hasOAuthFlow?: boolean;
   readonly url: string;
 };
@@ -273,6 +274,10 @@ export async function locateInFrame(
     const buttons = all.filter((el): el is HTMLElement =>
       el.nodeType === 1 && (el.tagName === "BUTTON" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "submit") || el.getAttribute("role") === "button") && visible(el));
 
+    const isOtpHint = (h: string) =>
+      /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(h) &&
+      !/\b(?:zip|postal|area|promo|coupon|security|country|sort|access|discount|referral)\s*code\b/iu.test(h);
+
     if (arg.mode === "inspect") {
       const bodyText = (document.body?.innerText || "").slice(0, 6000);
       const shadowText = all
@@ -293,8 +298,12 @@ export async function locateInFrame(
         inputs.some((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && el.value.trim() === "") &&
         buttons.some((b) => /^(?:next|continue|sign\s*in|log\s*in)$/iu.test(buttonText(b)));
       const hasPasswordInput = hasPasswordField || hasLoginIdentifierInput;
-      const hasOtpInput = inputs.some((el) => el.type !== "password" && /\b(code|otp|verify|verification|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === "");
+      const hasOtpInput = inputs.some((el) => el.type !== "password" && isOtpHint(hintOf(el)) && el.value.trim() === "");
       const hasRouting = inputs.some((el) => /\brouting\b/iu.test(hintOf(el)));
+      const hasAccountLookupInput =
+        !hasRouting &&
+        inputs.some((el) => /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) && el.value.trim() === "") &&
+        inputs.some((el) => /\b(?:zip|postal|dob|birth|last\s*name)\b/iu.test(hintOf(el)));
       const hasMfaHeading = /\b(?:confirm\s+your\s+identity|verify\s+your\s+identity|two[- ]step|2[- ]step|multi[- ]factor|sign\s+into\s+our\s+mobile\s+app|choose\s+how\s+to\s+confirm|notification\s+to\s+your\s+registered)\b/iu.test(combinedText);
       const hasMfaControl = /\b(?:try\s+a\s+different\s+method|get\s+a\s+text|get\s+an?\s+(?:email|code)|send\s+(?:a\s+)?(?:verification\s+)?(?:text|code)|sign\s+in\s+on\s+registered)\b/iu.test(combinedText);
       return {
@@ -306,6 +315,7 @@ export async function locateInFrame(
         hasBankInput: inputs.some((el) => /\brouting\b|\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && el.value.trim() === ""),
         hasCardInput: inputs.some((el) => ((/\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)) && !/\b(?:optional|only\s+if)\b/iu.test(hintOf(el)) && !hasRouting) || (el.type === "password" && /\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)))) && el.value.trim() === ""),
         hasFileInput: all.some((el) => el.tagName === "INPUT" && (el as HTMLInputElement).type === "file" && ((el as HTMLInputElement).files?.length ?? 0) === 0),
+        hasAccountLookupInput,
         hasOAuthFlow: /\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(location.pathname) && (hasPasswordInput || /\b(?:choose an account|wants access to your|sign in with)\b/iu.test(combinedText)),
         url: location.href,
       };
@@ -357,7 +367,7 @@ export async function locateInFrame(
     if (arg.mode === "locate_submit") {
       const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
       const loginUser = inputs.find((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)));
-      const otp = inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)));
+      const otp = inputs.find((el) => el.type !== "password" && isOtpHint(hintOf(el)));
       const anchor = arg.kind === "password" ? (pw ?? loginUser) : arg.kind === "otp" ? otp : (pw ?? otp ?? inputs[0]);
       const form = anchor ? enclosingForm(anchor) : null;
       const btn = findSubmit(form, buttons, /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu);
@@ -388,7 +398,7 @@ export async function locateInFrame(
         addInput("username", user);
       }
     } else if (arg.kind === "otp") {
-      const otp = inputs.find((el) => el.type !== "password" && /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)));
+      const otp = inputs.find((el) => el.type !== "password" && isOtpHint(hintOf(el)));
       if (!otp) return { fields: [] };
       addInput("otp", otp);
     } else if (arg.kind === "card") {
