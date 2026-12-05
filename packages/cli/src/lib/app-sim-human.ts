@@ -283,11 +283,20 @@ export async function locateInFrame(
       const hasCaptcha =
         /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(combinedText) ||
         all.some((el) => el.nodeType === 1 && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
-      const hasPasswordInput = inputs.some((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
+      const hasPasswordField = inputs.some((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
+      const isLoginScreen =
+        /\/(?:identity|login|logon|signin|sign-in|auth)\b/iu.test(`${location.pathname}${location.hash}`) ||
+        /\b(?:sign\s+in|log\s+in|account\s+sign[- ]in)\b/iu.test(combinedText);
+      const hasLoginIdentifierInput =
+        !hasPasswordField &&
+        isLoginScreen &&
+        inputs.some((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && el.value.trim() === "") &&
+        buttons.some((b) => /^(?:next|continue|sign\s*in|log\s*in)$/iu.test(buttonText(b)));
+      const hasPasswordInput = hasPasswordField || hasLoginIdentifierInput;
       const hasOtpInput = inputs.some((el) => el.type !== "password" && /\b(code|otp|verify|verification|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === "");
       const hasRouting = inputs.some((el) => /\brouting\b/iu.test(hintOf(el)));
       const hasMfaHeading = /\b(?:confirm\s+your\s+identity|verify\s+your\s+identity|two[- ]step|2[- ]step|multi[- ]factor|sign\s+into\s+our\s+mobile\s+app|choose\s+how\s+to\s+confirm|notification\s+to\s+your\s+registered)\b/iu.test(combinedText);
-      const hasMfaControl = /\b(?:try\s+a\s+different\s+method|get\s+a\s+text|get\s+an?\s+(?:email|code)|send\s+(?:a\s+)?(?:text|code)|sign\s+in\s+on\s+registered)\b/iu.test(combinedText);
+      const hasMfaControl = /\b(?:try\s+a\s+different\s+method|get\s+a\s+text|get\s+an?\s+(?:email|code)|send\s+(?:a\s+)?(?:verification\s+)?(?:text|code)|sign\s+in\s+on\s+registered)\b/iu.test(combinedText);
       return {
         hasCaptcha,
         hasPasswordInput,
@@ -319,10 +328,21 @@ export async function locateInFrame(
         (el.tagName === "BUTTON" || el.tagName === "A" || el.tagName === "LABEL" ||
           (el.tagName === "INPUT" && clickInputTypes.has((el as HTMLInputElement).type)) || clickRoles.has(el.getAttribute("role") ?? "")));
       const norm = (el: HTMLElement) => controlLabel(el).toLowerCase().replace(/\s+/gu, " ");
+      const hasWordPhrase = (haystack: string, needle: string): boolean => {
+        if (!needle) return false;
+        let idx = haystack.indexOf(needle);
+        while (idx !== -1) {
+          const before = idx === 0 ? "" : haystack[idx - 1] ?? "";
+          const after = haystack[idx + needle.length] ?? "";
+          if (!/[a-z0-9]/u.test(before) && !/[a-z0-9]/u.test(after)) return true;
+          idx = haystack.indexOf(needle, idx + 1);
+        }
+        return false;
+      };
       const match =
         clickables.find((el) => norm(el) === wanted) ??
-        clickables.find((el) => norm(el).includes(wanted)) ??
-        clickables.find((el) => { const n = norm(el); return n.length >= 6 && wanted.includes(n); }) ??
+        clickables.find((el) => hasWordPhrase(norm(el), wanted)) ??
+        clickables.find((el) => { const n = norm(el); return n.length >= 6 && hasWordPhrase(wanted, n); }) ??
         all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && (el.textContent || "").trim().toLowerCase().replace(/\s+/gu, " ") === wanted);
       if (!match) return null;
       const labelCtrl = match.tagName === "LABEL" ? (match as HTMLLabelElement).control : null;
@@ -336,8 +356,9 @@ export async function locateInFrame(
 
     if (arg.mode === "locate_submit") {
       const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
+      const loginUser = inputs.find((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)));
       const otp = inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)));
-      const anchor = arg.kind === "password" ? pw : arg.kind === "otp" ? otp : (pw ?? otp ?? inputs[0]);
+      const anchor = arg.kind === "password" ? (pw ?? loginUser) : arg.kind === "otp" ? otp : (pw ?? otp ?? inputs[0]);
       const form = anchor ? enclosingForm(anchor) : null;
       const btn = findSubmit(form, buttons, /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu);
       return btn ? elementPoint(btn) : null;
@@ -353,10 +374,19 @@ export async function locateInFrame(
 
     if (arg.kind === "password") {
       const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
-      if (!pw) return { fields: [] };
-      const user = inputs.find((el) => el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && (targeting || el.value.trim() === ""));
-      addInput("username", user);
-      if (targeting || pw.value.trim() === "") addInput("password", pw);
+      if (pw) {
+        const user = inputs.find((el) => el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && (targeting || el.value.trim() === ""));
+        addInput("username", user);
+        if (targeting || pw.value.trim() === "") addInput("password", pw);
+      } else {
+        const isLogin =
+          /\/(?:identity|login|logon|signin|sign-in|auth)\b/iu.test(`${location.pathname}${location.hash}`) ||
+          /\b(?:sign\s+in|log\s+in)\b/iu.test((document.body?.innerText || "").slice(0, 2000));
+        const user = isLogin
+          ? inputs.find((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && (targeting || el.value.trim() === ""))
+          : undefined;
+        addInput("username", user);
+      }
     } else if (arg.kind === "otp") {
       const otp = inputs.find((el) => el.type !== "password" && /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)));
       if (!otp) return { fields: [] };

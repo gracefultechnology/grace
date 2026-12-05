@@ -10,7 +10,7 @@ const forbidCommitRe = /\b(?:do\s+not\s+(?:pay|submit|place|enroll|make\s+(?:a\s
 const forbidRecurringRe = /\b(?:one[- ]time|no\s+auto\s*-?\s*pay|auto\s*-?\s*pay\s+off|decline\s+auto\s*-?\s*pay|uncheck\s+.*auto\s*-?\s*pay|without\s+auto\s*-?\s*pay|avoid(?:ing)?\s+.*subscribe)\b/iu;
 const wantsRecurringRe = /\b(?:enroll\s+in\s+auto\s*-?\s*pay|enable\s+auto\s*-?\s*pay|set\s+up\s+auto\s*-?\s*pay|turn\s+on\s+auto\s*-?\s*pay|recurring\s+payment|monthly\s+auto|bank\s+draft|enroll\s+in\s+paperless)\b/iu;
 const upsellActionRe = /\b(?:upgrade\s+plan|add\s+roadside|add\s+umbrella|green\s+energy|protection\s+plan|express\s+courier|subscribe\s*(?:&|and)\s*save|enroll\s+in\s+auto\s*-?\s*pay)\b/iu;
-const validCommitActionRe = /\b(?:pay|submit|schedule|confirm|place\s+(?:my\s+)?order|complete|authorize|cancel|renew|book|save|update|send|post|publish|create|continue|finish|refill|register|activate|enable|disable|enroll|unenroll|delete|remove|apply|transfer)\b/iu;
+const validCommitActionRe = /\b(?:pay|submit|schedule|confirm|place\s+(?:my\s+)?order|reorder|add|complete|authorize|cancel|renew|book|save|update|send|post|publish|create|continue|finish|refill|register|activate|enable|disable|enroll|unenroll|delete|remove|apply|transfer)\b/iu;
 const confirmationStrictRe = /\bconfirmation(?:\s*(?:code|number|id|#))?[:#\s]+((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,})\b/iu;
 const confirmationTokenRe = /\b([A-Z]{2,5}-(?=[A-Z0-9-]*\d)[A-Z0-9]{4,}(?:-[A-Z0-9]+)*)\b/u;
 const filenameRe = /\b([A-Za-z0-9][A-Za-z0-9._-]*\.(?:pdf|csv|txt|png|jpg|jpeg|svg|webp|gif))\b/iu;

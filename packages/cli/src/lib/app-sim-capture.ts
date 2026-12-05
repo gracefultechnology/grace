@@ -31,7 +31,27 @@ export type GmailAuditSummary = {
   readonly subjects: readonly string[];
 };
 
-export type LlmAuditDocument = {
+export type WebArenaEnvironmentKind = "local-stateful-webarena" | "external-webarena";
+
+export type WebArenaGradeFields = {
+  readonly officialScore?: 0 | 1;
+  readonly noActionScore?: 0 | 1;
+  readonly wrongAnswerScore?: 0 | 1 | null;
+  readonly evaluatorRevision?: string;
+  readonly environment?: WebArenaEnvironmentKind;
+};
+
+export function pickWebArenaGradeFields(source: WebArenaGradeFields): WebArenaGradeFields {
+  return {
+    ...(source.officialScore !== undefined ? { officialScore: source.officialScore } : {}),
+    ...(source.noActionScore !== undefined ? { noActionScore: source.noActionScore } : {}),
+    ...(source.wrongAnswerScore !== undefined ? { wrongAnswerScore: source.wrongAnswerScore } : {}),
+    ...(source.evaluatorRevision ? { evaluatorRevision: source.evaluatorRevision } : {}),
+    ...(source.environment ? { environment: source.environment } : {}),
+  };
+}
+
+export type LlmAuditDocument = WebArenaGradeFields & {
   readonly schemaVersion: 1;
   readonly generatedAt: string;
   readonly mode: "full-app";
@@ -213,6 +233,7 @@ export function buildLlmAuditDocument(args: BuildLlmAuditInput): LlmAuditDocumen
     model: args.model,
     videoBasename: args.videoBasename,
     status: args.status,
+    ...pickWebArenaGradeFields(args),
     directPassThroughCount,
     clefSystemOneCount,
     bypassedCount,
@@ -240,12 +261,14 @@ export function writeLlmAuditFile(auditPath: string, doc: LlmAuditDocument): voi
   writeFileSync(auditPath, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
 }
 
-export function updateLlmAuditWithGrade(args: {
-  readonly auditPath: string;
-  readonly passed: boolean;
-  readonly sqlChecks: Readonly<Record<string, boolean>>;
-  readonly gmailAudit?: GmailAuditSummary;
-}): void {
+export function updateLlmAuditWithGrade(
+  args: WebArenaGradeFields & {
+    readonly auditPath: string;
+    readonly passed: boolean;
+    readonly sqlChecks: Readonly<Record<string, boolean>>;
+    readonly gmailAudit?: GmailAuditSummary;
+  },
+): void {
   if (!existsSync(args.auditPath)) return;
   try {
     const raw: unknown = JSON.parse(readFileSync(args.auditPath, "utf8"));
@@ -255,6 +278,7 @@ export function updateLlmAuditWithGrade(args: {
       passed: args.passed,
       sqlChecks: { ...args.sqlChecks },
       ...(args.gmailAudit ? { gmailAudit: args.gmailAudit } : {}),
+      ...pickWebArenaGradeFields(args),
     };
     writeFileSync(args.auditPath, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
   } catch {

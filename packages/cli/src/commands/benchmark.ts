@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineCommand } from "../runner.ts";
-import { updateLlmAuditWithGrade, type GmailAuditSummary } from "../lib/app-sim-capture.ts";
+import {
+  pickWebArenaGradeFields,
+  updateLlmAuditWithGrade,
+  type GmailAuditSummary,
+  type WebArenaGradeFields,
+} from "../lib/app-sim-capture.ts";
 import { startAppSimHost, startLoopbackTlsProxy, type AppSimHost } from "../lib/app-sim-host.ts";
 import { typeFieldsWithRealKeyboard, type HumanUiPageLike } from "../lib/app-sim-human.ts";
 import {
@@ -21,6 +26,7 @@ import {
   FLEET_SHOWCASE_CATALOG,
   findBillworldSite,
   resolveShowcaseCategory,
+  type ShowcaseCategory,
 } from "../lib/billworld-catalog.ts";
 import { resolveLlmConfig, type LlmConfig } from "../lib/llm.ts";
 import {
@@ -30,6 +36,13 @@ import {
   type ShowcaseTraceStep,
   type ShowcaseVideoEntry,
 } from "../lib/video-gallery.ts";
+import type { WebArenaSiteOriginMap } from "../lib/webarena-catalog.ts";
+import {
+  describeWebArenaSiteName,
+  executeWebArenaSeniorFlow,
+  selectWebArenaSeniorFlows,
+  type WebArenaSuiteConfig,
+} from "../lib/webarena-runner.ts";
 import {
   redactPii,
   runWalkthrough,
@@ -39,18 +52,30 @@ import {
   type WalkthroughVideoResult,
 } from "../lib/walkthrough-runner.ts";
 
-type BenchmarkSuite = "showcase" | "billworld" | "chase" | "senior-portals" | "fleet" | "live-portals" | "all";
+type BenchmarkSuite =
+  | "showcase"
+  | "billworld"
+  | "chase"
+  | "senior-portals"
+  | "fleet"
+  | "live-portals"
+  | "webarena-senior"
+  | "all";
 type BenchmarkMode = "engine" | "app";
 
-type TaskReport = {
+type TaskReportIdentity = WebArenaGradeFields & {
   readonly suite: string;
   readonly mode: ShowcaseRunMode;
-  readonly entryMode?: AppSimEntryMode;
+  readonly categoryOverride?: ShowcaseCategory;
   readonly taskId: string;
   readonly siteId: string;
   readonly siteName: string;
   readonly goalSummary: string;
   readonly passed: boolean;
+};
+
+type TaskReport = TaskReportIdentity & {
+  readonly entryMode?: AppSimEntryMode;
   readonly walkthroughStatus: string;
   readonly handoffKind?: string;
   readonly steps: number;
@@ -129,12 +154,13 @@ function parseSuite(raw: string | undefined): BenchmarkSuite {
     raw === "senior-portals" ||
     raw === "fleet" ||
     raw === "live-portals" ||
+    raw === "webarena-senior" ||
     raw === "all"
   ) {
     return raw;
   }
   throw new Error(
-    `Unsupported suite "${raw}". Expected showcase, chase, senior-portals, billworld, fleet, live-portals, or all.`,
+    `Unsupported suite "${raw}". Expected showcase, chase, senior-portals, billworld, fleet, live-portals, webarena-senior, or all.`,
   );
 }
 
@@ -215,29 +241,26 @@ function isFullAppResult(walk: WalkthroughResult): walk is AppSimWalkthroughResu
   return "mode" in walk && walk.mode === "full-app";
 }
 
-function buildTaskReport(args: {
-  readonly suite: string;
-  readonly mode: ShowcaseRunMode;
-  readonly taskId: string;
-  readonly siteId: string;
-  readonly siteName: string;
-  readonly goalSummary: string;
-  readonly passed: boolean;
-  readonly walk: WalkthroughResult;
-  readonly checks: Record<string, boolean>;
-  readonly trajectoryPath: string;
-  readonly started: number;
-}): TaskReport {
+function buildTaskReport(
+  args: TaskReportIdentity & {
+    readonly walk: WalkthroughResult;
+    readonly checks: Record<string, boolean>;
+    readonly trajectoryPath: string;
+    readonly started: number;
+  },
+): TaskReport {
   const fullApp = isFullAppResult(args.walk) ? args.walk : undefined;
   return {
     suite: args.suite,
     mode: args.mode,
     ...(fullApp ? { entryMode: fullApp.entryMode } : {}),
+    ...(args.categoryOverride ? { categoryOverride: args.categoryOverride } : {}),
     taskId: args.taskId,
     siteId: args.siteId,
     siteName: args.siteName,
     goalSummary: args.goalSummary,
     passed: args.passed,
+    ...pickWebArenaGradeFields(args),
     walkthroughStatus: args.walk.status,
     ...(args.walk.handoffKind ? { handoffKind: args.walk.handoffKind } : {}),
     steps: args.walk.steps,
@@ -459,6 +482,7 @@ function runConfiguredWalkthrough(args: {
   readonly nonSecretContext?: string;
   readonly outcomeFields?: readonly string[];
   readonly allowExtraOrigins?: readonly string[];
+  readonly skipLoopbackProxy?: boolean;
   readonly ignoreHttpsErrors?: boolean;
   readonly humanHandoff?: (context: HumanHandoffContext) => Promise<boolean>;
   readonly agentInputs?: Record<string, unknown>;
@@ -479,6 +503,7 @@ function runConfiguredWalkthrough(args: {
       visualGuidance: args.opts.visualGuidance,
       secretValues: args.secretValues,
       ...(args.allowExtraOrigins ? { allowExtraOrigins: args.allowExtraOrigins } : {}),
+      ...(args.skipLoopbackProxy ? { skipLoopbackProxy: true } : {}),
       ...(args.opts.recordVideoDir
         ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename }
         : {}),
@@ -942,6 +967,89 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
   return reports;
 }
 
+async function runWebArenaSeniorTasks(
+  args: RunSuiteOptions & { readonly webarena: WebArenaSuiteConfig },
+): Promise<TaskReport[]> {
+  const selected = selectWebArenaSeniorFlows({
+    ...(args.taskFilter ? { taskFilter: args.taskFilter } : {}),
+    ...(args.limit !== undefined ? { limit: args.limit } : {}),
+  });
+  const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
+  const providerPrefix = args.llm.provider === "cerebras" ? "" : `${args.llm.provider}-`;
+
+  return runWithConcurrency(selected, args.concurrency, async (flow): Promise<TaskReport> => {
+    const started = Date.now();
+    const siteId = flow.sites.length > 1 ? flow.sites.join("-") : flow.sites[0];
+    const siteName = describeWebArenaSiteName(flow);
+    const trajectoryPath = path.join(args.outputDir, `${flow.flowId}.trajectory.jsonl`);
+    try {
+      const outcome = await executeWebArenaSeniorFlow({
+        flow,
+        config: args.webarena,
+        mode: args.mode,
+        ...(args.entryMode ? { entryModeOverride: args.entryMode } : {}),
+        providerPrefix,
+        outputDir: args.outputDir,
+        prebootHost: ({ accountEmail, fixtureFilePath }) =>
+          prebootEpisodeSimHost({ opts: args, accountEmail, fixtureFilePath }),
+        runWalkthrough: (runArgs) =>
+          runConfiguredWalkthrough({
+            opts: args,
+            url: runArgs.url,
+            goal: runArgs.goal,
+            entryMode: runArgs.entryMode,
+            siteName: runArgs.siteName,
+            ...(runArgs.existingHost ? { existingHost: runArgs.existingHost } : {}),
+            trajectoryPath: runArgs.trajectoryPath,
+            videoBasename: runArgs.videoBasename,
+            secretValues: runArgs.secretValues,
+            allowExtraOrigins: runArgs.allowExtraOrigins,
+            skipLoopbackProxy: runArgs.skipLoopbackProxy,
+            ignoreHttpsErrors: true,
+            ...(runArgs.agentInputs
+              ? {
+                  agentInputs: runArgs.agentInputs,
+                  humanHandoff: createPersonHandoff(runArgs.agentInputs, runArgs.fixtureFilePath),
+                }
+              : {}),
+            fixtureFilePath: runArgs.fixtureFilePath,
+          }),
+      });
+      return buildTaskReport({
+        suite: "webarena-senior",
+        mode: reportMode,
+        categoryOverride: flow.category,
+        taskId: flow.flowId,
+        siteId: outcome.siteId,
+        siteName: outcome.siteName,
+        goalSummary: flow.intent.slice(0, 220),
+        passed: outcome.passed,
+        officialScore: outcome.officialScore,
+        noActionScore: outcome.noActionScore,
+        wrongAnswerScore: outcome.wrongAnswerScore,
+        evaluatorRevision: outcome.evaluatorRevision,
+        environment: outcome.environment,
+        walk: outcome.walk,
+        checks: outcome.checks,
+        trajectoryPath: outcome.trajectoryPath,
+        started: outcome.started,
+      });
+    } catch (error) {
+      return buildErrorTaskReport({
+        suite: "webarena-senior",
+        mode: reportMode,
+        taskId: flow.flowId,
+        siteId,
+        siteName,
+        goalSummary: flow.intent.slice(0, 220),
+        trajectoryPath,
+        started,
+        error,
+      });
+    }
+  });
+}
+
 function aggregateUsage(reports: readonly TaskReport[]): WalkthroughTokenUsage {
   const promptTokens = reports.reduce((s, r) => s + r.usage.promptTokens, 0);
   const completionTokens = reports.reduce((s, r) => s + r.usage.completionTokens, 0);
@@ -990,7 +1098,10 @@ function buildGalleryFromReports(args: {
       id: entryId,
       siteId: r.siteId,
       siteName: r.siteName,
-      category: args.perturbSeed !== undefined ? "Adversarial Perturbation" : resolveShowcaseCategory(r.siteId, r.taskId),
+      category:
+        args.perturbSeed !== undefined
+          ? "Adversarial Perturbation"
+          : (r.categoryOverride ?? resolveShowcaseCategory(r.siteId, r.taskId)),
       taskId: r.taskId,
       goalSummary: r.goalSummary,
       provider: args.llm.provider,
@@ -1018,16 +1129,23 @@ function buildGalleryFromReports(args: {
       mode: r.mode,
       ...(r.turns !== undefined ? { turns: r.turns } : {}),
       ...(r.approvals !== undefined ? { approvals: r.approvals } : {}),
+      ...pickWebArenaGradeFields(r),
       ...(r.chatTranscript && r.chatTranscript.length > 0 ? { chatTranscript: r.chatTranscript } : {}),
       trace: r.trace,
     });
   }
   const entries = [...merged.values()];
   const hasFullApp = entries.some((entry) => entry.mode === "full-app");
-  const manifest = buildShowcaseManifest({
-    title: hasFullApp
+  const allWebArena = args.reports.length > 0 && args.reports.every((r) => r.suite === "webarena-senior");
+  const title = allWebArena
+    ? hasFullApp
+      ? "Grace Full-App Live Simulation × Senior WebArena Showcase"
+      : "Grace × Senior WebArena Verified Walkthrough Showcase"
+    : hasFullApp
       ? "Grace Full-App Live Simulation × BillWorld Showcase"
-      : "Grace × BillWorld Verified Walkthrough Showcase",
+      : "Grace × BillWorld Verified Walkthrough Showcase";
+  const manifest = buildShowcaseManifest({
+    title,
     entries,
     redact: (value) => redactPii(value),
   });
@@ -1036,14 +1154,14 @@ function buildGalleryFromReports(args: {
 
 export const benchmarkCommand = defineCommand({
   name: "benchmark",
-  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, or live portals in engine or full Grace app mode with real emulated Gmail/Cloud and optional video showcase recording",
+  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, Senior WebArena, or live portals in engine or full Grace app mode with real emulated Gmail/Cloud and optional video showcase recording",
   usage:
-    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|all] [--mode engine|app] [--entry-mode email|direct] [--billworld-dir <dir>] [--app-dist <dir>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
+    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|webarena-senior|all] [--mode engine|app] [--entry-mode email|direct] [--billworld-dir <dir>] [--app-dist <dir>] [--webarena-upstream <dir>] [--webarena-python <path>] [--webarena-shopping-url <url>] [--webarena-map-url <url>] [--webarena-wikipedia-url <url>] [--webarena-reddit-url <url>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
   flags: {
     suite: {
       kind: "string",
       short: "s",
-      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld (all 183 tasks), fleet, live-portals, or all",
+      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld (all 183 tasks), fleet, live-portals, webarena-senior (18 senior flows), or all",
     },
     mode: {
       kind: "string",
@@ -1060,6 +1178,30 @@ export const benchmarkCommand = defineCommand({
     "app-dist": {
       kind: "string",
       description: "Path to built Grace web app dist directory for --mode app (default: apps/app/dist)",
+    },
+    "webarena-upstream": {
+      kind: "string",
+      description: "Path to pinned upstream web-arena-x/webarena checkout (default: .cache/webarena-upstream)",
+    },
+    "webarena-python": {
+      kind: "string",
+      description: "Path to Python interpreter for unmodified WebArena evaluator_router (default: .cache/webarena-venv/bin/python)",
+    },
+    "webarena-shopping-url": {
+      kind: "string",
+      description: "Optional external OneStopShop (Magento) base URL for WebArena Docker parity",
+    },
+    "webarena-map-url": {
+      kind: "string",
+      description: "Optional external OpenStreetMap base URL for WebArena Docker parity",
+    },
+    "webarena-wikipedia-url": {
+      kind: "string",
+      description: "Optional external Wikipedia base URL for WebArena Docker parity",
+    },
+    "webarena-reddit-url": {
+      kind: "string",
+      description: "Optional external Postmill (Reddit) base URL for WebArena Docker parity",
     },
     provider: {
       kind: "string",
@@ -1181,6 +1323,19 @@ export const benchmarkCommand = defineCommand({
     }
     if (suite === "live-portals" || suite === "all") {
       reports.push(...await runLivePortals(commonOpts));
+    }
+    if (suite === "webarena-senior") {
+      const externalOrigins: Partial<Record<keyof WebArenaSiteOriginMap, string>> = {};
+      if (flags["webarena-shopping-url"]) externalOrigins.shopping = flags["webarena-shopping-url"];
+      if (flags["webarena-map-url"]) externalOrigins.map = flags["webarena-map-url"];
+      if (flags["webarena-wikipedia-url"]) externalOrigins.wikipedia = flags["webarena-wikipedia-url"];
+      if (flags["webarena-reddit-url"]) externalOrigins.reddit = flags["webarena-reddit-url"];
+      const webarena: WebArenaSuiteConfig = {
+        checkoutPath: path.resolve(cwd, flags["webarena-upstream"] ?? path.join(rootDir, ".cache/webarena-upstream")),
+        pythonPath: path.resolve(cwd, flags["webarena-python"] ?? path.join(rootDir, ".cache/webarena-venv/bin/python")),
+        ...(Object.keys(externalOrigins).length > 0 ? { externalOrigins } : {}),
+      };
+      reports.push(...await runWebArenaSeniorTasks({ ...commonOpts, suite, webarena }));
     }
 
     const gallery = recordVideoDir

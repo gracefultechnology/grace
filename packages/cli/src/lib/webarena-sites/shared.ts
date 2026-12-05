@@ -14,6 +14,7 @@ export type RunningWebArenaSite = {
   readonly external: boolean;
   readonly resetEpisode: () => void;
   readonly close: () => Promise<void>;
+  readonly getContactSubmissions?: () => number;
 };
 
 export type EpisodeSqliteStore = {

@@ -14,12 +14,16 @@ import { buildTokenProject } from "vibestack/design/project";
 import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
+  REDDIT_USER_ACCOUNT,
+  SHOPPING_CUSTOMER_ACCOUNT,
   SHOWCASE_CATEGORY_ORDER,
+  WEBARENA_UPSTREAM_REVISION,
   approveExternalMobilePush,
   buildFfconcatManifest,
   buildLlmAuditDocument,
   buildNaturalSeniorPrompt,
   buildShowcaseManifest,
+  buildWebArenaCredentials,
   checkFfmpegAvailable,
   classifyVisibleGracePrompt,
   commands,
@@ -32,6 +36,7 @@ import {
   createWallClockVideoRecorder,
   defaultWranglerConfigPaths,
   defineCommand,
+  describeWebArenaSiteName,
   encodeFramesToMp4,
   extractStrictChatAnswerFields,
   fetchLatestSmsCode,
@@ -53,8 +58,10 @@ import {
   runPrototypeSync,
   sameSiteOrigin,
   scaledDwellMs,
+  selectWebArenaSeniorFlows,
   startAppSimHost,
   startLoopbackTlsProxy,
+  startWebArenaSiteCluster,
   transcodeWebmToMp4,
   updateLlmAuditWithGrade,
   validateVideoProbe,
@@ -2067,6 +2074,160 @@ describe("project CLI", () => {
         await once(child, "exit");
       }
       rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("benchmark --suite webarena-senior flags, filtering, credentials, audit grading, and contact submission counter", async () => {
+    const rec = createRecorder();
+    expect(
+      await runCli({
+        argv: ["benchmark", "--help", "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: rec.io,
+      }),
+    ).toBe(0);
+    const helpDoc = parseJson(rec.out()) as {
+      readonly ok: boolean;
+      readonly data?: {
+        readonly usage?: string;
+        readonly flags?: Record<string, unknown>;
+      };
+    };
+    expect(helpDoc.ok).toBe(true);
+    expect(helpDoc.data?.usage).toContain("webarena-senior");
+    for (const expectedFlag of [
+      "webarena-upstream",
+      "webarena-python",
+      "webarena-shopping-url",
+      "webarena-map-url",
+      "webarena-wikipedia-url",
+      "webarena-reddit-url",
+    ]) {
+      expect(helpDoc.data?.flags).toHaveProperty(expectedFlag);
+    }
+
+    expect(selectWebArenaSeniorFlows({})).toHaveLength(18);
+    expect(selectWebArenaSeniorFlows({ taskFilter: "wa_shop_278,wa_map_254" }).map((f) => f.flowId)).toEqual([
+      "wa_shop_278",
+      "wa_map_254",
+    ]);
+    expect(selectWebArenaSeniorFlows({ taskFilter: "653" }).map((f) => f.flowId)).toEqual(["wa_shop_653"]);
+    expect(selectWebArenaSeniorFlows({ taskFilter: "reddit", limit: 1 }).map((f) => f.flowId)).toEqual(["wa_reddit_67"]);
+
+    const shopFlow = selectWebArenaSeniorFlows({ taskFilter: "wa_shop_465" })[0];
+    const redditFlow = selectWebArenaSeniorFlows({ taskFilter: "wa_reddit_610" })[0];
+    const emailFlow = selectWebArenaSeniorFlows({ taskFilter: "wa_ext_email_shop" })[0];
+    expect(shopFlow && buildWebArenaCredentials(shopFlow).secrets).toEqual([SHOPPING_CUSTOMER_ACCOUNT.password]);
+    expect(redditFlow && buildWebArenaCredentials(redditFlow).secrets).toEqual([REDDIT_USER_ACCOUNT.password]);
+    expect(emailFlow && describeWebArenaSiteName(emailFlow)).toBe("OneStopShop");
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nAdd Tide PODS Spring Meadow Scent HE Turbo Laundry Detergent Pacs, 81 Count to Wish List\nFrequency\nOne-time",
+        goal: "Add Tide PODS Spring Meadow Scent HE Turbo Laundry Detergent Pacs, 81 Count to my wish list",
+      }),
+    ).toMatchObject({ approved: true });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Action\nSubmit Contact Us form\nFrequency\nOne-time",
+        goal: 'Fill the "contact us" form for a refund. Don\'t submit yet, I will check.',
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "I will start the one-time payment with AutoPay off." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "conversational_reply", replyText: "Yes, please go ahead." });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your email address in the Email address field and tap Next. Let me know when you are signed in." }],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: true,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/identity/login",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "password" });
+
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-wa-audit-"));
+    try {
+      const auditPath = path.join(scratch, "llm-audit.json");
+      writeFileSync(
+        auditPath,
+        `${JSON.stringify(
+          buildLlmAuditDocument({
+            entryMode: "direct",
+            provider: "cerebras",
+            model: "qwen-3.8-27b",
+            videoBasename: "wa_shop_278",
+            status: "completed",
+            wallClockMs: 5_000,
+            videoDurationSec: 5.0,
+            steps: 3,
+            turns: 2,
+            approvals: 0,
+            commitsApproved: 0,
+            handoffs: 0,
+            sqlChecks: {},
+            piiLeakDetected: false,
+            usage: { promptTokens: 100, completionTokens: 40, totalTokens: 140, plannerCalls: 2, avgPromptPerCall: 50, avgCompletionPerCall: 20 },
+            stateScreenshots: [],
+            chatTranscript: [],
+            llmCalls: [],
+          }),
+          null,
+          2,
+        )}\n`,
+        "utf8",
+      );
+      updateLlmAuditWithGrade({
+        auditPath,
+        passed: true,
+        sqlChecks: { official_evaluator: true, no_action_control: true },
+        officialScore: 1,
+        noActionScore: 0,
+        wrongAnswerScore: 0,
+        evaluatorRevision: WEBARENA_UPSTREAM_REVISION,
+        environment: "local-stateful-webarena",
+      });
+      const graded = parseJson(readFileSync(auditPath, "utf8")) as Record<string, unknown>;
+      expect(graded).toMatchObject({
+        passed: true,
+        officialScore: 1,
+        noActionScore: 0,
+        wrongAnswerScore: 0,
+        evaluatorRevision: WEBARENA_UPSTREAM_REVISION,
+        environment: "local-stateful-webarena",
+      });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+
+    const cluster = await startWebArenaSiteCluster();
+    try {
+      expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(0);
+      const res = await fetch(`${cluster.sites.shopping.httpOrigin}/contact/post/`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "name=Emma&email=emma.lopez%40gmail.com&comment=test",
+        redirect: "manual",
+      });
+      expect(res.status).toBe(303);
+      expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(1);
+      cluster.resetEpisode();
+      expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(0);
+    } finally {
+      await cluster.close();
     }
   });
 });

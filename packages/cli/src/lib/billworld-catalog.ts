@@ -5,6 +5,10 @@ export type ShowcaseCategory =
   | "Civic, Tax & Insurance"
   | "Shopping & Subscriptions"
   | "Family & Anti-Scam"
+  | "Shopping & Orders"
+  | "Local Map & Healthcare"
+  | "Civic & Health Research"
+  | "Community & Family"
   | "Original BillWorld Portals"
   | "Fleet & Live External"
   | "Adversarial Perturbation"
@@ -49,6 +53,10 @@ export const SHOWCASE_CATEGORY_ORDER: readonly ShowcaseCategory[] = [
   "Civic, Tax & Insurance",
   "Shopping & Subscriptions",
   "Family & Anti-Scam",
+  "Shopping & Orders",
+  "Local Map & Healthcare",
+  "Civic & Health Research",
+  "Community & Family",
   "Original BillWorld Portals",
   "Fleet & Live External",
   "Adversarial Perturbation",

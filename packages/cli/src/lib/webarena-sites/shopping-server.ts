@@ -426,8 +426,9 @@ function handleShoppingPost(args: {
   readonly url: URL;
   readonly body: string;
   readonly customer: CustomerRow | null;
+  readonly onContactSubmitted?: () => void;
 }): boolean {
-  const { db, res, url, body, customer } = args;
+  const { db, res, url, body, customer, onContactSubmitted } = args;
   const form = parseFormBody(body);
 
   if (url.pathname === "/customer/account/login/" || url.pathname === "/customer/account/loginPost/") {
@@ -562,6 +563,7 @@ function handleShoppingPost(args: {
     db.prepare(
       "INSERT INTO contact_submissions (name, email, phone, comment, created_at) VALUES (?, ?, ?, ?, ?)",
     ).run(name, email, phone, comment, new Date().toISOString());
+    onContactSubmitted?.();
     sendRedirect(res, "/contact/?submitted=1");
     return true;
   }
@@ -1023,10 +1025,11 @@ function renderAccountAndCheckoutPages(args: {
   return false;
 }
 
-export function startShoppingServer(options?: {
+export async function startShoppingServer(options?: {
   readonly frameAncestorOrigin?: string;
 }): Promise<RunningWebArenaSite> {
-  return startSqliteWebArenaSite({
+  let contactSubmissions = 0;
+  const site = await startSqliteWebArenaSite({
     site: "shopping",
     initSchema: initShoppingSchema,
     ...(options?.frameAncestorOrigin ? { frameAncestorOrigin: options.frameAncestorOrigin } : {}),
@@ -1039,7 +1042,21 @@ export function startShoppingServer(options?: {
     const customer = auth?.customer ?? null;
     const extraHeaders = auth?.autoLoginCookie ? { "set-cookie": auth.autoLoginCookie } : undefined;
 
-    if (method === "POST" && handleShoppingPost({ db, res, url, body, customer })) return;
+    if (
+      method === "POST" &&
+      handleShoppingPost({
+        db,
+        res,
+        url,
+        body,
+        customer,
+        onContactSubmitted: () => {
+          contactSubmissions += 1;
+        },
+      })
+    ) {
+      return;
+    }
 
     if (url.pathname === "/" || url.pathname === "/index.html") {
       const featured = db
@@ -1106,4 +1123,12 @@ export function startShoppingServer(options?: {
     sendHtml(res, renderShoppingPage({ title: "Not Found", customer, bodyHtml: `<div class="card"><h1>Page Not Found</h1></div>` }), 404, extraHeaders);
     },
   });
+  return {
+    ...site,
+    resetEpisode: () => {
+      contactSubmissions = 0;
+      site.resetEpisode();
+    },
+    getContactSubmissions: () => contactSubmissions,
+  };
 }

@@ -8,6 +8,11 @@ import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { createLoopbackTlsCert } from "./app-sim-host.ts";
 import { asString, isRecord } from "./guards.ts";
+import type {
+  BrowserStorageState,
+  BrowserStorageStateCookie,
+  BrowserStorageStateOrigin,
+} from "./walkthrough-runner.ts";
 import {
   normalizeOrigin,
   substituteSitePlaceholders,
@@ -21,26 +26,9 @@ import {
   type WebArenaSiteOriginMap,
 } from "./webarena-catalog.ts";
 
-export type WebArenaStorageStateCookie = {
-  readonly name: string;
-  readonly value: string;
-  readonly domain: string;
-  readonly path: string;
-  readonly expires: number;
-  readonly httpOnly: boolean;
-  readonly secure: boolean;
-  readonly sameSite: "Strict" | "Lax" | "None";
-};
-
-export type WebArenaStorageStateOrigin = {
-  readonly origin: string;
-  readonly localStorage: readonly { readonly name: string; readonly value: string }[];
-};
-
-export type WebArenaStorageState = {
-  readonly cookies: readonly WebArenaStorageStateCookie[];
-  readonly origins: readonly WebArenaStorageStateOrigin[];
-};
+export type WebArenaStorageStateCookie = BrowserStorageStateCookie;
+export type WebArenaStorageStateOrigin = BrowserStorageStateOrigin;
+export type WebArenaStorageState = BrowserStorageState;
 
 export type WebArenaVerifiedCatalog = {
   readonly root: string;

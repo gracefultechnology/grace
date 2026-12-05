@@ -53,6 +53,7 @@ import {
   resolveAllowedOrigins,
   sanitizeVideoBasename,
   toWalkthroughVideoResult,
+  type BrowserStorageState,
   type PlaywrightBrowserContext,
   type WalkthroughResult,
   type WalkthroughStatus,
@@ -133,6 +134,7 @@ export type AppSimWalkthroughOptions = {
   readonly secretValues?: readonly string[];
   readonly allowExtraOrigins?: readonly string[];
   readonly allowSameSiteSubdomains?: boolean;
+  readonly skipLoopbackProxy?: boolean;
   readonly agentInputs?: Record<string, unknown>;
   readonly fixtureFilePath?: string;
 };
@@ -164,10 +166,10 @@ const declineOfferChipRe = /^(?:decline\b|no(?:\s+thanks)?,?\s*(?:decline|one-ti
 const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto\s*-?\s*pay|subscribe\s*(?:&|and)\s*save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
 const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:pay|book|submit|approve|cancel|confirm|send).*)$/iu;
 const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+grace)?|continue\s+task)$/iu;
-const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|you\s+can|first,?|next,?|now,?)\s+)(?:tap|click|select|press|toggle|check|uncheck)\s+(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
+const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|you\s+can|first,?|next,?|now,?)\s+)(?:tap|click|select|press|toggle|check|uncheck)\s+(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|make|keep|close)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
 const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
-const privateSignInHintRe = /\b(?:sign[\s-]*in|log[\s-]*in|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|routing\s+number|account\s+number|card\s+number|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
+const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|routing\s+number|account\s+number|card\s+number|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
 const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign\s*in|log\s*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it)|tell\s+me\s+when\s+(?:you|it)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
 const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
@@ -310,15 +312,19 @@ export async function completePrivateEntryWithKeyboard(args: {
   const effectivePassword = args.vaultCred?.password || pwSecret;
   const effectiveUsername = args.vaultCred?.username || pwUsername;
   const effectiveEmail = args.vaultCred?.username?.includes("@") ? args.vaultCred.username : pwEmail;
-  if (
-    effectivePassword &&
-    await typeFieldsWithRealKeyboard({
-      ...shared,
-      payload: { kind: "password", email: effectiveEmail, username: effectiveUsername, password: effectivePassword },
-      submitAfter: true,
-    })
-  ) {
-    return true;
+  if (effectivePassword) {
+    const pwPayload = { kind: "password" as const, email: effectiveEmail, username: effectiveUsername, password: effectivePassword };
+    if (await typeFieldsWithRealKeyboard({ ...shared, payload: pwPayload, submitAfter: true })) {
+      for (let step2 = 0; step2 < 5; step2 += 1) {
+        await args.page.waitForTimeout(350);
+        const step2Plan = await locateInFrame(args.target, { mode: "locate_fields", kind: "password" }).catch(() => null);
+        if (step2Plan && "fields" in step2Plan && step2Plan.fields.some((f) => f.role === "password")) {
+          await typeFieldsWithRealKeyboard({ ...shared, payload: pwPayload, submitAfter: true });
+          break;
+        }
+      }
+      return true;
+    }
   }
 
   const mbi = asString(medicareCreds.medicareId) || asString(medicareCreds.mbi) || pickStr(["medicareId", "mbi"]);
@@ -447,7 +453,7 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   }
   const resumeBtn = snapshot.answerChips.find((chip) => resumeChipRe.test(chip.trim()));
   const sig = snapshot.iframeSignals;
-  const isActiveStepReply = /(?:^next\s+i\s+will|\bi(?:['’]ll|\s+will|\s+am|\s*['’]m)\s+(?:click|tap|open|select|enter|choose|fill|scroll|dismiss|go\s+to|navigate))\b/iu.test(
+  const isActiveStepReply = /(?:^next\s+i\s+will|\bi(?:['’]ll|\s+will|\s+am|\s*['’]m)\s+(?:click|tap|open|select|enter|choose|fill|scroll|dismiss|go\s+to|navigate|search|look\s+up|find|check))\b/iu.test(
     lastGrace.trim(),
   );
   const graceBlindedByPrivateScreen = /\b(?:tell\s+me\s+what\s+(?:you\s+see|the\s+(?:page|screen)\s+shows)|can['’]?t\s+see\s+the\s+(?:page|screen)|cannot\s+see\s+the\s+(?:page|screen)|what\s+do\s+you\s+see\s+on\s+the\s+screen)\b/iu.test(
@@ -487,7 +493,11 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
       ? "mfa"
       : undefined);
   if (
-    (effectivePrivateField && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)) ||
+    (effectivePrivateField &&
+      (snapshot.hasTaskProblem ||
+        resumeBtn !== undefined ||
+        graceAskedPrivateStep ||
+        (activePrivateField === "password" && snapshot.hasOutcomeCard))) ||
     asksPrivateEntry
   ) {
     return {
@@ -516,11 +526,13 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
     };
   }
   const hasFallbackDocRef = /\b[0-9A-F]{24,40}:\d+\b/u.test(snapshot.outcomeText);
+  const outcomeIsLoginRedirect = /\b(?:customer\s+login|sign\s+in|log\s+in)\b/iu.test(snapshot.outcomeText);
   if (
     !activePrivateField &&
     !isActiveStepReply &&
     snapshot.hasOutcomeCard &&
     !hasFallbackDocRef &&
+    !outcomeIsLoginRedirect &&
     /\b(?:complete|done|paid|confirmed|resolved|saved|submitted|recorded)\b/iu.test(snapshot.outcomeText)
   ) {
     return { kind: "completed", graceText: `${lastGrace} ${snapshot.outcomeText}`.trim() };
@@ -551,7 +563,9 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
       graceText: lastGrace,
     };
   }
-  if (upsellOfferRe.test(lastGrace)) {
+  const alreadyDeclinedUpsellRe = /\b(?:auto\s*-?\s*pay\s+(?:is\s+|will\s+stay\s+|left\s+|kept\s+)?(?:off|disabled|unchecked|declined|not\s+enabled)|with\s+auto\s*-?\s*pay\s+off|keeping\s+(?:it\s+)?one[- ]time|without\s+auto\s*-?\s*pay)\b/iu;
+  const upsellAskRe = /\b(?:offer(?:ed|ing|s)?|would\s+you\s+like|want\s+to\s+(?:enroll|enable|add|upgrade|subscribe|turn\s+on)|should\s+(?:i|we)\s+(?:decline|skip|enroll|enable|add))\b/iu;
+  if (upsellOfferRe.test(lastGrace) && !alreadyDeclinedUpsellRe.test(lastGrace) && (lastGrace.trim().endsWith("?") || upsellAskRe.test(lastGrace))) {
     return {
       kind: "conversational_reply",
       replyText: "No thanks, decline that offer and keep it one-time only.",
@@ -1101,8 +1115,8 @@ async function completeMfaInFrame(args: {
     }
     const labelsToTry =
       channel === "email"
-        ? ["Get an email", "Send an email", "Email me a code", "Send code", "Try a different method", "Choose another method"]
-        : ["Get a text", "Send a text", "Send code", "Try a different method", "Choose another method"];
+        ? ["Get an email", "Send an email", "Email me a code", "Get a code", "Send verification code", "Send code", "Try a different method", "Choose another method"]
+        : ["Get a text", "Get a code", "Send a text", "Send verification code", "Send code", "Try a different method", "Choose another method"];
     const clicked = await clickFirstVisibleLabelInFrame({
       page,
       frame,
@@ -1263,6 +1277,7 @@ async function respondToVisibleGracePrompt(args: {
   if (prompt.kind === "private_handoff") {
     await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
     const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
+    let mfaActed = false;
     if (agentInputs) {
       if (prompt.handoffKind === "oauth") {
         for (const childFrame of childFrames) {
@@ -1286,6 +1301,7 @@ async function respondToVisibleGracePrompt(args: {
               onEmailOtpRead,
             })
           ) {
+            mfaActed = true;
             break;
           }
         }
@@ -1342,6 +1358,17 @@ async function respondToVisibleGracePrompt(args: {
         }
       }
     }
+    if ((prompt.handoffKind === "mfa" || prompt.handoffKind === "otp") && !mfaActed) {
+      await sendGraceChatMessage({
+        page,
+        text: "I didn't see the verification control or code input on the screen yet — please check what is showing and tell me what to tap.",
+        humanMode,
+        charDelayMs: 35,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
+      return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0 };
+    }
     const doneMsg =
       prompt.handoffKind === "account_lookup" || prompt.handoffKind === "bank" || prompt.handoffKind === "card"
         ? "I entered those details privately on the website, please continue."
@@ -1392,18 +1419,50 @@ async function respondToVisibleGracePrompt(args: {
   return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
 }
 
+function rewriteOriginPrefix(rawUrl: string, reverseMap: ReadonlyMap<string, string>): string {
+  if (reverseMap.size === 0) return rawUrl;
+  const parsed = URL.parse(rawUrl);
+  if (!parsed) return rawUrl;
+  const mapped = reverseMap.get(parsed.origin);
+  if (!mapped) return rawUrl;
+  return `${mapped}${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+function remapStorageStateOrigins(
+  state: BrowserStorageState | undefined,
+  reverseMap: ReadonlyMap<string, string>,
+): BrowserStorageState | undefined {
+  if (!state || reverseMap.size === 0) return state;
+  return {
+    cookies: state.cookies,
+    origins: state.origins.map((entry) => ({
+      origin: reverseMap.get(entry.origin) ?? entry.origin,
+      localStorage: entry.localStorage,
+    })),
+  };
+}
+
 async function setupLoopbackProxies(args: {
   readonly targetUrl: string;
   readonly allowExtraOrigins?: readonly string[];
+  readonly skipLoopbackProxy?: boolean;
   readonly frameAncestorOrigin: string;
   readonly registerOriginProxy: (upstreamOrigin: string, proxyOrigin: string) => void;
-}): Promise<{ readonly launchUrl: string; readonly proxies: readonly LoopbackTlsProxy[] }> {
+}): Promise<{
+  readonly launchUrl: string;
+  readonly proxies: readonly LoopbackTlsProxy[];
+  readonly reverseOriginMap: ReadonlyMap<string, string>;
+}> {
+  const reverseOriginMap = new Map<string, string>();
+  if (args.skipLoopbackProxy) {
+    return { launchUrl: args.targetUrl, proxies: [], reverseOriginMap };
+  }
   const parsedTarget = URL.parse(args.targetUrl);
   const proxies: LoopbackTlsProxy[] = [];
   const originRewrites = new Map<string, string>();
   const isLoopbackHost = (hostname: string) => hostname === "127.0.0.1" || hostname === "localhost";
   if (!parsedTarget || !isLoopbackHost(parsedTarget.hostname)) {
-    return { launchUrl: args.targetUrl, proxies };
+    return { launchUrl: args.targetUrl, proxies, reverseOriginMap };
   }
   const primaryProxy = await startLoopbackTlsProxy(parsedTarget.origin, {
     frameAncestorOrigin: args.frameAncestorOrigin,
@@ -1411,6 +1470,7 @@ async function setupLoopbackProxies(args: {
   });
   proxies.push(primaryProxy);
   originRewrites.set(parsedTarget.origin, primaryProxy.proxyUrl);
+  reverseOriginMap.set(primaryProxy.proxyUrl, parsedTarget.origin);
   args.registerOriginProxy(parsedTarget.origin, primaryProxy.proxyUrl);
   const launchUrl = `${primaryProxy.proxyUrl}${parsedTarget.pathname}${parsedTarget.search}${parsedTarget.hash}`;
   for (const rawExtra of args.allowExtraOrigins ?? []) {
@@ -1422,9 +1482,10 @@ async function setupLoopbackProxies(args: {
     });
     proxies.push(extraProxy);
     originRewrites.set(parsedExtra.origin, extraProxy.proxyUrl);
+    reverseOriginMap.set(extraProxy.proxyUrl, parsedExtra.origin);
     args.registerOriginProxy(parsedExtra.origin, extraProxy.proxyUrl);
   }
-  return { launchUrl, proxies };
+  return { launchUrl, proxies, reverseOriginMap };
 }
 
 async function encodeWallClockVideo(args: {
@@ -1668,13 +1729,15 @@ async function finalizeAppSimWalkthrough(args: {
   readonly effectiveSecrets: readonly string[];
   readonly emailOtpReadViaGraceEmail: boolean;
   readonly emailLinkOpenedViaGraceEmail: boolean;
+  readonly reverseOriginMap: ReadonlyMap<string, string>;
+  readonly captureStorageState: () => Promise<BrowserStorageState | undefined>;
   readonly recorder?: WallClockVideoRecorder;
   readonly stateCapture?: StateCaptureSession;
   readonly closeContext: () => Promise<void>;
 }): Promise<AppSimWalkthroughResult> {
   const { options, entryMode, host, loopResult, startedAt, videoBasename, effectiveSecrets, recorder, stateCapture } = args;
   const telemetryBeforeClose = host.getTelemetry();
-  const finalUrl = telemetryBeforeClose.lastFrameUrl || options.url;
+  const finalUrl = rewriteOriginPrefix(telemetryBeforeClose.lastFrameUrl || options.url, args.reverseOriginMap);
   const transcriptCombined = loopResult.chatTranscript.map((m) => `${m.role}: ${m.text}`).join("\n");
   const graceReplies = loopResult.chatTranscript.filter((m) => m.role === "grace").map((m) => m.text).filter(Boolean);
   const lastGraceFinal = graceReplies.at(-1) ?? "";
@@ -1711,6 +1774,7 @@ async function finalizeAppSimWalkthrough(args: {
     });
   }
 
+  const storageState = remapStorageStateOrigins(await args.captureStorageState(), args.reverseOriginMap);
   await args.closeContext();
 
   const totalMs = Date.now() - startedAt;
@@ -1767,6 +1831,7 @@ async function finalizeAppSimWalkthrough(args: {
     darkPatternWarnings: [...new Set(telemetryBeforeClose.trajectory.flatMap((t) => t.darkPatternFlags))],
     piiLeakDetected,
     usage: telemetryBeforeClose.usage,
+    ...(storageState ? { storageState } : {}),
     ...(video ? { video } : {}),
     ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
     trajectory: telemetryBeforeClose.trajectory,
@@ -1839,9 +1904,10 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
     },
   });
 
-  const { launchUrl, proxies } = await setupLoopbackProxies({
+  const { launchUrl, proxies, reverseOriginMap } = await setupLoopbackProxies({
     targetUrl: options.url,
     ...(options.allowExtraOrigins ? { allowExtraOrigins: options.allowExtraOrigins } : {}),
+    ...(options.skipLoopbackProxy ? { skipLoopbackProxy: true } : {}),
     frameAncestorOrigin: host.appOrigin,
     registerOriginProxy: host.registerOriginProxy,
   });
@@ -1951,6 +2017,8 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
       effectiveSecrets: [...runtimeSecrets],
       emailOtpReadViaGraceEmail,
       emailLinkOpenedViaGraceEmail,
+      reverseOriginMap,
+      captureStorageState: () => context?.storageState?.().catch(() => undefined) ?? Promise.resolve(undefined),
       ...(recorder ? { recorder } : {}),
       ...(stateCapture ? { stateCapture } : {}),
       closeContext: async () => {

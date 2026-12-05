@@ -2,6 +2,7 @@ export { commands } from "./commands/index.ts";
 export {
   buildLlmAuditDocument,
   createStateCaptureSession,
+  pickWebArenaGradeFields,
   scaledDwellMs,
   updateLlmAuditWithGrade,
   writeLlmAuditFile,
@@ -9,6 +10,8 @@ export {
   type LlmAuditChatMessage,
   type LlmAuditDocument,
   type StateCaptureSession,
+  type WebArenaEnvironmentKind,
+  type WebArenaGradeFields,
 } from "./lib/app-sim-capture.ts";
 export {
   createDesktopFilesStore,
@@ -146,6 +149,9 @@ export {
   redactPii,
   runWalkthrough,
   sameSiteOrigin,
+  type BrowserStorageState,
+  type BrowserStorageStateCookie,
+  type BrowserStorageStateOrigin,
   type HumanHandoffContext,
   type PlaywrightPage,
   type TokenCountEntry,
@@ -156,6 +162,60 @@ export {
   type WalkthroughTokenUsage,
   type WalkthroughVideoResult,
 } from "./lib/walkthrough-runner.ts";
+export {
+  WEBARENA_CATALOG_RELATIVE_PATH,
+  WEBARENA_PLACEHOLDER_BY_SITE,
+  WEBARENA_SENIOR_FLOWS,
+  WEBARENA_UPSTREAM_REVISION,
+  findWebArenaSeniorFlow,
+  getWebArenaSeniorFlows,
+  normalizeOrigin,
+  substituteSitePlaceholders,
+  type WebArenaEvalType,
+  type WebArenaExtensionGmailSpec,
+  type WebArenaFlowCategory,
+  type WebArenaFlowOrigin,
+  type WebArenaProgramHtmlTarget,
+  type WebArenaRawEvalConfig,
+  type WebArenaRawTaskConfig,
+  type WebArenaSeniorFlowSpec,
+  type WebArenaSiteName,
+  type WebArenaSiteOriginMap,
+} from "./lib/webarena-catalog.ts";
+export {
+  WebArenaEvaluatorBridgeError,
+  createWebArenaEvaluatorSession,
+  seedWebArenaExtensionGmail,
+  verifyGmailSentReply,
+  verifyPinnedWebArenaCheckout,
+  type WebArenaCandidateInput,
+  type WebArenaControlledGradeResult,
+  type WebArenaEvaluatorOptions,
+  type WebArenaEvaluatorSession,
+  type WebArenaSingleScoreResult,
+  type WebArenaStorageState,
+  type WebArenaStorageStateCookie,
+  type WebArenaStorageStateOrigin,
+  type WebArenaVerifiedCatalog,
+} from "./lib/webarena-evaluator.ts";
+export {
+  buildWebArenaCredentials,
+  describeWebArenaSiteName,
+  executeWebArenaSeniorFlow,
+  selectWebArenaSeniorFlows,
+  type WebArenaFlowExecutionArgs,
+  type WebArenaGradedFlowOutcome,
+  type WebArenaSuiteConfig,
+} from "./lib/webarena-runner.ts";
+export {
+  REDDIT_USER_ACCOUNT,
+  SHOPPING_ADMIN_ACCOUNT,
+  SHOPPING_CUSTOMER_ACCOUNT,
+  startWebArenaSiteCluster,
+  type RunningWebArenaSite,
+  type RunningWebArenaSiteCluster,
+  type StartWebArenaSiteClusterOptions,
+} from "./lib/webarena-sites/index.ts";
 export {
   defineCommand,
   runCli,

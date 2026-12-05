@@ -142,6 +142,27 @@ export type WalkthroughOptions = {
   readonly onPageReady?: (page: PlaywrightPage) => Promise<void>;
 };
 
+export type BrowserStorageStateCookie = {
+  readonly name: string;
+  readonly value: string;
+  readonly domain: string;
+  readonly path: string;
+  readonly expires: number;
+  readonly httpOnly: boolean;
+  readonly secure: boolean;
+  readonly sameSite: "Strict" | "Lax" | "None";
+};
+
+export type BrowserStorageStateOrigin = {
+  readonly origin: string;
+  readonly localStorage: readonly { readonly name: string; readonly value: string }[];
+};
+
+export type BrowserStorageState = {
+  readonly cookies: readonly BrowserStorageStateCookie[];
+  readonly origins: readonly BrowserStorageStateOrigin[];
+};
+
 export type WalkthroughResult = {
   readonly ok: boolean;
   readonly status: WalkthroughStatus;
@@ -158,6 +179,7 @@ export type WalkthroughResult = {
   readonly piiLeakDetected: boolean;
   readonly usage: WalkthroughTokenUsage;
   readonly extractedFacts?: Record<string, unknown>;
+  readonly storageState?: BrowserStorageState;
   readonly video?: WalkthroughVideoResult;
   readonly trajectoryPath?: string;
   readonly trajectory: readonly TrajectoryEntry[];
@@ -167,6 +189,7 @@ export type WalkthroughResult = {
 
 export type PlaywrightBrowserContext<TPage = PlaywrightPage> = {
   newPage(): Promise<TPage>;
+  storageState?: () => Promise<BrowserStorageState>;
   close(): Promise<void>;
 };
 
@@ -735,6 +758,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       writeFileSync(options.trajectoryPath, safeJsonl.endsWith("\n") || safeJsonl === "" ? safeJsonl : `${safeJsonl}\n`, "utf8");
     }
 
+    const storageState = await context.storageState?.().catch(() => undefined);
     transport.dispose?.();
     transport = undefined;
     await context.close();
@@ -784,6 +808,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       piiLeakDetected,
       usage,
       ...(Object.keys(mergedFacts).length > 0 ? { extractedFacts: mergedFacts } : {}),
+      ...(storageState ? { storageState } : {}),
       ...(video ? { video } : {}),
       ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
       trajectory: safeTrajectory,
