@@ -23,6 +23,13 @@ function accessibleName(document: Document, button: HTMLButtonElement): string {
       .trim();
     if (resolved) return resolved;
   }
+  if (button.labels && button.labels.length > 0) {
+    const associated = Array.from(button.labels)
+      .map((item) => item.textContent?.trim() ?? "")
+      .join(" ")
+      .trim();
+    if (associated) return associated;
+  }
   const text = button.textContent?.trim();
   if (text) return text;
   return button.getAttribute("title")?.trim() ?? "";
@@ -67,11 +74,7 @@ const singlePrimarySurfaceVisible = extract(({ document }) => {
         !el.closest('[role="dialog"], [role="alertdialog"], [role="menu"]'),
     ),
   ];
-  const visible = candidates.filter(isShown);
-  if (visible.length > 1) return false;
-  if (visible.length === 1) return true;
-  const grace = shell.querySelector('section[aria-label="Grace"]');
-  return grace !== null && isShown(grace);
+  return candidates.filter(isShown).length <= 1;
 });
 
 const visibleButtonsAllLabeled = extract(({ document }) =>

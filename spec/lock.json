@@ -1,6 +1,44 @@
 {
   "version": 1,
   "specs": {
+    "spec/kinds/agentAction.md": {
+      "@document": [
+        "4604ad7cea31"
+      ],
+      "## An agent action": [
+        "e3b0c44298fc"
+      ],
+      "An agent action / An agent action names one transition, one sender and whether it is irreversible": [
+        "e3b0c44298fc",
+        "e5a24fe2051f",
+        "d7b24eda66f2"
+      ],
+      "An agent action / Every agent action has a non-empty name": [
+        "e3b0c44298fc",
+        "afc1578dc886",
+        "2becabe0999d"
+      ],
+      "An agent action / Every agent action drives a transition of its machine": [
+        "e3b0c44298fc",
+        "44e87e98e5d1",
+        "2becabe0999d"
+      ],
+      "An agent action / Every agent action's sender is admitted by its transition's guard": [
+        "e3b0c44298fc",
+        "d6da5fb5f273",
+        "2becabe0999d"
+      ],
+      "An agent action / Irreversible agent actions never run as an assistant-only sender": [
+        "e3b0c44298fc",
+        "a20829e38e48",
+        "2becabe0999d"
+      ],
+      "An agent action / No two agent actions in the project share a name": [
+        "e3b0c44298fc",
+        "d5ba426338c7",
+        "2becabe0999d"
+      ]
+    },
     "spec/app/accounts.md": {
       "@document": [
         "dc33d9cab45c"
@@ -84,6 +122,11 @@
         "e3b0c44298fc",
         "667664530f27",
         "307d8954bf5b"
+      ],
+      "Story: Choose what each email brings and take it off the tablet / Grace's routed inbox filter action binds an admitted accounts step": [
+        "e3b0c44298fc",
+        "f54e64aef61e",
+        "cd0ab51a4c6f"
       ]
     },
     "spec/app/shell.md": {
@@ -1176,6 +1219,11 @@
         "0e555d888045",
         "05f6ff80ef47",
         "ec5b2a0bf4c1"
+      ],
+      "Story: Write or reply and confirm before sending / Grace's routed mail actions bind only admitted mailbox steps": [
+        "e3b0c44298fc",
+        "246f11172b69",
+        "565927be7554"
       ]
     },
     "spec/app/calendar.md": {
@@ -1759,6 +1807,11 @@
         "15fa6f80ad86",
         "d8067942b66c",
         "ecfa1d6249d4"
+      ],
+      "Story: Wait for my answer to a website / Grace's routed workspace actions bind only admitted host steps": [
+        "e3b0c44298fc",
+        "b115b22d97c1",
+        "696ecbbac884"
       ]
     },
     "spec/app/actuation.md": {
@@ -1935,6 +1988,11 @@
         "e3b0c44298fc",
         "e4ff8f19e67d",
         "85cab19632e1"
+      ],
+      "Story: Say yes to exactly what Grace proposes for my calendar / Grace's routed proposal actions bind only admitted proposal steps": [
+        "e3b0c44298fc",
+        "3f069a4f1149",
+        "05f0305cf8c3"
       ]
     },
     "spec/app/calendars.md": {
@@ -2960,57 +3018,67 @@
     },
     "spec/cloud/index.md": {
       "@document": [
-        "1408c5dd6821"
+        "b4b14bf8f9bd"
       ],
       "## Domain": [
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "0280bcf7dfde",
-        "fea9680a14ce"
+        "05d29d7c8998",
+        "8120d7095eca"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
         "e3b0c44298fc",
-        "9d5c15327aa9",
-        "72f81b8deba1"
+        "7aa64f049e4d",
+        "6869f8a74300"
       ],
       "## Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud": [
-        "59c228b307ca"
+        "cc23e7ccced6"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, and cloud speech": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, cloud speech, session management, Google actions, and decisions": [
         "e3b0c44298fc",
-        "1fd6ea1357b4",
-        "72f81b8deba1"
+        "dc178d36fd92",
+        "6869f8a74300"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Public callers request and verify email and SMS sign-in codes": [
+        "e3b0c44298fc",
+        "15a8c8123608",
+        "6869f8a74300"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Stripe delivers billing webhooks at its registered route": [
         "e3b0c44298fc",
         "fdb415186f4a",
-        "72f81b8deba1"
+        "6869f8a74300"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Chat turns and webhooks only advance through their own routes": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Chat turns, webhooks, and decisions only advance through their own routes": [
         "e3b0c44298fc",
-        "07c63b5f612f",
-        "72f81b8deba1"
+        "e1ea2368a43f",
+        "6869f8a74300"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, and webhooks are all reachable": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, webhooks, auth challenges, session actions, Google actions, and decisions are all reachable": [
         "e3b0c44298fc",
-        "9ad90f0f5589",
-        "72f81b8deba1"
+        "1fb64776f708",
+        "6869f8a74300"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve asset links, callbacks, approval pages, billing limits, and file scopes": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve asset links, callbacks, approval pages, auth metadata, billing, file scopes, and Google reads": [
         "e3b0c44298fc",
-        "54f44b428637",
+        "a74c88e3122a",
         "e5a159acca1d"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [
         "e3b0c44298fc",
-        "c94402f2d3a5",
-        "47d069f77ab1"
+        "8dfca4db0cd0",
+        "cb94ebd993ca"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Public sign-in challenge routes accept public callers": [
+        "e3b0c44298fc",
+        "1be3235af24d",
+        "cb94ebd993ca"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Billing webhook delivery requires the Stripe webhook sender": [
         "e3b0c44298fc",
         "97ea97b3eaee",
-        "47d069f77ab1"
+        "cb94ebd993ca"
       ],
       "## Story: Keep browser session tokens secret at the cloud gateway": [
         "1a560bbcc410"
@@ -3018,6 +3086,13 @@
       "Story: Keep browser session tokens secret at the cloud gateway / Browser session tokens are secret and only leave through named egress sinks": [
         "e3b0c44298fc",
         "3b0d0cc11834"
+      ],
+      "## Story: Keep inference cache credentials secret at the cloud gateway": [
+        "c0a25f37ceb8"
+      ],
+      "Story: Keep inference cache credentials secret at the cloud gateway / Inference cache tokens are secret and only leave into cache bindings": [
+        "e3b0c44298fc",
+        "2605337e4d4c"
       ]
     },
     "spec/index.md": {
