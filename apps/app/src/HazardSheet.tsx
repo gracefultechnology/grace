@@ -1,4 +1,4 @@
-// spec/shared/careCircle.md, "Story: Tell Susan about a problem at home"; spec/shared/careCircle.md, "Story: Ask Susan for help"
+// spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "A fall or a call for help alerts Susan's phone the same way"
 import { type HazardKind, alertLine, alertOf, homePaused } from "@repo/shared";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, PageHeading, PageText, Panel } from "@repo/ui";
 import { Droplets, Flame, ShieldAlert, Wind } from "lucide-react";

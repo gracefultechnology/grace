@@ -66,7 +66,7 @@ effect function post(path: string, body: unknown, shred = false) {
   ))
 }
 
-describe('The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographically shred a household\'s H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")', () => {
+describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")`, () => {
   it.effect("migrates as an owner that cannot bypass RLS, holds the audit chain, and a shred empties every household table", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       try ownDatabase()

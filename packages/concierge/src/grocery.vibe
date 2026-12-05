@@ -1,4 +1,4 @@
-// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Only the person's own tap, or a caregiver's in the Companion, starts checkout"; spec/concierge/groceryAndErrands.md, "An order counts as placed only on the store's confirmation, and moves on only on what is observed"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"
+// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Only the person's own tap starts checkout, on the store's page on her tablet"; spec/concierge/groceryAndErrands.md, "An order counts as placed only on the store's confirmation, and moves on only on what is observed"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"
 import type { Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {

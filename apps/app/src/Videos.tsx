@@ -1,4 +1,4 @@
-// spec/app/videos.md, "Story: Watch family clips and saved shows"; spec/app/videos.md, "Captions are on unless she turns them off"; spec/app/videos.md, "The end screen's Next names the video that comes next, and there is none after the last"
+// spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Captions are on unless she turns them off"; spec/app/videos.md, "The end screen's Next names the video that comes next, and there is none after the last"
 import { Alert, AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { Clapperboard, Pause, Play, RotateCcw, Subtitles, Video, WifiOff, X } from "lucide-react";
 import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";

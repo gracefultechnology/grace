@@ -497,7 +497,7 @@ it("Use the website under Grace's controls", async () => {
   await expect.poll(() => native.calls("destroySurface")).toMatchObject([{ id: "tab-1" }]);
   await backToHomeThenLeaveToAndroid();
 
-  // spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until she signs out of all websites after one confirmation"
+  // spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"
   // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace": what covers a
   // page that may still be shown, Settings or Home, is drawn once the host routes it.
   const tapRouted = async (name: string) => {

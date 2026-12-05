@@ -1,4 +1,4 @@
-// spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/shared/careCircle.md, "Story: Tell Susan about a problem at home"
+// spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 import type { Category, JobPhase } from "@repo/concierge";
 import { homePaused, visitPaused } from "@repo/shared";
 import { Alert, AppWindow, Button, Input, ListRow, PageHeading, Panel, SignalBadge } from "@repo/ui";

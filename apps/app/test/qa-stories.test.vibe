@@ -313,7 +313,7 @@ describe("Grace story-driven QA coverage", () => {
     })
   })
 
-  // spec/app/notices.md, "Story: Hear a notice when I ask"
+  // spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"
   it.effect("notices speaks aloud only when requested by the person", () => effect {
     provide Notices.machine() {
       const m = try Notices.Machine
@@ -491,7 +491,7 @@ describe("Grace story-driven QA coverage", () => {
     })
   })
 
-  // spec/app/taskCalendar.md, "Story: Add my booked visit to my calendar"
+  // spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
   it.effect("taskCalendar records only confirmed booked visits with matching time", () => effect {
     const daySpan = startDay(1000)
     try Effect.try(() => {

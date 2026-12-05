@@ -1,4 +1,4 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch family clips and saved shows"; spec/shared/benefits.md, "Story: Answer questions and see what may help me"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan about a problem at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
@@ -101,7 +101,7 @@ it("Reminders due actions, adding a reminder, and Medicine refills", async () =>
   expect(snap.medicines.meds[0]?.daysSupplyRemaining).toBeGreaterThan(5);
 });
 
-// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch family clips and saved shows"
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
 it("Music inline Home control, Music stations, and Videos playback", async () => {
   await mountOnline();
 
@@ -129,7 +129,7 @@ it("Music inline Home control, Music stations, and Videos playback", async () =>
   await expect.element(page.getByRole("button", { name: "Video call Susan" })).toBeVisible();
 });
 
-// spec/shared/benefits.md, "Story: Answer questions and see what may help me"; spec/app/files.md, "Story: Find and open something I saved"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan about a problem at home"
+// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/files.md, "Story: Find and open something I saved"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 it("Benefits, Documents, Rides, Delivery, Services, and Home hazard sheet", async () => {
   const enclave = fakeEnclave();
   await mountOnline({ native: false, care: { enclave: enclave.client } });

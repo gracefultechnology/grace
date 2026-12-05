@@ -1,4 +1,4 @@
-// spec/shared/benefits.md, "Story: Answer questions and see what may help me"; spec/shared/benefits.md, "Story: Prepare and send an application with my own tap"; spec/shared/benefits.md, "Story: Keep answers honest and hide Benefits while sharing my screen"
+// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/benefits.md, "Story: Apply only with my own tap"; spec/shared/benefits.md, "Story: Let my caregiver help with benefits"
 import {
   type Benefits as BenefitsState,
   type FactValue,

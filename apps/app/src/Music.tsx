@@ -1,4 +1,4 @@
-// spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Music pauses when a call or video starts and resumes only on her tap"
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "One sound at a time: a video pauses the radio, and the radio stays paused after it"
 import { Alert, AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
 import { Music as MusicIcon, Pause, Play, Radio, Square, WifiOff } from "lucide-react";
 import { useState } from "react";

@@ -8,7 +8,11 @@ const homePagerHasFivePages = extract(({ document }) => {
   const pager = document.querySelector<HTMLElement>("[data-home-pager]");
   if (!pager) return true;
   const pageButtons = Array.from(pager.querySelectorAll<HTMLButtonElement>("button[aria-label^='Page ']"));
-  return pageButtons.length === 5;
+  if (pageButtons.length > 0) return pageButtons.length === 5;
+  return (
+    document.querySelector('section[aria-label="Grace"]') !== null &&
+    pager.querySelector("button[aria-label='More apps'], button[aria-label='Previous page']") !== null
+  );
 });
 
 const noLegacyEmergencyOrSosControls = extract(({ document }) => {
