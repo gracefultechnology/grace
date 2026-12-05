@@ -1098,6 +1098,7 @@ const reviewStepHeadingPattern = /^(?:review\b|confirm\s+(?:your\s+)?(?:payment|
 const wizardStepPattern = /\bstep\s+(\d+)\s+of\s+(\d+)\b/iu
 const intermediateWizardTextPattern = /\b(?:before\s+you\s+go|need\s+a\s+break|pause\s+instead|are\s+you\s+sure\s+you\s+want\s+to\s+(?:cancel|close|delete))\b/iu
 const intermediateWizardControlPattern = /\b(?:continue\s+to\s+(?:cancel(?:lation)?|final\s+confirmation|review|checkout|payment|next\s+step)|proceed\s+to\s+(?:cancel(?:lation)?|final\s+confirmation|review|checkout))\b/iu
+const prePaymentControlPattern = /^(?:make\s+(?:a\s+)?payment|pay\s+(?:bill|now|card|invoice|balance|installment)|proceed\s+to\s+(?:checkout|payment)|continue\s+to\s+(?:checkout|payment))$/iu
 const authRedirectHeadingPattern = /\b(?:sign\s+in|log\s+in|login|verify\s+(?:your\s+)?identity|two[- ]factor|2fa)\b/iu
 const authRedirectPathPattern = /\/(?:login|signin|sign-in|log-in|auth\/(?:login|verify))\b/iu
 const referencePattern = /(?:confirmation|reference|ref|receipt|order|booking|appointment|transaction|payment)\s*(?:#|no\.?|number|id|code)?\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9][A-Z0-9-]{3,24})\b/iu
@@ -1126,6 +1127,7 @@ function isUnsubmittedIntermediatePage(after: RedactedPageSummary, visible: stri
   if (stepMatch !== null && Number(stepMatch[1]) < Number(stepMatch[2])) return true
   if (intermediateWizardTextPattern.test(visible)) return true
   if (after.controls.some((control) => control.inReach && intermediateWizardControlPattern.test(control.label))) return true
+  if (!hasPositive && after.controls.some((control) => control.inReach && prePaymentControlPattern.test(control.label))) return true
   return !hasPositive && after.controls.some((control) => control.consequence === "Commit" && control.inReach)
 }
 

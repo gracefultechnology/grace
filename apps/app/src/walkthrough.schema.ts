@@ -802,6 +802,23 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
   return lines
 }
 
+const authCheckboxPattern = /\b(?:authori[sz]e|agree|certif(?:y|ies)|consent|acknowledge|terms\s+(?:and|&)\s+conditions)\b/iu
+const upsellCheckboxPattern = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|paperless|marketing|newsletter|promotional|offers?|sms|text\s+(?:alerts?|reminders?)|subscribe|protection\s+plan|roadside|umbrella|add-?on)\b/iu
+
+/** @throws {never} */
+export function findUncheckedAuthorizationCheckbox(summary: RedactedPageSummary | undefined): RedactedControl | undefined {
+  if (summary === undefined) return undefined
+  return summary.controls.find((control) =>
+    control.inReach &&
+    control.role === "checkbox" &&
+    control.consequence === "PersonOnly" &&
+    /\bunchecked\b/u.test(control.state) &&
+    authCheckboxPattern.test(control.label) &&
+    !upsellCheckboxPattern.test(control.label) &&
+    control.darkPatterns.length === 0,
+  )
+}
+
 /** @throws {never} */
 export function extractKeyPageDetails(summary: RedactedPageSummary): readonly string[] {
   const out: string[] = []

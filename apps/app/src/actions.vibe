@@ -26,7 +26,7 @@ import { Mail } from "./mail.vibe"
 import type { Remind } from "./reply.schema.ts"
 import { dayNumber } from "./schedule.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
-import { isRoutineProgressLabel, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
+import { findUncheckedAuthorizationCheckbox, isRoutineProgressLabel, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
 import { buildWalkthroughReview, Walkthrough, type WalkthroughStepOutcome } from "./walkthrough.vibe"
 
 type HostWorkspaceEvent = SentBy<WorkspaceEvent, typeof workspaceAdmits, "Host">
@@ -350,6 +350,13 @@ effect function performWalkthroughAction(
       if (targetInfo.consequence === "PersonOnly" ||
           (targetInfo.consequence === "Routine" && matchedControl !== undefined && isRoutineProgressLabel(matchedControl.label))) {
         return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "click", target: resolvedId }), false)
+      }
+      const uncheckedAuth = findUncheckedAuthorizationCheckbox(summaryPage)
+      if (uncheckedAuth !== undefined) {
+        return {
+          outcome: "OwnerRefused",
+          detail: `Required authorization checkbox [${uncheckedAuth.id}] “${uncheckedAuth.label}” is still unchecked — emit guide targeting "${uncheckedAuth.id}" and ask the person to check “${uncheckedAuth.label}” before calling stageCommitment.`,
+        }
       }
       const review = buildWalkthroughReview({
         workspace: latest,

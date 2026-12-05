@@ -9,7 +9,7 @@ import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, 
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
-import { formatRedactedPageLines, incompatibleOperationReason, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { findUncheckedAuthorizationCheckbox, formatRedactedPageLines, incompatibleOperationReason, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent } from "../src/context.vibe"
@@ -1138,6 +1138,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let checkedRadioClickRefused = false
   let inlineFieldSplitPreservesConfirmation = false
   let trailingAccountLabelStillRedacted = false
+  let uncheckedAuthBoxDetected = false
   let confirmationNotMaskedByAccountLine = false
   let reviewBtnConsequence: string | undefined = undefined
   let nextReviewConsequence: string | undefined = undefined
@@ -1243,6 +1244,25 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     inlineFieldSplitPreservesConfirmation = splitConfirmed.includes("89346515") && !splitConfirmed.includes("2048106") && splitConfirmed.includes("*******")
     const trailingAcct = try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels("12345678 Account number."), passwords: [] })))
     trailingAccountLabelStillRedacted = !trailingAcct.includes("12345678") && trailingAcct.includes("********")
+    const authBoxSummary = summarizeRedactedPage(Schema.decodeUnknownSync(LinkObservation)({
+      documentId: "doc-authbox",
+      frameScope: "main",
+      result: {
+        snapshotId: "snap-authbox",
+        url: `${baseOrigin}/renewal`,
+        complete: true,
+        readyState: "complete",
+        title: "Renewal",
+        text: "Renewal",
+        domRevision: 1,
+        blockers: [],
+        elements: [
+          { id: "e-sms", tag: "input", type: "checkbox", role: "checkbox", label: "Send SMS reminder", checked: false, href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#sms", consequence: "commit" },
+          { id: "e-auth", tag: "input", type: "checkbox", role: "checkbox", label: "I authorize processing this payment", checked: false, href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#auth", consequence: "commit" },
+        ],
+      },
+    }), `${baseOrigin}/renewal`)
+    uncheckedAuthBoxDetected = findUncheckedAuthorizationCheckbox(authBoxSummary)?.id === "e-auth" && findUncheckedAuthorizationCheckbox(homeSummary) === undefined
     invalidSelectKind = (try guide.step({ operation: "select", target: "e-deductible", option: "$9,999 Deductible" })).kind
     phaseAfterInvalidSelect = (try desk.get()).execution.phase
     toReviewKind = (try guide.step({ operation: "click", target: "e-review-btn" })).kind
@@ -1404,6 +1424,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     checkedRadioClickRefused,
     inlineFieldSplitPreservesConfirmation,
     trailingAccountLabelStillRedacted,
+    uncheckedAuthBoxDetected,
     confirmationNotMaskedByAccountLine,
     invalidSelectKind,
     phaseAfterInvalidSelect,
@@ -1484,6 +1505,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     checkedRadioClickRefused: true,
     inlineFieldSplitPreservesConfirmation: true,
     trailingAccountLabelStillRedacted: true,
+    uncheckedAuthBoxDetected: true,
     confirmationNotMaskedByAccountLine: true,
     invalidSelectKind: "Refused",
     phaseAfterInvalidSelect: "Observed",
