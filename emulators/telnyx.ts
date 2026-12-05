@@ -75,7 +75,7 @@ export async function createTelnyxEmulator(
           body: JSON.stringify(payload),
         });
         const text = await upstream.text();
-        let parsed: unknown = text;
+        let parsed: unknown;
         try {
           parsed = JSON.parse(text) as unknown;
         } catch {

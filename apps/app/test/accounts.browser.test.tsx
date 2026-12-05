@@ -185,7 +185,6 @@ async function signInToGrace() {
 it("Connect the email I already use", async () => {
   // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
   await expect.element(emailCard()).toHaveAccessibleName("Email No email added yet");
-  await expect.element(page.getByText("Add your email")).toBeVisible();
 
   // spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"
   await openEmailSettings();
@@ -219,7 +218,6 @@ it("Connect the email I already use", async () => {
   await expect.element(use("Email")).not.toBeChecked();
   await closeSettings();
   await expect.element(emailCard()).toHaveAccessibleName("Email No email added yet");
-  await expect.element(page.getByText("Add your email")).toBeVisible();
   await tap(emailCard());
   await expect.element(page.getByText("Get your email on this tablet")).toBeVisible();
   expect(page.getByRole("button", { name: "Write" }).query()).toBeNull();

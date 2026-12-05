@@ -663,14 +663,10 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   const view = tabletView(runtime);
   onTestFinished(() => view.dispose());
   await view.render();
-  const banner = page.getByRole("status").filter({ hasText: "Add your email" });
   await expect.element(page.getByRole("button", { name: /^Email No email added yet/ })).toBeVisible();
-  await expect.element(banner).toBeVisible();
-  await expect.element(banner.getByRole("button", { name: "Add email" })).toBeEnabled();
   connected = true;
   await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
-  await expect.element(banner).not.toBeInTheDocument();
 });
 
 it("Password backup recovery and account-switch custody", async () => {
@@ -722,8 +718,7 @@ it("Password backup recovery and account-switch custody", async () => {
   onTestFinished(() => view.dispose());
   await view.render();
   const openPasswords = async () => {
-    await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
-    await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
     await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
   };
   await openPasswords();

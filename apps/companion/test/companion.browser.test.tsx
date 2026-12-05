@@ -1,5 +1,6 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
 import { Effect, Layer, Schema } from "effect";
+import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -69,17 +70,25 @@ async function mountCompanion(options: CompanionOptions = {}) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const runtime = createCompanionRuntime(options);
+  const primed = await primeCompanion(runtime);
   const root = createRoot(container);
-  root.render(<App companion={await primeCompanion(runtime)} />);
+  await act(() => {
+    root.render(<App companion={primed} />);
+    return Promise.resolve();
+  });
   onTestFinished(async () => {
-    root.unmount();
+    await act(() => {
+      root.unmount();
+      return Promise.resolve();
+    });
     container.remove();
     await runtime.dispose();
   });
   return runtime;
 }
 
-it(`A fresh launch invents nothing (spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word")`, async () => {
+// spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"
+it("A fresh launch invents nothing", async () => {
   const runtime = await mountCompanion();
 
   const shown: string[] = [];
@@ -96,22 +105,29 @@ it(`A fresh launch invents nothing (spec/companion/index.md, "Every screen names
   expect(vault).toMatchObject({ attestation: "AttestationPending", biometricUnlocked: false, vaultSessionActive: false });
 });
 
-it('A browser build refuses (spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once")', async () => {
+// spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"
+it("A browser build refuses Face ID", async () => {
   await mountCompanion({ session: connectedAs("PrimaryCaregiver") });
   await page.getByRole("button", { name: /^People/ }).click();
   await page.getByRole("button", { name: "Unlock with Face ID" }).click();
   await expect.element(page.getByText("This isn't available on this device.")).toBeVisible();
 });
 
-it('Exercises all 3 companion tabs end to end (spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent")', async () => {
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
+it("Exercises all 3 companion tabs end to end", async () => {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
   });
 
-  const navButtons = document.querySelectorAll<HTMLButtonElement>("nav[aria-label='Companion navigation'] button[data-route]");
-  expect(Array.from(navButtons).map((btn) => btn.dataset.route)).toEqual(["home", "calendar", "people"]);
+  await expect
+    .poll(() =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("nav[aria-label='Companion navigation'] button[data-route]")).map(
+        (btn) => btn.dataset.route,
+      ),
+    )
+    .toEqual(["home", "calendar", "people"]);
 
   await expect.element(page.getByText("No report from her tablet yet")).toBeVisible();
   expect(document.body.textContent).not.toMatch(/\d%|Offline|Battery/);

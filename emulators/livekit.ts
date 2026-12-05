@@ -143,7 +143,7 @@ export async function createLiveKitEmulator(
         head,
         onText: (data, sock) => {
           state.signalingEvents.push(data);
-          let kind = "signal";
+          let kind: string;
           try {
             const parsed = asRecord(JSON.parse(data) as unknown);
             kind = asString(parsed?.type) ?? "signal";

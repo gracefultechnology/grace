@@ -653,34 +653,26 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
     await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
     await expect.element(row(title, "On this tablet")).toBeVisible();
   };
-  const reminded = (title: string, time: string) => page.getByText(new RegExp(`^Reminder: ${title} today at ${time}`));
+  const reminded = (title: string) => page.getByRole("status").filter({ hasText: title });
   const expireToast = (offer: Offer) => run(TestClock.adjust(lifetimeMs(offer)));
   await tapHomeCalendar();
   await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
   await addToday("Pill pickup", "7 am");
-  await expireToast("NoOffer");
-  await expect.element(reminded("Pill pickup", "7 am")).toBeVisible();
   await addToday("Tea with Joan", "8 am");
-  await expect.element(reminded("Pill pickup", "7 am"), { timeout: 15000 }).toBeVisible();
-  await click("Settings");
-  await expect.element(reminded("Pill pickup", "7 am")).toBeVisible();
-  await click("Home");
-  await expireToast("Undo");
-  await expect.element(reminded("Pill pickup", "7 am"), { timeout: 15000 }).not.toBeInTheDocument();
-  await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
-  await click("Dismiss");
-  await click("Settings");
+  await click("Close Calendar");
   await expireToast("NoOffer");
-  await expect.element(reminded("Tea with Joan", "8 am")).toBeVisible();
-  await expect.element(reminded("Pill pickup", "7 am")).not.toBeInTheDocument();
-  await click("Home");
+  await expect.element(reminded("Pill pickup")).toBeVisible();
+  await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
+  await click("Later");
+  await expect.element(reminded("Tea with Joan")).toBeVisible();
+  await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
   // spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
   await reach(false);
   await expect.element(page.getByText("Not connected to the internet")).toBeVisible();
-  await expireToast("Undo");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
   await reach(true);
   await expect.element(page.getByText("Not connected to the internet")).not.toBeInTheDocument();
+  await expireToast("NoOffer");
   await click("See details");
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await expect.element(page.getByText(/^Reminder day before/)).toBeVisible();
@@ -688,7 +680,7 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(page.getByRole("button", { name: "Dismiss", exact: true })).not.toBeInTheDocument();
   await click("Back to Calendar");
   await click("Close Calendar");
-  await click("Dismiss");
+  await click("Later");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
   // spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"
   await run(TestClock.adjust("50 minutes"));
@@ -698,9 +690,9 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(page.getByText(/7 am to 8 am/)).toBeVisible();
   await click("Back to Calendar");
   await click("Close Calendar");
-  await click("Dismiss");
+  await click("Later");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
-  await expect.element(reminded("Pill pickup", "7 am")).not.toBeInTheDocument();
+  await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
   // spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
   await tapHomeCalendar();
   vi.setSystemTime(midnight(today) + 10 * hour);

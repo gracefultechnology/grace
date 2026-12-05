@@ -13,7 +13,7 @@ import "../src/main.css";
 
 actOnScreen();
 
-async function setOnline(runtime: ReturnType<typeof ManagedRuntime.make>) {
+async function setOnline(runtime: ManagedRuntime.ManagedRuntime<Workspaces, never>) {
   await act(() =>
     runtime.runPromise(
       Effect.gen(function* () {
@@ -49,7 +49,8 @@ async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: 
   await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
 }
 
-it('Video calling lifecycle, RailCallTile on Home, and People who help Settings (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen")', async () => {
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+it("Video calling lifecycle, RailCallTile on Home, and People who help Settings", async () => {
   const enclave = fakeEnclave();
   await mountOnline({ native: false, care: { enclave: enclave.client } });
 
@@ -78,13 +79,14 @@ it('Video calling lifecycle, RailCallTile on Home, and People who help Settings 
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/calling")).toBe(true);
 });
 
-it('Reminders due actions, adding a reminder, and Medicine refills (spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap")', async () => {
+// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
+it("Reminders due actions, adding a reminder, and Medicine refills", async () => {
   const runtime = await mountOnline();
 
   await openHomeApp(2, /^Reminders\b/, "Reminders");
 
   await act(() => userEvent.click(page.getByRole("button", { name: "I did it" })));
-  await expect.element(page.getByText(/Done just now/)).toBeVisible();
+  await expect.element(page.getByText(/Done just now/).first()).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Add" })));
   await act(() => userEvent.type(page.getByLabelText("What"), "Afternoon stretch"));
@@ -99,7 +101,8 @@ it('Reminders due actions, adding a reminder, and Medicine refills (spec/app/cal
   expect(snap.medicines.meds[0]?.daysSupplyRemaining).toBeGreaterThan(5);
 });
 
-it('Music inline Home control, Music app stations, and Videos playback with captions and end screen (spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch family clips and saved shows")', async () => {
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch family clips and saved shows"
+it("Music inline Home control, Music stations, and Videos playback", async () => {
   await mountOnline();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
@@ -126,7 +129,8 @@ it('Music inline Home control, Music app stations, and Videos playback with capt
   await expect.element(page.getByRole("button", { name: "Video call Susan" })).toBeVisible();
 });
 
-it('Benefits screening, Photos vs Documents split, Rides, Delivery, Services, What Grace remembers, and Home hazard safety sheet (spec/shared/benefits.md, "Story: Answer questions and see what may help me"; spec/app/files.md, "Story: Find and open something I saved"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan about a problem at home")', async () => {
+// spec/shared/benefits.md, "Story: Answer questions and see what may help me"; spec/app/files.md, "Story: Find and open something I saved"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan about a problem at home"
+it("Benefits, Documents, Rides, Delivery, Services, and Home hazard sheet", async () => {
   const enclave = fakeEnclave();
   await mountOnline({ native: false, care: { enclave: enclave.client } });
 

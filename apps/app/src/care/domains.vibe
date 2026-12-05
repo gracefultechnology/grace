@@ -25,7 +25,10 @@ import {
   type HazardKind,
   alertNumberOf,
   alertOf,
+  personOf,
+  roleOf,
   sentBy as sharedSentBy,
+  statusOf,
 } from "@repo/shared"
 import type { FactProposal } from "../../gen/app__memory.effect.vibe"
 import type { Machine as MusicMachine, Station } from "../../gen/app__music.effect.vibe"
@@ -47,15 +50,15 @@ export function circleHandlers(
 ) {
   effect function syncCircleToCalling() {
     const c = try circle.state()
-    const activeIds = c.knownIds.filter((id) => c.statuses[id] === "ActiveMember")
-    const callableIds = activeIds.filter((id) => c.people[id]?.hasCompanion === true)
-    const seeIds = activeIds.filter((id) => {
-      const access = c.people[id]?.access
+    const activeIds = c.knownIds.filter((id) => id !== "senior" && id !== "graceHelp" && statusOf(c, id) === "ActiveMember")
+    const callableIds = activeIds.filter((id) => personOf(c, id).hasCompanion === true)
+    const seeIds = callableIds.filter((id) => {
+      const access = personOf(c, id).access
       return access === "SeeScreen" || access === "HelpOnScreen"
     })
-    const helpIds = activeIds.filter((id) => c.people[id]?.access === "HelpOnScreen")
-    const primaryCaregiverId = activeIds.find((id) => c.roles[id] === "PrimaryCaregiver") ?? ""
-    const primaryId = c.carePlan === "ManagedMemorySupport" ? primaryCaregiverId : ""
+    const helpIds = seeIds.filter((id) => personOf(c, id).access === "HelpOnScreen")
+    const primaryCaregiverId = callableIds.find((id) => roleOf(c, id) === "PrimaryCaregiver") ?? activeIds.find((id) => roleOf(c, id) === "PrimaryCaregiver") ?? ""
+    const primaryId = c.carePlan === "ManagedMemorySupport" && helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
     remote.send({
       type: "syncCircle",
       callableIds,

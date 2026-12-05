@@ -1,5 +1,5 @@
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch family clips and saved shows"; spec/shared/benefits.md, "Story: Answer questions and see what may help me"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
-import { benefitsGlance, homePaused } from "@repo/shared";
+import { benefitsGlance, homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import type { CarePlatformSnapshot } from "./carePlatform.vibe";
 import { reminderTabletStatus } from "./care/reminders.ts";
@@ -19,7 +19,8 @@ export function activeCallNameOf(snapshot: CarePlatformSnapshot): string {
   const { remote, circle } = snapshot;
   const other = remote.joined.find((id) => id !== "senior") ?? remote.withWhom;
   if (other === "graceHelp") return "Grace Help";
-  if (other && circle.people[other]?.name) return circle.people[other].name;
+  const found = other ? personOf(circle, other).name : "";
+  if (found !== "") return found;
   return other ? other.charAt(0).toUpperCase() + other.slice(1) : "Family";
 }
 
@@ -50,7 +51,8 @@ export function buildVideoCallingCard(
     };
   }
   if (remote.missedFrom !== "") {
-    const name = circle.people[remote.missedFrom]?.name ?? remote.missedFrom;
+    const missedName = personOf(circle, remote.missedFrom).name;
+    const name = missedName !== "" ? missedName : remote.missedFrom;
     return {
       title: "Video calling",
       status: `Missed call from ${name}`,
@@ -61,7 +63,10 @@ export function buildVideoCallingCard(
       ...open,
     };
   }
-  const names = remote.callable.map((id) => circle.people[id]?.name ?? id);
+  const names = remote.callable.map((id) => {
+    const label = personOf(circle, id).name;
+    return label !== "" ? label : id;
+  });
   return {
     title: "Video calling",
     status: names.length > 0 ? `${names.slice(0, 2).join(" & ")} · ready` : "Not set up",

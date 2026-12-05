@@ -1,7 +1,7 @@
 // spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/shared/careCircle.md, "Story: Tell Susan about a problem at home"
 import type { Category, JobPhase } from "@repo/concierge";
 import { homePaused, visitPaused } from "@repo/shared";
-import { Alert, AppWindow, Button, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
+import { Alert, AppWindow, Button, Input, ListRow, PageHeading, Panel, SignalBadge } from "@repo/ui";
 import { Check, MessageCircleHeart, ShieldAlert, WifiOff, Wrench } from "lucide-react";
 import { useState } from "react";
 import { HazardChooserDialog } from "./HazardSheet.tsx";
@@ -43,9 +43,9 @@ function jobBadge(phase: JobPhase): { readonly label: string; readonly tone: "ok
   }
 }
 
-function tradeForCategory(category: Category): "Plumber" | "Electrician" | "OtherVisit" {
-  if (category === "Plumber") return "Plumber";
-  if (category === "Electrician") return "Electrician";
+function tradeForCategory(category: Category): "PlumberVisit" | "ElectricianVisit" | "OtherVisit" {
+  if (category === "Plumber") return "PlumberVisit";
+  if (category === "Electrician") return "ElectricianVisit";
   return "OtherVisit";
 }
 

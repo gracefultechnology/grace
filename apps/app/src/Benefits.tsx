@@ -155,7 +155,7 @@ function ProgramDetailView({
   const hostLabel = program.origin ? program.origin.replace(/^https?:\/\//, "") : "program site";
 
   return (
-    <AppWindow {...cover} title={program.plainName} backLabel="Benefits" onBack={onBack} onClose={onClose}>
+    <AppWindow {...cover} title={program.plainName} backLabel="Benefits" closeLabel="Close Benefits" onBack={onBack} onClose={onClose}>
       <div className="flex max-w-[820px] flex-col gap-5 pb-6">
         <Panel className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
@@ -238,7 +238,7 @@ function BenefitsQuestionView({
   const meta = questionCatalog[askField];
 
   return (
-    <AppWindow {...cover} title="Benefits questions" backLabel="Benefits" onBack={onBack} onClose={onClose}>
+    <AppWindow {...cover} title="Benefits questions" backLabel="Benefits" closeLabel="Close Benefits" onBack={onBack} onClose={onClose}>
       <div className="flex max-w-[780px] flex-col gap-5">
         <Panel className="flex flex-col gap-4 p-6">
           <PageHeading level="title">{meta.prompt}</PageHeading>

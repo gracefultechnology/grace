@@ -1081,7 +1081,9 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   if (readBack === undefined) return false
   const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens: commitmentTokensOf(readBack.state), succeeded: true }, sentBy("Store")) catch () => undefined
   if (journaled === undefined) return false
-  const linked = journaledTaskAttempt(handed.state, journaled.state, { task: journaled.state.commitmentTask, transfer })
+  const checked = deps.workspace.send({ type: "checkSusansOk", commitmentTokens: commitmentTokensOf(journaled.state), needed: false }, sentBy("Host")) catch () => undefined
+  if (checked === undefined) return false
+  const linked = journaledTaskAttempt(handed.state, checked.state, { task: checked.state.commitmentTask, transfer })
   try Ref.set(deps.progress, linked)
   if (linked.tag !== "Following") return false
   try Ref.set(deps.lastReview, review)

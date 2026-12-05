@@ -354,19 +354,17 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await offer(fallback);
   await expect.poll(() => ({ navigated: count("navigate"), openings: openings() })).toEqual({ navigated: before + 1, openings: [] });
 
-  opening = () => Promise.reject(Object.assign(new Error("Android refused the link"), { code: "EXTERNAL_LINK_DENIED" }));
-  await offer(fallback);
-  await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
-  expect(count("navigate")).toBe(before + 1);
-  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
-  await expect.poll(openings).toEqual([]);
+  const expectOpenFailed = async (url: string, error: unknown) => {
+    opening = () => Promise.reject(error);
+    await offer(url);
+    await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
+    expect(count("navigate")).toBe(before + 1);
+    await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+    await expect.poll(openings).toEqual([]);
+  };
 
-  opening = () => Promise.reject(unavailable);
-  await offer("http://example.com/pay");
-  await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
-  expect(count("navigate")).toBe(before + 1);
-  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
-  await expect.poll(openings).toEqual([]);
+  await expectOpenFailed(fallback, Object.assign(new Error("Android refused the link"), { code: "EXTERNAL_LINK_DENIED" }));
+  await expectOpenFailed("http://example.com/pay", unavailable);
 
   opening = () => Promise.resolve({ status: "dispatched" });
   const dialed = count("openExternalLink");

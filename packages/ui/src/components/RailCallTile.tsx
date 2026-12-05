@@ -29,7 +29,6 @@ export function RailCallTile({
   return (
     <button
       type={type}
-      aria-label={`Return to call with ${name}`}
       className={cn(
         focusRing,
         "flex w-[116px] cursor-pointer flex-col items-center gap-1.5 rounded-xl bg-ok-soft px-2 py-2.5 text-center font-sans text-foreground shadow-raised transition-colors duration-press ease-css-default active:scale-96",
@@ -37,14 +36,15 @@ export function RailCallTile({
       )}
       {...props}
     >
-      <span className="relative flex items-center justify-center">
+      <span className="sr-only">Return to call with </span>
+      <span aria-hidden className="relative flex items-center justify-center">
         <Avatar name={name} src={photoSrc} size={44} />
         <span aria-hidden className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-ok text-ok-foreground ring-2 ring-card">
           <Video size={10} strokeWidth={2.4} />
         </span>
       </span>
       <span className="max-w-full truncate text-label leading-5 font-bold text-chrome">{name}</span>
-      <span className="text-detail leading-4 font-semibold text-ok">{status}</span>
+      <span aria-hidden className="text-detail leading-4 font-semibold text-ok">{status}</span>
     </button>
   );
 }

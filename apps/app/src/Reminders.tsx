@@ -88,7 +88,7 @@ function NewReminderView({ cover, onBack, onClose }: { cover: Covered; onBack: (
 
         <SettingsSwitchRow
           title="Tell Susan if it’s not done"
-          description="Susan hears only if an hour passes with no answer."
+          subtitle="Susan hears only if an hour passes with no answer."
           checked={tellFamily}
           onCheckedChange={setTellFamily}
         />

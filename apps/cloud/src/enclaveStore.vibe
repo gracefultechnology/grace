@@ -267,10 +267,7 @@ const Pass6CircleExtrasSchema = Schema.Struct({
   lastAccessChange: Pass6AccessChangeSchema,
   proposedSeniorPhoto: Schema.String,
   openProblems: Schema.Array(Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"])),
-  alerts: Schema.Struct({
-    HomeProblem: Pass6SusanAlertSchema,
-    HelpAsked: Pass6SusanAlertSchema,
-  }),
+  alerts: Schema.Record(Schema.String, Pass6SusanAlertSchema),
   alertsSent: Schema.Int,
 })
 
@@ -965,9 +962,9 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
   }
   const rawPass6 = parseJsonColumn(hhRow.circle_pass6_json)
   const decodedPass6 = decodePass6CircleExtras(rawPass6)
-  const defaultAlerts: Record<AlertConcern, SusanAlert> = {
-    HomeProblem: { tag: "NoAlert" },
-    HelpAsked: { tag: "NoAlert" },
+  const defaultAlerts: Readonly<Record<string, SusanAlert>> = {
+    $HomeProblem: { tag: "NoAlert" },
+    $HelpAsked: { tag: "NoAlert" },
   }
   const emptyProblems: readonly HazardKind[] = []
   const pass6 = Option.isSome(decodedPass6)
@@ -995,8 +992,8 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
     proposedSeniorPhoto: pass6.proposedSeniorPhoto,
     openProblems: [...pass6.openProblems],
     alerts: {
-      HomeProblem: pass6.alerts.HomeProblem,
-      HelpAsked: pass6.alerts.HelpAsked,
+      $HomeProblem: pass6.alerts.$HomeProblem ?? pass6.alerts.HomeProblem ?? { tag: "NoAlert" },
+      $HelpAsked: pass6.alerts.$HelpAsked ?? pass6.alerts.HelpAsked ?? { tag: "NoAlert" },
     },
     alertsSent: pass6.alertsSent,
     revision: Math.max(hhRevision, maxMemberRevision),

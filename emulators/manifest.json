@@ -27,7 +27,7 @@
       ],
       "status": "unverified",
       "notes": "Carrier inbound webhook emulator (/__control/inbound-webhook with x-grace-carrier-secret).",
-      "contractHash": "5f1927f2ed1fb9ab114c8e5bf4546beaa27c6428271cf20c6fab3ef056afea2c"
+      "contractHash": "9924fc98286125bfcca2e2486416610dda9024f0f2cd3c6068879f342c68d73a"
     },
     {
       "service": "cartesia",
@@ -226,7 +226,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "253610e2e8a41729533d00388aa01a0741f316af0e4465a6407f452f787cea04",
+      "contractHash": "0bd399f7a0d07bbe491f02c55b38d61b69a3968a507c7e8b0ecf60348096e504",
       "notes": "Stateful HTTP + WebSocket Grace Cloud Worker emulator covering auth/session/OTP/mobile-auth/user/files-scope/assetlinks/health/inbox, billing/Stripe webhook, chat completions + decisions, speech relay HTTP+WS, managed Google proxy, and multi-provider mail/calendar."
     },
     {
@@ -269,7 +269,7 @@
       ],
       "status": "unverified",
       "notes": "Stateful LiveKit BAA SFU HTTP RoomService + RFC 6455 WebSocket signaling emulator.",
-      "contractHash": "9078ad6e431513cebb2ae6f38298576f07de6ce47eeaaebae8372ae8ca87c747"
+      "contractHash": "e95eefe03ed03a1f7e6a8036234be10b6875a8d0be75f08bf248dafe734be1eb"
     },
     {
       "service": "lyft-healthcare",
@@ -441,7 +441,7 @@
       ],
       "status": "unverified",
       "notes": "Stateful Telnyx Call Control v2 emulator (/v2/calls, speak, transcription_stop/start, hold/unhold, bridge, hangup, inbound webhook).",
-      "contractHash": "5f1927f2ed1fb9ab114c8e5bf4546beaa27c6428271cf20c6fab3ef056afea2c"
+      "contractHash": "9924fc98286125bfcca2e2486416610dda9024f0f2cd3c6068879f342c68d73a"
     },
     {
       "service": "uber-health",

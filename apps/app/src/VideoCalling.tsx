@@ -1,4 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"
+import { personOf } from "@repo/shared";
 import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge, StopSafeZonePill } from "@repo/ui";
 import { HeadphoneOff, Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
 import { useState } from "react";
@@ -8,13 +9,13 @@ import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, us
 function personLabel(snapshot: CarePlatformSnapshot, id: string): string {
   if (id === "graceHelp") return "Grace Help";
   if (id === "senior") return "You";
-  const found = snapshot.circle.people[id]?.name;
-  return found && found !== "" ? found : id.charAt(0).toUpperCase() + id.slice(1);
+  const found = personOf(snapshot.circle, id).name;
+  return found !== "" ? found : id.charAt(0).toUpperCase() + id.slice(1);
 }
 
 function accessCaption(snapshot: CarePlatformSnapshot, id: string): string {
   if (id === "graceHelp") return "Support desk";
-  const access = snapshot.circle.people[id]?.access;
+  const access = personOf(snapshot.circle, id).access;
   if (access === "HelpOnScreen") return "Can help on your screen";
   if (access === "SeeScreen") return "Can see your screen";
   return "Video calls only";
@@ -251,7 +252,7 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
             <Panel>
               <SettingsSwitchRow
                 title="Quiet hours"
-                description="Silence incoming rings at night while keeping calls from family available if they ring anyway."
+                subtitle="Silence incoming rings at night while keeping calls from family available if they ring anyway."
                 checked={remote.quietHours}
                 onCheckedChange={(checked) => void run((care) => care.setQuietHours(checked))}
               />

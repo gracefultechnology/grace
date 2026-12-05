@@ -222,7 +222,7 @@ function requestLoopbackHttps(args: {
       {
         method: args.method ?? "GET",
         headers: args.headers,
-        rejectUnauthorized: false,
+        ca: createLoopbackTlsCert("127.0.0.1").cert,
       },
       (res) => {
         void (async () => {

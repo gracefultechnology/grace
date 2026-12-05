@@ -598,7 +598,7 @@ export async function createGraceCloudEmulator(
   return createEmulatorServer<GraceCloudEmulatorState>({
     options,
     createInitial: defaultGraceCloudState,
-    onControl: handleScriptControl,
+    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
       const state = ctx.getState();
 

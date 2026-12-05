@@ -34,7 +34,7 @@
       ],
       "Story: Connect the email I already use / Nothing she types to sign in enters the tablet’s state": [
         "2b5bbfb0dcb3",
-        "d6ec1a8b3ee7",
+        "897061af8517",
         "472934334829"
       ],
       "Story: Connect the email I already use / The settings pages go back one step at a time": [
@@ -86,97 +86,248 @@
         "307d8954bf5b"
       ]
     },
-    "spec/app/shell.md": {
+    "spec/app/actuation.md": {
       "@document": [
-        "fb2e5d2db244"
+        "a4361d9da8d8"
       ],
-      "## Story: Reach everyday tasks from Home": [
-        "f794afd59760"
+      "## Story: Stop old website actions before they reach the page": [
+        "b44491ce2d77"
       ],
-      "Story: Reach everyday tasks from Home / Startup distinguishes a usable shell from a recoverable startup failure": [
+      "Story: Stop old website actions before they reach the page / The actuator must still have the exact current browser command": [
+        "3b22409edae8",
+        "067f85ef848f",
+        "d8638b370388"
+      ],
+      "Story: Stop old website actions before they reach the page / Finite examples include current commands and requests fenced by Stop": [
+        "dcd9b3daac72",
+        "9df6eefba987",
+        "cf411b9f8c15"
+      ]
+    },
+    "spec/app/agentActions.md": {
+      "@document": [
+        "fcd3b43128f0"
+      ],
+      "## Story: Ask Grace to help with my email": [
+        "8324c8418479"
+      ],
+      "Story: Ask Grace to help with my email / Only Margaret's own current turn makes Grace act, on any screen": [
+        "fd3699ef2f02",
+        "e4b4748b87d1",
+        "fe172dfa4039"
+      ],
+      "Story: Ask Grace to help with my email / Grace's email actions go to that account's mailbox and pass its own guard": [
+        "b089ca800a48",
+        "e8ab7666dd49",
+        "35016ceaffe9"
+      ],
+      "Story: Ask Grace to help with my email / Grace changes the folder or the inbox only to one Margaret can see": [
+        "84a3e3f50a95",
+        "8d1a285196e7",
+        "8c6c82181e57"
+      ],
+      "Story: Ask Grace to help with my email / Grace opens a setting, and points only at what is on the screen": [
+        "e194d860e717",
+        "254802b09b11",
+        "48ace8bc9088"
+      ],
+      "## Story: Ask Grace about my calendar": [
+        "8f243fc97a87"
+      ],
+      "Story: Ask Grace about my calendar / Grace only asks about a calendar that shows, with a question that calendar would take": [
+        "d846e9606453",
+        "9ac842dd906d",
+        "02a343533c1c"
+      ],
+      "Story: Ask Grace about my calendar / An appointment from an email is asked only as the calendar rules allow": [
+        "51b0db00f5e5",
+        "74fd5f7e8707",
+        "15499c6ead83"
+      ],
+      "Story: Ask Grace about my calendar / Her yes is taken only for a question waiting on her, and her No drops it": [
+        "295119a041c8",
+        "262df57ec953",
+        "0e519b15866c"
+      ],
+      "Story: Ask Grace about my calendar / Samples are the tablet as Margaret reads, asks, agrees and switches a calendar off": [
+        "ad45b0f8a41b",
+        "501d08406611",
+        "00afe9eff7d5"
+      ]
+    },
+    "spec/app/assistant.md": {
+      "@document": [
+        "4087fbfa8425"
+      ],
+      "## Story: Keep control of one task across windows and pauses": [
+        "5b5cb4a430ed"
+      ],
+      "Story: Keep control of one task across windows and pauses / One task has one context and one current step": [
+        "89aaa5f1ce91",
+        "3866b3a965e6",
+        "ab00c378cfe8"
+      ],
+      "Story: Keep control of one task across windows and pauses / Above the website keyboard a caption strip shows the live conversation": [
+        "437eda869cc9",
+        "3c23f6d73665",
+        "b11fb3ff43c8"
+      ],
+      "Story: Keep control of one task across windows and pauses / Opening and resizing reveal the same conversation without activating it": [
+        "8d6c549889eb",
+        "9ad7d1ca9e86",
+        "b11fb3ff43c8"
+      ],
+      "Story: Keep control of one task across windows and pauses / Close hides Grace and fences unfinished work without reporting completion": [
+        "d1da385ab872",
+        "8775b28e322d",
+        "909df678e0c5"
+      ],
+      "Story: Keep control of one task across windows and pauses / Resume first reconciles current evidence and never replays an old queue": [
+        "c4b28cdc448d",
+        "aaa76a71e4ec",
+        "b11fb3ff43c8"
+      ],
+      "Story: Keep control of one task across windows and pauses / A new task cannot silently replace unfinished assistance": [
+        "15077709dcc0",
+        "79f47c2913d4",
+        "b11fb3ff43c8"
+      ],
+      "Story: Keep control of one task across windows and pauses / Only the current task and operation can advance a meaningful step": [
+        "576734a462fa",
+        "909cc4a53cea",
+        "b11fb3ff43c8"
+      ],
+      "Story: Keep control of one task across windows and pauses / Grace works on the page only while it is in view": [
+        "b3bbcda07e68",
+        "1eb578a1d8e4",
+        "b11fb3ff43c8"
+      ],
+      "Story: Keep control of one task across windows and pauses / Completion is a verified domain endpoint, never Close, silence or a click": [
+        "0cf80cbf78a1",
+        "00d5b37464c4",
+        "b11fb3ff43c8"
+      ],
+      "## Story: Dismiss guidance without stopping the task": [
+        "e30d995d0fcf"
+      ],
+      "Story: Dismiss guidance without stopping the task / Guidance belongs to the current instruction and never grants action authority": [
+        "72122f7e903f",
+        "18c4ef1021be",
+        "6616ac025523"
+      ],
+      "Story: Dismiss guidance without stopping the task / Dismiss hides only the label and Show restores only a still-current target": [
+        "096242dde04a",
+        "386f507c25fa",
+        "6213fab783c1"
+      ],
+      "Story: Dismiss guidance without stopping the task / Page guidance shows only on the visible page and steps aside while Grace talks or works": [
+        "694a62eb73fa",
+        "897bb3288705",
+        "b11fb3ff43c8"
+      ],
+      "## Story: Keep voice and typing available in either Grace window": [
+        "93ff68f7d759"
+      ],
+      "Story: Keep voice and typing available in either Grace window / The container routes deliberate controls into its one conversation": [
+        "d13764c340c1",
+        "ce078472a2a8",
+        "cdd8ff2b7b6e"
+      ],
+      "Story: Keep voice and typing available in either Grace window / Hidden assistance is quiet and every task status has its necessary context": [
+        "535daa1e2cd5",
+        "dae2c5860aeb",
+        "14b1976b6952"
+      ],
+      "Story: Keep voice and typing available in either Grace window / An assistant is valid when it meets every rule above": [
+        "a3f03784d0a3",
+        "0afc3e4872cb",
+        "141e965b90c7"
+      ],
+      "Story: Keep voice and typing available in either Grace window / Pausing, reconciliation, replacement and verified outcomes are reachable": [
         "e3b0c44298fc",
-        "10b37565ce07"
+        "4c0f0597ba57",
+        "83a1c2953e55"
+      ]
+    },
+    "spec/app/billKind.md": {
+      "@document": [
+        "4409ce60521c"
       ],
-      "Story: Reach everyday tasks from Home / Home cards open their named surface without activating a microphone or controller": [
-        "f13fd209b853",
-        "362aad4b70a7",
-        "7e28c65c3955"
+      "## Story: Read a bill and judge a payment against it": [
+        "508f66658f41"
       ],
-      "Story: Reach everyday tasks from Home / Settings and rail popovers preserve the surface underneath": [
-        "4314fd28310d",
-        "f6a0a73efbd2",
-        "656dbb880fba"
+      "Story: Read a bill and judge a payment against it / A bill's facts keep unknown amounts apart from zero, and whole facts never hold a negative fee": [
+        "19d3e5143898",
+        "aee7ce551133",
+        "655933897ab1"
       ],
-      "Story: Reach everyday tasks from Home / Wi-Fi with no internet offers Get help, every other lost connection offers Connect": [
-        "369c86e75424",
-        "8668df1c582f",
-        "5043f768b0c6"
+      "Story: Read a bill and judge a payment against it / Whole facts that say nothing is due never show a positive minimum due": [
+        "4a681dffaec4",
+        "4af8a45526d4",
+        "f6e27da8bb11"
       ],
-      "Story: Reach everyday tasks from Home / Offline, Ask Grace opens her chat": [
-        "c5c500ef548a",
-        "dd04888a5fd2",
-        "5043f768b0c6"
+      "Story: Read a bill and judge a payment against it / A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason": [
+        "f20493a189f2",
+        "137d6f40533f",
+        "bacf2550f116"
       ],
-      "## Story: Know why a Home card is empty": [
-        "9f9c8e48a15f"
+      "Story: Read a bill and judge a payment against it / A payment fits a bill only when nothing is scheduled or settled, payment is allowed, and it is valid, in the bill's currency and from one of its funding methods": [
+        "e3b0c44298fc",
+        "767509526b48",
+        "11a9cdd89b8d"
       ],
-      "Story: Know why a Home card is empty / Files says No photos yet, and how photos arrive while it holds nothing": [
-        "89292882e0a5",
-        "9ce4b0dfb630"
+      "Story: Read a bill and judge a payment against it / Grace fills a bill's form with the chosen amount and day only": [
+        "b5677767cc90",
+        "1b4feab0a82b",
+        "9a99821cf5ee"
       ],
-      "Story: Know why a Home card is empty / Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet": [
-        "3b9c581b42aa",
-        "04ffd5fd462a"
+      "Story: Read a bill and judge a payment against it / A payment is suggested only when the statement balance and the fee were observed and one funding method is offered": [
+        "718a0f9eee8a",
+        "b789f043246f",
+        "11a9cdd89b8d"
+      ]
+    },
+    "spec/app/bookingKind.md": {
+      "@document": [
+        "4f18162aa11c"
       ],
-      "Story: Know why a Home card is empty / Offline, Internet has no status and still opens the browser": [
-        "519018f1b49a",
-        "fcf3f34d5e0b",
-        "7e28c65c3955"
+      "## Story: Read a visit and judge a booking against it": [
+        "95a61d05026c"
       ],
-      "## Story: Keep control through interruptions": [
-        "e6f15410f9f7"
+      "Story: Read a visit and judge a booking against it / A visit's facts name the service and its offered times, and whole facts keep a price that is not shown apart from free": [
+        "bd46bba9c25f",
+        "b9a376d0d968",
+        "9a99821cf5ee"
       ],
-      "Story: Keep control through interruptions / Sleep and restart invalidate the prior device context": [
-        "cf570a2c9905",
-        "f242dfebd72c",
-        "7e28c65c3955"
+      "Story: Read a visit and judge a booking against it / A visit is already booked, can be booked, or cannot be booked online for a stated reason": [
+        "0706e5305ae3",
+        "897726f5ee81",
+        "afe2ae679d5d"
       ],
-      "Story: Keep control through interruptions / Network and service failures remain distinct from a failed device shell": [
-        "183752dfc6e1",
-        "a8f92830c8d3",
-        "7e28c65c3955"
+      "Story: Read a visit and judge a booking against it / A booking fits a visit only for one of its offered times, at its price, sharing exactly the details asked, after her calendar was read": [
+        "b8979193b926",
+        "f49ab1e17c6e",
+        "bcf0523ef1f6"
       ],
-      "Story: Keep control through interruptions / Permission availability is separate from active recording or observation": [
-        "6b0743bc731c",
-        "69970bb94024",
-        "7e28c65c3955"
+      "Story: Read a visit and judge a booking against it / A time that clashes with her calendar is booked only with her word that the clash is fine": [
+        "f9f2d4adf40b",
+        "4b3ea38727f4",
+        "2d5a23b8b115"
       ],
-      "Story: Keep control through interruptions / A shell is valid when it meets every rule above": [
-        "668bd22f2547",
-        "17771a0bd445",
-        "c6e57aa0db3f"
+      "Story: Read a visit and judge a booking against it / A visit that asks for payment to book is never booked by Grace": [
+        "6cb88d20f736",
+        "aef1dc7cca01",
+        "2d5a23b8b115"
       ],
-      "## Story: Keep the tablet to Grace": [
-        "daae230216cc"
+      "Story: Read a visit and judge a booking against it / Grace fills a booking's form with the chosen time and the kinds of detail asked only": [
+        "e2fb667b6f3a",
+        "9270cbd43931",
+        "9a99821cf5ee"
       ],
-      "Story: Keep the tablet to Grace / A pinned tablet starts only Grace and the web browser": [
-        "2d9bd8e64655",
-        "e2208cb2f3ae"
-      ],
-      "Story: Keep the tablet to Grace / A pinned tablet keeps the power menu and Home, and nothing that shares the screen": [
-        "47c617570c71",
-        "172adfbd23a6",
-        "e12c44bec007"
-      ],
-      "Story: Keep the tablet to Grace / A managed tablet refuses safe mode and apps from outside an app store": [
-        "cc9e5c42717b",
-        "1a1c040a6c62",
-        "e12c44bec007"
-      ],
-      "Story: Keep the tablet to Grace / Support with the tablet in hand can unpin Grace until she next starts": [
-        "32b4b35646cf",
-        "ed42c3e336bf",
-        "e12c44bec007"
+      "Story: Read a visit and judge a booking against it / A booking is suggested only when her calendar was read and exactly one offered time is free": [
+        "c0d4f00662f7",
+        "5ae71eeb1e4b",
+        "afe2ae679d5d"
       ]
     },
     "spec/app/browser.md": {
@@ -291,6 +442,435 @@
         "e7871e6b80d4",
         "b30e51c93872",
         "40780f011229"
+      ]
+    },
+    "spec/app/browserControls.md": {
+      "@document": [
+        "c2941dbbe932"
+      ],
+      "## Story: Use every browser control without bypassing Grace's interruption boundary": [
+        "14f1c821c0ab"
+      ],
+      "Story: Use every browser control without bypassing Grace's interruption boundary / Controls reuse the browser's guards and update its one stored state": [
+        "88ed195950a8",
+        "102932483e54",
+        "caeda3455c0d"
+      ],
+      "## Story: Ask Grace to start a private sign-in for my bill": [
+        "354c94bffe78"
+      ],
+      "Story: Ask Grace to start a private sign-in for my bill / A direct request uses the selected page and revision": [
+        "cf78c77a3e8a",
+        "d04ed41536bb",
+        "35df79fef8a4"
+      ],
+      "Story: Ask Grace to start a private sign-in for my bill / Only the person can open a verification app from the current private tab": [
+        "7affbe3739c6",
+        "a59830293f87",
+        "35df79fef8a4"
+      ],
+      "Story: Ask Grace to start a private sign-in for my bill / A new-mail hint belongs to one approved private visit": [
+        "c97d858023d1",
+        "bd7d1002a5d6",
+        "430612c2f1c6"
+      ],
+      "Story: Ask Grace to start a private sign-in for my bill / Only the person can fill the current private website field": [
+        "c7dc8d9eef27",
+        "0e07ac915c33",
+        "35df79fef8a4"
+      ],
+      "Story: Ask Grace to start a private sign-in for my bill / A private sign-in tab keeps its address and page position to itself": [
+        "74e7377dc98d",
+        "cedd4a6c920f",
+        "35df79fef8a4"
+      ]
+    },
+    "spec/app/calendar.md": {
+      "@document": [
+        "13626f5dfb60"
+      ],
+      "## Story: Add and correct an appointment or bill reminder": [
+        "6dd26ad5cbb9"
+      ],
+      "Story: Add and correct an appointment or bill reminder / A new occurrence has no saved entry or scheduled reminder": [
+        "8275959c5f93",
+        "c8caa29a89ca"
+      ],
+      "Story: Add and correct an appointment or bill reminder / Creation binds a unique occurrence and editing changes only its draft": [
+        "0f1ed294acd5",
+        "f5a570d7d165",
+        "2e30ad77b9ba"
+      ],
+      "Story: Add and correct an appointment or bill reminder / Changing the start keeps the event's length": [
+        "ef020a169710",
+        "752b751ee68d",
+        "2e30ad77b9ba"
+      ],
+      "Story: Add and correct an appointment or bill reminder / Saving requires the current complete draft and explicit confirmation": [
+        "08901e55ca85",
+        "5b505bfdefad",
+        "2e30ad77b9ba"
+      ],
+      "Story: Add and correct an appointment or bill reminder / A change the company has since changed shows the company's version": [
+        "17b24c4d899a",
+        "3ec3449cef1f",
+        "bc4aae320ecf"
+      ],
+      "Story: Add and correct an appointment or bill reminder / Deleting an occurrence requires confirmation and leaves payment records alone": [
+        "23d81f1d44ce",
+        "71766c189fb4",
+        "2e30ad77b9ba"
+      ],
+      "## Story: See a reminder and choose what to do": [
+        "0e383b673c6b"
+      ],
+      "Story: See a reminder and choose what to do / Time only makes an enabled reminder eligible and never executes the task": [
+        "11a51f0ee26f",
+        "87e8b1f9bf57",
+        "2e30ad77b9ba"
+      ],
+      "Story: See a reminder and choose what to do / A bill handoff names the saved occurrence and carries no approval": [
+        "59d50615a461",
+        "14696332dbf3",
+        "2e30ad77b9ba"
+      ],
+      "## Story: Keep repeating entries distinct": [
+        "52e6c1848cc9"
+      ],
+      "Story: Keep repeating entries distinct / Recurrence creates another occurrence rather than changing an existing identity": [
+        "fbc67df77dbc",
+        "a2079198f492",
+        "2e30ad77b9ba"
+      ],
+      "Story: Keep repeating entries distinct / Simulation includes appointments, bills, incomplete drafts and recurring dates": [
+        "5c6b22194f59",
+        "ab965efcf540",
+        "2e30ad77b9ba"
+      ],
+      "## Story: Browse my calendar and select the right occurrence": [
+        "734696a9c79d"
+      ],
+      "Story: Browse my calendar and select the right occurrence / A calendar view filters by owner, calendar and an explicit time interval": [
+        "c8172888201a",
+        "660a3f7b92d6",
+        "2e30ad77b9ba"
+      ],
+      "Story: Browse my calendar and select the right occurrence / Registering an occurrence replaces its own identity instead of adding a duplicate": [
+        "9284eec7e7e6",
+        "8fcc23236555",
+        "4cccfca24233"
+      ],
+      "Story: Browse my calendar and select the right occurrence / An admitted upsert leaves one current row and refused updates preserve the registry": [
+        "e3b0c44298fc",
+        "78ea9aeaa56c",
+        "fbd6c1749cc5"
+      ]
+    },
+    "spec/app/calendars.md": {
+      "@document": [
+        "2bd71cee47b1"
+      ],
+      "## Story: See every calendar together and know where each appointment lives": [
+        "810b21c85f9a"
+      ],
+      "Story: See every calendar together and know where each appointment lives / The tablet’s calendar always shows, and an email’s only while its Calendar is on": [
+        "c2c4c5429bd4",
+        "0ebe92ffde21",
+        "77f19a048de2"
+      ],
+      "Story: See every calendar together and know where each appointment lives / Week and Month follow the tablet’s calendar, and every shown calendar fills the chosen days": [
+        "3b4c61c2ff14",
+        "c27566df0569",
+        "12ccfae8fa79"
+      ],
+      "Story: See every calendar together and know where each appointment lives / Tags show only when an email’s calendar is on": [
+        "a883b125e156",
+        "4d57a8de991d",
+        "472934334829"
+      ],
+      "Story: See every calendar together and know where each appointment lives / The connect banner shows until an email’s calendar is on or she says Not now": [
+        "a82114a6cd68",
+        "e3cce7cc1712",
+        "cc46cc4ca51b"
+      ],
+      "Story: See every calendar together and know where each appointment lives / Home and the sleep screen show the next saved appointments": [
+        "6e91f4ab2931",
+        "806c28624dcb",
+        "1b4d8f5df44b"
+      ],
+      "Story: See every calendar together and know where each appointment lives / Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned": [
+        "1a54f33989da",
+        "6f778b296c42",
+        "796efbad9edb"
+      ],
+      "Story: See every calendar together and know where each appointment lives / A signed-in tablet’s Home calendar card says what is planned from its Google calendar": [
+        "e5565f02993f",
+        "cda9adae910d",
+        "0507c5066a38"
+      ],
+      "Story: See every calendar together and know where each appointment lives / A switched-off account’s appointments and reminders show nowhere, to her or to Grace": [
+        "d6ad73a498f5",
+        "6eeabd4cc92b",
+        "a3afffcd08c9"
+      ],
+      "Story: See every calendar together and know where each appointment lives / Grace is told what changed in a calendar, and being told authorizes nothing": [
+        "97ce5b5e0d13",
+        "93aa68803053",
+        "bdaed80b796a"
+      ],
+      "## Story: Ask Grace to put an email’s appointment in my calendar": [
+        "342b24fffc67"
+      ],
+      "Story: Ask Grace to put an email’s appointment in my calendar / An appointment from an email goes to that email’s calendar, else to the tablet’s": [
+        "20007c5046f3",
+        "5299854c9061",
+        "c6ab0fb79f3a"
+      ],
+      "Story: Ask Grace to put an email’s appointment in my calendar / An appointment from an email names that email, goes to its account’s calendar, and is asked once": [
+        "108316f782c8",
+        "1209a37b09d9",
+        "5f13e0b1fd16"
+      ],
+      "Story: Ask Grace to put an email’s appointment in my calendar / While Grace asks, the appointment shows on its day as not added yet": [
+        "89d46e398642",
+        "1f1460cf068c",
+        "bcc75090561c"
+      ],
+      "Story: Ask Grace to put an email’s appointment in my calendar / Calendar turns to the day of Grace’s question and of what was just added, but never past an edit": [
+        "88a841737e87",
+        "c61430ce76ea",
+        "fa7ab94d818b"
+      ],
+      "Story: Ask Grace to put an email’s appointment in my calendar / Her yes is applied as the exact question she was asked": [
+        "493823cf414f",
+        "23e5ba5c5822",
+        "85cab19632e1"
+      ],
+      "Story: Ask Grace to put an email’s appointment in my calendar / Samples are real calendars, mailboxes and questions": [
+        "b3ae421c8c85",
+        "d75333020437",
+        "a649f3c6e740"
+      ]
+    },
+    "spec/app/calendarView.md": {
+      "@document": [
+        "ccd0e514626b"
+      ],
+      "## Story: Browse my calendar and open an exact occurrence": [
+        "7de248edd97a"
+      ],
+      "Story: Browse my calendar and open an exact occurrence / A calendar collection binds one owner and validates published occurrences": [
+        "6bb7f07c5997",
+        "2be7e9eb9503",
+        "33ab7afdb16f"
+      ],
+      "Story: Browse my calendar and open an exact occurrence / An account's calendar is bound by its store before Calendar opens": [
+        "e7fec48a1583",
+        "3f67bf3a5849",
+        "4e9830251414"
+      ],
+      "Story: Browse my calendar and open an exact occurrence / A provider calendar remembers when its feed needs sign-in": [
+        "94a6c80c7418",
+        "d0f8b4c478bc",
+        "355a643267f0"
+      ],
+      "Story: Browse my calendar and open an exact occurrence / Navigation clears detail and only accepts a validated calendar interval": [
+        "eab68b05c97e",
+        "34e30e34ac3a",
+        "4e9830251414"
+      ],
+      "Story: Browse my calendar and open an exact occurrence / Coming up lists saved events after the selected day": [
+        "50887ea2c761",
+        "df2dd7d30838",
+        "75638f111441"
+      ],
+      "## Story: Edit the selected occurrence and receive its reminders": [
+        "82b5cf45ceb3"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / Owned occurrence actions preserve one identity and one reminder lifecycle": [
+        "582902cd0341",
+        "cf7054dcd132",
+        "1c7435b117f1"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / An email account's calendar is asked to keep only what its company keeps": [
+        "af0c585dfa5a",
+        "f281a699bf9b",
+        "35e79b31eafd"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / A repeating appointment renamed at the company stays one repeating appointment": [
+        "b0965e08c0c7",
+        "21503abba5a7",
+        "07569f5d8791"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / A change at the company names the revision it read and never overwrites a newer one": [
+        "f459c4593e10",
+        "95029e2e0ff8",
+        "4e9830251414"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / The form opens its Day or its Time list, one at a time": [
+        "d3f8d8ea62d6",
+        "e7d77c47639e",
+        "a1cf34ce910f"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / A provider's create receipt names the saved occurrence": [
+        "735193141e71",
+        "d5293d937fc9",
+        "4e9830251414"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / An exact confirmed appointment enters the calendar without opening it": [
+        "3409b84a1d02",
+        "73af919bce97",
+        "053305e320dc"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / Grace's change takes effect only for the exact change the person agreed to": [
+        "8cc4bce7b7ab",
+        "ed88eeb14d9f",
+        "053305e320dc"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / A bill occurrence enters only from verified bill evidence": [
+        "ac57c3fcd5e5",
+        "ef7c76989955",
+        "be62e3e805d0"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / Saving a repeating event updates its whole series through the same form": [
+        "f5cf477d3860",
+        "107cd47748b1",
+        "04d47dfecab9"
+      ],
+      "Story: Edit the selected occurrence and receive its reminders / Closing Calendar cancels unsubmitted edits and retains submitted writes": [
+        "6c4db1f84ddc",
+        "ac1120d6cddf",
+        "a1cf34ce910f"
+      ],
+      "## Story: See a due reminder and open its event": [
+        "79e2057a88d5"
+      ],
+      "Story: See a due reminder and open its event / A shown reminder appears on Home or as a toast and See details opens its event": [
+        "c9013a1254e4",
+        "22561d63acbd",
+        "a1cf34ce910f"
+      ],
+      "## Story: Open the bill behind a calendar entry": [
+        "fa53720edc49"
+      ],
+      "Story: Open the bill behind a calendar entry / A saved bill's detail offers Open bill with its payment status": [
+        "61d56dd3d92c",
+        "8ec9266a34d5",
+        "33c740792500"
+      ],
+      "## Story: Delete this occurrence or the whole repeating event": [
+        "fad968000851"
+      ],
+      "Story: Delete this occurrence or the whole repeating event / The deletion question binds its selected occurrence and explicit scope": [
+        "f3cba42edd06",
+        "9b917a53ecc4",
+        "a1cf34ce910f"
+      ],
+      "Story: Delete this occurrence or the whole repeating event / Grace's deletion takes effect only for the occurrence and scope the person agreed to": [
+        "a75c4f91fad6",
+        "4a8baf8d76dd",
+        "4e9830251414"
+      ],
+      "Story: Delete this occurrence or the whole repeating event / Samples exercise ordinary and recurring entries without limiting real dates": [
+        "e3b0c44298fc",
+        "ef09af4c363f",
+        "bbc67139614c"
+      ]
+    },
+    "spec/app/commitment.md": {
+      "@document": [
+        "d89d536e062f"
+      ],
+      "## Story: Review and authorize the exact payment": [
+        "760faf568a09"
+      ],
+      "Story: Review and authorize the exact payment / A commitment starts without an identity, proposal or submission": [
+        "d24a86f0bd43",
+        "97c4005f9443",
+        "b2b95c1c6c7f"
+      ],
+      "Story: Review and authorize the exact payment / The selected subject's identity is bound once and is never replaced by a new task": [
+        "7320618e58eb",
+        "83b96849b91a",
+        "075590e10fd4"
+      ],
+      "Story: Review and authorize the exact payment / Only a fresh matching review can replace the current proposal": [
+        "44dcda2847ef",
+        "9c90bb04ac15",
+        "075590e10fd4"
+      ],
+      "Story: Review and authorize the exact payment / The current terms are presented before voice approval": [
+        "2930415a3ac4",
+        "e5ff24bed1a8",
+        "075590e10fd4"
+      ],
+      "Story: Review and authorize the exact payment / A durable unresolved window exists before either submission route is enabled": [
+        "bc96da63c7aa",
+        "36e362d9eb1e",
+        "075590e10fd4"
+      ],
+      "Story: Review and authorize the exact payment / Explicit approval binds to the complete current proposal and is consumed once": [
+        "73144806c68b",
+        "8a69d00af6f7",
+        "075590e10fd4"
+      ],
+      "Story: Review and authorize the exact payment / An observed website tap starts outcome checking without an agent submission": [
+        "a6f420076b57",
+        "f159106dfeb0",
+        "075590e10fd4"
+      ],
+      "## Story: Stop, resume and investigate without paying twice": [
+        "4e9cc23ba961"
+      ],
+      "Story: Stop, resume and investigate without paying twice / Stop and changed context invalidate authorization without erasing the attempt": [
+        "64c14d17c871",
+        "2aeab991f533",
+        "075590e10fd4"
+      ],
+      "Story: Stop, resume and investigate without paying twice / Only matching authoritative evidence can resolve an existing attempt": [
+        "dbbbeb3952c9",
+        "17a84ec8ff81",
+        "075590e10fd4"
+      ],
+      "Story: Stop, resume and investigate without paying twice / An outcome read anywhere its kind does not allow is refused": [
+        "5133824fba27",
+        "3822dfb21dfc",
+        "9788ac37983e"
+      ],
+      "Story: Stop, resume and investigate without paying twice / A commitment that moves no money or completes a website walkthrough reaches its verified outcome": [
+        "c35e73ae6652",
+        "2a9a83ba3b6a",
+        "075590e10fd4"
+      ],
+      "Story: Stop, resume and investigate without paying twice / Leaving the review through Edit before any submit tap returns the commitment to a draft": [
+        "c69c41273f06",
+        "8f953dfed22f",
+        "9788ac37983e"
+      ],
+      "Story: Stop, resume and investigate without paying twice / An attempt made outside Grace is reconciled before new guidance": [
+        "0a5c9a9b59dc",
+        "c107325ea842",
+        "9788ac37983e"
+      ],
+      "Story: Stop, resume and investigate without paying twice / A new attempt requires a person's retry after verified failure or return and a new review": [
+        "bc22b1abb852",
+        "1a7ef784cc25",
+        "9788ac37983e"
+      ],
+      "Story: Stop, resume and investigate without paying twice / A failed outcome save does not undo the observed result": [
+        "9437bc4350db",
+        "eecc1d98d36a",
+        "9788ac37983e"
+      ],
+      "Story: Stop, resume and investigate without paying twice / Restart restores the last durable result and revokes transient permission": [
+        "57ba2daf223d",
+        "c9bc9e9ce7c7",
+        "075590e10fd4"
+      ],
+      "Story: Stop, resume and investigate without paying twice / An owner that keeps commitments keeps every commitment rule": [
+        "fd108f82057b",
+        "2f643a9daf0f",
+        "1a3e1f457baa"
       ]
     },
     "spec/app/conversation.md": {
@@ -410,10 +990,6 @@
         "b1e0f7608c21",
         "3aa7a88b4e76"
       ],
-      "Story: Talk with Grace through her cloud voice / Cloud speech tokens and inference keys leave only to their cloud endpoints": [
-        "54d00e99abc0",
-        "b70d423f251b"
-      ],
       "Story: Talk with Grace through her cloud voice / Talk and the wake phrase open cloud capture only for the current exchange": [
         "ff4d2fe105c9",
         "55fbe57d656b",
@@ -488,565 +1064,43 @@
         "4b77f17184ed"
       ]
     },
-    "spec/app/assistant.md": {
+    "spec/app/deviceKeys.md": {
       "@document": [
-        "4087fbfa8425"
-      ],
-      "## Story: Keep control of one task across windows and pauses": [
-        "5b5cb4a430ed"
-      ],
-      "Story: Keep control of one task across windows and pauses / One task has one context and one current step": [
-        "89aaa5f1ce91",
-        "3866b3a965e6",
-        "ab00c378cfe8"
-      ],
-      "Story: Keep control of one task across windows and pauses / Above the website keyboard a caption strip shows the live conversation": [
-        "437eda869cc9",
-        "3c23f6d73665",
-        "b11fb3ff43c8"
-      ],
-      "Story: Keep control of one task across windows and pauses / Opening and resizing reveal the same conversation without activating it": [
-        "8d6c549889eb",
-        "9ad7d1ca9e86",
-        "b11fb3ff43c8"
-      ],
-      "Story: Keep control of one task across windows and pauses / Close hides Grace and fences unfinished work without reporting completion": [
-        "d1da385ab872",
-        "8775b28e322d",
-        "909df678e0c5"
-      ],
-      "Story: Keep control of one task across windows and pauses / Resume first reconciles current evidence and never replays an old queue": [
-        "c4b28cdc448d",
-        "aaa76a71e4ec",
-        "b11fb3ff43c8"
-      ],
-      "Story: Keep control of one task across windows and pauses / A new task cannot silently replace unfinished assistance": [
-        "15077709dcc0",
-        "79f47c2913d4",
-        "b11fb3ff43c8"
-      ],
-      "Story: Keep control of one task across windows and pauses / Only the current task and operation can advance a meaningful step": [
-        "576734a462fa",
-        "909cc4a53cea",
-        "b11fb3ff43c8"
-      ],
-      "Story: Keep control of one task across windows and pauses / Grace works on the page only while it is in view": [
-        "b3bbcda07e68",
-        "1eb578a1d8e4",
-        "b11fb3ff43c8"
-      ],
-      "Story: Keep control of one task across windows and pauses / Completion is a verified domain endpoint, never Close, silence or a click": [
-        "0cf80cbf78a1",
-        "00d5b37464c4",
-        "b11fb3ff43c8"
-      ],
-      "## Story: Dismiss guidance without stopping the task": [
-        "e30d995d0fcf"
-      ],
-      "Story: Dismiss guidance without stopping the task / Guidance belongs to the current instruction and never grants action authority": [
-        "72122f7e903f",
-        "18c4ef1021be",
-        "6616ac025523"
-      ],
-      "Story: Dismiss guidance without stopping the task / Dismiss hides only the label and Show restores only a still-current target": [
-        "096242dde04a",
-        "386f507c25fa",
-        "6213fab783c1"
-      ],
-      "Story: Dismiss guidance without stopping the task / Page guidance shows only on the visible page and steps aside while Grace talks or works": [
-        "694a62eb73fa",
-        "897bb3288705",
-        "b11fb3ff43c8"
-      ],
-      "## Story: Keep voice and typing available in either Grace window": [
-        "93ff68f7d759"
-      ],
-      "Story: Keep voice and typing available in either Grace window / The container routes deliberate controls into its one conversation": [
-        "d13764c340c1",
-        "ce078472a2a8",
-        "cdd8ff2b7b6e"
-      ],
-      "Story: Keep voice and typing available in either Grace window / Hidden assistance is quiet and every task status has its necessary context": [
-        "535daa1e2cd5",
-        "dae2c5860aeb",
-        "14b1976b6952"
-      ],
-      "Story: Keep voice and typing available in either Grace window / An assistant is valid when it meets every rule above": [
-        "a3f03784d0a3",
-        "0afc3e4872cb",
-        "141e965b90c7"
-      ],
-      "Story: Keep voice and typing available in either Grace window / Pausing, reconciliation, replacement and verified outcomes are reachable": [
-        "e3b0c44298fc",
-        "4c0f0597ba57",
-        "83a1c2953e55"
-      ]
-    },
-    "spec/app/execution.md": {
-      "@document": [
-        "43673d57cdc7"
-      ],
-      "## Story: Get help on the website I chose": [
-        "8a84a89cd3b5"
-      ],
-      "Story: Get help on the website I chose / Every operation belongs to the selected owner, task and origin": [
-        "80220ae9922a",
-        "061fd2cbd12c"
-      ],
-      "Story: Get help on the website I chose / Starting work requires an explicit owner and task with a verified destination": [
-        "d05d224d0df4",
-        "e1985db24952",
-        "5e79fba24792"
-      ],
-      "Story: Get help on the website I chose / Observation is fresh, origin-bound and privacy-filtered": [
-        "a53b2e486eff",
-        "b22ca2985db3",
-        "5e79fba24792"
-      ],
-      "Story: Get help on the website I chose / A task's origin comes from its verified source or the person, and a page on any other origin is refused": [
-        "7afad8b7f7bb",
-        "3d0a7a77449b",
-        "5e79fba24792"
-      ],
-      "Story: Get help on the website I chose / The goal is fulfilled only when the current page shows its fact with a quote": [
-        "f1f9a2ec9141",
-        "c00caff8d094",
-        "5e79fba24792"
-      ],
-      "Story: Get help on the website I chose / Observed, queued and in-flight work always has a verified, redaction-ready page context": [
-        "40d3766c14cd",
-        "d0713c67ed11",
-        "5e79fba24792"
-      ],
-      "Story: Get help on the website I chose / Each step has a consequence class, and Grace takes only the steps that are hers": [
-        "09e5c68e3077",
-        "b11586c170be",
-        "5e79fba24792"
-      ],
-      "Story: Get help on the website I chose / Grace reads the page's main frame, and a step out of her reach is the person's": [
-        "e643cffd98ff",
-        "5cb84f7dd154",
-        "4cf3bd874e1e"
-      ],
-      "Story: Get help on the website I chose / Only classified ordinary operations use the generic dispatch path": [
-        "c78288ee47d6",
-        "a0b9ed29f08e",
-        "4cf3bd874e1e"
-      ],
-      "Story: Get help on the website I chose / The effect boundary checks both generations and dispatches a prepared operation once": [
-        "c4e05f34853e",
-        "f4692eff6a8a",
-        "7ffd8208614c"
-      ],
-      "Story: Get help on the website I chose / Actual readback establishes completion and a mismatch establishes a visible block": [
-        "1d808b4a32b1",
-        "a5ce86370650",
-        "7ffd8208614c"
-      ],
-      "## Story: Interrupt or navigate without stale actions": [
-        "2751399b32e7"
-      ],
-      "Story: Interrupt or navigate without stale actions / Stop revokes queued work and resume requests a new observation": [
-        "f16df4a62fd3",
-        "15f1b54684f7",
-        "5e79fba24792"
-      ],
-      "Story: Interrupt or navigate without stale actions / Finishing or discarding a task retires its operation generation": [
-        "e5023d816ade",
-        "ca59f1fcb194",
-        "5e79fba24792"
-      ],
-      "Story: Interrupt or navigate without stale actions / An execution is valid when it meets every rule above": [
-        "ee74765d2652",
-        "676eb7979582",
-        "3c18ddd566ca"
-      ]
-    },
-    "spec/app/task.md": {
-      "@document": [
-        "103acb7563c2"
-      ],
-      "## Story: Name a task and its terms": [
-        "a08fcd696be3"
-      ],
-      "Story: Name a task and its terms / A valid subject names a kind of task, its owner, website, account and reference": [
-        "f1c16d87cf92",
-        "03d23ba01a15"
-      ],
-      "Story: Name a task and its terms / Terms are none, a payment, a booking or a website walkthrough, each complete": [
-        "090190767a65",
-        "31eddc48deee",
-        "f36dfcc47e87"
-      ],
-      "Story: Name a task and its terms / Bill terms are exactly the valid payment proposals": [
-        "e3b0c44298fc",
-        "2c80564255d8",
-        "9a99821cf5ee"
-      ],
-      "Story: Name a task and its terms / Website walkthrough terms are exactly the valid walkthrough proposals": [
-        "e3b0c44298fc",
-        "a436c2c9289f",
-        "9a99821cf5ee"
-      ],
-      "Story: Name a task and its terms / Terms of one kind are never valid for another": [
-        "e3b0c44298fc",
-        "c18cc6704f38",
-        "9a99821cf5ee"
-      ],
-      "Story: Name a task and its terms / An outcome is accepted from the website, or for a booking also from an email": [
-        "749ebb70f951",
-        "392ae29aa101",
-        "f36dfcc47e87"
-      ],
-      "Story: Name a task and its terms / Only a booking is recorded in the calendar": [
-        "e3b0c44298fc",
-        "29b0c5af97a3",
-        "f36dfcc47e87"
-      ],
-      "Story: Name a task and its terms / A bill is never settled from a message": [
-        "40581f2899fd",
-        "b5a97a582585",
-        "7d801bfcd53c"
-      ]
-    },
-    "spec/app/commitment.md": {
-      "@document": [
-        "d89d536e062f"
-      ],
-      "## Story: Review and authorize the exact payment": [
-        "760faf568a09"
-      ],
-      "Story: Review and authorize the exact payment / A commitment starts without an identity, proposal or submission": [
-        "d24a86f0bd43",
-        "97c4005f9443",
-        "b2b95c1c6c7f"
-      ],
-      "Story: Review and authorize the exact payment / The selected subject's identity is bound once and is never replaced by a new task": [
-        "7320618e58eb",
-        "83b96849b91a",
-        "075590e10fd4"
-      ],
-      "Story: Review and authorize the exact payment / Only a fresh matching review can replace the current proposal": [
-        "44dcda2847ef",
-        "9c90bb04ac15",
-        "075590e10fd4"
-      ],
-      "Story: Review and authorize the exact payment / The current terms are presented before voice approval": [
-        "2930415a3ac4",
-        "e5ff24bed1a8",
-        "075590e10fd4"
-      ],
-      "Story: Review and authorize the exact payment / A durable unresolved window exists before either submission route is enabled": [
-        "bc96da63c7aa",
-        "36e362d9eb1e",
-        "075590e10fd4"
-      ],
-      "Story: Review and authorize the exact payment / Explicit approval binds to the complete current proposal and is consumed once": [
-        "73144806c68b",
-        "8a69d00af6f7",
-        "075590e10fd4"
-      ],
-      "Story: Review and authorize the exact payment / An observed website tap starts outcome checking without an agent submission": [
-        "a6f420076b57",
-        "f159106dfeb0",
-        "075590e10fd4"
-      ],
-      "## Story: Stop, resume and investigate without paying twice": [
-        "4e9cc23ba961"
-      ],
-      "Story: Stop, resume and investigate without paying twice / Stop and changed context invalidate authorization without erasing the attempt": [
-        "64c14d17c871",
-        "2aeab991f533",
-        "075590e10fd4"
-      ],
-      "Story: Stop, resume and investigate without paying twice / Only matching authoritative evidence can resolve an existing attempt": [
-        "dbbbeb3952c9",
-        "17a84ec8ff81",
-        "075590e10fd4"
-      ],
-      "Story: Stop, resume and investigate without paying twice / An outcome read anywhere its kind does not allow is refused": [
-        "5133824fba27",
-        "3822dfb21dfc",
-        "9788ac37983e"
-      ],
-      "Story: Stop, resume and investigate without paying twice / A commitment that moves no money or completes a website walkthrough reaches its verified outcome": [
-        "c35e73ae6652",
-        "2a9a83ba3b6a",
-        "075590e10fd4"
-      ],
-      "Story: Stop, resume and investigate without paying twice / Leaving the review through Edit before any submit tap returns the commitment to a draft": [
-        "c69c41273f06",
-        "8f953dfed22f",
-        "9788ac37983e"
-      ],
-      "Story: Stop, resume and investigate without paying twice / An attempt made outside Grace is reconciled before new guidance": [
-        "0a5c9a9b59dc",
-        "c107325ea842",
-        "9788ac37983e"
-      ],
-      "Story: Stop, resume and investigate without paying twice / A new attempt requires a person's retry after verified failure or return and a new review": [
-        "bc22b1abb852",
-        "1a7ef784cc25",
-        "9788ac37983e"
-      ],
-      "Story: Stop, resume and investigate without paying twice / A failed outcome save does not undo the observed result": [
-        "9437bc4350db",
-        "eecc1d98d36a",
-        "9788ac37983e"
-      ],
-      "Story: Stop, resume and investigate without paying twice / Restart restores the last durable result and revokes transient permission": [
-        "57ba2daf223d",
-        "c9bc9e9ce7c7",
-        "075590e10fd4"
-      ],
-      "Story: Stop, resume and investigate without paying twice / An owner that keeps commitments keeps every commitment rule": [
-        "fd108f82057b",
-        "2f643a9daf0f",
-        "1a3e1f457baa"
-      ]
-    },
-    "spec/app/preferences.md": {
-      "@document": [
-        "7cfc37a57a2f"
-      ],
-      "## Story: Adjust Grace without losing my choices": [
-        "debdf7e8d9c5"
-      ],
-      "Story: Adjust Grace without losing my choices / Output voice, pace and text size have one local source of truth": [
-        "f1d99f1d648c",
-        "e67126d6df69",
-        "656921fb019e"
-      ],
-      "Story: Adjust Grace without losing my choices / Preview changes the session immediately without claiming it was saved": [
-        "91f170aeaaf4",
-        "40465cb8d346",
-        "63b41d1cef13"
-      ],
-      "Story: Adjust Grace without losing my choices / Saving or retrying requests the current choice as one versioned snapshot": [
-        "6696d493415a",
-        "bddedc177cb5",
-        "63b41d1cef13"
-      ],
-      "Story: Adjust Grace without losing my choices / Only the current storage acknowledgement confirms persistence": [
-        "9cc86352c059",
-        "d1ff33372355",
-        "63b41d1cef13"
-      ],
-      "Story: Adjust Grace without losing my choices / Restart restores confirmed preferences and invalidates pending acknowledgements": [
-        "0d542c117af2",
-        "097414fd45db",
-        "63b41d1cef13"
-      ],
-      "Story: Adjust Grace without losing my choices / Undo restores the last setting choice without changing the microphone": [
-        "94b8981f7743",
-        "93355e92d166",
-        "67eac692f479"
-      ],
-      "Story: Adjust Grace without losing my choices / Night dimming and sound samples use the current preference without rewriting it": [
-        "25c93e237ab2",
-        "e0d4b7b3b20d",
-        "63b41d1cef13"
-      ],
-      "Story: Adjust Grace without losing my choices / Preview, persistence and a recoverable save failure are reachable": [
-        "da53fb766457",
-        "f0f7f5e3b3b6",
-        "63b41d1cef13"
-      ]
-    },
-    "spec/app/wake.md": {
-      "@document": [
-        "68e488fb7de7"
-      ],
-      "## Story: Call Grace from any app or while the screen sleeps": [
-        "5c1516f7cfb6"
-      ],
-      "Story: Call Grace from any app or while the screen sleeps / Only a current human wake detection can start the interaction": [
-        "6989e367ad6b",
-        "fe82845972d3"
-      ],
-      "Story: Call Grace from any app or while the screen sleeps / Silence uses the current timer and cannot close a later conversation": [
-        "8617f6c5f053",
-        "65b33d384d28",
-        "26ed2490a683"
-      ],
-      "Story: Call Grace from any app or while the screen sleeps / Settings and the sleep screen say when wake detection is unavailable": [
-        "49a060cf3a6a",
-        "a89aa36c503e",
-        "26ed2490a683"
-      ],
-      "Story: Call Grace from any app or while the screen sleeps / A wake is valid when it meets every rule above": [
-        "74d1fd43d3b8",
-        "d39335983a74",
-        "26ed2490a683"
-      ],
-      "Story: Call Grace from any app or while the screen sleeps / Examples cover enabled, disabled, playback and expired callbacks": [
-        "e3b0c44298fc",
-        "622c8d9397bb",
-        "26ed2490a683"
-      ]
-    },
-    "spec/app/interaction.md": {
-      "@document": [
-        "4b835a4690a0"
-      ],
-      "## Story: Use the same conversation through every input and window control": [
-        "b4cb06ab6b53"
-      ],
-      "Story: Use the same conversation through every input and window control / Each interaction uses the existing guarded assistant operation": [
-        "fb16429d46dc",
-        "4bddf6c217ad",
-        "1734e2520540"
-      ],
-      "Story: Use the same conversation through every input and window control / The workspace can distinguish new requests, changed geometry and local reading": [
-        "3b05a530bd9c",
-        "81a96504cedd",
-        "3c4a0024c045"
-      ]
-    },
-    "spec/app/browserControls.md": {
-      "@document": [
-        "c2941dbbe932"
-      ],
-      "## Story: Use every browser control without bypassing Grace's interruption boundary": [
-        "14f1c821c0ab"
-      ],
-      "Story: Use every browser control without bypassing Grace's interruption boundary / Controls reuse the browser's guards and update its one stored state": [
-        "88ed195950a8",
-        "102932483e54",
-        "caeda3455c0d"
-      ],
-      "## Story: Ask Grace to start a private sign-in for my bill": [
-        "354c94bffe78"
-      ],
-      "Story: Ask Grace to start a private sign-in for my bill / A direct request uses the selected page and revision": [
-        "cf78c77a3e8a",
-        "d04ed41536bb",
-        "35df79fef8a4"
-      ],
-      "Story: Ask Grace to start a private sign-in for my bill / Only the person can open a verification app from the current private tab": [
-        "7affbe3739c6",
-        "a59830293f87",
-        "35df79fef8a4"
-      ],
-      "Story: Ask Grace to start a private sign-in for my bill / A new-mail hint belongs to one approved private visit": [
-        "c97d858023d1",
-        "bd7d1002a5d6",
-        "430612c2f1c6"
-      ],
-      "Story: Ask Grace to start a private sign-in for my bill / Only the person can fill the current private website field": [
-        "c7dc8d9eef27",
-        "0e07ac915c33",
-        "35df79fef8a4"
-      ],
-      "Story: Ask Grace to start a private sign-in for my bill / A private sign-in tab keeps its address and page position to itself": [
-        "74e7377dc98d",
-        "cedd4a6c920f",
-        "35df79fef8a4"
-      ]
-    },
-    "spec/app/files.md": {
-      "@document": [
-        "5fe40be6b3ef"
-      ],
-      "## Story: Find and open something I saved": [
-        "0bf89779f794"
-      ],
-      "Story: Find and open something I saved / A library belongs to one owner and identifies files independently of their names": [
-        "82d1a3cb9468",
-        "455aac1c01c4"
-      ],
-      "Story: Find and open something I saved / Opening and retrying load the authoritative local library": [
-        "dad67f9d8fc9",
-        "f9183096bd48",
-        "c01a8e0534cf"
-      ],
-      "Story: Find and open something I saved / Opening a file verifies that exact content before presenting a preview": [
-        "1f83594bb05b",
-        "90d70652b71e",
-        "c01a8e0534cf"
-      ],
-      "Story: Find and open something I saved / Find help distinguishes one match, multiple matches and no match": [
-        "cec9f3151053",
-        "6478c1e6f470",
-        "65184332a460"
-      ],
-      "Story: Find and open something I saved / Asking Grace to find a file works before Files was ever opened": [
-        "c7557719d984",
-        "bcc9d517b81e",
-        "6627b8497481"
-      ],
-      "## Story: Save, share and remove the chosen file": [
-        "9734158b0aa9"
-      ],
-      "Story: Save, share and remove the chosen file / Saving one attachment or all selected photos is one acknowledged local transaction": [
-        "64f9722f04b6",
-        "e933e1e23c53",
-        "c01a8e0534cf"
-      ],
-      "Story: Save, share and remove the chosen file / A photo taken or a file chosen on the device has its own local source identity": [
-        "15a82a1454a7",
-        "13e60a6f14af",
-        "c01a8e0534cf"
-      ],
-      "Story: Save, share and remove the chosen file / Delete is the explicit local action and does not delete its source email": [
-        "8d5d2170f426",
-        "0dcca99038df",
-        "c01a8e0534cf"
-      ],
-      "Story: Save, share and remove the chosen file / Sharing a photo opens a draft without sending it": [
-        "ea992b552acb",
-        "8237859c575e",
-        "c01a8e0534cf"
-      ],
-      "Story: Save, share and remove the chosen file / Close and restart stop previews without inventing a storage result": [
-        "881fc90cd9e2",
-        "9605ba03d9e8",
-        "c01a8e0534cf"
-      ],
-      "Story: Save, share and remove the chosen file / A surface that hands a library on keeps every library rule": [
-        "c099a5474246",
-        "73dfdb51b3cf",
-        "87d98c4a4512"
-      ],
-      "Story: Save, share and remove the chosen file / Local save, preview, recovery and handoff paths have representative inputs": [
-        "e3b0c44298fc",
-        "86c05f73b8fd",
-        "c01a8e0534cf"
-      ]
-    },
-    "spec/app/emailItem.md": {
-      "@document": [
-        "4570396da56e"
-      ],
-      "## Story: Find and open the email I intend": [
-        "6c27ca5f917b"
-      ],
-      "Story: Find and open the email I intend / Message identity is bound once and empty records cannot be displayed": [
-        "e3b0c44298fc",
-        "5216921c8924"
-      ],
-      "Story: Find and open the email I intend / Folder and search results remain scoped to the current mailbox and query": [
-        "110358228bf6",
-        "c047525fb59c",
-        "272a4102be4e"
-      ],
-      "## Story: Delete a message and recover it safely": [
-        "d058a7c76f17"
-      ],
-      "Story: Delete a message and recover it safely / Only an authorized current selection can begin a provider mutation": [
-        "1063fdd2c083",
-        "9e1d0f43052b",
-        "272a4102be4e"
-      ],
-      "Story: Delete a message and recover it safely / A message record is valid when it meets every rule above": [
-        "4295b62bb698",
-        "0e92d1f7ff11",
-        "d352a0cccf09"
-      ],
-      "Story: Delete a message and recover it safely / Simulation exercises identities, folder changes, stale receipts and uncertainty": [
-        "e3b0c44298fc",
-        "72d9db01cb68",
-        "272a4102be4e"
+        "8aec2b105134"
+      ],
+      "## Story: Step back inside Grace before leaving": [
+        "1d4635badf47"
+      ],
+      "Story: Step back inside Grace before leaving / Back closes the nearest open thing first and leaves only from a resting Home": [
+        "bf9e461095b7",
+        "3bedf1a56a4b",
+        "40a671b7fe17"
+      ],
+      "Story: Step back inside Grace before leaving / Back leaves a fullscreen video before anything else": [
+        "b6a87e15518a",
+        "1b7dbcb7f5f8",
+        "0371f46cb92d"
+      ],
+      "Story: Step back inside Grace before leaving / Each Back action is one event its guard allows": [
+        "5e36b5c20f5b",
+        "0e2cfd8046b1",
+        "2361a578dd64"
+      ],
+      "## Story: Return to Home from the launcher": [
+        "dfd667d21fbb"
+      ],
+      "Story: Return to Home from the launcher / After launcher Home only Grace's own window is left for Back": [
+        "846c01c16acd",
+        "ec35a1001ad7",
+        "9d55245b8b00"
+      ],
+      "## Story: Answer a website before Grace goes on": [
+        "724912abc462"
+      ],
+      "Story: Answer a website before Grace goes on / A task waits while a website's question holds me, and goes on after my answer": [
+        "b0bd0238c761",
+        "0e5d943c527a",
+        "16f48c62be55"
       ]
     },
     "spec/app/email.md": {
@@ -1178,210 +1232,189 @@
         "ec5b2a0bf4c1"
       ]
     },
-    "spec/app/calendar.md": {
+    "spec/app/emailItem.md": {
       "@document": [
-        "13626f5dfb60"
+        "4570396da56e"
       ],
-      "## Story: Add and correct an appointment or bill reminder": [
-        "6dd26ad5cbb9"
+      "## Story: Find and open the email I intend": [
+        "6c27ca5f917b"
       ],
-      "Story: Add and correct an appointment or bill reminder / A new occurrence has no saved entry or scheduled reminder": [
-        "8275959c5f93",
-        "c8caa29a89ca"
-      ],
-      "Story: Add and correct an appointment or bill reminder / Creation binds a unique occurrence and editing changes only its draft": [
-        "0f1ed294acd5",
-        "f5a570d7d165",
-        "2e30ad77b9ba"
-      ],
-      "Story: Add and correct an appointment or bill reminder / Changing the start keeps the event's length": [
-        "ef020a169710",
-        "752b751ee68d",
-        "2e30ad77b9ba"
-      ],
-      "Story: Add and correct an appointment or bill reminder / Saving requires the current complete draft and explicit confirmation": [
-        "08901e55ca85",
-        "5b505bfdefad",
-        "2e30ad77b9ba"
-      ],
-      "Story: Add and correct an appointment or bill reminder / A change the company has since changed shows the company's version": [
-        "17b24c4d899a",
-        "3ec3449cef1f",
-        "bc4aae320ecf"
-      ],
-      "Story: Add and correct an appointment or bill reminder / Deleting an occurrence requires confirmation and leaves payment records alone": [
-        "23d81f1d44ce",
-        "71766c189fb4",
-        "2e30ad77b9ba"
-      ],
-      "## Story: See a reminder and choose what to do": [
-        "0e383b673c6b"
-      ],
-      "Story: See a reminder and choose what to do / Time only makes an enabled reminder eligible and never executes the task": [
-        "11a51f0ee26f",
-        "87e8b1f9bf57",
-        "2e30ad77b9ba"
-      ],
-      "Story: See a reminder and choose what to do / A bill handoff names the saved occurrence and carries no approval": [
-        "59d50615a461",
-        "14696332dbf3",
-        "2e30ad77b9ba"
-      ],
-      "## Story: Keep repeating entries distinct": [
-        "52e6c1848cc9"
-      ],
-      "Story: Keep repeating entries distinct / Recurrence creates another occurrence rather than changing an existing identity": [
-        "fbc67df77dbc",
-        "a2079198f492",
-        "2e30ad77b9ba"
-      ],
-      "Story: Keep repeating entries distinct / Simulation includes appointments, bills, incomplete drafts and recurring dates": [
-        "5c6b22194f59",
-        "ab965efcf540",
-        "2e30ad77b9ba"
-      ],
-      "## Story: Browse my calendar and select the right occurrence": [
-        "734696a9c79d"
-      ],
-      "Story: Browse my calendar and select the right occurrence / A calendar view filters by owner, calendar and an explicit time interval": [
-        "c8172888201a",
-        "660a3f7b92d6",
-        "2e30ad77b9ba"
-      ],
-      "Story: Browse my calendar and select the right occurrence / Registering an occurrence replaces its own identity instead of adding a duplicate": [
-        "9284eec7e7e6",
-        "8fcc23236555",
-        "4cccfca24233"
-      ],
-      "Story: Browse my calendar and select the right occurrence / An admitted upsert leaves one current row and refused updates preserve the registry": [
+      "Story: Find and open the email I intend / Message identity is bound once and empty records cannot be displayed": [
         "e3b0c44298fc",
-        "78ea9aeaa56c",
-        "fbd6c1749cc5"
+        "5216921c8924"
+      ],
+      "Story: Find and open the email I intend / Folder and search results remain scoped to the current mailbox and query": [
+        "110358228bf6",
+        "c047525fb59c",
+        "272a4102be4e"
+      ],
+      "## Story: Delete a message and recover it safely": [
+        "d058a7c76f17"
+      ],
+      "Story: Delete a message and recover it safely / Only an authorized current selection can begin a provider mutation": [
+        "1063fdd2c083",
+        "9e1d0f43052b",
+        "272a4102be4e"
+      ],
+      "Story: Delete a message and recover it safely / A message record is valid when it meets every rule above": [
+        "4295b62bb698",
+        "0e92d1f7ff11",
+        "d352a0cccf09"
+      ],
+      "Story: Delete a message and recover it safely / Simulation exercises identities, folder changes, stale receipts and uncertainty": [
+        "e3b0c44298fc",
+        "72d9db01cb68",
+        "272a4102be4e"
       ]
     },
-    "spec/app/calendarView.md": {
+    "spec/app/execution.md": {
       "@document": [
-        "ccd0e514626b"
+        "43673d57cdc7"
       ],
-      "## Story: Browse my calendar and open an exact occurrence": [
-        "7de248edd97a"
+      "## Story: Get help on the website I chose": [
+        "8a84a89cd3b5"
       ],
-      "Story: Browse my calendar and open an exact occurrence / A calendar collection binds one owner and validates published occurrences": [
-        "6bb7f07c5997",
-        "2be7e9eb9503",
-        "33ab7afdb16f"
+      "Story: Get help on the website I chose / Every operation belongs to the selected owner, task and origin": [
+        "80220ae9922a",
+        "061fd2cbd12c"
       ],
-      "Story: Browse my calendar and open an exact occurrence / An account's calendar is bound by its store before Calendar opens": [
-        "e7fec48a1583",
-        "3f67bf3a5849",
-        "4e9830251414"
+      "Story: Get help on the website I chose / Starting work requires an explicit owner and task with a verified destination": [
+        "d05d224d0df4",
+        "e1985db24952",
+        "5e79fba24792"
       ],
-      "Story: Browse my calendar and open an exact occurrence / A provider calendar remembers when its feed needs sign-in": [
-        "94a6c80c7418",
-        "d0f8b4c478bc",
-        "355a643267f0"
+      "Story: Get help on the website I chose / Observation is fresh, origin-bound and privacy-filtered": [
+        "a53b2e486eff",
+        "b22ca2985db3",
+        "5e79fba24792"
       ],
-      "Story: Browse my calendar and open an exact occurrence / Navigation clears detail and only accepts a validated calendar interval": [
-        "eab68b05c97e",
-        "34e30e34ac3a",
-        "4e9830251414"
+      "Story: Get help on the website I chose / A task's origin comes from its verified source or the person, and a page on any other origin is refused": [
+        "7afad8b7f7bb",
+        "3d0a7a77449b",
+        "5e79fba24792"
       ],
-      "Story: Browse my calendar and open an exact occurrence / Coming up lists saved events after the selected day": [
-        "50887ea2c761",
-        "df2dd7d30838",
-        "75638f111441"
+      "Story: Get help on the website I chose / The goal is fulfilled only when the current page shows its fact with a quote": [
+        "f1f9a2ec9141",
+        "c00caff8d094",
+        "5e79fba24792"
       ],
-      "## Story: Edit the selected occurrence and receive its reminders": [
-        "82b5cf45ceb3"
+      "Story: Get help on the website I chose / Observed, queued and in-flight work always has a verified, redaction-ready page context": [
+        "40d3766c14cd",
+        "d0713c67ed11",
+        "5e79fba24792"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / Owned occurrence actions preserve one identity and one reminder lifecycle": [
-        "582902cd0341",
-        "cf7054dcd132",
-        "1c7435b117f1"
+      "Story: Get help on the website I chose / Each step has a consequence class, and Grace takes only the steps that are hers": [
+        "09e5c68e3077",
+        "b11586c170be",
+        "5e79fba24792"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / An email account's calendar is asked to keep only what its company keeps": [
-        "af0c585dfa5a",
-        "f281a699bf9b",
-        "35e79b31eafd"
+      "Story: Get help on the website I chose / Grace reads the page's main frame, and a step out of her reach is the person's": [
+        "e643cffd98ff",
+        "5cb84f7dd154",
+        "4cf3bd874e1e"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / A repeating appointment renamed at the company stays one repeating appointment": [
-        "b0965e08c0c7",
-        "21503abba5a7",
-        "07569f5d8791"
+      "Story: Get help on the website I chose / Only classified ordinary operations use the generic dispatch path": [
+        "c78288ee47d6",
+        "a0b9ed29f08e",
+        "4cf3bd874e1e"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / A change at the company names the revision it read and never overwrites a newer one": [
-        "f459c4593e10",
-        "95029e2e0ff8",
-        "4e9830251414"
+      "Story: Get help on the website I chose / The effect boundary checks both generations and dispatches a prepared operation once": [
+        "c4e05f34853e",
+        "f4692eff6a8a",
+        "7ffd8208614c"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / The form opens its Day or its Time list, one at a time": [
-        "d3f8d8ea62d6",
-        "e7d77c47639e",
-        "a1cf34ce910f"
+      "Story: Get help on the website I chose / Actual readback establishes completion and a mismatch establishes a visible block": [
+        "1d808b4a32b1",
+        "a5ce86370650",
+        "7ffd8208614c"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / A provider's create receipt names the saved occurrence": [
-        "735193141e71",
-        "d5293d937fc9",
-        "4e9830251414"
+      "## Story: Interrupt or navigate without stale actions": [
+        "2751399b32e7"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / An exact confirmed appointment enters the calendar without opening it": [
-        "3409b84a1d02",
-        "73af919bce97",
-        "053305e320dc"
+      "Story: Interrupt or navigate without stale actions / Stop revokes queued work and resume requests a new observation": [
+        "f16df4a62fd3",
+        "15f1b54684f7",
+        "5e79fba24792"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / Grace's change takes effect only for the exact change the person agreed to": [
-        "8cc4bce7b7ab",
-        "ed88eeb14d9f",
-        "053305e320dc"
+      "Story: Interrupt or navigate without stale actions / Finishing or discarding a task retires its operation generation": [
+        "e5023d816ade",
+        "ca59f1fcb194",
+        "5e79fba24792"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / A bill occurrence enters only from verified bill evidence": [
-        "ac57c3fcd5e5",
-        "ef7c76989955",
-        "be62e3e805d0"
+      "Story: Interrupt or navigate without stale actions / An execution is valid when it meets every rule above": [
+        "ee74765d2652",
+        "676eb7979582",
+        "3c18ddd566ca"
+      ]
+    },
+    "spec/app/files.md": {
+      "@document": [
+        "5fe40be6b3ef"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / Saving a repeating event updates its whole series through the same form": [
-        "f5cf477d3860",
-        "107cd47748b1",
-        "04d47dfecab9"
+      "## Story: Find and open something I saved": [
+        "0bf89779f794"
       ],
-      "Story: Edit the selected occurrence and receive its reminders / Closing Calendar cancels unsubmitted edits and retains submitted writes": [
-        "6c4db1f84ddc",
-        "ac1120d6cddf",
-        "a1cf34ce910f"
+      "Story: Find and open something I saved / A library belongs to one owner and identifies files independently of their names": [
+        "82d1a3cb9468",
+        "455aac1c01c4"
       ],
-      "## Story: See a due reminder and open its event": [
-        "79e2057a88d5"
+      "Story: Find and open something I saved / Opening and retrying load the authoritative local library": [
+        "dad67f9d8fc9",
+        "f9183096bd48",
+        "c01a8e0534cf"
       ],
-      "Story: See a due reminder and open its event / A shown reminder appears on Home or as a toast and See details opens its event": [
-        "c9013a1254e4",
-        "22561d63acbd",
-        "a1cf34ce910f"
+      "Story: Find and open something I saved / Opening a file verifies that exact content before presenting a preview": [
+        "1f83594bb05b",
+        "90d70652b71e",
+        "c01a8e0534cf"
       ],
-      "## Story: Open the bill behind a calendar entry": [
-        "fa53720edc49"
+      "Story: Find and open something I saved / Find help distinguishes one match, multiple matches and no match": [
+        "cec9f3151053",
+        "6478c1e6f470",
+        "65184332a460"
       ],
-      "Story: Open the bill behind a calendar entry / A saved bill's detail offers Open bill with its payment status": [
-        "61d56dd3d92c",
-        "8ec9266a34d5",
-        "33c740792500"
+      "Story: Find and open something I saved / Asking Grace to find a file works before Files was ever opened": [
+        "c7557719d984",
+        "bcc9d517b81e",
+        "6627b8497481"
       ],
-      "## Story: Delete this occurrence or the whole repeating event": [
-        "fad968000851"
+      "## Story: Save, share and remove the chosen file": [
+        "9734158b0aa9"
       ],
-      "Story: Delete this occurrence or the whole repeating event / The deletion question binds its selected occurrence and explicit scope": [
-        "f3cba42edd06",
-        "9b917a53ecc4",
-        "a1cf34ce910f"
+      "Story: Save, share and remove the chosen file / Saving one attachment or all selected photos is one acknowledged local transaction": [
+        "64f9722f04b6",
+        "e933e1e23c53",
+        "c01a8e0534cf"
       ],
-      "Story: Delete this occurrence or the whole repeating event / Grace's deletion takes effect only for the occurrence and scope the person agreed to": [
-        "a75c4f91fad6",
-        "4a8baf8d76dd",
-        "4e9830251414"
+      "Story: Save, share and remove the chosen file / A photo taken or a file chosen on the device has its own local source identity": [
+        "15a82a1454a7",
+        "13e60a6f14af",
+        "c01a8e0534cf"
       ],
-      "Story: Delete this occurrence or the whole repeating event / Samples exercise ordinary and recurring entries without limiting real dates": [
+      "Story: Save, share and remove the chosen file / Delete is the explicit local action and does not delete its source email": [
+        "8d5d2170f426",
+        "0dcca99038df",
+        "c01a8e0534cf"
+      ],
+      "Story: Save, share and remove the chosen file / Sharing a photo opens a draft without sending it": [
+        "ea992b552acb",
+        "8237859c575e",
+        "c01a8e0534cf"
+      ],
+      "Story: Save, share and remove the chosen file / Close and restart stop previews without inventing a storage result": [
+        "881fc90cd9e2",
+        "9605ba03d9e8",
+        "c01a8e0534cf"
+      ],
+      "Story: Save, share and remove the chosen file / A surface that hands a library on keeps every library rule": [
+        "c099a5474246",
+        "73dfdb51b3cf",
+        "87d98c4a4512"
+      ],
+      "Story: Save, share and remove the chosen file / Local save, preview, recovery and handoff paths have representative inputs": [
         "e3b0c44298fc",
-        "ef09af4c363f",
-        "bbc67139614c"
+        "86c05f73b8fd",
+        "c01a8e0534cf"
       ]
     },
     "spec/app/handoffs.md": {
@@ -1465,6 +1498,1162 @@
         "867c5e236d94",
         "f5fb37a1c545",
         "c3e384f429ee"
+      ]
+    },
+    "spec/app/index.md": {
+      "@document": [
+        "e5cf743250d0"
+      ],
+      "## Story: Manage my saved passwords privately": [
+        "5e861098e3c0"
+      ],
+      "Story: Manage my saved passwords privately / Passwords displays sign-in details only while the vault is available": [
+        "1773300a76f5",
+        "f6e68127f5fc"
+      ],
+      "Story: Manage my saved passwords privately / Showing, copying and deleting a sign-in use the revision the person chose": [
+        "25208fbecfe4",
+        "0b4aeae74537",
+        "b6c24e328711"
+      ],
+      "Story: Manage my saved passwords privately / Grace can describe private sign-in without operating the vault": [
+        "dcb8b6627e16",
+        "83fc1240b0de",
+        "b6c24e328711"
+      ],
+      "Story: Manage my saved passwords privately / A change of account discards the previous Passwords view": [
+        "43cb3ea68c21",
+        "8197866acb47",
+        "b6c24e328711"
+      ],
+      "Story: Manage my saved passwords privately / A closed Passwords screen offers no backup action": [
+        "caf33d09b00a",
+        "3c91929f132b",
+        "b6c24e328711"
+      ],
+      "Story: Manage my saved passwords privately / Passwords offers cloud recovery only after the native host confirms readiness": [
+        "8210f7283c1a",
+        "10937ff4b90a",
+        "b6c24e328711"
+      ]
+    },
+    "spec/app/interaction.md": {
+      "@document": [
+        "4b835a4690a0"
+      ],
+      "## Story: Use the same conversation through every input and window control": [
+        "b4cb06ab6b53"
+      ],
+      "Story: Use the same conversation through every input and window control / Each interaction uses the existing guarded assistant operation": [
+        "fb16429d46dc",
+        "4bddf6c217ad",
+        "1734e2520540"
+      ],
+      "Story: Use the same conversation through every input and window control / The workspace can distinguish new requests, changed geometry and local reading": [
+        "3b05a530bd9c",
+        "81a96504cedd",
+        "3c4a0024c045"
+      ]
+    },
+    "spec/app/mailboxes.md": {
+      "@document": [
+        "4305f3f0023b"
+      ],
+      "## Story: See all my email in one place": [
+        "9724200eb9f6"
+      ],
+      "Story: See all my email in one place / Each account’s state is read from its own mailbox and never stored twice": [
+        "6914a3c15a9e",
+        "49c3a3b0db5f",
+        "101b9ee8320e"
+      ],
+      "Story: See all my email in one place / With no account’s Email on, Email offers only Connect your email and Ask Grace": [
+        "a47bf4c1fa12",
+        "aa88997d7d48",
+        "d38860243435"
+      ],
+      "Story: See all my email in one place / The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new": [
+        "935a236a8584",
+        "8da5137e0ae4",
+        "ea4140db9348"
+      ],
+      "Story: See all my email in one place / A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new": [
+        "7fb6c6139b07",
+        "f5e33ad88eb8",
+        "b67f7053ad05"
+      ],
+      "Story: See all my email in one place / All inboxes is the union of the shown accounts’ inboxes": [
+        "c214f2e6a49f",
+        "c93f3ca30b73",
+        "d52bf5f71b3d"
+      ],
+      "Story: See all my email in one place / Drafts counts the shown accounts’ saved drafts": [
+        "95862220f229",
+        "fd39639a57e1",
+        "40f0dc230cc7"
+      ],
+      "Story: See all my email in one place / Outbox gathers the shown accounts’ waiting email, and an account with unsent email stays": [
+        "fdc1c1870f25",
+        "44f6783da3c0",
+        "40f0dc230cc7"
+      ],
+      "Story: See all my email in one place / Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder": [
+        "48732a398736",
+        "779676f1cc04",
+        "8675b90f37dc"
+      ],
+      "Story: See all my email in one place / Each account’s banner shows its own state, and offline is not a broken account": [
+        "1007cee43a31",
+        "8f9cf048c8d4",
+        "40f0dc230cc7"
+      ],
+      "Story: See all my email in one place / Grace is shown only what Margaret can see": [
+        "d6f709764fb7",
+        "8beb0834c22c",
+        "68094fe29a2b"
+      ],
+      "Story: See all my email in one place / Grace is told what Margaret did with her email, and being told authorizes nothing": [
+        "3f3aacbe007b",
+        "8ff2679c05e2",
+        "d5fb1594d915"
+      ],
+      "Story: See all my email in one place / A switched-off or removed account shows nothing anywhere": [
+        "37dcfae53c0c",
+        "4d481d69c7fa",
+        "ea2574c5ed0d"
+      ],
+      "## Story: Send from the right address": [
+        "351e255b9b7a"
+      ],
+      "Story: Send from the right address / From offers each account that has Email on and can send": [
+        "fca29a246174",
+        "4633cadb473f",
+        "3fa26737694e"
+      ],
+      "Story: Send from the right address / Writing starts at Who is it to?, and Cc and Bcc show once opened or used": [
+        "8a97e44aedcc",
+        "1054d092d380",
+        "d5fb1594d915"
+      ],
+      "Story: Send from the right address / Changing From moves a draft never saved, whole and unapproved, and a saved draft stays": [
+        "5617ac9e3915",
+        "604e9491f77c",
+        "154b876f29e8"
+      ],
+      "Story: Send from the right address / Simulation samples are real mailboxes and registries": [
+        "0508ae7d8dd5",
+        "cbcf1d07f0ce",
+        "ea059a9aa182"
+      ]
+    },
+    "spec/app/memory.md": {
+      "@document": [
+        "3387297e8acd"
+      ],
+      "## Story: Choose what Grace remembers and correct or forget it": [
+        "8f8cc58b33b0"
+      ],
+      "Story: Choose what Grace remembers and correct or forget it / A saved fact has a stable key, a supported type and a durable revision": [
+        "a66d178de3ff",
+        "01834deb0570"
+      ],
+      "Story: Choose what Grace remembers and correct or forget it / A fresh user choice proposes a fact without silently saving it": [
+        "ca3f916f7052",
+        "65b3f6a62394",
+        "1a65c8a76f82"
+      ],
+      "Story: Choose what Grace remembers and correct or forget it / Only explicit approval of the current proposal commits a remembered value": [
+        "7fd8f55ba3da",
+        "b58bc6e0b90a",
+        "1a65c8a76f82"
+      ],
+      "Story: Choose what Grace remembers and correct or forget it / A scoped fact cannot be saved until its exact destination is verified": [
+        "a0183b34b6d2",
+        "29f91ff0aa76",
+        "1a65c8a76f82"
+      ],
+      "Story: Choose what Grace remembers and correct or forget it / Forgetting retains a tombstone and invalidates every older fill and approval": [
+        "044478eff3db",
+        "b1c3fce07c1d",
+        "1a65c8a76f82"
+      ],
+      "## Story: Reuse only a relevant current approved fact": [
+        "fc39ff2b2824"
+      ],
+      "Story: Reuse only a relevant current approved fact / A fill is bound to a current fact, task and verified destination": [
+        "fc2bb80a4a60",
+        "fb1e2e2fdb5c",
+        "1a65c8a76f82"
+      ],
+      "Story: Reuse only a relevant current approved fact / Dispatch rechecks the revision and consumes the queued fill once": [
+        "c34370321a7f",
+        "b7ae5b4609be",
+        "1a65c8a76f82"
+      ],
+      "Story: Reuse only a relevant current approved fact / Memory never retrieves deleted facts or emits an unapproved stale value": [
+        "e3b0c44298fc",
+        "2a709244d0a9",
+        "1a65c8a76f82"
+      ],
+      "Story: Reuse only a relevant current approved fact / Clearing all saved details also removes proposals and queued fills": [
+        "edf316a6bd09",
+        "1c1c95980b43",
+        "53a31ccd6a3a"
+      ],
+      "Story: Reuse only a relevant current approved fact / Saving, declining, deleting and scoped reuse are reachable": [
+        "28993a785d8a",
+        "55325550ee34",
+        "7757580f52cf"
+      ]
+    },
+    "spec/app/memoryActuation.md": {
+      "@document": [
+        "ecd3d099df21"
+      ],
+      "## Story: Forget or correct a detail before a queued fill reaches the website": [
+        "25097910c843"
+      ],
+      "Story: Forget or correct a detail before a queued fill reaches the website / Saved facts and receipts must still name the current approved revision": [
+        "d0fcc77b3128",
+        "02e223840e42",
+        "b11da1ab43e3"
+      ],
+      "Story: Forget or correct a detail before a queued fill reaches the website / A saved fill also requires the current command's task, origin and field kind": [
+        "2170a6e7c63c",
+        "5b750613dbfb",
+        "1e90ab105e14"
+      ],
+      "Story: Forget or correct a detail before a queued fill reaches the website / Correction and deletion revoke the old command without changing Workspace": [
+        "fad0ce89b231",
+        "ea246e88bf00",
+        "547ed984eda8"
+      ],
+      "Story: Forget or correct a detail before a queued fill reaches the website / A queued fill is checked against the current detail in her saved details": [
+        "32de2621cbc7",
+        "165e22a19ab5",
+        "7b234c9c72e2"
+      ],
+      "## Story: Fill a booking or sign-up form for me": [
+        "4caaf984d235"
+      ],
+      "Story: Fill a booking or sign-up form for me / A form field is filled from her own answer or from a current saved detail": [
+        "a775e57839fb",
+        "4a34211aad1b",
+        "19294ee42151"
+      ],
+      "Story: Fill a booking or sign-up form for me / Finite examples retain the original receipt after correction and deletion": [
+        "290d8f510576",
+        "6fe978988562",
+        "7d1ceccfde5b"
+      ]
+    },
+    "spec/app/network.md": {
+      "@document": [
+        "6bd60168117a"
+      ],
+      "## Story: Join the network I choose": [
+        "307c77efc7bf"
+      ],
+      "Story: Join the network I choose / A selected network has one current join attempt": [
+        "5f8b25c4b8b7",
+        "8636c287cc9a"
+      ],
+      "Story: Join the network I choose / The password goes from Grace's field to Android only, and Show never shares it with Grace": [
+        "de48af064f68",
+        "f2886f387723",
+        "f93171b6f7b0"
+      ],
+      "Story: Join the network I choose / Only the current OS result can complete or challenge the join": [
+        "006a558c1fa5",
+        "429d041528a5",
+        "f93171b6f7b0"
+      ],
+      "Story: Join the network I choose / Wi-Fi sign-in opens in Grace's browser": [
+        "a9ed6ef19c61",
+        "9f3d4aeb15b4",
+        "f93171b6f7b0"
+      ],
+      "Story: Join the network I choose / Cancel closes private password entry": [
+        "34e595e11241",
+        "0088727db9e4",
+        "9d621c402b0d"
+      ],
+      "Story: Join the network I choose / Forgetting the network takes the person's confirmation": [
+        "fe00af008e12",
+        "a21bf32ce0f2",
+        "f93171b6f7b0"
+      ],
+      "## Story: See why no networks are listed": [
+        "27c4d679ff48"
+      ],
+      "Story: See why no networks are listed / An empty list always says why and offers one action": [
+        "9abe0c774ed9",
+        "f3e4c6a50a14",
+        "574f4019b7d6"
+      ]
+    },
+    "spec/app/notices.md": {
+      "@document": [
+        "25ac22146277"
+      ],
+      "## Story: See one message at a time, in the order things happened": [
+        "0b8a668d3722"
+      ],
+      "Story: See one message at a time, in the order things happened / One toast shows at a time and the others wait their turn in order": [
+        "ef7f436e183a",
+        "5eb4e49e54c8"
+      ],
+      "Story: See one message at a time, in the order things happened / Each notice has its own number, below the next one to be given": [
+        "3b460b45ea0f",
+        "181ba8512148",
+        "ec7f6a86254f"
+      ],
+      "Story: See one message at a time, in the order things happened / A toast stays its whole lifetime unless the person closes it or acts": [
+        "de79b9e81453",
+        "ca76ec919c97",
+        "ec7f6a86254f"
+      ],
+      "Story: See one message at a time, in the order things happened / A source takes back a notice that no longer applies": [
+        "376abe1f83ca",
+        "f00e5993b02a",
+        "ec7f6a86254f"
+      ],
+      "## Story: Never have a decision covered": [
+        "1b3158e10a07"
+      ],
+      "Story: Never have a decision covered / No notice shows over a commitment review or a website's question": [
+        "c3e2216efbe3",
+        "d02c1f053ced",
+        "60f2d3c3699a"
+      ],
+      "## Story: See what needs me, wherever I am": [
+        "5d335ed6391b"
+      ],
+      "Story: See what needs me, wherever I am / One notice says what needs her: a reminder, no internet, a signed-out account, then no email": [
+        "264c5bf4b31e",
+        "0e558ac272a1",
+        "ec7f6a86254f"
+      ],
+      "Story: See what needs me, wherever I am / Coming back online is told once, in a toast": [
+        "68d0f3623f11",
+        "780bb20d57aa",
+        "ec7f6a86254f"
+      ],
+      "## Story: Hear about a reminder wherever I am": [
+        "8f29c8602e15"
+      ],
+      "Story: Hear about a reminder wherever I am / A due reminder is a notice on every screen and an Android notification in the background": [
+        "852ccb698ebe",
+        "a7215bd13563",
+        "ec7f6a86254f"
+      ],
+      "Story: Hear about a reminder wherever I am / Only the calendar dismisses a reminder, and then it is gone everywhere": [
+        "48dd72378e8b",
+        "16f74112e461",
+        "fd4a018f74b9"
+      ],
+      "Story: Hear about a reminder wherever I am / Only reminders reach Android, and a new one only while Grace is in the background": [
+        "14839dd188e8",
+        "83f1d64648af",
+        "ec7f6a86254f"
+      ],
+      "## Story: Hear a notice when I ask": [
+        "b43852b1174c"
+      ],
+      "Story: Hear a notice when I ask / Grace reads a notice aloud only when the person asks": [
+        "2913222c2b45",
+        "ad753512a786",
+        "60f2d3c3699a"
+      ]
+    },
+    "spec/app/preferences.md": {
+      "@document": [
+        "7cfc37a57a2f"
+      ],
+      "## Story: Adjust Grace without losing my choices": [
+        "debdf7e8d9c5"
+      ],
+      "Story: Adjust Grace without losing my choices / Output voice, pace and text size have one local source of truth": [
+        "f1d99f1d648c",
+        "e67126d6df69",
+        "656921fb019e"
+      ],
+      "Story: Adjust Grace without losing my choices / Preview changes the session immediately without claiming it was saved": [
+        "91f170aeaaf4",
+        "40465cb8d346",
+        "63b41d1cef13"
+      ],
+      "Story: Adjust Grace without losing my choices / Saving or retrying requests the current choice as one versioned snapshot": [
+        "6696d493415a",
+        "bddedc177cb5",
+        "63b41d1cef13"
+      ],
+      "Story: Adjust Grace without losing my choices / Only the current storage acknowledgement confirms persistence": [
+        "9cc86352c059",
+        "d1ff33372355",
+        "63b41d1cef13"
+      ],
+      "Story: Adjust Grace without losing my choices / Restart restores confirmed preferences and invalidates pending acknowledgements": [
+        "0d542c117af2",
+        "097414fd45db",
+        "63b41d1cef13"
+      ],
+      "Story: Adjust Grace without losing my choices / Undo restores the last setting choice without changing the microphone": [
+        "94b8981f7743",
+        "93355e92d166",
+        "67eac692f479"
+      ],
+      "Story: Adjust Grace without losing my choices / Night dimming and sound samples use the current preference without rewriting it": [
+        "25c93e237ab2",
+        "e0d4b7b3b20d",
+        "63b41d1cef13"
+      ],
+      "Story: Adjust Grace without losing my choices / Preview, persistence and a recoverable save failure are reachable": [
+        "da53fb766457",
+        "f0f7f5e3b3b6",
+        "63b41d1cef13"
+      ]
+    },
+    "spec/app/prep.md": {
+      "@document": [
+        "7381ecdd9221"
+      ],
+      "## Story: Understand the bill before deciding how to pay": [
+        "351edbf6c1f0"
+      ],
+      "Story: Understand the bill before deciding how to pay / A bill preparation holds evidence and choices separately": [
+        "a83ab8265d82",
+        "d464a51832e7",
+        "7374329f9937"
+      ],
+      "Story: Understand the bill before deciding how to pay / Opening a selected bill requests private sign-in without assuming account access": [
+        "45da5a5fb225",
+        "97dbf7df83ec",
+        "b9152938561d"
+      ],
+      "Story: Understand the bill before deciding how to pay / Private sign-in never supplies payment consent": [
+        "f3cde1e2e95f",
+        "01a82d1cff0b",
+        "b69333c7804a"
+      ],
+      "Story: Understand the bill before deciding how to pay / Current bill facts distinguish payment choices, no payment due and an existing payment": [
+        "2fa6f31e4cfa",
+        "abce301c87da",
+        "e03b95270e10"
+      ],
+      "Story: Understand the bill before deciding how to pay / The person checks the bill facts before any payment question, and saying they look wrong reads them again": [
+        "5c4741d9df8d",
+        "52fe1bb3dbc9",
+        "2d2871adee48"
+      ],
+      "Story: Understand the bill before deciding how to pay / Choosing an amount, date and funding method is separate from approving submission": [
+        "905e0c81d0e9",
+        "8e4f78b02aa1",
+        "7c09824b85d9"
+      ],
+      "Story: Understand the bill before deciding how to pay / The person's answer to the fill offer decides whether Grace may fill the task's form": [
+        "e952cacac023",
+        "fefd13de3d21",
+        "b7784859b169"
+      ],
+      "## Story: Correct the website form and review consequences": [
+        "3488398a295d"
+      ],
+      "Story: Correct the website form and review consequences / The final form must match every chosen value before consequential review": [
+        "2cbb34defe07",
+        "3597fd4fc80a",
+        "b69333c7804a"
+      ],
+      "Story: Correct the website form and review consequences / A choice the person makes on the page itself becomes the choice to check": [
+        "90d1036d070b",
+        "49b320b373a6",
+        "b69333c7804a"
+      ],
+      "Story: Correct the website form and review consequences / Pausing or changed context discards a prepared form but keeps the selected bill": [
+        "75e3075d1ce5",
+        "b0018b574de3",
+        "b69333c7804a"
+      ],
+      "## Story: End a task when it is finished or no longer wanted": [
+        "ff3186c59a7a"
+      ],
+      "Story: End a task when it is finished or no longer wanted / Ending a task discards its preparation, keeps its subject and lets nothing from it come back": [
+        "d510acc530cc",
+        "816e4b530732",
+        "b6df8215ac69"
+      ]
+    },
+    "spec/app/proposal.md": {
+      "@document": [
+        "fe2bdcbeef46"
+      ],
+      "## Story: Say yes to exactly what Grace proposes for my calendar": [
+        "9c5513fa7f34"
+      ],
+      "Story: Say yes to exactly what Grace proposes for my calendar / A proposal comes only from her current turn": [
+        "fd54039728d1",
+        "94c2bc55b06f",
+        "70501467821b"
+      ],
+      "Story: Say yes to exactly what Grace proposes for my calendar / Her yes counts once, for the revision she was shown": [
+        "9db674f21a50",
+        "1b5a4446bba2",
+        "85cab19632e1"
+      ],
+      "Story: Say yes to exactly what Grace proposes for my calendar / An agreed question stays exactly as agreed until the calendar answers": [
+        "972dfc39e8b6",
+        "103118c78a73",
+        "85cab19632e1"
+      ],
+      "Story: Say yes to exactly what Grace proposes for my calendar / A correction, a No or a new conversation drops a question she has not agreed to": [
+        "40575048af38",
+        "e288ab1ae72c",
+        "85cab19632e1"
+      ],
+      "Story: Say yes to exactly what Grace proposes for my calendar / Samples ask for each kind of calendar question and answer from each kind of turn": [
+        "e3b0c44298fc",
+        "e4ff8f19e67d",
+        "85cab19632e1"
+      ]
+    },
+    "spec/app/request.md": {
+      "@document": [
+        "496b843cb69f"
+      ],
+      "## Story: Only her own words ask Grace to act": [
+        "8a1a83a809f1"
+      ],
+      "Story: Only her own words ask Grace to act / A request records its turn, the work it belongs to and where the turn came from": [
+        "4403b68e685d",
+        "43ebbb3f9df3"
+      ],
+      "Story: Only her own words ask Grace to act / Only a current request from the person's own turn may ask for an action on any surface": [
+        "7ea5931ebce3",
+        "fcf182fc73f9",
+        "ef4cdb4acd56"
+      ],
+      "## Story: Each yes counts once, for what she was shown": [
+        "6fc10cd43a9d"
+      ],
+      "Story: Each yes counts once, for what she was shown / A proposal is known by its owner, its item and its revision, not by where it is shown": [
+        "4b1e047c6bf9",
+        "b35b47e1dea6"
+      ],
+      "Story: Each yes counts once, for what she was shown / A consent names one revision of one proposal and the turn that gave it": [
+        "d59c72b536bf",
+        "2eb58ebe486c",
+        "bcb7a1466dbd"
+      ],
+      "Story: Each yes counts once, for what she was shown / A consent is used once, and a newer turn voids it": [
+        "431c745911e9",
+        "9c6b231a5c8b",
+        "5842984f7d7d"
+      ]
+    },
+    "spec/app/savedDetails.md": {
+      "@document": [
+        "251228b3c702"
+      ],
+      "## Story: See, change and delete what Grace remembers": [
+        "851c5a46e64d"
+      ],
+      "Story: See, change and delete what Grace remembers / Saved details hold one valid fact per key, and her name only under the name key": [
+        "79d7bd37417d",
+        "a3c684a74de3",
+        "b11da1ab43e3"
+      ],
+      "Story: See, change and delete what Grace remembers / A detail is proposed, saved, declined, scoped and deleted only as its own fact allows": [
+        "1dfd1c090c06",
+        "816cefec87b6",
+        "7e938e19852a"
+      ],
+      "Story: See, change and delete what Grace remembers / Clear all deletes every detail at once and keeps each key": [
+        "3e2df2fdb8d2",
+        "9a9d6d8b682d",
+        "d4df22fe5261"
+      ],
+      "Story: See, change and delete what Grace remembers / Deleting a detail changes only that detail and never cancels a commitment": [
+        "e295bdc5dc90",
+        "325e65e9114f",
+        "daa8b552a503"
+      ],
+      "Story: See, change and delete what Grace remembers / A form is filled only from a current saved detail, once": [
+        "8e9768b85299",
+        "f6766d7dfef7",
+        "b544645d4abd"
+      ],
+      "Story: See, change and delete what Grace remembers / A changed, deleted or cleared detail has no current saved value": [
+        "3042482af98b",
+        "d4e0d1a827ba",
+        "84bb487cb623"
+      ],
+      "Story: See, change and delete what Grace remembers / Home and Grace greet her by her saved name and by nothing else": [
+        "5b2d8ebea5f0",
+        "c15aa59dcf36",
+        "84bb487cb623"
+      ],
+      "Story: See, change and delete what Grace remembers / A detail is saved, changed, deleted, cleared, greeted and filled": [
+        "e3b0c44298fc",
+        "54045e03d704",
+        "6697ba022107"
+      ]
+    },
+    "spec/app/setup.md": {
+      "@document": [
+        "bc9e03775177"
+      ],
+      "## Story: Set up my tablet": [
+        "cf36dcdca9f4"
+      ],
+      "Story: Set up my tablet / Set-up has an ordered list of steps and a current one": [
+        "f5e59f1d6863",
+        "924a72451836",
+        "809c127448ef"
+      ],
+      "Story: Set up my tablet / A new tablet starts in set-up": [
+        "f576d9ce3412",
+        "d41f1dff6699",
+        "25e19be5990d"
+      ],
+      "Story: Set up my tablet / A step whose outcome is already true is passed": [
+        "d8f5491ec586",
+        "f930b120b01c",
+        "25e19be5990d"
+      ],
+      "Story: Set up my tablet / Once started, the current step is never one already true": [
+        "27f0497d8b09",
+        "ed3173e12630",
+        "7d66af39fa35"
+      ],
+      "Story: Set up my tablet / The progress count fits the steps of this build": [
+        "970067b0d9b0",
+        "9208bc952fbe",
+        "25e19be5990d"
+      ],
+      "Story: Set up my tablet / The host's report starts set-up, and a restart keeps the step": [
+        "95a81a481c3a",
+        "15766baa7c46",
+        "7d66af39fa35"
+      ],
+      "Story: Set up my tablet / Connectivity, the accounts, her name and speech are facts reported to set-up": [
+        "dc08775eda7b",
+        "3d5b650ef1ab",
+        "49363081e596"
+      ],
+      "Story: Set up my tablet / Within a run, a step advances only on its own answer, a skip, or its outcome coming true": [
+        "123b8bface2e",
+        "107611bc6ea1",
+        "3e1352d63c4e"
+      ],
+      "Story: Set up my tablet / Each practice step rings at most one control": [
+        "0e468a2dc3b8",
+        "a51616ea4fd3",
+        "2d20c1ffb9be"
+      ],
+      "Story: Set up my tablet / Every step but the explanation can be put off, at a stated cost, and is offered again in one place": [
+        "7d8fe934822c",
+        "2813cadd4fb8",
+        "230afa8ad740"
+      ],
+      "Story: Set up my tablet / Set-up never passes the account step without an account": [
+        "51034dccefba",
+        "de2c85c76e05",
+        "d72a445478d9"
+      ],
+      "Story: Set up my tablet / Set-up ends only while Grace can think": [
+        "098bedb83271",
+        "35ace2cadd58",
+        "25e19be5990d"
+      ],
+      "Story: Set up my tablet / Set-up is written, and spoken only while cloud speech is available": [
+        "1744819cda03",
+        "29ba09e3f707",
+        "aef8b9a7b73b"
+      ],
+      "Story: Set up my tablet / Every step before the current one is answered, put off or already true": [
+        "9d35adfd0a19",
+        "e9d5df55d45f",
+        "25e19be5990d"
+      ],
+      "Story: Set up my tablet / Leaving mid-way resumes at the same step": [
+        "044618069d57",
+        "c0490fe30b4a",
+        "230afa8ad740"
+      ],
+      "Story: Set up my tablet / Set-up ends while Grace can think and she keeps going": [
+        "739a4a5f6faa",
+        "8c55dbd61103",
+        "25e19be5990d"
+      ],
+      "Story: Set up my tablet / Each run of set-up ends exactly once, on the store's current acknowledgement": [
+        "3d9f7a6470cd",
+        "f3121ae9861c",
+        "7d66af39fa35"
+      ],
+      "Story: Set up my tablet / Set-up answers for pace and text size are preference previews": [
+        "1bf586a8b44b",
+        "2ba2b05d716e",
+        "04aa1ca5ac68"
+      ],
+      "Story: Set up my tablet / Every way through set-up is reachable": [
+        "4ee2bc17bdca",
+        "3b608179f11f",
+        "d72a445478d9"
+      ],
+      "## Story: Sign in to Grace and manage my subscription": [
+        "50d6a8c9e095"
+      ],
+      "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
+        "a5d3aea7fccf",
+        "0bbc11bf15c1",
+        "9ee99486fa8f"
+      ],
+      "Story: Sign in to Grace and manage my subscription / A signed-in account with an inactive subscription can redeem a membership code": [
+        "f94eb9ba107e",
+        "e6cdc93f0d23",
+        "25e19be5990d"
+      ],
+      "Story: Sign in to Grace and manage my subscription / Google sign-in stays with the surface that started it": [
+        "ad666e20481d",
+        "93ced859ec65",
+        "25e19be5990d"
+      ],
+      "Story: Sign in to Grace and manage my subscription / A supported email code can sign in on the tablet": [
+        "de13b053fcca",
+        "3336ce58266a",
+        "25e19be5990d"
+      ],
+      "Story: Sign in to Grace and manage my subscription / An enrolled tablet offers one sign-in to update mail and calendar access": [
+        "42d3f450e612",
+        "2d47eb3514de",
+        "25e19be5990d"
+      ],
+      "Story: Sign in to Grace and manage my subscription / Google mail and calendar access requires separate consent for the Grace account": [
+        "37808c31928d",
+        "d2e766b93df1",
+        "e2800932ea30"
+      ],
+      "## Story: Read the Google mail and calendar I connected": [
+        "6cadbae68f72"
+      ],
+      "Story: Read the Google mail and calendar I connected / Managed reads show only the matching signed-in account and the capability it granted": [
+        "205783ede3df",
+        "f69d00460e0b",
+        "25e19be5990d"
+      ],
+      "Story: Read the Google mail and calendar I connected / A managed draft can be sent only through the current owner grant": [
+        "d72715747a4b",
+        "0be9cfc3d992",
+        "25e19be5990d"
+      ],
+      "Story: Read the Google mail and calendar I connected / Trash and Calendar changes use the exact selected version": [
+        "566790938e6e",
+        "d17530d030a5",
+        "50037e1aed6e"
+      ],
+      "## Story: Approve a password backup in my browser": [
+        "ff43f9f58a3d"
+      ],
+      "Story: Approve a password backup in my browser / Browser approval needs an explicit choice for the shown account": [
+        "ab033e98f90a",
+        "073395a81463"
+      ],
+      "Story: Approve a password backup in my browser / Google sign-in can resume only a pending browser approval": [
+        "71548a265724",
+        "b4e1e944bb7a"
+      ],
+      "## Story: Keep my passwords private when the tablet account changes": [
+        "8e0406619c2f"
+      ],
+      "Story: Keep my passwords private when the tablet account changes / Only the device-only profile or the current verified owner can open the vault": [
+        "234d8b9a1622",
+        "bc3e7c8bcf11"
+      ],
+      "Story: Keep my passwords private when the tablet account changes / Linking local passwords requires account verification and the person's approval": [
+        "73b6a2b127e6",
+        "da3441b40858",
+        "b9d478735205"
+      ],
+      "## Story: Back up and recover my saved passwords": [
+        "95f07a3498a8"
+      ],
+      "Story: Back up and recover my saved passwords / A backup belongs to the signed-in owner and has its own approval": [
+        "45cbe42bf142",
+        "43c15e6020f1"
+      ],
+      "Story: Back up and recover my saved passwords / Each deployment approves through its own sign-in": [
+        "c9492d58c9fd",
+        "83f0f58e153e",
+        "4dcf6db9d554"
+      ],
+      "Story: Back up and recover my saved passwords / A grant can be used once for the current request": [
+        "6da338880429",
+        "de49464a82f4",
+        "9437a83f1fe4"
+      ],
+      "Story: Back up and recover my saved passwords / Restore fills an empty vault after a fresh unlock": [
+        "c72eaa2106eb",
+        "1649d964e3ac"
+      ],
+      "Story: Back up and recover my saved passwords / Removing the cloud copy keeps the tablet's passwords": [
+        "613db0f0ec23",
+        "88e2934c5933",
+        "1ab1433588e8"
+      ]
+    },
+    "spec/app/shell.md": {
+      "@document": [
+        "fb2e5d2db244"
+      ],
+      "## Story: Reach everyday tasks from Home": [
+        "f794afd59760"
+      ],
+      "Story: Reach everyday tasks from Home / Startup distinguishes a usable shell from a recoverable startup failure": [
+        "e3b0c44298fc",
+        "10b37565ce07"
+      ],
+      "Story: Reach everyday tasks from Home / Home cards open their named surface without activating a microphone or controller": [
+        "f13fd209b853",
+        "362aad4b70a7",
+        "7e28c65c3955"
+      ],
+      "Story: Reach everyday tasks from Home / Settings and rail popovers preserve the surface underneath": [
+        "4314fd28310d",
+        "f6a0a73efbd2",
+        "656dbb880fba"
+      ],
+      "Story: Reach everyday tasks from Home / Wi-Fi with no internet offers Get help, every other lost connection offers Connect": [
+        "369c86e75424",
+        "8668df1c582f",
+        "5043f768b0c6"
+      ],
+      "Story: Reach everyday tasks from Home / Offline, Ask Grace opens her chat": [
+        "c5c500ef548a",
+        "dd04888a5fd2",
+        "5043f768b0c6"
+      ],
+      "## Story: Know why a Home card is empty": [
+        "9f9c8e48a15f"
+      ],
+      "Story: Know why a Home card is empty / Files says No photos yet, and how photos arrive while it holds nothing": [
+        "89292882e0a5",
+        "9ce4b0dfb630"
+      ],
+      "Story: Know why a Home card is empty / Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet": [
+        "3b9c581b42aa",
+        "04ffd5fd462a"
+      ],
+      "Story: Know why a Home card is empty / Offline, Internet has no status and still opens the browser": [
+        "519018f1b49a",
+        "fcf3f34d5e0b",
+        "7e28c65c3955"
+      ],
+      "## Story: Keep control through interruptions": [
+        "e6f15410f9f7"
+      ],
+      "Story: Keep control through interruptions / Sleep and restart invalidate the prior device context": [
+        "cf570a2c9905",
+        "f242dfebd72c",
+        "7e28c65c3955"
+      ],
+      "Story: Keep control through interruptions / Network and service failures remain distinct from a failed device shell": [
+        "183752dfc6e1",
+        "a8f92830c8d3",
+        "7e28c65c3955"
+      ],
+      "Story: Keep control through interruptions / Permission availability is separate from active recording or observation": [
+        "6b0743bc731c",
+        "69970bb94024",
+        "7e28c65c3955"
+      ],
+      "Story: Keep control through interruptions / A shell is valid when it meets every rule above": [
+        "668bd22f2547",
+        "17771a0bd445",
+        "c6e57aa0db3f"
+      ],
+      "## Story: Keep the tablet to Grace": [
+        "daae230216cc"
+      ],
+      "Story: Keep the tablet to Grace / A pinned tablet starts only Grace and the web browser": [
+        "2d9bd8e64655",
+        "e2208cb2f3ae"
+      ],
+      "Story: Keep the tablet to Grace / A pinned tablet keeps the power menu and Home, and nothing that shares the screen": [
+        "47c617570c71",
+        "172adfbd23a6",
+        "e12c44bec007"
+      ],
+      "Story: Keep the tablet to Grace / A managed tablet refuses safe mode and apps from outside an app store": [
+        "cc9e5c42717b",
+        "1a1c040a6c62",
+        "e12c44bec007"
+      ],
+      "Story: Keep the tablet to Grace / Support with the tablet in hand can unpin Grace until she next starts": [
+        "32b4b35646cf",
+        "ed42c3e336bf",
+        "e12c44bec007"
+      ]
+    },
+    "spec/app/surface.md": {
+      "@document": [
+        "353c588058d9"
+      ],
+      "## Story: Use the website under Grace's controls": [
+        "907e33a48e7e"
+      ],
+      "Story: Use the website under Grace's controls / The page layer holds its rect, the controls drawn over it and the rects the host routes by": [
+        "851e71055117",
+        "29d078003ada"
+      ],
+      "Story: Use the website under Grace's controls / A private page reports which history directions are available": [
+        "3d6326fd9592",
+        "7aabe5e5fbe9",
+        "431450ef9274"
+      ],
+      "Story: Use the website under Grace's controls / A touch reaches the website only on the shown page and outside every routed control": [
+        "ba4ad6ccbcdb",
+        "7cd82c680e2d",
+        "431450ef9274"
+      ],
+      "Story: Use the website under Grace's controls / A Grace control is drawn over the page only after the host routes its rect to Grace": [
+        "507078073176",
+        "f0384730705b",
+        "d5628b23486e"
+      ],
+      "## Story: Keep the page still while Grace covers it": [
+        "51d359cebaf9"
+      ],
+      "Story: Keep the page still while Grace covers it / The page shows only on the ready browser surface while Grace is not expanded": [
+        "98beae3f24f3",
+        "84f93abea3bc",
+        "8ca8577d32a0"
+      ],
+      "Story: Keep the page still while Grace covers it / The sleep screen covers the page, which is hidden and paused while the device sleeps": [
+        "8b45aecc7c33",
+        "38187f2d47b2",
+        "565594fe012f"
+      ],
+      "Story: Keep the page still while Grace covers it / The page is paused while Grace's window is in the background": [
+        "7e77495a3233",
+        "a1791ff899e6",
+        "d5628b23486e"
+      ],
+      "Story: Keep the page still while Grace covers it / The page fills the rect the interface measured for it": [
+        "28d94bb7d439",
+        "a755f7fa6357",
+        "431450ef9274"
+      ],
+      "Story: Keep the page still while Grace covers it / The wallpaper is clear exactly over the page rect the layer holds": [
+        "f5bc258820ff",
+        "1a8bfa085e9e",
+        "36acd034fab7"
+      ],
+      "Story: Keep the page still while Grace covers it / The keyboard's height is the host's report, held by the layer": [
+        "c46776b242a2",
+        "e17328a576d0",
+        "431450ef9274"
+      ],
+      "Story: Keep the page still while Grace covers it / A new page waits for its first routing before it takes any touch": [
+        "632a4561b2bf",
+        "90c1669c7ab3",
+        "431450ef9274"
+      ],
+      "Story: Keep the page still while Grace covers it / A page Android reclaims behind another tab waits until its tab is selected": [
+        "67b55cd2cbd8",
+        "a2a7d2b5df47",
+        "431450ef9274"
+      ],
+      "## Story: Watch a website's video fullscreen": [
+        "09eebc1c12a8"
+      ],
+      "Story: Watch a website's video fullscreen / Only a running page's video fills the screen over Grace": [
+        "daf95cab8393",
+        "5a9aecf92bfe",
+        "0c3c8bc98505"
+      ],
+      "Story: Watch a website's video fullscreen / Leaving fullscreen returns the video to the page and Grace to view": [
+        "7e12d3799eac",
+        "84e91032ea42",
+        "2a3f4f35f5b6"
+      ]
+    },
+    "spec/app/task.md": {
+      "@document": [
+        "103acb7563c2"
+      ],
+      "## Story: Name a task and its terms": [
+        "a08fcd696be3"
+      ],
+      "Story: Name a task and its terms / A valid subject names a kind of task, its owner, website, account and reference": [
+        "f1c16d87cf92",
+        "03d23ba01a15"
+      ],
+      "Story: Name a task and its terms / Terms are none, a payment, a booking or a website walkthrough, each complete": [
+        "090190767a65",
+        "31eddc48deee",
+        "f36dfcc47e87"
+      ],
+      "Story: Name a task and its terms / Bill terms are exactly the valid payment proposals": [
+        "e3b0c44298fc",
+        "2c80564255d8",
+        "9a99821cf5ee"
+      ],
+      "Story: Name a task and its terms / Website walkthrough terms are exactly the valid walkthrough proposals": [
+        "e3b0c44298fc",
+        "a436c2c9289f",
+        "9a99821cf5ee"
+      ],
+      "Story: Name a task and its terms / Terms of one kind are never valid for another": [
+        "e3b0c44298fc",
+        "c18cc6704f38",
+        "9a99821cf5ee"
+      ],
+      "Story: Name a task and its terms / An outcome is accepted from the website, or for a booking also from an email": [
+        "749ebb70f951",
+        "392ae29aa101",
+        "f36dfcc47e87"
+      ],
+      "Story: Name a task and its terms / Only a booking is recorded in the calendar": [
+        "e3b0c44298fc",
+        "29b0c5af97a3",
+        "f36dfcc47e87"
+      ],
+      "Story: Name a task and its terms / A bill is never settled from a message": [
+        "40581f2899fd",
+        "b5a97a582585",
+        "7d801bfcd53c"
+      ]
+    },
+    "spec/app/taskBridge.md": {
+      "@document": [
+        "29c260622496"
+      ],
+      "## Story: Review the payment I actually chose": [
+        "7541ebd52f95"
+      ],
+      "Story: Review the payment I actually chose / A conversion preserves the live preparation and captured context": [
+        "7f2672cc0140",
+        "d56adfff5b34",
+        "59807563492e"
+      ],
+      "Story: Review the payment I actually chose / Finite examples cover a current handoff and retired source or destination versions": [
+        "5c50d7926f68",
+        "9d84bb0764ba",
+        "247f00616ff7"
+      ],
+      "## Story: Grace types into a task's form only after I said yes": [
+        "02734bae7447"
+      ],
+      "Story: Grace types into a task's form only after I said yes / A fill of a task's form needs the person's yes to the fill offer for the task being prepared": [
+        "a8b6b64d2247",
+        "b8539fd281f1",
+        "1fe7f77d9ee1"
+      ],
+      "## Story: See where my task stands": [
+        "8ef6fdab17d1"
+      ],
+      "Story: See where my task stands / The step shown is on the task's plan: the preparation's step until the hand-off, then the commitment's": [
+        "aa1bd3b3ed63",
+        "a3dbf1e3ce97",
+        "7d77c2581d5f"
+      ],
+      "Story: See where my task stands / The task is done only once a positive outcome and its reference are saved": [
+        "2d974e76cf9b",
+        "9734727bbdd6",
+        "b837ce630539"
+      ]
+    },
+    "spec/app/taskCalendar.md": {
+      "@document": [
+        "729fa5fe28d8"
+      ],
+      "## Story: Add my booked visit to my calendar": [
+        "09ec3ae06a4f"
+      ],
+      "Story: Add my booked visit to my calendar / Only a booking confirmed by its provider and saved proposes a calendar entry": [
+        "1b627ce9684d",
+        "78c27a6d15b4",
+        "6ec52d97086b"
+      ],
+      "Story: Add my booked visit to my calendar / The proposed entry is an appointment at exactly the booked time": [
+        "7a565265a573",
+        "55601ef7f4d6",
+        "b657e9bf5ce5"
+      ]
+    },
+    "spec/app/taskKinds.md": {
+      "@document": [
+        "10c726b94df3"
+      ],
+      "## Story: Ask every kind the same questions": [
+        "b2c8f5095046"
+      ],
+      "Story: Ask every kind the same questions / A website walkthrough keeps observed costs, recurring offers and requested details explicit": [
+        "d848ee91e686",
+        "15e592dd7075",
+        "9a99821cf5ee"
+      ],
+      "Story: Ask every kind the same questions / Facts are nothing read yet or one kind's reading, and fit only a task of that kind when whole": [
+        "e3b0c44298fc",
+        "5182e27bb2fa",
+        "f0812a37d7d5"
+      ],
+      "Story: Ask every kind the same questions / A reading leaves the task actionable, with nothing to do, already under way, or unavailable for a stated reason": [
+        "1527bf06c484",
+        "635f6cb6e2bd",
+        "bc2130db0f9c"
+      ],
+      "Story: Ask every kind the same questions / Terms fit facts only of their own kind, and terms that fit whole facts are valid for the task and leave it actionable": [
+        "cd8357e6bb5e",
+        "17ff41565def",
+        "3125669c264c"
+      ],
+      "Story: Ask every kind the same questions / Grace types only what a choice says, for a bill its amount and day, for a booking its time and the kinds of detail asked, and for a website walkthrough its control and requested details": [
+        "585274fa348b",
+        "692c32749db1",
+        "f35d9cd2a747"
+      ],
+      "Story: Ask every kind the same questions / A suggestion fits the whole facts it was made from, or there is none": [
+        "e4c62203a993",
+        "e802093302da",
+        "c0bce28bf748"
+      ],
+      "Story: Ask every kind the same questions / Every kind's plan confirms the facts, reviews, asks consent and checks the outcome, and records in the calendar only a kind that does": [
+        "67653c93c4c7",
+        "fc51b056146f",
+        "84873bbf97cb"
+      ]
+    },
+    "spec/app/wake.md": {
+      "@document": [
+        "68e488fb7de7"
+      ],
+      "## Story: Call Grace from any app or while the screen sleeps": [
+        "5c1516f7cfb6"
+      ],
+      "Story: Call Grace from any app or while the screen sleeps / Only a current human wake detection can start the interaction": [
+        "6989e367ad6b",
+        "fe82845972d3"
+      ],
+      "Story: Call Grace from any app or while the screen sleeps / Silence uses the current timer and cannot close a later conversation": [
+        "8617f6c5f053",
+        "65b33d384d28",
+        "26ed2490a683"
+      ],
+      "Story: Call Grace from any app or while the screen sleeps / Settings and the sleep screen say when wake detection is unavailable": [
+        "49a060cf3a6a",
+        "a89aa36c503e",
+        "26ed2490a683"
+      ],
+      "Story: Call Grace from any app or while the screen sleeps / A wake is valid when it meets every rule above": [
+        "74d1fd43d3b8",
+        "d39335983a74",
+        "26ed2490a683"
+      ],
+      "Story: Call Grace from any app or while the screen sleeps / Examples cover enabled, disabled, playback and expired callbacks": [
+        "e3b0c44298fc",
+        "622c8d9397bb",
+        "26ed2490a683"
       ]
     },
     "spec/app/websiteRequests.md": {
@@ -1756,1204 +2945,68 @@
         "ecfa1d6249d4"
       ]
     },
-    "spec/app/actuation.md": {
+    "spec/cloud/index.md": {
       "@document": [
-        "a4361d9da8d8"
+        "1408c5dd6821"
       ],
-      "## Story: Stop old website actions before they reach the page": [
-        "b44491ce2d77"
+      "## Domain": [
+        "e3b0c44298fc"
       ],
-      "Story: Stop old website actions before they reach the page / The actuator must still have the exact current browser command": [
-        "3b22409edae8",
-        "067f85ef848f",
-        "d8638b370388"
+      "Domain / Gateway actors and counters": [
+        "0280bcf7dfde",
+        "fea9680a14ce"
       ],
-      "Story: Stop old website actions before they reach the page / Finite examples include current commands and requests fenced by Stop": [
-        "dcd9b3daac72",
-        "9df6eefba987",
-        "cf411b9f8c15"
-      ]
-    },
-    "spec/app/request.md": {
-      "@document": [
-        "496b843cb69f"
-      ],
-      "## Story: Only her own words ask Grace to act": [
-        "8a1a83a809f1"
-      ],
-      "Story: Only her own words ask Grace to act / A request records its turn, the work it belongs to and where the turn came from": [
-        "4403b68e685d",
-        "43ebbb3f9df3"
-      ],
-      "Story: Only her own words ask Grace to act / Only a current request from the person's own turn may ask for an action on any surface": [
-        "7ea5931ebce3",
-        "fcf182fc73f9",
-        "ef4cdb4acd56"
-      ],
-      "## Story: Each yes counts once, for what she was shown": [
-        "6fc10cd43a9d"
-      ],
-      "Story: Each yes counts once, for what she was shown / A proposal is known by its owner, its item and its revision, not by where it is shown": [
-        "4b1e047c6bf9",
-        "b35b47e1dea6"
-      ],
-      "Story: Each yes counts once, for what she was shown / A consent names one revision of one proposal and the turn that gave it": [
-        "d59c72b536bf",
-        "2eb58ebe486c",
-        "bcb7a1466dbd"
-      ],
-      "Story: Each yes counts once, for what she was shown / A consent is used once, and a newer turn voids it": [
-        "431c745911e9",
-        "9c6b231a5c8b",
-        "5842984f7d7d"
-      ]
-    },
-    "spec/app/mailboxes.md": {
-      "@document": [
-        "4305f3f0023b"
-      ],
-      "## Story: See all my email in one place": [
-        "9724200eb9f6"
-      ],
-      "Story: See all my email in one place / Each account’s state is read from its own mailbox and never stored twice": [
-        "6914a3c15a9e",
-        "49c3a3b0db5f",
-        "101b9ee8320e"
-      ],
-      "Story: See all my email in one place / With no account’s Email on, Email offers only Connect your email and Ask Grace": [
-        "a47bf4c1fa12",
-        "aa88997d7d48",
-        "d38860243435"
-      ],
-      "Story: See all my email in one place / The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new": [
-        "935a236a8584",
-        "8da5137e0ae4",
-        "ea4140db9348"
-      ],
-      "Story: See all my email in one place / A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new": [
-        "7fb6c6139b07",
-        "f5e33ad88eb8",
-        "b67f7053ad05"
-      ],
-      "Story: See all my email in one place / All inboxes is the union of the shown accounts’ inboxes": [
-        "c214f2e6a49f",
-        "c93f3ca30b73",
-        "d52bf5f71b3d"
-      ],
-      "Story: See all my email in one place / Drafts counts the shown accounts’ saved drafts": [
-        "95862220f229",
-        "fd39639a57e1",
-        "40f0dc230cc7"
-      ],
-      "Story: See all my email in one place / Outbox gathers the shown accounts’ waiting email, and an account with unsent email stays": [
-        "fdc1c1870f25",
-        "44f6783da3c0",
-        "40f0dc230cc7"
-      ],
-      "Story: See all my email in one place / Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder": [
-        "48732a398736",
-        "779676f1cc04",
-        "8675b90f37dc"
-      ],
-      "Story: See all my email in one place / Each account’s banner shows its own state, and offline is not a broken account": [
-        "1007cee43a31",
-        "8f9cf048c8d4",
-        "40f0dc230cc7"
-      ],
-      "Story: See all my email in one place / Grace is shown only what Margaret can see": [
-        "d6f709764fb7",
-        "8beb0834c22c",
-        "68094fe29a2b"
-      ],
-      "Story: See all my email in one place / Grace is told what Margaret did with her email, and being told authorizes nothing": [
-        "3f3aacbe007b",
-        "8ff2679c05e2",
-        "d5fb1594d915"
-      ],
-      "Story: See all my email in one place / A switched-off or removed account shows nothing anywhere": [
-        "37dcfae53c0c",
-        "4d481d69c7fa",
-        "ea2574c5ed0d"
-      ],
-      "## Story: Send from the right address": [
-        "351e255b9b7a"
-      ],
-      "Story: Send from the right address / From offers each account that has Email on and can send": [
-        "fca29a246174",
-        "4633cadb473f",
-        "3fa26737694e"
-      ],
-      "Story: Send from the right address / Writing starts at Who is it to?, and Cc and Bcc show once opened or used": [
-        "8a97e44aedcc",
-        "1054d092d380",
-        "d5fb1594d915"
-      ],
-      "Story: Send from the right address / Changing From moves a draft never saved, whole and unapproved, and a saved draft stays": [
-        "5617ac9e3915",
-        "604e9491f77c",
-        "154b876f29e8"
-      ],
-      "Story: Send from the right address / Simulation samples are real mailboxes and registries": [
-        "0508ae7d8dd5",
-        "cbcf1d07f0ce",
-        "ea059a9aa182"
-      ]
-    },
-    "spec/app/proposal.md": {
-      "@document": [
-        "fe2bdcbeef46"
-      ],
-      "## Story: Say yes to exactly what Grace proposes for my calendar": [
-        "9c5513fa7f34"
-      ],
-      "Story: Say yes to exactly what Grace proposes for my calendar / A proposal comes only from her current turn": [
-        "fd54039728d1",
-        "94c2bc55b06f",
-        "70501467821b"
-      ],
-      "Story: Say yes to exactly what Grace proposes for my calendar / Her yes counts once, for the revision she was shown": [
-        "9db674f21a50",
-        "1b5a4446bba2",
-        "85cab19632e1"
-      ],
-      "Story: Say yes to exactly what Grace proposes for my calendar / An agreed question stays exactly as agreed until the calendar answers": [
-        "972dfc39e8b6",
-        "103118c78a73",
-        "85cab19632e1"
-      ],
-      "Story: Say yes to exactly what Grace proposes for my calendar / A correction, a No or a new conversation drops a question she has not agreed to": [
-        "40575048af38",
-        "e288ab1ae72c",
-        "85cab19632e1"
-      ],
-      "Story: Say yes to exactly what Grace proposes for my calendar / Samples ask for each kind of calendar question and answer from each kind of turn": [
+      "Domain / Gateway counters never go negative and active speech always follows consent": [
         "e3b0c44298fc",
-        "e4ff8f19e67d",
-        "85cab19632e1"
-      ]
-    },
-    "spec/app/calendars.md": {
-      "@document": [
-        "2bd71cee47b1"
+        "9d5c15327aa9",
+        "72f81b8deba1"
       ],
-      "## Story: See every calendar together and know where each appointment lives": [
-        "810b21c85f9a"
+      "## Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud": [
+        "59c228b307ca"
       ],
-      "Story: See every calendar together and know where each appointment lives / The tablet’s calendar always shows, and an email’s only while its Calendar is on": [
-        "c2c4c5429bd4",
-        "0ebe92ffde21",
-        "77f19a048de2"
-      ],
-      "Story: See every calendar together and know where each appointment lives / Week and Month follow the tablet’s calendar, and every shown calendar fills the chosen days": [
-        "3b4c61c2ff14",
-        "c27566df0569",
-        "12ccfae8fa79"
-      ],
-      "Story: See every calendar together and know where each appointment lives / Tags show only when an email’s calendar is on": [
-        "a883b125e156",
-        "4d57a8de991d",
-        "472934334829"
-      ],
-      "Story: See every calendar together and know where each appointment lives / The connect banner shows until an email’s calendar is on or she says Not now": [
-        "a82114a6cd68",
-        "e3cce7cc1712",
-        "cc46cc4ca51b"
-      ],
-      "Story: See every calendar together and know where each appointment lives / Home and the sleep screen show the next saved appointments": [
-        "6e91f4ab2931",
-        "806c28624dcb",
-        "1b4d8f5df44b"
-      ],
-      "Story: See every calendar together and know where each appointment lives / Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned": [
-        "1a54f33989da",
-        "6f778b296c42",
-        "796efbad9edb"
-      ],
-      "Story: See every calendar together and know where each appointment lives / A signed-in tablet’s Home calendar card says what is planned from its Google calendar": [
-        "e5565f02993f",
-        "cda9adae910d",
-        "0507c5066a38"
-      ],
-      "Story: See every calendar together and know where each appointment lives / A switched-off account’s appointments and reminders show nowhere, to her or to Grace": [
-        "d6ad73a498f5",
-        "6eeabd4cc92b",
-        "a3afffcd08c9"
-      ],
-      "Story: See every calendar together and know where each appointment lives / Grace is told what changed in a calendar, and being told authorizes nothing": [
-        "97ce5b5e0d13",
-        "93aa68803053",
-        "bdaed80b796a"
-      ],
-      "## Story: Ask Grace to put an email’s appointment in my calendar": [
-        "342b24fffc67"
-      ],
-      "Story: Ask Grace to put an email’s appointment in my calendar / An appointment from an email goes to that email’s calendar, else to the tablet’s": [
-        "20007c5046f3",
-        "5299854c9061",
-        "c6ab0fb79f3a"
-      ],
-      "Story: Ask Grace to put an email’s appointment in my calendar / An appointment from an email names that email, goes to its account’s calendar, and is asked once": [
-        "108316f782c8",
-        "1209a37b09d9",
-        "5f13e0b1fd16"
-      ],
-      "Story: Ask Grace to put an email’s appointment in my calendar / While Grace asks, the appointment shows on its day as not added yet": [
-        "89d46e398642",
-        "1f1460cf068c",
-        "bcc75090561c"
-      ],
-      "Story: Ask Grace to put an email’s appointment in my calendar / Calendar turns to the day of Grace’s question and of what was just added, but never past an edit": [
-        "88a841737e87",
-        "c61430ce76ea",
-        "fa7ab94d818b"
-      ],
-      "Story: Ask Grace to put an email’s appointment in my calendar / Her yes is applied as the exact question she was asked": [
-        "493823cf414f",
-        "23e5ba5c5822",
-        "85cab19632e1"
-      ],
-      "Story: Ask Grace to put an email’s appointment in my calendar / Samples are real calendars, mailboxes and questions": [
-        "b3ae421c8c85",
-        "d75333020437",
-        "a649f3c6e740"
-      ]
-    },
-    "spec/app/agentActions.md": {
-      "@document": [
-        "fcd3b43128f0"
-      ],
-      "## Story: Ask Grace to help with my email": [
-        "8324c8418479"
-      ],
-      "Story: Ask Grace to help with my email / Only Margaret's own current turn makes Grace act, on any screen": [
-        "fd3699ef2f02",
-        "e4b4748b87d1",
-        "fe172dfa4039"
-      ],
-      "Story: Ask Grace to help with my email / Grace's email actions go to that account's mailbox and pass its own guard": [
-        "b089ca800a48",
-        "e8ab7666dd49",
-        "35016ceaffe9"
-      ],
-      "Story: Ask Grace to help with my email / Grace changes the folder or the inbox only to one Margaret can see": [
-        "84a3e3f50a95",
-        "8d1a285196e7",
-        "8c6c82181e57"
-      ],
-      "Story: Ask Grace to help with my email / Grace opens a setting, and points only at what is on the screen": [
-        "e194d860e717",
-        "254802b09b11",
-        "48ace8bc9088"
-      ],
-      "## Story: Ask Grace about my calendar": [
-        "8f243fc97a87"
-      ],
-      "Story: Ask Grace about my calendar / Grace only asks about a calendar that shows, with a question that calendar would take": [
-        "d846e9606453",
-        "9ac842dd906d",
-        "02a343533c1c"
-      ],
-      "Story: Ask Grace about my calendar / An appointment from an email is asked only as the calendar rules allow": [
-        "51b0db00f5e5",
-        "74fd5f7e8707",
-        "15499c6ead83"
-      ],
-      "Story: Ask Grace about my calendar / Her yes is taken only for a question waiting on her, and her No drops it": [
-        "295119a041c8",
-        "262df57ec953",
-        "0e519b15866c"
-      ],
-      "Story: Ask Grace about my calendar / Samples are the tablet as Margaret reads, asks, agrees and switches a calendar off": [
-        "ad45b0f8a41b",
-        "501d08406611",
-        "00afe9eff7d5"
-      ]
-    },
-    "spec/app/billKind.md": {
-      "@document": [
-        "4409ce60521c"
-      ],
-      "## Story: Read a bill and judge a payment against it": [
-        "508f66658f41"
-      ],
-      "Story: Read a bill and judge a payment against it / A bill's facts keep unknown amounts apart from zero, and whole facts never hold a negative fee": [
-        "19d3e5143898",
-        "aee7ce551133",
-        "655933897ab1"
-      ],
-      "Story: Read a bill and judge a payment against it / Whole facts that say nothing is due never show a positive minimum due": [
-        "4a681dffaec4",
-        "4af8a45526d4",
-        "f6e27da8bb11"
-      ],
-      "Story: Read a bill and judge a payment against it / A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason": [
-        "f20493a189f2",
-        "137d6f40533f",
-        "bacf2550f116"
-      ],
-      "Story: Read a bill and judge a payment against it / A payment fits a bill only when nothing is scheduled or settled, payment is allowed, and it is valid, in the bill's currency and from one of its funding methods": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, and cloud speech": [
         "e3b0c44298fc",
-        "767509526b48",
-        "11a9cdd89b8d"
+        "1fd6ea1357b4",
+        "72f81b8deba1"
       ],
-      "Story: Read a bill and judge a payment against it / Grace fills a bill's form with the chosen amount and day only": [
-        "b5677767cc90",
-        "1b4feab0a82b",
-        "9a99821cf5ee"
-      ],
-      "Story: Read a bill and judge a payment against it / A payment is suggested only when the statement balance and the fee were observed and one funding method is offered": [
-        "718a0f9eee8a",
-        "b789f043246f",
-        "11a9cdd89b8d"
-      ]
-    },
-    "spec/app/bookingKind.md": {
-      "@document": [
-        "4f18162aa11c"
-      ],
-      "## Story: Read a visit and judge a booking against it": [
-        "95a61d05026c"
-      ],
-      "Story: Read a visit and judge a booking against it / A visit's facts name the service and its offered times, and whole facts keep a price that is not shown apart from free": [
-        "bd46bba9c25f",
-        "b9a376d0d968",
-        "9a99821cf5ee"
-      ],
-      "Story: Read a visit and judge a booking against it / A visit is already booked, can be booked, or cannot be booked online for a stated reason": [
-        "0706e5305ae3",
-        "897726f5ee81",
-        "afe2ae679d5d"
-      ],
-      "Story: Read a visit and judge a booking against it / A booking fits a visit only for one of its offered times, at its price, sharing exactly the details asked, after her calendar was read": [
-        "b8979193b926",
-        "f49ab1e17c6e",
-        "bcf0523ef1f6"
-      ],
-      "Story: Read a visit and judge a booking against it / A time that clashes with her calendar is booked only with her word that the clash is fine": [
-        "f9f2d4adf40b",
-        "4b3ea38727f4",
-        "2d5a23b8b115"
-      ],
-      "Story: Read a visit and judge a booking against it / A visit that asks for payment to book is never booked by Grace": [
-        "6cb88d20f736",
-        "aef1dc7cca01",
-        "2d5a23b8b115"
-      ],
-      "Story: Read a visit and judge a booking against it / Grace fills a booking's form with the chosen time and the kinds of detail asked only": [
-        "e2fb667b6f3a",
-        "9270cbd43931",
-        "9a99821cf5ee"
-      ],
-      "Story: Read a visit and judge a booking against it / A booking is suggested only when her calendar was read and exactly one offered time is free": [
-        "c0d4f00662f7",
-        "5ae71eeb1e4b",
-        "afe2ae679d5d"
-      ]
-    },
-    "spec/app/surface.md": {
-      "@document": [
-        "353c588058d9"
-      ],
-      "## Story: Use the website under Grace's controls": [
-        "907e33a48e7e"
-      ],
-      "Story: Use the website under Grace's controls / The page layer holds its rect, the controls drawn over it and the rects the host routes by": [
-        "851e71055117",
-        "29d078003ada"
-      ],
-      "Story: Use the website under Grace's controls / A private page reports which history directions are available": [
-        "3d6326fd9592",
-        "7aabe5e5fbe9",
-        "431450ef9274"
-      ],
-      "Story: Use the website under Grace's controls / A touch reaches the website only on the shown page and outside every routed control": [
-        "ba4ad6ccbcdb",
-        "7cd82c680e2d",
-        "431450ef9274"
-      ],
-      "Story: Use the website under Grace's controls / A Grace control is drawn over the page only after the host routes its rect to Grace": [
-        "507078073176",
-        "f0384730705b",
-        "d5628b23486e"
-      ],
-      "## Story: Keep the page still while Grace covers it": [
-        "51d359cebaf9"
-      ],
-      "Story: Keep the page still while Grace covers it / The page shows only on the ready browser surface while Grace is not expanded": [
-        "98beae3f24f3",
-        "84f93abea3bc",
-        "8ca8577d32a0"
-      ],
-      "Story: Keep the page still while Grace covers it / The sleep screen covers the page, which is hidden and paused while the device sleeps": [
-        "8b45aecc7c33",
-        "38187f2d47b2",
-        "565594fe012f"
-      ],
-      "Story: Keep the page still while Grace covers it / The page is paused while Grace's window is in the background": [
-        "7e77495a3233",
-        "a1791ff899e6",
-        "d5628b23486e"
-      ],
-      "Story: Keep the page still while Grace covers it / The page fills the rect the interface measured for it": [
-        "28d94bb7d439",
-        "a755f7fa6357",
-        "431450ef9274"
-      ],
-      "Story: Keep the page still while Grace covers it / The wallpaper is clear exactly over the page rect the layer holds": [
-        "f5bc258820ff",
-        "1a8bfa085e9e",
-        "36acd034fab7"
-      ],
-      "Story: Keep the page still while Grace covers it / The keyboard's height is the host's report, held by the layer": [
-        "c46776b242a2",
-        "e17328a576d0",
-        "431450ef9274"
-      ],
-      "Story: Keep the page still while Grace covers it / A new page waits for its first routing before it takes any touch": [
-        "632a4561b2bf",
-        "90c1669c7ab3",
-        "431450ef9274"
-      ],
-      "Story: Keep the page still while Grace covers it / A page Android reclaims behind another tab waits until its tab is selected": [
-        "67b55cd2cbd8",
-        "a2a7d2b5df47",
-        "431450ef9274"
-      ],
-      "## Story: Watch a website's video fullscreen": [
-        "09eebc1c12a8"
-      ],
-      "Story: Watch a website's video fullscreen / Only a running page's video fills the screen over Grace": [
-        "daf95cab8393",
-        "5a9aecf92bfe",
-        "0c3c8bc98505"
-      ],
-      "Story: Watch a website's video fullscreen / Leaving fullscreen returns the video to the page and Grace to view": [
-        "7e12d3799eac",
-        "84e91032ea42",
-        "2a3f4f35f5b6"
-      ]
-    },
-    "spec/app/deviceKeys.md": {
-      "@document": [
-        "8aec2b105134"
-      ],
-      "## Story: Step back inside Grace before leaving": [
-        "1d4635badf47"
-      ],
-      "Story: Step back inside Grace before leaving / Back closes the nearest open thing first and leaves only from a resting Home": [
-        "bf9e461095b7",
-        "3bedf1a56a4b",
-        "40a671b7fe17"
-      ],
-      "Story: Step back inside Grace before leaving / Back leaves a fullscreen video before anything else": [
-        "b6a87e15518a",
-        "1b7dbcb7f5f8",
-        "0371f46cb92d"
-      ],
-      "Story: Step back inside Grace before leaving / Each Back action is one event its guard allows": [
-        "5e36b5c20f5b",
-        "0e2cfd8046b1",
-        "2361a578dd64"
-      ],
-      "## Story: Return to Home from the launcher": [
-        "dfd667d21fbb"
-      ],
-      "Story: Return to Home from the launcher / After launcher Home only Grace's own window is left for Back": [
-        "846c01c16acd",
-        "ec35a1001ad7",
-        "9d55245b8b00"
-      ],
-      "## Story: Answer a website before Grace goes on": [
-        "724912abc462"
-      ],
-      "Story: Answer a website before Grace goes on / A task waits while a website's question holds me, and goes on after my answer": [
-        "b0bd0238c761",
-        "0e5d943c527a",
-        "16f48c62be55"
-      ]
-    },
-    "spec/app/index.md": {
-      "@document": [
-        "e5cf743250d0"
-      ],
-      "## Story: Manage my saved passwords privately": [
-        "5e861098e3c0"
-      ],
-      "Story: Manage my saved passwords privately / Passwords displays sign-in details only while the vault is available": [
-        "1773300a76f5",
-        "f6e68127f5fc"
-      ],
-      "Story: Manage my saved passwords privately / Showing, copying and deleting a sign-in use the revision the person chose": [
-        "25208fbecfe4",
-        "0b4aeae74537",
-        "b6c24e328711"
-      ],
-      "Story: Manage my saved passwords privately / Grace can describe private sign-in without operating the vault": [
-        "dcb8b6627e16",
-        "83fc1240b0de",
-        "b6c24e328711"
-      ],
-      "Story: Manage my saved passwords privately / A change of account discards the previous Passwords view": [
-        "43cb3ea68c21",
-        "8197866acb47",
-        "b6c24e328711"
-      ],
-      "Story: Manage my saved passwords privately / A closed Passwords screen offers no backup action": [
-        "caf33d09b00a",
-        "3c91929f132b",
-        "b6c24e328711"
-      ],
-      "Story: Manage my saved passwords privately / Passwords offers cloud recovery only after the native host confirms readiness": [
-        "8210f7283c1a",
-        "10937ff4b90a",
-        "b6c24e328711"
-      ]
-    },
-    "spec/app/memory.md": {
-      "@document": [
-        "3387297e8acd"
-      ],
-      "## Story: Choose what Grace remembers and correct or forget it": [
-        "8f8cc58b33b0"
-      ],
-      "Story: Choose what Grace remembers and correct or forget it / A saved fact has a stable key, a supported type and a durable revision": [
-        "a66d178de3ff",
-        "01834deb0570"
-      ],
-      "Story: Choose what Grace remembers and correct or forget it / A fresh user choice proposes a fact without silently saving it": [
-        "ca3f916f7052",
-        "65b3f6a62394",
-        "1a65c8a76f82"
-      ],
-      "Story: Choose what Grace remembers and correct or forget it / Only explicit approval of the current proposal commits a remembered value": [
-        "7fd8f55ba3da",
-        "b58bc6e0b90a",
-        "1a65c8a76f82"
-      ],
-      "Story: Choose what Grace remembers and correct or forget it / A scoped fact cannot be saved until its exact destination is verified": [
-        "a0183b34b6d2",
-        "29f91ff0aa76",
-        "1a65c8a76f82"
-      ],
-      "Story: Choose what Grace remembers and correct or forget it / Forgetting retains a tombstone and invalidates every older fill and approval": [
-        "044478eff3db",
-        "b1c3fce07c1d",
-        "1a65c8a76f82"
-      ],
-      "## Story: Reuse only a relevant current approved fact": [
-        "fc39ff2b2824"
-      ],
-      "Story: Reuse only a relevant current approved fact / A fill is bound to a current fact, task and verified destination": [
-        "fc2bb80a4a60",
-        "fb1e2e2fdb5c",
-        "1a65c8a76f82"
-      ],
-      "Story: Reuse only a relevant current approved fact / Dispatch rechecks the revision and consumes the queued fill once": [
-        "c34370321a7f",
-        "b7ae5b4609be",
-        "1a65c8a76f82"
-      ],
-      "Story: Reuse only a relevant current approved fact / Memory never retrieves deleted facts or emits an unapproved stale value": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Stripe delivers billing webhooks at its registered route": [
         "e3b0c44298fc",
-        "2a709244d0a9",
-        "1a65c8a76f82"
+        "fdb415186f4a",
+        "72f81b8deba1"
       ],
-      "Story: Reuse only a relevant current approved fact / Clearing all saved details also removes proposals and queued fills": [
-        "edf316a6bd09",
-        "1c1c95980b43",
-        "53a31ccd6a3a"
-      ],
-      "Story: Reuse only a relevant current approved fact / Saving, declining, deleting and scoped reuse are reachable": [
-        "28993a785d8a",
-        "55325550ee34",
-        "7757580f52cf"
-      ]
-    },
-    "spec/app/savedDetails.md": {
-      "@document": [
-        "251228b3c702"
-      ],
-      "## Story: See, change and delete what Grace remembers": [
-        "851c5a46e64d"
-      ],
-      "Story: See, change and delete what Grace remembers / Saved details hold one valid fact per key, and her name only under the name key": [
-        "79d7bd37417d",
-        "a3c684a74de3",
-        "b11da1ab43e3"
-      ],
-      "Story: See, change and delete what Grace remembers / A detail is proposed, saved, declined, scoped and deleted only as its own fact allows": [
-        "1dfd1c090c06",
-        "816cefec87b6",
-        "7e938e19852a"
-      ],
-      "Story: See, change and delete what Grace remembers / Clear all deletes every detail at once and keeps each key": [
-        "3e2df2fdb8d2",
-        "9a9d6d8b682d",
-        "d4df22fe5261"
-      ],
-      "Story: See, change and delete what Grace remembers / Deleting a detail changes only that detail and never cancels a commitment": [
-        "e295bdc5dc90",
-        "325e65e9114f",
-        "daa8b552a503"
-      ],
-      "Story: See, change and delete what Grace remembers / A form is filled only from a current saved detail, once": [
-        "8e9768b85299",
-        "f6766d7dfef7",
-        "b544645d4abd"
-      ],
-      "Story: See, change and delete what Grace remembers / A changed, deleted or cleared detail has no current saved value": [
-        "3042482af98b",
-        "d4e0d1a827ba",
-        "84bb487cb623"
-      ],
-      "Story: See, change and delete what Grace remembers / Home and Grace greet her by her saved name and by nothing else": [
-        "5b2d8ebea5f0",
-        "c15aa59dcf36",
-        "84bb487cb623"
-      ],
-      "Story: See, change and delete what Grace remembers / A detail is saved, changed, deleted, cleared, greeted and filled": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Chat turns and webhooks only advance through their own routes": [
         "e3b0c44298fc",
-        "54045e03d704",
-        "6697ba022107"
-      ]
-    },
-    "spec/app/memoryActuation.md": {
-      "@document": [
-        "ecd3d099df21"
+        "07c63b5f612f",
+        "72f81b8deba1"
       ],
-      "## Story: Forget or correct a detail before a queued fill reaches the website": [
-        "25097910c843"
-      ],
-      "Story: Forget or correct a detail before a queued fill reaches the website / Saved facts and receipts must still name the current approved revision": [
-        "d0fcc77b3128",
-        "02e223840e42",
-        "b11da1ab43e3"
-      ],
-      "Story: Forget or correct a detail before a queued fill reaches the website / A saved fill also requires the current command's task, origin and field kind": [
-        "2170a6e7c63c",
-        "5b750613dbfb",
-        "1e90ab105e14"
-      ],
-      "Story: Forget or correct a detail before a queued fill reaches the website / Correction and deletion revoke the old command without changing Workspace": [
-        "fad0ce89b231",
-        "ea246e88bf00",
-        "547ed984eda8"
-      ],
-      "Story: Forget or correct a detail before a queued fill reaches the website / A queued fill is checked against the current detail in her saved details": [
-        "32de2621cbc7",
-        "165e22a19ab5",
-        "7b234c9c72e2"
-      ],
-      "## Story: Fill a booking or sign-up form for me": [
-        "4caaf984d235"
-      ],
-      "Story: Fill a booking or sign-up form for me / A form field is filled from her own answer or from a current saved detail": [
-        "a775e57839fb",
-        "4a34211aad1b",
-        "19294ee42151"
-      ],
-      "Story: Fill a booking or sign-up form for me / Finite examples retain the original receipt after correction and deletion": [
-        "290d8f510576",
-        "6fe978988562",
-        "7d1ceccfde5b"
-      ]
-    },
-    "spec/app/network.md": {
-      "@document": [
-        "6bd60168117a"
-      ],
-      "## Story: Join the network I choose": [
-        "307c77efc7bf"
-      ],
-      "Story: Join the network I choose / A selected network has one current join attempt": [
-        "5f8b25c4b8b7",
-        "8636c287cc9a"
-      ],
-      "Story: Join the network I choose / The password goes from Grace's field to Android only, and Show never shares it with Grace": [
-        "de48af064f68",
-        "2ed93a8f4ced",
-        "f93171b6f7b0"
-      ],
-      "Story: Join the network I choose / Only the current OS result can complete or challenge the join": [
-        "006a558c1fa5",
-        "429d041528a5",
-        "f93171b6f7b0"
-      ],
-      "Story: Join the network I choose / Wi-Fi sign-in opens in Grace's browser": [
-        "a9ed6ef19c61",
-        "9f3d4aeb15b4",
-        "f93171b6f7b0"
-      ],
-      "Story: Join the network I choose / Cancel closes private password entry": [
-        "34e595e11241",
-        "0088727db9e4",
-        "9d621c402b0d"
-      ],
-      "Story: Join the network I choose / Forgetting the network takes the person's confirmation": [
-        "fe00af008e12",
-        "a21bf32ce0f2",
-        "f93171b6f7b0"
-      ],
-      "## Story: See why no networks are listed": [
-        "27c4d679ff48"
-      ],
-      "Story: See why no networks are listed / An empty list always says why and offers one action": [
-        "9abe0c774ed9",
-        "f3e4c6a50a14",
-        "574f4019b7d6"
-      ]
-    },
-    "spec/app/notices.md": {
-      "@document": [
-        "25ac22146277"
-      ],
-      "## Story: See one message at a time, in the order things happened": [
-        "0b8a668d3722"
-      ],
-      "Story: See one message at a time, in the order things happened / One toast shows at a time and the others wait their turn in order": [
-        "ef7f436e183a",
-        "5eb4e49e54c8"
-      ],
-      "Story: See one message at a time, in the order things happened / Each notice has its own number, below the next one to be given": [
-        "3b460b45ea0f",
-        "181ba8512148",
-        "ec7f6a86254f"
-      ],
-      "Story: See one message at a time, in the order things happened / A toast stays its whole lifetime unless the person closes it or acts": [
-        "de79b9e81453",
-        "ca76ec919c97",
-        "ec7f6a86254f"
-      ],
-      "Story: See one message at a time, in the order things happened / A source takes back a notice that no longer applies": [
-        "376abe1f83ca",
-        "f00e5993b02a",
-        "ec7f6a86254f"
-      ],
-      "## Story: Never have a decision covered": [
-        "1b3158e10a07"
-      ],
-      "Story: Never have a decision covered / No notice shows over a commitment review or a website's question": [
-        "c3e2216efbe3",
-        "d02c1f053ced",
-        "60f2d3c3699a"
-      ],
-      "## Story: See what needs me, wherever I am": [
-        "5d335ed6391b"
-      ],
-      "Story: See what needs me, wherever I am / One notice says what needs her: a reminder, no internet, a signed-out account, then no email": [
-        "264c5bf4b31e",
-        "0e558ac272a1",
-        "ec7f6a86254f"
-      ],
-      "Story: See what needs me, wherever I am / Coming back online is told once, in a toast": [
-        "68d0f3623f11",
-        "780bb20d57aa",
-        "ec7f6a86254f"
-      ],
-      "## Story: Hear about a reminder wherever I am": [
-        "8f29c8602e15"
-      ],
-      "Story: Hear about a reminder wherever I am / A due reminder is a notice on every screen and an Android notification in the background": [
-        "852ccb698ebe",
-        "a7215bd13563",
-        "ec7f6a86254f"
-      ],
-      "Story: Hear about a reminder wherever I am / Only the calendar dismisses a reminder, and then it is gone everywhere": [
-        "48dd72378e8b",
-        "16f74112e461",
-        "fd4a018f74b9"
-      ],
-      "Story: Hear about a reminder wherever I am / Only reminders reach Android, and a new one only while Grace is in the background": [
-        "14839dd188e8",
-        "83f1d64648af",
-        "ec7f6a86254f"
-      ],
-      "## Story: Hear a notice when I ask": [
-        "b43852b1174c"
-      ],
-      "Story: Hear a notice when I ask / Grace reads a notice aloud only when the person asks": [
-        "2913222c2b45",
-        "ad753512a786",
-        "60f2d3c3699a"
-      ]
-    },
-    "spec/app/taskKinds.md": {
-      "@document": [
-        "10c726b94df3"
-      ],
-      "## Story: Ask every kind the same questions": [
-        "b2c8f5095046"
-      ],
-      "Story: Ask every kind the same questions / A website walkthrough keeps observed costs, recurring offers and requested details explicit": [
-        "d848ee91e686",
-        "15e592dd7075",
-        "9a99821cf5ee"
-      ],
-      "Story: Ask every kind the same questions / Facts are nothing read yet or one kind's reading, and fit only a task of that kind when whole": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, and webhooks are all reachable": [
         "e3b0c44298fc",
-        "5182e27bb2fa",
-        "f0812a37d7d5"
+        "9ad90f0f5589",
+        "72f81b8deba1"
       ],
-      "Story: Ask every kind the same questions / A reading leaves the task actionable, with nothing to do, already under way, or unavailable for a stated reason": [
-        "1527bf06c484",
-        "635f6cb6e2bd",
-        "bc2130db0f9c"
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve asset links, callbacks, approval pages, billing limits, and file scopes": [
+        "e3b0c44298fc",
+        "54f44b428637",
+        "e5a159acca1d"
       ],
-      "Story: Ask every kind the same questions / Terms fit facts only of their own kind, and terms that fit whole facts are valid for the task and leave it actionable": [
-        "cd8357e6bb5e",
-        "17ff41565def",
-        "3125669c264c"
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [
+        "e3b0c44298fc",
+        "c94402f2d3a5",
+        "47d069f77ab1"
       ],
-      "Story: Ask every kind the same questions / Grace types only what a choice says, for a bill its amount and day, for a booking its time and the kinds of detail asked, and for a website walkthrough its control and requested details": [
-        "585274fa348b",
-        "692c32749db1",
-        "f35d9cd2a747"
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Billing webhook delivery requires the Stripe webhook sender": [
+        "e3b0c44298fc",
+        "97ea97b3eaee",
+        "47d069f77ab1"
       ],
-      "Story: Ask every kind the same questions / A suggestion fits the whole facts it was made from, or there is none": [
-        "e4c62203a993",
-        "e802093302da",
-        "c0bce28bf748"
+      "## Story: Keep browser session tokens secret at the cloud gateway": [
+        "1a560bbcc410"
       ],
-      "Story: Ask every kind the same questions / Every kind's plan confirms the facts, reviews, asks consent and checks the outcome, and records in the calendar only a kind that does": [
-        "67653c93c4c7",
-        "fc51b056146f",
-        "84873bbf97cb"
+      "Story: Keep browser session tokens secret at the cloud gateway / Browser session tokens are secret and only leave through named egress sinks": [
+        "e3b0c44298fc",
+        "3b0d0cc11834"
       ]
     },
-    "spec/app/prep.md": {
-      "@document": [
-        "7381ecdd9221"
-      ],
-      "## Story: Understand the bill before deciding how to pay": [
-        "351edbf6c1f0"
-      ],
-      "Story: Understand the bill before deciding how to pay / A bill preparation holds evidence and choices separately": [
-        "a83ab8265d82",
-        "d464a51832e7",
-        "7374329f9937"
-      ],
-      "Story: Understand the bill before deciding how to pay / Opening a selected bill requests private sign-in without assuming account access": [
-        "45da5a5fb225",
-        "97dbf7df83ec",
-        "b9152938561d"
-      ],
-      "Story: Understand the bill before deciding how to pay / Private sign-in never supplies payment consent": [
-        "f3cde1e2e95f",
-        "01a82d1cff0b",
-        "b69333c7804a"
-      ],
-      "Story: Understand the bill before deciding how to pay / Current bill facts distinguish payment choices, no payment due and an existing payment": [
-        "2fa6f31e4cfa",
-        "abce301c87da",
-        "e03b95270e10"
-      ],
-      "Story: Understand the bill before deciding how to pay / The person checks the bill facts before any payment question, and saying they look wrong reads them again": [
-        "5c4741d9df8d",
-        "52fe1bb3dbc9",
-        "2d2871adee48"
-      ],
-      "Story: Understand the bill before deciding how to pay / Choosing an amount, date and funding method is separate from approving submission": [
-        "905e0c81d0e9",
-        "8e4f78b02aa1",
-        "7c09824b85d9"
-      ],
-      "Story: Understand the bill before deciding how to pay / The person's answer to the fill offer decides whether Grace may fill the task's form": [
-        "e952cacac023",
-        "fefd13de3d21",
-        "b7784859b169"
-      ],
-      "## Story: Correct the website form and review consequences": [
-        "3488398a295d"
-      ],
-      "Story: Correct the website form and review consequences / The final form must match every chosen value before consequential review": [
-        "2cbb34defe07",
-        "3597fd4fc80a",
-        "b69333c7804a"
-      ],
-      "Story: Correct the website form and review consequences / A choice the person makes on the page itself becomes the choice to check": [
-        "90d1036d070b",
-        "49b320b373a6",
-        "b69333c7804a"
-      ],
-      "Story: Correct the website form and review consequences / Pausing or changed context discards a prepared form but keeps the selected bill": [
-        "75e3075d1ce5",
-        "b0018b574de3",
-        "b69333c7804a"
-      ],
-      "## Story: End a task when it is finished or no longer wanted": [
-        "ff3186c59a7a"
-      ],
-      "Story: End a task when it is finished or no longer wanted / Ending a task discards its preparation, keeps its subject and lets nothing from it come back": [
-        "d510acc530cc",
-        "816e4b530732",
-        "b6df8215ac69"
-      ]
-    },
-    "spec/app/setup.md": {
-      "@document": [
-        "bc9e03775177"
-      ],
-      "## Story: Set up my tablet": [
-        "cf36dcdca9f4"
-      ],
-      "Story: Set up my tablet / Set-up has an ordered list of steps and a current one": [
-        "f5e59f1d6863",
-        "924a72451836",
-        "809c127448ef"
-      ],
-      "Story: Set up my tablet / A new tablet starts in set-up": [
-        "f576d9ce3412",
-        "d41f1dff6699",
-        "25e19be5990d"
-      ],
-      "Story: Set up my tablet / A step whose outcome is already true is passed": [
-        "d8f5491ec586",
-        "f930b120b01c",
-        "25e19be5990d"
-      ],
-      "Story: Set up my tablet / Once started, the current step is never one already true": [
-        "27f0497d8b09",
-        "ed3173e12630",
-        "7d66af39fa35"
-      ],
-      "Story: Set up my tablet / The progress count fits the steps of this build": [
-        "970067b0d9b0",
-        "9208bc952fbe",
-        "25e19be5990d"
-      ],
-      "Story: Set up my tablet / The host's report starts set-up, and a restart keeps the step": [
-        "95a81a481c3a",
-        "15766baa7c46",
-        "7d66af39fa35"
-      ],
-      "Story: Set up my tablet / Connectivity, the accounts, her name and speech are facts reported to set-up": [
-        "dc08775eda7b",
-        "3d5b650ef1ab",
-        "49363081e596"
-      ],
-      "Story: Set up my tablet / Within a run, a step advances only on its own answer, a skip, or its outcome coming true": [
-        "123b8bface2e",
-        "107611bc6ea1",
-        "3e1352d63c4e"
-      ],
-      "Story: Set up my tablet / Each practice step rings at most one control": [
-        "0e468a2dc3b8",
-        "a51616ea4fd3",
-        "2d20c1ffb9be"
-      ],
-      "Story: Set up my tablet / Every step but the explanation can be put off, at a stated cost, and is offered again in one place": [
-        "7d8fe934822c",
-        "2813cadd4fb8",
-        "230afa8ad740"
-      ],
-      "Story: Set up my tablet / Set-up never passes the account step without an account": [
-        "51034dccefba",
-        "de2c85c76e05",
-        "d72a445478d9"
-      ],
-      "Story: Set up my tablet / Set-up ends only while Grace can think": [
-        "098bedb83271",
-        "35ace2cadd58",
-        "25e19be5990d"
-      ],
-      "Story: Set up my tablet / Set-up is written, and spoken only while cloud speech is available": [
-        "1744819cda03",
-        "29ba09e3f707",
-        "aef8b9a7b73b"
-      ],
-      "Story: Set up my tablet / Every step before the current one is answered, put off or already true": [
-        "9d35adfd0a19",
-        "e9d5df55d45f",
-        "25e19be5990d"
-      ],
-      "Story: Set up my tablet / Leaving mid-way resumes at the same step": [
-        "044618069d57",
-        "c0490fe30b4a",
-        "230afa8ad740"
-      ],
-      "Story: Set up my tablet / Set-up ends while Grace can think and she keeps going": [
-        "739a4a5f6faa",
-        "8c55dbd61103",
-        "25e19be5990d"
-      ],
-      "Story: Set up my tablet / Each run of set-up ends exactly once, on the store's current acknowledgement": [
-        "3d9f7a6470cd",
-        "f3121ae9861c",
-        "7d66af39fa35"
-      ],
-      "Story: Set up my tablet / Set-up answers for pace and text size are preference previews": [
-        "1bf586a8b44b",
-        "2ba2b05d716e",
-        "04aa1ca5ac68"
-      ],
-      "Story: Set up my tablet / Every way through set-up is reachable": [
-        "4ee2bc17bdca",
-        "3b608179f11f",
-        "d72a445478d9"
-      ],
-      "## Story: Sign in to Grace and manage my subscription": [
-        "50d6a8c9e095"
-      ],
-      "Story: Sign in to Grace and manage my subscription / Sign-in verification codes are secret and leave only to verify sign-in": [
-        "823063ae248f",
-        "e7532527d5c5"
-      ],
-      "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
-        "a5d3aea7fccf",
-        "0bbc11bf15c1",
-        "9ee99486fa8f"
-      ],
-      "Story: Sign in to Grace and manage my subscription / A signed-in account with an inactive subscription can redeem a membership code": [
-        "f94eb9ba107e",
-        "e6cdc93f0d23",
-        "25e19be5990d"
-      ],
-      "Story: Sign in to Grace and manage my subscription / Google sign-in stays with the surface that started it": [
-        "ad666e20481d",
-        "93ced859ec65",
-        "25e19be5990d"
-      ],
-      "Story: Sign in to Grace and manage my subscription / A supported email code can sign in on the tablet": [
-        "de13b053fcca",
-        "3336ce58266a",
-        "25e19be5990d"
-      ],
-      "Story: Sign in to Grace and manage my subscription / An enrolled tablet offers one sign-in to update mail and calendar access": [
-        "42d3f450e612",
-        "2d47eb3514de",
-        "25e19be5990d"
-      ],
-      "Story: Sign in to Grace and manage my subscription / Google mail and calendar access requires separate consent for the Grace account": [
-        "37808c31928d",
-        "d2e766b93df1",
-        "e2800932ea30"
-      ],
-      "## Story: Read the Google mail and calendar I connected": [
-        "6cadbae68f72"
-      ],
-      "Story: Read the Google mail and calendar I connected / Managed reads show only the matching signed-in account and the capability it granted": [
-        "205783ede3df",
-        "f69d00460e0b",
-        "25e19be5990d"
-      ],
-      "Story: Read the Google mail and calendar I connected / A managed draft can be sent only through the current owner grant": [
-        "d72715747a4b",
-        "0be9cfc3d992",
-        "25e19be5990d"
-      ],
-      "Story: Read the Google mail and calendar I connected / Trash and Calendar changes use the exact selected version": [
-        "566790938e6e",
-        "d17530d030a5",
-        "50037e1aed6e"
-      ],
-      "## Story: Approve a password backup in my browser": [
-        "ff43f9f58a3d"
-      ],
-      "Story: Approve a password backup in my browser / Browser approval needs an explicit choice for the shown account": [
-        "ab033e98f90a",
-        "073395a81463"
-      ],
-      "Story: Approve a password backup in my browser / Google sign-in can resume only a pending browser approval": [
-        "71548a265724",
-        "b4e1e944bb7a"
-      ],
-      "## Story: Keep my passwords private when the tablet account changes": [
-        "8e0406619c2f"
-      ],
-      "Story: Keep my passwords private when the tablet account changes / Only the device-only profile or the current verified owner can open the vault": [
-        "234d8b9a1622",
-        "bc3e7c8bcf11"
-      ],
-      "Story: Keep my passwords private when the tablet account changes / Linking local passwords requires account verification and the person's approval": [
-        "73b6a2b127e6",
-        "da3441b40858",
-        "b9d478735205"
-      ],
-      "## Story: Back up and recover my saved passwords": [
-        "95f07a3498a8"
-      ],
-      "Story: Back up and recover my saved passwords / A backup belongs to the signed-in owner and has its own approval": [
-        "45cbe42bf142",
-        "43c15e6020f1"
-      ],
-      "Story: Back up and recover my saved passwords / Each deployment approves through its own sign-in": [
-        "c9492d58c9fd",
-        "83f0f58e153e",
-        "4dcf6db9d554"
-      ],
-      "Story: Back up and recover my saved passwords / A grant can be used once for the current request": [
-        "6da338880429",
-        "de49464a82f4",
-        "9437a83f1fe4"
-      ],
-      "Story: Back up and recover my saved passwords / Restore fills an empty vault after a fresh unlock": [
-        "c72eaa2106eb",
-        "1649d964e3ac"
-      ],
-      "Story: Back up and recover my saved passwords / Removing the cloud copy keeps the tablet's passwords": [
-        "613db0f0ec23",
-        "88e2934c5933",
-        "1ab1433588e8"
-      ]
-    },
-    "spec/app/taskBridge.md": {
-      "@document": [
-        "29c260622496"
-      ],
-      "## Story: Review the payment I actually chose": [
-        "7541ebd52f95"
-      ],
-      "Story: Review the payment I actually chose / A conversion preserves the live preparation and captured context": [
-        "7f2672cc0140",
-        "d56adfff5b34",
-        "59807563492e"
-      ],
-      "Story: Review the payment I actually chose / Finite examples cover a current handoff and retired source or destination versions": [
-        "5c50d7926f68",
-        "9d84bb0764ba",
-        "247f00616ff7"
-      ],
-      "## Story: Grace types into a task's form only after I said yes": [
-        "02734bae7447"
-      ],
-      "Story: Grace types into a task's form only after I said yes / A fill of a task's form needs the person's yes to the fill offer for the task being prepared": [
-        "a8b6b64d2247",
-        "b8539fd281f1",
-        "1fe7f77d9ee1"
-      ],
-      "## Story: See where my task stands": [
-        "8ef6fdab17d1"
-      ],
-      "Story: See where my task stands / The step shown is on the task's plan: the preparation's step until the hand-off, then the commitment's": [
-        "aa1bd3b3ed63",
-        "a3dbf1e3ce97",
-        "7d77c2581d5f"
-      ],
-      "Story: See where my task stands / The task is done only once a positive outcome and its reference are saved": [
-        "2d974e76cf9b",
-        "9734727bbdd6",
-        "b837ce630539"
-      ]
-    },
-    "spec/app/taskCalendar.md": {
-      "@document": [
-        "729fa5fe28d8"
-      ],
-      "## Story: Add my booked visit to my calendar": [
-        "09ec3ae06a4f"
-      ],
-      "Story: Add my booked visit to my calendar / Only a booking confirmed by its provider and saved proposes a calendar entry": [
-        "1b627ce9684d",
-        "78c27a6d15b4",
-        "6ec52d97086b"
-      ],
-      "Story: Add my booked visit to my calendar / The proposed entry is an appointment at exactly the booked time": [
-        "7a565265a573",
-        "55601ef7f4d6",
-        "b657e9bf5ce5"
-      ]
-    },
-<<<<<<< HEAD
     "spec/companion/index.md": {
       "@document": [
         "75d54e3740cb"
@@ -3371,73 +3424,10 @@
         "e3b0c44298fc",
         "dbedbdb0f63f",
         "2e1bdf894c55"
-=======
-    "spec/cloud/index.md": {
-      "@document": [
-        "1408c5dd6821"
-      ],
-      "## Domain": [
-        "e3b0c44298fc"
-      ],
-      "Domain / Gateway actors and counters": [
-        "0280bcf7dfde",
-        "fea9680a14ce"
-      ],
-      "Domain / Gateway counters never go negative and active speech always follows consent": [
-        "e3b0c44298fc",
-        "9d5c15327aa9",
-        "72f81b8deba1"
-      ],
-      "## Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud": [
-        "59c228b307ca"
-      ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, and cloud speech": [
-        "e3b0c44298fc",
-        "1fd6ea1357b4",
-        "72f81b8deba1"
-      ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Stripe delivers billing webhooks at its registered route": [
-        "e3b0c44298fc",
-        "fdb415186f4a",
-        "72f81b8deba1"
-      ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Chat turns and webhooks only advance through their own routes": [
-        "e3b0c44298fc",
-        "07c63b5f612f",
-        "72f81b8deba1"
-      ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, and webhooks are all reachable": [
-        "e3b0c44298fc",
-        "9ad90f0f5589",
-        "72f81b8deba1"
-      ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve asset links, callbacks, approval pages, billing limits, and file scopes": [
-        "e3b0c44298fc",
-        "54f44b428637",
-        "e5a159acca1d"
-      ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [
-        "e3b0c44298fc",
-        "c94402f2d3a5",
-        "47d069f77ab1"
-      ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Billing webhook delivery requires the Stripe webhook sender": [
-        "e3b0c44298fc",
-        "97ea97b3eaee",
-        "47d069f77ab1"
-      ],
-      "## Story: Keep browser session tokens secret at the cloud gateway": [
-        "1a560bbcc410"
-      ],
-      "Story: Keep browser session tokens secret at the cloud gateway / Browser session tokens are secret and only leave through named egress sinks": [
-        "e3b0c44298fc",
-        "3b0d0cc11834"
->>>>>>> origin/develop
       ]
     },
     "spec/index.md": {
       "@document": [
-<<<<<<< HEAD
         "95b5efb23906"
       ]
     },
@@ -3756,9 +3746,6 @@
         "b2ad53c4011f",
         "f29501f76bf3",
         "15d500c77145"
-=======
-        "00f60eee0f86"
->>>>>>> origin/develop
       ]
     }
   },

@@ -1,6 +1,6 @@
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until she signs out of all websites after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
-import type { Access } from "@repo/shared";
+import { type Access, personOf, roleOf, statusOf } from "@repo/shared";
 import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { Check, CircleAlert, KeyRound, Trash, X } from "lucide-react";
@@ -135,13 +135,13 @@ function PeopleWhoHelpPage() {
   const [confirmHelpFor, setConfirmHelpFor] = useState<{ id: string; name: string } | null>(null);
   const { circle } = care;
   const activeMembers = circle.knownIds
-    .filter((id) => circle.statuses[id] === "ActiveMember")
+    .filter((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
     .map((id) => ({
       id,
-      role: circle.roles[id],
-      person: circle.people[id],
+      role: roleOf(circle, id),
+      person: personOf(circle, id),
     }))
-    .filter((entry): entry is { id: string; role: typeof entry.role; person: NonNullable<typeof entry.person> } => entry.person !== undefined);
+    .filter((entry) => entry.person.name !== "");
 
   return (
     <div className="flex flex-col gap-5 pb-6">
@@ -194,7 +194,7 @@ function PeopleWhoHelpPage() {
               {role === "CaregiverEditor" ? (
                 <SettingsSwitchRow
                   title={`Let ${person.name} help with Benefits`}
-                  description="Only turns on if you choose it."
+                  subtitle="Only turns on if you choose it."
                   checked={person.benefitsAccess}
                   onCheckedChange={(on) => void run((service) => service.setCircleBenefitsAccess(id, on))}
                 />

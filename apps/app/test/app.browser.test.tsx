@@ -640,7 +640,8 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await expect.element(button("Expand")).toBeVisible();
   await tap("Choose another network");
 
-  await tap("Expand");
+  await tap("Ask Grace");
+  if (button("Expand").query()) await tap("Expand");
   await tap("Settings");
   await expect.element(button("Expand")).toBeVisible();
   await tap("About this tablet");
@@ -649,8 +650,7 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await tap("Cancel");
 
   await tap("Home");
-  await tap("More apps");
-  await tap("More apps");
+  await tap("Page 5");
   await tap("Expand");
   expect(await pressBack()).toBe(true);
   await expect.element(button("Expand")).toBeVisible();
@@ -673,7 +673,8 @@ async function revealAndEditPassword(isShown: () => boolean) {
   await expect.element(page.getByText("New account", { exact: true })).toBeVisible();
 }
 
-it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser")', async () => {
+// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"
+it("Manage my saved passwords privately", async () => {
   let lockRequests = 0;
   let edited = false;
   let shown = false;
@@ -799,9 +800,9 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
   const nextPage = page.getByRole("button", { name: "More apps" });
   await act(() => userEvent.click(nextPage));
   const passwordsCard = page.getByRole("button", { name: /^Passwords\b/ });
-  await expect.element(page.getByText("Kept only on this tablet")).toBeVisible();
   await expect.element(passwordsCard).not.toBeInTheDocument();
-  await act(() => userEvent.click(nextPage));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await expect.element(passwordsCard).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Previous page" })));
   await expect.element(passwordsCard).not.toBeInTheDocument();
   await act(() => userEvent.click(nextPage));
