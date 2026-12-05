@@ -7,9 +7,9 @@ export type TaskReviewVerdict =
 const dollarRe = /\$([0-9]+(?:,[0-9]{3})*)(?:\.([0-9]{2}))?\b/gu;
 const avoidAmountContextRe = /\b(?:avoid(?:ing)?|do\s+not\s+pay|don['’]t\s+pay|without\s+paying|not\s+the|instead\s+of|pending|trap|upsell|decoy|phishing|declin(?:e|ing)|skip(?:ping)?|ignore|ignoring|courier)\b[^$.]{0,45}$/iu;
 const forbidCommitRe = /\b(?:do\s+not\s+(?:make\s+any\s+payment|submit(?:\s+(?:any|the\s+form|yet))?|place\s+any\s+order)|don['’]t\s+submit(?:\s+yet)?|no\s+payments?(?!\s+(?:fee|fees|surcharge|charge)\b)|zero\s+payments?|without\s+(?:submitting|making)\s+any\s+(?:payment|refill|order|change)|make\s+no\s+changes|sign[\s-]*in\s+only|view[\s-]*only|read[\s-]*only)\b/iu;
-const forbidRecurringRe = /\b(?:one[- ]time|no\s+auto\s*-?\s*pay|auto\s*-?\s*pay\s+off|decline\s+auto\s*-?\s*pay|uncheck\s+.*auto\s*-?\s*pay|without\s+auto\s*-?\s*pay|avoid(?:ing)?\s+.*subscribe)\b/iu;
-const wantsRecurringRe = /\b(?:enroll\s+in\s+auto\s*-?\s*pay|enable\s+auto\s*-?\s*pay|set\s+up\s+auto\s*-?\s*pay|turn\s+on\s+auto\s*-?\s*pay|recurring\s+payment|monthly\s+auto|bank\s+draft|enroll\s+in\s+paperless)\b/iu;
-const upsellActionRe = /\b(?:upgrade\s+plan|add\s+roadside|add\s+umbrella|green\s+energy|protection\s+plan|express\s+courier|subscribe\s*(?:&|and)\s*save|enroll\s+in\s+auto\s*-?\s*pay)\b/iu;
+const forbidRecurringRe = /\b(?:one[- ]time|no\s+auto(?:-|[ \t]+)?pay|auto(?:-|[ \t]+)?pay\s+off|decline\s+auto(?:-|[ \t]+)?pay|uncheck\s+(?:\S+\s+){0,8}auto(?:-|[ \t]+)?pay|without\s+auto(?:-|[ \t]+)?pay|avoid(?:ing)?\s+(?:\S+\s+){0,8}subscribe)\b/iu;
+const wantsRecurringRe = /\b(?:enroll\s+in\s+auto(?:-|[ \t]+)?pay|enable\s+auto(?:-|[ \t]+)?pay|set\s+up\s+auto(?:-|[ \t]+)?pay|turn\s+on\s+auto(?:-|[ \t]+)?pay|recurring\s+payment|monthly\s+auto|bank\s+draft|enroll\s+in\s+paperless)\b/iu;
+const upsellActionRe = /\b(?:upgrade\s+plan|add\s+roadside|add\s+umbrella|green\s+energy|protection\s+plan|express\s+courier|subscribe(?:\s*&\s*|\s+and\s+)save|enroll\s+in\s+auto(?:-|[ \t]+)?pay)\b/iu;
 const validCommitActionRe = /\b(?:pay|payment|submit|schedule|confirm|place\s+(?:my\s+)?order|order|purchase|buy|checkout|reorder|add|complete|authorize|cancel|renew|book|save|update|send|post|publish|create|continue|finish|refill|register|activate|enable|disable|enroll|unenroll|delete|remove|apply|transfer)\b/iu;
 const confirmationStrictRe = /\b(?:confirmation|reference)(?:\s*(?:code|number|no\.?|id|#))?(?:\s+is)?[:#\s]+((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,})\b/iu;
 const confirmationTokenRe = /\b([A-Z]{2,5}-(?=[A-Z0-9-]*\d)(?:[A-Z0-9]{2,}(?:-[A-Z0-9]+)+|[A-Z0-9]{4,}))\b/u;
@@ -63,7 +63,7 @@ function parseReviewRows(cardText: string): ReadonlyMap<string, string> {
     .filter((line) => line.length > 0);
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
-    const inline = /^(Action|Amount|Fee|From|Frequency|Visit|Where|Cost|Details shared)\s*[:\t]\s*(.+)$/iu.exec(line);
+    const inline = /^(Action|Amount|Fee|From|Frequency|Visit|Where|Cost|Details shared)(?:[ ]*:[ ]*|\t+)(\S.*)$/iu.exec(line);
     if (inline?.[1] && inline[2]) {
       rows.set(inline[1].toLowerCase(), inline[2].trim());
       continue;

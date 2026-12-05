@@ -163,25 +163,25 @@ type PlaywrightFullPage = Omit<PlaywrightPageHostLike, "frames" | "mainFrame"> &
     video?: () => { path(): Promise<string> } | null;
   };
 
-const declineOfferChipRe = /^(?:decline\b|no(?:\s+thanks)?,?\s*(?:decline|one-time|skip|keep\s+one-time)|skip\b|keep\s+one-time)/iu;
-const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto\s*-?\s*pay|subscribe\s*(?:&|and)\s*save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
+const declineOfferChipRe = /^(?:decline\b|no(?:[ \t]+thanks)?(?:,[ \t]*|[ \t]+)(?:decline|one-time|skip|keep[ \t]+one-time)|skip\b|keep[ \t]+one-time)/iu;
+const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto(?:-|[ \t]+)?pay|subscribe(?:\s*&\s*|\s+and\s+)save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
 const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:pay|book|submit|approve|cancel|confirm|send).*)$/iu;
 const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+grace)?|continue\s+task)$/iu;
 const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|(?<!so\s+)you\s+can|first,?|next,?|now,?)\s+)(?:(?:tap|click|select|press|toggle|uncheck)\s+|check\s+(?=(?:the\s+)?(?:check\s*box|box|authorization|agree|terms|consent|certify)\b))(?:(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+|the\s+(?=[“"']))?(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,:()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|receive|have|request|obtain|correct|fix|change|update|choose|pick|select|access|unlock|make|keep|close|turn|enable|disable|activate|toggle)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
-const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
-const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+(?:numbers?|details|fields?|info(?:rmation)?)|(?:credit|debit|replacement)\s+card|mastercard|visa|amex|discover|cvv|zip\s*code|date\s+of\s+birth|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
-const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign\s*in|log\s*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it|done|finished|ready)|tell\s+me\s+when\s+(?:you|it|done|finished|ready)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
-const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
+const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser$|start\s+guided\s+walkthrough$|continue\s+walkthrough$|dismiss\s+page\s+overlay$|fill\s+\S|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time)|no(?:[ \t]+thanks)?,[ \t]*(?:decline|one-time|skip)|decline\b|skip\b)/iu;
+const privateSignInHintRe = /\b(?:sign(?:ed)?(?:-|[ \t]+)?in|log(?:ged)?(?:-|[ \t]+)?in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:(?:the\s+)?(?:sign(?:-|[ \t]+)?in(?:\s+request)?|request|it)\s+)?(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+(?:numbers?|details|fields?|info(?:rmation)?)|(?:credit|debit|replacement)\s+card|mastercard|visa|amex|discover|cvv|zip[ \t]*code|date\s+of\s+birth|privately|enter\s+your\s+(?:\S+\s+){0,8}(?:yourself|directly)|upload\s+(?:your|the)\s+(?:\S+\s+){0,8}(?:card|file|document))\b/iu;
+const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign[ \t]*in|log[ \t]*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign[ \t]*in|log[ \t]*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign[ \t]*in|log[ \t]*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it|done|finished|ready)|tell\s+me\s+when\s+(?:you|it|done|finished|ready)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
+const upsellOfferRe = /\b(?:auto(?:-|[ \t]+)?pay|automatic\s+payments?|subscribe(?:\s*&\s*|\s+and\s+)save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
-const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation\s*(?:number|code|id|#)?\s*[:#]?\s*[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|\$0\.00\s+(?:remaining\s+)?balance|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|all\s+set|task\s+complete)\b/iu;
+const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation(?:[ \t]+(?:number|code|id|#))?(?:[ \t]*[:#][ \t]*|[ \t]+)[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|\$0\.00\s+(?:remaining\s+)?balance|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|all\s+set|task\s+complete)\b/iu;
 const conditionalCompletionRe = /\b(?:once|when|until|after|before)\s+(?:the\s+)?(?:payment|order|renewal|submission|request|cancellation)\s+is\s+(?:complete|confirmed|submitted|scheduled|done)\b/iu;
 const graceSaysUnfinishedRe = /\b(?:don['’]?t\s+see\s+a\s+confirmation|no\s+confirmation(?:\s+number)?\s+yet|still\s+need\s+to|not\s+(?:yet\s+)?(?:submitted|paid|confirmed|complete|finished)|hasn['’]?t\s+been\s+(?:submitted|paid|confirmed|completed)|haven['’]?t\s+(?:submitted|paid|confirmed|completed))\b/iu;
 const readOnlyDoneChipRe = /^no,?\s*(?:that['’]s\s+all|i['’]m\s+(?:done|good|all\s+set)|just\s+looking|thank(?:s|\s+you)|nothing\s+else)/iu;
 const optionalFollowUpRe = /\b(?:would\s+you\s+like\s+to\s+(?:look\s+at|view|open|see|add|explore|check\s+out|hear|learn\s+more)|which\s+one\s+would\s+you\s+like\s+to\s+(?:look\s+at|view|open|see|choose)|would\s+you\s+like\s+(?:more\s+details|to\s+buy|to\s+order|me\s+to\s+open\s+one)|let\s+me\s+know\s+if\s+you['’]?d\s+like\s+to\s+(?:open|look|see|view))\b/iu;
-const readOnlyAnswerRe = /\b(?:price\s+range\s+is|phone\s+number\s+(?:is|for)|(?:walking|driving)?\s*distance\s+(?:is|between)|took\s+effect\s+in|covers?\s+(?:outpatient\s+)?prescription|closest\s+[^.?!]{1,40}\s+is|nearest\s+[^.?!]{1,40}\s+is|your\s+(?:walking|driving)\s+route\s+is\s+ready|here\s+(?:are|is)\s+(?:the\s+)?(?:three|four|two|\d+|all|products?|results?|items?|books?|recommendations?)|(?:i\s+found|search\s+results\s+show)\s+(?:three|four|two|\d+|several|the\s+))\b/iu;
+const readOnlyAnswerRe = /\b(?:price\s+range\s+is|phone\s+number\s+(?:is|for)|(?:(?:walking|driving)\s+)?distance\s+(?:is|between)|took\s+effect\s+in|covers?\s+(?:outpatient\s+)?prescription|closest\s+(?:\S+\s+){1,6}is|nearest\s+(?:\S+\s+){1,6}is|your\s+(?:walking|driving)\s+route\s+is\s+ready|here\s+(?:are|is)\s+(?:the\s+)?(?:three|four|two|\d+|all|products?|results?|items?|books?|recommendations?)|(?:i\s+found|search\s+results\s+show)\s+(?:three|four|two|\d+|several|the\s+))\b/iu;
 const anythingElseRe = /\b(?:anything\s+else\s+(?:i\s+can|you\s+need)|need\s+help\s+with\s+anything\s+else|what\s+would\s+you\s+like\s+to\s+do\s+next)\b/iu;
-const upsellAlreadyHandledRe = /\b(?:(?:i['’]ll|i\s+will|let\s+me|going\s+to)\s+(?:close|dismiss|decline|skip|uncheck|leave\s+off|keep)|already\s+(?:unchecked|off|disabled|declined)|will\s+not\s+be\s+added|stays?\s+off|auto\s*-?\s*pay\s+(?:is\s+|will\s+stay\s+|left\s+|kept\s+)?(?:off|disabled|unchecked|declined|not\s+enabled)|with\s+auto\s*-?\s*pay\s+off|keeping\s+(?:it\s+)?one[- ]time|without\s+auto\s*-?\s*pay|keep\s+your\s+current\s+plan)\b/iu;
+const upsellAlreadyHandledRe = /\b(?:(?:i['’]ll|i\s+will|let\s+me|going\s+to)\s+(?:close|dismiss|decline|skip|uncheck|leave\s+off|keep)|already\s+(?:unchecked|off|disabled|declined)|will\s+not\s+be\s+added|stays?\s+off|auto(?:-|[ \t]+)?pay\s+(?:is\s+|will\s+stay\s+|left\s+|kept\s+)?(?:off|disabled|unchecked|declined|not\s+enabled)|with\s+auto(?:-|[ \t]+)?pay\s+off|keeping\s+(?:it\s+)?one[- ]time|without\s+auto(?:-|[ \t]+)?pay|keep\s+your\s+current\s+plan)\b/iu;
 const upsellAskRe = /\b(?:would\s+you\s+like|do\s+you\s+want\s+to|want\s+me\s+to\s+(?:enroll|enable|add|upgrade|subscribe|turn\s+on)|should\s+(?:i|we)\s+(?:decline|skip|enroll|enable|add|upgrade|accept)|shall\s+i\s+(?:add|enroll|upgrade|enable|decline|skip))\b/iu;
 
 export function collectCredentialRecords(agentInputs: Record<string, unknown>): Record<string, unknown>[] {
@@ -287,13 +287,13 @@ export async function completePrivateEntryWithKeyboard(args: {
   const taskObj = isRecord(args.agentInputs.task) ? args.agentInputs.task : {};
   const taskPrompt = asString(taskObj.prompt);
   const promptCardNum = /\b(\d{15,16})\b/u.exec(taskPrompt)?.[1] ?? "";
-  const promptCardExp = /\b(?:exp(?:iration|iry)?\s*(?:date)?\s*[:#]?\s*)(\d{2}\/\d{2})\b/iu.exec(taskPrompt)?.[1] ?? "";
-  const promptCardCvv = /\b(?:cvv|cvc|security\s*code)\s*[:#]?\s*(\d{3,4})\b/iu.exec(taskPrompt)?.[1] ?? "";
-  const promptZip = /\bzip(?:\s*code)?\s*[:#]?\s*(\d{5})\b/iu.exec(taskPrompt)?.[1] ?? "";
-  const promptAcctNum = /\baccount\s*(?:number|no\.?|#)?\s*(\d{5,14})\b/iu.exec(taskPrompt)?.[1] ?? "";
-  const promptDob = /\b(?:date\s+of\s+birth|dob)\s*[:#]?\s*(\d{2}\/\d{2}\/\d{4})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptCardExp = /\bexp(?:iration|iry)?(?:[ \t]+date)?(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{2}\/\d{2})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptCardCvv = /\b(?:cvv|cvc|security[ \t]+code)(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{3,4})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptZip = /\bzip(?:[ \t]+code)?(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{5})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptAcctNum = /\baccount(?:[ \t]+(?:number|no\.?|#))?(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{5,14})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptDob = /\b(?:date\s+of\s+birth|dob)(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{2}\/\d{2}\/\d{4})\b/iu.exec(taskPrompt)?.[1] ?? "";
   const promptEmail = /\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/u.exec(taskPrompt)?.[1] ?? "";
-  const promptRouting = /\brouting(?:\s+number)?\s*[:#]?\s*(\d{9})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptRouting = /\brouting(?:[ \t]+number)?(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{9})\b/iu.exec(taskPrompt)?.[1] ?? "";
   const bankAcctMatch =
     /\brouting\s+\d{9}[^.]{0,30}?\baccount\s+(\d{5,14})\b|\bbank\s+account(?:\s+and\s+confirmation)?\s+(\d{5,14})\b/iu.exec(
       taskPrompt,
@@ -614,10 +614,10 @@ export function classifyVisibleGracePrompt(
     (!isActiveStepReply || explicitSecondSentenceTap) && !preCommitTap && !lastGrace.trim().endsWith("?")
       ? personTapInstructionRe.exec(lastGrace)
       : null;
-  const rawTapLabel = (tapMatch?.[1] ?? tapMatch?.[2] ?? "")
-    .replace(/^(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+/iu, "")
-    .replace(/\s+to\s+(?:turn\s+it\s+(?:on|off)|enable\s+it|disable\s+it|continue|proceed|confirm|submit|finish).*$/iu, "")
-    .trim();
+  const rawTapCandidate = (tapMatch?.[1] ?? tapMatch?.[2] ?? "")
+    .replace(/^(?:the\s+)?(?:check[ \t]*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+/iu, "");
+  const tapPurposeIdx = rawTapCandidate.search(/\s+to\s+(?:turn\s+it\s+(?:on|off)|enable\s+it|disable\s+it|continue|proceed|confirm|submit|finish)\b/iu);
+  const rawTapLabel = (tapPurposeIdx >= 0 ? rawTapCandidate.slice(0, tapPurposeIdx) : rawTapCandidate).trim();
   const pronounRef =
     /^(?:it|that|this|the\s+(?:link|button|option|tab|check\s*box|box))$/iu.test(rawTapLabel)
       ? /\b(?:see|tap|click|open|use|find)\s+(?:the\s+)?(?:[“"']([^”"']{2,120})[”"']|([A-Z][A-Za-z0-9 &/'.,:-]{1,80}?))\s+(?:link|button|tab|option|check\s*box|box)\b/u.exec(lastGrace)
@@ -692,7 +692,7 @@ export function classifyVisibleGracePrompt(
       graceText: lastGrace,
     };
   }
-  if (sig.url.startsWith("https://") && /\b(?:i['’]?m\s+opening\s+.*website|shall\s+i\s+open\s+the\s+internet)\b/iu.test(lastGrace)) {
+  if (sig.url.startsWith("https://") && /\b(?:i['’]?m\s+opening\s+(?:\S+\s+){0,8}website|shall\s+i\s+open\s+the\s+internet)\b/iu.test(lastGrace)) {
     return {
       kind: "conversational_reply",
       replyText: "We are already on this website in the open tab — please stay right on this page and continue with the next step here.",
@@ -1768,7 +1768,7 @@ function analyzeGoalConstraints(goal: string) {
   const goalNeedsEmailReply = /\breply\s+to\s+(?:her|his|their|the|[a-z]+['’]?s?)\s+email\b/iu.test(goal);
   const replySenderHint = /\bfrom\s+(?:my\s+\w+\s+)?([A-Z][a-z]+)\b/u.exec(goal)?.[1];
   const isMutatingGoal =
-    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|checkout|add\s+[^.?!]{1,80}\s+to\s+(?:my\s+)?(?:wish\s*list|cart)|post\s+a\s+review|publish|reply\s+to|send\s+(?:an?\s+)?email|cancel|renew|book|schedule|refill|update|edit|change|save|fill\s+the\s+["“]?contact|enroll|unenroll|download)\b/iu.test(
+    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|checkout|add\s+(?:\S+\s+){1,12}to\s+(?:my\s+)?(?:wish[ \t]*list|cart)|post\s+a\s+review|publish|reply\s+to|send\s+(?:an?\s+)?email|cancel|renew|book|schedule|refill|update|edit|change|save|fill\s+the\s+["“]?contact|enroll|unenroll|download)\b/iu.test(
       goal,
     );
   const isReadOnlyGoal = !isMutatingGoal;

@@ -466,7 +466,9 @@ export function findWebArenaSeniorFlow(flowId: string): WebArenaSeniorFlowSpec |
 }
 
 export function normalizeOrigin(url: string): string {
-  return url.replace(/\/+$/u, "");
+  let end = url.length;
+  while (end > 0 && url.charCodeAt(end - 1) === 47) end -= 1;
+  return url.slice(0, end);
 }
 
 export function substituteSitePlaceholders(

@@ -5,6 +5,7 @@ import https from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { rootCertificates } from "node:tls";
 import { pathToFileURL } from "node:url";
 import {
   createDesktopFilesStore,
@@ -471,8 +472,12 @@ export async function startLoopbackTlsProxy(
         res.end(body);
       });
     };
+    const isLoopbackUpstream = upstream.hostname === "127.0.0.1" || upstream.hostname === "localhost" || upstream.hostname === "::1";
     const proxyReq = isUpstreamHttps
-      ? https.request({ ...reqOpts, rejectUnauthorized: false }, onProxyRes)
+      ? https.request(
+          isLoopbackUpstream ? { ...reqOpts, ca: [...rootCertificates, tls.cert] } : reqOpts,
+          onProxyRes,
+        )
       : http.request(reqOpts, onProxyRes);
     proxyReq.on("error", (err) => {
       if (!res.headersSent) {
@@ -1015,9 +1020,11 @@ async function handleControlPageBridge(
   if (!isSnapshot && isRecord(resultObj.error) && asString(resultObj.error.kind) === "STALE_REF") {
     const diagRaw = await evaluateInFrameWorld(
       frame,
-      `(() => { const s = globalThis.__elizaBrowserControlV1; const m = document.__elizaDomMonitorV1; const v = { width: Math.round(innerWidth), height: Math.round(innerHeight), dpr: Number((devicePixelRatio || 1).toFixed(2)) }; return { hasState: Boolean(s), stateSnap: s?.snapshotId ?? null, cmdSnap: ${JSON.stringify(asString(command.snapshotId))}, stateDomRev: s?.domRevision ?? null, monDomRev: m?.domRevision ?? null, stateInpRev: s?.inputRevision ?? null, monInpRev: m?.inputRevision ?? null, stateVp: s?.viewport ?? null, curVp: v, stateUrl: s?.url ?? null, curUrl: location.href }; })()`,
+      "(() => { const s = globalThis.__elizaBrowserControlV1; const m = document.__elizaDomMonitorV1; const v = { width: Math.round(innerWidth), height: Math.round(innerHeight), dpr: Number((devicePixelRatio || 1).toFixed(2)) }; return { hasState: Boolean(s), stateSnap: s?.snapshotId ?? null, stateDomRev: s?.domRevision ?? null, monDomRev: m?.domRevision ?? null, stateInpRev: s?.inputRevision ?? null, monInpRev: m?.inputRevision ?? null, stateVp: s?.viewport ?? null, curVp: v, stateUrl: s?.url ?? null, curUrl: location.href }; })()",
     ).catch(() => null);
-    if (isRecord(diagRaw)) staleDiag = ` diag=${JSON.stringify(diagRaw)}`;
+    if (isRecord(diagRaw)) {
+      staleDiag = ` diag=${JSON.stringify({ ...diagRaw, cmdSnap: asString(command.snapshotId) })}`;
+    }
   }
   if (isSnapshot && !resultObj.error) {
     const rawText = redactPii(asString(resultObj.text), state.secrets);
