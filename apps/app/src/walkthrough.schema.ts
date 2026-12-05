@@ -99,7 +99,7 @@ export type WalkthroughTrajectoryEntry = typeof WalkthroughTrajectoryEntry.Type
 
 type PageElement = LinkObservation["result"]["elements"][number]
 
-const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever))\b|^send$/iu
+const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?)\b|^send$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review|review\s+payment|review\s+order|add\s+to\s+cart|proceed\s+to\s+checkout|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|search|find(?:\s+(?:account|bill|invoice|balance))?|look\s*up|locate(?:\s+account)?)$/iu
 const codeDeliveryPattern = /\b(?:get\s+(?:a|an)\s+(?:text|email|call|code)|send\s+(?:a|an|me)?\s*(?:\d[- ]?digit\s+|one[- ]time\s+|verification\s+|security\s+)?code|resend\s+(?:the\s+)?code)\b/iu
@@ -116,7 +116,8 @@ const footerSelectorPattern = /(?:^|[\s>])footer(?:$|[.#[:\s>])|\[role=["']?cont
 const headerOrNavSelectorPattern = /(?:^|[\s>])(?:header|nav)(?:$|[.#[:\s>])|\[role=["']?(?:banner|navigation)["']?\]/iu
 const dialogSelectorPattern = /(?:^|[\s>])dialog(?:$|[.#[:\s>])|\[role=["']?(?:dialog|alertdialog)["']?\]/iu
 const alertDetailLinePattern = /\b(?:error|invalid|can['’]?t|cannot|must\s+be|required|in\s+the\s+past|exceeds|please\s+enter|try\s+again|unable\s+to)\b/iu
-const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount)\b/iu
+const keyDetailLinePattern = /\$[\d,]+(?:\.\d{2})?(?:\s*[-–—]\s*\$?[\d,]+(?:\.\d{2})?)?|\b[A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*\b|\b(?:scheduled|confirmed|confirmation|available\s+balance|present\s+balance|total\s+amount|price(?:\s+range)?|subtotal|grand\s+total|sku)\b|\border(?:\s*(?:#|no\.?|number|id))?\s*[:#-]?\s*[A-Z0-9-]*\d{3,}\b|#\d{5,}\b|(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\b\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b|\b(?:phone|tel(?:ephone)?)\s*[:#]|\b\d+(?:\.\d+)?\s*(?:km|mi|miles?|m|ft|meters?|kilometers?)\b|\b\d+\s*(?:min(?:ute)?s?|hrs?|hours?)\s*(?:walk(?:ing)?|driv(?:e|ing)|away|transit)\b|\b\d(?:\.\d)?\s*(?:\/\s*5|out\s+of\s+5|stars?)\b|\b\d{1,3}%\s*(?:rating|positive)\b|\b\d+\s+reviews?\b/iu
+const productCodeLinePattern = /\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,16}\b/u
 
 function cleanText(text: string | null | undefined, maxLength: number): string {
   if (!text) return ""
@@ -313,7 +314,7 @@ function controlPriority(element: PageElement, consequence: Consequence): number
 function extractMissingPageDetails(
   rawText: string,
   regions: readonly RedactedRegion[],
-  pattern: RegExp,
+  matches: (line: string) => boolean,
   maxLength: number,
   fallbackToAll = false,
 ): string {
@@ -323,7 +324,7 @@ function extractMissingPageDetails(
   const seen = new Set<string>()
   for (const segment of rawText.split(/[\r\n]+/u)) {
     const cleaned = cleanText(segment, 180)
-    if (cleaned === "" || !pattern.test(cleaned)) continue
+    if (cleaned === "" || !matches(cleaned)) continue
     const lower = cleaned.toLowerCase()
     if (seen.has(lower) || existing.includes(lower)) continue
     seen.add(lower)
@@ -412,11 +413,17 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
   const { regions: collectedRegions, upstreamWarnings } = collectStructuredRegions(result)
   let regions = collectedRegions
   if (result.text) {
-    const alertSnippet = extractMissingPageDetails(result.text, regions, alertDetailLinePattern, 320)
+    const alertSnippet = extractMissingPageDetails(result.text, regions, (line) => alertDetailLinePattern.test(line), 320)
     if (alertSnippet !== "") {
       regions = [{ heading: "Page alert", text: alertSnippet, darkPatterns: [] }, ...regions]
     }
-    const detailSnippet = extractMissingPageDetails(result.text, regions, keyDetailLinePattern, regions.length === 0 ? 600 : 420, regions.length === 0)
+    const detailSnippet = extractMissingPageDetails(
+      result.text,
+      regions,
+      (line) => keyDetailLinePattern.test(line) || productCodeLinePattern.test(line),
+      regions.length === 0 ? 600 : 420,
+      regions.length === 0,
+    )
     if (detailSnippet !== "") {
       const detailRegion: RedactedRegion = {
         heading: regions.length === 0 ? (primaryHeading || title || "Page") : "Visible details",

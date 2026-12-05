@@ -8,11 +8,12 @@ import type { Recurrence } from "../gen/app__calendar.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import { Library } from "./files.vibe"
 import { reminderPlugin } from "./accountPlugin.ts"
-import { AccountActions, apiOrigin, currentManagedMailGrant } from "./graceAccount.vibe"
+import { AccountActions, currentManagedMailGrant, resolveApiOrigin } from "./graceAccount.vibe"
 import { namesCode, withhold } from "./private.ts"
 import { type GoogleChange, type GoogleRead, isTabletGoogleRead, googleRoute } from "./cloudRequests.vibe"
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
+import { Walkthrough } from "./walkthrough.vibe"
 
 export type ReadView = "Email" | "Calendar"
 const retained = "grace-hosted-read"
@@ -277,7 +278,7 @@ effect function ownerHash(owner: string) {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-const google = apiOrigin + googleRoute
+const google = () => resolveApiOrigin() + googleRoute
 
 function sameReadIdentity(left: ReadIdentity, right: ReadIdentity) {
   return left.accountId === right.accountId && left.grant === right.grant && left.leaseVersion === right.leaseVersion
@@ -316,7 +317,7 @@ effect function query<A>(route: GoogleRead, search: Record<string, string | unde
     return try Schema.decodeUnknownEffect(schema)(input)
   }
   const get = () => timeout(tryPromise(async (signal) => {
-    const response = await webView.window.fetch(google + route + "?" + params, {
+    const response = await webView.window.fetch(google() + route + "?" + params, {
       method: "GET", credentials: "include", cache: "no-store", headers: { Accept: "application/json" }, signal,
     })
     if (response.status === 401) return { status: 401 as const }
@@ -334,7 +335,7 @@ effect function query<A>(route: GoogleRead, search: Record<string, string | unde
 
 effect function postChange<A>(route: GoogleChange, payload: object, schema: Schema.Decoder<A>, authorization: AccountActions.Shape) {
   const post = () => timeout(tryPromise(async (signal) => {
-    const response = await webView.window.fetch(google + route, {
+    const response = await webView.window.fetch(google() + route, {
       method: "POST", credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" }, signal, body: JSON.stringify(payload),
     })
     if (response.status === 401) return { status: 401 as const }
@@ -573,6 +574,7 @@ effect function managedWrites({ setup, authorization, latest, activeScope, still
   publish: (snapshot: ManagedSnapshot) => void!!; refresh: (scope: Scope) => void!!
 }) {
   const desk = try Workspaces
+  const walkthrough = try Effect.serviceOption(Walkthrough)
   const proposedNumber = try Ref.make(0)
 
   effect function publishReview(scope: ReadyScope, shown: Mail | Calendar, next: Mail | Calendar) {
@@ -773,6 +775,10 @@ effect function managedWrites({ setup, authorization, latest, activeScope, still
       return Effect.runSync(SubscriptionRef.get(latest)) === reading &&
         managedMailLinkCurrent(current.graceAccount, current.googleLink, scope.accountId, scope.grant, leaseVersion)
     })
+    const releasedOrigin = URL.parse(link)?.origin
+    if (releasedOrigin && Option.isSome(walkthrough)) {
+      try walkthrough.value.allowExtraOrigins([releasedOrigin])
+    }
     return true
   }
 

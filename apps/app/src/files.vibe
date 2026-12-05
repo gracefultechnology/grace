@@ -4,8 +4,8 @@ import { sentBy } from "./actors.auth.vibe"
 import { canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState, initial, Machine as Files, machine, type SavedFile, validFile, type ValidFile } from "../gen/app__files.effect.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
-import { accountPlugin, type AccountBridge } from "./accountPlugin.ts"
-import { webView } from "./surfacePlugin.ts"
+import { type AccountBridge } from "./accountPlugin.ts"
+import { activeAccountPlugin, webView } from "./surfacePlugin.ts"
 import type { Attached } from "./connector.vibe"
 import { HeldFile } from "./instances.vibe"
 import type { FilesPort } from "./filesPlugin.ts"
@@ -51,7 +51,7 @@ schema Content { id: fileId; mimeType: Schema.NonEmptyString; data: Schema.NonEm
 export const completion = Schema.decodeUnknownEffect(Schema.Struct({ id: fileId }))
 
 export service FileStorage { readonly port: FilesPort | undefined }
-export const fileStorage = (native: boolean, port: FilesPort | undefined) => Layer.sync(FileStorage, () => ({ port: native ? port : browserFiles() }))
+export const fileStorage = (native: boolean, port: FilesPort | undefined) => Layer.sync(FileStorage, () => ({ port: port ?? (native ? undefined : browserFiles()) }))
 
 export type Origin = { readonly from: string; readonly subject: string }
 export type SavedPreview = { readonly file: SavedFile; readonly src?: string }
@@ -75,7 +75,7 @@ export const library = Layer.effect(Library, effect {
   const setup = try Setup
   const status = try SubscriptionRef.make(initial)
   const owners = Stream.changes(Stream.map(setup.changes, (state) => filesAccount(state.graceAccount)))
-  try fork.scoped Stream.runForEach(Stream.merge(Stream.map(owners, () => undefined), Stream.map(accountRefreshes(accountPlugin), () => undefined)), () => SubscriptionRef.set(status, initial))
+  try fork.scoped Stream.runForEach(Stream.merge(Stream.map(owners, () => undefined), Stream.map(accountRefreshes(activeAccountPlugin()), () => undefined)), () => SubscriptionRef.set(status, initial))
   const serial = try Semaphore.make(1)
 
   effect function leased() {

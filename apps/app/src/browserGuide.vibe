@@ -6,9 +6,8 @@ import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { Machine as Workspaces, canConfirmGuidedNameCorrection, guidedRecordReceipt, mayAssist, mayGuideReadLink, uniqueLatestRecordIndex, nextOutcome, publicGuidedLink, type GuidedNameCorrection, type GuidedStep, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { CLEF_DECISION_LIMITS, clefUnavailability, createClefDecisionsClient, decodeClefResult, type ClefDecisionRequest, type ClefDecisionResponse } from "@elizaos/cloud"
-import { accountFetch, apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
-import { accountPlugin } from "./accountPlugin.ts"
-import { supportsPointerHover, webView } from "./surfacePlugin.ts"
+import { accountFetch, browserSessionScope, nativeBrowserGuideLease, resolveApiOrigin } from "./graceAccount.vibe"
+import { activeAccountPlugin, supportsPointerHover, webView } from "./surfacePlugin.ts"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
 import { guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { comparableName, NativePage, guidedPageState, privateFormRecovery } from "./nativePage.vibe"
@@ -208,15 +207,16 @@ type DecisionSession = {
 effect function decisionSession(native: boolean, fixture?: GuideDecision): (DecisionSession | undefined)!unknown {
   if (fixture !== undefined) return { choose: fixture, current: () => Promise.resolve(true) }
   if (native) {
-    const bridge = accountPlugin
-    if (bridge === undefined) return undefined
+    const bridge = activeAccountPlugin()
+    const chooseLink = bridge?.chooseBrowserLink?.bind(bridge)
+    if (chooseLink === undefined) return undefined
     const id = try nativeBrowserGuideLease()
     if (id === undefined) return undefined
     return {
       current: async () => (await runPromise(nativeBrowserGuideLease())) === id,
       choose: async (request, signal) => {
         signal?.throwIfAborted()
-        const reply = await bridge.chooseBrowserLink({ lease: id, goal: request.goal, candidates: request.candidates })
+        const reply = await chooseLink({ lease: id, goal: request.goal, candidates: request.candidates })
         signal?.throwIfAborted()
         return decodeClefResult(request, reply) ?? { status: "unavailable", reason: clefUnavailability(reply) }
       },
@@ -225,7 +225,7 @@ effect function decisionSession(native: boolean, fixture?: GuideDecision): (Deci
   const scope = try browserSessionScope()
   if (scope === undefined) return undefined
   const choose = try Effect.try(() => createClefDecisionsClient({
-    baseUrl: apiOrigin || webView.window.location.origin,
+    baseUrl: resolveApiOrigin() || webView.window.location.origin,
     headers: () => ({ "X-Eliza-Account": scope.accountId }),
     fetch: accountFetch,
   }))

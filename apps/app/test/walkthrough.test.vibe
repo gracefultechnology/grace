@@ -11,6 +11,8 @@ import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { formatRedactedPageLines, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
+import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
+import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
 
 function stubNativePage(
   observe: () => typeof LinkObservation.Type,
@@ -588,4 +590,206 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       confirmedSummaryPreservesDetails: true,
     }))
   }
+})
+
+it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and DesktopHost runtime seams", () => effect {
+  let currentUrl = "https://wiki.example/article"
+  let domRevision = 1
+  const executed: PageActionCommand[] = []
+  const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
+    documentId: currentUrl.includes("maps.example") ? "doc-map" : "doc-wiki",
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${domRevision}`,
+      url: currentUrl,
+      complete: true,
+      readyState: "complete",
+      title: currentUrl.includes("maps.example") ? "Map Route" : "Community & Catalog",
+      text: [
+        "Order #000000180",
+        "SKU: B087QJN9W1",
+        "Replacement item B072XS3F6W",
+        "Phone: (412) 578-5000",
+        "Walking route: 1.7km (15 min walk)",
+        "Price range: $1.46 - $85.00",
+        "Rated 4.7 out of 5 across 128 reviews",
+      ].join("\n"),
+      domRevision,
+      blockers: [],
+      structuredRegions: {
+        complete: true,
+        pageHeading: currentUrl.includes("maps.example") ? "Walking directions" : "Product & Forum",
+        cards: Array.from({ length: 10 }, (_, idx) => ({
+          regionId: `card-${idx}`,
+          heading: `Section ${idx + 1}`,
+          textLines: [`Summary line ${idx + 1}`],
+          badges: [],
+          actionRefs: [],
+        })),
+        landmarks: [],
+        tables: [],
+        darkPatterns: [],
+      },
+      elements: currentUrl.includes("maps.example")
+        ? [{ id: "e-route", tag: "button", role: "button", label: "Show walking route", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#route-btn", consequence: "navigate" }]
+        : [
+            { id: "e-save-addr", tag: "button", role: "button", label: "Save Address", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#save-addr", consequence: "navigate" },
+            { id: "e-save-chg", tag: "button", role: "button", label: "Save Changes", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#save-chg", consequence: "navigate" },
+            { id: "e-submit-post", tag: "button", role: "button", label: "Create submission", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#create-sub", consequence: "navigate" },
+            { id: "e-submit-link", tag: "a", role: "link", label: "Create submission", href: "https://wiki.example/submit", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "nav a#submit-link", consequence: "navigate" },
+            { id: "e-post-comment", tag: "button", role: "button", label: "Post comment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#post-comment", consequence: "navigate" },
+            { id: "e-post-reply", tag: "button", role: "button", label: "Post reply", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#post-reply", consequence: "navigate" },
+            { id: "e-publish", tag: "button", role: "button", label: "Publish post", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#publish", consequence: "navigate" },
+            { id: "e-review", tag: "button", role: "button", label: "Submit review", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-review", consequence: "navigate" },
+          ],
+    },
+  })
+  const fakePage = stubNativePage(
+    currentObservation,
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      domRevision += 1
+      return { documentId: "doc-map", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
+    },
+    () => ({ url: Url.make(currentUrl), text: "1.7km", heading: "Walking directions" }),
+  )
+  const stubSurface = {
+    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+    reconcileOwner: () => Promise.resolve({}),
+    createSurface: () => Promise.resolve({}),
+    setBounds: () => Promise.resolve({}),
+    setOcclusionRects: () => Promise.resolve({}),
+    presentSurface: () => Promise.resolve({}),
+    navigate: () => Promise.resolve({}),
+    destroySurface: () => Promise.resolve({}),
+    controlPage: () => Promise.resolve({}),
+    readPage: () => Promise.resolve({}),
+  } as unknown as GraceDesktopHost["surface"]
+  const stubVault: NonNullable<GraceDesktopHost["vault"]> = {
+    status: () => Promise.resolve({ available: true, locked: false, unlockRemainingMs: null, unlockSeconds: 0, biometric: false, custody: "device-unlocked", autofill: { supported: true, selected: "this-app" } }),
+    unlock: () => Promise.resolve({ unlockRemainingMs: null }),
+    lock: () => Promise.resolve(),
+    list: () => Promise.resolve([]),
+    anySaved: () => Promise.resolve(false),
+    openEditor: () => Promise.resolve({ status: "cancelled" }),
+    remove: () => Promise.resolve(),
+    reveal: () => Promise.resolve({ hidesAfterMs: 30_000 }),
+    copy: () => Promise.resolve({ clearsAfterMs: 30_000 }),
+    openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
+  }
+  const stubFiles: NonNullable<GraceDesktopHost["files"]> = {
+    open: () => Promise.resolve({ lease: "00000000-0000-4000-8000-000000000001" }),
+    close: () => Promise.resolve(),
+    list: () => Promise.resolve({ entries: [] }),
+    preview: () => Promise.resolve({}),
+    content: () => Promise.resolve({}),
+    saveAttachments: () => Promise.resolve({ entries: [] }),
+    remove: () => Promise.resolve(),
+  }
+  const stubPrivateView: NonNullable<GraceDesktopHost["privateView"]> = {
+    protect: () => Promise.resolve(),
+    openVerificationApp: () => Promise.resolve(),
+  }
+  const stubAccount: NonNullable<GraceDesktopHost["account"]> = {
+    status: () => Promise.resolve({ kind: "signedOut" }),
+    beginSignIn: () => Promise.resolve(),
+    signOut: () => Promise.resolve(),
+    cleanupLegacySignIn: () => Promise.resolve(),
+    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+  }
+  try Effect.ensuring(effect {
+    const baselineOrigin = resolveApiOrigin()
+    const baselineHost = desktopHost()
+
+    const hostFromUrl: GraceDesktopHost = {
+      surface: stubSurface,
+      cloud: { url: "https://127.0.0.1:4100/", key: "test-key" },
+      vault: stubVault,
+      files: stubFiles,
+      privateView: stubPrivateView,
+      account: stubAccount,
+      allowExtraOrigins: ["https://extra.portal.example/path"],
+    }
+    try Effect.try(() => Reflect.set(webView.window, "__graceDesktopHost", hostFromUrl))
+    const resolvedFromUrl = resolveApiOrigin()
+    const parsedHost = desktopHost()
+    const resolvedPrivateView = activePrivateView()
+    const resolvedAccount = activeAccountPlugin()
+
+    try Effect.try(() => Reflect.set(webView.window, "__graceDesktopHost", { ...hostFromUrl, cloud: { ...hostFromUrl.cloud, apiOrigin: "https://127.0.0.1:4200/" } }))
+    const resolvedFromApiOrigin = resolveApiOrigin()
+
+    try Effect.try(() => Reflect.set(webView.window, "__graceDesktopHost", { ...hostFromUrl, cloud: { ...hostFromUrl.cloud, apiOrigin: "" } }))
+    const resolvedSameOrigin = resolveApiOrigin()
+
+    try Effect.try(() => Reflect.set(webView.window, "__graceDesktopHost", { ...hostFromUrl, vault: {} }))
+    const rejectedMalformedVault = desktopHost()
+
+    try Effect.try(() => Reflect.deleteProperty(webView.window, "__graceDesktopHost"))
+
+    provide walkthroughLayer(fakePage) {
+      const { guide } = try openWalkthroughTab("https://wiki.example/article", false, true)
+      const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Check facts and navigate to map", owner: "owner-1", account: "acct-1" })
+      const wikiSummary = try guide.currentSummary()
+      const wikiLines = wikiSummary ? formatRedactedPageLines(wikiSummary).join("\n") : ""
+      const consequences = Object.fromEntries((wikiSummary?.targets ?? []).map((item) => [item.id, item.consequence]))
+
+      currentUrl = "https://maps.example/route"
+      domRevision += 1
+      try guide.observe()
+      const blockedStep = try guide.step({ operation: "click", target: "e-route" })
+
+      try guide.allowExtraOrigins(["https://maps.example/route"])
+      const allowedObserve = try guide.observe()
+      const allowedStep = try guide.step({ operation: "click", target: "e-route" })
+      const policyOrigins = executed.at(-1)?.taskPolicy?.allowedOrigins ?? []
+
+      try Effect.try(() => assert.deepStrictEqual({
+        baselineMatchesDefault: baselineOrigin === apiOrigin && baselineHost === undefined,
+        resolvedFromUrl,
+        resolvedFromApiOrigin,
+        resolvedSameOrigin,
+        hostAdaptersBound: parsedHost?.vault === stubVault && parsedHost?.files === stubFiles &&
+          resolvedPrivateView === stubPrivateView && resolvedAccount === stubAccount,
+        rejectedMalformedVault,
+        begun,
+        commitVerbs: [
+          consequences["e-save-addr"],
+          consequences["e-save-chg"],
+          consequences["e-submit-post"],
+          consequences["e-submit-link"],
+          consequences["e-post-comment"],
+          consequences["e-post-reply"],
+          consequences["e-publish"],
+          consequences["e-review"],
+        ],
+        detailsPreserved:
+          wikiLines.includes("Order #000000180") &&
+          wikiLines.includes("SKU: B087QJN9W1") &&
+          wikiLines.includes("B072XS3F6W") &&
+          wikiLines.includes("(412) 578-5000") &&
+          wikiLines.includes("1.7km") &&
+          wikiLines.includes("$1.46 - $85.00") &&
+          wikiLines.includes("4.7 out of 5"),
+        blockedKind: blockedStep.kind,
+        allowedObservedOrigin: allowedObserve?.origin,
+        allowedStepKind: allowedStep.kind,
+        policyIncludesBothOrigins: policyOrigins.includes("https://wiki.example") && policyOrigins.includes("https://maps.example"),
+      }, {
+        baselineMatchesDefault: true,
+        resolvedFromUrl: "https://127.0.0.1:4100",
+        resolvedFromApiOrigin: "https://127.0.0.1:4200",
+        resolvedSameOrigin: "",
+        hostAdaptersBound: true,
+        rejectedMalformedVault: undefined,
+        begun: true,
+        commitVerbs: ["Commit", "Commit", "Commit", "Routine", "Commit", "Commit", "Commit", "Commit"],
+        detailsPreserved: true,
+        blockedKind: "BlockedOrigin",
+        allowedObservedOrigin: "https://maps.example",
+        allowedStepKind: "Applied",
+        policyIncludesBothOrigins: true,
+      }))
+    }
+  }, Effect.sync(() => { Reflect.deleteProperty(webView.window, "__graceDesktopHost") }))
 })

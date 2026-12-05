@@ -18,7 +18,7 @@ import { Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
 import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
 import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
-import { accountFetch, apiOrigin, browserSessionScope, nativeBrowserGuideLease } from "./graceAccount.vibe"
+import { accountFetch, browserSessionScope, nativeBrowserGuideLease, resolveApiOrigin } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
 import { confidentialMail, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
@@ -121,7 +121,7 @@ function screened(text: string, answers: readonly string[], actions: readonly Gr
 
 effect function ask(access: ChatAccess, messages: readonly { role: string; content: string }[]) {
   const hosted = "accountId" in access
-  const origin = hosted ? apiOrigin || webView.window.location.origin : access.url
+  const origin = hosted ? resolveApiOrigin() || webView.window.location.origin : access.url
   const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}/api/v1/chat/completions`), {
     model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", stream: true, response_format: { type: "json_object" }
   })

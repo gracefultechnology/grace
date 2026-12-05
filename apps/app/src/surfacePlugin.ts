@@ -5,15 +5,19 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { ClefDecisionRequest, ClefDecisionResponse } from "@elizaos/cloud";
 import { Effect, Schema } from "effect";
 import type { PluginListenerHandle } from "@capacitor/core";
-import { accountPlugin } from "./accountPlugin.ts";
-import { createPasswordsClient, type ElizaPasswordsPlugin, type ElizaSurfaceManagerPlugin, type WiFiPlugin } from "@elizaos/os-bridges";
+import { type AccountClient, accountPlugin } from "./accountPlugin.ts";
+import type { FilesClient } from "./filesPlugin.ts";
+import { createPasswordsClient, type ElizaPasswordsPlugin, type ElizaSurfaceManagerPlugin, type PasswordsClient, type WiFiPlugin } from "@elizaos/os-bridges";
 
+export type { AccountClient } from "./accountPlugin.ts";
+export type { FilesClient } from "./filesPlugin.ts";
 export type { ElizaSurfaceManagerPlugin as SurfacePlugin, WiFiPlugin } from "@elizaos/os-bridges";
 
 export type DesktopCloudConfig = {
   readonly url: string;
   readonly key: string;
   readonly model?: string;
+  readonly apiOrigin?: string;
 };
 
 export type DesktopGuideDecision = (
@@ -21,14 +25,42 @@ export type DesktopGuideDecision = (
   signal?: AbortSignal,
 ) => Promise<ClefDecisionResponse>;
 
+export type PasswordVaultClient = Pick<
+  PasswordsClient,
+  "status" | "unlock" | "lock" | "list" | "anySaved" | "openEditor" | "remove" | "reveal" | "copy" | "openAutofillSettings"
+>;
+
+export type PrivateVerificationApp = "email" | "messages";
+
+export type PrivateViewClient = {
+  protect(input: { view: "vault" | "browser" | "account"; active: boolean }): Promise<void>;
+  setHostSurface?(input: { transparent: boolean }): Promise<void>;
+  openVerificationApp(input: { app: PrivateVerificationApp }): Promise<void>;
+};
+
 export type GraceDesktopHost = {
   readonly surface: ElizaSurfaceManagerPlugin;
   readonly cloud: DesktopCloudConfig;
   readonly guideDecision?: DesktopGuideDecision;
+  readonly vault?: PasswordVaultClient;
+  readonly files?: FilesClient;
+  readonly privateView?: PrivateViewClient;
+  readonly account?: AccountClient;
+  readonly allowExtraOrigins?: readonly string[];
 };
+
+export type DesktopHost = GraceDesktopHost;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function isOptionalFunction(value: unknown): boolean {
+  return value === undefined || typeof value === "function";
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
 function isDesktopCloud(value: unknown): value is DesktopCloudConfig {
@@ -36,7 +68,8 @@ function isDesktopCloud(value: unknown): value is DesktopCloudConfig {
     typeof value.url === "string" &&
     value.url.length > 0 &&
     typeof value.key === "string" &&
-    (value.model === undefined || typeof value.model === "string");
+    (value.model === undefined || typeof value.model === "string") &&
+    (value.apiOrigin === undefined || typeof value.apiOrigin === "string");
 }
 
 function isSurfacePlugin(value: unknown): value is ElizaSurfaceManagerPlugin {
@@ -53,13 +86,67 @@ function isSurfacePlugin(value: unknown): value is ElizaSurfaceManagerPlugin {
     typeof value.readPage === "function";
 }
 
+function isPasswordVaultClient(value: unknown): value is PasswordVaultClient {
+  return isRecord(value) &&
+    typeof value.status === "function" &&
+    typeof value.unlock === "function" &&
+    typeof value.lock === "function" &&
+    typeof value.list === "function" &&
+    typeof value.anySaved === "function" &&
+    typeof value.openEditor === "function" &&
+    typeof value.remove === "function" &&
+    typeof value.reveal === "function" &&
+    typeof value.copy === "function" &&
+    typeof value.openAutofillSettings === "function";
+}
+
+function isFilesClient(value: unknown): value is FilesClient {
+  return isRecord(value) &&
+    typeof value.open === "function" &&
+    typeof value.close === "function" &&
+    typeof value.list === "function" &&
+    typeof value.preview === "function" &&
+    typeof value.content === "function" &&
+    typeof value.saveAttachments === "function" &&
+    typeof value.remove === "function" &&
+    isOptionalFunction(value.pick) &&
+    isOptionalFunction(value.capture) &&
+    isOptionalFunction(value.commit) &&
+    isOptionalFunction(value.addListener) &&
+    isOptionalFunction(value.attachmentImport) &&
+    isOptionalFunction(value.cancelAttachmentImport) &&
+    isOptionalFunction(value.stageAttachmentImport);
+}
+
+function isPrivateViewClient(value: unknown): value is PrivateViewClient {
+  return isRecord(value) &&
+    typeof value.protect === "function" &&
+    typeof value.openVerificationApp === "function" &&
+    isOptionalFunction(value.setHostSurface);
+}
+
+function isAccountClient(value: unknown): value is AccountClient {
+  return isRecord(value) &&
+    typeof value.status === "function" &&
+    typeof value.beginSignIn === "function" &&
+    typeof value.signOut === "function" &&
+    typeof value.cleanupLegacySignIn === "function" &&
+    typeof value.addListener === "function";
+}
+
 function isGraceDesktopHost(value: unknown): value is GraceDesktopHost {
   return isRecord(value) &&
     isSurfacePlugin(value.surface) &&
     isDesktopCloud(value.cloud) &&
-    (value.guideDecision === undefined || typeof value.guideDecision === "function");
+    isOptionalFunction(value.guideDecision) &&
+    (value.vault === undefined || isPasswordVaultClient(value.vault)) &&
+    (value.files === undefined || isFilesClient(value.files)) &&
+    (value.privateView === undefined || isPrivateViewClient(value.privateView)) &&
+    (value.account === undefined || isAccountClient(value.account)) &&
+    (value.allowExtraOrigins === undefined || isStringArray(value.allowExtraOrigins));
 }
 
+/** @throws {never} */
 export function desktopHost(): GraceDesktopHost | undefined {
   if (typeof window === "undefined") return undefined;
   const candidate: unknown = Reflect.get(window, "__graceDesktopHost");
@@ -72,18 +159,20 @@ export const devicePlugin = Capacitor.isNativePlatform() ? registerPlugin<ElizaS
 export const passwordClient = Capacitor.isPluginAvailable("ElizaPasswords")
   ? createPasswordsClient(registerPlugin<ElizaPasswordsPlugin>("ElizaPasswords")) : undefined;
 
-export type PrivateVerificationApp = "email" | "messages";
-
-type PrivateViewPlugin = {
-  protect(input: { view: "vault" | "browser" | "account"; active: boolean }): Promise<void>;
-  setHostSurface?(input: { transparent: boolean }): Promise<void>;
-  openVerificationApp(input: { app: PrivateVerificationApp }): Promise<void>;
-};
-
-export type OpenPrivateVerificationApp = PrivateViewPlugin["openVerificationApp"];
+export type OpenPrivateVerificationApp = PrivateViewClient["openVerificationApp"];
 
 export const androidHost = Capacitor.isNativePlatform();
-export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewPlugin>("GracePrivateView") : undefined;
+export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewClient>("GracePrivateView") : undefined;
+
+/** @throws {never} */
+export function activePrivateView(): PrivateViewClient | undefined {
+  return privateViewPlugin ?? desktopHost()?.privateView;
+}
+
+/** @throws {never} */
+export function activeAccountPlugin(): AccountClient | undefined {
+  return accountPlugin ?? desktopHost()?.account;
+}
 
 export type PasswordBackupPlugin = {
   addListener(event: "passwordOwnerChanged", changed: () => void): Promise<PluginListenerHandle>;

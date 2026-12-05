@@ -12,12 +12,16 @@ export function createAppRuntime(native: boolean): Runtime {
       baseUrl: desktop.cloud.url,
       headers: () => ({ Authorization: `Bearer ${desktop.cloud.key}` }),
     });
+    const privateView = desktop.privateView;
     return ManagedRuntime.make(application(desktop.surface, wifiPlugin, {
       native: false,
       cloud: desktop.cloud,
       guideDecision,
       agent: agentPlugin,
-      vault: passwordClient,
+      vault: desktop.vault ?? passwordClient,
+      files: desktop.files,
+      account: desktop.account,
+      openPrivateVerificationApp: privateView ? (input) => privateView.openVerificationApp(input) : undefined,
     }));
   }
   return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, agent: agentPlugin, vault: passwordClient }));

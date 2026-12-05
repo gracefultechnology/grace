@@ -7,11 +7,10 @@ import {
   validGuidedCheckpoint, type GuidedCheckpoint, type GuidedFence, type GuidedStep, type Workspace, type WorkspaceResult
 } from "../gen/app__workspace.effect.vibe"
 import type { GuidedRecordName, GuidedTaskRecords } from "./preferencesPlugin.ts"
-import { accountPlugin } from "./accountPlugin.ts"
 import { browserSessionScope } from "./graceAccount.vibe"
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe"
 import { withhold } from "./private.ts"
-import { webView } from "./surfacePlugin.ts"
+import { activeAccountPlugin, webView } from "./surfacePlugin.ts"
 
 const DigestHex = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const NativeStatus = Schema.Union([Schema.Struct({ kind: Schema.Literal("signedIn"), voiceDisclosureScope: DigestHex }),
@@ -153,7 +152,7 @@ function scopeFor(scopes: ScopeSet | undefined, steps: readonly GuidedStep[]) {
 }
 
 effect function nativeRecoveryIdentity(account: GraceAccount["tag"]) {
-  const bridge = accountPlugin
+  const bridge = activeAccountPlugin()
   if (!bridge || (account !== "GraceDeviceSignedIn" && account !== "GraceDeviceSignedOut")) return undefined
   const raw = try timeout(tryPromise(() => bridge.status()), "2 seconds")
   const status = try Schema.decodeUnknownEffect(NativeStatus)(raw)
@@ -163,7 +162,8 @@ effect function nativeRecoveryIdentity(account: GraceAccount["tag"]) {
 }
 
 function sessionChanges(native: boolean) {
-  const nativeAccount = native && accountPlugin !== undefined ? accountPlugin : undefined
+  const plugin = activeAccountPlugin()
+  const nativeAccount = native && plugin !== undefined ? plugin : undefined
   return nativeAccount === undefined
     ? Stream.fromEventListener(webView.document, "visibilitychange")
     : Stream.callback<void>((queue) => acquireRelease(
@@ -341,7 +341,7 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
       if (privateSurfaceActive(state) || !(try owns(plan.owner, plan.steps))) return false
       const account = (try setup.get()).graceAccount.tag
       const held = binding
-      if (held === undefined && account !== "GraceSignedIn") return !native || accountPlugin === undefined || account === "GraceDeviceSignedOut"
+      if (held === undefined && account !== "GraceSignedIn") return !native || activeAccountPlugin() === undefined || account === "GraceDeviceSignedOut"
       if (held !== undefined && (held.task !== assistant.taskId || held.owner !== plan.owner)) return false
       const scopes = actualScopes(true) catch () => undefined
       const scope = scopeFor(scopes, plan.steps)
