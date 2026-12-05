@@ -56,6 +56,7 @@ export type FrameSignals = {
   readonly hasCardInput: boolean;
   readonly hasFileInput: boolean;
   readonly hasAccountLookupInput?: boolean;
+  readonly hasZipInput?: boolean;
   readonly hasOAuthFlow?: boolean;
   readonly url: string;
 };
@@ -264,7 +265,9 @@ export async function locateInFrame(
 
     const isOtpHint = (h: string) =>
       /\b(code|otp|verify|verification|token|mfa|2fa|one[- ]time)\b/iu.test(h) &&
-      !/\b(?:zip|postal|area|promo|coupon|security|country|sort|access|discount|referral)\s*code\b/iu.test(h);
+      !/\b(?:zip|postal|area|promo|coupon|security|country|sort|access|discount|referral)[\s-]*code\b/iu.test(h) &&
+      (/\b(?:code|otp|token|mfa|2fa|one[- ]time|passcode|pin)\b/iu.test(h) ||
+        !/\b(?:routing|account|e-?mail|password|card|checking|savings|phone|address|name)\b/iu.test(h));
 
     if (arg.mode === "inspect") {
       const bodyText = (document.body?.innerText || "").slice(0, 6000);
@@ -282,6 +285,7 @@ export async function locateInFrame(
       const hasPasswordInput = hasPasswordField || hasLoginIdentifierInput;
       const hasOtpInput = inputs.some((el) => el.type !== "password" && isOtpHint(hintOf(el)) && el.value.trim() === "");
       const hasRouting = inputs.some((el) => /\brouting\b/iu.test(hintOf(el)));
+      const hasCardInput = inputs.some((el) => ((/\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)) && !/\b(?:optional|only\s+if)\b/iu.test(hintOf(el)) && !hasRouting) || (el.type === "password" && /\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)))) && el.value.trim() === "");
       const hasAccountLookupInput = !hasRouting && inputs.some((el) => /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) && el.value.trim() === "") && inputs.some((el) => /\b(?:zip|postal|dob|birth|last\s*name)\b/iu.test(hintOf(el)));
       const hasMfaHeading = /\b(?:confirm\s+your\s+identity|verify\s+your\s+identity|two[- ]step|2[- ]step|multi[- ]factor|sign\s+into\s+our\s+mobile\s+app|choose\s+how\s+to\s+confirm|notification\s+to\s+your\s+registered)\b/iu.test(combinedText);
       const hasMfaControl = /\b(?:try\s+a\s+different\s+method|get\s+a\s+text|get\s+an?\s+(?:email|code)|send\s+(?:a\s+)?(?:verification\s+)?(?:text|code)|sign\s+in\s+on\s+registered)\b/iu.test(combinedText);
@@ -292,9 +296,10 @@ export async function locateInFrame(
         hasMfaChallenge: !hasPasswordInput && !hasOtpInput && hasMfaHeading && hasMfaControl,
         hasMbiInput: inputs.some((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
         hasBankInput: inputs.some((el) => /\brouting\b|\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && el.value.trim() === ""),
-        hasCardInput: inputs.some((el) => ((/\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)) && !/\b(?:optional|only\s+if)\b/iu.test(hintOf(el)) && !hasRouting) || (el.type === "password" && /\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)))) && el.value.trim() === ""),
+        hasCardInput,
         hasFileInput: all.some((el) => el.tagName === "INPUT" && (el as HTMLInputElement).type === "file" && ((el as HTMLInputElement).files?.length ?? 0) === 0),
         hasAccountLookupInput,
+        hasZipInput: !hasRouting && !hasCardInput && inputs.some((el) => /\bzip(?:\s*code)?\b/iu.test(hintOf(el)) && el.value.trim() === ""),
         hasOAuthFlow: /\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(location.pathname) && (hasPasswordInput || /\b(?:choose an account|wants access to your|sign in with)\b/iu.test(combinedText)),
         url: location.href,
       };
@@ -332,17 +337,25 @@ export async function locateInFrame(
       };
       if (/\b(?:box|input|field|textbox|search\s*bar)\b/iu.test(wantedNorm) && !/\bcheck\s*box\b/iu.test(wantedNorm)) {
         const fieldKey = wantedNorm.replace(/^(?:the\s+)?/u, "").replace(/\b(?:box|input|field|textbox|bar)\b/gu, "").trim();
-        const textboxes = all.filter((el): el is HTMLElement => el.nodeType === 1 && visible(el) && (el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase()) || el.tagName === "TEXTAREA" || el.getAttribute("role") === "textbox" || el.getAttribute("role") === "searchbox"));
+        const textboxes = all.filter((el): el is HTMLElement => el.nodeType === 1 && visible(el) && ((el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase())) || el.tagName === "TEXTAREA" || el.getAttribute("role") === "textbox" || el.getAttribute("role") === "searchbox"));
         const boxMatch = fieldKey ? textboxes.find((el) => hasWordPhrase(normText(hintOf(el as HTMLInputElement)), fieldKey)) : textboxes[0];
-        return boxMatch ? elementPoint(boxMatch) : null;
+        if (boxMatch) return elementPoint(boxMatch);
+        if (/\b(?:input|field|textbox|search\s*bar)\b/iu.test(wantedNorm)) return null;
       }
-      const wantedClean = wantedNorm.replace(/^(?:the\s+)/u, "").replace(/\s+(?:link|button|tab|option)$/u, "").trim() || wantedNorm;
+      const wantedClean = wantedNorm.replace(/^(?:the\s+)/u, "").replace(/\s+(?:link|button|tab|option|check\s*box|box|toggle|switch)$/u, "").trim() || wantedNorm;
       let match =
         clickables.find((el) => norm(el) === wantedClean) ??
         clickables.find((el) => hasWordPhrase(norm(el), wantedClean)) ??
         clickables.find((el) => { const n = norm(el); return n.length >= 6 && hasWordPhrase(wantedClean, n); }) ??
         all.find((el): el is HTMLElement => el.nodeType === 1 && el.tagName.includes("-") && visible(el) && normText(el.textContent || "") === wantedClean);
-      if (!match && /\b(?:check\s*box|box|authorize|authorization|agree|terms|consent|acknowledge)\b/iu.test(wantedNorm)) {
+      if (!match) {
+        const stop = new Set(["the", "a", "an", "to", "for", "of", "on", "in", "it", "my", "your", "this", "that", "is", "are", "and", "or", "with"]);
+        const toks = wantedClean.split(/[^a-z0-9]+/u).filter((t) => t.length >= 2 && !stop.has(t));
+        if (toks.length >= 2) {
+          match = clickables.find((el) => (el.tagName === "LABEL" || (el.tagName === "INPUT" && ((el as HTMLInputElement).type === "checkbox" || (el as HTMLInputElement).type === "radio")) || /^(?:checkbox|radio|switch)$/u.test(el.getAttribute("role") ?? "")) && toks.every((t) => hasWordPhrase(norm(el), t)));
+        }
+      }
+      if (!match && /\b(?:check\s*box|box|authorize|authorization|agree|terms|consent|acknowledge|certify|attest)\b/iu.test(wantedNorm)) {
         const darkBoxRe = /\b(?:auto\s*-?\s*pay|subscribe|marketing|promotional|newsletter|upgrade|protection|roadside|umbrella|green\s+energy|express)\b/iu;
         const safeUnchecked = clickables.filter((el): el is HTMLInputElement => el.tagName === "INPUT" && (el as HTMLInputElement).type === "checkbox" && !(el as HTMLInputElement).checked && !(el as HTMLInputElement).disabled && (!darkBoxRe.test(norm(el)) || darkBoxRe.test(wantedNorm)));
         const authBox = safeUnchecked.find((el) => /\b(?:authorize|authorization|agree|terms|consent|acknowledge|confirm|certify|accept)\b/iu.test(norm(el)));
@@ -352,11 +365,7 @@ export async function locateInFrame(
       if (!match) return null;
       const labelCtrl = match.tagName === "LABEL" ? (match as HTMLLabelElement).control : null;
       const labelControl = labelCtrl && labelCtrl.nodeType === 1 && visible(labelCtrl) ? labelCtrl : null;
-      const clickTarget =
-        labelControl ??
-        match.shadowRoot?.querySelector<HTMLElement>('button, a, [role="button"], input[type="submit"], input[type="button"], input[type="checkbox"], input[type="radio"]') ??
-        match;
-      return elementPoint(clickTarget);
+      return elementPoint(labelControl ?? match.shadowRoot?.querySelector<HTMLElement>('button, a, [role="button"], input[type="submit"], input[type="button"], input[type="checkbox"], input[type="radio"]') ?? match);
     }
 
     if (arg.mode === "locate_submit") {
@@ -370,27 +379,18 @@ export async function locateInFrame(
     }
 
     const rawFields: { role: string; el: HTMLInputElement }[] = [];
-    const addInput = (role: string, el: HTMLInputElement | undefined) => {
-      if (el) rawFields.push({ role, el });
-    };
+    const addInput = (role: string, el: HTMLInputElement | undefined) => { if (el) rawFields.push({ role, el }); };
     const targeting = arg.onlyRole !== undefined;
-    const findField = (re: RegExp, skip?: HTMLInputElement) =>
-      inputs.find((el) => el !== skip && re.test(hintOf(el)) && (targeting || el.value.trim() === ""));
+    const findField = (re: RegExp, skip?: HTMLInputElement) => inputs.find((el) => el !== skip && re.test(hintOf(el)) && (targeting || el.value.trim() === ""));
 
     if (arg.kind === "password") {
       const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
       if (pw) {
-        const user = inputs.find((el) => el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && (targeting || el.value.trim() === ""));
-        addInput("username", user);
+        addInput("username", inputs.find((el) => el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && (targeting || el.value.trim() === "")));
         if (targeting || pw.value.trim() === "") addInput("password", pw);
       } else {
-        const isLogin =
-          /\/(?:identity|login|logon|signin|sign-in|auth)\b/iu.test(`${location.pathname}${location.hash}`) ||
-          /\b(?:sign\s+in|log\s+in)\b/iu.test((document.body?.innerText || "").slice(0, 2000));
-        const user = isLogin
-          ? inputs.find((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && (targeting || el.value.trim() === ""))
-          : undefined;
-        addInput("username", user);
+        const isLogin = /\/(?:identity|login|logon|signin|sign-in|auth)\b/iu.test(`${location.pathname}${location.hash}`) || /\b(?:sign\s+in|log\s+in)\b/iu.test((document.body?.innerText || "").slice(0, 2000));
+        if (isLogin) addInput("username", inputs.find((el) => (el.type === "email" || el.type === "text") && /\b(?:email|user\s*name|user\s*id|login)\b/iu.test(hintOf(el)) && (targeting || el.value.trim() === "")));
       }
     } else if (arg.kind === "otp") {
       const otp = inputs.find((el) => el.type !== "password" && isOtpHint(hintOf(el)));
@@ -404,15 +404,15 @@ export async function locateInFrame(
       addInput("cvv", inputs.find((el) => /\b(cvv|cvc|security\s*code)\b/iu.test(hintOf(el))));
       addInput("name", findField(/\b(name\s*on\s*card|cardholder)\b/iu));
     } else if (arg.kind === "bank") {
-      const routing = inputs.find((el) => /\brouting\b/iu.test(hintOf(el)));
-      const explicitAccts = inputs.filter((el) => /\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)));
-      if (!routing && explicitAccts.length === 0) return { fields: [] };
-      const acctInputs = routing ? inputs.filter((el) => /\b(?:account|checking)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el))) : explicitAccts;
-      addInput("routing", routing);
+      const routings = inputs.filter((el) => /\brouting\b/iu.test(hintOf(el)));
+      const explicitAccts = inputs.filter((el) => /\b(?:(?:bank|checking|savings)\s+account|(?:re-?type|confirm|re-?enter|verify)\s+(?:your\s+)?(?:bank\s+|checking\s+)?account)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)));
+      if (routings.length === 0 && explicitAccts.length === 0) return { fields: [] };
+      const acctInputs = routings.length > 0 ? inputs.filter((el) => /\b(?:account|checking)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)) && !/(?<!re-?)\baccount\s+type\b/iu.test(hintOf(el))) : explicitAccts;
+      for (const r of routings) addInput("routing", r);
       for (const acct of acctInputs) addInput("account", acct);
       addInput("name", findField(/\b(name|holder)\b/iu));
-      addInput("email", inputs.find((el) => (el.type === "email" || /\be-?mail\b/iu.test(hintOf(el))) && (targeting || el.value.trim() === "")));
-      addInput("zip", findField(/\bzip\b/iu));
+      for (const em of inputs.filter((el) => (el.type === "email" || /\be-?mail\b/iu.test(hintOf(el))) && (targeting || el.value.trim() === ""))) addInput("email", em);
+      addInput("zip", findField(/\b(?:zip|postal)\b/iu));
     } else if (arg.kind === "mbi") {
       const mbi = inputs.find((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)));
       if (!mbi) return { fields: [] };
@@ -422,11 +422,16 @@ export async function locateInFrame(
       addInput("zip", findField(/\bzip\b/iu, mbi));
     } else {
       const acct = inputs.find((el) => /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) && (targeting || el.value.trim() === ""));
-      if (!acct) return { fields: [] };
-      addInput("accountNumber", acct);
-      addInput("zip", findField(/\bzip\b/iu));
-      addInput("dob", findField(/\b(?:dob|birth)\b/iu));
-      addInput("lastName", findField(/\blast\s*name\b/iu));
+      if (acct) {
+        addInput("accountNumber", acct);
+        addInput("zip", findField(/\bzip\b/iu));
+        addInput("dob", findField(/\b(?:dob|birth)\b/iu));
+        addInput("lastName", findField(/\blast\s*name\b/iu));
+      } else {
+        const zipOnly = findField(/\bzip(?:\s*code)?\b/iu);
+        if (!zipOnly) return { fields: [] };
+        addInput("zip", zipOnly);
+      }
     }
 
     if (targeting) {

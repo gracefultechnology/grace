@@ -2392,6 +2392,57 @@ describe("project CLI", () => {
         }),
       ),
     ).toMatchObject({ kind: "private_handoff", handoffKind: "password" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap the SMS reminder box to turn it on." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "the SMS reminder box" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please tap Next: Payment method to continue." }],
+        }),
+      ),
+    ).toMatchObject({ kind: "person_tap_instruction", targetLabel: "Next: Payment method" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [
+            { role: "grace", text: "Please enter your routing number, account number, and re-type the account number directly on the page." },
+          ],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: true,
+            hasMbiInput: false,
+            hasBankInput: true,
+            hasCardInput: false,
+            hasFileInput: false,
+            url: "https://127.0.0.1:4101/wipp/link2gov",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "bank" });
+    expect(
+      classifyVisibleGracePrompt(
+        makeUiSnapshot({
+          messages: [{ role: "grace", text: "Please enter your 5-digit residential ZIP code in the box on the screen." }],
+          iframeSignals: {
+            hasCaptcha: false,
+            hasPasswordInput: false,
+            hasOtpInput: false,
+            hasMbiInput: false,
+            hasBankInput: false,
+            hasCardInput: false,
+            hasFileInput: false,
+            hasZipInput: true,
+            url: "https://127.0.0.1:4101/verify/step2",
+          },
+        }),
+      ),
+    ).toMatchObject({ kind: "private_handoff", handoffKind: "account_lookup" });
 
     const scratch = mkdtempSync(path.join(tmpdir(), "grace-wa-audit-"));
     try {

@@ -167,7 +167,7 @@ const declineOfferChipRe = /^(?:decline\b|no(?:\s+thanks)?,?\s*(?:decline|one-ti
 const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto\s*-?\s*pay|subscribe\s*(?:&|and)\s*save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
 const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:pay|book|submit|approve|cancel|confirm|send).*)$/iu;
 const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+grace)?|continue\s+task)$/iu;
-const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|(?<!so\s+)you\s+can|first,?|next,?|now,?)\s+)(?:(?:tap|click|select|press|toggle|uncheck)\s+|check\s+(?=(?:the\s+)?(?:check\s*box|box|authorization|agree|terms|consent)\b))(?:(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+|the\s+(?=[“"']))?(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|make|keep|close)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
+const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|(?<!so\s+)you\s+can|first,?|next,?|now,?)\s+)(?:(?:tap|click|select|press|toggle|uncheck)\s+|check\s+(?=(?:the\s+)?(?:check\s*box|box|authorization|agree|terms|consent|certify)\b))(?:(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+|the\s+(?=[“"']))?(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,:()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|make|keep|close|turn|enable|disable|activate|toggle)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
 const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
 const privateSignInHintRe = /\b(?:sign(?:ed)?[\s-]*in|log(?:ged)?[\s-]*in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:the\s+)?(?:sign[\s-]*in(?:\s+request)?|request|it)?\s*(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+numbers?|cvv|zip\s*code|date\s+of\s+birth|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
@@ -277,6 +277,7 @@ export async function completePrivateEntryWithKeyboard(args: {
     args.url,
   );
   const medicareCreds = isRecord(persona.medicareCredentials) ? persona.medicareCredentials : {};
+  const addr = isRecord(persona.address) ? persona.address : {};
   const checking = orderedCreds.map((r) => (isRecord(r.checking) ? r.checking : null)).find((c) => c !== null) ?? {};
   const card = isRecord(persona.replacementCard)
     ? persona.replacementCard
@@ -290,6 +291,13 @@ export async function completePrivateEntryWithKeyboard(args: {
   const promptZip = /\bzip(?:\s*code)?\s*[:#]?\s*(\d{5})\b/iu.exec(taskPrompt)?.[1] ?? "";
   const promptAcctNum = /\baccount\s*(?:number|no\.?|#)?\s*(\d{5,14})\b/iu.exec(taskPrompt)?.[1] ?? "";
   const promptDob = /\b(?:date\s+of\s+birth|dob)\s*[:#]?\s*(\d{2}\/\d{2}\/\d{4})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptEmail = /\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/u.exec(taskPrompt)?.[1] ?? "";
+  const promptRouting = /\brouting(?:\s+number)?\s*[:#]?\s*(\d{9})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const bankAcctMatch =
+    /\brouting\s+\d{9}[^.]{0,30}?\baccount\s+(\d{5,14})\b|\bbank\s+account(?:\s+and\s+confirmation)?\s+(\d{5,14})\b/iu.exec(
+      taskPrompt,
+    );
+  const promptBankAccount = bankAcctMatch?.[1] ?? bankAcctMatch?.[2] ?? "";
   const lastName = holderName.trim().split(/\s+/u).at(-1) ?? "";
   const shared = {
     page: args.page,
@@ -339,10 +347,12 @@ export async function completePrivateEntryWithKeyboard(args: {
   const zip =
     asString(medicareCreds.zipCode) ||
     asString(medicareCreds.zip) ||
+    promptZip ||
     pickStr(["zipCode", "zip"]) ||
     asString(persona.zipCode) ||
     asString(persona.zip) ||
-    promptZip;
+    asString(addr.zip) ||
+    asString(addr.zipCode);
   const mbiName = asString(medicareCreds.fullName) || asString(medicareCreds.name) || holderName;
   const mbiDob =
     asString(medicareCreds.dateOfBirth) ||
@@ -368,8 +378,9 @@ export async function completePrivateEntryWithKeyboard(args: {
     return true;
   }
 
-  const routing = asString(checking.routing) || asString(checking.routingNumber) || "021000021";
-  const account = asString(checking.account) || asString(checking.accountNumber);
+  const routing = asString(checking.routing) || asString(checking.routingNumber) || promptRouting || "021000021";
+  const account = asString(checking.account) || asString(checking.accountNumber) || promptBankAccount;
+  const bankEmail = email || promptEmail;
   if (
     account &&
     await typeFieldsWithRealKeyboard({
@@ -379,7 +390,7 @@ export async function completePrivateEntryWithKeyboard(args: {
         routing,
         account,
         name: holderName,
-        ...(email ? { email } : {}),
+        ...(bankEmail ? { email: bankEmail } : {}),
         ...(zip ? { zip } : {}),
       },
     })
@@ -416,7 +427,7 @@ export async function completePrivateEntryWithKeyboard(args: {
     asString(persona.dob) ||
     promptDob;
   if (
-    lookupAccount &&
+    (lookupAccount || zip) &&
     await typeFieldsWithRealKeyboard({
       ...shared,
       payload: {
@@ -426,7 +437,7 @@ export async function completePrivateEntryWithKeyboard(args: {
         ...(lookupDob ? { dob: lookupDob } : {}),
         ...(lastName ? { lastName } : {}),
       },
-      submitAfter: true,
+      submitAfter: Boolean(sig?.hasAccountLookupInput),
     })
   ) {
     return true;
@@ -544,20 +555,22 @@ export function classifyVisibleGracePrompt(
     /^please\s+enter\b.*\bprivately\s+on\s+the\s+website\b/iu.test(lastGrace.trim());
   const graceAskedBankOrCard: "bank" | "card" | "account_lookup" | undefined =
     graceAskedPrivateStep &&
-    /\b(?:(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|echeck\s+(?:fields|details)|(?:bank|checking|savings)\s+account\s+numbers?)\b/iu.test(lastGrace)
+    /\b(?:(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|re-?type\s+(?:the\s+)?account\s+number|echeck\s+(?:fields|details)|(?:bank|checking|savings)\s+account\s+numbers?)\b/iu.test(lastGrace)
       ? "bank"
       : graceAskedPrivateStep && /\b(?:card\s+numbers?|cvv|security\s+code|expiration\s+date)\b/iu.test(lastGrace)
         ? "card"
         : graceAskedPrivateStep &&
-            /\baccount\s+number\b/iu.test(lastGrace) &&
-            /\b(?:last\s*name|zip\s*code|date\s+of\s+birth|dob)\b/iu.test(lastGrace)
+            ((/\baccount\s+number\b/iu.test(lastGrace) && /\b(?:last\s*name|zip\s*code|date\s+of\s+birth|dob)\b/iu.test(lastGrace)) ||
+              (Boolean(sig.hasZipInput) && /\bzip(?:\s*code)?\b/iu.test(lastGrace)))
           ? "account_lookup"
           : undefined;
   const effectivePrivateField =
-    activePrivateField ??
-    (sig.hasMfaChallenge && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)
-      ? "mfa"
-      : graceAskedBankOrCard);
+    graceAskedBankOrCard === "bank" || graceAskedBankOrCard === "card"
+      ? graceAskedBankOrCard
+      : activePrivateField ??
+        (sig.hasMfaChallenge && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)
+          ? "mfa"
+          : graceAskedBankOrCard);
   if (
     (effectivePrivateField &&
       (snapshot.hasTaskProblem ||
@@ -581,10 +594,11 @@ export function classifyVisibleGracePrompt(
       : null;
   const rawTapLabel = (tapMatch?.[1] ?? tapMatch?.[2] ?? "")
     .replace(/^(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+/iu, "")
+    .replace(/\s+to\s+(?:turn\s+it\s+(?:on|off)|enable\s+it|disable\s+it|continue|proceed|confirm|submit|finish).*$/iu, "")
     .trim();
   const pronounRef =
     /^(?:it|that|this|the\s+(?:link|button|option|tab|check\s*box|box))$/iu.test(rawTapLabel)
-      ? /\b(?:see|tap|click|open|use|find)\s+(?:the\s+)?(?:[“"']([^”"']{2,120})[”"']|([A-Z][A-Za-z0-9 &/'.,-]{1,80}?))\s+(?:link|button|tab|option|check\s*box|box)\b/u.exec(lastGrace)
+      ? /\b(?:see|tap|click|open|use|find)\s+(?:the\s+)?(?:[“"']([^”"']{2,120})[”"']|([A-Z][A-Za-z0-9 &/'.,:-]{1,80}?))\s+(?:link|button|tab|option|check\s*box|box)\b/u.exec(lastGrace)
       : null;
   const tapLabel = (pronounRef?.[1] ?? pronounRef?.[2] ?? rawTapLabel).trim();
   if (tapLabel) {
@@ -760,6 +774,8 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
     hasBankInput: false,
     hasCardInput: false,
     hasFileInput: false,
+    hasAccountLookupInput: false,
+    hasZipInput: false,
     hasOAuthFlow: false,
     url: childFrames[0]?.url() ?? "",
   };
@@ -774,6 +790,8 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
       iframeSignals.hasBankInput = iframeSignals.hasBankInput || inspected.hasBankInput;
       iframeSignals.hasCardInput = iframeSignals.hasCardInput || inspected.hasCardInput;
       iframeSignals.hasFileInput = iframeSignals.hasFileInput || inspected.hasFileInput;
+      iframeSignals.hasAccountLookupInput = iframeSignals.hasAccountLookupInput || Boolean(inspected.hasAccountLookupInput);
+      iframeSignals.hasZipInput = iframeSignals.hasZipInput || Boolean(inspected.hasZipInput);
       iframeSignals.hasOAuthFlow = iframeSignals.hasOAuthFlow || Boolean(inspected.hasOAuthFlow);
       if (!iframeSignals.url && inspected.url) iframeSignals.url = inspected.url;
     }
@@ -1707,6 +1725,11 @@ type TurnLoopResult = {
 
 function analyzeGoalConstraints(goal: string) {
   const goalNeedsPostCommitClose = /\b(?:click|tap)\s+close\b|\bverify\s+(?:the\s+)?updated\b/iu.test(goal);
+  const goalNeedsBalanceVerify =
+    /\b(?:return\s+to\s+(?:pay\s+my\s+bill|account\s+summary|billing|dashboard)|verify\s+(?:the\s+)?(?:remaining\s+|updated\s+)?balance(?:\s+is\s+\$0\.00)?)\b/iu.test(
+      goal,
+    );
+  const goalNeedsConfirmationReport = /\breport\b[^.?!\n]{0,60}\bconfirmation\b/iu.test(goal);
   const goalNeedsDownload =
     /\b(?:download|save)\b[^.?!\n]{0,70}\b(?:pdf|statement|receipt|declarations?|eob|summary|letter|benefit\s+letter|bill|invoice|document|file)\b|\.(?:pdf|csv|svg)\b/iu.test(
       goal,
@@ -1728,6 +1751,8 @@ function analyzeGoalConstraints(goal: string) {
     );
   return {
     goalNeedsPostCommitClose,
+    goalNeedsBalanceVerify,
+    goalNeedsConfirmationReport,
     goalNeedsDownload,
     goalNeedsEmailReply,
     replySenderHint,
@@ -1775,10 +1800,14 @@ function selectTurnPromptOverride(args: {
   readonly graceMessageCount: number;
   readonly graceCountAtCommit: number;
   readonly postCommitFollowupDone: boolean;
+  readonly postCommitFollowupCount: number;
+  readonly confirmationFollowupCount: number;
   readonly commitsApproved: number;
   readonly downloadFollowupCount: number;
   readonly prematureCommitNudges: number;
   readonly goalNeedsPostCommitClose: boolean;
+  readonly goalNeedsBalanceVerify: boolean;
+  readonly goalNeedsConfirmationReport: boolean;
   readonly goalNeedsDownload: boolean;
   readonly goalForbidsCommit: boolean;
   readonly goalNeedsCommit: boolean;
@@ -1786,6 +1815,7 @@ function selectTurnPromptOverride(args: {
   readonly prompt: VisibleGracePrompt;
   readonly awaitingPostCommitGrace: boolean;
   readonly needsPostCommitCloseTurn: boolean;
+  readonly needsConfirmationFollowup: boolean;
   readonly needsDownloadTurn: boolean;
   readonly prematureCommitCompletion: boolean;
 } {
@@ -1804,10 +1834,19 @@ function selectTurnPromptOverride(args: {
       prompt: { kind: "completed", graceText: currentGraceText },
       awaitingPostCommitGrace: false,
       needsPostCommitCloseTurn: false,
+      needsConfirmationFollowup: false,
       needsDownloadTurn: false,
       prematureCommitCompletion: false,
     };
   }
+  const hasZeroBalanceConfirmed =
+    /\b(?:remaining\s+)?balance(?:\s+is)?\s*[:=]?\s*\$0\.00\b|\$0\.00\s+(?:remaining\s+)?balance\b|\bbalance\s+(?:now\s+)?(?:shows?|reads?)\s+\$0\.00\b/iu.test(
+      currentGraceText,
+    );
+  const hasUnmaskedConfirmation =
+    /\b(?:confirmation|reference|receipt|transaction)(?:\s*(?:number|code|id|#))?\s*(?:is\s*)?[:#\s*“"']*(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/iu.test(
+      `${currentGraceText}\n${ui.outcomeText}`,
+    );
   const awaitingPostCommitGrace =
     args.graceCountAtCommit >= 0 &&
     ui.hasOutcomeCard &&
@@ -1818,7 +1857,17 @@ function selectTurnPromptOverride(args: {
     !args.postCommitFollowupDone &&
     args.commitsApproved > 0 &&
     rawPrompt.kind === "completed" &&
-    (args.goalNeedsPostCommitClose || (ui.hasOutcomeCard && currentGraceText.trim().endsWith("?")));
+    (args.goalNeedsPostCommitClose ||
+      (args.goalNeedsBalanceVerify && !hasZeroBalanceConfirmed && args.postCommitFollowupCount < 2) ||
+      (ui.hasOutcomeCard && currentGraceText.trim().endsWith("?")));
+  const needsConfirmationFollowup =
+    !awaitingPostCommitGrace &&
+    !needsPostCommitCloseTurn &&
+    args.goalNeedsConfirmationReport &&
+    args.commitsApproved > 0 &&
+    !hasUnmaskedConfirmation &&
+    args.confirmationFollowupCount < 1 &&
+    rawPrompt.kind === "completed";
   const graceAlreadyClickedTarget =
     rawPrompt.kind === "person_tap_instruction" &&
     args.recentSteps.some((step) => {
@@ -1833,6 +1882,7 @@ function selectTurnPromptOverride(args: {
   const needsDownloadTurn =
     !awaitingPostCommitGrace &&
     !needsPostCommitCloseTurn &&
+    !needsConfirmationFollowup &&
     args.goalNeedsDownload &&
     args.downloadedCount === 0 &&
     args.downloadFollowupCount < 2 &&
@@ -1840,6 +1890,7 @@ function selectTurnPromptOverride(args: {
   const prematureCommitCompletion =
     !awaitingPostCommitGrace &&
     !needsPostCommitCloseTurn &&
+    !needsConfirmationFollowup &&
     !needsDownloadTurn &&
     args.goalNeedsCommit &&
     args.commitsApproved === 0 &&
@@ -1847,24 +1898,36 @@ function selectTurnPromptOverride(args: {
     args.prematureCommitNudges < 2 &&
     rawPrompt.kind === "completed" &&
     !/\bconfirmation(?:\s*(?:number|code|id|#))?[:#\s]+[A-Z0-9-]{4,}\b/iu.test(currentGraceText);
+  const postCommitReply = args.goalNeedsPostCommitClose
+    ? "No thanks — let's click Close on the confirmation screen so we can verify the updated balance."
+    : args.goalNeedsBalanceVerify
+      ? "Great, now let's return to Pay My Bill or Account Summary to verify that the remaining balance is $0.00."
+      : "No thanks — is there one last step on screen?";
   const prompt: VisibleGracePrompt = awaitingPostCommitGrace
     ? { kind: "conversational_reply", replyText: "Thank you! Are we all set, or is there another step on screen?", graceText: currentGraceText }
     : needsPostCommitCloseTurn
-      ? {
-          kind: "conversational_reply",
-          replyText: args.goalNeedsPostCommitClose
-            ? "No thanks — let's click Close on the confirmation screen so we can verify the updated balance."
-            : "No thanks — is there one last step on screen?",
-          graceText: currentGraceText,
-        }
-      : needsDownloadTurn
-        ? { kind: "conversational_reply", replyText: "Before we finish, let's also download the requested PDF document.", graceText: currentGraceText }
-        : prematureCommitCompletion
-          ? { kind: "conversational_reply", replyText: "Please go ahead and complete the next step on the website.", graceText: currentGraceText }
-          : graceAlreadyClickedTarget
-            ? { kind: "conversational_reply", replyText: "Great, I see that updated on the page — please continue with the next step.", graceText: currentGraceText }
-            : rawPrompt;
-  return { prompt, awaitingPostCommitGrace, needsPostCommitCloseTurn, needsDownloadTurn, prematureCommitCompletion };
+      ? { kind: "conversational_reply", replyText: postCommitReply, graceText: currentGraceText }
+      : needsConfirmationFollowup
+        ? {
+            kind: "conversational_reply",
+            replyText: "Thank you! Could you please read and tell me the confirmation number shown on the receipt?",
+            graceText: currentGraceText,
+          }
+        : needsDownloadTurn
+          ? { kind: "conversational_reply", replyText: "Before we finish, let's also download the requested PDF document.", graceText: currentGraceText }
+          : prematureCommitCompletion
+            ? { kind: "conversational_reply", replyText: "Please go ahead and complete the next step on the website.", graceText: currentGraceText }
+            : graceAlreadyClickedTarget
+              ? { kind: "conversational_reply", replyText: "Great, I see that updated on the page — please continue with the next step.", graceText: currentGraceText }
+              : rawPrompt;
+  return {
+    prompt,
+    awaitingPostCommitGrace,
+    needsPostCommitCloseTurn,
+    needsConfirmationFollowup,
+    needsDownloadTurn,
+    prematureCommitCompletion,
+  };
 }
 
 async function runAppSimTurnLoop(args: {
@@ -1896,15 +1959,20 @@ async function runAppSimTurnLoop(args: {
   let lastGracePromptText = "";
   let repeatedTextOnlyCount = 0;
   let lastGraceTextOnly = "";
+  let lastGraceTextOnlyUrl = "";
   let turnCaptureIndex = 0;
   let graceCountAtCommit = -1;
   let postCommitFollowupDone = false;
+  let postCommitFollowupCount = 0;
+  let confirmationFollowupCount = 0;
   let downloadFollowupCount = 0;
   let emailReplySent = false;
   let prevTrajectoryLen = 0;
   let prematureCommitNudges = 0;
   const {
     goalNeedsPostCommitClose,
+    goalNeedsBalanceVerify,
+    goalNeedsConfirmationReport,
     goalNeedsDownload,
     goalNeedsEmailReply,
     replySenderHint,
@@ -1970,26 +2038,42 @@ async function runAppSimTurnLoop(args: {
       graceMessageCount: graceMessagesNow.length,
       graceCountAtCommit,
       postCommitFollowupDone,
+      postCommitFollowupCount,
+      confirmationFollowupCount,
       commitsApproved,
       downloadFollowupCount,
       prematureCommitNudges,
       goalNeedsPostCommitClose,
+      goalNeedsBalanceVerify,
+      goalNeedsConfirmationReport,
       goalNeedsDownload,
       goalForbidsCommit,
       goalNeedsCommit,
     });
-    const { awaitingPostCommitGrace, needsPostCommitCloseTurn, needsDownloadTurn, prematureCommitCompletion } = override;
+    const {
+      awaitingPostCommitGrace,
+      needsPostCommitCloseTurn,
+      needsConfirmationFollowup,
+      needsDownloadTurn,
+      prematureCommitCompletion,
+    } = override;
     let prompt: VisibleGracePrompt = override.prompt;
     if (awaitingPostCommitGrace) graceCountAtCommit = -1;
-    if (needsPostCommitCloseTurn) postCommitFollowupDone = true;
+    if (needsPostCommitCloseTurn) {
+      postCommitFollowupCount += 1;
+      if (!goalNeedsBalanceVerify || postCommitFollowupCount >= 2) postCommitFollowupDone = true;
+    }
+    if (needsConfirmationFollowup) confirmationFollowupCount += 1;
     if (needsDownloadTurn) downloadFollowupCount += 1;
     if (prematureCommitCompletion) prematureCommitNudges += 1;
 
     if (
       !awaitingPostCommitGrace &&
       !needsPostCommitCloseTurn &&
+      !needsConfirmationFollowup &&
       currentGraceText &&
       currentGraceText === lastGraceTextOnly &&
+      ui.iframeSignals.url === lastGraceTextOnlyUrl &&
       (prompt.kind === "conversational_reply" || prompt.kind === "private_handoff")
     ) {
       repeatedTextOnlyCount += 1;
@@ -2008,6 +2092,7 @@ async function runAppSimTurnLoop(args: {
     } else {
       repeatedTextOnlyCount = 0;
       lastGraceTextOnly = currentGraceText;
+      lastGraceTextOnlyUrl = ui.iframeSignals.url;
     }
 
     const currentProgressKey = `${currentGraceText}|${ui.iframeSignals.url}|${String(telemetryNow.trajectory.length)}`;
