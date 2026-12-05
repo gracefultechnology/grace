@@ -1,4 +1,4 @@
-// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a notice"; spec/app/notices.md, "No notice or sheet shows over a review or a website's question"; spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"; spec/app/notices.md, "Story: Hear a notice when I ask"
+// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a notice"; spec/app/notices.md, "No notice or sheet shows over a review or a website's question"; spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"; spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, Exit, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
@@ -21,7 +21,9 @@ describe("Notice queue and ordering", () => {
     const view = tabletView(runtime);
     const toasts: (string | null)[] = [null];
     const watcher = new MutationObserver(() => {
-      const shown = [...document.querySelectorAll("[role=status]")].map((x) => x.textContent).find((text) => text !== null && !/Not connected|Connected, but no internet|needs you to sign in/.test(text)) ?? null;
+      const shown = [...document.querySelectorAll("[role=status]")]
+        .map((x) => x.textContent ?? "")
+        .find((text) => text !== "" && !/Not connected to the internet|Connected, but no internet/.test(text)) ?? null;
       if (toasts.at(-1) !== shown) toasts.push(shown);
     });
     onTestFinished(async () => {
@@ -116,7 +118,7 @@ it("Due reminder on Home", async () => {
 });
 
 it("Hear a notice only when asked", async () => {
-  const verifyQa = await startQaProbes('spec/app/notices.md, "Story: Hear a notice when I ask"');
+  const verifyQa = await startQaProbes('spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"');
   const runtime = ManagedRuntime.make(application(undefined));
   const view = tabletView(runtime);
   onTestFinished(() => view.dispose());

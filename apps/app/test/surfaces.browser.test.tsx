@@ -74,7 +74,7 @@ it("Video calling lifecycle, RailCallTile on Home, and People who help Settings"
 
   await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
   await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People who help" })));
-  await expect.element(page.getByText("Susan")).toBeVisible();
+  await expect.element(page.getByText("Susan").first()).toBeVisible();
   await expect.element(page.getByText("David")).toBeVisible();
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/calling")).toBe(true);
 });

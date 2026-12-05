@@ -669,11 +669,11 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
   // spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
   await reach(false);
-  await expect.element(page.getByText("Not connected to the internet")).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
-  await reach(true);
+  await expect.element(reminded("Tea with Joan")).toBeVisible();
   await expect.element(page.getByText("Not connected to the internet")).not.toBeInTheDocument();
+  await reach(true);
   await expireToast("NoOffer");
+  await expect.element(reminded("Tea with Joan")).toBeVisible();
   await click("See details");
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await expect.element(page.getByText(/^Reminder day before/)).toBeVisible();

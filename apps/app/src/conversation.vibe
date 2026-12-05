@@ -700,8 +700,13 @@ effect function resumeReadPlanFor(
   setup: Setup.Shape,
   native: NativePage.Shape,
 ) {
-  const state = try workspace.get()
+  let state = try workspace.get()
   if (!hasNext(state.plan) || !(try recovery.canAccess(state))) return false
+  if (state.device.surface === "Browser" && !state.device.observationAllowed &&
+      guidedDetails(nextOutcome(state.plan)).surface === "Browser") {
+    workspace.send({ type: "askAboutPage", pageQuestion: { deviceVersion: state.device.contextVersion, browserRevision: state.browser.revision } }, sentBy("Person")) catch () => undefined
+    state = try workspace.get()
+  }
   if (!needsRecoveredPublicTab(state.plan)) return (workspace.send({ type: "resume" }, sentBy("Person")) catch () => undefined) !== undefined
   if (!(try website.clear)) return false
   const account = try browserReadAccount(setup)
