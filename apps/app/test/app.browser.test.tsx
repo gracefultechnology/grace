@@ -25,7 +25,7 @@ import { client, modelTurns, photos, reply, script, signIn, turns } from "./clou
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
-import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, revealAndEditPassword, sentTurn, shown, signInPrivately, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { askForPasswords, askForPrivateSignIn, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, signInPrivately, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -75,12 +75,6 @@ const rectOf = (element: Element, control = false): Rect => {
   const [start, end] = control ? [Math.floor, Math.ceil] : [Math.ceil, Math.floor];
   return { x: start(left), y: start(top), width: end(right) - start(left), height: end(bottom) - start(top) };
 };
-
-async function pressBack() {
-  const event = new Event("hardware-back", { cancelable: true });
-  await act(() => { window.dispatchEvent(event); return Promise.resolve(); });
-  return event.defaultPrevented;
-}
 
 async function backToHomeThenLeaveToAndroid() {
   expect(await pressBack()).toBe(true);
@@ -620,14 +614,6 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
   await expect.poll(() => recoveryOpened).toBe(true);
   expect(unlock).not.toHaveBeenCalled();
 });
-
-async function askForPrivateSignIn(native: ReturnType<typeof fakePlugin>, request: string, enter = fillField) {
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
-  const message = page.getByRole("textbox", { name: "Message to Grace" });
-  await expect.poll(async () => { await native.route(); return message.query() !== null; }).toBe(true);
-  await enter(message, request);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
-}
 
 it('Sign in privately on a website (spec/app/browser.md, "Story: Sign in privately on a website")', async () => {
   // spec/app/browserControls.md, "Only the person can open a verification app from the current private tab"

@@ -27,7 +27,7 @@ const commented = {
 const scheduled = {
   "apps/app/scripts/android.ts": 1,
   "apps/app/src/page.vibe": 1,
-  "apps/app/test/appSpeech.browser.test.tsx": 3,
+  "apps/app/test/speech.browser.test.tsx": 3,
 }
 const loose = Object.fromEntries(["no-explicit-any", "no-unsafe-argument", "no-unsafe-assignment", "no-unsafe-call", "no-unsafe-member-access", "no-unsafe-return"].map((rule) => [`@typescript-eslint/${rule}`, "off"]))
 

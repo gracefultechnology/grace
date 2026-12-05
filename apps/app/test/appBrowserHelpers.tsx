@@ -191,6 +191,20 @@ export async function revealAndEditPassword(isShown: () => boolean) {
 
 const fillField = (field: Locator, text: string): PromiseLike<void> => act(() => field.fill(text));
 
+export async function pressBack() {
+  const event = new Event("hardware-back", { cancelable: true });
+  await act(() => { window.dispatchEvent(event); return Promise.resolve(); });
+  return event.defaultPrevented;
+}
+
+export async function askForPrivateSignIn(native: ReturnType<typeof fakePlugin>, request: string, enter = fillField) {
+  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
+  const message = page.getByRole("textbox", { name: "Message to Grace" });
+  await expect.poll(async () => { await native.route(); return message.query() !== null; }).toBe(true);
+  await enter(message, request);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
+}
+
 export async function signInPrivately(native: ReturnType<typeof fakePlugin>, enter = fillField, platform: Extract<Parameters<typeof application>[2], { native: boolean }> = { native: false }, deliverAfterEmptyPoll?: () => Promise<void>) {
   let finishFirstLaunch: (() => void) | undefined;
   const firstAppLaunch = new Promise<void>((resolve) => { finishFirstLaunch = resolve; });
