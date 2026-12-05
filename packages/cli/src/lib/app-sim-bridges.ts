@@ -375,6 +375,12 @@ export async function installEmulatedNetworkBoundaryRoutes(args: {
   );
 }
 
+const hopByHopHeaders = new Set(["connection", "keep-alive", "proxy-connection"]);
+
+export function isHopByHopHeader(headerName: string): boolean {
+  return hopByHopHeaders.has(headerName.toLowerCase());
+}
+
 export function proxyApiHttpRequest(args: {
   readonly req: http.IncomingMessage;
   readonly res: http.ServerResponse;
@@ -412,7 +418,7 @@ export function proxyApiHttpRequest(args: {
     (proxyRes) => {
       const outHeaders: Record<string, string | string[]> = {};
       for (const [k, v] of Object.entries(proxyRes.headers)) {
-        if (v === undefined) continue;
+        if (v === undefined || isHopByHopHeader(k)) continue;
         outHeaders[k] = v;
       }
       if (!outHeaders["cache-control"] && !outHeaders["Cache-Control"]) {

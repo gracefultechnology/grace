@@ -10,6 +10,7 @@ import {
   createDesktopFilesStore,
   createDesktopVaultStore,
   installEmulatedNetworkBoundaryRoutes,
+  isHopByHopHeader,
   proxyApiHttpRequest,
   proxyApiWebSocketUpgrade,
   type DesktopFilesStore,
@@ -417,7 +418,7 @@ export async function startLoopbackTlsProxy(
       const headerEntries: { readonly name: string; readonly value: string }[] = [];
       let contentType = "";
       for (const [k, v] of Object.entries(proxyRes.headers)) {
-        if (v === undefined) continue;
+        if (v === undefined || isHopByHopHeader(k)) continue;
         const lower = k.toLowerCase();
         if (lower === "content-type" && typeof v === "string") contentType = v.toLowerCase();
         if (lower === "location" && typeof v === "string") {
