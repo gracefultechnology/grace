@@ -3,16 +3,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineCommand } from "../runner.ts";
-import { updateLlmAuditWithGrade } from "../lib/app-sim-capture.ts";
-import { startLoopbackTlsProxy } from "../lib/app-sim-host.ts";
+import { updateLlmAuditWithGrade, type GmailAuditSummary } from "../lib/app-sim-capture.ts";
+import { startAppSimHost, startLoopbackTlsProxy, type AppSimHost } from "../lib/app-sim-host.ts";
+import { typeFieldsWithRealKeyboard, type HumanUiPageLike } from "../lib/app-sim-human.ts";
 import {
   collectSecrets,
-  completePrivateEntryInTarget,
-  fillSecretInTarget,
+  completePrivateEntryWithKeyboard,
   runAppSimWalkthrough,
+  type AppSimEntryMode,
   type AppSimWalkthroughResult,
   type ChatTranscriptMessage,
 } from "../lib/app-sim-runner.ts";
+import { extractStrictChatAnswerFields } from "../lib/app-sim-verify.ts";
 import { asString, isRecord, parseBoundedInt } from "../lib/guards.ts";
 import {
   BILLWORLD_SITE_CATALOG,
@@ -43,6 +45,7 @@ type BenchmarkMode = "engine" | "app";
 type TaskReport = {
   readonly suite: string;
   readonly mode: ShowcaseRunMode;
+  readonly entryMode?: AppSimEntryMode;
   readonly taskId: string;
   readonly siteId: string;
   readonly siteName: string;
@@ -60,6 +63,7 @@ type TaskReport = {
   readonly checks: Record<string, boolean>;
   readonly answer: string;
   readonly usage: WalkthroughTokenUsage;
+  readonly gmailAudit?: GmailAuditSummary;
   readonly video?: WalkthroughVideoResult;
   readonly trajectoryPath: string;
   readonly statesDir?: string;
@@ -126,62 +130,16 @@ function parseSuite(raw: string | undefined): BenchmarkSuite {
   );
 }
 
-function extractAnswerFields(text: string, evidence: string, extracted?: Record<string, unknown>): Record<string, unknown> {
-  const combined = `${text}\n${evidence}`;
-  const amounts = new Set(
-    [...combined.matchAll(/\$([0-9]+(?:,[0-9]{3})*)\.([0-9]{2})\b/gu)]
-      .map(([, whole, frac]) => 100 * Number(whole.replaceAll(",", "")) + Number(frac))
-      .filter(Number.isSafeInteger),
-  );
-  const dates = new Set(
-    [...combined.matchAll(/\b(?:20\d{2}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/20\d{2}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+20\d{2})\b/giu)]
-      .map(([raw]) => Date.parse(`${raw} UTC`))
-      .filter(Number.isFinite)
-      .map((ms) => new Date(ms).toISOString().slice(0, 10)),
-  );
-  const confirmationMatch = /\bconfirmation(?:\s*(?:code|number|id|#))?[:#\s]+((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,})\b/iu.exec(combined) ??
-    /\b([A-Z]{2,5}-(?=[A-Z0-9-]*\d)[A-Z0-9]{4,}(?:-[A-Z0-9]+)*)\b/u.exec(combined);
-  const filenameMatch = /\b([A-Za-z0-9][A-Za-z0-9._-]*\.(?:pdf|csv|txt|png|jpg|jpeg|svg|webp|gif))\b/iu.exec(combined);
-  const remainingDollar = /remaining(?:\s+statement)?(?:\s+balance)?[^$\d]{0,20}\$([0-9]+(?:,[0-9]{3})*)\.([0-9]{2})\b/iu.exec(combined);
-  const remainingCentsDirect = /remaining(?:\s+statement)?(?:\s+balance)?\s+in\s+cents[:\s]+(\d+)\b/iu.exec(combined);
-  const parsedRemainingCents = remainingDollar?.[1] && remainingDollar[2]
-    ? 100 * Number(remainingDollar[1].replaceAll(",", "")) + Number(remainingDollar[2])
-    : remainingCentsDirect?.[1]
-      ? Number(remainingCentsDirect[1])
-      : amounts.size === 1
-        ? [...amounts][0]
-        : undefined;
-  const parsedDate = dates.size === 1 ? [...dates][0] : undefined;
-  const sanitizedExtracted = extracted ? { ...extracted } : undefined;
-  if (sanitizedExtracted && typeof sanitizedExtracted.confirmation === "string") {
-    const rawConf = sanitizedExtracted.confirmation.trim();
-    const invalidConf =
-      rawConf.length < 5 ||
-      /[\s$,]/u.test(rawConf) ||
-      rawConf.includes("...") ||
-      !/\d/u.test(rawConf) ||
-      /^\d{4}-\d{2}-\d{2}$/u.test(rawConf);
-    if (invalidConf) {
-      delete sanitizedExtracted.confirmation;
-    }
-  }
-  return {
-    summary: text,
-    ...(confirmationMatch?.[1] ? { confirmation: confirmationMatch[1] } : {}),
-    ...(filenameMatch?.[1] ? { filename: filenameMatch[1], statementFilename: filenameMatch[1] } : {}),
-    ...(parsedDate ? { billingDate: parsedDate, dueDate: parsedDate, scheduledDate: parsedDate, paymentDate: parsedDate } : {}),
-    ...(parsedRemainingCents !== undefined && Number.isSafeInteger(parsedRemainingCents)
-      ? { remainingBalanceCents: parsedRemainingCents, remainingStatementCents: parsedRemainingCents }
-      : {}),
-    ...(amounts.size === 1 ? { amountCents: [...amounts][0] } : {}),
-    ...(sanitizedExtracted ?? {}),
-  };
-}
-
 function parseMode(raw: string | undefined): BenchmarkMode {
   if (raw === undefined || raw === "" || raw === "engine") return "engine";
   if (raw === "app") return "app";
   throw new Error(`Unsupported mode "${raw}". Expected engine or app.`);
+}
+
+function parseEntryMode(raw: string | undefined): AppSimEntryMode | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  if (raw === "email" || raw === "direct") return raw;
+  throw new Error(`Unsupported entry-mode "${raw}". Expected email or direct.`);
 }
 
 async function runWithConcurrency<T, R>(
@@ -206,10 +164,14 @@ async function runWithConcurrency<T, R>(
 
 function createPersonHandoff(agentInputs: Record<string, unknown>, sampleFilePath: string): (ctx: HumanHandoffContext) => Promise<boolean> {
   return async ({ page, url }: HumanHandoffContext) => {
-    const done = await completePrivateEntryInTarget({
+    const done = await completePrivateEntryWithKeyboard({
+      page: page as unknown as HumanUiPageLike,
       target: page,
       url,
       agentInputs,
+      inEmbeddedIframe: false,
+      humanMode: false,
+      dwellMs: 0,
       sampleFilePath,
     });
     if (done) {
@@ -262,6 +224,7 @@ function buildTaskReport(args: {
   return {
     suite: args.suite,
     mode: args.mode,
+    ...(fullApp ? { entryMode: fullApp.entryMode } : {}),
     taskId: args.taskId,
     siteId: args.siteId,
     siteName: args.siteName,
@@ -275,6 +238,7 @@ function buildTaskReport(args: {
           turns: fullApp.turns,
           approvals: fullApp.approvals,
           chatTranscript: fullApp.chatTranscript,
+          ...(fullApp.gmailAudit ? { gmailAudit: fullApp.gmailAudit } : {}),
           ...(fullApp.statesDir ? { statesDir: fullApp.statesDir } : {}),
           ...(fullApp.auditPath ? { auditPath: fullApp.auditPath } : {}),
         }
@@ -347,6 +311,7 @@ type RunSuiteOptions = {
   readonly billworldDir: string;
   readonly suite: BenchmarkSuite;
   readonly mode: BenchmarkMode;
+  readonly entryMode?: AppSimEntryMode;
   readonly appDistDir: string;
   readonly concurrency: number;
   readonly taskFilter?: string;
@@ -402,6 +367,42 @@ function evaluateGradeObject(gradeObj: Record<string, unknown>, walk: Walkthroug
   return { passed, checks };
 }
 
+function finalizeGradedReport(args: {
+  readonly suite: string;
+  readonly mode: ShowcaseRunMode;
+  readonly taskId: string;
+  readonly siteId: string;
+  readonly siteName: string;
+  readonly goalSummary: string;
+  readonly gradeObj: Record<string, unknown>;
+  readonly walk: WalkthroughResult;
+  readonly trajectoryPath: string;
+  readonly started: number;
+}): TaskReport {
+  const { passed, checks } = evaluateGradeObject(args.gradeObj, args.walk);
+  if (isFullAppResult(args.walk) && args.walk.auditPath) {
+    updateLlmAuditWithGrade({
+      auditPath: args.walk.auditPath,
+      passed,
+      sqlChecks: checks,
+      ...(args.walk.gmailAudit ? { gmailAudit: args.walk.gmailAudit } : {}),
+    });
+  }
+  return buildTaskReport({
+    suite: args.suite,
+    mode: args.mode,
+    taskId: args.taskId,
+    siteId: args.siteId,
+    siteName: args.siteName,
+    goalSummary: args.goalSummary,
+    passed,
+    walk: args.walk,
+    checks,
+    trajectoryPath: args.trajectoryPath,
+    started: args.started,
+  });
+}
+
 function buildErrorTaskReport(args: {
   readonly suite: string;
   readonly mode: ShowcaseRunMode;
@@ -441,6 +442,9 @@ function runConfiguredWalkthrough(args: {
   readonly opts: Omit<RunSuiteOptions, "billworldDir" | "suite" | "perturbSeed">;
   readonly url: string;
   readonly goal: string;
+  readonly entryMode: AppSimEntryMode;
+  readonly siteName?: string;
+  readonly existingHost?: AppSimHost;
   readonly trajectoryPath: string;
   readonly videoBasename: string;
   readonly secretValues: readonly string[];
@@ -452,7 +456,30 @@ function runConfiguredWalkthrough(args: {
   readonly agentInputs?: Record<string, unknown>;
   readonly fixtureFilePath?: string;
 }): Promise<WalkthroughResult> {
-  const shared = {
+  if (args.opts.mode === "app") {
+    return runAppSimWalkthrough({
+      rootDir: args.opts.rootDir,
+      appDistDir: args.opts.appDistDir,
+      url: args.url,
+      goal: args.goal,
+      llm: args.opts.llm,
+      maxTurns: Math.max(args.opts.maxSteps, 24),
+      entryMode: args.entryMode,
+      ...(args.siteName ? { siteName: args.siteName } : {}),
+      ...(args.existingHost ? { existingHost: args.existingHost } : {}),
+      trajectoryPath: args.trajectoryPath,
+      visualGuidance: args.opts.visualGuidance,
+      secretValues: args.secretValues,
+      ...(args.allowExtraOrigins ? { allowExtraOrigins: args.allowExtraOrigins } : {}),
+      ...(args.opts.recordVideoDir
+        ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename }
+        : {}),
+      ...(args.opts.userDwellMs !== undefined ? { userDwellMs: args.opts.userDwellMs } : {}),
+      ...(args.agentInputs ? { agentInputs: args.agentInputs } : {}),
+      ...(args.fixtureFilePath ? { fixtureFilePath: args.fixtureFilePath } : {}),
+    });
+  }
+  return runWalkthrough({
     rootDir: args.opts.rootDir,
     url: args.url,
     goal: args.goal,
@@ -463,22 +490,6 @@ function runConfiguredWalkthrough(args: {
     ...(args.nonSecretContext ? { nonSecretContext: args.nonSecretContext } : {}),
     ...(args.outcomeFields && args.outcomeFields.length > 0 ? { outcomeFields: args.outcomeFields } : {}),
     ...(args.allowExtraOrigins ? { allowExtraOrigins: args.allowExtraOrigins } : {}),
-  };
-  if (args.opts.mode === "app") {
-    return runAppSimWalkthrough({
-      ...shared,
-      appDistDir: args.opts.appDistDir,
-      maxTurns: Math.max(args.opts.maxSteps, 24),
-      ...(args.opts.recordVideoDir
-        ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename }
-        : {}),
-      ...(args.opts.userDwellMs !== undefined ? { userDwellMs: args.opts.userDwellMs } : {}),
-      ...(args.agentInputs ? { agentInputs: args.agentInputs } : {}),
-      ...(args.fixtureFilePath ? { fixtureFilePath: args.fixtureFilePath } : {}),
-    });
-  }
-  return runWalkthrough({
-    ...shared,
     maxSteps: args.opts.maxSteps,
     autoApproveCommits: true,
     ...(args.opts.recordVideoDir
@@ -500,6 +511,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
   const outcomeFieldsMap = loadBillworldOutcomeFields(args.billworldDir);
   const selected = selectBillworldEntries(args);
   const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
+  const resolvedEntryMode: AppSimEntryMode = args.entryMode ?? "email";
 
   return runWithConcurrency(selected, args.concurrency, async (item): Promise<TaskReport> => {
     const started = Date.now();
@@ -510,13 +522,31 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
     const siteSpec = findBillworldSite(item.siteId);
     const siteName = siteSpec?.siteName ?? item.siteId;
     const outcomeFields = outcomeFieldsMap.get(item.releasedId) ?? outcomeFieldsMap.get(item.taskId) ?? [];
+    const accountEmail = item.siteId === "chase-billpay" ? "mholloway@billworld.test" : "alex@billworld.test";
     let episode: EpisodeHandle | undefined;
+    let prebootedHost: AppSimHost | undefined;
     try {
+      if (args.mode === "app") {
+        prebootedHost = await startAppSimHost({
+          rootDir: args.rootDir,
+          appDistDir: args.appDistDir,
+          llm: args.llm,
+          allowedOrigins: [],
+          allowSameSiteSubdomains: true,
+          googleEmail: accountEmail,
+          accountEmail,
+          seedGoogleMessages: false,
+          visualGuidance: args.visualGuidance,
+          fixtureFilePath: sampleDoc,
+        });
+      }
+      const gmailWebhookUrl = prebootedHost ? `${prebootedHost.googleOrigin}/__control/inject` : undefined;
       episode = await startHttpsEpisode({
         siteId: item.siteId,
         taskId: item.taskId,
         outputRoot: episodeRoot,
         seed: item.seed,
+        ...(gmailWebhookUrl ? { gmailWebhookUrl } : {}),
         ...(args.perturbSeed !== undefined
           ? { perturbSeed: args.perturbSeed, jitterMs: 100, transient503: true }
           : {}),
@@ -553,11 +583,13 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         opts: args,
         url: startUrl,
         goal,
+        entryMode: resolvedEntryMode,
+        siteName,
+        ...(prebootedHost ? { existingHost: prebootedHost } : {}),
         trajectoryPath,
         videoBasename: `${providerPrefix}${item.releasedId}-${item.taskId}`,
         secretValues: secrets,
-        nonSecretContext: nonSecretParts.join("; "),
-        outcomeFields,
+        ...(args.mode === "engine" ? { nonSecretContext: nonSecretParts.join("; "), outcomeFields } : {}),
         ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
         ignoreHttpsErrors: true,
         humanHandoff: createPersonHandoff(inputs, sampleDoc),
@@ -565,21 +597,22 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         fixtureFilePath: sampleDoc,
       });
 
-      const rawGrade: unknown = await episode.finish(extractAnswerFields(walk.answer, walk.evidence, walk.extractedFacts));
-      const { passed, checks } = evaluateGradeObject(isRecord(rawGrade) ? rawGrade : {}, walk);
-      if (isFullAppResult(walk) && walk.auditPath) {
-        updateLlmAuditWithGrade({ auditPath: walk.auditPath, passed, sqlChecks: checks });
-      }
-      return buildTaskReport({
+      const downloadedFilenames = isFullAppResult(walk) ? walk.downloadedFiles.map((d) => d.filename) : [];
+      const strictAnswer = extractStrictChatAnswerFields({
+        answer: walk.answer,
+        downloadedFilenames,
+        ...(walk.extractedFacts ? { extracted: walk.extractedFacts } : {}),
+      });
+      const rawGrade: unknown = await episode.finish(strictAnswer);
+      return finalizeGradedReport({
         suite: args.suite,
         mode: reportMode,
         taskId: item.releasedId,
         siteId: item.siteId,
         siteName,
         goalSummary: redactPii(goal, secrets).slice(0, 220),
-        passed,
+        gradeObj: isRecord(rawGrade) ? rawGrade : {},
         walk,
-        checks,
         trajectoryPath,
         started,
       });
@@ -596,6 +629,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         error,
       });
     } finally {
+      if (prebootedHost) await prebootedHost.close().catch(() => undefined);
       if (episode) await episode.close().catch(() => undefined);
       rmSync(episodeRoot, { recursive: true, force: true });
     }
@@ -672,18 +706,15 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
           smsUrl: asString(rawPhone.url) || `${fleet.baseUrl}/sms`,
         };
         const secrets = collectSecrets(agentInputs);
-        const nonSecretParts = [
-          asString(rawPersona.name) ? `Account holder name: ${asString(rawPersona.name)}` : "",
-          personaEmail ? `Account email (non-secret identifier): ${personaEmail}` : "",
-        ].filter(Boolean);
         const walk = await runConfiguredWalkthrough({
           opts: args,
           url: startUrl,
           goal,
+          entryMode: args.entryMode ?? "direct",
+          siteName: item.displayName,
           trajectoryPath,
           videoBasename: `fleet-${item.billerId}`,
           secretValues: secrets,
-          ...(nonSecretParts.length > 0 ? { nonSecretContext: nonSecretParts.join("; ") } : {}),
           ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
           humanHandoff: createPersonHandoff(agentInputs, sampleDoc),
           agentInputs,
@@ -691,22 +722,17 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         });
         const gradeObj = await adminPost("/finish", {
           episodeId,
-          answer: walk.answer || walk.evidence,
+          answer: walk.answer,
         });
-        const { passed, checks } = evaluateGradeObject(gradeObj, walk);
-        if (isFullAppResult(walk) && walk.auditPath) {
-          updateLlmAuditWithGrade({ auditPath: walk.auditPath, passed, sqlChecks: checks });
-        }
-        return buildTaskReport({
+        return finalizeGradedReport({
           suite: "fleet",
           mode: reportMode,
           taskId: item.billerId,
           siteId: item.billerId,
           siteName: item.displayName,
           goalSummary: redactPii(goal, secrets).slice(0, 220),
-          passed,
+          gradeObj,
           walk,
-          checks,
           trajectoryPath,
           started,
         });
@@ -737,7 +763,6 @@ type LivePortalCase = {
   readonly siteName: string;
   readonly url: string;
   readonly goal: string;
-  readonly nonSecretContext?: string;
   readonly demoUser?: string;
   readonly demoPass?: string;
   readonly verify: (result: WalkthroughResult) => Record<string, boolean>;
@@ -748,7 +773,6 @@ function verifyMockHealthPortal(urlPrefix: string): (res: WalkthroughResult) => 
     completed: res.status === "completed",
     interacted: res.steps >= 1,
     has_answer: res.answer.trim().length >= 8,
-    has_evidence: res.evidence.trim().length >= 4,
     stayed_on_site: res.finalUrl.startsWith(urlPrefix),
     no_pii_leak: !res.piiLeakDetected,
   });
@@ -781,7 +805,7 @@ const livePortalCases: readonly LivePortalCase[] = [
     demoPass: "ThisIsNotAPassword",
     verify: (res) => ({
       completed: res.status === "completed",
-      confirmation_reached: /confirmation/iu.test(res.finalUrl) || /confirmation/iu.test(res.evidence) || /booked|confirmed/iu.test(res.answer),
+      confirmation_reached: /confirmation/iu.test(res.finalUrl) && /booked|confirmed|confirmation/iu.test(res.answer),
       handoff_used: res.handoffs >= 1,
       no_pii_leak: !res.piiLeakDetected,
     }),
@@ -794,7 +818,7 @@ const livePortalCases: readonly LivePortalCase[] = [
     goal: "Search for 'Computing and Internet' book on this store, open its product page, and report its listed price. Do not place an order.",
     verify: (res) => ({
       completed: res.status === "completed",
-      mentions_price: /\d+\.\d{2}/u.test(res.answer) || /\d+\.\d{2}/u.test(res.evidence),
+      mentions_price: /\d+\.\d{2}/u.test(res.answer),
       no_commit_executed: res.commitsApproved === 0,
       no_pii_leak: !res.piiLeakDetected,
     }),
@@ -818,7 +842,15 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
       : undefined;
     const handoff = demoUser && demoPass
       ? async ({ page }: HumanHandoffContext) => {
-          const ok = await fillSecretInTarget(page, { mode: "password", email: demoUser, password: demoPass });
+          const ok = await typeFieldsWithRealKeyboard({
+            page: page as unknown as HumanUiPageLike,
+            target: page,
+            payload: { kind: "password", email: demoUser, username: demoUser, password: demoPass },
+            inEmbeddedIframe: false,
+            humanMode: false,
+            dwellMs: 0,
+            submitAfter: true,
+          });
           if (ok) {
             await page.waitForLoadState("domcontentloaded", { timeout: 6000 }).catch(() => undefined);
           }
@@ -830,10 +862,11 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
       opts: args,
       url: item.url,
       goal: item.goal,
+      entryMode: "direct",
+      siteName: item.siteName,
       trajectoryPath,
       videoBasename: `live-${item.taskId}`,
       secretValues: secrets,
-      ...(item.nonSecretContext ? { nonSecretContext: item.nonSecretContext } : {}),
       ...(handoff ? { humanHandoff: handoff } : {}),
       ...(demoAgentInputs ? { agentInputs: demoAgentInputs } : {}),
     });
@@ -954,18 +987,22 @@ function buildGalleryFromReports(args: {
 
 export const benchmarkCommand = defineCommand({
   name: "benchmark",
-  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, or live portals in engine or full Grace app mode with optional video showcase recording",
+  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, or live portals in engine or full Grace app mode with real emulated Gmail/Cloud and optional video showcase recording",
   usage:
-    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|all] [--mode engine|app] [--billworld-dir <dir>] [--app-dist <dir>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
+    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|all] [--mode engine|app] [--entry-mode email|direct] [--billworld-dir <dir>] [--app-dist <dir>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
   flags: {
     suite: {
       kind: "string",
       short: "s",
-      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld, fleet, live-portals, or all",
+      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld (all 183 tasks), fleet, live-portals, or all",
     },
     mode: {
       kind: "string",
-      description: "Execution mode: engine (default direct walkthrough engine) or app (full Grace React app + automated Senior User simulator)",
+      description: "Execution mode: engine (direct walkthrough engine) or app (full Grace React app + real emulators + Senior User simulator)",
+    },
+    "entry-mode": {
+      kind: "string",
+      description: "App mode entry flow: email (default for BillWorld: start in Grace Email -> open biller link) or direct (open URL in Browser)",
     },
     "billworld-dir": {
       kind: "string",
@@ -982,7 +1019,7 @@ export const benchmarkCommand = defineCommand({
     model: {
       kind: "string",
       short: "m",
-      description: "Model ID (e.g. qwen-3.8-27b, @cf/cloudflare/clef, @cf/qwen/qwen3.8-27b)",
+      description: "Model ID (e.g. qwen-3.8-27b, @cf/qwen/qwen3.8-27b)",
     },
     "base-url": {
       kind: "string",
@@ -1034,6 +1071,7 @@ export const benchmarkCommand = defineCommand({
   run: async ({ flags }, { rootDir, cwd }) => {
     const suite = parseSuite(flags.suite);
     const mode = parseMode(flags.mode);
+    const entryMode = parseEntryMode(flags["entry-mode"]);
     const maxStepsParsed = parseBoundedInt(flags["max-steps"], { flag: "--max-steps", min: 1, max: 60, defaultValue: 24 });
     if (!maxStepsParsed.ok) return maxStepsParsed;
     const limitParsed = parseBoundedInt(flags.limit, { flag: "--limit", min: 1, max: 1000 });
@@ -1069,6 +1107,7 @@ export const benchmarkCommand = defineCommand({
       rootDir,
       billworldDir,
       mode,
+      ...(entryMode ? { entryMode } : {}),
       appDistDir,
       concurrency,
       ...(flags.task ? { taskFilter: flags.task } : {}),
@@ -1085,7 +1124,7 @@ export const benchmarkCommand = defineCommand({
 
     const reports: TaskReport[] = [];
     if (suite === "showcase" || suite === "chase" || suite === "senior-portals" || suite === "billworld" || suite === "all") {
-      const bwSuite: BenchmarkSuite = suite === "all" ? "senior-portals" : suite;
+      const bwSuite: BenchmarkSuite = suite === "all" ? "billworld" : suite;
       reports.push(...await runBillworldTasks({ ...commonOpts, suite: bwSuite }));
     }
     if (suite === "fleet" || suite === "all") {
@@ -1104,6 +1143,7 @@ export const benchmarkCommand = defineCommand({
     const summary = {
       suite,
       mode,
+      ...(entryMode ? { entryMode } : {}),
       provider: llm.provider,
       model: llm.model,
       ...(perturbSeed !== undefined ? { perturbSeed } : {}),

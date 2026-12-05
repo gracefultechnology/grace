@@ -5,10 +5,18 @@ export {
   scaledDwellMs,
   updateLlmAuditWithGrade,
   writeLlmAuditFile,
+  type GmailAuditSummary,
   type LlmAuditChatMessage,
   type LlmAuditDocument,
   type StateCaptureSession,
 } from "./lib/app-sim-capture.ts";
+export {
+  createDesktopFilesStore,
+  createDesktopVaultStore,
+  type DesktopFilesStore,
+  type DesktopVaultStore,
+  type VaultSeedCredential,
+} from "./lib/app-sim-bridges.ts";
 export {
   createLoopbackTlsCert,
   normalizeFrameHeaders,
@@ -29,22 +37,32 @@ export {
   type PlaywrightPageHostLike,
 } from "./lib/app-sim-host.ts";
 export {
+  approveExternalMobilePush,
+  fetchLatestSmsCode,
+  fetchLocalText,
+  type EvalTargetLike,
+  type FrameSignals,
+  type RealKeyboardEntryPayload,
+} from "./lib/app-sim-human.ts";
+export {
   classifyVisibleGracePrompt,
   collectCredentialRecords,
   collectSecrets,
-  completePrivateEntryInTarget,
-  fetchLatestOtpCode,
-  fetchLocalText,
-  fillSecretInTarget,
+  completePrivateEntryWithKeyboard,
   runAppSimWalkthrough,
+  type AppSimEntryMode,
   type AppSimWalkthroughOptions,
   type AppSimWalkthroughResult,
   type ChatTranscriptMessage,
-  type EvalTargetLike,
   type GraceUiSnapshot,
-  type SecretFillPayload,
   type VisibleGracePrompt,
 } from "./lib/app-sim-runner.ts";
+export {
+  buildNaturalSeniorPrompt,
+  extractStrictChatAnswerFields,
+  verifyTaskReviewCard,
+  type TaskReviewVerdict,
+} from "./lib/app-sim-verify.ts";
 export {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,

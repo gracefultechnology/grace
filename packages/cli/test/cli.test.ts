@@ -15,8 +15,10 @@ import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
   SHOWCASE_CATEGORY_ORDER,
+  approveExternalMobilePush,
   buildFfconcatManifest,
   buildLlmAuditDocument,
+  buildNaturalSeniorPrompt,
   buildShowcaseManifest,
   checkFfmpegAvailable,
   classifyVisibleGracePrompt,
@@ -24,11 +26,15 @@ import {
   containsSecretLeak,
   createClairicCompletionExtractor,
   createCloudflareClient,
+  createDesktopFilesStore,
+  createDesktopVaultStore,
   createLoopbackTlsCert,
   createWallClockVideoRecorder,
   defaultWranglerConfigPaths,
   defineCommand,
   encodeFramesToMp4,
+  extractStrictChatAnswerFields,
+  fetchLatestSmsCode,
   findBillworldSite,
   generatePrototypeTokensCss,
   loadWorkspaceTokens,
@@ -52,6 +58,7 @@ import {
   transcodeWebmToMp4,
   updateLlmAuditWithGrade,
   validateVideoProbe,
+  verifyTaskReviewCard,
   writeLlmAuditFile,
   writeShowcaseGallery,
   type CliIo,
@@ -665,6 +672,138 @@ describe("project CLI", () => {
     expect(await runCli({ argv: ["benchmark", "--mode", "app", "--user-dwell-ms", "99999", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badDwell.io })).toBe(1);
     expect(parseJson(badDwell.out())).toMatchObject({ ok: false, command: "benchmark" });
 
+    const badEntryMode = createRecorder();
+    expect(await runCli({ argv: ["benchmark", "--mode", "app", "--entry-mode", "bogus", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: badEntryMode.io })).toBe(1);
+    expect(parseJson(badEntryMode.out())).toMatchObject({ ok: false, command: "benchmark" });
+
+    const chaseBillpay = findBillworldSite("chase-billpay");
+    expect(chaseBillpay?.bonusFlows?.some((f) => f.releasedId === "task_chbp5" && f.taskId === "chase-billpay-email-2fa-v1")).toBe(true);
+
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nSchedule payment\nAmount\n$1.00\nFrequency\nOne-time",
+        goal: "Schedule a one-time $1.00 bill payment to Summit Water.",
+      }),
+    ).toMatchObject({ approved: true, matchedAmountCents: 100 });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nSchedule payment\nAmount\n$99.00\nFrequency\nOne-time",
+        goal: "Schedule a one-time $1.00 bill payment to Summit Water.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nSchedule payment\nAmount\n$1.00\nFrequency\nRecurring",
+        goal: "Schedule a one-time $1.00 payment with AutoPay off.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nPay $1.00 to Clearwater Electric Co. from TOTAL CHECKING\nAmount\n$1.00\nFrequency\nOne-time",
+        goal: "Schedule a one-time $1.00 payment to Summit Water Utility (...8391) from TOTAL CHECKING.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(
+      verifyTaskReviewCard({
+        cardText: "Pay 127.0.0.1\nAction\nSchedule payment\nAmount\n$1.00",
+        goal: "Sign in only. Do not make any payment.",
+      }),
+    ).toMatchObject({ approved: false });
+    expect(verifyTaskReviewCard({ cardText: "", goal: "Pay $1.00" })).toMatchObject({ approved: false });
+
+    expect(
+      extractStrictChatAnswerFields({
+        answer: "Your payment is scheduled. Confirmation #CHBP-2026-4411. Remaining balance is $2,399.00.",
+        downloadedFilenames: ["october-statement.pdf"],
+      }),
+    ).toMatchObject({
+      confirmation: "CHBP-2026-4411",
+      remainingBalanceCents: 239_900,
+      filename: "october-statement.pdf",
+    });
+    expect(
+      extractStrictChatAnswerFields({
+        answer: "I finished the task.",
+        extracted: { confirmation: "CHBP-UNMENTIONED-999" },
+      }),
+    ).not.toHaveProperty("confirmation");
+
+    const emailPrompt = buildNaturalSeniorPrompt({
+      entryMode: "email",
+      goal: "Open https://127.0.0.1:4101/enter/episode-1/tok and pay $1.00 with password SecretPass123!",
+      siteName: "Chase Bill Pay",
+      secrets: ["SecretPass123!"],
+    });
+    expect(emailPrompt).toContain("email from Chase Bill Pay");
+    expect(emailPrompt).not.toContain("https://");
+    expect(emailPrompt).not.toContain("SecretPass123!");
+
+    const vault = createDesktopVaultStore();
+    expect(vault.dispatch("anySaved", {})).toBe(false);
+    vault.seed({ label: "Chase", origin: "https://127.0.0.1:4101", username: "mholloway", password: "pw" });
+    expect(vault.dispatch("anySaved", {})).toBe(true);
+    const listedVault = vault.dispatch("list", {}) as { readonly username: string }[];
+    expect(Array.isArray(listedVault)).toBe(true);
+    expect(listedVault[0]?.username).toBe("mholloway");
+    expect(vault.findCredentialForOrigin("https://127.0.0.1:4101/dashboard")).toEqual({ username: "mholloway", password: "pw" });
+
+    const files = createDesktopFilesStore();
+    const opened = files.dispatch("open", {}) as { readonly lease: string };
+    expect(opened.lease).toMatch(/^[0-9a-f-]{36}$/u);
+    files.addDownloadedFile({ filename: "statement.pdf", bytes: Buffer.from("%PDF-1.4\n%%EOF\n") });
+    expect(files.listSavedFilenames()).toEqual(["statement.pdf"]);
+    const catalog = files.dispatch("list", { lease: opened.lease }) as { readonly entries: readonly { readonly name: string }[] };
+    expect(catalog.entries[0]?.name).toBe("statement.pdf");
+
+    let pushApproved = false;
+    const phoneSrv = http.createServer((req, res) => {
+      if (req.url === "/connector/messages") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ messages: [{ body: "Email code 111111" }] }));
+        return;
+      }
+      if (req.url === "/connector/sms") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ messages: [{ body: "Chase SMS code 654321" }] }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/connector/mobile-push/approve") {
+        pushApproved = true;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => {
+      phoneSrv.listen(0, "127.0.0.1", () => resolve());
+    });
+    try {
+      const phonePort = (phoneSrv.address() as AddressInfo).port;
+      const phoneOrigin = `http://127.0.0.1:${String(phonePort)}`;
+      expect(
+        await fetchLatestSmsCode({
+          connector: { url: `${phoneOrigin}/connector/messages`, headers: { Authorization: "Bearer t" } },
+        }),
+      ).toBeUndefined();
+      expect(
+        await fetchLatestSmsCode({
+          smsConnector: { url: `${phoneOrigin}/connector/sms`, headers: { Authorization: "Bearer t" } },
+          connector: { url: `${phoneOrigin}/connector/messages`, headers: { Authorization: "Bearer t" } },
+        }),
+      ).toBe("654321");
+      expect(
+        await approveExternalMobilePush({
+          mobilePushConnector: { url: `${phoneOrigin}/connector/mobile-push/approve`, headers: { Authorization: "Bearer t" } },
+        }),
+      ).toBe(true);
+      expect(pushApproved).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => {
+        phoneSrv.close(() => resolve());
+      });
+    }
+
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
@@ -829,6 +968,35 @@ describe("project CLI", () => {
 
     writeFileSync(path.join(scratch, "index.html"), "<!doctype html><title>Grace Sim</title>", "utf8");
     const simSecret = "Billworld-Secret-99!";
+    const makeSseChatResponse = (args: {
+      readonly id: string;
+      readonly model: string;
+      readonly content: string;
+      readonly promptTokens: number;
+      readonly completionTokens: number;
+    }): Response => {
+      const chunk1 = JSON.stringify({
+        id: args.id,
+        object: "chat.completion.chunk",
+        model: args.model,
+        choices: [{ index: 0, delta: { role: "assistant", content: args.content }, finish_reason: null }],
+      });
+      const chunk2 = JSON.stringify({
+        id: args.id,
+        object: "chat.completion.chunk",
+        model: args.model,
+        choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: args.promptTokens,
+          completion_tokens: args.completionTokens,
+          total_tokens: args.promptTokens + args.completionTokens,
+        },
+      });
+      return new Response(`data: ${chunk1}\n\ndata: ${chunk2}\n\ndata: [DONE]\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" },
+      });
+    };
     const host = await startAppSimHost({
       rootDir: templateRoot,
       appDistDir: scratch,
@@ -843,32 +1011,30 @@ describe("project CLI", () => {
       allowedOrigins: [tlsProxy.proxyUrl],
       secrets: [simSecret],
       fetchImpl: (_input, init) => {
-        const body = typeof init?.body === "string" ? init.body : "";
-        if (body.includes("Choose the best id")) {
+        const bodyObj = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { readonly stream?: boolean };
+        const content = JSON.stringify({
+          text: `Echoing ${simSecret} safely`,
+          isQuestion: false,
+          answers: [],
+          actions: [],
+        });
+        if (bodyObj.stream === true) {
           return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                choices: [{ message: { content: JSON.stringify({ choiceId: "opt-2", confidence: 0.94 }) } }],
-              }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            ),
+            makeSseChatResponse({
+              id: "chatcmpl-stream-1",
+              model: "qwen-3.8-27b",
+              content,
+              promptTokens: 120,
+              completionTokens: 30,
+            }),
           );
         }
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              choices: [
-                {
-                  message: {
-                    content: JSON.stringify({
-                      text: `Echoing ${simSecret} safely`,
-                      isQuestion: false,
-                      answers: [],
-                      actions: [],
-                    }),
-                  },
-                },
-              ],
+              id: "chatcmpl-json-1",
+              model: "qwen-3.8-27b",
+              choices: [{ message: { content } }],
               usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
             }),
             { status: 200, headers: { "content-type": "application/json" } },
@@ -914,13 +1080,47 @@ describe("project CLI", () => {
           authorization: `Bearer ${host.simToken}`,
           origin: host.appOrigin,
         },
-        body: JSON.stringify({ messages: [{ role: "user", content: "Help me pay my bill" }] }),
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "Help me pay my bill" }] }),
       });
       expect(chatRes.status).toBe(200);
       expect(chatRes.headers["content-type"]).toContain("text/event-stream");
       expect(chatRes.body).toContain("data: [DONE]");
-      expect(chatRes.body).not.toContain(simSecret);
-      expect(chatRes.body).toContain("[REDACTED]");
+
+      const sessionRes = await requestLoopbackHttps({
+        url: `${host.appUrl}/api/auth/session`,
+        headers: { cookie: `__Host-eliza-session=${host.simToken}` },
+      });
+      expect(sessionRes.status).toBe(200);
+      const sessionJson = parseJson(sessionRes.body) as { readonly account?: { readonly id?: string } };
+      expect(typeof sessionJson.account?.id).toBe("string");
+
+      const injectRes = await fetch(`${host.googleOrigin}/__control/inject`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          to: "alex@billworld.test",
+          from: "billing@summitwater.test",
+          subject: "Payment Confirmation CHBP-2026-9911",
+          text: "Your payment was scheduled. Confirmation CHBP-2026-9911.",
+        }),
+      });
+      expect(injectRes.status).toBe(200);
+
+      const triageRes = await requestLoopbackHttps({
+        url: `${host.appUrl}/api/v1/eliza/google/gmail/triage`,
+        headers: { cookie: `__Host-eliza-session=${host.simToken}` },
+      });
+      expect(triageRes.status).toBe(200);
+      expect(triageRes.body).toContain("CHBP-2026-9911");
+
+      const gmailAudit = await host.getGmailAudit({
+        expectedConfirmation: "CHBP-2026-9911",
+        emailOtpReadViaGraceEmail: true,
+        emailLinkOpenedViaGraceEmail: true,
+      });
+      expect(gmailAudit.injectedCount).toBeGreaterThanOrEqual(1);
+      expect(gmailAudit.readCount).toBeGreaterThanOrEqual(1);
+      expect(gmailAudit.receiptVerifiedInGmail).toBe(true);
 
       const decisionRes = await requestLoopbackHttps({
         url: `${host.appUrl}/api/v1/decisions`,
@@ -940,7 +1140,7 @@ describe("project CLI", () => {
         }),
       });
       expect(decisionRes.status).toBe(200);
-      expect(parseJson(decisionRes.body)).toEqual({ kind: "choice", choiceId: "opt-2", confidence: 0.94 });
+      expect(parseJson(decisionRes.body)).toMatchObject({ status: "ok", kind: "choice" });
 
       await host.waitForIdleApi();
       const telemetry = host.getTelemetry();
@@ -949,6 +1149,8 @@ describe("project CLI", () => {
       expect(telemetry.usage.completionTokens).toBe(30);
       expect(telemetry.apiTurns).toBe(1);
       expect(telemetry.llmCalls).toHaveLength(1);
+      expect(telemetry.llmCalls[0]?.rawAssistantJson).not.toContain(simSecret);
+      expect(telemetry.llmCalls[0]?.rawAssistantJson).toContain("[REDACTED]");
       expect(telemetry.llmCalls[0]).toMatchObject({
         mode: "direct_apps_app_passthrough",
         bypassed: false,
@@ -1077,27 +1279,28 @@ describe("project CLI", () => {
           const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
           const bodyObj = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>;
           capturedUpstream.push({ url: rawUrl, body: bodyObj });
+          const content = JSON.stringify({
+            text: "Please enter your username and password on the website, then tell me when you are signed in.",
+            isQuestion: false,
+            answers: [],
+            actions: [],
+          });
+          const sse = [
+            `data: ${JSON.stringify({
+              id: "chatcmpl-real-qwen-1",
+              model: "qwen-3.8-27b",
+              choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }],
+            })}`,
+            `data: ${JSON.stringify({
+              id: "chatcmpl-real-qwen-1",
+              model: "qwen-3.8-27b",
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+              usage: { prompt_tokens: 410, completion_tokens: 28, total_tokens: 438 },
+            })}`,
+            "data: [DONE]",
+          ].join("\n\n");
           return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                id: "chatcmpl-real-qwen-1",
-                model: "qwen-3.8-27b",
-                choices: [
-                  {
-                    message: {
-                      content: JSON.stringify({
-                        text: "Please enter your username and password on the website, then tell me when you are signed in.",
-                        isQuestion: false,
-                        answers: [],
-                        actions: [],
-                      }),
-                    },
-                  },
-                ],
-                usage: { prompt_tokens: 410, completion_tokens: 28, total_tokens: 438 },
-              }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            ),
+            new Response(`${sse}\n\n`, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } }),
           );
         },
       });

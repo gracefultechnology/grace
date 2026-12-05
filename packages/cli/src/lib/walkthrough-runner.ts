@@ -71,7 +71,24 @@ export type TrajectoryEntry = {
   readonly detail?: string;
 };
 
-export type PlaywrightPage = {
+export type PlaywrightInputPageMethods = {
+  waitForTimeout(timeout: number): Promise<void>;
+  waitForFunction<A = unknown>(
+    fn: ((arg: A) => unknown) | string,
+    arg?: A,
+    options?: { timeout?: number; polling?: "raf" | "mutation" | number },
+  ): Promise<unknown>;
+  mouse: {
+    move?(x: number, y: number, options?: { steps?: number }): Promise<void>;
+    click(x: number, y: number): Promise<void>;
+  };
+  keyboard?: {
+    type(text: string, options?: { delay?: number }): Promise<void>;
+    press?(key: string): Promise<void>;
+  };
+};
+
+export type PlaywrightPage = PlaywrightInputPageMethods & {
   goto(url: string, options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit"; timeout?: number }): Promise<unknown>;
   goBack(options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit" }): Promise<unknown>;
   url(): string;
@@ -86,6 +103,7 @@ export type PlaywrightPage = {
       selectOption(value: string | { label: string }, options?: { timeout?: number }): Promise<void>;
       isVisible(): Promise<boolean>;
       count(): Promise<number>;
+      setInputFiles?(files: string): Promise<void>;
     };
   };
   getByLabel(text: string | RegExp, options?: { exact?: boolean }): { first(): { fill(value: string): Promise<void>; isVisible(): Promise<boolean> } };
