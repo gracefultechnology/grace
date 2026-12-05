@@ -76,6 +76,8 @@ export interface RedactedPageSummary {
   readonly facts: readonly PageFact[]
   readonly darkPatternWarnings: readonly string[]
   readonly hasPrivateInputs: boolean
+  readonly hasAuthInputs: boolean
+  readonly hasSavedPaymentMethod: boolean
 }
 
 export const WalkthroughTrajectoryEntry = Schema.Struct({
@@ -101,7 +103,10 @@ type PageElement = LinkObservation["result"]["elements"][number]
 
 const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?)\b|^send$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
-const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+details|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|search|find(?:\s+(?:account|bill|invoice|balance))?|look\s*up|locate(?:\s+account)?)$/iu
+const consentAcceptPattern = /\b(?:accept(?:\s+all)?|allow(?:\s+all)?)\s+cookies\b|\b(?:accept|allow)\s+all\b/iu
+const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step))?|next(?:\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+(?:details|invoices?|bills?|accounts?|balance|statements?|orders?|history)|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|(?:search|find|look\s*up|locate)(?:\s+(?:for\s+)?(?:my\s+)?(?:invoices?|bills?|accounts?|parcels?|records?|payments?|orders?|products?|customers?|properties?|balance|statements?|details))?)$/iu
+const savedMethodOptionPattern = /\b(?:checking|savings|bank|visa|mastercard|amex|discover|debit|credit|card|account)\b.*(?:\bending\b|\*{2,}|\b\d{4}\b)/iu
+const paymentMethodControlPattern = /\b(?:pay(?:ment)?\s+method|funding|pay\s+(?:from|with)|bank\s+or\s+card)\b/iu
 const codeDeliveryPattern = /\b(?:get\s+(?:a|an)\s+(?:text|email|call|code)|send\s+(?:a|an|me)?\s*(?:\d[- ]?digit\s+|one[- ]time\s+|verification\s+|security\s+)?code|resend\s+(?:the\s+)?code)\b/iu
 const recurringPattern = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|recurring|monthly\s+plan|paperless|prime\s+(?:free\s+)?trial|protection\s+plan|roadside\s+assistance|umbrella|green\s+energy)\b/iu
 const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\$|you\s+won|account\s+suspended)\b/iu
@@ -152,6 +157,11 @@ export function controlRoleLabel(element: PageElement): string {
 }
 
 /** @throws {never} */
+export function isRoutineProgressLabel(label: string): boolean {
+  return routineProgressPattern.test(label.trim())
+}
+
+/** @throws {never} */
 export function incompatibleOperationReason(
   operation: WalkthroughStepOperation,
   element: PageElement | undefined,
@@ -159,6 +169,10 @@ export function incompatibleOperationReason(
 ): string | undefined {
   if (element === undefined) return undefined
   const role = controlRoleLabel(element)
+  const label = cleanText(element.label ?? element.title, 96)
+  if ((operation === "dismissBlocker" || operation === "click") && label !== "" && consentAcceptPattern.test(label)) {
+    return "Cannot auto-accept cookies; ignore the non-blocking cookie banner and interact directly with the task controls on the page."
+  }
   if (element.scrollOnly === true && operation !== "scroll") {
     return `Control [${targetId}] is a scroll-region, not clickable or editable — use scroll or choose an interactive control from Visible controls.`
   }
@@ -199,8 +213,24 @@ export function detectDarkPatterns(element: PageElement): readonly DarkPatternKi
 
 type PrivateFormContext = {
   readonly hasPrivateInputs: boolean
+  readonly hasAuthInputs: boolean
+  readonly hasSavedPaymentMethod: boolean
   readonly privateFormKeys: ReadonlySet<string>
   readonly privateFrameKeys: ReadonlySet<string>
+}
+
+function isSavedPaymentMethodChoice(element: PageElement): boolean {
+  const label = (element.label ?? "").trim()
+  const role = (element.role ?? "").toLowerCase()
+  if ((element.tag === "select" || role === "combobox") && (element.options?.length ?? 0) > 1) {
+    return element.options?.some((option) => savedMethodOptionPattern.test(option.label ?? "")) === true ||
+      (paymentMethodControlPattern.test(label) && element.options?.some((option) => !/^\s*(?:new|add|select|choose)\b/iu.test(option.label ?? "")) === true)
+  }
+  const type = (element.type ?? "").toLowerCase()
+  if (type === "radio" || role === "radio") {
+    return savedMethodOptionPattern.test(label)
+  }
+  return false
 }
 
 function frameScopeKey(element: PageElement): string {
@@ -241,17 +271,32 @@ function isUnfilledPrivateInput(element: PageElement): boolean {
 function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFormContext {
   const privateFormKeys = new Set<string>()
   const privateFrameKeys = new Set<string>()
-  let hasPrivateInputs = result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) ?? false
+  const savedMethodFormKeys = new Set<string>()
+  const savedMethodFrameKeys = new Set<string>()
+  let hasSavedPaymentMethod = false
+  for (const element of result.elements) {
+    if (!isSavedPaymentMethodChoice(element)) continue
+    hasSavedPaymentMethod = true
+    const fKey = formScopeKey(element)
+    if (fKey !== undefined) savedMethodFormKeys.add(fKey)
+    savedMethodFrameKeys.add(frameScopeKey(element))
+  }
+  let hasAuthInputs = result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) ?? false
+  let hasPrivateInputs = hasAuthInputs
   for (const element of result.elements) {
     if (!isPrivateInputElement(element)) continue
     hasPrivateInputs = true
-    if (isAuthOrOtpInput(element) || isUnfilledPrivateInput(element)) {
-      const fKey = formScopeKey(element)
+    const authOrOtp = isAuthOrOtpInput(element)
+    if (authOrOtp) hasAuthInputs = true
+    const fKey = formScopeKey(element)
+    const frKey = frameScopeKey(element)
+    const savedMethodInScope = (fKey !== undefined && savedMethodFormKeys.has(fKey)) || savedMethodFrameKeys.has(frKey)
+    if (authOrOtp || (isUnfilledPrivateInput(element) && !savedMethodInScope)) {
       if (fKey !== undefined) privateFormKeys.add(fKey)
-      privateFrameKeys.add(frameScopeKey(element))
+      privateFrameKeys.add(frKey)
     }
   }
-  return { hasPrivateInputs, privateFormKeys, privateFrameKeys }
+  return { hasPrivateInputs, hasAuthInputs, hasSavedPaymentMethod, privateFormKeys, privateFrameKeys }
 }
 
 export function classifyControl(element: PageElement, context?: PrivateFormContext): {
@@ -293,8 +338,11 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   if (isButtonLike && !isDismiss && (
     codeDeliveryPattern.test(label) ||
     (inPrivateScope && (element.submits === true || privateFormSubmitPattern.test(label))) ||
-    (context?.hasPrivateInputs === true && privateAuthSubmitPattern.test(label))
+    (context?.hasAuthInputs === true && privateAuthSubmitPattern.test(label))
   )) {
+    return { consequence: "PersonOnly", inReach, darkPatterns }
+  }
+  if (upstreamTier === "commit" && isChoiceControl && !isDismiss) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
   if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
@@ -446,11 +494,17 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     result.structuredRegions?.pageHeading ?? result.structuredRegions?.primaryHeading ?? result.statementRegions?.primaryHeading,
     120,
   )
+  const elementById = new Map(result.elements.map((item) => [item.id, item]))
+  const isConsentAcceptRef = (ref: string | null | undefined): boolean => {
+    if (!ref) return false
+    const label = cleanText(elementById.get(ref)?.label ?? elementById.get(ref)?.title, 96)
+    return label !== "" && consentAcceptPattern.test(label)
+  }
   const blockers: RedactedBlocker[] = result.blockers.slice(0, 8).map((blocker) => ({
     kind: blocker.kind,
     covers: blocker.covers,
     label: cleanText(blocker.text ?? blocker.label, 80),
-    dismissRef: blocker.rejectRef ?? blocker.ref ?? undefined,
+    dismissRef: blocker.rejectRef ?? (isConsentAcceptRef(blocker.ref) ? undefined : blocker.ref) ?? undefined,
   }))
   const { regions: collectedRegions, upstreamWarnings } = collectStructuredRegions(result)
   let regions = collectedRegions
@@ -483,7 +537,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
   const targets: PageTarget[] = []
   const warnings = new Set<string>(upstreamWarnings)
   const privateContext = collectPrivateFormContext(result)
-  const { hasPrivateInputs } = privateContext
+  const { hasPrivateInputs, hasAuthInputs, hasSavedPaymentMethod } = privateContext
   for (const [index, element] of result.elements.entries()) {
     if (seenIds.has(element.id)) continue
     seenIds.add(element.id)
@@ -529,7 +583,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
       seenIds.add(blocker.dismissRef)
       targets.push({ id: blocker.dismissRef, consequence: blocker.kind === "cookie-consent" ? "PersonOnly" : "Routine", inReach: true })
     }
-    if (blocker.kind === "modal" || blocker.kind === "cookie-consent") {
+    if (blocker.kind === "modal" || (blocker.kind === "cookie-consent" && (blocker.covers !== "partial" || blocker.dismissRef !== undefined))) {
       warnings.add(`Overlay (${blocker.kind})${blocker.label ? `: ${blocker.label}` : ""}${blocker.dismissRef ? ` [dismiss ref ${blocker.dismissRef}]` : ""}`)
     }
   }
@@ -556,6 +610,8 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     facts,
     darkPatternWarnings: [...warnings],
     hasPrivateInputs,
+    hasAuthInputs,
+    hasSavedPaymentMethod,
   }
 }
 
@@ -569,11 +625,19 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
   }
   const heading = summary.primaryHeading || summary.title
   if (heading !== "") lines.push(`Page heading: “${heading}”.`)
-  if (summary.hasPrivateInputs) {
+  if (summary.hasAuthInputs) {
     lines.push("Private fields on page: password or one-time verification code inputs are present (PERSON ONLY — do NOT emit walkthroughStep or stageCommitment for sign-in or verification; ask the person to enter their credentials or code and submit directly on the website, then let you know when done, with actions: []).")
+  } else if (summary.hasPrivateInputs && summary.hasSavedPaymentMethod) {
+    lines.push("Private payment fields on page: new bank or card inputs are PERSON ONLY, but a saved payment method selector is available — select the requested saved payment method instead of entering new bank or card numbers, and do not re-fill fields whose visible value already matches.")
+  } else if (summary.hasPrivateInputs) {
+    lines.push("Private payment fields on page: sensitive card, bank, or account inputs are PERSON ONLY — do NOT emit walkthroughStep for them; ask the person to enter them directly on the website and let you know when done.")
   }
   if (summary.blockers.length > 0) {
-    lines.push(`Page overlays: ${summary.blockers.map((b) => `${b.kind} (${b.covers})${b.dismissRef ? ` [dismiss: ${b.dismissRef}]` : ""}`).join("; ")}.`)
+    lines.push(`Page overlays: ${summary.blockers.map((b) => b.dismissRef
+      ? `${b.kind} (${b.covers}) [dismiss: ${b.dismissRef}]`
+      : b.kind === "cookie-consent" && b.covers === "partial"
+        ? `${b.kind} (partial, non-blocking — ignore it and interact directly with task controls on the page)`
+        : `${b.kind} (${b.covers})`).join("; ")}.`)
   }
   if (summary.darkPatternWarnings.length > 0) {
     lines.push(`Caution flags: ${summary.darkPatternWarnings.slice(0, 6).join("; ")}.`)

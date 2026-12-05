@@ -4,6 +4,7 @@ import { brightnessChoice, type DisplayPreferences, muteChoice, volumeChoice } f
 import type { Request } from "../gen/app__request.effect.vibe"
 import type { Event, Workspace, WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 import type { Action } from "./reply.schema.ts"
+import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { websiteAddress } from "./origin.ts"
 
 export type GraceAction = typeof Action.Type
@@ -36,6 +37,7 @@ export function workspaceSteps(action: GraceAction, w: Workspace): readonly Step
 }
 
 function openWebsite(target: string, w: Workspace): readonly Step[] | undefined {
+  if (isBlockedLoopbackNavigation(target, w)) return undefined
   const site = websiteAddress(target)
   return site === undefined ? undefined
     : [...visitSteps("Browser", w), asPerson({ type: "changePage", browserInput: { tag: "Navigate", url: site.href } })]

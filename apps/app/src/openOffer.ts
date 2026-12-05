@@ -54,6 +54,18 @@ export function resolveWorkspaceOpeningActions(
   return resolveOpeningActions(actions, loadedUrl, hasActiveTask);
 }
 
+/** @throws {never} */
+export function isBlockedLoopbackNavigation(target: string, workspace: Workspace): boolean {
+  if (workspace.device.surface !== "Browser") return false;
+  const tab = activeTab(workspace.browser);
+  if (tab.load !== "Loaded") return false;
+  const shown = URL.parse(tabUrl(tab));
+  const dest = websiteAddress(target);
+  if (!shown || !dest || !isLoopbackHost(shown.hostname)) return false;
+  if (!isLoopbackHost(dest.hostname)) return true;
+  return dest.port === "" && shown.port !== "";
+}
+
 export type HeldOffer = { readonly stage: "open" | "watch"; readonly action: OpeningAction };
 
 export type OfferStep =

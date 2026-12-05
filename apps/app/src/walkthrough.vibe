@@ -186,7 +186,11 @@ export function buildWalkthroughReview(input: {
   const cost = priced ? input.amountCents : 0
   const currency = cost > 0 ? (input.currency?.trim() || "USD") : ""
   const recurring = input.recurring === true
-  const subject: Subject = {
+  const boundKey = input.workspace.commitmentTask !== "" && input.workspace.commitment.stage !== "Empty" &&
+    input.workspace.commitment.key.kind === "WebWalkthrough" && validKey(input.workspace.commitment.key)
+    ? input.workspace.commitment.key
+    : undefined
+  const subject: Subject = boundKey ?? {
     kind: "WebWalkthrough",
     owner: input.owner,
     origin,
@@ -985,7 +989,11 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       errText = retried.errText
     }
   }
-  const policyBlocked = !ok && errText !== undefined && /^(?:POLICY_BLOCKED|SENSITIVE_TARGET|PERSON_ONLY)\b/u.test(errText)
+  const dismissPolicyBlocked = !ok && request.operation === "dismissBlocker" && errText !== undefined && /^POLICY_BLOCKED\b/u.test(errText)
+  const policyBlocked = !ok && !dismissPolicyBlocked && errText !== undefined && /^(?:POLICY_BLOCKED|SENSITIVE_TARGET|PERSON_ONLY)\b/u.test(errText)
+  const effectiveErrText = dismissPolicyBlocked
+    ? "Could not dismiss that overlay automatically; ignore non-blocking banners and interact directly with the task controls on the page."
+    : errText
   const targetLabel = targetControl?.label || resolvedId
   const handoffMessage = `Please complete “${targetLabel}” on the website yourself.`
   if (ok) try waitForNavigationSettle(deps, request.operation === "click" || request.operation === "follow")
@@ -1004,7 +1012,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
           generation: w2.execution.generation,
           observation: w2.execution.observation,
           matches: ok && after !== undefined,
-          reason: ok && after !== undefined ? "" : (policyBlocked ? handoffMessage : (errText ?? "Could not verify the updated page.")),
+          reason: ok && after !== undefined ? "" : (policyBlocked ? handoffMessage : (effectiveErrText ?? "Could not verify the updated page.")),
         },
         checkpoint: policyBlocked ? handoffMessage : (after?.primaryHeading || after?.title || "Checked updated page"),
         needsUser: policyBlocked,
@@ -1016,14 +1024,14 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     action: executedOperation,
     gateVerdict: ok && after !== undefined ? "allowed" : policyBlocked ? "handoff-person" : "refused",
     readbackVerified: ok && after !== undefined,
-    ...(ok && after !== undefined ? {} : { reason: policyBlocked ? handoffMessage : (errText ?? "Readback did not match.") }),
+    ...(ok && after !== undefined ? {} : { reason: policyBlocked ? handoffMessage : (effectiveErrText ?? "Readback did not match.") }),
     latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
   })
   if (policyBlocked) {
     return { kind: "NeedsPerson", target: resolvedId, reason: handoffMessage }
   }
   if (!ok || after === undefined) {
-    return { kind: "Refused", reason: errText ?? "Could not verify the updated page." }
+    return { kind: "Refused", reason: effectiveErrText ?? "Could not verify the updated page." }
   }
   return { kind: "Applied", summary: after }
 }
@@ -1032,6 +1040,8 @@ const failureOutcomePattern = /\b(?:payment\s+failed|card\s+declined|declined|co
 const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed)\b/iu
 const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|sent|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created)\b/iu
 const reviewStepHeadingPattern = /^(?:review\b|confirm\s+(?:your\s+)?(?:payment|order|details|booking)\b)/iu
+const authRedirectHeadingPattern = /\b(?:sign\s+in|log\s+in|login|verify\s+(?:your\s+)?identity|two[- ]factor|2fa)\b/iu
+const authRedirectPathPattern = /\/(?:login|signin|sign-in|log-in|auth\/(?:login|verify))\b/iu
 const referencePattern = /(?:confirmation|reference|ref|receipt|order|booking|appointment|transaction|payment)\s*(?:#|no\.?|number|id|code)?\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9][A-Z0-9-]{3,24})\b/iu
 const structuredCodePattern = /\b([A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*)\b/u
 
@@ -1048,8 +1058,11 @@ function isPreSubmitQuestion(after: RedactedPageSummary, preHeading: string): bo
   return prior === "" || trimmed.toLowerCase() === prior.toLowerCase()
 }
 
-function isUnconfirmedReviewPage(after: RedactedPageSummary, hasRef: boolean, hasPositive: boolean): boolean {
+function isUnsubmittedIntermediatePage(after: RedactedPageSummary, hasRef: boolean, hasPositive: boolean): boolean {
   if (hasRef) return false
+  if (after.hasAuthInputs || authRedirectHeadingPattern.test(after.primaryHeading) || authRedirectPathPattern.test(after.url)) {
+    return true
+  }
   if (reviewStepHeadingPattern.test(after.primaryHeading.trim())) return true
   return !hasPositive && after.controls.some((control) => control.consequence === "Commit" && control.inReach)
 }
@@ -1067,11 +1080,13 @@ function isCommitmentOutcomeSettled(
   const hasRef = referencePattern.test(visible) || structuredCodePattern.test(visible)
   if (hasRef && !headingTrimmed.endsWith("?")) return true
   const hasPositive = scheduledOutcomePattern.test(visible) || positiveOutcomePattern.test(visible)
-  if (isUnconfirmedReviewPage(after, hasRef, hasPositive)) return false
   const headingChanged = headingTrimmed !== "" && !headingTrimmed.endsWith("?") &&
     (preHeading.trim() === "" || headingTrimmed.toLowerCase() !== preHeading.trim().toLowerCase())
   const urlChanged = preUrl !== "" && after.url !== preUrl
   const docChanged = after.documentId !== pending.documentId
+  if (isUnsubmittedIntermediatePage(after, hasRef, hasPositive)) {
+    return urlChanged || docChanged || headingChanged
+  }
   if (headingChanged && (hasPositive || urlChanged || docChanged)) return true
   if ((urlChanged || docChanged) && hasPositive && !headingTrimmed.endsWith("?")) return true
   return false
@@ -1159,7 +1174,13 @@ function classifyObservedOutcome(
   if (isPreSubmitQuestion(after, pending?.heading ?? "") && !refMatch) return undefined
   const hasScheduled = scheduledOutcomePattern.test(visible)
   const hasPositive = hasScheduled || positiveOutcomePattern.test(visible)
-  if (isUnconfirmedReviewPage(after, refMatch !== undefined, hasPositive)) return undefined
+  if (isUnsubmittedIntermediatePage(after, refMatch !== undefined, hasPositive)) {
+    const navigated = pending === undefined ||
+      after.url !== pending.url ||
+      after.documentId !== pending.documentId ||
+      (pending.heading.trim() !== "" && after.primaryHeading.trim().toLowerCase() !== pending.heading.trim().toLowerCase())
+    return navigated ? { result: "NotSubmitted", reference: "" } : undefined
+  }
   const fallbackRef = "Confirmed on website"
   const pageChanged = pending !== undefined && (after.documentId !== pending.documentId || after.domRevision !== pending.domRevision)
   if (hasScheduled) {
@@ -1189,7 +1210,9 @@ effect function recordObservedCommitmentOutcome(
     : ""
   const classified = classifyObservedOutcome(after, rawText, w.commitment.key.kind, pending)
   if (classified === undefined) return false
-  const rawEvidence = buildOutcomeEvidence(after, rawText, pending, classified.reference)
+  const rawEvidence = classified.result === "NotSubmitted"
+    ? (after.url || "Intermediate review page; final submission not yet completed")
+    : buildOutcomeEvidence(after, rawText, pending, classified.reference)
   const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: rawEvidence, passwords: [] })))).slice(0, 160) || "Confirmed on website"
   const currentOutcome = {
     deviceVersion: w.device.contextVersion,
@@ -1250,6 +1273,14 @@ effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, ev
   return recorded.state
 }
 
+function findCommitTargetElement(elements: readonly ObservedElement[], targetRef: string): ObservedElement | undefined {
+  const lowerTarget = targetRef.toLowerCase()
+  const labelMatches = elements.filter((item) => (item.label ?? "").trim().toLowerCase() === lowerTarget)
+  return elements.find((item) => item.id === targetRef || item.targetSelector === targetRef) ??
+    labelMatches.find((item) => item.tag !== "a" && (item.consequence === "commit" || item.actionTier === "commit" || item.tag === "button" || item.role === "button")) ??
+    labelMatches[0]
+}
+
 effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthroughReview): boolean!! {
   if (!factsFit(review.subject.kind, review.facts) || standing(review.facts) !== "Actionable" || !termsFit(review.facts, review.terms)) {
     return false
@@ -1258,6 +1289,14 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   if (w0.execution.phase !== "Observed") {
     try observeCurrent(deps)
     w0 = try deps.workspace.get()
+  }
+  const raw = try Ref.get(deps.lastObservation)
+  const summary = try Ref.get(deps.lastSummary)
+  const rawTargetRef = review.targetRef ?? (review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined)
+  const targetRef = rawTargetRef ? normalizeTargetRef(rawTargetRef) : undefined
+  const matched = raw && targetRef ? findCommitTargetElement(raw.result.elements, targetRef) : undefined
+  if (summary === undefined || matched === undefined || !matched.targetSelector || matched.disabled === true) {
+    return false
   }
   w0 = try resetUnsubmittedGuarded(deps, w0, review.evidence)
   const currentPrep = try deps.prep.get()
@@ -1298,33 +1337,19 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   try Ref.set(deps.progress, linked)
   if (linked.tag !== "Following") return false
   try Ref.set(deps.lastReview, review)
-  const raw = try Ref.get(deps.lastObservation)
-  const summary = try Ref.get(deps.lastSummary)
-  const rawTargetRef = review.targetRef ?? (review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined)
-  const targetRef = rawTargetRef ? normalizeTargetRef(rawTargetRef) : undefined
-  if (raw && summary && targetRef) {
-    const lowerTarget = targetRef.toLowerCase()
-    const labelMatches = raw.result.elements.filter((item) => (item.label ?? "").trim().toLowerCase() === lowerTarget)
-    const matched =
-      raw.result.elements.find((item) => item.id === targetRef || item.targetSelector === targetRef) ??
-      labelMatches.find((item) => item.tag !== "a" && (item.consequence === "commit" || item.actionTier === "commit" || item.tag === "button" || item.role === "button")) ??
-      labelMatches[0]
-    if (matched?.targetSelector) {
-      const extraOrigins = try extraOriginsOf(deps)
-      try Ref.set(deps.pendingCommit, {
-        targetId: matched.id,
-        selector: matched.targetSelector,
-        documentId: summary.documentId,
-        snapshotId: summary.snapshotId,
-        domRevision: summary.domRevision,
-        origin: summary.origin,
-        allowedOrigins: [...new Set([journaled.state.execution.origin, summary.origin, ...extraOrigins].filter((item) => item.length > 0))],
-        label: matched.label ?? matched.id,
-        heading: summary.primaryHeading || summary.title || "",
-        url: summary.url,
-      })
-    }
-  }
+  const extraOrigins = try extraOriginsOf(deps)
+  try Ref.set(deps.pendingCommit, {
+    targetId: matched.id,
+    selector: matched.targetSelector,
+    documentId: summary.documentId,
+    snapshotId: summary.snapshotId,
+    domRevision: summary.domRevision,
+    origin: summary.origin,
+    allowedOrigins: [...new Set([journaled.state.execution.origin, summary.origin, ...extraOrigins].filter((item) => item.length > 0))],
+    label: matched.label ?? matched.id,
+    heading: summary.primaryHeading || summary.title || "",
+    url: summary.url,
+  })
   return true
 }
 
