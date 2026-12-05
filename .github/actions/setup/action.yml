@@ -277,8 +277,10 @@ runs:
       if: env.TURBO_TOKEN == '' && inputs.install-eliza == 'true' && github.job != 'vibestack-fixture-selftests' && inputs.job != 'prepare-eliza'
       shell: bash
       run: |
-        h=$(printf '%s\n' "$(git rev-parse HEAD:vendor/eliza)" "$(git rev-parse HEAD:vibestack)" "$(sha256sum .nvmrc pnpm-workspace.yaml tsconfig.base.json turbo.json | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
-        echo "key=eliza-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$h" >> "$GITHUB_OUTPUT"
+        eliza_h=$(printf '%s\n' "$(git rev-parse HEAD:vendor/eliza)" "$(git rev-parse HEAD:vibestack)" "$(sha256sum .nvmrc pnpm-workspace.yaml tsconfig.base.json turbo.json | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
+        root_h=$(printf '%s\n' "$eliza_h" "$(git ls-tree -r HEAD -- spec package.json pnpm-lock.yaml patches apps/*/package.json apps/*/spec packages/*/package.json packages/*/spec | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
+        echo "key=eliza-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$eliza_h" >> "$GITHUB_OUTPUT"
+        echo "root-key=root-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$root_h" >> "$GITHUB_OUTPUT"
     - id: restore-eliza-gen-turbo
       if: steps.eliza-gen-turbo-key.outputs.key != ''
       continue-on-error: true
@@ -286,14 +288,21 @@ runs:
       with:
         path: .turbo/eliza-gen-cache
         key: ${{ steps.eliza-gen-turbo-key.outputs.key }}
-    - name: Import cached //#gen:eliza Turbo artifact
-      if: steps.restore-eliza-gen-turbo.outputs.cache-hit == 'true'
+    - id: restore-root-gen-turbo
+      if: steps.eliza-gen-turbo-key.outputs.root-key != '' && inputs.verification == 'false'
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      with:
+        path: .turbo/root-gen-cache
+        key: ${{ steps.eliza-gen-turbo-key.outputs.root-key }}
+    - name: Import cached //#gen:eliza and //#gen Turbo artifacts
+      if: steps.restore-eliza-gen-turbo.outputs.cache-hit == 'true' || steps.restore-root-gen-turbo.outputs.cache-hit == 'true'
       continue-on-error: true
       shell: bash
       run: |
         mkdir -p .turbo/cache
         shopt -s nullglob
-        for f in .turbo/eliza-gen-cache/*.tar.zst .turbo/eliza-gen-cache/*-meta.json; do
+        for f in .turbo/eliza-gen-cache/*.tar.zst .turbo/eliza-gen-cache/*-meta.json .turbo/root-gen-cache/*.tar.zst .turbo/root-gen-cache/*-meta.json; do
           cp -f "$f" .turbo/cache/
         done
     - id: gen-seed
