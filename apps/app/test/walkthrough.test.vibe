@@ -1013,6 +1013,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
               { id: "e-echeck-continue", tag: "button", type: "submit", submits: true, role: "button", label: "Continue to Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 1, name: "echeck" }, targetSelector: "#echeck-continue", consequence: "navigate" },
               { id: "e-review-btn", tag: "button", type: "submit", submits: true, role: "button", label: "Review and Confirm", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#review-btn", consequence: "navigate" },
               { id: "e-review-commit-btn", tag: "button", type: "submit", submits: true, role: "button", label: "Review and Confirm", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#review-commit-btn", consequence: "commit" },
+              { id: "e-next-review", tag: "button", type: "button", role: "button", label: "Next: Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-review", consequence: "navigate" },
+              { id: "e-next-review-commit", tag: "button", type: "submit", submits: true, role: "button", label: "Next: Review", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-review-commit", consequence: "commit" },
+              { id: "e-next-submit", tag: "button", type: "submit", submits: true, role: "button", label: "Next: Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#next-submit", consequence: "commit" },
               { id: "e-confirm-step", tag: "button", role: "button", label: "Confirm Step", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-step", consequence: "commit" },
               { id: "e-auth-gate", tag: "button", role: "button", label: "Confirm Wishlist", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#confirm-wish", consequence: "commit" },
               { id: "e-cancel-membership", tag: "button", role: "button", label: "Cancel Membership", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#cancel-membership", consequence: "commit" },
@@ -1084,6 +1087,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let finalAfterDraftRef = ""
   let loginRedirectStage = ""
   let loginRedirectResult = ""
+  let authPageHasGuestHint = false
   let wizardStage = ""
   let wizardResult = ""
   let wizardContinueConsequence: string | undefined = undefined
@@ -1122,6 +1126,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   let invalidSelectKind = ""
   let phaseAfterInvalidSelect = ""
   let reviewBtnConsequence: string | undefined = undefined
+  let nextReviewConsequence: string | undefined = undefined
+  let nextReviewCommitConsequence: string | undefined = undefined
+  let nextSubmitConsequence: string | undefined = undefined
   let toReviewKind = ""
   let submitBtnConsequence: string | undefined = undefined
   let staged = false
@@ -1186,6 +1193,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     echeckContinueConsequence = checkoutSummary?.targets.find((item) => item.id === "e-echeck-continue")?.consequence
     reviewBtnConsequence = checkoutSummary?.targets.find((item) => item.id === "e-review-btn")?.consequence
     reviewCommitBtnConsequence = checkoutSummary?.targets.find((item) => item.id === "e-review-commit-btn")?.consequence
+    nextReviewConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-review")?.consequence
+    nextReviewCommitConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-review-commit")?.consequence
+    nextSubmitConsequence = checkoutSummary?.targets.find((item) => item.id === "e-next-submit")?.consequence
     const fuzzySelect = try guide.step({ operation: "select", target: "e-deductible", option: "$1,000 Deductible — $1,380.00/yr (or $115.00/mo)" })
     fuzzySelectKind = fuzzySelect.kind
     const lastSelectCmd = executed.at(-1)
@@ -1269,6 +1279,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
       try authGuide.approveCommitment()
     }
     const afterAuthWs = try authDesk.get()
+    const authSummary = try authGuide.currentSummary()
+    authPageHasGuestHint = (authSummary ? formatRedactedPageLines(authSummary).join("\n") : "").includes("proceed without logging in")
     loginRedirectStage = afterAuthWs.commitment.stage
     loginRedirectResult = afterAuthWs.commitment.result
   }
@@ -1338,6 +1350,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     phaseAfterInvalidSelect,
     reviewBtnConsequence,
     reviewCommitBtnConsequence,
+    nextReviewConsequence,
+    nextReviewCommitConsequence,
+    nextSubmitConsequence,
     premStaged,
     premApproved,
     premStageAfterReview,
@@ -1349,6 +1364,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalAfterDraftRef,
     loginRedirectStage,
     loginRedirectResult,
+    authPageHasGuestHint,
     wizardStage,
     wizardResult,
     wizardContinueConsequence,
@@ -1402,6 +1418,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     phaseAfterInvalidSelect: "Observed",
     reviewBtnConsequence: "Routine",
     reviewCommitBtnConsequence: "PersonOnly",
+    nextReviewConsequence: "Routine",
+    nextReviewCommitConsequence: "PersonOnly",
+    nextSubmitConsequence: "Commit",
     premStaged: true,
     premApproved: true,
     premStageAfterReview: "Draft",
@@ -1413,6 +1432,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalAfterDraftRef: "CONF-2026-4410",
     loginRedirectStage: "Draft",
     loginRedirectResult: "NotSubmitted",
+    authPageHasGuestHint: true,
     wizardStage: "Draft",
     wizardResult: "NotSubmitted",
     wizardContinueConsequence: "Routine",

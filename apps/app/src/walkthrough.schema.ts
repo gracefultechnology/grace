@@ -105,7 +105,7 @@ type PageElement = LinkObservation["result"]["elements"][number]
 const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?)\b|^send$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const consentAcceptPattern = /\b(?:accept(?:\s+all)?|allow(?:\s+all)?)\s+cookies\b|\b(?:accept|allow)\s+all\b/iu
-const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step|cancel(?:lation)?|final\s+confirmation))?|next(?:\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+(?:details|invoices?|bills?|accounts?|balance|statements?|orders?|history)|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|(?:search|find|look\s*up|locate)(?:\s+(?:for\s+)?(?:my\s+)?(?:invoices?|bills?|accounts?|parcels?|records?|payments?|orders?|products?|customers?|properties?|balance|statements?|details))?|apply(?:\s+(?:sort|filters?|changes?))?|sort(?:\s+by)?|filter(?:\s+by)?|clear(?:\s+(?:price\s+)?filter)?|go|calculate|(?:get\s+)?directions|(?:find|show)\s+route)$/iu
+const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step|cancel(?:lation)?|final\s+confirmation))?|next(?:\s*[:—-]\s*(?:review|payment(?:\s+(?:details|method|info(?:rmation)?))?|billing|shipping|delivery|account|summary|details|options|step\s*\d+)|\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+(?:details|invoices?|bills?|accounts?|balance|statements?|orders?|history)|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|(?:search|find|look\s*up|locate)(?:\s+(?:for\s+)?(?:my\s+)?(?:invoices?|bills?|accounts?|parcels?|records?|payments?|orders?|products?|customers?|properties?|balance|statements?|details))?|apply(?:\s+(?:sort|filters?|changes?))?|sort(?:\s+by)?|filter(?:\s+by)?|clear(?:\s+(?:price\s+)?filter)?|go|calculate|(?:get\s+)?directions|(?:find|show)\s+route)$/iu
 const pageCommandSafeButtonPattern = /^(?:next|continue|back|previous|search|find|go|filter|sort|apply|preview|calculate|estimate)$/iu
 const savedMethodOptionPattern = /\b(?:checking|savings|bank|visa|mastercard|amex|discover|debit|credit|card|account)\b.*(?:\bending\b|\*{2,}|\b\d{4}\b)/iu
 const paymentMethodControlPattern = /\b(?:pay(?:ment)?\s+method|funding|pay\s+(?:from|with)|bank\s+or\s+card)\b/iu
@@ -410,9 +410,9 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
     (element.tag === "input" && (type === "submit" || type === "button")) || element.submits === true
   )
   const fKey = formScopeKey(element)
-  const inPrivateScope =
-    (fKey !== undefined && context?.privateFormKeys.has(fKey) === true) ||
-    context?.privateFrameKeys.has(frameScopeKey(element)) === true
+  const inPrivateScope = fKey !== undefined
+    ? context?.privateFormKeys.has(fKey) === true
+    : context?.privateFrameKeys.has(frameScopeKey(element)) === true
   if (isButtonLike && !isDismiss && (
     codeDeliveryPattern.test(label) ||
     (inPrivateScope && (element.submits === true || privateFormSubmitPattern.test(label))) ||
@@ -708,7 +708,7 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
   const heading = summary.primaryHeading || summary.title
   if (heading !== "") lines.push(`Page heading: “${heading}”.`)
   if (summary.hasAuthInputs) {
-    lines.push("Private fields on page: password or one-time verification code inputs are present (PERSON ONLY — do NOT emit walkthroughStep or stageCommitment for sign-in or verification; ask the person to enter their credentials or code and submit directly on the website, then let you know when done, with actions: []).")
+    lines.push("Private fields on page: password or one-time verification code inputs are present (PERSON ONLY — do NOT emit walkthroughStep or stageCommitment for sign-in or verification; ask the person to enter their credentials or code and submit directly on the website, then let you know when done, with actions: []). If the person explicitly asked to proceed without logging in (guest pay, one-time payment, or account lookup) and a guest or lookup link or button is listed in Visible controls, click that control instead of asking them to sign in.")
   } else if (summary.hasUnfilledRequiredPrivateInputs && summary.hasSavedPaymentMethod) {
     lines.push("Private payment fields on page: new bank or card inputs are PERSON ONLY, but a saved payment method selector is available — select the requested saved payment method instead of entering new bank or card numbers, and do not re-fill fields whose visible value already matches.")
   } else if (summary.hasUnfilledRequiredPrivateInputs) {
