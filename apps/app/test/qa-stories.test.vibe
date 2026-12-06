@@ -1286,9 +1286,10 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/videos.md, "Story: See videos on Home"
   it.effect("CarePlatform and buildVideosCard reflect newest clip, watched state, and enclave route contract", () => effect {
-    provide application(undefined) {
+    provide application(undefined, undefined, { native: false, care: { videos: { ...Videos.initial, configured: true } } }) {
       const care = try CarePlatform
       const open = { disabled: false, onClick: () => undefined }
+      try care.observeVideoClips(["clip-leo-recital"])
       const before = try care.snapshot()
       const newCard = try Effect.try(() => buildVideosCard(before, true, open))
       const firstClip = before.videos.clips[0] ?? "clip-leo-recital"
@@ -1415,6 +1416,7 @@ describe("Grace story-driven QA coverage", () => {
     provide application(undefined) {
       const care = try CarePlatform
       const open = { disabled: false, onClick: () => undefined }
+      try care.addTabletReminder({ title: "Take morning medicine", category: "Medicine", timeLabel: "9:00 am", recurrence: "Daily", tellFamily: false })
       const snap = try care.snapshot()
       const card = try Effect.try(() => buildRemindersCard(snap, open))
       const firstId = snap.reminders[0]?.id

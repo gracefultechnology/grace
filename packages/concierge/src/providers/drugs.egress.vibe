@@ -33,11 +33,12 @@ module node {
     const openFdaBasePath = `/drug/label.json?search=openfda.rxcui:%22${encodeURIComponent(clean)}%22&limit=1`
     const openFdaUrl = buildProviderUrl(openFdaBase, openFdaBasePath)
 
+    const doFetch = options?.fetchImpl ?? globalThis.fetch
     const [rxNormRes, openFdaRes] = await Promise.all([
-      globalThis.fetch(rxNavUrl, { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) }),
+      doFetch(rxNavUrl, { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) }),
       apiKey === undefined
-        ? globalThis.fetch(openFdaUrl, { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) })
-        : globalThis.fetch(
+        ? doFetch(openFdaUrl, { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) })
+        : doFetch(
             `${openFdaUrl.href}&api_key=${encodeURIComponent(declassifyToOpenFdaQuery(apiKey).trim())}`,
             { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) },
           ),

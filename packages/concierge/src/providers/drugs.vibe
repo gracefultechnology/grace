@@ -36,6 +36,7 @@ export const makeRxNormOpenFdaDrugLookupProvider = (options?: RxNormOpenFdaOptio
         ...(options.rxNavBaseUrl === undefined ? {} : { rxNavBaseUrl: options.rxNavBaseUrl }),
         ...(options.openFdaBaseUrl === undefined ? {} : { openFdaBaseUrl: options.openFdaBaseUrl }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       }
   return Layer.succeed(DrugLookupProvider, {
     effect lookupByRxcui(rxcui: string) {

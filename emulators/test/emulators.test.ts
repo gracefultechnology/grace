@@ -2245,7 +2245,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       enclaveHostZone: "zone-1-aws-alb",
       hdekStatus: "HdekActive",
       rlsEnforced: true,
-      wormRetentionMinDays: 2190,
+      wormRetentionMinDays: 2192,
     });
 
     const cfRejected = await fetch(`${enc}/api/product/enclave/health`, {
@@ -2269,7 +2269,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       householdId: session.accountId,
       hdekStatus: "HdekActive",
       rlsEnforced: true,
-      wormRetentionMinDays: 2190,
+      wormRetentionMinDays: 2192,
     });
 
     const emergencyGone = await fetch(`${enc}/api/product/enclave/emergency/sos`, {

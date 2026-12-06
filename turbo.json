@@ -238,7 +238,8 @@
     "//#test": {
       "dependsOn": [
         "//#gen",
-        "^build"
+        "^build",
+        "@repo/concierge#build"
       ],
       "inputs": [
         "*",

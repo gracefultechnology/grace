@@ -2,7 +2,7 @@
 import { personOf, statusOf } from "@repo/shared";
 import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageHeading, PageText, Panel, PdfViewer, RetryNotice } from "@repo/ui";
 import { Effect } from "effect";
-import { Camera, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Trash2, Upload, Video, Volume2 } from "lucide-react";
+import { Camera, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
 import { enabled, type Event, familyMark, fileAt, type Files as Library, highlightedFile, isPaged, photos as libraryPhotos, type SavedFile, shareLine } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
@@ -437,12 +437,6 @@ function SelectedDocumentView(props: SelectedItemProps) {
                 <Share2 size={20} aria-hidden />
                 Share with family
               </Button>
-              {dialogs.deleteAction ? (
-                <Button variant="tinted-warn" size="pill" onClick={dialogs.openDelete}>
-                  <Trash2 size={20} aria-hidden />
-                  Delete
-                </Button>
-              ) : null}
             </div>
           </Panel>
           <div className="flex gap-3">
