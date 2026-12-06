@@ -498,11 +498,15 @@ async function buildDependencies(rootDir: string, name: string): Promise<string 
 }
 
 function fileDigest(file: string): string | undefined {
+  let fd: number | undefined;
   try {
-    if (!fs.statSync(file).isFile()) return undefined;
-    return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    fd = fs.openSync(file, "r");
+    if (!fs.fstatSync(fd).isFile()) return undefined;
+    return createHash("sha256").update(fs.readFileSync(fd)).digest("hex");
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 

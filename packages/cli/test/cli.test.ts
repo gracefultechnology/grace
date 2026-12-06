@@ -372,6 +372,7 @@ describe("project CLI", () => {
         "@repo/platform",
         "@repo/shared",
         "@repo/ui",
+        "vibestack-studio",
       ]),
     );
 
