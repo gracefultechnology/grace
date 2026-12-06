@@ -369,7 +369,7 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
   if (print.helpers.has("mapPut")) out.push(
     ``,
     `/** Copy a map with one key set, keeping a null prototype so no key can touch \`Object.prototype\`. @throws {never} */`,
-    `export function ${helper("mapPut")}<K extends string | number, V>(m: Record<K, V>, k: K, v: V): Record<K, V> {`,
+    `export function ${helper("mapPut")}<K extends string | number, V>(m: Record<K, V>, k: NoInfer<K>, v: NoInfer<V>): Record<K, V> {`,
     `  const next = Object.assign(Object.create(null), m) as Record<K, V>;`,
     `  next[k] = v;`,
     `  return next;`,
@@ -378,7 +378,7 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
   if (print.helpers.has("mapHas")) out.push(
     ``,
     `/** Whether a map holds \`k\` as an own key. @throws {never} */`,
-    `export function ${helper("mapHas")}<K extends string | number, V>(m: Record<K, V>, k: K): boolean {`,
+    `export function ${helper("mapHas")}<K extends string | number, V>(m: Record<K, V>, k: NoInfer<K>): boolean {`,
     `  return Object.hasOwn(m, k);`,
     `}`,
   );

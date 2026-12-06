@@ -230,7 +230,7 @@ describe("project CLI", () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.command).toBe("status");
     expect(parsed.data.specs).toContain("spec/index.md");
-    expect(parsed.data.packages.map((pkg) => pkg.name)).toEqual(["@repo/app", "@repo/benchmark", "@grace/cloud", "@repo/cli", "@repo/design-system", "@repo/ui"]);
+    expect(parsed.data.packages.map((pkg) => pkg.name)).toEqual(["@repo/app", "@repo/benchmark", "@grace/cloud", "@repo/cli", "@repo/design-system", "@repo/ui", "vibestack-studio"]);
 
     const filtered = createRecorder();
     expect(await runCli({ argv: ["status", "-p", "@repo/app", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: filtered.io })).toBe(0);
@@ -340,9 +340,15 @@ describe("project CLI", () => {
   });
 
   test("deploy rejects conflicting flags and verify-live probes API and web endpoints", async () => {
-    const conflict = createRecorder();
-    expect(await runCli({ argv: ["deploy", "--dry-run", "--destroy", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: conflict.io })).toBe(2);
-    expect(parseJson(conflict.out())).toMatchObject({ ok: false, command: "deploy" });
+    for (const conflictArgv of [
+      ["deploy", "--dry-run", "--destroy", "--json"],
+      ["deploy", "--dry-run", "--verify", "--json"],
+      ["deploy", "--destroy", "--verify", "--json"],
+    ]) {
+      const conflict = createRecorder();
+      expect(await runCli({ argv: conflictArgv, commands, rootDir: templateRoot, cwd: templateRoot, io: conflict.io })).toBe(2);
+      expect(parseJson(conflict.out())).toMatchObject({ ok: false, command: "deploy" });
+    }
 
     const emptyStage = createRecorder();
     expect(await runCli({ argv: ["deploy", "--stage", "   ", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyStage.io })).toBe(2);
@@ -1952,6 +1958,7 @@ describe("project CLI", () => {
           host: { kind: "string" },
           ios: { kind: "boolean" },
           android: { kind: "boolean" },
+          capacitor: { kind: "boolean" },
           target: { kind: "string" },
           https: { kind: "boolean" },
         },

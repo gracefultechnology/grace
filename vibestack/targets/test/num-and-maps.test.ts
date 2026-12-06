@@ -419,6 +419,9 @@ pure def getEntry(s: State, key: str): int =
 
 pure def getEntryOr(s: State, key: str, fallback: int): int =
   s.entries.getOr(key, fallback)
+
+pure val seededEntries: str -> int =
+  Map().put("first", 1).put("second", 2)
 \`\`\`
 `;
 
@@ -433,6 +436,7 @@ pure def getEntryOr(s: State, key: str, fallback: int): int =
     expect(model.ts).toContain("mapPut_registry");
     expect(model.ts).toContain("mapHas_registry");
     expect(model.ts).not.toContain('"$" +');
+    expect(mod.seededEntries).toEqual({ first: 1, second: 2 });
 
     let state = mod.initial;
     expect(Object.getPrototypeOf(state.entries)).toBeNull();

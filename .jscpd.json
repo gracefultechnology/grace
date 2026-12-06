@@ -11,6 +11,7 @@
     "vendor/**",
     "vibestack/examples/**",
     "vibestack/fixtures/**",
+    "**/test/fixture/**",
     "**/test/fixtures/**",
     "**/dist/**",
     "**/generated/**",
