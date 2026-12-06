@@ -49,11 +49,13 @@ function without(content: DraftContent, field: MailRecipientField, index: number
 }
 
 async function closing(box: MailInstance, event: MailEvent) {
-  if (!box.can(event)) return;
+  if (!box.can(event)) return true;
   const exit = await box.send(event);
-  if (Exit.isSuccess(exit) && box.state.replyTo === "" && enabled(exit.value, { type: "showInbox" }, "MailUser")) {
+  if (Exit.isFailure(exit)) return !box.can(event);
+  if (box.state.replyTo === "" && enabled(exit.value, { type: "showInbox" }, "MailUser")) {
     await box.send({ type: "showInbox" });
   }
+  return true;
 }
 
 const keeping = (box: MailInstance, draftId = box.state.draftId || "draft"): MailEvent => ({ type: "preserveDraft", draftId });
@@ -133,6 +135,7 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
   const [typed, setTyped] = useState<Partial<Record<Field, string>>>({});
   const [tries, setTries] = useState(0);
   const [refused, setRefused] = useState(false);
+  const [unstored, setUnstored] = useState(false);
   const m = box.state;
   const source = sources[m.choosing];
   const boxSources = useMemo<MailSource[]>(() => boxes.map((b) => ({ account: b.id, mailbox: b.state })), [boxes]);
@@ -157,30 +160,37 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
     const name = peopleByAddress.get(address.toLowerCase()) ?? address;
     return { name, tone: toneOf(address || name) };
   }), [m.draft.bcc, peopleByAddress]);
-  const close = frame.onClose && (() => { void leave(box, mail.hush); frame.onClose?.(); });
+  const text = (field: Field) => typed[field] ?? m.draft[field];
+  const written: DraftContent = { ...m.draft, subject: text("subject"), body: text("body") };
+  const settling = written.subject !== m.draft.subject || written.body !== m.draft.body;
 
-  const edit = (content: DraftContent, field?: Field, text?: string) => {
+  const edit = async (content: DraftContent, field?: Field) => {
     const event: MailEvent = { type: "editDraft", content };
-    if (!box.can(event)) return Promise.resolve();
-    if (field) setTyped((t) => ({ ...t, [field]: text }));
-    return box.send(event).then(() => {
-      if (field) {
-        setTyped((t) => {
-          if (t[field] !== text) return t;
-          const next = { ...t };
-          delete next[field];
-          return next;
-        });
-      }
-    });
+    if (!box.can(event)) return true;
+    if (field) setTyped((t) => ({ ...t, [field]: content[field] }));
+    const exit = await box.send(event);
+    const kept = Exit.isSuccess(exit) || !box.can(event);
+    setUnstored(!kept);
+    if (kept) setTyped(({ subject, body }) => ({
+      ...(subject !== undefined && subject !== content.subject ? { subject } : {}),
+      ...(body !== undefined && body !== content.body ? { body } : {}),
+    }));
+    return kept;
   };
+  const ended = async (ending: Promise<boolean>) => {
+    const kept = await ending;
+    setUnstored(!kept);
+    return kept;
+  };
+  const back = async (hush?: (id: number) => void) => (!settling || await edit(written)) && ended(leave(box, hush));
+  const close = frame.onClose && (() => void back(mail.hush).then((left) => { if (left) frame.onClose?.(); }));
 
   const throwAway: MailEvent = { type: "discardDraft", confirmed: true };
   const picked = pickedFields[m.choosing];
   if (picked) {
     const first = pickerBack(m) === "DiscardToInbox";
     const pick = async (address: string) => {
-      await edit(sendTo(m.draft, picked, address));
+      await edit(sendTo(written, picked, address));
       const from = startFrom(registry, boxSources, address);
       if (first && m.draftAttachments.length === 0 && from !== box.id) void mail.moveDraft(box.id, from);
     };
@@ -192,17 +202,22 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
     );
   }
 
-  const text = (field: Field) => typed[field] ?? m.draft[field];
-  const write = (field: Field, value: string) => void edit({ ...m.draft, subject: text("subject"), body: text("body"), [field]: value }, field, value);
+  const write = (field: Field, value: string) => void edit({ ...written, [field]: value }, field);
   const choices = fromChoices(registry, boxSources).filter((a) => a.id === box.id || draftMovable(m, sourceOf(boxSources, a.id).mailbox));
   const keep: MailEvent = { type: "preserveDraft", draftId: m.draftId };
   const undeleted = mail.undeleted.has(box.id);
   const removal = (index: number): MailEvent => ({ type: "removeAsset", assetId: m.draftAttachments[index]?.id ?? "" });
   const editable = box.can({ type: "editDraft", content: m.draft });
-  const settling = (typed.subject !== undefined && typed.subject !== m.draft.subject) || (typed.body !== undefined && typed.body !== m.draft.body);
   const attachmentsValid = sendableAttachments(m.draftAttachments);
   const ready = !settling && attachmentsValid && recipientsValid(m.draft) && box.can({ type: "confirmVisibleSend", revision: m.revision });
+  const send = ready ? () => void mail.confirmSend(box.id, m.revision) : undefined;
+  const unkept = mail.unkept.get(box.id) === m.revision;
   const retry = undeleted ? throwAway : keep;
+  const retryDraft = () => {
+    if (unstored) return editable ? () => void edit(written) : undefined;
+    if (unkept) return send;
+    return attachmentsValid && box.can(retry) ? () => void (undeleted ? discard(box) : box.send(keep)) : undefined;
+  };
   const chooser = (choice: ComposeChoice) => offered(box, { type: "openChooser", choice });
   const stopChoosing = () => { setRefused(false); offered(box, { type: "closeChooser" })?.(); };
   const choose = async (item: SavedPreview) => setRefused(!(await mail.attach(box.id, item.file)));
@@ -218,18 +233,20 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
       to={toList} cc={ccList} bcc={bccList}
       ccOpen={showsCopies(m)} onOpenCc={offered(box, { type: "showCopies" })}
       onAddRecipient={box.can({ type: "openChooser", choice: "PickTo" }) ? (field) => chooser(pickers[field])?.() : undefined}
-      onRemoveRecipient={editable ? (field, index) => void edit(without({ ...m.draft, subject: text("subject"), body: text("body") }, field, index)) : undefined}
+      onRemoveRecipient={editable ? (field, index) => void edit(without(written, field, index)) : undefined}
       subject={text("subject")} onSubjectChange={editable ? (value) => write("subject", value) : undefined}
       body={text("body")} onBodyChange={editable ? (value) => write("body", value) : undefined}
       attachments={attachments}
       onRemoveAttachment={editable ? (index) => offered(box, removal(index))?.() : undefined}
       sendStatus={statusOf(m)}
-      onSend={ready ? () => void mail.confirmSend(box.id, m.revision) : undefined}
-      onDiscard={offered(box, throwAway) && (() => void discard(box))}
+      onSend={send}
+      onDiscard={offered(box, throwAway) && (() => void ended(discard(box)))}
       draftError={!attachmentsValid ? "Remove any unsupported or duplicate files. Email can send up to 10 attachments." :
+        unstored ? "The tablet couldn’t keep your latest changes. They’re still here, so try again." :
+        unkept ? "This email wasn’t sent because the tablet couldn’t keep a copy. Try Send again." :
         m.draftStorage !== "DraftStoreFailed" ? undefined : undeleted ? "This email couldn’t be deleted from Drafts." : keptOnTablet(mail.unsendable.get(box.id) ?? []) ?? "This email couldn’t be saved to Drafts."}
-      onRetryDraft={attachmentsValid && box.can(retry) ? () => void (undeleted ? discard(box) : box.send(keep)) : undefined}
-      onBack={leavable(box) ? () => void leave(box) : undefined}
+      onRetryDraft={retryDraft()}
+      onBack={leavable(box) ? () => void back() : undefined}
       onAttach={{ camera: mail.camera && editable ? () => void mail.capture(box.id) : undefined, photos: chooser("ChoosePhoto"), file: chooser("ChooseFile") }}
       {...frame}
       onClose={close} />

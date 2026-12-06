@@ -168,20 +168,21 @@ function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 }
 
 function discoverExpectedWorkspacePackages(rootDir: string): readonly string[] {
-  const names: string[] = [];
+  const dirs: string[] = [];
   for (const container of ["apps", "packages"] as const) {
     const dir = path.join(rootDir, container);
     if (!fs.existsSync(dir)) continue;
-    const entries = fs
-      .readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const manifestPath = path.join(dir, entry.name, "package.json");
-      if (!fs.existsSync(manifestPath)) continue;
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { readonly name?: string };
-      names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : `${container}/${entry.name}`);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.push(`${container}/${entry.name}`);
     }
+  }
+  if (fs.existsSync(path.join(rootDir, "vibestack/studio/package.json"))) dirs.push("vibestack/studio");
+  const names: string[] = [];
+  for (const rel of dirs.sort((a, b) => a.localeCompare(b))) {
+    const manifestPath = path.join(rootDir, rel, "package.json");
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { readonly name?: string };
+    names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : rel);
   }
   return names;
 }
@@ -1714,9 +1715,15 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
   });
 
   test("deploy rejects conflicting flags and verify-live probes API and web endpoints", async () => {
-    const conflict = createRecorder();
-    expect(await runCli({ argv: ["deploy", "--dry-run", "--destroy", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: conflict.io })).toBe(2);
-    expect(parseJson(conflict.out())).toMatchObject({ ok: false, command: "deploy" });
+    for (const conflictArgv of [
+      ["deploy", "--dry-run", "--destroy", "--json"],
+      ["deploy", "--dry-run", "--verify", "--json"],
+      ["deploy", "--destroy", "--verify", "--json"],
+    ]) {
+      const conflict = createRecorder();
+      expect(await runCli({ argv: conflictArgv, commands, rootDir: templateRoot, cwd: templateRoot, io: conflict.io })).toBe(2);
+      expect(parseJson(conflict.out())).toMatchObject({ ok: false, command: "deploy" });
+    }
 
     const emptyStage = createRecorder();
     expect(await runCli({ argv: ["deploy", "--stage", "   ", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyStage.io })).toBe(2);
@@ -3338,6 +3345,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
           host: { kind: "string" },
           ios: { kind: "boolean" },
           android: { kind: "boolean" },
+          capacitor: { kind: "boolean" },
           target: { kind: "string" },
           https: { kind: "boolean" },
         },

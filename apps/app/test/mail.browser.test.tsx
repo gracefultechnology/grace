@@ -6,7 +6,7 @@ import { act } from "react";
 import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { type Accounts, type Event as AccountEvent, Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
-import { addAccount, goBack, initial } from "../gen/app__accounts.ts";
+import { addAccount, goBack, initial, parseState as parseAccounts } from "../gen/app__accounts.ts";
 import { tabUrl } from "../gen/app__browser.ts";
 import { approveSave, create, initial as emptyOccurrence, noDetails, noIdentity, save } from "../gen/app__calendar.ts";
 import { bindCalendar, initial as emptyCalendar, publishOccurrence, type CalendarView } from "../gen/app__calendarView.ts";
@@ -49,11 +49,23 @@ function kept(): Accounts {
   return connected(addAccount(goBack(connected(initial, "Gmail", gmail, "Gmail"), "AccountPerson"), "AccountPerson"), "Outlook", outlook, "Outlook");
 }
 
+const refusing = (refuses: (key: string, value: string) => boolean) => {
+  const original: unknown = Reflect.get(Storage.prototype, "setItem");
+  const write = (store: Storage, key: string, value: string) => { if (typeof original === "function") Reflect.apply(original, store, [key, value]); };
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (refuses(key, value)) throw new DOMException("The store is full", "QuotaExceededError");
+    write(this, key, value);
+  });
+  onTestFinished(() => full.mockRestore());
+  return full;
+};
+
 async function start(withAccounts = true, tabletCalendar?: CalendarView) {
   const { secret, credentialId } = await Effect.runPromise(Effect.provide(signIn(cloud, withAccounts), client));
   const digest = async (purpose: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(purpose + credentialId))), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const scope = { accountId: credentialId, owner: await digest("files/owner"), session: await digest("files/session") };
   let signedIn = false;
+  let network: (url: URL, method: string) => Promise<Response> | undefined = () => undefined;
   const fetchOriginal = window.fetch.bind(window);
   const browserSession = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
@@ -75,7 +87,9 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
     localStorage.setItem("accounts", JSON.stringify(kept()));
   }
   const connectivity = vi.spyOn(window.navigator, "onLine", "get");
-  const open = () => ManagedRuntime.make(application(undefined, undefined, { url: cloud, key: secret }));
+  const reached: typeof window.fetch = (input, init) =>
+    network(new URL(input instanceof Request ? input.url : input, location.href), init?.method ?? "GET") ?? window.fetch(input, init);
+  const open = () => ManagedRuntime.make(Layer.provide(application(undefined, undefined, { url: cloud, key: secret }), Layer.succeed(FetchHttpClient.Fetch, reached)));
   let runtime = open();
   let view = tabletView(runtime);
   onTestFinished(() => view.dispose());
@@ -86,10 +100,18 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
     await forgotten(scope.owner);
     localStorage.clear();
   });
+  const restart = async (between: () => void) => {
+    await view.dispose();
+    between();
+    runtime = open();
+    view = tabletView(runtime);
+    await view.render();
+  };
   return {
     secret,
+    restart,
+    network: (fault: typeof network = () => undefined) => { network = fault; },
     restartFromEarlierMailbox: async (account: number) => {
-      await view.dispose();
       const key = `mail/${account}`;
       const raw = localStorage.getItem(key);
       if (raw === null) throw new Error("Missing the saved mailbox");
@@ -98,10 +120,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       const { draftsTotal: _, bill: _bill, ...earlier } = box;
       expect(box.messageRef).not.toBe("");
       const oldBill = { ref: "prior-invoice", origin: "https://billing.example", account: "prior-utility", confirmed: true };
-      localStorage.setItem(key, JSON.stringify({ ...earlier, bill: oldBill }));
-      runtime = open();
-      view = tabletView(runtime);
-      await view.render();
+      await restart(() => localStorage.setItem(key, JSON.stringify({ ...earlier, bill: oldBill })));
       const restored = await runtime.runPromise(Effect.gen(function*() {
         const mail = yield* (yield* Instances).mail(account);
         return yield* mail.get();
@@ -396,7 +415,7 @@ it("See all my email in one place", async () => {
   await click(page.getByRole("button", { name: "Open" }));
   await expect.element(page.getByRole("heading", { name: "Visit form.pdf" })).toBeVisible();
   await expect.poll(() => document.querySelector("object[type='application/pdf']")?.getAttribute("data")).toMatch(/^data:application\/pdf;base64,JVBERi/);
-  await expect.element(page.getByText("Page 1 of 2")).toBeVisible();
+  await expect.element(page.getByText("2 pages")).toBeVisible();
   await click(page.getByRole("button", { name: "Save to Files" }));
   await expect.element(page.getByText("Saved to Files").first()).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Main St Clinic’s email" }));
@@ -621,6 +640,11 @@ it("Write or reply and confirm before sending", async () => {
   await writeTo("Susan");
   await act(() => userEvent.fill(subject(), "Sunday"));
   await act(() => userEvent.fill(words(), "See you on Sunday."));
+  for (const extra of ["ann@family.test", "ben@family.test", "cleo@family.test", "dan@family.test"]) {
+    await click(page.getByRole("button", { name: "Add to To" }));
+    await act(() => userEvent.fill(page.getByRole("searchbox"), extra));
+    await click(page.getByRole("button", { name: extra, exact: true }));
+  }
   await click(page.getByRole("button", { name: "Add", exact: true }));
   await click(page.getByRole("button", { name: "Add to Bcc" }));
   await expect.element(page.getByRole("heading", { name: "Who should get a hidden copy?" })).toBeVisible();
@@ -633,6 +657,8 @@ it("Write or reply and confirm before sending", async () => {
   await expect.element(page.getByRole("button", { name: "Remove Joan" })).toBeVisible();
   await click(page.getByRole("button", { name: "Send" }));
   await expect.poll(async () => (await sent("Sunday")).map((m) => [m.from, m.bcc])).toEqual([[outlook, ["joan@family.test"]]]);
+  // spec/app/accounts.md, "A new email comes from the account last used with that person, else the most used"
+  await expect.poll(() => parseAccounts(JSON.parse(localStorage.getItem("accounts") ?? "null"))?.accounts.map((a) => [a.address, a.sent])).toEqual([[gmail, 1], [outlook, 1]]);
 
   // spec/app/email.md, "Attachment actions preserve exact asset and message identity"
   await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
@@ -937,16 +963,117 @@ it('Settle a hidden mailbox send (spec/app/mailboxes.md, "A switched-off or remo
 }, 120_000);
 
 it('Review an unsent reply (spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry")', async () => {
-  const { secret, host, company, restartFromEarlierMailbox } = await start();
+  const { secret, host, company, network, restartFromEarlierMailbox } = await start();
   await replyToClinic();
-  await act(() => userEvent.fill(words(), "Please call me tomorrow."));
   const send = page.getByRole("button", { name: "Send", exact: true });
   const operations = async () => (await company()).changes.filter((c) => c.receipt.kind === "send");
-  const previous = (await operations()).length;
-  await Effect.runPromise(Effect.provide(outage(cloud, secret, true), client));
+  const title = "Re: Reminder: your appointment tomorrow at 10 am";
+  const sentCopies = async () => (await company()).boxes.flatMap((box) => box.mail).filter((message) => message.subject === title && message.labels.includes("SENT"));
+  const state = () => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"));
+  const back = page.getByRole("button", { name: "Back to Main St Clinic’s email" });
+  const notice = page.getByText(/the tablet couldn’t keep a copy/);
+  const retry = page.getByRole("button", { name: "Try again" });
+  const full = refusing((key) => key === "mail/1");
+  // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
+  await act(() => userEvent.fill(words(), "Please call me tomorrow."));
+  await expect.element(page.getByText(/couldn’t keep your latest changes/)).toBeVisible();
+  await click(back);
+  await expect.element(words()).toHaveValue("Please call me tomorrow.");
+  full.mockRestore();
+  await click(retry);
+  await expect.poll(() => state()?.draft.body).toBe("Please call me tomorrow.");
+  await expect.element(page.getByText(/couldn’t keep your latest changes/)).not.toBeInTheDocument();
+  const shut = refusing((key) => key === "mail/1");
   await click(send);
-  await expect.element(page.getByText(/The email wasn’t sent/)).toBeVisible();
-  expect(await operations()).toHaveLength(previous);
+  await expect.element(notice).toBeVisible();
+  expect(await operations()).toEqual([]);
+  shut.mockRestore();
+  const issuing = refusing((key, value) => key === "mail/1" && value.includes('"sendStatus":"Sending"'));
+  await click(retry);
+  await expect.poll(async () => (await operations()).map((c) => c.receipt.state)).toEqual(["prepared"]);
+  await expect.element(notice).toBeVisible();
+  await expect.element(send).toBeEnabled();
+  expect(await sentCopies()).toEqual([]);
+  issuing.mockRestore();
+  const stuck = refusing((key, value) => key === "mail/1" && !value.includes('"sendStatus":"Reviewing"'));
+  await click(send);
+  await expect.poll(() => state()?.sendStatus).toBe("Reviewing");
+  await expect.poll(() => stuck.mock.results.some((result) => result.type === "throw")).toBe(true);
+  await expect.element(send).toBeDisabled();
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(back).not.toBeInTheDocument();
+  stuck.mockRestore();
+  await host("Offline");
+  await host("Online");
+  await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(1);
+  expect(await operations()).toHaveLength(1);
+  await expect.poll(() => state()?.outbox, { timeout: 15_000 }).toEqual([]);
+  const replyAgain = async (body: string) => {
+    await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
+    await click(page.getByRole("button", { name: "Reply" }));
+    await act(() => userEvent.fill(words(), body));
+  };
+  // spec/app/email.md, "A draft is editable and a reply stays attached to its source message"
+  await replyAgain("I’ll bring my daughter.");
+  let answer: () => void = () => undefined;
+  const waiting = new Promise<void>((resolve) => { answer = resolve; });
+  const preparing: string[] = [];
+  network((url, method) => {
+    if (method !== "GET" || !url.pathname.endsWith("/read")) return undefined;
+    preparing.push(url.pathname);
+    return waiting.then(() => { network(); return fetch(url, { headers: { authorization: `Bearer ${secret}` } }); });
+  });
+  await click(send);
+  await expect.poll(() => preparing.length).toBeGreaterThan(0);
+  await expect.element(back).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Close Email", exact: true }));
+  answer();
+  await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(2);
+  await expect.poll(() => state()?.sendStatus).toBe("Sent");
+  await click(page.getByRole("button", { name: /^Email/ }));
+  await replyAgain("Please save me a seat.");
+  // spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"
+  network(() => Promise.resolve(new Response("<h1>Sign in to this Wi-Fi</h1>", { headers: { "content-type": "text/html" } })));
+  await click(send);
+  await expect.poll(() => state()?.outbox.map((q) => q.status)).toEqual(["Waiting"]);
+  network();
+  await host("Offline");
+  await host("Online");
+  await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(3);
+  await expect.poll(() => state()?.outbox, { timeout: 15_000 }).toEqual([]);
+  await host("Offline");
+  await replyAgain("This one is refused.");
+  await click(send);
+  await writeTo("Susan");
+  await act(() => userEvent.fill(subject(), "Behind it"));
+  await click(send);
+  await expect.poll(() => state()?.outbox.map((q) => q.status)).toEqual(["Waiting", "Waiting"]);
+  network((url, method) => method === "GET" && url.pathname.endsWith("/read") ? Promise.resolve(Response.json({ error: "provider_invalid_response" }, { status: 502 })) : undefined);
+  await host("Online");
+  await expect.poll(() => state()?.outbox.map((q) => q.snapshot.content.body), { timeout: 15_000 }).toEqual(["This one is refused."]);
+  for (let tried = 0; tried < 40 && state()?.outbox[0]?.status === "Waiting"; tried += 1) {
+    await host("Offline");
+    await host("Online");
+    await company();
+  }
+  await expect.poll(() => state()?.outbox.map((q) => [q.status, q.evidence]), { timeout: 15_000 }).toEqual([["DispatchFailed", "unavailable:502"]]);
+  network();
+  expect(await sentCopies()).toHaveLength(3);
+  await replyAgain("And please bring the form.");
+  const unsaved = refusing((key, value) => key === "mail/1" && value.includes('"sendStatus":"Sent"'));
+  await click(send);
+  await expect.poll(sentCopies).toHaveLength(4);
+  expect(state()).toMatchObject({ sendStatus: "Sending" });
+  await expect.poll(() => unsaved.mock.results.some((result) => result.type === "throw")).toBe(true);
+  await click(email(/Prize Desk/));
+  await expect.element(page.getByRole("heading", { name: "A message for Grace" })).not.toBeInTheDocument();
+  unsaved.mockRestore();
+  await host("Offline");
+  await host("Online");
+  await expect.poll(state, { timeout: 15_000 }).toMatchObject({ sendStatus: "Sent", sendResultSaved: true });
+  expect(await sentCopies()).toHaveLength(4);
+  const previous = (await operations()).length;
+  await replyAgain("Please call me tomorrow.");
   await Effect.runPromise(Effect.provide(outage(cloud, secret, false, "dispatch"), client));
   await act(() => userEvent.fill(words(), "Please call me this afternoon."));
   await click(send);
@@ -963,9 +1090,9 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   await host("Online");
   await expect.poll(async () => (await company()).sendLookups.includes("missing")).toBe(true);
   await expect.element(send).toBeDisabled();
-  expect((await company()).boxes.flatMap((box) => box.mail).filter((message) => message.subject === "Re: Reminder: your appointment tomorrow at 10 am" && message.labels.includes("SENT"))).toHaveLength(0);
+  expect(await sentCopies()).toHaveLength(4);
   expect(await operations()).toHaveLength(previous + 1);
-});
+}, 300_000);
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
@@ -1026,7 +1153,8 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
 });
 
 it("Delete a message and recover it safely", async () => {
-  const { company } = await start();
+  const { secret, company, restart } = await start();
+  const provider = (fault?: "changeResponse" | "itemChanged") => Effect.runPromise(Effect.provide(outage(cloud, secret, false, fault), client));
   const prize = email(/Prize Desk/);
   const undo = page.getByRole("button", { name: "Undo" });
   const openDeletedMessage = async () => {
@@ -1039,6 +1167,44 @@ it("Delete a message and recover it safely", async () => {
   const labels = async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.externalId === "instruction").map((m) => m.labels.filter((l) => l !== "UNREAD")));
   await click(page.getByRole("button", { name: /^Email/ }));
   await expect.element(prize).toBeVisible();
+
+  // spec/app/email.md, "Each search or content read needs current access and the user's choice"
+  await provider("itemChanged");
+  await click(prize);
+  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect.element(page.getByText(/Sign in again/)).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+
+  // spec/app/email.md, "Selected-message changes update the same canonical record and invalidate stale actions"
+  const restoreFromTrash = async (trashes: number) => {
+    await click(page.getByRole("button", { name: /^Email/ }));
+    await click(row("Trash"));
+    await expect.element(prize).toBeVisible();
+    expect((await company()).changes.filter((c) => c.receipt.kind === "trash")).toHaveLength(trashes);
+    await opened(/Prize Desk/, "A message for Grace");
+    await click(page.getByRole("button", { name: "Restore" }));
+    await expect.poll(labels).toEqual([["INBOX"]]);
+    await click(row("All inboxes"));
+    await expect.element(prize).toBeVisible();
+  };
+  await provider();
+  await opened(/Prize Desk/, "A message for Grace");
+  await provider("changeResponse");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.poll(labels).toEqual([["TRASH"]]);
+  await expect.poll(() => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"))?.messages.find((r) => r.identity.ref === "instruction")?.status).toBe("ChangeUnknown");
+  await restart(() => localStorage.removeItem("held/1"));
+  await provider();
+  await restoreFromTrash(1);
+
+  await opened(/Prize Desk/, "A message for Grace");
+  const unclaimed = refusing((key) => key === "changes/1");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.poll(() => unclaimed.mock.results.some((result) => result.type === "throw")).toBe(true);
+  expect(await labels()).toEqual([["INBOX"]]);
+  await restart(() => unclaimed.mockRestore());
+  await expect.poll(labels, { timeout: 15_000 }).toEqual([["TRASH"]]);
+  await restoreFromTrash(2);
 
   // spec/app/emailItem.md, "Only an authorized current selection can begin a provider mutation"
   await opened(/Prize Desk/, "A message for Grace");

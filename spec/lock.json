@@ -114,8 +114,8 @@
         "e3e4e0876a6d"
       ],
       "Story: Choose what each email brings and take it off the tablet / A new email comes from the account last used with that person, else the most used": [
-        "5d36cfe5832f",
-        "243c430e4020",
+        "18da2f20dd5a",
+        "f4d0e8a9dc77",
         "472934334829"
       ],
       "Story: Choose what each email brings and take it off the tablet / Simulation samples cover sign-in answers": [
@@ -1722,7 +1722,7 @@
       "Story: Connect the mailbox I choose / Official authentication binds the chosen identity and the current request": [
         "a522df3becc5",
         "df280ffa58b8",
-        "d11a877d01d3"
+        "e347a45bedd8"
       ],
       "## Story: Read an email and its original attachment": [
         "dd02d220cf29"
@@ -1730,27 +1730,27 @@
       "Story: Read an email and its original attachment / Each search or content read needs current access and the user's choice": [
         "6acf3fec4c73",
         "c13f06d11cd5",
-        "ee5eff8ec30c"
+        "e73b17d146a3"
       ],
       "Story: Read an email and its original attachment / Grace's mail actions run the person's own guards and never approve, send, delete for good or open a link": [
         "0af4ce43b62a",
         "cc6b03b943d8",
-        "3b8a080ece9f"
+        "a4c78b4349d4"
       ],
       "Story: Read an email and its original attachment / Switching folders clears the old query and starts a scoped listing": [
         "d3d8a22a0815",
         "d04406b46712",
-        "7d1caa2a0f23"
+        "17851602c143"
       ],
       "Story: Read an email and its original attachment / Drafts shows the provider's count of saved drafts, whichever folder is open": [
         "fdb2ad7c8718",
         "734a59cd6e00",
-        "12bde5103704"
+        "ef38a1683a00"
       ],
       "Story: Read an email and its original attachment / Selected-message changes update the same canonical record and invalidate stale actions": [
         "bd32b359ab03",
         "1bdca33b2952",
-        "7906be275fc3"
+        "b8a925d72d9b"
       ],
       "Story: Read an email and its original attachment / A bill handoff retains verified source identity and never starts a payment": [
         "16a8d71cd93d",
@@ -1771,54 +1771,54 @@
         "485d3746bd30"
       ],
       "Story: Write or reply and confirm before sending / A draft is editable and a reply stays attached to its source message": [
-        "25df6ce4bfe5",
-        "62e39d361cdf",
+        "5be8a982ffe5",
+        "2bc26485ccec",
         "eb29e06f994d"
       ],
       "Story: Write or reply and confirm before sending / The composer remembers who she is choosing for, Cc and Bcc, and where she attaches from": [
         "7570e42349fe",
         "79b7f2adb112",
-        "24250b30321e"
+        "9fea46cffb26"
       ],
       "Story: Write or reply and confirm before sending / A reply is addressed to the selected message's verified reply-to": [
         "32846409d6a5",
         "f617b83e2c34",
-        "bd1742dd3d1f"
+        "34a5e0841810"
       ],
       "Story: Write or reply and confirm before sending / Grace's reply is a draft that only the person can approve and send": [
         "2a59b30dfb9c",
         "932aae4e8aca",
-        "bb4a0d2d3734"
+        "a29556ba4162"
       ],
       "Story: Write or reply and confirm before sending / Only the current approved draft may dispatch and an unknown send cannot retry": [
         "bdf0301e34bd",
         "347b424ef65b",
-        "3a7fb5c14ad3"
+        "29489a5adf26"
       ],
       "Story: Write or reply and confirm before sending / An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online": [
-        "5f986383459a",
+        "3f566d3eb426",
         "331cf19e3f9a",
-        "f0cea0f9ecae"
+        "55234114bb57"
       ],
       "Story: Write or reply and confirm before sending / The visible Send button approves exactly the composer the user sees": [
         "c5c43f1922b2",
         "4ad0f534d1af",
-        "bd1742dd3d1f"
+        "34a5e0841810"
       ],
       "Story: Write or reply and confirm before sending / Back preserves the exact draft and storage failure leaves it recoverable": [
         "8d6ef863d1ce",
         "d85c87a6f943",
-        "6acb6b8343b6"
+        "92908af3e32a"
       ],
       "Story: Write or reply and confirm before sending / Back and Close keep a composer worth keeping and close an empty one": [
         "5a22a107abbe",
         "4193dc86b0db",
-        "bd1742dd3d1f"
+        "34a5e0841810"
       ],
       "Story: Write or reply and confirm before sending / Sending or discarding retires the completed draft revision without hiding newer work": [
         "9a7d5caab769",
         "953e1aa30608",
-        "a551cd53b2dd"
+        "fad25f89d1c0"
       ],
       "Story: Write or reply and confirm before sending / Sending a saved draft takes it out of Drafts": [
         "23fad0291cc8",
@@ -1828,7 +1828,7 @@
       "Story: Write or reply and confirm before sending / Attachment actions preserve exact asset and message identity": [
         "304677ba9e40",
         "58943c37e781",
-        "12bde5103704"
+        "ef38a1683a00"
       ],
       "Story: Write or reply and confirm before sending / A saved photo goes to Photos and any other saved attachment to Documents": [
         "b55e1a81b84b",
@@ -1838,12 +1838,12 @@
       "Story: Write or reply and confirm before sending / A mailbox is valid when it meets every rule above": [
         "9d4f46665bde",
         "b9adbd4a4113",
-        "62f4dc0c10e5"
+        "896a0bf924ef"
       ],
       "Story: Write or reply and confirm before sending / Simulation samples cover message and attachment lifecycles": [
         "0e555d888045",
         "05f6ff80ef47",
-        "8165b459046b"
+        "7e979242bc5b"
       ],
       "Story: Write or reply and confirm before sending / Grace's routed mail actions bind only admitted mailbox steps": [
         "e3b0c44298fc",
@@ -2119,32 +2119,32 @@
       "Story: Open the same task from any surface / Domain projections retain the same task subject": [
         "07f6f99ad2c4",
         "9965aa268350",
-        "6b52512b926f"
+        "894a00988b53"
       ],
       "Story: Open the same task from any surface / Owner changes cancel pending handoffs but preserve references to unresolved commitments": [
         "0297d2b8da3c",
         "0c38412ddc9a",
-        "49e9c5cc88a5"
+        "e373082cba0d"
       ],
       "Story: Open the same task from any surface / Selecting a task records its source and waits for the canonical durable mapping": [
         "8eb2ee0d538a",
         "2aa0b6b7536f",
-        "49e9c5cc88a5"
+        "e373082cba0d"
       ],
       "Story: Open the same task from any surface / One task subject resolves to exactly one commitment record across all entry points": [
         "632700da2de4",
         "d142c1d24d91",
-        "49e9c5cc88a5"
+        "e373082cba0d"
       ],
       "Story: Open the same task from any surface / A resolved task is presented only in the still-current source context": [
         "e0adbd0f9f67",
         "08ab999890fe",
-        "e4775f05b17a"
+        "1a61803e8db9"
       ],
       "Story: Open the same task from any surface / Canceling a handoff does not delete a commitment record": [
         "e3b0c44298fc",
         "0ca2fc56382b",
-        "59e06ce448cc"
+        "e6e70b59d7c9"
       ],
       "## Story: Start paying a bill from the bill itself": [
         "c0fd142b9af1"
@@ -2152,7 +2152,7 @@
       "Story: Start paying a bill from the bill itself / Help me pay this bill shows only on a verified bill with no payment made, under way or unsure": [
         "79136c2d0e13",
         "2ce43f639929",
-        "f218d2f29d0b"
+        "0d7047c8ba94"
       ],
       "## Story: Return to the task and see its actual result": [
         "9840c4554825"
@@ -2160,17 +2160,17 @@
       "Story: Return to the task and see its actual result / Every source displays only the result of its matching commitment": [
         "62e7560ad6e2",
         "1528bc6d615b",
-        "b8d5f8108a25"
+        "1437aa2f805a"
       ],
       "Story: Return to the task and see its actual result / Every source of one subject shows the same one result line, drawn from its commitment": [
         "5fa8799d5630",
         "7f7c7cfbbc3b",
-        "14bf5bc0e2ff"
+        "780663123e18"
       ],
       "Story: Return to the task and see its actual result / Every entry point of one subject reaches the one commitment kept for it, and no other subject shares its record": [
         "32ec41d7fc53",
         "af456cf48d6c",
-        "b8984fca415c"
+        "ab24bc1c31c4"
       ],
       "## Story: Keep my private screens to myself while I share my screen": [
         "65c3d14bf607"
@@ -2186,7 +2186,7 @@
       "Story: Share the photo I am viewing through my chosen mailbox / Photos closes the preview only when Email accepts that exact photo into a new draft": [
         "676ec0922bf2",
         "012b0a18b3de",
-        "a4713bb038b9"
+        "1cebfff68674"
       ],
       "## Story: Open a link from an email in my browser": [
         "acab52aea645"
@@ -2194,7 +2194,7 @@
       "Story: Open a link from an email in my browser / A link Email released opens in a new Browser tab, and no other link does": [
         "a22eb883ed68",
         "cd5bd23616fc",
-        "d67883bf4e37"
+        "32bb46da4dba"
       ],
       "## Story: Open an event from Home": [
         "2b25b360349a"
@@ -2202,7 +2202,7 @@
       "Story: Open an event from Home / A Home event row opens its own occurrence in Calendar, and a stale row opens nothing": [
         "878053f40ffe",
         "99d9577a3009",
-        "06c409209c7b"
+        "8c485d703804"
       ],
       "## Story: Close an app without losing what I was doing": [
         "7b5099416133"
@@ -2210,7 +2210,7 @@
       "Story: Close an app without losing what I was doing / Close lets the visible app put its own state away before going Home": [
         "328aede497ea",
         "838152e9182c",
-        "035da5c604bf"
+        "aa2aa87633a7"
       ]
     },
     "spec/app/websiteRequests.md": {
@@ -2349,7 +2349,7 @@
       "Story: Leave and return without hidden work / A released email link opens Browser and its fresh tab together": [
         "d231180dd21d",
         "182b9dafd61a",
-        "735fb5a988b1"
+        "a344787661c7"
       ],
       "Story: Leave and return without hidden work / Conversation input and geometry use the same owned assistant state": [
         "48fd0c8538ab",
@@ -2608,17 +2608,17 @@
       "Story: See all my email in one place / The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new": [
         "027851aa74f1",
         "8da5137e0ae4",
-        "febf5faea83c"
+        "b3c31c47a70e"
       ],
       "Story: See all my email in one place / A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new": [
         "c58244cb6305",
         "6f0c63cf6ca9",
-        "3d3e38a55bd0"
+        "158868aefea7"
       ],
       "Story: See all my email in one place / All inboxes is the union of the shown accounts’ inboxes": [
         "c214f2e6a49f",
         "c93f3ca30b73",
-        "73e1501ebdf5"
+        "b3a260e6e7b4"
       ],
       "Story: See all my email in one place / Drafts counts the shown accounts’ saved drafts": [
         "95862220f229",
@@ -2633,7 +2633,7 @@
       "Story: See all my email in one place / Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder": [
         "48732a398736",
         "779676f1cc04",
-        "d73e66a350c0"
+        "20085abc2581"
       ],
       "Story: See all my email in one place / Each account’s banner shows its own state, and offline is not a broken account": [
         "1007cee43a31",
@@ -2643,7 +2643,7 @@
       "Story: See all my email in one place / Grace is shown only what Margaret can see": [
         "d6f709764fb7",
         "8beb0834c22c",
-        "3a732c808b5f"
+        "1144f9345a49"
       ],
       "Story: See all my email in one place / Grace is told what Margaret did with her email, and being told authorizes nothing": [
         "3f3aacbe007b",
@@ -2653,7 +2653,7 @@
       "Story: See all my email in one place / A switched-off or removed account shows nothing anywhere": [
         "37dcfae53c0c",
         "4d481d69c7fa",
-        "24ea7ad82a09"
+        "433deb8cf767"
       ],
       "## Story: Send from the right address": [
         "351e255b9b7a"
@@ -2661,7 +2661,7 @@
       "Story: Send from the right address / From offers each account that has Email on and can send": [
         "fca29a246174",
         "4633cadb473f",
-        "fbfb074b7400"
+        "ccdd461a54d2"
       ],
       "Story: Send from the right address / Writing starts at Who is it to?, and Cc and Bcc show once opened or used": [
         "4a438397cabb",
@@ -2671,12 +2671,12 @@
       "Story: Send from the right address / Changing From moves a draft never saved, whole and unapproved, and a saved draft stays": [
         "5617ac9e3915",
         "604e9491f77c",
-        "52bb4ea2e211"
+        "738dda6b9991"
       ],
       "Story: Send from the right address / Simulation samples are real mailboxes and registries": [
         "0508ae7d8dd5",
         "cbcf1d07f0ce",
-        "eb05484231ab"
+        "8d34d9069639"
       ]
     },
     "spec/app/proposal.md": {
@@ -2828,7 +2828,7 @@
       "Story: Ask Grace to put an email’s appointment in my calendar / Samples are real calendars, mailboxes and questions": [
         "b3ae421c8c85",
         "d75333020437",
-        "72b5433192d0"
+        "f44794ba4031"
       ]
     },
     "spec/app/agentActions.md": {
@@ -2841,22 +2841,22 @@
       "Story: Ask Grace to help with my email / Only Margaret's own current turn makes Grace act, on any screen": [
         "fd3699ef2f02",
         "e4b4748b87d1",
-        "69858444c0f5"
+        "8129fc07bd93"
       ],
       "Story: Ask Grace to help with my email / Grace's email actions go to that account's mailbox and pass its own guard": [
         "b089ca800a48",
         "e8ab7666dd49",
-        "197767732181"
+        "2985fcea0be9"
       ],
       "Story: Ask Grace to help with my email / Grace changes the folder or the inbox only to one Margaret can see": [
         "84a3e3f50a95",
         "8d1a285196e7",
-        "7073c00ef6cf"
+        "0d24221860c5"
       ],
       "Story: Ask Grace to help with my email / Grace opens a setting, and points only at what is on the screen": [
         "e194d860e717",
         "254802b09b11",
-        "1fa0536cc8ac"
+        "fac264635321"
       ],
       "## Story: Ask Grace about my calendar": [
         "8f243fc97a87"
@@ -2864,22 +2864,22 @@
       "Story: Ask Grace about my calendar / Grace only asks about a calendar that shows, with a question that calendar would take": [
         "d846e9606453",
         "9ac842dd906d",
-        "563835870cc5"
+        "29fa64df4794"
       ],
       "Story: Ask Grace about my calendar / An appointment from an email is asked only as the calendar rules allow": [
         "51b0db00f5e5",
         "74fd5f7e8707",
-        "dc9993ad1489"
+        "406a378f4b24"
       ],
       "Story: Ask Grace about my calendar / Her yes is taken only for a question waiting on her, and her No drops it": [
         "295119a041c8",
         "262df57ec953",
-        "7cd7dee1aece"
+        "d262ef1e31a9"
       ],
       "Story: Ask Grace about my calendar / Samples are the tablet as Margaret reads, asks, agrees and switches a calendar off": [
         "ad45b0f8a41b",
         "501d08406611",
-        "eb0e9f48167e"
+        "a27a42182087"
       ]
     },
     "spec/app/billKind.md": {

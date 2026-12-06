@@ -43,8 +43,7 @@ export default {
         "emulators/index.ts",
         "emulators/test/*.test.ts",
         "vibestack/remote-cache.ts",
-        "vibestack/*/test/*.test.ts",
-        "vibestack/testing/test/fixture/*/src/*.{schema,contract}.{ts,vibe}"
+        "vibestack/*/test/*.test.ts"
       ],
       "project": [
         "vibestack/**/*.{ts,tsx,vibe,vibex}",
