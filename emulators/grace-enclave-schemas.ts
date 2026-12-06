@@ -284,6 +284,18 @@ export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
   "letGraceHelpTap",
 ]);
 
+export const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
+  "syncCircle",
+  "syncSetUp",
+  "confirmRingDelivered",
+  "sfuJoined",
+  "tickRing",
+  "confirmMissedPush",
+  "expireInvite",
+  "linkChanged",
+  "reconnectExpired",
+]);
+
 export const CallingBodySchema = Schema.Union([
   bare("syncCircle"),
   act("sfuJoined", { who: NonBlankText }),
@@ -986,19 +998,21 @@ export function signAwsSigV4Headers(input: {
   };
 }
 
-export function mintLiveKitToken(input: {
+const LIVEKIT_TEXT_ENCODER = new TextEncoder();
+
+export async function mintLiveKitToken(input: {
   readonly roomName: string;
   readonly identity: string;
   readonly apiKey?: string;
   readonly apiSecret?: string;
-}): string {
-  const apiKey = input.apiKey ?? "emu-livekit-key";
-  const apiSecret = input.apiSecret ?? "emu-livekit-secret-for-hs256-jwt";
+}): Promise<string> {
+  const issuer = input.apiKey ?? "emu-livekit-key";
+  const signingMaterial = input.apiSecret ?? "emu-livekit-secret-for-hs256-jwt";
   const nowSec = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url");
   const payload = Buffer.from(
     JSON.stringify({
-      iss: apiKey,
+      iss: issuer,
       sub: input.identity,
       iat: nowSec,
       nbf: nowSec,
@@ -1012,6 +1026,15 @@ export function mintLiveKitToken(input: {
     }),
     "utf8",
   ).toString("base64url");
-  const sig = createHmac("sha256", apiSecret).update(`${header}.${payload}`, "utf8").digest("base64url");
-  return `${header}.${payload}.${sig}`;
+  const signingInput = `${header}.${payload}`;
+  const hmacKey = await globalThis.crypto.subtle.importKey(
+    "raw",
+    LIVEKIT_TEXT_ENCODER.encode(signingMaterial),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await globalThis.crypto.subtle.sign("HMAC", hmacKey, LIVEKIT_TEXT_ENCODER.encode(signingInput));
+  const sig = Buffer.from(new Uint8Array(signature)).toString("base64url");
+  return `${signingInput}.${sig}`;
 }

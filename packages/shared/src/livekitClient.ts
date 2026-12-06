@@ -153,8 +153,7 @@ function attachLocalTracks(peer: LiveKitPeerConnectionLike, stream: MediaStream)
   }
 }
 
-function stopStreamTracks(stream: MediaStream | null): void {
-  if (stream === null) return
+function stopStreamTracks(stream: MediaStream): void {
   for (const track of stream.getTracks()) track.stop()
 }
 
@@ -290,7 +289,7 @@ export function connectLiveKitRoom(options: LiveKitClientOptions): LiveKitRoomSe
           .getUserMedia({ audio: true, video: true })
           .then((stream) => {
             if (disposed) {
-              for (const track of stream.getTracks()) track.stop()
+              stopStreamTracks(stream)
               return
             }
             ownedLocalStream = stream

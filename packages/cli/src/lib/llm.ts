@@ -1,5 +1,5 @@
 import * as Redacted from "effect/Redacted";
-import { resolveCloudflareClefModel } from "./cloudflare-ai.ts";
+import { resolveCloudflareClefModel, stripTrailingSlashes } from "./cloudflare-ai.ts";
 
 export type LlmProvider = "cerebras" | "openai" | "ollama" | "cloudflare-clef" | "cloudflare-qwen";
 
@@ -37,12 +37,6 @@ function parseLlmProvider(raw: string | undefined): LlmProvider {
   throw new Error(
     `Unsupported LLM provider "${raw}". Expected cerebras, openai, ollama, cloudflare-clef, or cloudflare-qwen.`,
   );
-}
-
-function stripTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
-  return value.slice(0, end);
 }
 
 export function resolveLlmConfig(options: {

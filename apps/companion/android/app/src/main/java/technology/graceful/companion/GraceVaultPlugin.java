@@ -6,6 +6,7 @@ import android.hardware.biometrics.BiometricPrompt;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import com.getcapacitor.JSObject;
@@ -14,6 +15,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.spec.KeySpec;
 import javax.crypto.Cipher;
@@ -27,6 +29,7 @@ import javax.crypto.spec.PBEKeySpec;
 public class GraceVaultPlugin extends Plugin {
     private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
     private static final String KEY_ALIAS = "grace_companion_vault_master_v1";
+    private static final String BIOMETRIC_CONFIRM_KEY_ALIAS = "grace_companion_biometric_confirm_v1";
     private static final String PREFS_NAME = "grace_companion_sealed_vault";
 
     private SecretKey ensureMasterKey() throws Exception {
@@ -61,6 +64,44 @@ public class GraceVaultPlugin extends Plugin {
         call.resolve(result);
     }
 
+    private SecretKey ensureBiometricConfirmKey(KeyStore keyStore, boolean recreate) throws Exception {
+        if (recreate && keyStore.containsAlias(BIOMETRIC_CONFIRM_KEY_ALIAS)) {
+            keyStore.deleteEntry(BIOMETRIC_CONFIRM_KEY_ALIAS);
+        }
+        if (keyStore.containsAlias(BIOMETRIC_CONFIRM_KEY_ALIAS)) {
+            KeyStore.Entry entry = keyStore.getEntry(BIOMETRIC_CONFIRM_KEY_ALIAS, null);
+            if (entry instanceof KeyStore.SecretKeyEntry) {
+                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            }
+        }
+        KeyGenerator keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER);
+        KeyGenParameterSpec.Builder builder = new KeyGenParameterSpec.Builder(
+                BIOMETRIC_CONFIRM_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT
+        )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setUserAuthenticationRequired(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG);
+        }
+        keyGen.init(builder.build());
+        return keyGen.generateKey();
+    }
+
+    private BiometricPrompt.CryptoObject createBiometricCryptoObject() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
+        keyStore.load(null);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        try {
+            cipher.init(Cipher.ENCRYPT_MODE, ensureBiometricConfirmKey(keyStore, false));
+        } catch (KeyPermanentlyInvalidatedException invalidated) {
+            cipher.init(Cipher.ENCRYPT_MODE, ensureBiometricConfirmKey(keyStore, true));
+        }
+        return new BiometricPrompt.CryptoObject(cipher);
+    }
+
     @PluginMethod
     public void authenticateBiometric(PluginCall call) {
         String reason = call.getString("reason", "Confirm your identity");
@@ -83,10 +124,29 @@ public class GraceVaultPlugin extends Plugin {
                             call.resolve(cancelled);
                         })
                         .build();
+                BiometricPrompt.CryptoObject cryptoObject = createBiometricCryptoObject();
                 CancellationSignal signal = new CancellationSignal();
-                prompt.authenticate(signal, getContext().getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                prompt.authenticate(cryptoObject, signal, getContext().getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
                     @Override
                     public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult authResult) {
+                        BiometricPrompt.CryptoObject unlocked = authResult.getCryptoObject();
+                        Cipher unlockedCipher = unlocked != null ? unlocked.getCipher() : null;
+                        if (unlockedCipher == null) {
+                            JSObject failed = new JSObject();
+                            failed.put("verified", false);
+                            failed.put("verifiedAtEpochSec", 0);
+                            call.resolve(failed);
+                            return;
+                        }
+                        try {
+                            unlockedCipher.doFinal(new byte[]{1});
+                        } catch (GeneralSecurityException ex) {
+                            JSObject failed = new JSObject();
+                            failed.put("verified", false);
+                            failed.put("verifiedAtEpochSec", 0);
+                            call.resolve(failed);
+                            return;
+                        }
                         JSObject ok = new JSObject();
                         ok.put("verified", true);
                         ok.put("verifiedAtEpochSec", System.currentTimeMillis() / 1000L);

@@ -1,6 +1,7 @@
 import { Option } from "effect";
 import { asRecord, asString, type ParsedRequest } from "vibestack/emulate";
 import {
+  CALL_SERVER_ONLY_EVENTS,
   CALLING_EVENT_TYPES,
   GENESIS_AUDIT_HASH_HEX,
   MIN_WORM_RETENTION_DAYS,
@@ -840,13 +841,13 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
   }
 }
 
-function buildLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSessionInfo, options: GraceEnclaveEmulatorOptions) {
+async function buildLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSessionInfo, options: GraceEnclaveEmulatorOptions) {
   const phase = asString(hh.calling.phase);
   if (phase !== "Ringing" && phase !== "Live") return undefined;
   const callId = typeof hh.calling.callId === "number" ? hh.calling.callId : 1;
   const roomName = `grace-${hh.householdId}-call-${String(callId)}`;
   const url = options.livekitOrigin ?? "wss://livekit.enclave.invalid";
-  const token = mintLiveKitToken({
+  const token = await mintLiveKitToken({
     roomName,
     identity: session.memberId,
     apiKey: options.livekitApiKey,
@@ -856,7 +857,7 @@ function buildLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSession
 }
 
 async function ensureLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSessionInfo, options: GraceEnclaveEmulatorOptions) {
-  const livekit = buildLiveKitMetadata(hh, session, options);
+  const livekit = await buildLiveKitMetadata(hh, session, options);
   if (livekit && options.livekitOrigin) {
     await fetch(new URL("/twirp/livekit.RoomService/CreateRoom", options.livekitOrigin), {
       method: "POST",
@@ -939,7 +940,7 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
 
   if (req.pathname === "/api/product/enclave/calling") {
     if (req.method === "GET") {
-      const livekit = buildLiveKitMetadata(hh, session, options);
+      const livekit = await buildLiveKitMetadata(hh, session, options);
       reply(200, {
         householdId,
         glance: callingGlanceFor(hh.calling),
@@ -951,7 +952,7 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
     if (req.method === "POST") {
       const body = parseBodyOrReject(ctx, decodeCallingBody);
       if (!body) return true;
-      const replyCallingState = (actor: AuditActor, actionCode: string, livekit: ReturnType<typeof buildLiveKitMetadata>) => {
+      const replyCallingState = (actor: AuditActor, actionCode: string, livekit: Awaited<ReturnType<typeof buildLiveKitMetadata>>) => {
         const { record } = appendAudit(hh, "RemoteControl", "AllowAudit", actor, actionCode);
         reply(200, {
           householdId,
@@ -1002,13 +1003,20 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
         } else if (body.action === "confirmMissedPush") {
           hh.calling.missedNotified = true;
         }
-        return replyCallingState("AuditEnclaveService", `calling.${body.action}`, buildLiveKitMetadata(hh, session, options));
+        return replyCallingState("AuditEnclaveService", `calling.${body.action}`, await buildLiveKitMetadata(hh, session, options));
       }
       const rawEvent = asRecord(asRecord(req.body)?.event);
       const eventType = body.event.type;
       if (!CALLING_EVENT_TYPES.has(eventType)) {
         reply(400, { error: "invalid_request", detail: "invalid_calling_event" });
         return true;
+      }
+      if (CALL_SERVER_ONLY_EVENTS.has(eventType) && session.actorRole !== "SystemService") {
+        return auditedDeny(ctx, "RemoteControl", `calling.${eventType}.role_denied`, 403, {
+          error: "forbidden_actor",
+          action: eventType,
+          actorRole: session.actorRole,
+        });
       }
       if (eventType === "placeCall" || eventType === "ringFromPhone") {
         hh.calling.callId = (typeof hh.calling.callId === "number" ? hh.calling.callId : 0) + 1;
