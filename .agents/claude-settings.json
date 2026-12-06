@@ -1,15 +1,9 @@
 {
-  "attribution": {
-    "commit": "",
-    "pr": ""
-  },
   "permissions": {
     "deny": [
       "Edit(/gen/**)",
       "Edit(/apps/*/gen/**)",
       "Edit(/packages/*/gen/**)",
-      "Edit(/vibestack/studio/gen/**)",
-      "Edit(/vibestack/examples/*/gen/**)",
       "Edit(/**/spec/lock.json)",
       "Edit(/**/.spec-cache/**)",
       "Edit(/**/.studio/**)",
@@ -17,8 +11,6 @@
       "Write(/gen/**)",
       "Write(/apps/*/gen/**)",
       "Write(/packages/*/gen/**)",
-      "Write(/template/**/gen/**)",
-      "Write(/examples/*/gen/**)",
       "Write(/**/spec/lock.json)",
       "Write(/**/.spec-cache/**)",
       "Write(/**/.studio/**)",

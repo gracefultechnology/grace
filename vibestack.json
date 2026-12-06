@@ -15,7 +15,6 @@
       "pnpm-workspace.yaml",
       "package.json",
       ".npmrc",
-      "patches/**",
       "vendor/eliza/pnpm-lock.yaml"
     ],
     "commands": {

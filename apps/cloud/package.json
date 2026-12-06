@@ -26,11 +26,12 @@
   "devDependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/test": "catalog:",
+    "@effect/vitest": "4.1.1",
     "alchemy": "catalog:",
     "esbuild": "catalog:",
     "wrangler": "4.164.0",
     "vibelang": "0.0.13",
-    "vibestack": "workspace:*",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

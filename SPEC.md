@@ -4,13 +4,14 @@ The spec format, the generated code and the code built on it. The procedure
 is [AGENTS.md](AGENTS.md); the stages of
 `pnpm check` are [below](#stages-of-pnpm-check).
 
-A path under `vibestack/` names a file of the
-[vibestack repository](https://github.com/lalalune/vibestack), which the
-installed package does not ship. There, "the order example" is
-`vibestack/examples/order/spec/index.md` and "the tracker example" is
-`vibestack/examples/dashboard/spec/tracker.md`. The root `spec/index.md` links to
-`spec/app/index.md`, the hello world in `apps/app` that uses one of each thing
-Vibestack offers (`apps/app/README.md`), to be replaced by your application.
+Paths under `packages/vibestack/`, `examples/`, `template/`, and `selftest/` name
+files of the [vibestack repository](https://github.com/lalalune/vibestack), which
+the installed package does not ship. There, "the order example" is
+`examples/order/spec/index.md` and "the tracker example" is
+`examples/dashboard/spec/tracker.md`. In the starter template (`template/`),
+`template/spec/index.md` links to `template/spec/app/index.md`, the hello world in
+`template/apps/app` (`template/apps/app/README.md`) — scaffolded to `spec/index.md`,
+`spec/app/index.md`, and `apps/app` in a project created by `create-vibestack`.
 
 ## Stages of `pnpm check`
 
@@ -162,20 +163,20 @@ and `import payments as P from "./payments"` uses `payments/index.md`.
 - **`import kernel.* from "./kernel"`** takes a library's names as they are.
   A library is a spec with no `initial`: definitions and laws, or a
   *component* such as an account with `canWithdraw` and `withdraw` and no
-  state of its own (`vibestack/fixtures/account.md` in the vibestack repository,
+  state of its own (`selftest/fixtures/account.md` in the vibestack repository,
   used by `bank.md`).
 - **`import lamp as L from "./lamp"`** takes any spec under a name, a state
   machine included. A room can then hold two `L::Lamp`s in its state, start
   them from `L::initial`, move them with `L::toggle`, require
   `L::alwaysFlipsAreCounted` of each, and add rules about the pair that
-  neither lamp could state (`vibestack/fixtures/room.md` in the vibestack
+  neither lamp could state (`selftest/fixtures/room.md` in the vibestack
   repository).
 - **`import net as N from "./net"`** takes a spec that ships with the tools,
   from their `std/` directory, when the importing spec's directory has no
   `net.md` or `net/index.md`. It is simulated and proved with the specs that
   import it, never reviewed.
-  `vibestack/std/net.md` is a network that loses, repeats and
-  reorders. `vibestack/fixtures/ping.md` uses it.
+  `packages/vibestack/src/std/net.md` is a network that loses, repeats and
+  reorders. `selftest/fixtures/ping.md` uses it.
 
 Imports cannot form a circle; navigation links may point back to a parent.
 
@@ -217,7 +218,8 @@ writes the same `gen/` artifact that whole-tree generation writes for that
 owner.
 
 Projects with non-formal directories under `spec/`, custom package paths,
-or multi-target owners configure them in `vibestack.json`:
+or multi-target owners configure them in `vibestack.json`
+([README.md, "Configuration"](README.md#configuration)):
 
 - **`spec.exclude`**: subdirectories relative to `spec/` ignored by formal
   parsing, generation, simulation, proofs, and review. Markdown links pointing
@@ -291,7 +293,7 @@ or multi-target owners configure them in `vibestack.json`:
   conformance drivers, or override the spec root, legacy mode (`"vibelang"`,
   `"typescript"`, or `"specs-only"`), cache directory, or stage runners
   (`types`, `tests`, `explore`, `verify`, `format`, `audit`).
-- **Open-set targets and target version locking (`create-vibestack`)**:
+- **Open-set targets and target version locking (`packages/create-vibestack`)**:
   `create-vibestack --target <name>` resolves `npm:<pkg>` kits first, then any
   dynamically discovered directory under `targets/<name>/` (with a manifest),
   then built-in skeletons. Directory targets and `npm:<pkg>` kits keep their own
@@ -306,7 +308,7 @@ or multi-target owners configure them in `vibestack.json`:
 body: a hash, a check the spec does not model, a model's judgement. What the
 spec knows of it is the laws in the same rule; they are assumed, not proved,
 and review shows them with it. A law about `f` in another rule is proved as
-any law is. `vibestack/fixtures/badge.md` in the vibestack repository is the
+any law is. `selftest/fixtures/badge.md` in the vibestack repository is the
 example.
 
 - **Simulated** as a table chosen for each trace: for each argument the
@@ -330,8 +332,8 @@ helpers as well. Rules only check, so they may read secrets freely.
 
 The one way out is a definition named `declassify…`: what it returns is
 public. Review names a rule that defines one whenever it is new or changed;
-confirm that what it lets out may be public. `vibestack/fixtures/card.md` in
-the vibestack repository is the example, and `vibestack/examples/assistant` keeps a
+confirm that what it lets out may be public. `selftest/fixtures/card.md` in
+the vibestack repository is the example, and `examples/assistant` keeps a
 saved card out of speech this way.
 
 A secret the outside world must receive whole, such as a key for an
@@ -403,7 +405,7 @@ and gen checks every instance against its kind before it generates anything.
 
 | Where | What | Example |
 |---|---|---|
-| `spec/kinds/<kind>.md`, or the tools' `std/kinds/<kind>.md` | the kind: a library spec with a record type and its rules | `vibestack/std/kinds/endpoint.md` in the vibestack repository |
+| `spec/kinds/<kind>.md`, or the tools' `std/kinds/<kind>.md` | the kind: a library spec with a record type and its rules | `packages/vibestack/src/std/kinds/endpoint.md` in the vibestack repository |
 | the spec of the machine it binds, under a rule of its own | the instance: `pure val <name>: <Type> = { …, machine: reflected }`, after `import <kind>.* from "./kinds/<kind>"` | `holdRoute` in `examples/order/spec/index.md` |
 | `src/kinds/<kind>.vibe` | the kind's lowering: the one function that turns an instance into what the program runs | `route()` in `examples/order/src/kinds/endpoint.vibe` |
 
@@ -449,18 +451,18 @@ machine as `reflected`, which gen writes for the spec that holds it.
   to one otherwise (`MachineRef`).
 - **A kind of the tools, or the project's own.** `import endpoint.* from
   "./kinds/endpoint"` takes `spec/kinds/endpoint.md` where the project has
-  one, else the tools' `vibestack/std/kinds/endpoint.md`. A kind a
+  one, else the tools' `packages/vibestack/src/std/kinds/endpoint.md`. A kind a
   second application needs moves there; each application still writes its own
-  lowering. Built-in kinds shipped under `vibestack/std/` include:
-  - `vibestack/std/kinds/endpoint.md` — HTTP routes (`Endpoint`),
+  lowering. Built-in kinds shipped under `packages/vibestack/src/std/` include:
+  - `packages/vibestack/src/std/kinds/endpoint.md` — HTTP routes (`Endpoint`),
     checked for step existence and sender admission.
-  - `vibestack/std/kinds/nativeBridge.md` — native bridge calls
+  - `packages/vibestack/src/std/kinds/nativeBridge.md` — native bridge calls
     (`NativeCall`, `Platform`, `Permission`), imported via
     `import nativeBridge.* from "./kinds/nativeBridge"`, checking step
     existence (`wfDrives`), sender admission (`wfSenderAdmitted`), non-empty
     target platforms (`wfPlatformsNonEmpty`), and distinct `(plugin, method)`
     pairs (`wfAllDistinct`) for Capacitor, Tauri, and UniFFI bridges.
-  - `vibestack/std/everything/plugin.md` (`everything__plugin`) —
+  - `packages/vibestack/src/std/everything/plugin.md` (`everything__plugin`) —
     `everything.dev` plugin oRPC procedures and UI mounts (`EveryEndpoint`,
     `EveryMount`, `AuthPolicy`), imported via
     `import plugin.* from "./everything/plugin"` (demonstrated end to end in
@@ -472,7 +474,7 @@ machine as `reflected`, which gen writes for the spec that holds it.
 
 A spec refines a machine it imports under a name by defining
 `refines<Alias>`, which maps its state onto that machine's
-(`vibestack/fixtures/switch.md` refines `lamp.md` in the vibestack
+(`selftest/fixtures/switch.md` refines `lamp.md` in the vibestack
 repository):
 
 ```quint
@@ -524,7 +526,7 @@ and `val` bindings at the top of a definition.
   `2^53 - 1`), and generated TypeScript arithmetic refuses results outside the
   safe range with `RangeError`. For fixed-width or arbitrary-precision integers
   across TypeScript, Rust, Python, Solidity, and Solana, import
-  `vibestack/std/num.md` (`import num.* from "./num"`): `SafeInt`,
+  `packages/vibestack/src/std/num.md` (`import num.* from "./num"`): `SafeInt`,
   `I64`, `U64`, `I128`, `U128`, `I256`, `U256`, and `BigInt`, along with their
   inclusive `MIN_*`/`MAX_*` bounds, range predicates (`isI64`, `isU64`, …,
   `isU256`), and monotonicity laws. Any integer wider than 53 bits (`I64`,
@@ -600,7 +602,7 @@ followed by none the rule relates it to.
   anywhere: declare fair the events the property waits on, the system's own
   steps and the deliveries the environment promises, and no others.
 - An event lost and sent again forever loops; only `"strong"` fairness of
-  the delivery rules that out (`vibestack/fixtures/ping.md`).
+  the delivery rules that out (`selftest/fixtures/ping.md`).
 - "Allows" is for the values the simulator tries (`<param>Values`).
 - `within_<rule> = n` also asks that the rule be met within `n` events of
   any state, whatever events they are: a run that takes `n` without meeting
@@ -680,9 +682,9 @@ you gave them and, for a state machine, `Event`, `parseEvent`, `parseState`,
   `gen/<name>.react.ts`.
 - **Polyglot targets (Mode 1 & Mode 2) & built-in policy linting.** From the
   same Quint IR spine (with direct Quint-to-Dafny proofs via
-  `vibestack/gen/dafny.ts`), every polyglot owner also runs
+  `packages/vibestack/src/gen/dafny.ts`), every polyglot owner also runs
   Vibestack's built-in zero-dependency policy linter
-  (`vibestack/lint-polyglot.ts`, enforcing `machine/senders`,
+  (`packages/vibestack/src/lint-polyglot.ts`, enforcing `machine/senders`,
   `machine/egress`, `machine/receipts`, `machine/casts`, `machine/requests`,
   plus target safety rules without requiring `semgrep` or `dylint`) and
   polyglot static test checks (citations, reach-past-`gen/`, driver oracle
@@ -768,6 +770,9 @@ with its `gen/`:
 - **The lint holds what types cannot.** `vibestackConfig` of
   `vibestack/eslint`, or `machineRules(files)` in a config written by hand,
   applies the `machine/*` rules; each one's message says what it refuses.
+  `vibestackConfig` also runs `vibestack/version` on `eslint.config.*` to
+  require the latest minor/point release (`pnpm exec vibestack upgrade`) and
+  warn on a newer major release (configurable via `versionCheck`).
 - **A proof or a sender belongs to its package.** Each package's copy of the
   runtime is its own, so a proof or a sender made through one package's
   `gen/` does not fit another's types, and `fileReceipt` throws on another's
@@ -798,7 +803,7 @@ spec, in the package whose code it is, with the events the simulator found.
 package's own: an owner of `spec/app/cart.md` writes
 `test/drivers/app__cart.ts` on `gen/app__cart.conformance.ts`, records
 `test/traces/app__cart.jsonl` or names its script `driver:app__cart`, all in
-`apps/app`. `vibestack/examples/order/test/drivers/index.ts` is a worked
+`apps/app`. `examples/order/test/drivers/index.ts` is a worked
 driver; `effectDriver` from `vibestack/testing` builds one from a `Layer`.
 Run conformance standalone with `pnpm exec spec conformance [<module>] [--nightly]`.
 
@@ -866,7 +871,7 @@ under `src/`.
   uncaught exception or unhandled rejection, no console error, no HTTP
   error), and export a property for each rule the page must keep, citing
   it as a test does. The types come from `@antithesishq/bombadil`, which
-  `spec init` adds. The fullstack example defines a property in `vibestack/examples/fullstack/test/bombadil.ts`.
+  `vibestack init` adds. `template/apps/app/test/bombadil.ts` is a worked one.
 - **A broken property is saved.** The run is kept in
   `test/__traces__/bombadil`, and later runs replay it first; the stage's
   message says how to inspect it and what became of it. A bug worth keeping
@@ -898,7 +903,7 @@ under `src/`.
   changed code, and a prose edit runs no Quint and no test again. A driver's
   failure, and a `driver:` program, run every time.
 - **The spec covers the rules, not the plumbing.** Chat, HTTP and storage stay
-  hand-written around the generated core, as `vibestack/examples/dashboard/src/notify.vibe`
+  hand-written around the generated core, as `examples/dashboard/src/notify.vibe`
   does for sending messages.
 
 ## Checking harder

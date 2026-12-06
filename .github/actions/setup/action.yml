@@ -132,7 +132,7 @@ runs:
       shell: bash
       env:
         PNPM_SETUP_DIR: ${{ steps.setup-pnpm.outputs.dest }}
-        LOCK_HASH: ${{ hashFiles('pnpm-lock.yaml', 'vendor/eliza/pnpm-lock.yaml', 'vibestack/examples/*/pnpm-lock.yaml') }}
+        LOCK_HASH: ${{ hashFiles('pnpm-lock.yaml', 'vendor/eliza/pnpm-lock.yaml') }}
       run: |
         store=$(pnpm store path --silent) || exit 0
         [[ $PNPM_SETUP_DIR == /* && ${store#"$PNPM_SETUP_DIR"/node_modules/.bin/store/v} =~ ^[0-9]+$ && $LOCK_HASH =~ ^[a-f0-9]{64}$ ]] || exit 0
@@ -179,7 +179,7 @@ runs:
           echo "path<<EOF"
           if [[ $JOB == selftest-* ]]; then printf '%s\n' .cache/selftest/.spec-cache
           else
-            for cache in .spec-cache 'apps/*/.spec-cache' 'packages/*/.spec-cache' vibestack/studio/.spec-cache 'vibestack/examples/*/.spec-cache'; do
+            for cache in .spec-cache 'apps/*/.spec-cache' 'packages/*/.spec-cache'; do
               printf '%s\n' "$cache/*.json.zst" "$cache/*.json.gz"
             done
           fi
@@ -204,7 +204,7 @@ runs:
         if [[ $JOB == selftest-* ]]; then
           [[ -d .cache/selftest/.spec-cache ]] && mapfile -t files < <(find .cache/selftest/.spec-cache -type f | LC_ALL=C sort)
         else
-          for dir in .spec-cache apps/*/.spec-cache packages/*/.spec-cache vibestack/studio/.spec-cache vibestack/examples/*/.spec-cache; do
+          for dir in .spec-cache apps/*/.spec-cache packages/*/.spec-cache; do
             [[ -d "$dir" ]] || continue
             for f in "$dir"/*.json.zst "$dir"/*.json.gz; do
               files+=("$f")
@@ -252,11 +252,11 @@ runs:
           echo "path=$inventory" >> "$GITHUB_OUTPUT"
         fi
     - name: Install pinned Eliza backend workspaces
-      if: inputs.install-eliza == 'true' && github.job != 'vibestack-fixture-selftests'
+      if: inputs.install-eliza == 'true'
       run: pnpm --dir vendor/eliza --filter @elizaos/cloud-worker... --filter @elizaos/agent-host... --filter @elizaos/os... --filter @elizaos/os-bridges... install --frozen-lockfile --ignore-scripts
       shell: bash
     - id: eliza-submodule-sha
-      if: inputs.install-eliza == 'true' && github.job != 'vibestack-fixture-selftests' && inputs.job != 'deploy-verify' && inputs.job != 'deploy-cloud'
+      if: inputs.install-eliza == 'true' && inputs.job != 'deploy-verify' && inputs.job != 'deploy-cloud'
       shell: bash
       run: |
         echo "sha=$(git rev-parse HEAD:vendor/eliza)" >> "$GITHUB_OUTPUT"
@@ -274,11 +274,11 @@ runs:
           vendor/eliza/packages/design-system/generated
         key: eliza-cloud-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.eliza-submodule-sha.outputs.node }}-${{ steps.eliza-submodule-sha.outputs.sha }}
     - id: eliza-gen-turbo-key
-      if: env.TURBO_TOKEN == '' && inputs.install-eliza == 'true' && github.job != 'vibestack-fixture-selftests' && inputs.job != 'prepare-eliza'
+      if: env.TURBO_TOKEN == '' && inputs.install-eliza == 'true' && inputs.job != 'prepare-eliza'
       shell: bash
       run: |
-        eliza_h=$(printf '%s\n' "$(git rev-parse HEAD:vendor/eliza)" "$(git rev-parse HEAD:vibestack)" "$(sha256sum .nvmrc pnpm-workspace.yaml tsconfig.base.json turbo.json | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
-        root_h=$(printf '%s\n' "$eliza_h" "$(git ls-tree -r HEAD -- spec package.json pnpm-lock.yaml patches apps/*/package.json apps/*/spec packages/*/package.json packages/*/spec | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
+        eliza_h=$(printf '%s\n' "$(git rev-parse HEAD:vendor/eliza)" "$(sha256sum package.json pnpm-lock.yaml .nvmrc pnpm-workspace.yaml tsconfig.base.json turbo.json | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
+        root_h=$(printf '%s\n' "$eliza_h" "$(git ls-tree -r HEAD -- spec package.json pnpm-lock.yaml apps/*/package.json apps/*/spec packages/*/package.json packages/*/spec | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-24)
         echo "key=eliza-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$eliza_h" >> "$GITHUB_OUTPUT"
         echo "root-key=root-gen-turbo-v1-$RUNNER_OS-$RUNNER_ARCH-$root_h" >> "$GITHUB_OUTPUT"
     - id: restore-eliza-gen-turbo
@@ -413,7 +413,7 @@ runs:
         (( ${#reports[@]} )) || exit 0
         seed=$(jq -sr --argjson android "$ANDROID" '
           map(select(.version == "1" and .execution.exitCode == 0 and
-            (.execution.command == "turbo run //#gen" or ($android and .execution.command == "turbo run //#build //#gen:eliza"))))
+            (.execution.command == "turbo run //#gen" or ($android and .execution.command == "turbo run //#gen:eliza"))))
           | select(map(select(.execution.command == "turbo run //#gen")) | length == 1)
           | [.[].tasks[] | select($android or (.taskId | test("#gen($|:)")))]
           | select(any(.[]; .taskId == "//#gen") and any(.[]; .cache.status == "MISS"))
@@ -461,7 +461,20 @@ runs:
       if: steps.tool-flags.outputs.quint == 'true'
       shell: bash
       run: |
-        version=$(node -p "require('@informalsystems/quint/dist/src/rust/binaryManager.js').QUINT_EVALUATOR_VERSION")
+        version=$(node --input-type=module <<'JS'
+        import fs from "node:fs";
+        import { createRequire } from "node:module";
+        import path from "node:path";
+        for (const file of [path.resolve("node_modules/vibestack/package.json"), path.resolve("package.json")]) {
+          if (!fs.existsSync(file)) continue;
+          try {
+            const { QUINT_EVALUATOR_VERSION } = createRequire(file)("@informalsystems/quint/dist/src/rust/binaryManager.js");
+            if (QUINT_EVALUATOR_VERSION) { process.stdout.write(QUINT_EVALUATOR_VERSION); process.exit(0); }
+          } catch {}
+        }
+        process.exit(1);
+        JS
+        )
         echo "version=$version" >> "$GITHUB_OUTPUT"
     - id: quint-cache
       if: steps.tool-flags.outputs.quint == 'true' && inputs.cache-verification == 'false'
@@ -521,14 +534,9 @@ runs:
     - name: Install Chromium
       if: steps.tool-flags.outputs.chromium == 'true'
       run: |
-        node --input-type=module - "${{ inputs.job == 'selftest-a' }}" "${{ (inputs.job == 'product' || inputs.job == 'check') && github.event.inputs.cross_app_only != 'true' }}" "${{ inputs.cache-verification == 'true' }}" <<'JS'
-        import { installChromium, prepareChromiumShell } from "./vibestack/chromium.ts";
-        import { hostedCachedFixture } from "./vibestack/selftests/install.ts";
-        const [fullOnly, verify, cacheVerification] = process.argv.slice(2);
-        if (fullOnly === "true") {
-          if (cacheVerification !== "true" || !hostedCachedFixture()) await installChromium("full");
-        } else if (verify !== "true" || cacheVerification !== "true" || !await prepareChromiumShell()) {
-          await installChromium("both");
-        }
-        JS
+        if [[ "${{ (inputs.job == 'product' || inputs.job == 'check') && github.event.inputs.cross_app_only != 'true' }}" == "true" && "${{ inputs.cache-verification == 'true' }}" == "true" ]]; then
+          pnpm exec spec ci chromium --prepare-shell
+        else
+          pnpm exec spec ci chromium
+        fi
       shell: bash

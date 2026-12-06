@@ -216,8 +216,5 @@
     "demowebshop.tricentis.com",
     "katalon-demo-cura.herokuapp.com",
     "mock.health"
-  ],
-  "ignoreDirs": [
-    "vibestack/studio/src"
   ]
 }
