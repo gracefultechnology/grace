@@ -263,6 +263,14 @@ or multi-target owners configure them in `vibestack.json`:
   conformance drivers, or override the spec root, legacy mode (`"vibelang"`,
   `"typescript"`, or `"specs-only"`), cache directory, or stage runners
   (`types`, `tests`, `explore`, `verify`).
+- **Open-set targets and target version locking (`create-vibestack`)**:
+  `create-vibestack --target <name>` resolves `npm:<pkg>` kits first, then any
+  dynamically discovered directory under `targets/<name>/` (with a manifest),
+  then built-in skeletons. Directory targets and `npm:<pkg>` kits keep their own
+  verified `vibestack` pin (from `package.json` or `pnpm-workspace.yaml`
+  `catalog.vibestack`) when `--vibestack-version` is omitted, and `--mode`
+  merges into an existing `vibestack.json` without clobbering `spec.owners` or
+  `defaults`.
 
 ### Opaque functions
 

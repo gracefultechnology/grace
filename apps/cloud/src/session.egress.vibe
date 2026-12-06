@@ -3,12 +3,15 @@ import { Digest } from "effect/crypto"
 import { declassifyToBearerHeader, declassifyToScopeDigest, type SecretSessionToken } from "../gen/cloud.effect.vibe"
 import { forwardedRequest } from "./workerRequest.ts"
 
+const ScopeTuple = Schema.fromJsonString(Schema.Tuple([Schema.Literal("grace/files/session"), Schema.String, Schema.String]))
+
 export function withSessionBearer(request: Request, token: SecretSessionToken): Request {
   return forwardedRequest(request, "authorization", `Bearer ${declassifyToBearerHeader(token)}`)
 }
 
 export effect function sessionScopeDigest(owner: string, cookiePrefix: string, token: SecretSessionToken) {
-  const bytes = new TextEncoder().encode(`["grace/files/session","${owner}","${cookiePrefix}${declassifyToScopeDigest(token)}"]`)
+  const payload = try Effect.orDie(Schema.encodeEffect(ScopeTuple)(["grace/files/session", owner, `${cookiePrefix}${declassifyToScopeDigest(token)}`]))
+  const bytes = new TextEncoder().encode(payload)
   const digest = try (try Digest.Digest).digest(Digest.sha256, bytes)
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
