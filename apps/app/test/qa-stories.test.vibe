@@ -43,6 +43,7 @@ import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
 import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
+import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
@@ -1286,16 +1287,17 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/videos.md, "Story: See videos on Home"
   it.effect("CarePlatform and buildVideosCard reflect newest clip, watched state, and enclave route contract", () => effect {
-    provide application(undefined) {
-      const care = try CarePlatform
-      const open = { disabled: false, onClick: () => undefined }
-      const before = try care.snapshot()
-      const newCard = try Effect.try(() => buildVideosCard(before, true, open))
+    const videosSeed = try Effect.try(() => seededCareBoundary())
+    provide application(undefined, undefined, { native: false, care: videosSeed }) {
+      const videosCare = try CarePlatform
+      const openVideos = { disabled: false, onClick: () => undefined }
+      const before = try videosCare.snapshot()
+      const newCard = try Effect.try(() => buildVideosCard(before, true, openVideos))
       const firstClip = before.videos.clips[0] ?? "clip-leo-recital"
-      try care.playVideo(firstClip)
-      try care.reportVideoPlaying()
-      const watched = try care.snapshot()
-      const watchedCard = try Effect.try(() => buildVideosCard(watched, true, open))
+      try videosCare.playVideo(firstClip)
+      try videosCare.reportVideoPlaying()
+      const watched = try videosCare.snapshot()
+      const watchedCard = try Effect.try(() => buildVideosCard(watched, true, openVideos))
       provide ExperimentalNodeFileSystem.layer {
         const fs = try FileSystem.FileSystem
         const enclaveText = try fs.readFileString(`${import.meta.dirname}/../../../spec/cloud/enclave.md`)
@@ -1412,7 +1414,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
   it.effect("CarePlatform and buildRemindersCard project today's real reminders onto the Home card", () => effect {
-    provide application(undefined) {
+    provide application(undefined, undefined, { native: false, care: { reminders: testRemindersFixture } }) {
       const care = try CarePlatform
       const open = { disabled: false, onClick: () => undefined }
       const snap = try care.snapshot()

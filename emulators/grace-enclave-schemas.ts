@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { Option, Schema } from "effect";
 
 export const GENESIS_AUDIT_HASH_HEX = "0".repeat(64);
-export const MIN_WORM_RETENTION_DAYS = 2190;
+export const MIN_WORM_RETENTION_DAYS = 2192;
 export const RECOVERY_DELAY_HOURS = 72;
 
 export const ZONE_ONE_BAA_ENDPOINTS = [
