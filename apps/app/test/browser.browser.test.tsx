@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/browser.md, "A load that never starts or never ends becomes the failure view with Reload"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Back and Forward stay within the selected tab's history"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/browser.md, "Stay on a leave-page warning keeps the page she was on"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Choose a file to send to a website"; spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/browser.md, "A load that never starts or never ends becomes the failure view with Reload"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Back and Forward move through the selected tab's history"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/browser.md, "Stay on a leave-page warning keeps the page she was on"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Choose a file to send to a website"; spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, inject, it, onTestFinished } from "vitest";
@@ -354,7 +354,8 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await offer(fallback);
   await expect.poll(() => ({ navigated: count("navigate"), openings: openings() })).toEqual({ navigated: before + 1, openings: [] });
 
-  const expectFailedOffer = async (url: string) => {
+  const expectOpenFailed = async (url: string, error: Error) => {
+    opening = () => Promise.reject(error);
     await offer(url);
     await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
     expect(count("navigate")).toBe(before + 1);
@@ -362,11 +363,8 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
     await expect.poll(openings).toEqual([]);
   };
 
-  opening = () => Promise.reject(Object.assign(new Error("Android refused the link"), { code: "EXTERNAL_LINK_DENIED" }));
-  await expectFailedOffer(fallback);
-
-  opening = () => Promise.reject(unavailable);
-  await expectFailedOffer("http://example.com/pay");
+  await expectOpenFailed(fallback, Object.assign(new Error("Android refused the link"), { code: "EXTERNAL_LINK_DENIED" }));
+  await expectOpenFailed("http://example.com/pay", unavailable);
 
   opening = () => Promise.resolve({ status: "dispatched" });
   const dialed = count("openExternalLink");

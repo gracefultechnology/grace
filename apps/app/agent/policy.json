@@ -79,10 +79,9 @@
       "GRACE_BROWSER": {
         "returns": [
           "navigate",
-          "browse",
-          "privateSignIn"
+          "browse"
         ],
-        "becomes": "spec/app/workspace.md changePage, with the browserControls.md input Navigate, Back, Forward, Reload or NewTab; privateSignIn only offers Private sign-in, and the person's own tap sends RequestPrivateSignIn for the page and revision of that reply"
+        "becomes": "spec/app/workspace.md changePage, with the browserControls.md input Navigate, Back, Forward, Reload or NewTab"
       },
       "GRACE_GUIDE": {
         "returns": [
@@ -136,6 +135,19 @@
           "declineCommitment"
         ],
         "becomes": "spec/app/workspace.md begin, observe, prepare, dispatch, verify and commitment transitions through spec/app/execution.md, spec/app/prep.md, spec/app/taskKinds.md (BillPay, AppointmentBooking, WebWalkthrough), spec/app/taskBridge.md, spec/app/actuation.md and spec/app/commitment.md"
+      },
+      "GRACE_REMOTE_HELP": {
+        "returns": [
+          "approveRemoteHelp",
+          "stopRemoteSharing"
+        ],
+        "becomes": "spec/shared/calling.md screen help during a call: sharing only after her yes, protected screens hidden, and Stop sharing at once"
+      },
+      "GRACE_WELLNESS": {
+        "returns": [
+          "morningCheckIn"
+        ],
+        "becomes": "spec/platform/wellnessAndEnrichment.md and spec/platform/nonSamdGuardrails.md Non-SaMD morning check-ins kept on the tablet"
       }
     },
     "upstream": {

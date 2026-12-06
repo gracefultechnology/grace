@@ -172,6 +172,8 @@ the web bundle's cloud origins, and the embedded agent's inference endpoint.
 Builds for any profile but the default write their APKs, verification manifest and intermediate files under
 `artifacts/cloud-profiles/<profile>/`. Use the same `--cloud-profile` with `--verify`.
 
+`GRACE_ENCLAVE_ORIGIN`, the enclave's https origin, is required and the build fails without it: care circle, calling, and home hazard alerts reach no one otherwise. CI builds that are never installed name `https://enclave.invalid`.
+
 `--release` adds the release APK: `launcher-release.apk`, signed, when `GRACE_KEYSTORE`
 (absolute, or relative to `apps/app`), `GRACE_KEYSTORE_PASSWORD`,
 `GRACE_KEY_ALIAS` and `GRACE_KEY_PASSWORD` are all set (`signing` in `android/host.json`; Gradle
@@ -179,7 +181,7 @@ refuses a partial set, and the build fails if they are set and a release comes o
 otherwise `launcher-release-unsigned.apk`. The build, its web bundle and `cap copy` steps, Gradle
 and the check get only `PATH`, `HOME`, `TMPDIR`, `LANG`, `GRADLE_OPTS`, `GRADLE_USER_HOME`, these
 signing variables, the Android and Java locations, `ANDROID_USER_HOME`, the Capacitor project and web
-directories and the selected cloud profile's `VITE_GRACE_CLOUD_*` origins, never the rest of the
+directories, the selected cloud profile's `VITE_GRACE_CLOUD_*` origins and `VITE_ENCLAVE_API_ORIGIN`, never the rest of the
 environment, so `CI` and `TURBO_*` do not reach the nested code generation. `artifacts/apk-manifest.json` lists each APK this build
 produced with its processor type, size, SHA-256, requested permissions and the signer verified by `apksigner` from
 Android Build Tools 36.0.0. A debug build removes release APKs left by an earlier `--release` run. Each APK
@@ -187,9 +189,9 @@ is checked against Grace's distribution policy in `scripts/android.ts`, using th
 and signer parsers from `@elizaos/os`. Backups are disabled and only listed components can
 be exported, with their required permissions. The check also requires a version and rejects source
 maps and test-only names. Grace checks the compiled network security resource that Android uses.
-Standard builds allow cleartext HTTP app-wide so the browser can open HTTP pages, including
-captive Wi-Fi sign-in pages. TLS uses Android's default trust settings.
-The BillWorld fixture disables cleartext. A failed build or check removes its APKs and the manifest,
+Standard builds disable cleartext HTTP app-wide (captive Wi-Fi sign-in stays in Android's system
+`CaptivePortalLogin`). TLS uses Android's default trust settings.
+The BillWorld fixture also disables cleartext while trusting only the episode CA for localhost. A failed build or check removes its APKs and the manifest,
 an earlier build's included. An interrupted build can still leave an APK the manifest does not list,
 so installing (`--install`, `--emulator`, the BillWorld run) and `pnpm aosp` refuse any APK whose
 SHA-256 differs from its entry in the `apk-manifest.json` beside it. The build
@@ -517,7 +519,7 @@ signed-in GraceAccount bridge and streams conversation audio to Grace Cloud.
 | `getDevice()` | `{ volume: { step, min, max }, brightness: { percent }, battery: { percent, charging }, screenOn }`; `brightness.percent` is absent until Grace sets it, and `battery.percent` when Android does not report it |
 | `setVolume({ step })` | sets media volume to that step of the device's own (`min` to `max`, typically 0 to 15 or 25), with no Android volume panel, and resolves with the volume read back |
 | `setBrightness({ percent })` | sets the brightness of Grace's window (0 to 100, applied while her window shows), no system setting, and resolves with it read back |
-| `volume` event | the volume read back after a hardware volume key, which `MainActivity` turns into one step with no volume panel, and on every resume |
+| `volume` event | the volume read back after a hardware volume key, which `MainActivity` turns into one step when the key is released, or one step for each repeat while it is held, with no volume panel (holding both keys stops a remote session and leaves the volume as it was), and on every resume |
 | `screen` event | `{ on }` when the screen sleeps or wakes |
 
 Speech plays with the assistant usage, which AOSP maps to the media volume. Mapping the percent the

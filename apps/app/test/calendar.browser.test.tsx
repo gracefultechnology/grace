@@ -6,7 +6,7 @@ import { act } from "react";
 import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import type { Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
-import { approveSave, create, initial as newEntry, save } from "../gen/app__calendar.ts";
+import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import { lifetimeMs, type Offer } from "../gen/app__notices.ts";
 import { type Ask, type Event as ProposalEvent, Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import { proposalOf } from "../gen/app__proposal.ts";
@@ -188,7 +188,7 @@ it('Browse (spec/app/calendars.md, "Story: See every calendar together and know 
     identity: { owner: gmailView.owner, calendarId: gmailView.calendarId, occurrenceId: "clinic-visit", sourceRef: "clinic", sourceAccount: 1, kind: "Appointment" as const, billRef: "", billOrigin: "", billAccount: "" },
     details: {
       title: "Doctor’s appointment", location: "Main St clinic", participant: "Dr. Patel", notes: "From the clinic’s email · Visit form attached",
-      startAt, endAt: startAt + hour, timezone: gmailView.timezone, allDay: false, seriesId: "", recurrence: "Once" as const, reminderEnabled: true, leadTime: day, important: true,
+      startAt, endAt: startAt + hour, timezone: gmailView.timezone, allDay: false, seriesId: "", recurrence: "Once" as const, reminderEnabled: true, leadTime: day, important: true, reminder: noReminder,
     },
   };
   await Effect.runPromise(Effect.provide(outage(cloud, secret, false, "createResponse"), client));
@@ -332,7 +332,7 @@ it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Dele
       identity: { owner: lead.owner, calendarId: lead.calendarId, occurrenceId: "grace-hair", sourceRef: "", sourceAccount: 0, kind: "Appointment", billRef: "", billOrigin: "", billAccount: "" },
       details: {
         title: "Hair appointment", location: "", participant: "", notes: "", startAt: hairAt, endAt: hairAt + hour, timezone: lead.timezone, allDay: false,
-        seriesId: "", recurrence: "Once", reminderEnabled: false, leadTime: 0, important: false,
+        seriesId: "", recurrence: "Once", reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder,
       },
     },
     calendarGeneration: lead.generation, displayTimezone: lead.timezone,
@@ -433,7 +433,7 @@ it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Dele
     kind: "Appointment", billRef: "", billOrigin: "", billAccount: "",
   }, {
     title: "Standing visit", location: "", participant: "", notes: "", startAt, endAt: startAt + 2 * day,
-    timezone, allDay: false, seriesId, recurrence: "Weekly", reminderEnabled: false, leadTime: 0, important: false,
+    timezone, allDay: false, seriesId, recurrence: "Weekly", reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder,
   }, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore");
   await run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.calendar(0)), (calendar) => calendar.send({
     type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true,
@@ -633,14 +633,14 @@ it('Delete one occurrence, then its series (spec/app/calendarView.md, "Story: De
 }, journey);
 
 it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and open its event")', async () => {
-  // spec/app/notices.md, "Story: See what needs me, wherever I am"
+  // spec/app/notices.md, "Story: See what is waiting on me"
   const today = dayOf(Date.now());
   const now = midnight(today) + 6 * hour;
   vi.setSystemTime(now);
   onTestFinished(() => { vi.useRealTimers(); });
   const { card, run } = await start({ clockAt: now });
   const reach = mockNetworkReach();
-  // spec/app/calendarView.md, "A shown reminder appears on Home or as a toast and See details opens its event"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
+  // spec/app/calendarView.md, "A shown reminder appears on Home or as a notice and See details opens its event"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
   const addToday = async (title: string, time: string) => {
     await click("Add");
     await act(() => userEvent.fill(page.getByRole("textbox", { name: "What" }), title));
@@ -659,45 +659,42 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
   await addToday("Pill pickup", "7 am");
   await expireToast("NoOffer");
-  await expect.element(reminded("Pill pickup")).toBeVisible();
   await addToday("Tea with Joan", "8 am");
+  await click("Close Calendar");
   await expireToast("NoOffer");
-  await expect.element(reminded("Pill pickup"), { timeout: 15000 }).toBeVisible();
-  await click("Settings");
   await expect.element(reminded("Pill pickup")).toBeVisible();
-  await click("Home");
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
-  await click("Dismiss");
-  await click("Settings");
+  await click("Later");
   await expect.element(reminded("Tea with Joan")).toBeVisible();
   await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
-  await click("Home");
-  // spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
+  // spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
   await reach(false);
-  await run(TestClock.adjust("3 seconds"));
   await expect.element(reminded("Tea with Joan")).toBeVisible();
-  await expect.element(page.getByText("No internet right now")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Not connected to the internet")).not.toBeInTheDocument();
   await reach(true);
+  await expect.element(page.getByText("Back online. Grace can talk again.")).toBeVisible();
+  await expireToast("NoOffer");
+  await expect.element(reminded("Tea with Joan")).toBeVisible();
   await click("See details");
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await expect.element(page.getByText(/^Reminder day before/)).toBeVisible();
-  await click("Snooze");
+  await expect.element(page.getByRole("button", { name: "Snooze", exact: true })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Dismiss", exact: true })).not.toBeInTheDocument();
   await click("Back to Calendar");
   await click("Close Calendar");
+  await click("Later");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
   // spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"
-  await run(TestClock.adjust("11 minutes"));
+  await run(TestClock.adjust("50 minutes"));
   await tapHomeCalendar();
   await click("Close Calendar");
   await click("See details");
-  await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
-  await click("Dismiss");
-  await expect.element(page.getByRole("button", { name: "Snooze", exact: true })).not.toBeInTheDocument();
-  await expect.element(reminded("Tea with Joan")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/7 am to 8 am/)).toBeVisible();
   await click("Back to Calendar");
   await click("Close Calendar");
+  await click("Later");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
+  await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
   // spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
   await tapHomeCalendar();
   vi.setSystemTime(midnight(today) + 10 * hour);

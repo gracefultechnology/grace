@@ -62,7 +62,7 @@ export async function createCloudflareAiEmulator(
       scriptedReplies: [],
       accountId: defaultAccountId,
     }),
-    onControl: handleScriptControl,
+    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
       if (requireBearerAuth(req, res, options.requireAuth, { success: false, errors: [{ code: 10000, message: "Authentication error" }] })) {
         return;

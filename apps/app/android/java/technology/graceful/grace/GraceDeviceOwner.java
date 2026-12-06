@@ -20,6 +20,11 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
  static final String LOCK_TASK_CHANGED = "technology.graceful.grace.action.LOCK_TASK_CHANGED";
  private static volatile boolean heldForSupport;
  private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.RECORD_AUDIO };
+ private static final String[] RESTRICTIONS = {
+  UserManager.DISALLOW_CONFIG_LOCATION,
+  UserManager.DISALLOW_SAFE_BOOT,
+  UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY
+ };
 
  static boolean manages(Context context) {
   return context.getSystemService(DevicePolicyManager.class).isDeviceOwnerApp(context.getPackageName());
@@ -33,10 +38,12 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
    policy.setPermissionGrantState(admin, context.getPackageName(), permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
   }
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) policy.setLocationEnabled(admin, true);
-  policy.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_LOCATION);
+  for (String restriction : RESTRICTIONS) {
+   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || !UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY.equals(restriction)) {
+    policy.addUserRestriction(admin, restriction);
+   }
+  }
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
-  policy.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT);
-  policy.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY);
   policy.setKeyguardDisabled(admin, true);
   policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS | DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
   policy.setLockTaskPackages(admin, heldForSupport ? new String[0] : opened(context));

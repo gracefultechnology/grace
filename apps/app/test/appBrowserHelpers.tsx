@@ -3,14 +3,13 @@ import { act } from "react";
 import { expect, vi } from "vitest";
 import { type Locator, page, userEvent } from "vitest/browser";
 import { openingLine } from "../gen/app__conversation.ts";
-import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import type { EmbeddedAgent } from "../src/agentPlugin.ts";
 import { personSays } from "../src/agentTurn.ts";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { SurfacePlugin } from "../src/surfacePlugin.ts";
-import { fixtureListener, mount, tabletView } from "./screen.tsx";
+import { fixtureListener, tabletView } from "./screen.tsx";
 
 export const hello = () => openingLine(false, new Date().getHours());
 
@@ -189,164 +188,8 @@ export async function revealAndEditPassword(isShown: () => boolean) {
   await expect.element(page.getByText("New account", { exact: true })).toBeVisible();
 }
 
-const fillField = (field: Locator, text: string): PromiseLike<void> => act(() => field.fill(text));
-
 export async function pressBack() {
   const event = new Event("hardware-back", { cancelable: true });
   await act(() => { window.dispatchEvent(event); return Promise.resolve(); });
   return event.defaultPrevented;
-}
-
-export async function askForPrivateSignIn(native: ReturnType<typeof fakePlugin>, request: string, enter = fillField) {
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
-  const message = page.getByRole("textbox", { name: "Message to Grace" });
-  await expect.poll(async () => { await native.route(); return message.query() !== null; }).toBe(true);
-  await enter(message, request);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
-}
-
-export async function signInPrivately(native: ReturnType<typeof fakePlugin>, enter = fillField, platform: Extract<Parameters<typeof application>[2], { native: boolean }> = { native: false }, deliverAfterEmptyPoll?: () => Promise<void>) {
-  let finishFirstLaunch: (() => void) | undefined;
-  const firstAppLaunch = new Promise<void>((resolve) => { finishFirstLaunch = resolve; });
-  const openApp = platform.openPrivateVerificationApp;
-  const runtime = ManagedRuntime.make(application(native.plugin, undefined, openApp ? {
-    ...platform,
-    openPrivateVerificationApp: async (choice) => {
-      if (choice.app === "email") await firstAppLaunch;
-      await openApp(choice);
-    },
-  } : platform));
-  const workspaceState = () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (machine) => machine.get()));
-  const browserState = () => workspaceState().browser;
-  await mount(runtime);
-  await askForPrivateSignIn(native, "use a saved password", enter);
-  await expect.element(page.getByText("Open a secure website first.")).toBeVisible();
-  expect(native.calls("createSurface")).toEqual([]);
-  await enter(page.getByRole("textbox", { name: "Address" }), "https://utility.example/normal");
-  await act(() => userEvent.keyboard("{Enter}"));
-  await expect.poll(() => native.calls("createSurface").length).toBe(1);
-  await native.route();
-  await native.started("tab-1");
-  await native.report("tab-1", "https://utility.example/normal", 100);
-  const signInHelp = page.getByRole("button", { name: "Sign-in help" });
-  await expect.element(signInHelp).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "Private sign-in", exact: true })).not.toBeInTheDocument();
-  await expect.element(page.getByText("Ask Grace to use a saved password.")).toBeVisible();
-  await askForPrivateSignIn(native, "fill my password", enter);
-  await expect.poll(() => native.calls("createSurface")[1]).toMatchObject({
-    url: "https://utility.example", purpose: "manual-sign-in", storage: "isolated", process: "isolated",
-  });
-  expect(native.calls("createSurface")[1]).not.toHaveProperty("profileKey");
-  const verified = { pageError: null, securityBlocked: false };
-  const finishPrivateVisit = async (url: string, canGoBack: boolean, canGoForward: boolean) => {
-    await native.started("tab-2", url);
-    await native.report("tab-2", url, 100, { ...verified, canGoBack, canGoForward });
-  };
-  await native.route();
-  await finishPrivateVisit("https://utility.example", false, false);
-  await expect.poll(async () => {
-    await native.route();
-    return browserState().tabs.find((tab) => tab.id === 2)?.load;
-  }).toBe("Loaded");
-  const address = page.getByRole("textbox", { name: "Private website address" });
-  await expect.element(address).toHaveAccessibleDescription("Encrypted connection");
-  await enter(address, "https://utility.example/enter/sample?ref=one-time");
-  await expect.element(address).toHaveAccessibleDescription("");
-  await act(() => userEvent.keyboard("{Enter}"));
-  await expect.poll(() => native.calls("navigate").at(-1)).toMatchObject({
-    url: "https://utility.example/enter/sample?ref=one-time", id: "tab-2",
-  });
-  const back = page.getByRole("button", { name: "Back", exact: true });
-  const waitForBack = (enabled: boolean) => expect.poll(async () => {
-    await native.route();
-    return back.query()?.matches(":enabled");
-  }).toBe(enabled);
-  await finishPrivateVisit("https://utility.example/enter/sample?ref=one-time", true, false);
-  await waitForBack(true);
-  await expect.element(address).toHaveValue("https://utility.example");
-  expect(await pressBack()).toBe(true);
-  await expect.poll(() => native.calls("goBack").at(-1)?.id).toBe("tab-2");
-  await finishPrivateVisit("https://utility.example", false, true);
-  await waitForBack(false);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Forward", exact: true })));
-  await expect.poll(() => native.calls("goForward").at(-1)?.id).toBe("tab-2");
-  await finishPrivateVisit("https://utility.example/account?ref=one-time", true, false);
-  await expect.element(address).toHaveAccessibleDescription("Encrypted connection");
-  const state = JSON.stringify(browserState());
-  expect(state).not.toContain("one-time");
-  expect(browserState().recent).toEqual(["https://utility.example/normal"]);
-  const visit = () => ({ workspace: workspaceState(), navigations: native.calls("navigate"), surfaces: native.calls("createSurface") });
-  let before = visit();
-  const help = page.getByRole("region", { name: "Sign-in help" });
-  const { tap, routeTo } = routedControls(native);
-  await tap(signInHelp);
-  await routeTo(help);
-  const watchMail = help.getByRole("button", { name: "Watch for new mail" });
-  const openConnectedInbox = help.getByRole("button", { name: "Open Grace Email" });
-  if (deliverAfterEmptyPoll) {
-    const checkMailAndReturn = async (subject: RegExp) => {
-      await tap(openConnectedInbox);
-      await routeTo(page.getByRole("heading", { name: "Inbox", exact: true }));
-      await expect.element(page.getByRole("button", { name: subject })).toBeVisible();
-      await tap(page.getByRole("button", { name: "Home", exact: true }));
-      await tap(page.getByRole("button", { name: "Internet", exact: true }));
-      await routeTo(address);
-      await expect.element(address).toHaveValue("https://utility.example");
-      expect(workspaceState().plan).toEqual(before.workspace.plan);
-      expect(browserState().selected).toBe(before.workspace.browser.selected);
-      expect(visit().surfaces).toEqual(before.surfaces);
-      expect(visit().navigations).toEqual(before.navigations);
-      await tap(signInHelp);
-      await routeTo(help);
-      await expect.element(help.getByRole("status")).not.toBeInTheDocument();
-      before = visit();
-    };
-    await checkMailAndReturn(/Already delivered to Grace Email/);
-    await tap(watchMail);
-    await expect.element(help.getByRole("status")).toHaveTextContent("Watching for new mail in your connected inbox.");
-    await tap(help.getByRole("button", { name: "Stop watching" }));
-    await expect.element(help.getByRole("status")).not.toBeInTheDocument();
-    await tap(watchMail);
-    await expect.element(help.getByRole("status")).toHaveTextContent("Watching for new mail in your connected inbox.");
-    await deliverAfterEmptyPoll();
-    await expect.poll(() => help.getByRole("status").query()?.textContent, { timeout: 12000 }).toBe("New mail arrived");
-    expect(visit()).toEqual(before);
-    await checkMailAndReturn(/Ordinary inbox arrival/);
-  } else {
-    await expect.element(openConnectedInbox).not.toBeInTheDocument();
-    await expect.element(watchMail).not.toBeInTheDocument();
-  }
-  const openMessages = help.getByRole("button", { name: "Open messages" });
-  if (openApp) {
-    const openEmail = help.getByRole("button", { name: "Open email app" });
-    await tap(openEmail);
-    await expect.element(openEmail).toBeDisabled();
-    await expect.element(openMessages).toBeDisabled();
-    await act(() => { finishFirstLaunch?.(); return firstAppLaunch; });
-    await expect.element(help.getByRole("status")).toMatchTextContent("Back or the app switcher");
-    expect(visit()).toEqual(before);
-  }
-  await tap(openMessages);
-  await expect.element(help.getByRole("status")).toMatchTextContent("couldn’t open");
-  await expect.element(help.getByText(/another device/)).toBeVisible();
-  await expect.element(address).toBeVisible();
-  expect(visit()).toEqual(before);
-  await tap(help.getByRole("button", { name: "Dismiss" }));
-  await expect.element(help).not.toBeInTheDocument();
-  await tap(signInHelp);
-  await expect.element(help.getByRole("status")).not.toBeInTheDocument();
-  await native.started("tab-2");
-  await expect.poll(async () => { await native.route(); return help.query(); }).toBeNull();
-  await expect.element(signInHelp).not.toBeInTheDocument();
-  await native.report("tab-2", "https://utility.example", 100, verified);
-  await routeTo(signInHelp);
-  await expect.element(help).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "Ask Grace" })).not.toBeInTheDocument();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Private sign-in", exact: true })));
-  await askForPrivateSignIn(native, "sign me in to pay my bill", enter);
-  await expect.poll(() => native.calls("createSurface").at(-1)).toMatchObject({
-    id: "tab-3", url: "https://utility.example", purpose: "manual-sign-in", storage: "isolated", process: "isolated",
-  });
-  expect(browserState().recent).toEqual(["https://utility.example/normal"]);
-  return browserState;
 }

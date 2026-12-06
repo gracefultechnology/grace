@@ -8,7 +8,7 @@ import { type AgentAction, type Route, route, type World } from "../gen/app__age
 import { withhold } from "./private.ts"
 import { quotedAt } from "./words.ts"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { type EntryDetails, type Recurrence, withStart } from "../gen/app__calendar.effect.vibe"
+import { type EntryDetails, noReminder, type Recurrence, withStart } from "../gen/app__calendar.effect.vibe"
 import { entryAt, type EntrySeed } from "../gen/app__calendarView.effect.vibe"
 import { calendarContext, sourceAt, targetCalendar } from "../gen/app__calendars.effect.vibe"
 import { assistMailAction, chooseFolderAction, emptyContent, type Mailbox, messageRecord, type Recipient } from "../gen/app__email.effect.vibe"
@@ -23,7 +23,9 @@ import { looker, type Scene, screen } from "./context.vibe"
 import { dayOf, hour, day as dayLength, instant } from "./calendar.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import { Mail } from "./mail.vibe"
-import type { Remind } from "./reply.schema.ts"
+import { type CareAction, type Remind, tapOnlyCareActions } from "./reply.schema.ts"
+import { CarePlatform } from "./carePlatform.vibe"
+import { careStep, isCareAction } from "./replyControls.vibe"
 import { dayNumber } from "./schedule.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, isRoutineProgressLabel, resolveWalkthroughTarget, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
@@ -52,6 +54,7 @@ const mailActions: ReadonlySet<GraceAction["kind"]> = new Set([
   "forwardMessage", "saveDraft", "trashMessage", "restoreMessage",
   "undoTrash", "markUnread", "proposeFromMessage",
 ])
+const tapOnly: ReadonlySet<CareAction["kind"]> = new Set(tapOnlyCareActions)
 
 function civil(day: string) {
   const [year, month, date] = day.split("-").map(Number)
@@ -74,7 +77,7 @@ function details(a: Appointment, recurrence: Recurrence, seriesId: string, timez
   const lead = leads[a.remind ?? "HourBefore"]
   return {
     title: a.title, location: a.place ?? "", participant: a.who ?? "", notes, startAt, endAt: until > startAt ? until : startAt + hour, timezone,
-    allDay: false, seriesId, recurrence, reminderEnabled: lead > 0, leadTime: lead, important: a.important ?? false
+    allDay: false, seriesId, recurrence, reminderEnabled: lead > 0, leadTime: lead, important: a.important ?? false, reminder: noReminder
   }
 }
 
@@ -375,7 +378,7 @@ effect function performWalkthroughAction(
       return { outcome: (try guide.stageCommitment(review)) ? "Applied" : "OwnerRefused" }
     }
     case "approveCommitment":
-      return { outcome: (try guide.approveCommitment(request.generation, words || "approve")) ? "Applied" : "OwnerRefused" }
+      return { outcome: (try guide.approveCommitment()) ? "Applied" : "OwnerRefused" }
     case "declineCommitment":
       return { outcome: (try guide.declineCommitment()) ? "Applied" : "OwnerRefused" }
   }
@@ -465,6 +468,7 @@ export const agent = Layer.effect(Agent, effect {
   const proposals = try Proposal
   const shelf = try Instances
   const helper = try Effect.serviceOption(Mail)
+  const care = try CarePlatform
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const look = try looker()
 
@@ -566,12 +570,27 @@ export const agent = Layer.effect(Agent, effect {
     return outcome
   }
 
+  effect function careDone(action: CareAction, request: Request, s: Scene): Outcome!! {
+    if (!mayAct(request, momentOf(s))) return "NotHerTurn"
+    if (tapOnly.has(action.kind)) return "OwnerRefused"
+    const planned = careStep(action, try care.snapshot())
+    if (!planned.available) return "OwnerRefused"
+    if (planned.openSurface) {
+      const visited = try run(visitSteps("Home", s.workspace))
+      if (visited !== "Applied") return visited
+      try care.openServiceSurface(planned.surface)
+    }
+    const after = try planned.run(care)
+    return after.lastNotice === null ? "Applied" : "OwnerRefused"
+  }
+
   effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }, hasExplicitStage: boolean, beginOnly: boolean): Done!! {
     if (mailActions.has(action.kind)) {
       try Effect.forEach(shownOf(try look(false)), (source) => settled(source.account), { concurrency: "unbounded", discard: true })
     }
     const s = try look(false)
     const stamp = try Clock.currentTimeMillis
+    if (isCareAction(action)) return { outcome: try careDone(action, request, s), showsEmail: false }
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(setup, workspace, action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
     const walked = try performWalkthroughAction(workspace, setup, walkthrough, action, s, request, hasExplicitStage, beginOnly)
     if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }

@@ -1,0 +1,480 @@
+// spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"
+import {
+  type ShamirShare,
+  type VaultActor,
+  VaultCryptoError,
+  VaultCryptoRejected,
+  VaultCryptoService,
+  combineShares2of2,
+  defaultCryptoBackend,
+  hexToBytes,
+  recoveryDelayHours,
+  scanForLeakedSecrets,
+  vaultCryptoLive,
+  zeroize,
+} from "@repo/shared"
+import { SenderNotAdmitted, admit, isAdmitted, vaultExecutorSender, vaultSender } from "./callers.auth.vibe"
+import { verifyWrappedKekEnvelopeSignature } from "./enclaveCrypto.ts"
+import {
+  auditedDeny,
+  decodeBodyWith,
+  decodeCiphertextBody,
+  enclaveJson,
+  resolveAuditActor,
+  resolveVaultActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type EnclaveDbClient,
+  decodeVaultEnvelopeBody,
+  decodeVaultRecoveryBody,
+} from "./enclaveSchemas.ts"
+import {
+  appendPersistedAudit,
+  dbQuery,
+  loadSharedVaultState,
+  loadVaultEnvelopes,
+  loadVaultHeader,
+  loadVaultRecoveryRow,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+effect function toShamirShare(input: { readonly index: 1 | 2; readonly bytesHex: string; readonly commitmentHex: string }): ShamirShare!VaultCryptoError {
+  const bytes = try Effect.try({
+    try: () => hexToBytes(input.bytesHex),
+    catch: (cause) => new VaultCryptoError({ reason: cause instanceof Error ? cause.message : String(cause) }),
+  })
+  return { index: input.index, bytes, commitmentHex: input.commitmentHex }
+}
+
+function isVaultRolePermitted(actor: VaultActor | undefined): actor is Exclude<VaultActor, "VaultConcierge"> {
+  return actor !== undefined && actor !== "VaultConcierge"
+}
+
+export effect function handleVaultEnvelopesGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (!isVaultRolePermitted(resolveVaultActor(caller.actorRole))) {
+      return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.read_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        error: "vault_actor_denied",
+        actorRole: caller.actorRole,
+      })
+    }
+    const header = try loadVaultHeader(tx, caller.householdId)
+    const envelopes = try loadVaultEnvelopes(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      vaultEpoch: header.epoch,
+      seniorVaultMode: header.seniorVaultMode,
+      ciphertextOnly: true,
+      envelopes,
+    })
+  })
+}
+
+export effect function handleVaultEnvelopesPost(request: Request, db: EnclaveDbClient, account: string) {
+  const parsed = try decodeCiphertextBody(
+    request,
+    db,
+    account,
+    "Vault",
+    "vault.envelope.plaintext_rejected",
+    decodeVaultEnvelopeBody,
+    "ciphertext_envelope_required",
+  )
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const vaultActor = vaultSender(caller)
+    if (!isVaultRolePermitted(vaultActor)) {
+      return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        stored: false,
+        error: "vault_actor_denied",
+        actorRole: caller.actorRole,
+      })
+    }
+    if (body.kind === "wrappedKek") {
+      if (body.envelope.householdId !== caller.householdId || body.envelope.memberId !== body.memberId) {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.kek_envelope.scope_mismatch", "AuditEnclaveService", 400, {
+          stored: false,
+          error: "invalid_wrapped_kek",
+          reason: "household_or_member_scope_mismatch",
+        })
+      }
+      const loaded = try loadSharedVaultState(tx, caller.householdId)
+      const targetMember = loaded.memberRoles.get(body.memberId)
+      if (
+        targetMember === undefined ||
+        targetMember.status !== "ActiveMember" ||
+        (targetMember.role !== "CaregiverEditor" && targetMember.role !== "PrimaryCaregiver" && targetMember.role !== "SeniorOwner")
+      ) {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.kek_envelope.recipient_denied", "AuditEnclaveService", 403, {
+          stored: false,
+          error: "vault_actor_denied",
+          reason: "recipient_not_active_vault_member",
+        })
+      }
+      if (!verifyWrappedKekEnvelopeSignature(body.envelope)) {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.kek_envelope.signature_invalid", "AuditEnclaveService", 400, {
+          stored: false,
+          error: "invalid_wrapped_kek",
+          reason: "ed25519_signature_invalid",
+        })
+      }
+      provide vaultCryptoLive(defaultCryptoBackend, loaded.state) {
+        const vault = try VaultCryptoService
+        return effect {
+          const granted = try vault.grantMemberKey(body.memberId, body.envelope, try admit(vaultActor, ["VaultPrimaryCaregiver"]))
+          try dbQuery(
+            tx,
+            "INSERT INTO grace_vault_envelopes (household_id, item_id, envelope_kind, origin, vault_epoch, wrapped_kek_blob) VALUES ($1, $2, 'wrappedKek', $3, $4, $5::jsonb) ON CONFLICT (household_id, item_id) DO UPDATE SET vault_epoch = EXCLUDED.vault_epoch, wrapped_kek_blob = EXCLUDED.wrapped_kek_blob, updated_at = NOW() WHERE grace_vault_envelopes.envelope_kind = 'wrappedKek'",
+            [caller.householdId, `kek:${body.memberId}`, body.memberId, loaded.state.epoch, JSON.stringify(body.envelope)],
+          )
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Vault",
+            resultKind: "AllowAudit",
+            actionCode: "vault.kek_envelope.granted",
+            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+          })
+          return enclaveJson(201, {
+            stored: true,
+            kind: "wrappedKek",
+            householdId: caller.householdId,
+            memberId: body.memberId,
+            epoch: granted.step.state.epoch,
+            ciphertextOnly: true,
+            auditSeq: audit.record.seq,
+          })
+        } catch effect (err) => {
+          if (err instanceof VaultCryptoRejected || err instanceof SenderNotAdmitted) {
+            return try auditedDeny(tx, caller.householdId, "Vault", "vault.kek_envelope.rejected", "AuditEnclaveService", 403, {
+              stored: false,
+              error: "vault_actor_denied",
+            })
+          }
+          if (err instanceof VaultCryptoError) {
+            return try auditedDeny(tx, caller.householdId, "Vault", "vault.kek_envelope.invalid", "AuditEnclaveService", 400, {
+              stored: false,
+              error: "invalid_wrapped_kek",
+              reason: err.reason,
+            })
+          }
+          throw err
+        }
+      }
+    }
+    if (body.itemId.startsWith("kek:")) {
+      return try auditedDeny(tx, caller.householdId, "Vault", "vault.envelope.reserved_id_rejected", "AuditEnclaveService", 400, {
+        stored: false,
+        error: "reserved_item_id_prefix",
+      })
+    }
+    const header = try loadVaultHeader(tx, caller.householdId)
+    if (body.epoch !== header.epoch) {
+      return try auditedDeny(tx, caller.householdId, "Vault", "vault.envelope.epoch_mismatch", "AuditEnclaveService", 409, {
+        stored: false,
+        error: "vault_epoch_mismatch",
+        expectedEpoch: header.epoch,
+        providedEpoch: body.epoch,
+      })
+    }
+    const scan = scanForLeakedSecrets(`${body.itemId} ${body.origin}`)
+    if (scan.secretDetected) {
+      return try auditedDeny(tx, caller.householdId, "Vault", "vault.envelope.metadata_secret_rejected", "AuditEnclaveService", 400, {
+        stored: false,
+        error: "plaintext_secret_rejected",
+        matchedKinds: scan.matchedKinds,
+      })
+    }
+    const actorPermitted =
+      vaultActor === "VaultPrimaryCaregiver" ||
+      vaultActor === "VaultCaregiverEditor" ||
+      (vaultActor === "VaultSenior" && header.seniorVaultMode === "SeniorFull")
+    if (!actorPermitted) {
+      return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.actor_denied.${vaultActor}`, "AuditEnclaveService", 403, {
+        stored: false,
+        error: "vault_actor_denied",
+        actor: vaultActor,
+      })
+    }
+    try dbQuery(
+      tx,
+      "INSERT INTO grace_vault_envelopes (household_id, item_id, envelope_kind, origin, vault_epoch, dek_iv_hex, wrapped_dek_hex, wrapped_dek_tag_hex, item_iv_hex, ciphertext_hex, auth_tag_hex, needs_rotation) VALUES ($1, $2, 'sealedItem', $3, $4, $5, $6, $7, $8, $9, $10, FALSE) ON CONFLICT (household_id, item_id) DO UPDATE SET origin = EXCLUDED.origin, vault_epoch = EXCLUDED.vault_epoch, dek_iv_hex = EXCLUDED.dek_iv_hex, wrapped_dek_hex = EXCLUDED.wrapped_dek_hex, wrapped_dek_tag_hex = EXCLUDED.wrapped_dek_tag_hex, item_iv_hex = EXCLUDED.item_iv_hex, ciphertext_hex = EXCLUDED.ciphertext_hex, auth_tag_hex = EXCLUDED.auth_tag_hex, needs_rotation = FALSE, updated_at = NOW() WHERE grace_vault_envelopes.envelope_kind = 'sealedItem'",
+      [
+        caller.householdId,
+        body.itemId,
+        body.origin,
+        header.epoch,
+        body.dekIvHex,
+        body.wrappedDekHex,
+        body.wrappedDekTagHex,
+        body.itemIvHex,
+        body.ciphertextHex,
+        body.authTagHex,
+      ],
+    )
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Vault",
+      resultKind: "AllowAudit",
+      actionCode: "vault.envelope.ciphertext_stored",
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return enclaveJson(201, {
+      stored: true,
+      kind: "sealedItem",
+      householdId: caller.householdId,
+      itemId: body.itemId,
+      origin: body.origin,
+      vaultEpoch: header.epoch,
+      ciphertextOnly: true,
+      auditSeq: audit.record.seq,
+    })
+  })
+}
+
+export effect function handleVaultRecoveryGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const canReadRecovery =
+      caller.actorRole === "SeniorOwner" ||
+      caller.actorRole === "PrimaryCaregiver" ||
+      caller.actorRole === "CaregiverEditor" ||
+      (caller.isVaultExecutor && caller.actorRole !== "ConciergeAgent")
+    if (!canReadRecovery) {
+      return try auditedDeny(tx, caller.householdId, "Vault", `vault.recovery.read_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        error: "vault_recovery_rejected",
+      })
+    }
+    const recovery = try loadVaultRecoveryRow(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      escrowed: recovery !== undefined,
+      recoveryPhase: recovery?.recoveryPhase ?? "RecoveryIdle",
+      recoveryElapsedHours: recovery?.elapsedHours ?? 0,
+      recoveryDelayHours,
+      vetoCount: recovery?.vetoCount ?? 0,
+      enclaveShareCommitmentHex: recovery?.enclaveShareCommitmentHex ?? null,
+      executorShareCommitmentHex: recovery?.executorShareCommitmentHex ?? null,
+    })
+  })
+}
+
+export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeVaultRecoveryBody)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "ConciergeAgent") {
+      return try auditedDeny(tx, caller.householdId, "Vault", `vault.recovery.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        error: "vault_recovery_rejected",
+        action: body.action,
+      })
+    }
+    const loaded = try loadSharedVaultState(tx, caller.householdId, false)
+    if (body.action === "escrow") {
+      if (caller.actorRole !== "PrimaryCaregiver") {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.escrow_denied", "AuditEnclaveService", 403, {
+          error: "vault_recovery_rejected",
+          action: "escrow",
+        })
+      }
+      if (loaded.state.recoveryPhase === "RecoveryPending72h") {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.escrow_blocked_pending", "AuditEnclaveService", 409, {
+          error: "vault_recovery_in_progress",
+          action: "escrow",
+        })
+      }
+      if (body.executorMemberId !== undefined) {
+        const execMember = loaded.memberRoles.get(body.executorMemberId)
+        if (
+          execMember === undefined ||
+          execMember.status !== "ActiveMember" ||
+          execMember.role === "SeniorOwner" ||
+          execMember.role === "ConciergeAgent"
+        ) {
+          return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.executor_invalid", "AuditEnclaveService", 403, {
+            error: "vault_recovery_executor_invalid",
+          })
+        }
+        try dbQuery(
+          tx,
+          "UPDATE grace_care_circle_members SET is_vault_executor = (member_id = $2), updated_at = NOW() WHERE household_id = $1 AND actor_role <> 'SeniorOwner'",
+          [caller.householdId, body.executorMemberId],
+        )
+      }
+      try dbQuery(
+        tx,
+        "INSERT INTO grace_vault_recovery (household_id, recovery_phase, enclave_share_ciphertext_hex, enclave_share_commitment_hex, executor_share_commitment_hex, elapsed_hours, veto_count, initiated_at) VALUES ($1, 'RecoveryIdle', $2, $3, NULL, 0, 0, NULL) ON CONFLICT (household_id) DO UPDATE SET recovery_phase = 'RecoveryIdle', enclave_share_ciphertext_hex = EXCLUDED.enclave_share_ciphertext_hex, enclave_share_commitment_hex = EXCLUDED.enclave_share_commitment_hex, executor_share_commitment_hex = NULL, elapsed_hours = 0, initiated_at = NULL, updated_at = NOW()",
+        [caller.householdId, body.enclaveShareCiphertextHex, body.enclaveShareCommitmentHex],
+      )
+      const audit = try appendPersistedAudit(tx, caller.householdId, {
+        category: "Vault",
+        resultKind: "AllowAudit",
+        actionCode: "vault.recovery.escrowed",
+        by: "AuditPrimaryCaregiver",
+      })
+      return enclaveJson(201, {
+        householdId: caller.householdId,
+        action: "escrow",
+        recoveryPhase: "RecoveryIdle",
+        recoveryDelayHours,
+        enclaveShareCommitmentHex: body.enclaveShareCommitmentHex,
+        auditSeq: audit.record.seq,
+      })
+    }
+    if (body.action === "complete") {
+      if (!caller.isVaultExecutor) {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.complete_not_executor", "AuditEnclaveService", 403, {
+          error: "vault_recovery_rejected",
+          action: "complete",
+        })
+      }
+      if (
+        loaded.state.recoveryPhase !== "RecoveryPending72h" ||
+        loaded.state.recoveryElapsedHours < recoveryDelayHours ||
+        loaded.recovery === undefined
+      ) {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.complete.rejected", "AuditEnclaveService", 403, {
+          error: "vault_recovery_rejected",
+          action: "complete",
+          recoveryDelayHours,
+          elapsedHours: loaded.state.recoveryElapsedHours,
+        })
+      }
+      if (
+        body.executorShare.commitmentHex !== loaded.recovery.executorShareCommitmentHex ||
+        body.enclaveShare.commitmentHex !== loaded.recovery.enclaveShareCommitmentHex
+      ) {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.commitment_mismatch", "AuditEnclaveService", 403, {
+          error: "vault_recovery_commitment_mismatch",
+        })
+      }
+      let shareABytes: Uint8Array | undefined
+      let shareBBytes: Uint8Array | undefined
+      const fingerprintOutcome = ensuring(
+        Effect.try({
+          try: () => {
+            shareABytes = hexToBytes(body.executorShare.bytesHex)
+            shareBBytes = hexToBytes(body.enclaveShare.bytesHex)
+            const recovered = combineShares2of2(
+              { index: body.executorShare.index, bytes: shareABytes, commitmentHex: body.executorShare.commitmentHex },
+              { index: body.enclaveShare.index, bytes: shareBBytes, commitmentHex: body.enclaveShare.commitmentHex },
+            )
+            const digest = defaultCryptoBackend.sha256Hex(recovered)
+            zeroize(recovered)
+            return { ok: true as const, digest }
+          },
+          catch: (cause) => new VaultCryptoError({ reason: cause instanceof Error ? cause.message : String(cause) }),
+        }),
+        sync(() => {
+          if (shareABytes !== undefined) zeroize(shareABytes)
+          if (shareBBytes !== undefined) zeroize(shareBBytes)
+        }),
+      ) catch (err) => ({ ok: false as const, reason: err.reason })
+      if (!fingerprintOutcome.ok) {
+        return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.crypto_failed", "AuditEnclaveService", 400, {
+          error: "vault_recovery_crypto_error",
+          reason: fingerprintOutcome.reason,
+        })
+      }
+      try dbQuery(
+        tx,
+        "UPDATE grace_vault_recovery SET recovery_phase = 'RecoveryCompleted', elapsed_hours = $2, updated_at = NOW() WHERE household_id = $1",
+        [caller.householdId, loaded.state.recoveryElapsedHours],
+      )
+      const audit = try appendPersistedAudit(tx, caller.householdId, {
+        category: "Vault",
+        resultKind: "AllowAudit",
+        actionCode: "vault.recovery.completed_2of2",
+        by: "AuditEnclaveService",
+      })
+      return enclaveJson(200, {
+        householdId: caller.householdId,
+        action: "complete",
+        recoveryPhase: "RecoveryCompleted",
+        recoveryElapsedHours: loaded.state.recoveryElapsedHours,
+        recoveryDelayHours,
+        recoveredKekFingerprintHex: fingerprintOutcome.digest,
+        auditSeq: audit.record.seq,
+      })
+    }
+    provide vaultCryptoLive(defaultCryptoBackend, loaded.state) {
+      const vault = try VaultCryptoService
+      return effect {
+        if (body.action === "initiate") {
+          const executor = vaultExecutorSender(caller)
+          if (executor === undefined) {
+            return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.initiate_not_executor", "AuditEnclaveService", 403, {
+              error: "vault_recovery_rejected",
+              action: "initiate",
+            })
+          }
+          const share = try toShamirShare(body.executorShare)
+          const step = try ensuring(
+            vault.initiateRecovery(share, executor),
+            sync(() => zeroize(share.bytes)),
+          )
+          try dbQuery(
+            tx,
+            "UPDATE grace_vault_recovery SET recovery_phase = $1, executor_share_commitment_hex = $2, elapsed_hours = 0, initiated_at = NOW(), updated_at = NOW() WHERE household_id = $3",
+            [step.state.recoveryPhase, body.executorShare.commitmentHex, caller.householdId],
+          )
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Vault",
+            resultKind: "AllowAudit",
+            actionCode: "vault.recovery.initiated_72h",
+            by: "AuditEnclaveService",
+          })
+          return enclaveJson(200, {
+            householdId: caller.householdId,
+            action: "initiate",
+            recoveryPhase: step.state.recoveryPhase,
+            recoveryElapsedHours: 0,
+            recoveryDelayHours,
+            vetoCount: step.state.recoveryVetoCount,
+            auditSeq: audit.record.seq,
+          })
+        }
+        const vetoActor = vaultSender(caller)
+        if (vetoActor === undefined || !isAdmitted(vetoActor, ["VaultSenior", "VaultPrimaryCaregiver"])) {
+          return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.veto_denied", "AuditEnclaveService", 403, {
+            error: "vault_recovery_rejected",
+            action: "veto",
+          })
+        }
+        const step = try vault.vetoRecovery(vetoActor)
+        try dbQuery(
+          tx,
+          "UPDATE grace_vault_recovery SET recovery_phase = $1, executor_share_commitment_hex = NULL, elapsed_hours = 0, initiated_at = NULL, veto_count = $2, updated_at = NOW() WHERE household_id = $3",
+          [step.state.recoveryPhase, step.state.recoveryVetoCount, caller.householdId],
+        )
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Vault",
+          resultKind: "AllowAudit",
+          actionCode: "vault.recovery.vetoed",
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          action: "veto",
+          recoveryPhase: step.state.recoveryPhase,
+          recoveryElapsedHours: step.state.recoveryElapsedHours,
+          vetoCount: step.state.recoveryVetoCount,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof VaultCryptoRejected) {
+          return try auditedDeny(tx, caller.householdId, "Vault", `vault.recovery.${body.action}.rejected`, "AuditEnclaveService", 403, {
+            error: "vault_recovery_rejected",
+            action: body.action,
+            recoveryDelayHours,
+            elapsedHours: loaded.state.recoveryElapsedHours,
+          })
+        }
+        if (err instanceof VaultCryptoError) {
+          return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.crypto_failed", "AuditEnclaveService", 400, {
+            error: "vault_recovery_crypto_error",
+            reason: err.reason,
+          })
+        }
+        throw err
+      }
+    }
+  })
+}

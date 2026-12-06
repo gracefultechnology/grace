@@ -1,0 +1,119 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"
+import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+import {
+  Machine as DeviceMachine,
+  decodeEvent as decodeDeviceEvent,
+  machine as deviceMachine,
+  type Event as DeviceEvent,
+  type HardeningActor,
+} from "../gen/platform__deviceHardening.effect.vibe"
+import {
+  Machine as GuardMachine,
+  decodeEvent as decodeGuardEvent,
+  machine as guardMachine,
+  type Event as GuardEvent,
+  type GuardActor,
+} from "../gen/platform__nonSamdGuardrails.effect.vibe"
+import {
+  Machine as PhiMachine,
+  decodeEvent as decodePhiEvent,
+  machine as phiMachine,
+  type EnclaveActor,
+  type Event as PhiEvent,
+} from "../gen/platform__phiEnclave.effect.vibe"
+import {
+  Machine as ZoneTwoMachine,
+  decodeEvent as decodeZoneTwoEvent,
+  machine as zoneTwoMachine,
+  type BoundaryActor,
+  type Event as ZoneTwoEvent,
+} from "../gen/platform__zoneTwoBoundary.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+
+type PhiReceipt = Receipt<"platform__phiEnclave", "phi-access" | "crypto-shred", PhiEvent["type"]>
+type ZoneTwoReceipt = Receipt<"platform__zoneTwoBoundary", "zone2-dispatch" | "zone2-block", ZoneTwoEvent["type"]>
+type NonSamdReceipt = Receipt<"platform__nonSamdGuardrails", "non-samd-block" | "non-samd-b2b-export", GuardEvent["type"]>
+type DeviceReceipt = Receipt<"platform__deviceHardening", "attestation-verified" | "keystore-wipe", DeviceEvent["type"]>
+
+function platformRecorder<Spec extends string, Name extends string>(spec: Spec) {
+  return effect function <E extends { readonly type: string }>(name: Name, proof: Accepted<Spec, E>): Receipt<Spec, Name, E["type"]>!! {
+    return try Effect.orDie(Effect.try({ try: () => fileReceipt(spec, name, proof), catch: (err) => err }))
+  }
+}
+
+export const recordPhiEnclaveReceipt = platformRecorder<"platform__phiEnclave", "phi-access" | "crypto-shred">("platform__phiEnclave")
+export const recordZoneTwoReceipt = platformRecorder<"platform__zoneTwoBoundary", "zone2-dispatch" | "zone2-block">("platform__zoneTwoBoundary")
+export const recordNonSamdReceipt = platformRecorder<"platform__nonSamdGuardrails", "non-samd-block" | "non-samd-b2b-export">("platform__nonSamdGuardrails")
+export const recordDeviceHardeningReceipt = platformRecorder<"platform__deviceHardening", "attestation-verified" | "keystore-wipe">("platform__deviceHardening")
+
+export const phiEnclaveDriverLayer = phiMachine()
+
+export effect function readPhiEnclaveDriver() {
+  return try (try PhiMachine).get()
+}
+
+export effect function receivePhiEnclaveDriver(raw: unknown, actor: EnclaveActor) {
+  const m = try PhiMachine
+  const event = try decodePhiEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const receipts: readonly PhiReceipt[] = event.type === "accessPhi"
+    ? [try recordPhiEnclaveReceipt("phi-access", proven)]
+    : event.type === "executeCryptoShred"
+      ? [try recordPhiEnclaveReceipt("crypto-shred", proven)]
+      : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const zoneTwoDriverLayer = zoneTwoMachine()
+
+export effect function readZoneTwoDriver() {
+  return try (try ZoneTwoMachine).get()
+}
+
+export effect function receiveZoneTwoDriver(raw: unknown, actor: BoundaryActor) {
+  const m = try ZoneTwoMachine
+  const event = try decodeZoneTwoEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const receipts: readonly ZoneTwoReceipt[] = event.type === "dispatchZoneTwo"
+    ? [try recordZoneTwoReceipt("zone2-dispatch", proven)]
+    : event.type === "blockZoneTwo"
+      ? [try recordZoneTwoReceipt("zone2-block", proven)]
+      : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const nonSamdDriverLayer = guardMachine()
+
+export effect function readNonSamdDriver() {
+  return try (try GuardMachine).get()
+}
+
+export effect function receiveNonSamdDriver(raw: unknown, actor: GuardActor) {
+  const m = try GuardMachine
+  const event = try decodeGuardEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const receipts: readonly NonSamdReceipt[] = event.type === "blockForbiddenOutput"
+    ? [try recordNonSamdReceipt("non-samd-block", proven)]
+    : event.type === "exportB2bQuestionnaire"
+      ? [try recordNonSamdReceipt("non-samd-b2b-export", proven)]
+      : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const deviceHardeningDriverLayer = deviceMachine()
+
+export effect function readDeviceHardeningDriver() {
+  return try (try DeviceMachine).get()
+}
+
+export effect function receiveDeviceHardeningDriver(raw: unknown, actor: HardeningActor) {
+  const m = try DeviceMachine
+  const event = try decodeDeviceEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  const receipts: readonly DeviceReceipt[] = event.type === "issueAttestedLease"
+    ? [try recordDeviceHardeningReceipt("attestation-verified", proven)]
+    : event.type === "destroyHardwareKeystore"
+      ? [try recordDeviceHardeningReceipt("keystore-wipe", proven)]
+      : []
+  return { state: proven.state, out: proven.out, receipts }
+}

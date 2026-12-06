@@ -1,0 +1,320 @@
+// spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/billPayGuardrails.md, "Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/billPayGuardrails.md, "Raw card data never enters server records or dispatch effects and is cleared before dispatch"
+import type { Sender } from "../gen/_machine.ts"
+import {
+  type ScrubDecision,
+  type ZoneTwoRejected,
+  ZoneTwoScrubberService,
+  platformSentBy,
+} from "@repo/platform"
+import { type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind, sentBy as sharedSentBy } from "@repo/shared"
+import {
+  type BillCarePlan,
+  type BillGuardActor,
+  type BillGuardPhase,
+  type BillGuardStep,
+  type BillPayEffect,
+  type BillPayPolicy,
+  type CheckDeliveryMode,
+  type Event as BillEvent,
+  Machine,
+  type PayChannel,
+  Rejected as BillPayRejected,
+  Schemas,
+  type SecretCardPan,
+  type ServerBillRecord,
+  canDispatchPayment,
+  channelForPayee,
+  decodeState as decodeBillPayState,
+  dispatchPayment as previewDispatchPayment,
+  initial as billPayInitial,
+  isBillHousehold,
+  isSpikeOver25Percent,
+  machine,
+  requiresCoSign,
+} from "../gen/concierge__billPayGuardrails.effect.vibe"
+import { requireAuditHouseholdId, sendAuditedStep } from "./auditedMachine.vibe"
+import { recordBillPayReceipt } from "./receipts.vibe"
+import { deterministicIdempotencyKey } from "./providerHttp.ts"
+import {
+  type BillDispatchReceipt,
+  BillPayProvider,
+  ProviderBoundaryError,
+} from "./providers.vibe"
+
+export { BillPayRejected, billPayInitial, channelForPayee, decodeBillPayState, isSpikeOver25Percent, requiresCoSign }
+export type {
+  BillCarePlan,
+  BillGuardActor,
+  BillGuardPhase,
+  BillGuardStep,
+  BillPayEffect,
+  BillPayPolicy,
+  CheckDeliveryMode,
+  PayChannel,
+  SecretCardPan,
+  ServerBillRecord,
+}
+
+export error BillPayBoundaryBlocked {
+  decision: ScrubDecision
+  detail: string
+}
+
+export type ConfigureBillPolicyRequest = {
+  readonly householdId: string
+  readonly autoLimitCents: number
+  readonly askEveryTime: boolean
+  readonly carePlan: BillCarePlan
+  readonly by: Sender<BillGuardActor>
+}
+
+export type EvaluateBillRequest = {
+  readonly householdId: string
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly rollingAvgCents?: number
+  readonly usePlaidRollingAvg?: boolean
+  readonly payeeVerified: boolean
+  readonly portalSupported: boolean
+  readonly preferDigitalCheck: boolean
+  readonly fundingTokenRef: string
+  readonly by: Sender<BillGuardActor>
+}
+
+export type DispatchedBillPaymentResult = {
+  readonly step: BillGuardStep
+  readonly receipt: BillDispatchReceipt
+}
+
+function billAuditActor(by: Sender<BillGuardActor>) {
+  return sharedSentBy(match (by) {
+    when "SeniorOwner": "AuditSenior";
+    when "PrimaryCaregiver": "AuditPrimaryCaregiver";
+    when "CaregiverEditor": "AuditCaregiver";
+    when "BillSystem": "AuditConcierge";
+    when "ProviderObserver": "AuditEnclaveService";
+  })
+}
+
+export type BillPayEvaluateError =
+  | BillPayRejected
+  | BillPayBoundaryBlocked
+  | ProviderBoundaryError
+  | ZoneTwoRejected
+  | AuditLogRejected
+
+export service BillPayGuardrailService {
+  static readonly key = "@repo/concierge/BillPayGuardrailService"
+  state(): BillPayPolicy!!
+  fetchPlaidRollingAverage(householdOpaqueId: string): number!(BillPayBoundaryBlocked | ProviderBoundaryError | ZoneTwoRejected)
+  configureBillPolicy(req: ConfigureBillPolicyRequest): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  evaluateBill(req: EvaluateBillRequest): BillGuardStep!BillPayEvaluateError
+  stageClientCard(rawPan: string, by: Sender<BillGuardActor>): BillGuardStep!BillPayRejected
+  seniorApproveBill(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  caregiverCoSignBill(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  dispatchPayment(householdId: string, by: Sender<BillGuardActor>): DispatchedBillPaymentResult!(BillPayRejected | ProviderBoundaryError | AuditLogRejected)
+  confirmBillPayment(householdId: string, confirmationRef: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  haltBillPayment(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
+}
+
+export const billPayGuardrailFromMachine = Layer.effect(
+  BillPayGuardrailService,
+  effect {
+    const billMachine = try Machine
+    const provider = try BillPayProvider
+    const scrubber = try ZoneTwoScrubberService
+    const audit = try AuditLogService
+    const gate = try Semaphore.make(1)
+
+    const sealPan = (value: string): SecretCardPan => Schema.decodeUnknownSync(Schemas.SecretCardPan)(value)
+
+    effect function sendBillSafe(event: BillEvent, by: Sender<BillGuardActor>) {
+      const proven = billMachine.send<BillEvent>(event, by) catch effect (err) => {
+        const safeState: BillPayPolicy = { ...err.state, clientCardBuffer: sealPan("[REDACTED_CARD_STAGED]") }
+        const safeEvent: BillEvent = err.event.type === "stageClientCard"
+          ? { ...err.event, rawPan: sealPan("[REDACTED_CARD_STAGED]") }
+          : err.event
+        throw new BillPayRejected({ event: safeEvent, state: safeState, by: err.by })
+      }
+      if (event.type === "dispatchPayment") {
+        try recordBillPayReceipt("bill-pay-dispatch", proven)
+      } else if (event.type === "confirmBillPayment") {
+        try recordBillPayReceipt("bill-pay-confirm", proven)
+      }
+      return proven
+    }
+
+    effect function loadPlaidAverage(householdOpaqueId: string) {
+      const cleanId = householdOpaqueId.trim()
+      const { step: scrubbed, projected } = try scrubber.scrubAndProject({
+        vendor: "PlaidVendor",
+        fieldKind: "OpaqueHouseholdIdField",
+        rawPayload: { householdId: cleanId },
+        by: platformSentBy("BillingBroker"),
+      })
+      if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
+        throw new BillPayBoundaryBlocked({
+          decision: projected.ok ? scrubbed.state.lastDecision : projected.decision,
+          detail: projected.ok ? "Plaid household identifier failed Zone-2 scrubbing" : projected.detail,
+        })
+      }
+      return try provider.fetchRollingAverageCents(cleanId)
+    }
+
+    effect function sendBillAudited(
+      householdId: string,
+      event: BillEvent,
+      by: Sender<BillGuardActor>,
+      category: AuditCategory,
+      actionCode: string,
+      resultKind: AuditResultKind = "AllowAudit",
+    ) {
+      const cleanHousehold = try requireAuditHouseholdId(audit, householdId, category, billAuditActor(by))
+      return try sendAuditedStep(
+        gate,
+        audit,
+        () => sendBillSafe(event, by),
+        () => ({ householdId: cleanHousehold, category, resultKind, actionCode, by: billAuditActor(by) }),
+      )
+    }
+
+    return {
+      effect state() {
+        return try billMachine.get()
+      },
+      effect fetchPlaidRollingAverage(householdOpaqueId: string) {
+        return try gate.withPermits(1)(loadPlaidAverage(householdOpaqueId))
+      },
+      configureBillPolicy: (req) =>
+        sendBillAudited(
+          req.householdId,
+          { type: "configureBillPolicy", autoLimitCents: req.autoLimitCents, askEveryTime: req.askEveryTime, carePlan: req.carePlan },
+          req.by,
+          "Auth",
+          "bill_pay_policy_configured",
+        ),
+      effect evaluateBill(req: EvaluateBillRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, req.householdId, "Phi", billAuditActor(req.by))
+            const payeeRef = req.payeeRef.trim()
+            const fundingTokenRef = req.fundingTokenRef.trim()
+            const baseEvent = {
+              type: "evaluateBill" as const,
+              payeeRef,
+              amountCents: req.amountCents,
+              payeeVerified: req.payeeVerified,
+              portalSupported: req.portalSupported,
+              preferDigitalCheck: req.preferDigitalCheck,
+              fundingTokenRef,
+            }
+            const needsPlaid = req.usePlaidRollingAvg === true || req.rollingAvgCents === undefined
+            const current = try billMachine.get()
+            const canPrecheck =
+              current.phase === "BillIdle"
+              && payeeRef !== ""
+              && req.amountCents > 0
+              && fundingTokenRef !== ""
+              && (req.by === "BillSystem" || isBillHousehold(req.by))
+            if (needsPlaid && !canPrecheck) {
+              return try sendBillSafe({ ...baseEvent, rollingAvgCents: -1 }, req.by)
+            }
+            const rollingAvgCents = needsPlaid
+              ? try loadPlaidAverage(cleanHousehold)
+              : req.rollingAvgCents
+            uninterruptible {
+              const step = try sendBillSafe({ ...baseEvent, rollingAvgCents }, req.by)
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: step.state.spikeAnomaly ? "DenyAudit" : "AllowAudit",
+                actionCode: step.state.spikeAnomaly ? "bill_pay_spike_anomaly_flagged" : "bill_pay_evaluated",
+                by: billAuditActor(req.by),
+              })
+              return step
+            }
+          },
+        )
+      },
+      effect stageClientCard(rawPan: string, by: Sender<BillGuardActor>) {
+        return try gate.withPermits(1)(
+          sendBillSafe({ type: "stageClientCard", rawPan: sealPan(rawPan.trim() !== "" ? "[REDACTED_CARD_STAGED]" : "") }, by),
+        )
+      },
+      seniorApproveBill: (householdId, by) =>
+        sendBillAudited(householdId, { type: "seniorApproveBill" }, by, "Auth", "bill_pay_senior_approved"),
+      caregiverCoSignBill: (householdId, by) =>
+        sendBillAudited(householdId, { type: "caregiverCoSignBill" }, by, "Auth", "bill_pay_caregiver_cosigned"),
+      effect dispatchPayment(householdId: string, by: Sender<BillGuardActor>) {
+        return try gate.withPermits(1)(
+          effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", billAuditActor(by))
+            const current = try billMachine.get()
+            if (!canDispatchPayment(current, by)) {
+              try sendBillSafe({ type: "dispatchPayment" }, by)
+            }
+            const preview = previewDispatchPayment(current, by)
+            const eff = preview.out[0]
+            if (eff === undefined) {
+              throw new ProviderBoundaryError({
+                provider: "BillPayProvider",
+                operation: "dispatchPayment",
+                reason: "Missing payment dispatch effect",
+              })
+            }
+            uninterruptible {
+              const receipt = try match (eff) {
+                when { tag: "DispatchPortalPay", let payeeRef, let amountCents, let fundingTokenRef }:
+                  provider.dispatchPortalPayment({
+                    payeeRef,
+                    amountCents,
+                    fundingTokenRef,
+                    idempotencyKey: deterministicIdempotencyKey("bill-portal", [
+                      cleanHousehold,
+                      payeeRef,
+                      amountCents,
+                      fundingTokenRef,
+                    ]),
+                  });
+                when { tag: "DispatchCheckbookCheck", let payeeRef, let amountCents, let checkMode }:
+                  provider.dispatchCheckbookCheck({
+                    payeeRef,
+                    amountCents,
+                    checkMode,
+                    idempotencyKey: deterministicIdempotencyKey("bill-check", [
+                      cleanHousehold,
+                      payeeRef,
+                      amountCents,
+                      checkMode,
+                    ]),
+                  });
+              }
+              const step = try sendBillSafe({ type: "dispatchPayment" }, by)
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: "AllowAudit",
+                actionCode: receipt.rail === "OnlinePortal" ? "bill_pay_portal_dispatched" : "bill_pay_checkbook_dispatched",
+                by: billAuditActor(by),
+              })
+              return { step, receipt }
+            }
+          },
+        )
+      },
+      confirmBillPayment: (householdId, confirmationRef, by) =>
+        sendBillAudited(
+          householdId,
+          { type: "confirmBillPayment", confirmationRef: confirmationRef.trim() },
+          by,
+          "Phi",
+          "bill_pay_observed_confirmed",
+        ),
+      haltBillPayment: (householdId, by) =>
+        sendBillAudited(householdId, { type: "haltBillPayment" }, by, "Phi", "bill_pay_halted", "DenyAudit"),
+    }
+  },
+)
+
+export const billPayGuardrailLive = (start: BillPayPolicy = billPayInitial) =>
+  Layer.provide(billPayGuardrailFromMachine, machine(start))

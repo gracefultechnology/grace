@@ -1,17 +1,16 @@
-// spec/app/workspace.md, "Story: Open an available control from Grace's reply"; spec/app/browserControls.md, "A direct request uses the selected page and revision"
+// spec/app/workspace.md, "Story: Open an available control from Grace's reply"
 import { sentBy } from "./actors.auth.vibe"
 import { brightnessChoice, muteChoice, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { SettingsPage } from "../gen/app__shell.effect.vibe"
-import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, replyControlsCurrent, type Event, type ReplyControlContext, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, replyOffer, replyOfferHeld, replyOfferVisible, type Event, type ReplyControlContext, type ReplyOffer as Binding, type ReplyScope, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Machine as Setup, type GraceAccount, maySendManagedMail, mayChangeManaged } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
-import { NativePage } from "./nativePage.vibe"
 import { websiteAddress } from "./origin.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { withhold } from "./private.ts"
-import type { Action } from "./reply.schema.ts"
+import type { Action, CareAction } from "./reply.schema.ts"
+import { CarePlatform, type CarePlatformSnapshot, type CareServiceSurface, isRemoteSessionStoppable } from "./carePlatform.vibe"
 import { FileLibrary } from "./fileLibrary.vibe"
-import { offeredPrivateSignIn } from "./requestedPrivateSignIn.vibe"
 import { buildWalkthroughReview, Walkthrough } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
 
@@ -23,17 +22,20 @@ type Control =
   | { kind: "cancelReview"; title: string; number: number }
   | { kind: "managed"; title: string; proposed: ProposedWork }
   | { kind: "read"; title: string; accountId: string; grant: string; id: string }
+  | { kind: "care"; title: string; action: CareAction }
   | { kind: "beginWalkthrough"; title: string; task: WalkthroughTaskKind; goal: string; site?: string }
   | { kind: "walkthroughStep"; title: string; operation: WalkthroughStepOperation; target: string; value?: string; option?: string; direction?: "up" | "down" }
   | { kind: "stageCommitment"; title: string; summary: string; target: string; amountCents?: number; currency?: string; recurring?: boolean }
   | { kind: "approveCommitment"; title: string; token: number; text: string }
   | { kind: "declineCommitment"; title: string }
-export type ReplyOffer = { id: number; context: ReplyControlContext; messageIndex: number; messageText: string; labels: string[]; blocked: boolean }
+type Bound = { scope: ReplyScope; binding: Binding; messageIndex: number; messageText: string }
+export type ReplyOffer = { id: number; labels: string[]; bounds: readonly Bound[]; blocked?: Bound }
 type RequestScene = {
-  context: ReplyControlContext; managed: ManagedSnapshot; signIn: ReturnType<typeof offeredPrivateSignIn>
+  context: ReplyControlContext; managed: ManagedSnapshot; care: CarePlatformSnapshot
   fileSearch?: { query: string; owner: string }
 }
-type Offer = { visible: ReplyOffer; controls: readonly Control[] }
+type Offered = { control: Control; bound: Bound }
+type Offer = { id: number; offered: readonly Offered[]; blocked?: Bound }
 
 export service ReplyControls {
   readonly state: Stream.Stream<ReplyOffer | undefined>
@@ -43,19 +45,60 @@ export service ReplyControls {
   choose(id: number, index: number): boolean!!
 }
 
-export function replyOfferIsVisible(w: Workspace, offer: ReplyOffer) {
-  const conversation = w.assistant.conversation
-  const message = conversation.messages[offer.messageIndex]
-  return !privateSurfaceActive(w) && replyControlsCurrent(w, offer.context) && conversation.messages.length === offer.messageIndex + 1 &&
-    message?.author === "GraceMessage" && message.text === offer.messageText
-}
+const holds = (w: Workspace, { binding, scope, messageIndex, messageText }: Bound) => replyOfferHeld(w, binding, scope, messageIndex, messageText)
+export const replyControlIsVisible = (w: Workspace, { binding, scope, messageIndex, messageText }: Bound) =>
+  replyOfferVisible(w, binding, scope, messageIndex, messageText)
 
 const surfaceName: Record<Extract<Suggested, { kind: "open" }>["surface"], string> = {
-  Home: "Home", Calendar: "Calendar", Email: "Email", Browser: "Internet", Files: "Files", DeviceSettings: "Settings",
+  Home: "Home", Calendar: "Calendar", Email: "Email", Browser: "Internet", Photos: "Photos", Documents: "Documents", DeviceSettings: "Settings",
 }
 const settingName: Record<SettingsPage, string> = {
   TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi",
-  AccountSettings: "Account", EmailCalendarSettings: "Email and Calendar", AboutSettings: "About this tablet",
+  AccountSettings: "Account", EmailCalendarSettings: "Email and Calendar", PeopleWhoHelpSettings: "People who help",
+  RememberedSettings: "What Grace remembers", AboutSettings: "About this tablet",
+}
+
+export type CareStep = {
+  readonly title: string
+  readonly surface: CareServiceSurface
+  readonly openSurface: boolean
+  readonly available: boolean
+  readonly urgent: boolean
+  readonly run: (care: CarePlatform.Shape) => CarePlatformSnapshot!!
+}
+
+const careActionStep = (
+  surface: CareServiceSurface,
+  title: string,
+  run: CareStep["run"],
+  options: { openSurface?: boolean; available?: boolean; urgent?: boolean } = {},
+): CareStep => ({ title, surface, run, openSurface: options.openSurface ?? true, available: options.available ?? true, urgent: options.urgent ?? false })
+
+const careActionKinds: ReadonlySet<string> = new Set([
+  "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
+])
+
+const emergencyHelp: ReadonlySet<string> = new Set(["startSosCountdown", "dialLocal911", "reportHomeHazard"])
+
+export function isCareAction(action: Suggested): action is CareAction {
+  return careActionKinds.has(action.kind)
+}
+
+export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep {
+  const canOfferCheckIn =
+    !s.wellness.quietHoursActive &&
+    !s.wellness.proactiveOptOut &&
+    s.wellness.checkInStatus !== "CheckInPrompted" &&
+    s.wellness.checkInStatus !== "CheckInSnoozed" &&
+    s.wellness.checkInsToday < s.wellness.dailyCheckInCap
+  const canCheckIn =
+    s.wellness.checkInStatus === "CheckInPrompted" ||
+    ((s.wellness.checkInStatus === "CheckInIdle" || s.wellness.checkInStatus === "CheckInCompleted") && canOfferCheckIn)
+  return match (action) {
+    when { kind: "morningCheckIn", let mood }: careActionStep("Medications", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn });
+    when { kind: "approveRemoteHelp" }: careActionStep("CallFamily", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.sharePhase === "ShareAsked" });
+    when { kind: "stopRemoteSharing" }: careActionStep("CallFamily", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.sharePhase) });
+  }
 }
 
 function ownerControl(title: string, event: Event): Control {
@@ -74,7 +117,11 @@ function safeText(text: string, max: number) {
   return text.length <= max && withhold({ text, passwords: [] }) === text
 }
 
-function plan(action: Suggested, w: Workspace, { managed, signIn, fileSearch }: RequestScene): Control | undefined {
+function plan(action: Suggested, w: Workspace, { managed, fileSearch, care }: RequestScene): Control | undefined {
+  if (isCareAction(action)) {
+    const planned = careStep(action, care)
+    return planned.available ? { kind: "care", title: planned.title, action } : undefined
+  }
   const settings = w.preferences.session
   const selected = managed.kind === "calendar" ? managed.selected : undefined
   const selectedFor = (entry: string) => selected?.externalId === entry || selected?.title.toLowerCase() === entry.toLowerCase() ? selected : undefined
@@ -100,7 +147,6 @@ function plan(action: Suggested, w: Workspace, { managed, signIn, fileSearch }: 
       { Back: "Go back", Forward: "Go forward", Reload: "Reload this page", NewTab: "Open a tab" }[action.control],
       { type: "changePage", browserInput: { tag: action.control } },
     ) : undefined
-    case "privateSignIn": return signIn && ownerControl("Open Private sign-in for " + new URL(signIn.origin).hostname, { type: "changePage", browserInput: signIn })
     case "navigate": {
       if (isBlockedLoopbackNavigation(action.url, w)) return undefined
       const url = websiteAddress(action.url)
@@ -109,7 +155,7 @@ function plan(action: Suggested, w: Workspace, { managed, signIn, fileSearch }: 
     case "guide": {
       const hint = action.target.trim().toLowerCase()
       const surface = (Object.entries(surfaceName).find(([key, name]) => key.toLowerCase() === hint || name.toLowerCase() === hint))?.[0]
-      if (surface === "Home" || surface === "Calendar" || surface === "Email" || surface === "Browser" || surface === "Files" || surface === "DeviceSettings") {
+      if (surface === "Home" || surface === "Calendar" || surface === "Email" || surface === "Browser" || surface === "Photos" || surface === "Documents" || surface === "DeviceSettings") {
         return ownerControl("Show " + surfaceName[surface], { type: "visit", destination: surface })
       }
       return undefined
@@ -199,7 +245,7 @@ function plan(action: Suggested, w: Workspace, { managed, signIn, fileSearch }: 
         : undefined
     case "approveCommitment":
       return w.commitment.stage === "Guarded" && !privateSurfaceActive(w)
-        ? { kind: "approveCommitment", title: "Approve and submit", token: w.assistant.conversation.generation, text: "approve" }
+        ? { kind: "approveCommitment", title: "Yes, that's right", token: w.assistant.conversation.generation, text: "yes" }
         : undefined
     case "declineCommitment":
       return w.commitment.stage !== "Empty" && !privateSurfaceActive(w)
@@ -229,28 +275,32 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   const desk = try Workspaces
   const managed = try ManagedReads
   const setup = try Setup
-  const page = try NativePage
   const files = try FileLibrary
+  const care = try CarePlatform
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const active = try SubscriptionRef.make<Offer | undefined>(undefined)
-  let hasActive = false
-  const setActive = (next: Offer | undefined) => effect {
-    hasActive = next !== undefined
-    try SubscriptionRef.set(active, next)
-  }
   const serial = try Ref.make(0)
   const gate = try Semaphore.make(1)
 
-  effect function offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[]) {
-    if (!actions.length) {
-      if (hasActive) try setActive(undefined)
-      return
-    }
-    const w = response
-    const context = replyControlContext(w)
-    const index = w.assistant.conversation.messages.length - 1
-    const message = w.assistant.conversation.messages[index]
+  effect function keep(offered: readonly Offered[], blocked?: Bound) {
+    const id = try Ref.updateAndGet(serial, (prior) => prior + 1)
+    try SubscriptionRef.set(active, offered.length > 0 || blocked !== undefined ? { id, offered, blocked } : undefined)
+  }
+
+  effect function add(w: Workspace, controls: readonly Control[], blocked: boolean) {
+    const messageIndex = w.assistant.conversation.messages.length - 1
+    const message = w.assistant.conversation.messages[messageIndex]
     if (message?.author !== "GraceMessage") return
+    const bound = (scope: ReplyScope): Bound => ({ scope, binding: replyOffer(w), messageIndex, messageText: message.text })
+    const lasting = ((try SubscriptionRef.get(active))?.offered ?? []).filter((item) => item.bound.scope === "UntilSheMovesOn" && holds(w, item.bound))
+    const latest = controls.map((control): Offered => ({ control, bound: bound(control.kind === "care" && emergencyHelp.has(control.action.kind) ? "UntilSheMovesOn" : "ForThisExchange") }))
+    const offered = [...new Map([...lasting, ...latest].map((item) => [item.control.title, item] as const)).values()]
+    try keep(offered, blocked ? bound("ForThisExchange") : undefined)
+  }
+
+  effect function offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[]) {
+    if (!actions.length) return
+    const w = response
     const account = try setup.get()
     const planned = actions.slice(0, 3).map((action) => {
       const direct = plan(action, w, scene)
@@ -264,17 +314,21 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         : mayChangeManaged(account.graceAccount, account.googleLink, proposal.accountId, proposal.grant, proposal.kind === "trash" ? "ManagedTrash" : "ManagedAppointmentChange")
       return allowed ? control : undefined
     })
-    const controls = [...new Map(planned.flatMap((control) => control ? [[control.title, control] as const] : [])).values()]
-    const id = try Ref.updateAndGet(serial, (prior) => prior + 1)
-    try setActive({ visible: { id, context, messageIndex: index, messageText: message.text, labels: controls.map((control) => control.title), blocked: planned.some((item) => item === undefined) }, controls })
+    try add(w, planned.flatMap((control) => control ? [control] : []), planned.some((item) => item === undefined))
+  }
+
+  effect function showCareSurface(planned: CareStep) {
+    if ((try desk.get()).device.surface !== "Home") try desk.send({ type: "visit", destination: "Home" }, sentBy("Person"))
+    try care.openServiceSurface(planned.surface)
   }
 
   effect function choose(id: number, index: number) {
     const kept = try SubscriptionRef.get(active)
-    if (kept?.visible.id !== id || !replyOfferIsVisible(try desk.get(), kept.visible)) return false
-    const choice = kept.controls[index]
-    if (!choice) return false
-    try setActive(undefined)
+    const picked = kept?.id === id ? kept.offered[index] : undefined
+    if (!kept || !picked || !replyControlIsVisible(try desk.get(), picked.bound)) return false
+    const choice = picked.control
+    const lasting = kept.offered.filter(({ bound }) => bound.scope === "UntilSheMovesOn")
+    if (lasting.length < kept.offered.length) try keep(lasting)
     switch (choice.kind) {
       case "findFile": return try files.findFromReply(choice.query, choice.owner)
       case "workspace":
@@ -295,6 +349,18 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         return try managed.send({ kind: "open", id: choice.id })
       }
       case "managed": return try managed.stage(choice.proposed)
+      case "care": {
+        const planned = careStep(choice.action, try care.snapshot())
+        if (!planned.available) return false
+        if (planned.urgent) {
+          const urgent = try planned.run(care)
+          Effect.asVoid(showCareSurface(planned)) catch () => undefined
+          return urgent.lastNotice === null
+        }
+        if (planned.openSurface) try showCareSurface(planned)
+        const after = try planned.run(care)
+        return after.lastNotice === null
+      }
       case "beginWalkthrough":
         return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: ownerOf((try setup.get()).graceAccount), ...(choice.site !== undefined ? { site: choice.site } : {}) }))
       case "walkthroughStep":
@@ -328,34 +394,28 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         return Option.isSome(walkthrough) && (try walkthrough.value.declineCommitment())
     }
   }
-  try fork.scoped Stream.runForEach(desk.changes, effect (workspace) => {
-    if (!hasActive) return
-    try gate.withPermit(effect {
-      const proposal = try SubscriptionRef.get(active)
-      if (!proposal) {
-        hasActive = false
-        return
-      }
-      const context = proposal.visible.context
-      const conversation = workspace.assistant.conversation
-      const keep = replyOfferIsVisible(workspace, proposal.visible) || (conversation.turn === "Thinking" &&
-        conversation.generation === context.generation && workspace.device.contextVersion === context.device &&
-        workspace.preferences.revision === context.preferences)
-      if (!keep) try setActive(undefined)
-    })
-  })
+  const shown = (offer: Offer | undefined): ReplyOffer | undefined => offer && {
+    id: offer.id, labels: offer.offered.map(({ control }) => control.title), bounds: offer.offered.map(({ bound }) => bound), blocked: offer.blocked,
+  }
+  try fork.scoped Stream.runForEach(desk.changes, () => gate.withPermit(effect {
+    const current = try SubscriptionRef.get(active)
+    if (!current) return
+    const workspace = try desk.get()
+    const offered = current.offered.filter(({ bound }) => holds(workspace, bound))
+    const blocked = current.blocked && holds(workspace, current.blocked) ? current.blocked : undefined
+    if (offered.length < current.offered.length || blocked !== current.blocked) try keep(offered, blocked)
+  }))
   return {
-    state: Stream.map(SubscriptionRef.changes(active), (offer) => offer?.visible),
-    get: () => Effect.map(SubscriptionRef.get(active), (offer) => offer?.visible),
+    state: Stream.map(SubscriptionRef.changes(active), shown),
+    get: () => Effect.map(SubscriptionRef.get(active), shown),
     capture: effect () => {
       const w = try desk.get()
       const person = w.assistant.conversation.messages.at(-1)
-      const signIn = page.privateSignIn && person?.author === "HumanMessage" ? offeredPrivateSignIn(w, person.text) : undefined
       const request = w.assistant.conversation.origin === "HerRequest" && person?.author === "HumanMessage" ?
         /^(?:please\s+)?(?:find|open|locate|look for) (?:my |the |a )?(?:saved )?(?:file|document) (?:called |named )?(?:"([^"\r\n]+)"|“([^”\r\n]+)”|([^"“”\r\n.!?]+))\s*[.!?]?$/iu.exec(person.text.trim()) : null
       const query = (request?.[1] ?? request?.[2] ?? request?.[3])?.trim()
       const owner = query && safeText(query, 120) ? try files.findOwner() : undefined
-      return { context: replyControlContext(w), managed: try managed.get(), signIn,
+      return { context: replyControlContext(w), managed: try managed.get(), care: try care.snapshot(),
         fileSearch: query && owner ? { query, owner } : undefined }
     },
     offer: (scene, response, actions) => gate.withPermit(offer(scene, response, actions)),

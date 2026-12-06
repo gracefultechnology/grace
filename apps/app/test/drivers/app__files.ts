@@ -12,7 +12,7 @@ export const options: Options = {
   steps: 25,
   receipts: {
     saveFiles: ["save-files"],
-    deletePhoto: ["delete-photo"],
+    deleteFile: ["delete-photo"],
   },
 };
 

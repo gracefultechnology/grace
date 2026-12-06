@@ -7,7 +7,7 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { handleModelsList, handleScriptControl, requireBearerAuth, sendChatCompletionResponse } from "./shared.ts";
+import { checkOptionalBearer, handleOpenAiModelsList, handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
 
 export interface OpenAiEmulatorState {
   requests: number;
@@ -52,12 +52,12 @@ export async function createOpenAiEmulator(
   return createEmulatorServer<OpenAiEmulatorState>({
     options,
     createInitial: () => ({ requests: 0, scriptedReplies: [] }),
-    onControl: handleScriptControl,
+    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
-      if (requireBearerAuth(req, res, options.requireAuth, { error: { message: "Unauthorized", type: "invalid_request_error" } })) {
+      if (!checkOptionalBearer(req, res, options.requireAuth, { error: { message: "Unauthorized", type: "invalid_request_error" } })) {
         return;
       }
-      if (handleModelsList(req, res, [{ id: defaultModel, ownedBy: "openai" }, { id: "qwen3:8b", ownedBy: "ollama" }])) {
+      if (handleOpenAiModelsList(req, res, [{ id: defaultModel, owned_by: "openai" }, { id: "qwen3:8b", owned_by: "ollama" }])) {
         return;
       }
       if (req.method === "GET" && req.pathname === "/api/tags") {

@@ -1,0 +1,132 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+import { detectPhiLeak } from "@repo/platform"
+import {
+  deterministicIdempotencyKey,
+  isSafePathSegmentId,
+  parseHttpsUrl,
+} from "../providerHttp.ts"
+
+export error ProviderBoundaryError {
+  provider: string
+  operation: string
+  reason: string
+}
+
+export effect function requireNonBlankField(
+  provider: string,
+  operation: string,
+  field: string,
+  value: string,
+) {
+  const trimmed = value.trim()
+  if (trimmed === "") {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: `${field} must be non-empty`,
+    })
+  }
+  return trimmed
+}
+
+export effect function requireZeroPhiField(
+  provider: string,
+  operation: string,
+  field: string,
+  value: string,
+) {
+  const clean = try requireNonBlankField(provider, operation, field, value)
+  if (detectPhiLeak(clean)) {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: `PHI detected in ${field}`,
+    })
+  }
+  return clean
+}
+
+export effect function runProviderHttp<A>(
+  provider: string,
+  operation: string,
+  task: () => Promise<A>,
+) {
+  return try tryPromise({
+    try: task,
+    catch: (cause) =>
+      new ProviderBoundaryError({
+        provider,
+        operation,
+        reason: cause instanceof Error ? cause.message : String(cause),
+      }),
+  })
+}
+
+export effect function requireSafePathSegmentId(
+  provider: string,
+  operation: string,
+  field: string,
+  value: string,
+) {
+  if (!isSafePathSegmentId(value)) {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: `${field} must be a safe opaque path segment identifier`,
+    })
+  }
+  return value
+}
+
+export effect function resolveIdempotencyKey(
+  provider: string,
+  operation: string,
+  explicit: string | undefined,
+  scope: string,
+  parts: readonly (string | number)[],
+) {
+  if (explicit === undefined) {
+    return deterministicIdempotencyKey(scope, parts)
+  }
+  const clean = explicit.trim()
+  if (!isSafePathSegmentId(clean)) {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: "idempotencyKey must be a safe non-empty header token",
+    })
+  }
+  return clean
+}
+
+export type SealedEndpointConfig<SecretKey> = {
+  readonly apiUrl: string
+  readonly apiKey: SecretKey
+}
+
+export effect function requireSealedEndpointConfig<SecretKey>(
+  provider: string,
+  operation: string,
+  apiUrl: string | undefined,
+  apiKey: string | undefined,
+  sealKey: (raw: string) => SecretKey,
+  missingReason: string,
+): SealedEndpointConfig<SecretKey>!ProviderBoundaryError {
+  const parsedUrl = parseHttpsUrl(apiUrl)
+  const cleanKey = apiKey?.trim() ?? ""
+  if (parsedUrl === undefined || cleanKey === "") {
+    throw new ProviderBoundaryError({ provider, operation, reason: missingReason })
+  }
+  return { apiUrl: apiUrl?.trim() ?? parsedUrl.origin, apiKey: sealKey(cleanKey) }
+}
+
+export effect function requirePositiveInt(
+  provider: string,
+  operation: string,
+  field: string,
+  value: number,
+) {
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new ProviderBoundaryError({ provider, operation, reason: `${field} must be a positive integer` })
+  }
+}

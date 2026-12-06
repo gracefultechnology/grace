@@ -3,6 +3,7 @@ package technology.graceful.grace;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -11,6 +12,8 @@ import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Display;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -32,10 +35,32 @@ import ai.eliza.plugins.passwords.PasswordsPlugin;
 public class MainActivity extends ElizaBridgeActivity {
  private static final String HARDWARE_BACK = "window.dispatchEvent(new Event('hardware-back',{cancelable:true}))";
  private static final String LAUNCHER_HOME = "window.dispatchEvent(new Event('launcher-home'))";
+ private static final long KILL_CHORD_HOLD_MS = 1000L;
+
+ private enum VolumeGesture { NONE, TAP, HOLD, CHORD, KILLED }
 
  private final NetworkChange defaultNetwork = new NetworkChange();
+ private final Handler mainHandler = new Handler(Looper.getMainLooper());
  private volatile WifiNetworkChange wifiNetwork;
  private boolean hostTransparent;
+ private boolean volumeUpPressed;
+ private boolean volumeDownPressed;
+ private VolumeGesture volumeGesture = VolumeGesture.NONE;
+ private int volumeBeforeGesture;
+ private final Runnable fireHardwareKillChord = () -> {
+  if (!volumeUpPressed || !volumeDownPressed || volumeGesture != VolumeGesture.CHORD) return;
+  volumeGesture = VolumeGesture.KILLED;
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
+  if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) privacy.emitHardwareKillSwitch();
+ };
+
+ private void clearVolumeChord() {
+  volumeUpPressed = false;
+  volumeDownPressed = false;
+  volumeGesture = VolumeGesture.NONE;
+  mainHandler.removeCallbacks(fireHardwareKillChord);
+ }
 
  private class NetworkChange extends ConnectivityManager.NetworkCallback {
   private final ConcurrentHashMap<Network, String> states = new ConcurrentHashMap<>();
@@ -173,6 +198,7 @@ public class MainActivity extends ElizaBridgeActivity {
  }
 
  @Override public void onStop() {
+  clearVolumeChord();
   ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
   WifiNetworkChange wifi = wifiNetwork;
   wifiNetwork = null;
@@ -200,20 +226,51 @@ public class MainActivity extends ElizaBridgeActivity {
 
  @Override public void onWindowFocusChanged(boolean hasFocus) {
   super.onWindowFocusChanged(hasFocus);
-  if (!hasFocus) return;
+  if (!hasFocus) {
+   clearVolumeChord();
+   return;
+  }
   ManagedCalendarReminders.open(this);
   WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
   bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
   bars.hide(WindowInsetsCompat.Type.systemBars());
  }
 
+ private void stepVolume(int key) {
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GraceDevice");
+  if (handle != null && handle.getInstance() instanceof GraceDevicePlugin device) device.stepVolume(key == KeyEvent.KEYCODE_VOLUME_UP);
+ }
+
  @Override public boolean dispatchKeyEvent(KeyEvent event) {
   int key = event.getKeyCode();
   if (key != KeyEvent.KEYCODE_VOLUME_UP && key != KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event);
-  if (event.getAction() == KeyEvent.ACTION_DOWN) {
-   var bridge = getBridge();
-   var handle = bridge == null ? null : bridge.getPlugin("GraceDevice");
-   if (handle != null && handle.getInstance() instanceof GraceDevicePlugin device) device.stepVolume(key == KeyEvent.KEYCODE_VOLUME_UP);
+  int action = event.getAction();
+  if (action == KeyEvent.ACTION_DOWN) {
+   if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = true;
+   else volumeDownPressed = true;
+   boolean first = event.getRepeatCount() == 0;
+   AudioManager audio = getSystemService(AudioManager.class);
+   if (volumeUpPressed && volumeDownPressed) {
+    if (first && volumeGesture != VolumeGesture.KILLED) {
+     if (volumeGesture == VolumeGesture.HOLD) audio.setStreamVolume(AudioManager.STREAM_MUSIC, volumeBeforeGesture, 0);
+     volumeGesture = VolumeGesture.CHORD;
+     mainHandler.removeCallbacks(fireHardwareKillChord);
+     mainHandler.postDelayed(fireHardwareKillChord, KILL_CHORD_HOLD_MS);
+    }
+   } else if (first && volumeGesture == VolumeGesture.NONE) {
+    volumeGesture = VolumeGesture.TAP;
+    volumeBeforeGesture = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+   } else if (!first && (volumeGesture == VolumeGesture.TAP || volumeGesture == VolumeGesture.HOLD)) {
+    volumeGesture = VolumeGesture.HOLD;
+    stepVolume(key);
+   }
+  } else if (action == KeyEvent.ACTION_UP) {
+   if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = false;
+   else volumeDownPressed = false;
+   mainHandler.removeCallbacks(fireHardwareKillChord);
+   if (volumeGesture == VolumeGesture.TAP && !event.isCanceled()) stepVolume(key);
+   if (!volumeUpPressed && !volumeDownPressed) volumeGesture = VolumeGesture.NONE;
   }
   return true;
  }

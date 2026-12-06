@@ -1,11 +1,16 @@
 # Calendar
 
-`prototype/Grace Prototype.html:1893–1931,2157–2176` supplies Calendar's
-Week/Month views, Today, selected day, event detail, add/edit forms, reminders
-and one/all recurring deletion. [Calendar view](./calendarView.md) owns navigation
-and series deletion. Calendar-to-bill handoff is the user's explicit MVP extension;
-the prototype itself contains no calendar payment action. Dates, recurrence and reminders organize the
-user's work; they never authorize a browser action or submit a payment.
+Camilla's prototype, `prototype/Grace Prototype.html`, supplies Calendar:
+`calView` draws Week and Month, Today, the selected day, Coming up and an
+event's detail; `calForm` the New and Edit appointment form ("What",
+"Where", "Day", "Time", "Repeats", "Remind me", Save); `calDlg` the
+one-or-all question for a repeating event; `drawBanner` the heads-up with
+See details and Later. Reminders, the Reminders app and Getting there build
+on it. [Calendar view](./calendarView.md) owns navigation and series
+deletion. Calendar-to-bill handoff is the user's explicit MVP extension; the
+prototype itself contains no calendar payment action. Dates, recurrence and
+reminders organize the person's day; they never authorize a browser action
+or submit a payment.
 
 This module defines one calendar occurrence's lifecycle. Calendar view owns
 the actual occurrence values and routes these transitions to them; the runtime
@@ -26,23 +31,36 @@ A user approves a revision; only its durable storage acknowledgment saves it.
 
 ## Story: Add and correct an appointment or bill reminder
 
-> As a user, I want to add, review, correct and remove calendar entries, with
-> a clear time and source, without changing the bill or payment they refer to.
+> As Margaret, I want to add, review, correct and remove calendar entries,
+> with a clear time and source, without changing the bill or payment they
+> refer to. When an appointment came from an email, I want its note to open
+> that email, and a form that came with it to open in Documents.
 
 ### A new occurrence has no saved entry or scheduled reminder
 
 An appointment made from an email retains the source mailbox's registry ID and
 the provider's message reference, including when it is saved to the tablet's
-calendar. Zero records an occurrence without an identified source mailbox.
+calendar, so the detail's note can open that email, and a form saved from it
+is found in Documents by that same source ([Photos and Documents](./files.md)). Zero records an occurrence without an identified source mailbox.
 `version` is the company's revision of the saved entry as the tablet last read
 it, which a change or deletion at the company names; it is empty for the
 tablet's own calendar and for an entry the company has not yet shown.
+An entry is an appointment, a bill or a reminder. Only a bill carries a bill
+reference. An appointment or a bill lasts from its start to a later end; a
+reminder has a time and no end, so its end is its start, and it is said at
+that time, never before it. An appointment or a bill happens once, every
+week or every month, Camilla's Never, Every week and Every month; a
+reminder happens once, every day or on some days of the week, the form's
+Once, Every day and Some days. Only a reminder carries a reminder's plan,
+days, medicines and photo. Each occurrence also carries the outcome of its
+reminder, which only a reminder ever moves, and how she gets to an
+appointment, with the ride booked for it (later stories).
 
 ```quint
 type CalendarActor = CalendarUser | CalendarStore | CalendarClock
-type EntryKind = Appointment | Bill
+type EntryKind = Appointment | Bill | Reminder
 type CalendarPhase = Empty | Editing | Saved | DeleteReview | DeleteApproved | Deleted
-type Recurrence = Once | Weekly | Monthly
+type Recurrence = Once | Daily | OnDays | Weekly | Monthly
 type StorageError = NoStorageError | SaveFailure | DeleteFailure | ChangedElsewhere
 type ReminderStatus = ReminderOff | ReminderWaiting | ReminderShown | ReminderDismissed
 type EntryIdentity = {
@@ -51,13 +69,14 @@ type EntryIdentity = {
 }
 type EntryDetails = {
   title: str, location: str, participant: str, notes: str, startAt: int, endAt: int, timezone: str, allDay: bool,
-  seriesId: str, recurrence: Recurrence, reminderEnabled: bool, leadTime: int, important: bool
+  seriesId: str, recurrence: Recurrence, reminderEnabled: bool, leadTime: int, important: bool,
+  reminder: ReminderDetails
 }
 type Calendar = {
   phase: CalendarPhase, identity: EntryIdentity,
   committed: EntryDetails, draft: EntryDetails, hasSaved: bool,
   revision: int, approvedRevision: int, storageError: StorageError, clock: int, reminder: ReminderStatus, remindAt: int,
-  version: str
+  version: str, outcome: ReminderOutcome, getting: GettingThere, rideAt: int
 }
 pure val noIdentity: EntryIdentity = {
   owner: "", calendarId: "", occurrenceId: "", sourceRef: "", sourceAccount: 0,
@@ -65,24 +84,29 @@ pure val noIdentity: EntryIdentity = {
 }
 pure val noDetails: EntryDetails = {
   title: "", location: "", participant: "", notes: "", startAt: 0, endAt: 0, timezone: "", allDay: false,
-  seriesId: "", recurrence: Once, reminderEnabled: false, leadTime: 0, important: false
+  seriesId: "", recurrence: Once, reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder
 }
 pure val initial: Calendar = {
   phase: Empty, identity: noIdentity, committed: noDetails, draft: noDetails,
   hasSaved: false, revision: 0, approvedRevision: -1, storageError: NoStorageError, clock: 0, reminder: ReminderOff, remindAt: 0,
-  version: ""
+  version: "", outcome: noOutcome, getting: NotChosen, rideAt: 0
 }
 pure def validIdentity(identity: EntryIdentity): bool =
   identity.owner != "" and identity.calendarId != "" and identity.occurrenceId != "" and identity.sourceAccount >= 0 and
   (identity.sourceAccount > 0 implies (identity.kind == Appointment and identity.sourceRef != "")) and
   (identity.kind == Bill implies (identity.sourceRef != "" and identity.billRef != "" and
     identity.billOrigin != "" and identity.billAccount != "")) and
-  (identity.kind == Appointment implies
+  (identity.kind != Bill implies
     (identity.billRef == "" and identity.billOrigin == "" and identity.billAccount == ""))
 pure def validDetails(details: EntryDetails): bool =
-  details.title != "" and details.timezone != "" and
-  details.endAt > details.startAt and details.leadTime >= 0 and
-  (details.recurrence == Once or details.seriesId != "")
+  details.title != "" and details.timezone != "" and details.leadTime >= 0 and
+  (details.recurrence == Once or details.seriesId != "") and
+  (if (isReminder(details))
+     details.endAt == details.startAt and details.reminderEnabled and details.leadTime == 0 and not(details.allDay) and
+     reminderRepeats(details.recurrence) and validReminder(details.recurrence, details.reminder)
+   else details.endAt > details.startAt and not(reminderRepeats(details.recurrence) and details.recurrence != Once) and
+     details.reminder == noReminder)
+pure def reminderRepeats(r: Recurrence): bool = r == Once or r == Daily or r == OnDays
 ```
 
 ### Creation binds a unique occurrence and editing changes only its draft
@@ -98,11 +122,12 @@ view gives it the form applied by `formDetails` (next rule), so imported fields
 survive edits. The prototype's hour-long
 new appointment is a default; existing duration and real calendar dates are not
 restricted to its sample 21-day picker or half-hour daytime options. Repeat UI
-choices are Never, Every week and Every month. Reminder UI choices are No, Day
-before and 1 hour before, interpreted in the occurrence timezone. An entry
+choices are Never, Every week and Every month. Remind me offers No, Day
+before and 1 hour before (`calForm`), interpreted in the occurrence
+timezone; there is no choice to be reminded when it starts. An entry
 marked important, such as the clinic appointment that came from the clinic's
-email, draws the red bar, red month label and red Home day label
-(`Grace Prototype.html:1800,1876,1895,1908`). By the owner's decision the form
+email, draws the red bar, red month label and red Home day label (`calRow`,
+`calView`, `homeCards`). By the owner's decision the form
 has an Important switch, which the prototype's form lacks, so she can mark or
 unmark any appointment herself, and Grace can propose the mark with an
 appointment or a change she agrees to. The mark is the tablet's own: it is
@@ -134,21 +159,23 @@ The form has a start time and no end time. Choosing another day or time moves
 the whole event: `formDetails` takes the form's start and keeps the draft's
 length, so the end follows the start by that duration. The form shows "start to
 end" from the draft. This deliberately departs from the prototype, whose form
-always shows the start to one hour later (`Grace Prototype.html:1926`) and sets
-the end to one hour after the start on every save (`Grace Prototype.html:2171`),
+always shows the start to one hour later (`calForm`) and sets
+the end to one hour after the start on every save (`axClick`'s `formsave`),
 which silently shortens the 90-minute "Lunch with Susan"
-(`Grace Prototype.html:1801`); the model keeps the duration. Only a new
+(the prototype's sample events); the model keeps the duration. Only a new
 appointment's seed carries the one-hour default length. `formDetails` takes the
-title, location, repeat (with its series ID), reminder and important mark from
-the form; the fields it has no control for, the participant, notes, timezone
-and all-day flag, stay as they are in the draft.
+title, location, repeat (with its series ID), reminder, important mark and a
+reminder's plan, category and family setting from the form; the fields it has
+no control for, the participant, notes, timezone and all-day flag, stay as
+they are in the draft.
 
 ```quint
 pure def withStart(details: EntryDetails, startAt: int): EntryDetails =
   { ...details, startAt: startAt, endAt: startAt + (details.endAt - details.startAt) }
 pure def formDetails(draft: EntryDetails, form: EntryDetails): EntryDetails =
   { ...withStart(draft, form.startAt), title: form.title, location: form.location, seriesId: form.seriesId,
-    recurrence: form.recurrence, reminderEnabled: form.reminderEnabled, leadTime: form.leadTime, important: form.important }
+    recurrence: form.recurrence, reminderEnabled: form.reminderEnabled, leadTime: form.leadTime, important: form.important,
+    reminder: form.reminder }
 pure def lawChangingStartKeepsDuration(details: EntryDetails, startAt: int): bool =
   val shifted = withStart(details, startAt)
   shifted.startAt == startAt and shifted.endAt - shifted.startAt == details.endAt - details.startAt and
@@ -173,19 +200,27 @@ fence, another Save of the same draft could accept a delayed acknowledgment
 from the failed attempt. Retrying the unchanged draft uses the new revision.
 Calendar provider synchronization, when present, may report pending or failure
 separately and never turns a local save into a claimed remote acknowledgment.
+A draft is saved only as the kind of entry it is: a reminder's draft keeps a
+reminder's plan, and an appointment's or a bill's has none. Saving a reminder
+keeps the outcome of an occurrence that has finished, done, skipped or missed,
+while its time stays the same, and does not ask about it again; any other
+save starts the occurrence afresh.
 
 ```quint
 pure def canApproveSave(c: Calendar, revision: int, by: CalendarActor): bool =
-  by == CalendarUser and c.phase == Editing and validDetails(c.draft) and revision == c.revision
+  by == CalendarUser and c.phase == Editing and validDetails(c.draft) and fitsKind(c.identity.kind, c.draft) and
+  revision == c.revision
 pure def approveSave(c: Calendar, revision: int, by: CalendarActor): Calendar =
   { ...c, approvedRevision: revision, storageError: NoStorageError }
 pure def canSave(c: Calendar, revision: int, persisted: bool, by: CalendarActor): bool =
-  by == CalendarStore and c.phase == Editing and validDetails(c.draft) and revision == c.revision and
-  c.approvedRevision == revision and persisted
+  by == CalendarStore and c.phase == Editing and validDetails(c.draft) and fitsKind(c.identity.kind, c.draft) and
+  revision == c.revision and c.approvedRevision == revision and persisted
 pure def save(c: Calendar, revision: int, persisted: bool, by: CalendarActor): Calendar =
   { ...c, phase: Saved, committed: c.draft, hasSaved: true, approvedRevision: -1, storageError: NoStorageError,
-    reminder: if (c.draft.reminderEnabled) ReminderWaiting else ReminderOff,
-    remindAt: if (c.draft.reminderEnabled) c.draft.startAt - c.draft.leadTime else 0 }
+    reminder: if (keepsOutcome(c)) ReminderDismissed else if (c.draft.reminderEnabled) ReminderWaiting else ReminderOff,
+    remindAt: if (c.draft.reminderEnabled) c.draft.startAt - c.draft.leadTime else 0,
+    outcome: if (keepsOutcome(c)) c.outcome else noOutcome }
+pure def keepsOutcome(c: Calendar): bool = finished(c.outcome) and c.hasSaved and c.draft.startAt == c.committed.startAt
 pure def canSaveFailed(c: Calendar, revision: int, by: CalendarActor): bool =
   by == CalendarStore and c.phase == Editing and revision == c.revision and c.approvedRevision == revision
 pure def saveFailed(c: Calendar, revision: int, by: CalendarActor): Calendar =
@@ -230,7 +265,8 @@ changed, the store reads it again. In both cases the entry returns
 to Saved with the company's current details and version, its reminder
 scheduled from them, and `ChangedElsewhere` telling her that her change was
 not made. The reread details keep the tablet's own fields, such as the
-important mark and the reminder. The revision moves, so an approval of the
+important mark and the reminder, and are the same kind of entry as before.
+The revision moves, so an approval of the
 old draft cannot apply. `withCurrent` is the same answer for a deletion the
 company refused for the same reason, published as a refresh of the saved
 entry.
@@ -240,7 +276,7 @@ pure def withCurrent(latest: EntryDetails, c: Calendar, version: str): Calendar 
   { ...save({ ...c, draft: latest }, c.revision, true, CalendarStore),
     version: version, revision: c.revision + 1, storageError: ChangedElsewhere }
 pure def canSaveOutdated(c: Calendar, revision: int, latest: EntryDetails, version: str, by: CalendarActor): bool =
-  canSaveFailed(c, revision, by) and c.hasSaved and validDetails(latest)
+  canSaveFailed(c, revision, by) and c.hasSaved and validDetails(latest) and fitsKind(c.identity.kind, latest)
 pure def saveOutdated(c: Calendar, revision: int, latest: EntryDetails, version: str, by: CalendarActor): Calendar =
   withCurrent(latest, c, version)
 pure def noticed(c: Calendar): Calendar =
@@ -291,37 +327,74 @@ pure def sometimesDeleted(c: Calendar): bool = c.phase == Deleted
 
 ## Story: See a reminder and choose what to do
 
-> As a user, I want a due reminder that I can dismiss or snooze, and I want
-> opening a bill to take me to its details without paying it automatically.
+> As Margaret, I want a heads-up before an appointment that I can open or put
+> off until a little nearer the time, and I want opening a bill to take me to
+> its details without paying it automatically.
 
-The prototype's reminder offers See details and Dismiss only
-(`Grace Prototype.html:1870`). Snooze is kept from the user's reminder
-requirement (CAL-05): it is offered in the open occurrence's detail beside
-Dismiss while its reminder is shown, never on the Home banner.
+An appointment's own Remind me, No, Day before or 1 hour before, alone
+schedules its heads-up, which `drawBanner` shows with See details and Later.
+Later is truthful: put off while more than an hour remains, the heads-up
+comes back one hour before the start; put off within that hour, it comes
+back fifteen minutes before; put off later than that, it is gone. The
+event's detail has no Snooze and no Dismiss (by the owner's decision, which
+narrows the earlier requirement CAL-05 to the banner's Later). A reminder,
+the entry kind, has its own Later on the sheet that shows it when it is due
+(next story).
 
 ### Time only makes an enabled reminder eligible and never executes the task
 
 Clock updates do not change entries, approvals or payment state. A reminder is
-shown once while waiting; a snooze explicitly schedules another display. Editing
+shown once while waiting; Later explicitly schedules another display. Editing
 an entry retains its existing reminder until the new draft is saved. Closing a
-calendar view does not delete an entry or dismiss its reminder.
+calendar view does not delete an entry or dismiss its reminder. For a
+reminder, the entry kind, showing it at its time is Grace's first time of
+asking, and showing it again after Later is the sheet coming back with a
+chime, not another time of asking. Later on a reminder lasts exactly fifteen
+minutes, at most twice for one occurrence, and only while Grace is asking.
+Later on an appointment's or a bill's heads-up brings it back at the next of
+one hour and fifteen minutes before its start that is still to come, and
+when neither is, Later puts it away for good. An occurrence already done,
+skipped or missed is never shown again.
 
 ```quint
 pure def canAdvanceTime(c: Calendar, now: int, by: CalendarActor): bool = by == CalendarClock and now >= c.clock
 pure def advanceTime(c: Calendar, now: int, by: CalendarActor): Calendar = { ...c, clock: now }
 pure def canShowReminder(c: Calendar, by: CalendarActor): bool =
-  by == CalendarClock and c.hasSaved and c.phase != Deleted and c.reminder == ReminderWaiting and c.clock >= c.remindAt
-pure def showReminder(c: Calendar, by: CalendarActor): Calendar = { ...c, reminder: ReminderShown }
-pure def canSnooze(c: Calendar, until: int, by: CalendarActor): bool = by == CalendarUser and c.reminder == ReminderShown and until > c.clock
+  by == CalendarClock and c.hasSaved and c.phase != Deleted and c.reminder == ReminderWaiting and c.clock >= c.remindAt and
+  not(finished(c.outcome))
+pure def showReminder(c: Calendar, by: CalendarActor): Calendar =
+  { ...c, reminder: ReminderShown,
+    outcome: if (c.identity.kind != Reminder) c.outcome
+      else if (c.outcome.state == Upcoming) { ...c.outcome, state: Reminded, asked: c.outcome.asked + 1, saidAt: c.clock }
+      else { ...c.outcome, state: Reminded } }
+pure val hourBefore: int = 3600000
+pure val quarterBefore: int = 900000
+pure def laterStop(c: Calendar): int =
+  if (c.clock < c.committed.startAt - hourBefore) c.committed.startAt - hourBefore
+  else if (c.clock < c.committed.startAt - quarterBefore) c.committed.startAt - quarterBefore
+  else 0
+pure def canSnooze(c: Calendar, until: int, by: CalendarActor): bool =
+  by == CalendarUser and c.reminder == ReminderShown and until > c.clock and
+  (if (c.identity.kind == Reminder)
+     c.outcome.state == Reminded and c.outcome.snoozes < maxSnoozes and until == c.clock + laterFor
+   else laterStop(c) != 0 and until == laterStop(c))
 pure def snooze(c: Calendar, until: int, by: CalendarActor): Calendar =
-  { ...c, reminder: ReminderWaiting, remindAt: until }
-pure def canDismissReminder(c: Calendar, by: CalendarActor): bool = by == CalendarUser and c.reminder == ReminderShown
+  { ...c, reminder: ReminderWaiting, remindAt: until,
+    outcome: if (c.identity.kind == Reminder) { ...c.outcome, state: Snoozed, snoozes: c.outcome.snoozes + 1 } else c.outcome }
+pure def canDismissReminder(c: Calendar, by: CalendarActor): bool =
+  by == CalendarUser and c.reminder == ReminderShown and (c.identity.kind == Reminder or laterStop(c) == 0)
 pure def dismissReminder(c: Calendar, by: CalendarActor): Calendar = { ...c, reminder: ReminderDismissed }
 pure def alwaysReminderHasEntry(c: Calendar): bool =
   c.reminder != ReminderOff implies
     (c.hasSaved and c.committed.reminderEnabled and c.phase != Deleted)
 pure def sometimesReminderShown(c: Calendar): bool = c.reminder == ReminderShown
 pure def sometimesReminderDismissed(c: Calendar): bool = c.reminder == ReminderDismissed
+pure def lawLaterComesBackBeforeTheStart(c: Calendar, until: int): bool =
+  (canSnooze(c, until, CalendarUser) and c.identity.kind != Reminder) implies
+    (until == c.committed.startAt - hourBefore or until == c.committed.startAt - quarterBefore)
+pure def sometimesAppointmentPutOff(c: Calendar): bool =
+  c.identity.kind == Appointment and c.reminder == ReminderWaiting and c.hasSaved and
+    c.remindAt == c.committed.startAt - quarterBefore
 ```
 
 ### A bill handoff names the saved occurrence and carries no approval
@@ -339,6 +412,335 @@ pure def lawEmptyCalendarCannotOpenBill(c: Calendar): bool =
   c.phase == Empty and not(c.hasSaved) implies occurrenceBill(c) == ""
 ```
 
+## Story: Be reminded at the time and say I did it
+
+> As Margaret, I want Grace to remind me at the time of things I do, my
+> pills, a glass of water, a meal or a walk, once, every day or on some days,
+> once or several times a day; to ask me once more if I have not answered;
+> and to tell Susan only if I miss one she asked to hear about. In Reminders
+> I want to open one and say I did it, or Not today, and to change or delete
+> it. As Susan, I want to see in the Companion what happened, and to say she
+> did it when she tells me on the phone.
+
+A reminder is a calendar entry of its own kind, kept in the tablet's
+calendar like an appointment, so the calendar's store, repetition, deletion
+and alarms serve it too. Its plan names it across its times: a reminder said
+several times a day is one series per time of day, all with the same plan.
+Times here are in milliseconds, as everywhere in the calendar.
+
+Reminders lists two groups: Today, and All reminders, one row per plan
+("Take out the trash · Mondays at 7 am"). A row opens the reminder's detail,
+in the shape of an appointment's: back "Reminders", the title, "Every day at
+8 am", the medicines, "Grace says it out loud", "Susan hears if it's not
+done" when she asked to; then I did it, prominent and only while it can be
+answered, Not today, Edit and Delete. The form, New reminder or Edit
+reminder, has What (with a photo she can take), Medicines for pills, Time
+with Add another time, Repeats (Every day, Some days, Once) and, only when
+someone is paired, Tell Susan if it's not done, on by default for pills.
+
+### A reminder has a time, a kind, a plan and its days, and no end
+
+A reminder's details carry its plan, its kind (pills, water, a meal, a walk
+or anything else, shown "Pills · Water · Meal · Walk · Other"), the days of
+the week it comes on when it repeats on some days (0 for Sunday to 6 for
+Saturday, each once, in order, and none otherwise), the medicines it is for
+(only for pills; the form takes them from her medicine list), the photo she
+took for it (or none), and whether Susan is told if it is missed. An entry
+with a plan is a reminder, and a saved reminder always has one; a saved
+appointment or bill never does, nor any of a reminder's days, medicines or
+photo.
+
+```quint
+type ReminderCategory = Medicine | Water | Meal | Walk | Custom
+type ReminderDetails = {
+  planId: str, category: ReminderCategory, tellFamily: bool, days: List[int], medIds: List[str], photoRef: str
+}
+pure val noReminder: ReminderDetails =
+  { planId: "", category: Custom, tellFamily: false, days: List(), medIds: List(), photoRef: "" }
+pure def isReminder(details: EntryDetails): bool = details.reminder.planId != ""
+pure def fitsKind(kind: EntryKind, details: EntryDetails): bool = (kind == Reminder) iff isReminder(details)
+type DayCursor = { inOrder: bool, lastDay: int }
+pure def validDays(days: List[int]): bool =
+  val start: DayCursor = { inOrder: true, lastDay: -1 }
+  days.every(d => d >= 0 and d <= 6) and
+  days.foldl(start, (r, d) => { inOrder: r.inOrder and d > r.lastDay, lastDay: d }).inOrder
+pure def validReminder(r: Recurrence, plan: ReminderDetails): bool =
+  validDays(plan.days) and ((r == OnDays) iff (plan.days.length() > 0)) and
+  (plan.category != Medicine implies plan.medIds == List()) and
+  plan.medIds.every(m => m != "")
+pure def alwaysSavedEntryFitsItsKind(c: Calendar): bool =
+  c.hasSaved implies fitsKind(c.identity.kind, c.committed)
+pure def sometimesReminderSaved(c: Calendar): bool = c.phase == Saved and c.identity.kind == Reminder
+pure def sometimesDailyReminder(c: Calendar): bool =
+  c.hasSaved and c.identity.kind == Reminder and c.committed.recurrence == Daily
+pure def sometimesReminderOnSomeDays(c: Calendar): bool =
+  c.hasSaved and c.identity.kind == Reminder and c.committed.recurrence == OnDays
+pure def lawSomeDaysNameTheirDays(details: EntryDetails): bool =
+  (validDetails(details) and isReminder(details)) implies
+    ((details.recurrence == OnDays) iff details.reminder.days.length() > 0)
+pure def lawAppointmentsRepeatAsCamillasFormSays(details: EntryDetails): bool =
+  (validDetails(details) and not(isReminder(details))) implies
+    (details.recurrence == Once or details.recurrence == Weekly or details.recurrence == Monthly)
+```
+
+### A reminder comes at its time
+
+A saved reminder waiting for its first time of asking is due at its own
+time: there is no lead time to choose.
+
+```quint
+pure def alwaysReminderComesAtItsTime(c: Calendar): bool =
+  (c.hasSaved and c.identity.kind == Reminder and c.reminder == ReminderWaiting and c.outcome.state == Upcoming) implies
+    c.remindAt == c.committed.startAt
+```
+
+### Each time a reminder comes due has one outcome, and only a person finishes it
+
+Each occurrence of a reminder is waiting (Upcoming), being asked about
+(Reminded), put off with Later (Snoozed), Done, Skipped or Missed. Done and
+Skipped come only from a person: Margaret's tap, or her voice for Done, on
+the tablet, or Susan's tap in the Companion, which reaches the tablet through
+the calendar's store. The outcome says who and how. Never the clock, and
+never Grace on her own: Grace only hears Margaret say it. A Not today said
+aloud is recorded only by Margaret's tap on the question that confirms it.
+An appointment's or a bill's occurrence keeps no outcome, and neither does
+an occurrence never saved.
+
+```quint
+type OutcomeState = Upcoming | Reminded | Snoozed | Done | Skipped | Missed
+type Confirmer = NoOne | ThePerson | Caregiver
+type HowConfirmed = NotConfirmed | ByTap | ByVoice | InCompanion
+type ReminderOutcome = { state: OutcomeState, snoozes: int, asked: int, saidAt: int, who: Confirmer, how: HowConfirmed, at: int }
+pure val noOutcome: ReminderOutcome = { state: Upcoming, snoozes: 0, asked: 0, saidAt: 0, who: NoOne, how: NotConfirmed, at: 0 }
+pure def finished(o: ReminderOutcome): bool = o.state == Done or o.state == Skipped or o.state == Missed
+pure def answerable(c: Calendar): bool = c.identity.kind == Reminder and c.hasSaved and c.phase != Deleted
+pure def beingAsked(o: ReminderOutcome): bool = o.state == Reminded or o.state == Snoozed
+pure def answerer(how: HowConfirmed): Confirmer = if (how == InCompanion) Caregiver else ThePerson
+pure def answered(result: OutcomeState, how: HowConfirmed, c: Calendar): Calendar =
+  { ...c, outcome: { ...c.outcome, state: result, how: how, who: answerer(how), at: c.clock },
+    reminder: if (c.reminder == ReminderOff) ReminderOff else ReminderDismissed }
+pure def canMarkDone(c: Calendar, how: HowConfirmed, by: CalendarActor): bool =
+  answerable(c) and
+  ((by == CalendarUser and how == ByTap and (beingAsked(c.outcome) or c.outcome.state == Missed)) or
+   (by == CalendarUser and how == ByVoice and beingAsked(c.outcome) and c.clock <= c.outcome.saidAt + listenFor) or
+   (by == CalendarStore and how == InCompanion and (beingAsked(c.outcome) or c.outcome.state == Missed)))
+pure def markDone(c: Calendar, how: HowConfirmed, by: CalendarActor): Calendar = answered(Done, how, c)
+pure def canSkipReminder(c: Calendar, how: HowConfirmed, by: CalendarActor): bool =
+  answerable(c) and (c.outcome.state == Upcoming or beingAsked(c.outcome)) and
+  ((by == CalendarUser and how == ByTap) or (by == CalendarStore and how == InCompanion))
+pure def skipReminder(c: Calendar, how: HowConfirmed, by: CalendarActor): Calendar = answered(Skipped, how, c)
+pure def alwaysOnlyRemindersHaveOutcomes(c: Calendar): bool =
+  (c.identity.kind != Reminder or not(c.hasSaved) or c.outcome.state == Upcoming) implies c.outcome == noOutcome
+pure def alwaysAnsweredSaysWhoAndHow(c: Calendar): bool =
+  ((c.outcome.state == Done or c.outcome.state == Skipped) iff c.outcome.who != NoOne) and
+  (c.outcome.who == NoOne iff c.outcome.how == NotConfirmed) and
+  (c.outcome.who == Caregiver iff c.outcome.how == InCompanion) and
+  (c.outcome.state == Skipped implies c.outcome.how != ByVoice)
+pure def stepOnlyAPersonFinishesAReminder(before: Calendar, via: str, after: Calendar): bool =
+  ((after.outcome.state == Done or after.outcome.state == Skipped) and after.outcome != before.outcome) implies
+    (via == "markDone" or via == "skipReminder")
+pure def sometimesReminderDone(c: Calendar): bool = c.outcome.state == Done and c.outcome.how == ByTap
+pure def sometimesReminderDoneByVoice(c: Calendar): bool = c.outcome.state == Done and c.outcome.how == ByVoice
+pure def sometimesDoneInTheCompanion(c: Calendar): bool = c.outcome.state == Done and c.outcome.who == Caregiver
+pure def sometimesReminderSkipped(c: Calendar): bool = c.outcome.state == Skipped
+```
+
+### Grace asks at the time, and once more half an hour later
+
+Grace asks about a reminder at its time, and asks once more 30 minutes
+later if it is still not answered: at most twice for one occurrence. For a
+medicine the second time is a question, "Did you take…?". Later brings the
+sheet back after fifteen minutes with a chime, which is not another time of
+asking, and she may say Later again when it comes back: at most twice for
+one occurrence.
+
+```quint
+pure val reaskAfter: int = 1800000
+pure val laterFor: int = 900000
+pure val maxSnoozes: int = 2
+pure val maxAsked: int = 2
+pure def canRemindAgain(c: Calendar, by: CalendarActor): bool =
+  by == CalendarClock and answerable(c) and beingAsked(c.outcome) and c.outcome.asked < maxAsked and
+  c.reminder != ReminderOff and c.clock >= c.committed.startAt + reaskAfter and c.clock < c.committed.startAt + missedAfter
+pure def remindAgain(c: Calendar, by: CalendarActor): Calendar =
+  { ...c, reminder: ReminderShown, outcome: { ...c.outcome, state: Reminded, asked: c.outcome.asked + 1, saidAt: c.clock } }
+pure def alwaysAskedAtMostTwice(c: Calendar): bool =
+  c.outcome.asked >= 0 and c.outcome.asked <= maxAsked and c.outcome.snoozes >= 0 and c.outcome.snoozes <= maxSnoozes
+pure def alwaysAskedAgainOnlyAfterHalfAnHour(c: Calendar): bool =
+  c.outcome.asked == maxAsked implies c.clock >= c.committed.startAt + reaskAfter
+pure def sometimesAskedAgain(c: Calendar): bool = c.outcome.asked == maxAsked
+pure def sometimesLaterTwice(c: Calendar): bool = c.outcome.snoozes == maxSnoozes
+```
+
+### Her voice counts only while Grace is listening
+
+A spoken I did it counts only within 20 seconds of Grace asking, while she
+is still asking; anything unclear records nothing. After a miss only a tap
+records it. Grace's last asking and the answer are never later than the
+tablet's clock.
+
+```quint
+pure val listenFor: int = 20000
+pure def alwaysVoiceOnlyWhileListening(c: Calendar): bool =
+  (c.outcome.how == ByVoice implies (c.outcome.at <= c.outcome.saidAt + listenFor and c.outcome.saidAt <= c.outcome.at)) and
+  c.outcome.saidAt <= c.clock and c.outcome.at <= c.clock
+```
+
+### An occurrence not answered within the hour is missed, and the family hears only of one they asked to
+
+An hour after its time an occurrence still not answered is Missed; Later
+never moves that hour. The family is told of a missed reminder only when its
+plan says to tell them; the Companion's alert is raised by the service that
+watches the occurrence, two minutes after the hour so the tablet's own word
+can reach it first, and the tablet says only what it saw. A late tap of I
+did it, by Margaret or by Susan, still records Done, stamped with the
+tablet's time when the tap reached it, not the reminder's time, and ends the
+alert.
+
+```quint
+pure val missedAfter: int = 3600000
+pure def canMarkMissed(c: Calendar, by: CalendarActor): bool =
+  by == CalendarClock and answerable(c) and not(finished(c.outcome)) and c.clock >= c.committed.startAt + missedAfter
+pure def markMissed(c: Calendar, by: CalendarActor): Calendar =
+  { ...c, outcome: { ...c.outcome, state: Missed },
+    reminder: if (c.reminder == ReminderOff) ReminderOff else ReminderDismissed }
+pure def familyAlert(c: Calendar): bool =
+  answerable(c) and c.outcome.state == Missed and c.committed.reminder.tellFamily
+pure def alwaysMissedOnlyAfterTheHour(c: Calendar): bool =
+  c.outcome.state == Missed implies c.clock >= c.committed.startAt + missedAfter
+pure def lawLateDoneEndsTheAlert(c: Calendar, how: HowConfirmed, by: CalendarActor): bool =
+  canMarkDone(c, how, by) implies not(familyAlert(markDone(c, how, by)))
+pure def lawDoneIsStampedWhenItReachesTheTablet(c: Calendar, how: HowConfirmed, by: CalendarActor): bool =
+  canMarkDone(c, how, by) implies markDone(c, how, by).outcome.at == c.clock
+pure def lawFamilyHearsOnlyWhatTheyAskedFor(c: Calendar): bool =
+  familyAlert(c) implies (c.committed.reminder.tellFamily and c.outcome.state == Missed and c.identity.kind == Reminder)
+pure def sometimesFamilyAlerted(c: Calendar): bool = familyAlert(c)
+pure def sometimesDoneAfterMissed(c: Calendar): bool = c.outcome.state == Done and c.outcome.at >= c.committed.startAt + missedAfter
+```
+
+### The detail offers I did it only while it can be answered, and each outcome has one word
+
+A reminder's detail and its due sheet offer I did it only while her tap can
+record it: while Grace is asking, after Later, or once it was missed. Not
+today is offered while it is still to come or being asked about. Each
+outcome has one word on the tablet and one in the Companion:
+
+| Outcome | Tablet | Companion |
+|---|---|---|
+| Upcoming | its time | its time |
+| Reminded | Due now | Asking now |
+| Snoozed | Asks again at 8:15 | Asks again at 8:15 |
+| Done | Done 8:04, or Done · Susan marked it when Susan tapped it | Done 8:04, or Done · you marked it when Susan tapped it |
+| Skipped | Skipped today | Skipped today |
+| Missed | Not done yet | Not marked done |
+| not finished while the tablet is offline | (never) | Not known · tablet offline |
+
+The tablet never says an outcome is not known: it is the tablet that
+records it. The Companion says Not known only for one not yet finished
+while the tablet cannot be reached, never for one done, skipped or missed.
+Nothing says Done before a person said so, and a Done that Susan tapped
+says so on both. The Companion's Missed word says what the tablet observed,
+not a judgement.
+
+```quint
+type OutcomeWord = AtItsTime | DueNow | AskingNow | AsksAgainAt | DoneAt | DoneSusanMarkedIt | DoneYouMarkedIt
+  | SkippedToday | NotDoneYet | NotMarkedDone | NotKnownOffline
+pure def offersDone(c: Calendar): bool = canMarkDone(c, ByTap, CalendarUser)
+pure def offersNotToday(c: Calendar): bool = canSkipReminder(c, ByTap, CalendarUser)
+pure def tabletWord(o: ReminderOutcome): OutcomeWord =
+  if (o.state == Reminded) DueNow
+  else if (o.state == Snoozed) AsksAgainAt
+  else if (o.state == Done) (if (o.who == Caregiver) DoneSusanMarkedIt else DoneAt)
+  else if (o.state == Skipped) SkippedToday
+  else if (o.state == Missed) NotDoneYet
+  else AtItsTime
+pure def companionWord(o: ReminderOutcome, tabletReachable: bool): OutcomeWord =
+  if (not(tabletReachable) and not(finished(o))) NotKnownOffline
+  else if (o.state == Reminded) AskingNow
+  else if (o.state == Snoozed) AsksAgainAt
+  else if (o.state == Done) (if (o.who == Caregiver) DoneYouMarkedIt else DoneAt)
+  else if (o.state == Skipped) SkippedToday
+  else if (o.state == Missed) NotMarkedDone
+  else AtItsTime
+pure def lawDoneIsOfferedOnlyWhileItCanBeAnswered(c: Calendar): bool =
+  offersDone(c) implies (answerable(c) and (beingAsked(c.outcome) or c.outcome.state == Missed))
+pure def lawTheTabletAlwaysKnows(o: ReminderOutcome): bool = tabletWord(o) != NotKnownOffline
+pure def lawNotKnownOnlyWhileOffline(o: ReminderOutcome, tabletReachable: bool): bool =
+  (companionWord(o, tabletReachable) == NotKnownOffline) iff (not(tabletReachable) and not(finished(o)))
+pure def lawDoneWordOnlyWhenDone(o: ReminderOutcome, tabletReachable: bool): bool =
+  ((tabletWord(o) == DoneAt or tabletWord(o) == DoneSusanMarkedIt) iff (o.state == Done)) and
+  ((companionWord(o, tabletReachable) == DoneAt or companionWord(o, tabletReachable) == DoneYouMarkedIt) iff o.state == Done) and
+  (tabletWord(o) == DoneSusanMarkedIt iff (o.state == Done and o.who == Caregiver)) and
+  (companionWord(o, tabletReachable) == DoneYouMarkedIt iff (o.state == Done and o.who == Caregiver))
+pure val oValues = Set(noOutcome, { ...noOutcome, state: Reminded, asked: 1 }, { ...noOutcome, state: Snoozed, asked: 1, snoozes: 1 },
+  { ...noOutcome, state: Done, asked: 1, who: ThePerson, how: ByTap }, { ...noOutcome, state: Done, asked: 1, who: Caregiver, how: InCompanion },
+  { ...noOutcome, state: Skipped, who: ThePerson, how: ByTap }, { ...noOutcome, state: Missed, asked: 2 })
+```
+
+## Story: Get to an appointment
+
+> As Margaret, I want an appointment to say how I get there, Car service,
+> Susan drives or I'll get there myself, to offer me a ride when I need one,
+> and to show my ride once it is booked, without a ride ever being a row of
+> its own.
+
+An appointment's detail has one row, Getting there, with Car service, Susan
+drives and I'll get there myself. While she has not chosen, or chose Car
+service, and no ride is booked for it, the detail offers Get a ride, which
+opens Rides with a draft to the appointment's place and time; nothing is
+booked until her own tap in Rides. Once the ride company accepted the ride,
+the calendar's store links it, and the appointment's row says "Ride at 9:20
+am" under its place. A ride is never its own row, and a ride with no
+appointment stays off the calendar. Delivery windows, visits and benefits
+deadlines are ordinary appointments with an icon. There is no phone-call
+button.
+
+### An appointment says how she gets there, and offers Get a ride only while a car may be needed
+
+Only a saved appointment says how she gets there; a bill or a reminder never
+does. She may change it while no ride is linked to it. Get a ride is offered
+only for a saved appointment with no ride linked, while she has not chosen or
+chose Car service.
+
+```quint
+type GettingThere = NotChosen | CarService | FamilyDrives | OnMyOwn
+pure def wantsCar(c: Calendar): bool = c.getting == NotChosen or c.getting == CarService
+pure def offersRide(c: Calendar): bool =
+  c.identity.kind == Appointment and c.hasSaved and c.phase == Saved and wantsCar(c) and c.rideAt == 0
+pure def canChooseGettingThere(c: Calendar, way: GettingThere, by: CalendarActor): bool =
+  by == CalendarUser and c.phase == Saved and c.identity.kind == Appointment and c.rideAt == 0
+pure def chooseGettingThere(c: Calendar, way: GettingThere, by: CalendarActor): Calendar = { ...c, getting: way }
+pure def alwaysOnlyAppointmentsSayHowToGetThere(c: Calendar): bool =
+  (c.identity.kind != Appointment or not(c.hasSaved)) implies (c.getting == NotChosen and c.rideAt == 0)
+pure def lawNoRideOfferedWhenSomeoneDrives(c: Calendar): bool =
+  (c.getting == FamilyDrives or c.getting == OnMyOwn or c.rideAt != 0) implies not(offersRide(c))
+pure def sometimesSusanDrives(c: Calendar): bool = c.getting == FamilyDrives and c.phase == Saved
+pure def sometimesRideOffered(c: Calendar): bool = offersRide(c)
+```
+
+### A ride shows on its appointment only once its company accepted it
+
+Only the calendar's store links a ride, once the ride company accepted it,
+to a saved appointment that may need a car, at a pick-up before the
+appointment starts; linking it marks the appointment Car service. The store
+unlinks it when the ride is cancelled. A linked ride stays with its
+appointment through edits.
+
+```quint
+pure def canLinkRide(c: Calendar, at: int, by: CalendarActor): bool =
+  by == CalendarStore and c.phase == Saved and c.identity.kind == Appointment and wantsCar(c) and
+  at > 0 and at < c.committed.startAt
+pure def linkRide(c: Calendar, at: int, by: CalendarActor): Calendar = { ...c, rideAt: at, getting: CarService }
+pure def canUnlinkRide(c: Calendar, by: CalendarActor): bool = by == CalendarStore and c.rideAt != 0
+pure def unlinkRide(c: Calendar, by: CalendarActor): Calendar = { ...c, rideAt: 0 }
+pure def alwaysRideOnlyWhereACarIsWanted(c: Calendar): bool =
+  c.rideAt != 0 implies (c.rideAt > 0 and c.identity.kind == Appointment and c.hasSaved and c.getting == CarService)
+pure def stepRideOnlyFromTheStore(before: Calendar, via: str, after: Calendar): bool =
+  (after.rideAt != before.rideAt and after.rideAt != 0) implies via == "linkRide"
+pure def sometimesRideShown(c: Calendar): bool = c.rideAt > 0 and c.phase == Saved
+pure val atValues = Set(-1, 0, 2, 3, 3600000)
+```
+
 ## Story: Keep repeating entries distinct
 
 > As a user, I want recurring appointments and bills to appear as distinct
@@ -351,8 +753,8 @@ Deleting one occurrence leaves its series rule available for later dates;
 Calendar view's deleted-series tombstone alone blocks materializing an entire
 canceled series. The calendar adapter computes the next valid local date in the named timezone,
 then supplies its validated instants. Monthly recurrence preserves the original local day of the month and skips
-months that do not contain that day, matching the prototype's `evOn` predicate
-at line 1894. January 31 therefore next occurs March 31; it does not clamp to
+months that do not contain that day, matching the prototype's `evOn`
+predicate. January 31 therefore next occurs March 31; it does not clamp to
 February's last day or roll into March. Use calendar arithmetic, never a fixed
 number of seconds. Weekly recurrence preserves the local weekday and wall time.
 An invalid or ambiguous local time requires an explicit validated resolution
@@ -383,10 +785,12 @@ pure def lawFollowingKeepsAccount(identity: EntryIdentity, nextId: str, nextBill
 pure def sometimesRecurring(c: Calendar): bool = c.hasSaved and c.committed.recurrence != Once
 ```
 
-### Simulation includes appointments, bills, incomplete drafts and recurring dates
+### Simulation includes appointments, bills, reminders, incomplete drafts and recurring dates
 
 Sample instants have no production meaning. The model places no fixed limit on
-calendar entries, users, providers, duration or recurrence count.
+calendar entries, users, providers, duration or recurrence count. The sample
+times reach a reminder's time, Grace's listening window, Later, the second
+asking and the missed hour.
 
 ```quint
 pure val appointmentIdentity: EntryIdentity = {
@@ -399,14 +803,48 @@ pure val billIdentity: EntryIdentity = {
 }
 pure val timedDetails: EntryDetails = {
   title: "Appointment", location: "Clinic", participant: "", notes: "", startAt: 3, endAt: 4, timezone: "America/New_York", allDay: false,
-  seriesId: "", recurrence: Once, reminderEnabled: true, leadTime: 1, important: false
+  seriesId: "", recurrence: Once, reminderEnabled: true, leadTime: 1, important: false, reminder: noReminder
 }
 pure val repeatingDetails: EntryDetails = {
   title: "Bill due", location: "", participant: "", notes: "", startAt: 5, endAt: 6, timezone: "America/New_York", allDay: true,
-  seriesId: "seriesA", recurrence: Monthly, reminderEnabled: true, leadTime: 2, important: false
+  seriesId: "seriesA", recurrence: Monthly, reminderEnabled: true, leadTime: 2, important: false, reminder: noReminder
 }
-pure val identityValues = Set(noIdentity, appointmentIdentity, billIdentity)
-pure val detailsValues = Set(noDetails, timedDetails, repeatingDetails, { ...timedDetails, recurrence: Weekly, seriesId: "weeklySeries" })
+pure val reminderIdentity: EntryIdentity = {
+  owner: "ownerA", calendarId: "tablet", occurrenceId: "pillsA", sourceRef: "", sourceAccount: 0,
+  kind: Reminder, billRef: "", billOrigin: "", billAccount: ""
+}
+pure val pillsDetails: EntryDetails = {
+  title: "Morning pills", location: "", participant: "", notes: "", startAt: 3, endAt: 3, timezone: "America/New_York", allDay: false,
+  seriesId: "pillsSeries", recurrence: Daily, reminderEnabled: true, leadTime: 0, important: false,
+  reminder: { planId: "pillsPlan", category: Medicine, tellFamily: true, days: List(), medIds: List("lisinopril"), photoRef: "" }
+}
+pure val walkDetails: EntryDetails = {
+  ...pillsDetails, title: "Short walk", seriesId: "walkSeries", recurrence: OnDays,
+  reminder: { planId: "walkPlan", category: Walk, tellFamily: false, days: List(1, 3, 5), medIds: List(), photoRef: "" }
+}
+pure val dayBeforeDetails: EntryDetails =
+  { ...timedDetails, title: "Doctor appointment", startAt: 7200000, endAt: 10800000, leadTime: 86400000 }
+pure val savedPills: Calendar =
+  save(approveSave(create(initial, reminderIdentity, pillsDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore)
+pure val nowValues = Set(3, 5, 8, 10003, 900003, 1800003, 1810003, 3600000, 3600003, 3700003, 6300000)
+pure val untilValues = Set(4, 7, 900003, 1800003, 1810003, 2700003, 3600000, 6300000)
+pure val eval_witness_sometimesLaterTwice = (
+  ("create", reminderIdentity, pillsDetails, CalendarUser),
+  ("approveSave", 1, CalendarUser),
+  ("save", 1, true, CalendarStore),
+  ("advanceTime", 3, CalendarClock),
+  ("showReminder", CalendarClock),
+  ("snooze", 900003, CalendarUser),
+  ("advanceTime", 900003, CalendarClock),
+  ("showReminder", CalendarClock),
+  ("snooze", 1800003, CalendarUser)
+)
+pure val wayValues = Set(NotChosen, CarService, FamilyDrives, OnMyOwn)
+pure val howValues = Set(ByTap, ByVoice, InCompanion, NotConfirmed)
+pure val identityValues = Set(noIdentity, appointmentIdentity, billIdentity, reminderIdentity)
+pure val detailsValues = Set(noDetails, timedDetails, repeatingDetails, { ...timedDetails, recurrence: Weekly, seriesId: "weeklySeries" },
+  pillsDetails, walkDetails, dayBeforeDetails, { ...timedDetails, leadTime: 0 },
+  { ...walkDetails, reminder: { ...walkDetails.reminder, days: List(3, 1) } })
 pure val draftValues = detailsValues
 pure val formValues = detailsValues
 pure val latestValues = Set(timedDetails, { ...timedDetails, title: "Changed elsewhere", startAt: 5, endAt: 6 })
@@ -416,6 +854,9 @@ pure val nextBillRefValues = Set("", "billA", "billB")
 pure val nextSourceRefValues = Set("", "messageA", "messageB")
 pure val weight_save = 5
 pure val weight_showReminder = 5
+pure val weight_advanceTime = 3
+pure val weight_markDone = 3
+pure val weight_remindAgain = 3
 pure val weight_confirmDelete = 3
 ```
 
@@ -476,7 +917,11 @@ pure def sameOccurrence(left: Calendar, right: Calendar): bool =
 pure def validState(c: Calendar): bool =
   alwaysIdentityIsBound(c) and alwaysSavedEntryIsComplete(c) and alwaysSavedPhaseHasEntry(c) and
   alwaysEmptyHasNoSavedEntry(c) and alwaysCalendarCounters(c) and alwaysStorageErrorHasContext(c) and
-  alwaysSaveApprovalIsCurrent(c) and alwaysDeletedHasNoReminder(c) and alwaysReminderHasEntry(c)
+  alwaysSaveApprovalIsCurrent(c) and alwaysDeletedHasNoReminder(c) and alwaysReminderHasEntry(c) and
+  alwaysSavedEntryFitsItsKind(c) and alwaysReminderComesAtItsTime(c) and alwaysOnlyRemindersHaveOutcomes(c) and
+  alwaysAnsweredSaysWhoAndHow(c) and alwaysAskedAtMostTwice(c) and alwaysAskedAgainOnlyAfterHalfAnHour(c) and
+  alwaysVoiceOnlyWhileListening(c) and alwaysMissedOnlyAfterTheHour(c) and
+  alwaysOnlyAppointmentsSayHowToGetThere(c) and alwaysRideOnlyWhereACarIsWanted(c)
 pure def admissibleOccurrence(entries: List[Calendar], incoming: Calendar): bool =
   validState(incoming) and validIdentity(incoming.identity) and incoming.hasSaved and
   (incoming.phase == Saved or incoming.phase == Deleted) and
@@ -506,7 +951,8 @@ pure def lawRefusedUpsertPreservesEntries(entries: List[Calendar], incoming: Cal
 pure val incomingValues = Set(initial,
   approveSave(create(initial, appointmentIdentity, timedDetails, CalendarUser), 1, CalendarUser),
   save(approveSave(create(initial, appointmentIdentity, timedDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore),
-  save(approveSave(create(initial, billIdentity, repeatingDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore))
+  save(approveSave(create(initial, billIdentity, repeatingDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore),
+  savedPills)
 pure val leftValues = incomingValues
 pure val rightValues = incomingValues
 pure val entriesValues = Set(List(initial),

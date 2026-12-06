@@ -1,0 +1,131 @@
+// spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"
+import {
+  Schemas,
+  type CheckDeliveryMode,
+  type SecretCheckbookApiKey,
+  type SecretPlaidApiKey,
+} from "../../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  type ProviderBoundaryError,
+  requireNonBlankField,
+  requireZeroPhiField,
+  requirePositiveInt,
+  requireSealedEndpointConfig,
+  resolveIdempotencyKey,
+  runProviderHttp,
+} from "./boundary.vibe"
+import { queryPlaidRollingAverage, sendCheckbookPayment } from "./billPay.egress.vibe"
+import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+const sealCheckbookKey = (raw: string): SecretCheckbookApiKey => Schema.decodeUnknownSync(Schemas.SecretCheckbookApiKey)(raw)
+const sealPlaidKey = (raw: string): SecretPlaidApiKey => Schema.decodeUnknownSync(Schemas.SecretPlaidApiKey)(raw)
+
+export type PortalPaymentRequest = {
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly fundingTokenRef: string
+  readonly idempotencyKey?: string
+}
+
+export type CheckbookCheckRequest = {
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly checkMode: CheckDeliveryMode
+  readonly idempotencyKey?: string
+}
+
+export type BillDispatchReceipt = {
+  readonly paymentRef: string
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly rail: "OnlinePortal" | CheckDeliveryMode
+}
+
+export service BillPayProvider {
+  static readonly key = "@repo/concierge/BillPayProvider"
+  dispatchPortalPayment(req: PortalPaymentRequest): BillDispatchReceipt!ProviderBoundaryError
+  dispatchCheckbookCheck(req: CheckbookCheckRequest): BillDispatchReceipt!ProviderBoundaryError
+  fetchRollingAverageCents(householdOpaqueId: string): number!ProviderBoundaryError
+}
+
+export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  return Layer.succeed(BillPayProvider, {
+    effect dispatchPortalPayment(req: PortalPaymentRequest) {
+      const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "payeeRef", req.payeeRef)
+      const fundingTokenRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "fundingTokenRef", req.fundingTokenRef)
+      try requirePositiveInt("BillPayProvider", "dispatchPortalPayment", "amountCents", req.amountCents)
+      const idempotencyKey = try resolveIdempotencyKey(
+        "BillPayProvider",
+        "dispatchPortalPayment",
+        req.idempotencyKey,
+        "bill-portal",
+        [payeeRef, req.amountCents, fundingTokenRef],
+      )
+      const config = try requireSealedEndpointConfig(
+        "BillPayProvider",
+        "dispatchPortalPayment",
+        env.CHECKBOOK_API_URL,
+        env.CHECKBOOK_API_KEY,
+        sealCheckbookKey,
+        "Bill-pay HTTPS API URL and API key are required",
+      )
+      const paymentRef = try runProviderHttp("BillPayProvider", "dispatchPortalPayment", () =>
+        sendCheckbookPayment(
+          config.apiUrl,
+          config.apiKey,
+          "/v3/payment/portal",
+          { payeeRef, amountCents: req.amountCents, fundingTokenRef },
+          idempotencyKey,
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { paymentRef, payeeRef, amountCents: req.amountCents, rail: "OnlinePortal" as const }
+    },
+    effect dispatchCheckbookCheck(req: CheckbookCheckRequest) {
+      const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchCheckbookCheck", "payeeRef", req.payeeRef)
+      try requirePositiveInt("BillPayProvider", "dispatchCheckbookCheck", "amountCents", req.amountCents)
+      const idempotencyKey = try resolveIdempotencyKey(
+        "BillPayProvider",
+        "dispatchCheckbookCheck",
+        req.idempotencyKey,
+        "bill-check",
+        [payeeRef, req.amountCents, req.checkMode],
+      )
+      const config = try requireSealedEndpointConfig(
+        "BillPayProvider",
+        "dispatchCheckbookCheck",
+        env.CHECKBOOK_API_URL,
+        env.CHECKBOOK_API_KEY,
+        sealCheckbookKey,
+        "Checkbook.io HTTPS API URL and API key are required",
+      )
+      const paymentRef = try runProviderHttp("BillPayProvider", "dispatchCheckbookCheck", () =>
+        sendCheckbookPayment(
+          config.apiUrl,
+          config.apiKey,
+          req.checkMode === "PhysicalMailedCheck" ? "/v3/check/physical" : "/v3/check/digital",
+          { recipient: payeeRef, amountCents: req.amountCents, deliveryMode: req.checkMode },
+          idempotencyKey,
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { paymentRef, payeeRef, amountCents: req.amountCents, rail: req.checkMode }
+    },
+    effect fetchRollingAverageCents(householdOpaqueId: string) {
+      const hh = try requireZeroPhiField("BillPayProvider", "fetchRollingAverageCents", "householdOpaqueId", householdOpaqueId)
+      const config = try requireSealedEndpointConfig(
+        "BillPayProvider",
+        "fetchRollingAverageCents",
+        env.PLAID_API_URL,
+        env.PLAID_API_KEY,
+        sealPlaidKey,
+        "Plaid HTTPS API URL and API key are required",
+      )
+      return try runProviderHttp("BillPayProvider", "fetchRollingAverageCents", () =>
+        queryPlaidRollingAverage(config.apiUrl, config.apiKey, hh, timeoutMs, fetchImpl),
+      )
+    },
+  })
+}

@@ -1,0 +1,13 @@
+import { authenticated, type Sender } from "../gen/_machine.ts"
+import type { AuditActor } from "../gen/shared__auditLog.effect.vibe"
+import type { BenefitsActor } from "../gen/shared__benefits.effect.vibe"
+import type { CallDevice } from "../gen/shared__calling.effect.vibe"
+import type { ActorRole } from "../gen/shared__careCircle.effect.vibe"
+import type { DocActor } from "../gen/shared__documentVault.effect.vibe"
+import type { VaultActor } from "../gen/shared__vaultCrypto.effect.vibe"
+
+type SharedActor = ActorRole | AuditActor | BenefitsActor | CallDevice | DocActor | VaultActor
+
+export function sentBy<const By extends SharedActor>(actor: By): Sender<By> {
+  return authenticated(actor)
+}

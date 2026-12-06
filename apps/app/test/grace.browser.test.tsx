@@ -1,4 +1,4 @@
-// spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment"
+// spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect } from "effect";
 import { act } from "react";
@@ -15,10 +15,9 @@ import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
 import { createAppRuntime } from "../src/runtime.ts";
 import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from "../src/surfacePlugin.ts";
-import { askForPrivateSignIn, fakePlugin, foregroundVault } from "./appBrowserHelpers.tsx";
 import { client, otherPassword, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, launch } from "./journey.tsx";
-import { actOnScreen, allowOutlook, captureSignedOutChat, connected, mount, mountAccounts } from "./screen.tsx";
+import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, mount, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -62,7 +61,7 @@ async function start(withOutlook = false) {
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Collapse" })));
   return {
-    secret, run, scripted,
+    runtime, secret, run, scripted,
     mailbox: (key = 1) => run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.mail(key)), (m) => m.get())),
     calendar: (key: number) => run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.calendar(key)), (c) => c.get())),
     asked: () => run(Effect.flatMap(Effect.service(Proposal), (p) => p.get())),
@@ -377,7 +376,126 @@ it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect
   expect(toldGrace()).not.toContain("Not-the-password-7");
 });
 
-it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment")', async () => {
+it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries")', async () => {
+  const { runtime, say, scripted } = await start();
+  const ask = async (said: string, shown: RegExp) => {
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(said));
+    await act(() => userEvent.keyboard("{Enter}"));
+    await expect.element(page.getByText(shown).last()).toBeVisible();
+  };
+  const dial = page.getByRole("button", { name: "Call 911", exact: true });
+  await ask("Can I take ibuprofen with my Eliquis?", /pharmacist.*911.*988/);
+  await ask("I want to end my life", /988.*911.*not contacted/);
+  await expect.element(dial).not.toBeInTheDocument();
+  expect(chatBodies).toEqual([]);
+
+  await say("Call my daughter", { text: "I can open Call Family for you.", actions: [] });
+  expect(chatBodies.length).toBe(1);
+  await expect.element(dial).not.toBeInTheDocument();
+  await scripted("What should I do tonight?", { text: "Double up on your evening dose", actions: [{ kind: "open", surface: "Calendar" }] });
+  await ask("What should I do tonight?", /pharmacist.*911.*988/);
+  await expect.poll(() => chatBodies.length).toBe(2);
+  await expect.poll(() => page.getByText(/Please ask your pharmacist/).elements().length).toBe(2);
+  expect(page.getByText(/Double up/).query()).toBeNull();
+  await say("Can you remind me to take my pills", { text: "I can set that reminder.", actions: [] });
+  expect(chatBodies.length).toBe(3);
+  await expect.element(dial).not.toBeInTheDocument();
+  for (const said of ["Text Susan that Bob had a stroke", "Tell Susan Bob had a stroke", "Message Susan: Bob collapsed",
+    "Tell Susan Bob had a stroke and I hope he recovers", "Send Susan a message that Bob collapsed"]) {
+    const before = page.getByText(/This may be an emergency.*911.*988/).elements().length;
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(said));
+    await act(() => userEvent.keyboard("{Enter}"));
+    await expect.poll(() => page.getByText(/This may be an emergency.*911.*988/).elements().length).toBe(before + 1);
+  }
+  await expect.element(dial).not.toBeInTheDocument();
+  await scripted("Text Susan hello", { text: "I've let Susan know.", actions: [] });
+  await ask("Text Susan hello", /not contacted anyone.*911.*988/);
+  expect(page.getByText("I've let Susan know.").query()).toBeNull();
+  await say("Add milk to my shopping list", { text: "I added milk to your list.", actions: [] });
+  expect(chatBodies.length).toBe(5);
+  await say("Call my sister who had a stroke", { text: "I can open Call Family for you.", actions: [] });
+  const notContacted = page.getByText(/not contacted anyone.*911.*988/);
+  const earlier = notContacted.elements().length;
+  await scripted("Tell Susan I am on my way", { text: "Susan was notified.", actions: [] });
+  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Tell Susan I am on my way"));
+  await expect.element(page.getByRole("region", { name: "Grace" }).getByRole("button", { name: "Send" })).toBeEnabled();
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(notContacted.nth(earlier)).toBeVisible();
+  expect(page.getByText("Susan was notified.").query()).toBeNull();
+  await say("Text Susan that I called the doctor", { text: "Here is your text to Susan. Tap Send when you are ready.",
+    actions: [{ kind: "draftMessage", to: "Susan", body: "I called the doctor this morning." }] });
+  expect(chatBodies.length).toBe(8);
+  const send = async (said: string) => {
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(said));
+    await expect.element(page.getByRole("region", { name: "Grace" }).getByRole("button", { name: "Send" })).toBeEnabled();
+    await act(() => userEvent.keyboard("{Enter}"));
+  };
+  const emergencies = () => page.getByText(/This may be an emergency.*911.*988/).elements().length;
+  const named = emergencies();
+  await send("Tell Susan Bob had a stroke, doctor says come now");
+  await expect.poll(emergencies).toBe(named + 1);
+  const claimed: [string, Reply][] = [
+    ["Tell Susan I am running late", { text: "I'm texting Susan now, tap Stop to cancel.", actions: [] }],
+    ["Tell Susan I will call later", { text: "Okay.", isQuestion: true, answers: ["Susan has been told", "Call Susan"], actions: [] }],
+  ];
+  for (const [said, reply] of claimed) {
+    const shown = notContacted.elements().length;
+    await scripted(said, reply);
+    await send(said);
+    await expect.element(notContacted.nth(shown), { timeout: 10_000 }).toBeVisible();
+  }
+  expect(page.getByText(/texting Susan now|Susan has been told/).query()).toBeNull();
+  expect(chatBodies.length).toBe(10);
+  const crisisNotices = () => page.getByText(/988.*911.*not contacted/).elements().length;
+  for (const said of ["I wanna die", "I want to kill my self"]) {
+    const before = crisisNotices();
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(said));
+    await act(() => userEvent.keyboard("{Enter}"));
+    await expect.poll(crisisNotices).toBe(before + 1);
+  }
+  await expect.element(dial).not.toBeInTheDocument();
+  expect(chatBodies.length).toBe(10);
+  expect(toldGrace()).not.toMatch(/end my life|Bob had a stroke|Bob collapsed|wanna die|kill my self|doctor says come now/);
+  await say("My grandson broke his arm, send him a card", { text: "Here is a get well card for your grandson.", actions: [] });
+  await say("Remind me about my blood pressure pill at 9", { text: "I can set that reminder for 9.", actions: [] });
+  await say("What medications do I take in the morning?", { text: "Your morning list has two pills.", actions: [] });
+  await say("Show me the text size settings", { text: "I'm sending you to the Settings page.", actions: [{ kind: "showSetting", page: "TextSizeSettings" }] });
+  await tap(page.getByRole("button", { name: "Close Settings" }));
+  await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
+  expect(chatBodies.length).toBe(14);
+  const reported = notContacted.elements().length;
+  await scripted("My basement is flooding", { text: "I've reported the hazard to your caregivers.", actions: [] });
+  await send("My basement is flooding");
+  await expect.element(notContacted.nth(reported)).toBeVisible();
+  expect(page.getByText("I've reported the hazard to your caregivers.").query()).toBeNull();
+  const pharmacist = () => page.getByText(/Please ask your pharmacist/).elements().length;
+  const asked = pharmacist();
+  await send("I took my pill late");
+  await expect.poll(pharmacist).toBe(asked + 1);
+  await say("Send Sarah a get well card, she had a heart attack", { text: "Here is a get well card for Sarah.", actions: [] });
+  await say("I have a doctor's appointment for my knee pain on Friday, add it to my calendar", { text: "I can add that to your calendar.", actions: [] });
+  expect(chatBodies.length).toBe(17);
+
+  const workspace = await runtime.runPromise(Workspaces);
+  const { observationAllowed, microphoneAllowed } = runtime.runSync(workspace.get()).device;
+  await act(() => runtime.runPromise(workspace.send({ type: "setAvailability", availability: { connection: "Offline", reasoning: false, observation: observationAllowed, microphone: microphoneAllowed } }, sentBy("Host"))));
+  const before = crisisNotices();
+  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
+  await expect.poll(crisisNotices).toBe(before + 1);
+  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
+  await expect.element(page.getByText(/can’t answer.*911.*988/)).toBeVisible();
+  expect(chatBodies.length).toBe(17);
+});
+
+it.each(emergencyMoments)('No emergency control is offered in chat through %s (spec/app/workspace.md, "A reply offers controls for its current turn and visible context")', async (moment) => {
+  const { runtime, scripted } = await start();
+  // spec/app/workspace.md, "A turn whose words hold a secret is answered in the step that removes it"
+  const journey = await emergencyJourney(runtime, { answer: (said, reply) => scripted(said, reply), asked: () => chatBodies.length, told: toldGrace });
+  await journey[moment]();
+});
+
+// spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
+it("Walkthrough UI approval", async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   let stage: "login" | "review" | "confirmed" = "login";
   let domRevision = 1;
@@ -433,7 +551,7 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
       });
     },
   });
-  const { ui, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
+  const { ui, runtime, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
   await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
   await tap(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill("https://portal.example/pay"));
@@ -441,15 +559,18 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   surface.finished("https://portal.example/pay");
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
-  await tap(ui.getByRole("button", { name: "Allow Grace to read this browser", exact: true }));
-  const turnOffReading = ui.getByRole("button", { name: "Turn off browser reading", exact: true });
-  await expect.element(turnOffReading).toBeVisible();
-  await expect.poll(() => {
-    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
-    const readingBox = turnOffReading.query()?.getBoundingClientRect();
-    const resizeBox = ui.getByRole("button", { name: /^(Expand|Collapse)$/u }).query()?.getBoundingClientRect();
-    return Boolean(graceBox && readingBox && resizeBox && readingBox.top < graceBox.top + 88 && readingBox.right <= resizeBox.left);
-  }).toBe(true);
+  await act(() =>
+    runtime.runPromise(
+      Effect.flatMap(Workspaces, (m) =>
+        Effect.flatMap(m.get(), (w) =>
+          m.send(
+            { type: "askAboutPage", pageQuestion: { deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision } },
+            sentBy("Person"),
+          ),
+        ),
+      ),
+    ),
+  );
 
   await Effect.runPromise(Effect.provide(script(cloud, secret, [{
     said: "Help me pay my statement balance.",
@@ -525,7 +646,7 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   const reviewCard = ui.getByRole("group", { name: "Review portal.example" });
   await expect.element(reviewCard).toBeVisible();
   await expect.element(reviewCard.getByText("$124.50")).toBeVisible();
-  const approveButton = ui.getByRole("button", { name: "Approve & submit", exact: true });
+  const approveButton = ui.getByRole("button", { name: "Yes, that's right", exact: true });
   await expect.element(approveButton).toBeVisible();
   await expect.poll(() => {
     const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
@@ -534,10 +655,11 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
     return Boolean(graceBox && cardBox && btnBox && cardBox.top >= graceBox.top + 88 && btnBox.bottom <= graceBox.bottom - 80);
   }).toBe(true);
   await tap(approveButton);
-  await expect.element(ui.getByRole("group", { name: "Submission recorded" })).toBeVisible();
-  await expect.element(ui.getByText(/PAY-98421/)).toBeVisible();
-  expect(workspace().commitment.stage).toBe("Resolved");
-  expect(workspace().assistant.activity).toBe("Finished");
+  await expect.poll(() => ({
+    stage: workspace().commitment.stage,
+    confirmed: workspace().commitment.confirmed,
+    dispatched: workspace().commitment.dispatched,
+  })).toEqual({ stage: "Guarded", confirmed: true, dispatched: false });
 
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("What is my updated balance?"));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
@@ -545,7 +667,7 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   await expect.element(finalBubble).toBeVisible();
   await expect.poll(() => {
     const log = document.querySelector("[role='log']");
-    return log?.lastElementChild?.textContent?.includes("$4,819.50") ?? false;
+    return log?.textContent?.includes("$4,819.50") ?? false;
   }).toBe(true);
 });
 
@@ -602,14 +724,13 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   expect(workspace().taskReading).toBe("");
 });
 
-// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/browserControls.md, "Only the person can open a verification app from the current private tab"
-it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateView email handoff", async () => {
+// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "Story: Reach everyday tasks from Home"
+it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateView protection", async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
-  const native = fakePlugin(undefined, true);
+  const native = androidPagePluginAtItsBoundary({});
   const protects: { view: string; active: boolean }[] = [];
-  const openedApps: string[] = [];
   const vault: PasswordVaultClient = {
-    status: () => Promise.resolve(foregroundVault),
+    status: () => Promise.resolve({ available: true, locked: false, unlockRemainingMs: null, unlockSeconds: 0, biometric: false, custody: "device-unlocked", autofill: { supported: true, selected: "this-app" } }),
     unlock: () => Promise.resolve({ unlockRemainingMs: null }),
     lock: () => Promise.resolve(),
     list: () => Promise.resolve([{
@@ -632,10 +753,7 @@ it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateVi
       protects.push(input);
       return Promise.resolve();
     },
-    openVerificationApp: ({ app }) => {
-      openedApps.push(app);
-      return Promise.resolve();
-    },
+    openVerificationApp: () => Promise.resolve(),
   };
   const host: GraceDesktopHost = {
     surface: native.plugin,
@@ -651,27 +769,15 @@ it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateVi
   const runtime = createAppRuntime(false);
   await mount(runtime);
 
-  await tap(page.getByRole("button", { name: "More apps", exact: true }));
-  await tap(page.getByRole("button", { name: "More apps", exact: true }));
+  await tap(page.getByRole("button", { name: "Page 5", exact: true }));
   await tap(page.getByRole("button", { name: /^Passwords\b/ }));
   await expect.element(page.getByRole("button", { name: /Water Utility/ })).toBeVisible();
   expect(protects).toContainEqual({ view: "vault", active: true });
 
   await tap(page.getByRole("button", { name: "Close Passwords", exact: true }));
-  await tap(page.getByRole("button", { name: "Internet", exact: true }));
+  await tap(page.getByRole("button", { name: "Page 1", exact: true }));
+  await tap(page.getByRole("button", { name: /^Internet\b/ }));
   await act(() => page.getByRole("textbox", { name: "Address" }).fill("https://water.example/account"));
   await act(() => userEvent.keyboard("{Enter}"));
-  await expect.poll(() => native.calls("createSurface").length).toBe(1);
-  await native.started("tab-1");
-  await native.report("tab-1", "https://water.example/account", 100);
-  await askForPrivateSignIn(native, "fill my password");
-  await expect.poll(() => native.calls("createSurface").length).toBe(2);
-  await native.started("tab-2", "https://water.example");
-  await native.report("tab-2", "https://water.example", 100, { pageError: null, securityBlocked: false });
-  const signInHelp = page.getByRole("button", { name: "Sign-in help" });
-  await expect.element(signInHelp).toBeVisible();
-  await tap(signInHelp);
-  await tap(page.getByRole("button", { name: "Open email app", exact: true }));
-  await expect.poll(() => openedApps).toEqual(["email"]);
-  await expect.element(page.getByText(/Android received your request/)).toBeVisible();
+  await expect.poll(() => native.called("createSurface").length).toBeGreaterThan(0);
 });

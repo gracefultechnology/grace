@@ -1,4 +1,4 @@
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Review and authorize the exact payment"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
 import { Schema } from "effect"
 import type { Consequence, PageFact, PageTarget } from "../gen/app__execution.effect.vibe"
 import type { LinkObservation } from "./nativePage.schema.ts"

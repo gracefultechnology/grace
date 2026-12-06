@@ -1,0 +1,251 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { RateLimiter } from "effect/persistence"
+import {
+  Schemas,
+  carrierVoiceWebhookRoute,
+  circlePostRoute,
+  declassifyEnclaveSessionPresent,
+  livenessHealthRoute,
+  type SecretEnclaveSessionToken,
+} from "../gen/cloud__enclave.effect.vibe"
+import { enclaveCallerDigest, withEnclaveSessionBearer } from "./enclave/session.egress.vibe"
+import { attachResponseHeaders, emptyResponse, generateRequestId, jsonResponse, readBoundedJsonBody, sessionToken } from "./enclaveRequest.ts"
+import {
+  type EnclaveDependencies,
+  type EnclaveSession,
+  handleCarrierEnclaveWebhook,
+  handleEnclaveRequest,
+} from "./enclaveRoutes.vibe"
+import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isElizaRefusal, isUrgentHomeAlert } from "./enclaveSchemas.ts"
+import { matchesEnclaveEndpoint } from "./kinds/enclaveEndpoint.vibe"
+
+export interface EnclaveFetchOptions {
+  readonly env: EnclaveEnv
+  readonly db: EnclaveDbClient
+  readonly deps?: EnclaveDependencies
+}
+
+error SessionRefused
+error IdentityBusy {
+  retryAfterSeconds: string
+}
+error IdentityUnavailable {
+  detail: string
+}
+error NotTheElizaCloud {
+  status: number
+}
+
+const ENCLAVE_PATH = "/api/product/enclave/"
+const REQUESTS_PER_MINUTE = 120
+const HELP_CALLS_PER_MINUTE = 30
+const REMEMBERED_CALLERS = 10_000
+const HELP_WITHOUT_ELIZA_MS = Duration.toMillis("15 minutes")
+
+interface RememberedCaller {
+  readonly session: EnclaveSession
+  readonly until: number
+}
+
+const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "cache-control": "private, no-store",
+}
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/
+
+function resolveRequestId(request: Request): string {
+  const inbound = request.headers.get("x-request-id")?.trim()
+  if (inbound !== undefined && REQUEST_ID_PATTERN.test(inbound)) return inbound
+  return generateRequestId()
+}
+
+function responseJson(status: number, payload: unknown, requestId: string, extraHeaders?: Readonly<Record<string, string>>): Response {
+  return jsonResponse(status, payload, {
+    ...SECURITY_HEADERS,
+    "x-request-id": requestId,
+    ...(extraHeaders ?? {}),
+  })
+}
+
+function buildAllowedOrigins(env: EnclaveEnv): ReadonlySet<string> {
+  return new Set([env.WEB_ORIGIN, env.PUBLIC_API_ORIGIN])
+}
+
+function corsHeadersFor(
+  request: Request,
+  allowedOrigins: ReadonlySet<string>,
+): { readonly foreign: boolean; readonly headers: Record<string, string> } {
+  const origin = request.headers.get("origin")
+  const foreign = origin !== null && !allowedOrigins.has(origin)
+  const headers: Record<string, string> = {
+    vary: "Origin",
+    ...SECURITY_HEADERS,
+  }
+  if (origin !== null && !foreign) {
+    headers["access-control-allow-origin"] = origin
+    headers["access-control-allow-credentials"] = "true"
+  }
+  if (request.method === "OPTIONS") {
+    headers["access-control-allow-methods"] = "GET, POST, DELETE, OPTIONS"
+    headers["access-control-allow-headers"] = "Authorization, Content-Type, Idempotency-Key, X-Request-Id"
+  }
+  return { foreign, headers }
+}
+
+function attachHeaders(response: Response, requestId: string, extra: Readonly<Record<string, string>>): Response {
+  return attachResponseHeaders(response, {
+    ...SECURITY_HEADERS,
+    ...extra,
+    "x-request-id": requestId,
+  })
+}
+
+function parseEnclaveSessionToken(request: Request): SecretEnclaveSessionToken | undefined {
+  const raw = sessionToken(request)
+  if (raw === undefined) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretEnclaveSessionToken)(raw))
+  return decoded !== undefined && declassifyEnclaveSessionPresent(decoded) ? decoded : undefined
+}
+
+effect function logServerError(event: string, requestId: string, route: string, detail: string) {
+  try logError(JSON.stringify({ event, requestId, route, detail }))
+}
+
+effect function askEliza(elizaOrigin: string, token?: SecretEnclaveSessionToken) {
+  const bare = HttpClientRequest.acceptJson(HttpClientRequest.get(`${elizaOrigin}/api/v1/user`))
+  const request = token === undefined ? bare : withEnclaveSessionBearer(bare, token)
+  const asked = effect {
+    provide HttpClient.TracerPropagationEnabled = false, FetchHttpClient.RequestInit = { redirect: "manual" } {
+      const response = try (try HttpClient.HttpClient).execute(request)
+      const body: unknown = response.json catch effect () => undefined
+      return { status: response.status, retryAfter: response.headers["retry-after"], body }
+    }
+  }
+  return timeout(asked, "5 seconds") catch effect (failure) => { throw new IdentityUnavailable({ detail: failure._tag }) }
+}
+
+function refusesSession(answer: { readonly status: number; readonly body: unknown }): boolean {
+  return (answer.status === 401 || answer.status === 403) && isElizaRefusal(answer.body)
+}
+
+export effect function requireIdentityService(elizaOrigin: string) {
+  const answer = askEliza(elizaOrigin) catch effect (unreachable) => {
+    try logError(JSON.stringify({ event: "enclave_identity_unreachable_at_start", detail: unreachable.detail }))
+    return undefined
+  }
+  if (answer === undefined || refusesSession(answer)) return
+  const saysNothingOfTheAddress = answer.status === 403 || answer.status === 429 || answer.status >= 500
+  if (!saysNothingOfTheAddress) throw new NotTheElizaCloud({ status: answer.status })
+  try logError(JSON.stringify({ event: "enclave_identity_unavailable_at_start", status: answer.status }))
+}
+
+effect function identifyCaller(elizaOrigin: string, token: SecretEnclaveSessionToken) {
+  const answer = try askEliza(elizaOrigin, token)
+  if (refusesSession(answer)) throw new SessionRefused()
+  if (answer.status === 429) throw new IdentityBusy({ retryAfterSeconds: answer.retryAfter ?? "60" })
+  if (answer.status !== 200) throw new IdentityUnavailable({ detail: `status ${String(answer.status)}` })
+  const user = Schema.decodeUnknownEffect(ElizaUserSchema)(answer.body) catch effect () => { throw new IdentityUnavailable({ detail: "unreadable_user" }) }
+  return { account: user.data.id } satisfies EnclaveSession
+}
+
+effect function admitAccount(account: string, callsForHelp: boolean) {
+  const limiter = try RateLimiter.RateLimiter
+  limiter.consume({ algorithm: "token-bucket", window: "1 minute", limit: callsForHelp ? HELP_CALLS_PER_MINUTE : REQUESTS_PER_MINUTE, key: JSON.stringify([account, callsForHelp]) }) catch effect (failure) => {
+    if (failure.reason._tag !== "RateLimitExceeded") throw new IdentityUnavailable({ detail: failure.message })
+    throw new IdentityBusy({ retryAfterSeconds: String(Math.max(1, Math.ceil(Duration.toSeconds(failure.reason.retryAfter)))) })
+  }
+}
+
+effect function asksForHelp(request: Request, url: URL) {
+  if (!matchesEnclaveEndpoint(circlePostRoute.instance, request.method, url.pathname)) return false
+  const body = try promise(() => readBoundedJsonBody(request.clone(), MAX_ENCLAVE_BODY_BYTES))
+  return body.kind === "ok" && isUrgentHomeAlert(body.value)
+}
+
+function remember(callers: Map<string, RememberedCaller>, caller: string, session: EnclaveSession, now: number): void {
+  callers.delete(caller)
+  callers.set(caller, { session, until: now + HELP_WITHOUT_ELIZA_MS })
+  const oldest = callers.keys().next().value
+  if (callers.size > REMEMBERED_CALLERS && oldest !== undefined) callers.delete(oldest)
+}
+
+effect function enclaveSession(elizaOrigin: string, token: SecretEnclaveSessionToken, callsForHelp: boolean, callers: Map<string, RememberedCaller>) {
+  const caller = enclaveCallerDigest(token)
+  const asked = effect {
+    const session = try identifyCaller(elizaOrigin, token)
+    remember(callers, caller, session, try Clock.currentTimeMillis)
+    return session
+  }
+  const session = asked catch effect (failure) => {
+    if (failure._tag === "SessionRefused") callers.delete(caller)
+    const known = callers.get(caller)
+    if (!callsForHelp || known === undefined || known.until <= (try Clock.currentTimeMillis)) throw failure
+    try logWarning(JSON.stringify({ event: "enclave_help_without_identity", reason: failure._tag }))
+    return known.session
+  }
+  try admitAccount(session.account, callsForHelp)
+  return session
+}
+
+effect function respond(request: Request, options: EnclaveFetchOptions, allowedOrigins: ReadonlySet<string>, callers: Map<string, RememberedCaller>) {
+  const { env, db, deps = {} } = options
+  const requestId = resolveRequestId(request)
+  const url = new URL(request.url)
+  const route = `${request.method} ${url.pathname}`
+  if (matchesEnclaveEndpoint(livenessHealthRoute.instance, request.method, url.pathname)) {
+    const probe = tryPromise(() => db.query("SELECT 1"))
+    return map(probe, () => responseJson(200, {
+      status: "ok",
+      zone: "zone-1-hipaa-phi-enclave",
+      zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
+    }, requestId)) catch effect (cause) => {
+      try logServerError("enclave_health_db_failed", requestId, route, String(cause.cause))
+      return responseJson(503, { status: "unhealthy", error: "enclave_database_error" }, requestId)
+    }
+  }
+
+  if (request.headers.has("cf-ray") || request.headers.has("cf-connecting-ip")) {
+    return responseJson(403, { error: "orange_cloud_proxy_forbidden", zone: "zone-1-hipaa-phi-enclave" }, requestId)
+  }
+
+  const { foreign, headers: cors } = corsHeadersFor(request, allowedOrigins)
+  if (foreign) return responseJson(403, { error: "forbidden_origin" }, requestId)
+  if (request.method === "OPTIONS") return emptyResponse(204, { ...cors, "x-request-id": requestId })
+  if (!url.pathname.startsWith(ENCLAVE_PATH)) return responseJson(404, { error: "not_found" }, requestId, cors)
+
+  if (matchesEnclaveEndpoint(carrierVoiceWebhookRoute.instance, request.method, url.pathname)) {
+    const targetHousehold = request.headers.get("x-grace-household-id")?.trim() ?? ""
+    if (targetHousehold.length === 0) return responseJson(400, { error: "missing_carrier_household_id" }, requestId, cors)
+    const webhookResponse = try promise(() => handleCarrierEnclaveWebhook(request, env, db, targetHousehold))
+    return attachHeaders(webhookResponse, requestId, cors)
+  }
+
+  const token = parseEnclaveSessionToken(request)
+  if (token === undefined) return responseJson(401, { error: "authentication_required" }, requestId, cors)
+  const admitted = effect {
+    const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, url), callers)
+    return attachHeaders(try promise(() => handleEnclaveRequest(request, url, env, db, session, deps)), requestId, cors)
+  }
+  return admitted catch effect (refused) => match (refused) {
+    when SessionRefused: responseJson(401, { error: "authentication_required" }, requestId, cors);
+    when IdentityBusy: responseJson(429, { error: "too_many_requests" }, requestId, { ...cors, "retry-after": refused.retryAfterSeconds });
+    when IdentityUnavailable: do {
+      try logServerError("enclave_identity_unavailable", requestId, route, refused.detail);
+      responseJson(503, { error: "identity_unavailable" }, requestId, cors);
+    };
+  }
+}
+
+export const enclaveHttpLayer = Layer.merge(FetchHttpClient.layer, Layer.provide(RateLimiter.layer, RateLimiter.layerStoreMemory))
+
+export effect function enclaveFetchHandler(options: EnclaveFetchOptions) {
+  const context = try Effect.context<HttpClient.HttpClient | RateLimiter.RateLimiter>()
+  const allowedOrigins = buildAllowedOrigins(options.env)
+  const callers = new Map<string, RememberedCaller>()
+  return (request: Request): Promise<Response> => Effect.runPromiseWith(context)(respond(request, options, allowedOrigins, callers))
+}

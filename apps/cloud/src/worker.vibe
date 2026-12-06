@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
-// spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"
+// spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 // spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway"; spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"
 import { cachedGraceReadOnlyCloudWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
 import { HttpServerResponse } from "effect/http"
@@ -177,6 +177,8 @@ const worker = {
   scheduled: cloud.scheduled,
   async fetch(request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) {
     const url = new URL(request.url)
+    if (url.pathname.startsWith("/api/product/enclave/"))
+      return HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "enclave_route_not_served_here" }, { status: 403, headers: { "cache-control": "no-store" } }))
     if (url.origin === env.WEB_ORIGIN && matchesEndpoint(assetLinksRoute.instance, request.method, url.pathname)) return nativeAssetLinks(env)
     if ((url.origin === env.WEB_ORIGIN || url.origin === env.PUBLIC_API_ORIGIN) && isReturnTemplate(url.pathname))
       return HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 404 }))

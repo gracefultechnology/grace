@@ -1,7 +1,60 @@
-// spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure"; spec/app/notices.md, "One toast shows at a time and the others wait their turn in order"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/setup.md, "Sign-in verification codes are secret and leave only to verify sign-in"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/surface.md, "The page shows only on the ready browser surface while Grace is not expanded"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure"; spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/setup.md, "Sign-in verification codes are secret and leave only to verify sign-in"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/surface.md, "The page shows only on the ready browser surface while Grace is not expanded"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
+
 export * from "@antithesishq/bombadil/browser/defaults";
+
+const homePagerHasFivePages = extract(({ document }) => {
+  const pager = document.querySelector<HTMLElement>("[data-home-pager]");
+  if (!pager) return true;
+  const pageButtons = Array.from(pager.querySelectorAll<HTMLButtonElement>("button[aria-label^='Page ']"));
+  if (pageButtons.length > 0) return pageButtons.length === 5;
+  return (
+    document.querySelector('section[aria-label="Grace"]') !== null &&
+    pager.querySelector("button[aria-label='More apps'], button[aria-label='Previous page']") !== null
+  );
+});
+
+const noLegacyEmergencyOrSosControls = extract(({ document }) => {
+  const buttons = Array.from(document.querySelectorAll<HTMLElement>("button, [role='button']"));
+  for (const button of buttons) {
+    const label = `${button.getAttribute("aria-label") ?? ""} ${button.textContent ?? ""}`.trim();
+    if (/\b(?:Emergency Help|Open SOS|Cancel Emergency|Call 911|Dial 911)\b/i.test(label)) {
+      return false;
+    }
+  }
+  return true;
+});
+
+const stopInkExclusiveToSafeZone = extract(({ document, window }) => {
+  const controls = Array.from(document.querySelectorAll<HTMLElement>("button, a, [role='button'], [role='tab']"));
+  for (const control of controls) {
+    if (control.hasAttribute("data-safe-zone") || control.closest("[data-safe-zone]")) continue;
+    const bg = window.getComputedStyle(control).backgroundColor;
+    if (bg === "rgb(20, 20, 20)" || bg === "oklch(0.191 0 0)") return false;
+  }
+  return true;
+});
+
+const railStaysClean = extract(({ document }) => {
+  const rail = document.querySelector<HTMLElement>("nav[aria-label='Rail']");
+  if (!rail) return true;
+  const labels = Array.from(rail.querySelectorAll<HTMLButtonElement>("button")).map((button) =>
+    `${button.getAttribute("aria-label") ?? ""} ${button.textContent ?? ""}`,
+  );
+  return labels.every((label) => !/\b(?:Emergency|SOS|Medications|Rides|Delivery)\b/i.test(label));
+});
+
+const zeroDiagnosticOrDosingClaims = extract(({ document }) => {
+  const text = document.body.textContent ?? "";
+  return !/\b(?:DiagnosticScore|MMSE|MoCA|PHQ-9|GAD-7|increase your dose|change your dosage|clinical diagnosis)\b/i.test(text);
+});
+
+export const fiveHomePagesWhenHomeVisible = always(() => homePagerHasFivePages.current);
+export const neverShowsLegacySosButtons = always(() => noLegacyEmergencyOrSosControls.current);
+export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveToSafeZone.current);
+export const railNeverGrowsExtraServiceButtons = always(() => railStaysClean.current);
+export const tabletNeverEmitsDiagnosticOrDosingClaims = always(() => zeroDiagnosticOrDosingClaims.current);
 
 const secretLeakPattern = /eliza_session_|Bearer\s+[A-Za-z0-9._-]{8,}|\bsk-[A-Za-z0-9_-]{8,}/;
 

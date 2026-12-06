@@ -1,0 +1,143 @@
+// spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/todayDigest.md, "Story: Respect her care plan and sharing on Home"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"
+import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+import { decodeEvent as decodePairingEvent, machine as pairingMachine, Machine as PairingMachine, type Event as PairingEvent, type PairingActor } from "../gen/companion.effect.vibe"
+import { decodeEvent as decodeNotificationsEvent, machine as notificationsMachine, Machine as NotificationsMachine, type Event as NotificationsEvent, type NotifyActor } from "../gen/companion__notifications.effect.vibe"
+import { decodeEvent as decodeSharedCalendarEvent, machine as sharedCalendarMachine, Machine as SharedCalendarMachine, type Event as SharedCalendarEvent, type MayEditCalendarRole } from "../gen/companion__sharedCalendar.effect.vibe"
+import { decodeEvent as decodeTodayDigestEvent, machine as todayDigestMachine, Machine as TodayDigestMachine, type DigestActor, type Event as TodayDigestEvent } from "../gen/companion__todayDigest.effect.vibe"
+import { decodeEvent as decodeVaultManagerEvent, machine as vaultManagerMachine, Machine as VaultManagerMachine, type Event as VaultManagerEvent, type VaultRole } from "../gen/companion__vaultManager.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+
+type PairingReceipt = Receipt<"companion", "join-circle" | "remove-phone", PairingEvent["type"]>
+type NotificationsReceipt = Receipt<"companion__notifications", "dispatch-alert-push" | "dispatch-voip-push" | "confirm-alert-arrival", NotificationsEvent["type"]>
+type SharedCalendarReceipt = Receipt<"companion__sharedCalendar", "create-calendar-event" | "delete-calendar-event" | "connect-calendar-sync", SharedCalendarEvent["type"]>
+type TodayDigestReceipt = Receipt<"companion__todayDigest", "change-care-plan", TodayDigestEvent["type"]>
+type VaultManagerReceipt = Receipt<"companion__vaultManager", "unlock-vault" | "set-document-switches" | "inspect-audit-log", VaultManagerEvent["type"]>
+
+export effect function recordPairingReceipt<E extends PairingEvent>(
+  name: "join-circle" | "remove-phone",
+  proof: Accepted<"companion", E>,
+): Receipt<"companion", "join-circle" | "remove-phone", E["type"]>!! {
+  return fileReceipt("companion", name, proof)
+}
+
+export effect function recordNotificationsReceipt<E extends NotificationsEvent>(
+  name: "dispatch-alert-push" | "dispatch-voip-push" | "confirm-alert-arrival",
+  proof: Accepted<"companion__notifications", E>,
+): Receipt<"companion__notifications", "dispatch-alert-push" | "dispatch-voip-push" | "confirm-alert-arrival", E["type"]>!! {
+  return fileReceipt("companion__notifications", name, proof)
+}
+
+export effect function recordSharedCalendarReceipt<E extends SharedCalendarEvent>(
+  name: "create-calendar-event" | "delete-calendar-event" | "connect-calendar-sync",
+  proof: Accepted<"companion__sharedCalendar", E>,
+): Receipt<"companion__sharedCalendar", "create-calendar-event" | "delete-calendar-event" | "connect-calendar-sync", E["type"]>!! {
+  return fileReceipt("companion__sharedCalendar", name, proof)
+}
+
+export effect function recordTodayDigestReceipt<E extends TodayDigestEvent>(
+  name: "change-care-plan",
+  proof: Accepted<"companion__todayDigest", E>,
+): Receipt<"companion__todayDigest", "change-care-plan", E["type"]>!! {
+  return fileReceipt("companion__todayDigest", name, proof)
+}
+
+export effect function recordVaultManagerReceipt<E extends VaultManagerEvent>(
+  name: "unlock-vault" | "set-document-switches" | "inspect-audit-log",
+  proof: Accepted<"companion__vaultManager", E>,
+): Receipt<"companion__vaultManager", "unlock-vault" | "set-document-switches" | "inspect-audit-log", E["type"]>!! {
+  return fileReceipt("companion__vaultManager", name, proof)
+}
+
+export const pairingMachineLayer = pairingMachine()
+
+export effect function readPairing() {
+  return try (try PairingMachine).get()
+}
+
+export effect function receivePairing(raw: unknown, actor: PairingActor) {
+  const pairing = try PairingMachine
+  const event = try decodePairingEvent(raw)
+  const proven = try pairing.receive(event, sentBy(actor))
+  const receipts: readonly PairingReceipt[] = event.type === "joinCircle"
+    ? [try recordPairingReceipt("join-circle", proven)]
+    : event.type === "removeThisPhone"
+      ? [try recordPairingReceipt("remove-phone", proven)]
+      : []
+  return { state: proven, receipts }
+}
+
+export const notificationsMachineLayer = notificationsMachine()
+
+export effect function readNotifications() {
+  return try (try NotificationsMachine).get()
+}
+
+export effect function receiveNotifications(raw: unknown, actor: NotifyActor) {
+  const notifications = try NotificationsMachine
+  const event = try decodeNotificationsEvent(raw)
+  const proven = try notifications.receive(event, sentBy(actor))
+  const receipts: readonly NotificationsReceipt[] = event.type === "sendAlertPush"
+    ? [try recordNotificationsReceipt("dispatch-alert-push", proven)]
+    : event.type === "sendVoipCallPush"
+      ? [try recordNotificationsReceipt("dispatch-voip-push", proven)]
+      : event.type === "alertPushArrived"
+        ? [try recordNotificationsReceipt("confirm-alert-arrival", proven)]
+        : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const sharedCalendarMachineLayer = sharedCalendarMachine()
+
+export effect function readSharedCalendar() {
+  return try (try SharedCalendarMachine).get()
+}
+
+export effect function receiveSharedCalendar(raw: unknown, actor: MayEditCalendarRole) {
+  const calendar = try SharedCalendarMachine
+  const event = try decodeSharedCalendarEvent(raw)
+  const proven = try calendar.receive(event, sentBy(actor))
+  const receipts: readonly SharedCalendarReceipt[] = event.type === "createSharedEvent" || event.type === "createReminder"
+    ? [try recordSharedCalendarReceipt("create-calendar-event", proven)]
+    : event.type === "deleteSharedEvent"
+      ? [try recordSharedCalendarReceipt("delete-calendar-event", proven)]
+      : event.type === "connectExternalSync"
+        ? [try recordSharedCalendarReceipt("connect-calendar-sync", proven)]
+        : []
+  return { state: proven, receipts }
+}
+
+export const todayDigestMachineLayer = todayDigestMachine()
+
+export effect function readTodayDigest() {
+  return try (try TodayDigestMachine).get()
+}
+
+export effect function receiveTodayDigest(raw: unknown, actor: DigestActor) {
+  const digest = try TodayDigestMachine
+  const event = try decodeTodayDigestEvent(raw)
+  const proven = try digest.receive(event, sentBy(actor))
+  const receipts: readonly TodayDigestReceipt[] = event.type === "changeCarePlanMode"
+    ? [try recordTodayDigestReceipt("change-care-plan", proven)]
+    : []
+  return { state: proven, receipts }
+}
+
+export const vaultManagerMachineLayer = vaultManagerMachine()
+
+export effect function readVaultManager() {
+  return try (try VaultManagerMachine).get()
+}
+
+export effect function receiveVaultManager(raw: unknown, actor: VaultRole) {
+  const vault = try VaultManagerMachine
+  const event = try decodeVaultManagerEvent(raw)
+  const proven = try vault.receive(event, sentBy(actor))
+  const receipts: readonly VaultManagerReceipt[] = event.type === "unlockVault"
+    ? [try recordVaultManagerReceipt("unlock-vault", proven)]
+    : event.type === "setDocumentSwitches"
+      ? [try recordVaultManagerReceipt("set-document-switches", proven)]
+      : event.type === "inspectAuditLog"
+        ? [try recordVaultManagerReceipt("inspect-audit-log", proven)]
+        : []
+  return { state: proven.state, out: proven.out, receipts }
+}

@@ -208,6 +208,37 @@ pure def sample(p: Preferences, by: PreferenceActor): PreferenceResult =
   { state: p, out: List(PlaySample({ pace: p.session.pace, volume: p.session.volume, muted: p.session.muted })) }
 ```
 
+### At every text size, a card's status line ends in "…" and no number or title shrinks to fit
+
+Every word on a Home card and in an app grows with the chosen text size, up
+to Largest at 130 percent. A card keeps its title and big numbers, an arrival
+time or a reminder's time, at the chosen size and never shrinks them to fit;
+a status line that no longer fits stays one line and ends in "…", and its
+full words are its accessible name.
+
+```quint
+type CardText = CardTitle | StatusText | BigNumber
+pure def shownPercent(text: CardText, settings: DisplayPreferences): int = textScalePercent(settings)
+pure def endsInEllipsisWhenLong(text: CardText): bool = text == StatusText
+pure def lawOnlyAStatusLineIsCutAndNothingShrinks(text: CardText, settings: DisplayPreferences): bool =
+  shownPercent(text, settings) == textScalePercent(settings) and shownPercent(text, settings) >= 90 and
+    (endsInEllipsisWhenLong(text) iff text == StatusText)
+```
+
+### Every tablet control is at least 64 pixels, with 16 between neighbours
+
+A button, row, card or page dot Margaret taps on the tablet is at least 64
+pixels in each direction, and at least 16 pixels from the next control; a
+page dot smaller to the eye gets a 64-pixel area to tap.
+
+```quint
+pure def tabletTargetFits(sizePx: int, gapPx: int): bool = sizePx >= 64 and gapPx >= 16
+pure def lawASmallOrCrowdedTargetDoesNotFit(sizePx: int, gapPx: int): bool =
+  (sizePx < 64 or gapPx < 16) iff not(tabletTargetFits(sizePx, gapPx))
+pure val sizePxValues = Set(44, 63, 64, 80)
+pure val gapPxValues = Set(8, 15, 16, 24)
+```
+
 ### Preview, persistence and a recoverable save failure are reachable
 
 The samples describe test choices only; generated preferences accept every

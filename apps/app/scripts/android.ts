@@ -57,11 +57,15 @@ const { signing } = profile;
 const keystore = signing.storeFile;
 
 const Reasons = Schema.Record(Schema.String, Schema.String);
+const GracePolicyAction = Schema.Struct({
+  returns: Schema.NonEmptyArray(Schema.NonEmptyString),
+  becomes: Schema.NonEmptyString,
+});
 const Policy = Schema.Struct({
   model: Schema.NonEmptyString,
   plugins: Schema.Struct({ load: Reasons, refuse: Reasons }),
   actions: Schema.Struct({
-    grace: Schema.Record(Schema.String, Schema.Unknown),
+    grace: Schema.Record(Schema.String, GracePolicyAction),
     upstream: Schema.Struct({ allow: Reasons, refuse: Reasons, plannerTools: Reasons, refusedSubactionsOf: Schema.Array(Schema.String) }),
   }),
 });
@@ -69,6 +73,8 @@ const policy = Schema.decodeUnknownSync(Policy)(readJson(path.join(app, "agent/p
 const pluginLoad = Object.keys(policy.plugins.load);
 if (pluginLoad.some((name) => Object.hasOwn(policy.plugins.refuse, name)))
   throw new Error("Grace's device policy cannot load a plugin it refuses");
+if (Object.keys(policy.actions.grace).some((name) => Object.hasOwn(policy.actions.upstream.refuse, name)))
+  throw new Error("Grace's device policy cannot allow a Grace action it refuses");
 const Abi = Schema.Literals(["arm64-v8a", "x86_64"]);
 type Abi = typeof Abi.Type;
 const wakeModel = {
@@ -412,15 +418,23 @@ function writeAgentData(directory: string, agentOrigin: string) {
   writeJson(path.join(directory, "host.json"), { ...host, cloud: { baseUrl: agentOrigin, smallModel: policy.model, largeModel: policy.model } });
   writeJson(path.join(directory, "policy.json"), {
     schema: 1,
-    actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse },
+    actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse, grace: policy.actions.grace },
     plugins: { load: pluginLoad },
   });
+}
+
+function requiredEnclaveOrigin(value: string | undefined, release: boolean) {
+  const url = URL.parse(value?.trim() ?? "");
+  if (!url || url.protocol !== "https:" || url.href !== `${url.origin}/` || (release && url.hostname.endsWith(".invalid")))
+    throw new Error("Set GRACE_ENCLAVE_ORIGIN to the enclave's https origin: without it the tablet cannot sync care circle, calling, or home hazard alerts");
+  return url.origin;
 }
 
 function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, fixture }: {
   release?: boolean; abi: Abi; cloudProfile?: CloudProfile; fixture?: { output: string; resources: string };
 }) {
   const selected = cloudProfiles[cloudProfile];
+  const enclaveOrigin = requiredEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
@@ -471,6 +485,7 @@ function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, 
         ...environment(), ANDROID_USER_HOME: userHome,
         GRACE_ANDROID_CAPACITOR_PROJECT: project, GRACE_ANDROID_CAPACITOR_WEB_DIR: webDir,
         VITE_GRACE_CLOUD_PROFILE: cloudProfile, VITE_GRACE_CLOUD_API_ORIGIN: selected.apiOrigin, VITE_GRACE_CLOUD_WEB_ORIGIN: selected.webOrigin,
+        VITE_ENCLAVE_API_ORIGIN: enclaveOrigin,
       },
       variants: [variant],
       release,
@@ -558,9 +573,8 @@ function checkNetworkSecurity({ file, aapt, aapt2, manifestReference, episodeCer
   const xml = execFileSync(aapt, ["dump", "xmltree", file, resourcePath], { encoding: "utf8" })
     .trimEnd().replace(/ \(line=\d+\)$/gm, "");
   const base = "E: network-security-config\n  E: base-config\n    A: cleartextTrafficPermitted=(type 0x12)";
-  const valid = episodeCertificate
-    ? xml.startsWith(`${base}0x0\n`) && !xml.includes("cleartextTrafficPermitted=(type 0x12)0xffffffff")
-    : xml === `${base}0xffffffff`;
+  const valid = !xml.includes("cleartextTrafficPermitted=(type 0x12)0xffffffff")
+    && (episodeCertificate ? xml.startsWith(`${base}0x0\n`) : xml === `${base}0x0`);
   if (!valid) throw new Error(`${path.basename(file)} has an unexpected network security configuration`);
 }
 

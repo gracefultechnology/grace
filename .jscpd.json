@@ -8,6 +8,8 @@
     ".claude/**",
     ".muse/worktrees/**",
     "prototype/**",
+    "apps/companion/ios/**",
+    "apps/companion/android/**",
     "vendor/**",
     "vibestack/examples/**",
     "vibestack/fixtures/**",

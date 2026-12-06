@@ -96,6 +96,7 @@ jobs:
       - run: pnpm --filter @repo/app android --abi ${{ matrix.abi }}
         env:
           GRADLE_OPTS: -Dorg.gradle.caching=true
+          GRACE_ENCLAVE_ORIGIN: ${{ vars.GRACE_ENCLAVE_ORIGIN || 'https://enclave.invalid' }}
       - name: Stage Cuttlefish launcher with the pinned Chromium APK
         if: matrix.abi == 'x86_64'
         run: |

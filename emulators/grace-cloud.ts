@@ -429,7 +429,7 @@ function handleGraceCloudControl(
   res: ServerResponse,
   ctx: EmulatorContext<GraceCloudEmulatorState>,
 ): boolean {
-  if (handleScriptControl(req, res, ctx)) return true;
+  if (handleScriptControl(req, res, ctx.getState())) return true;
   if (req.method === "POST" && req.pathname === "/__control/decision") {
     const body = asRecord(req.body);
     const goalIncludes = asString(body?.goalIncludes);

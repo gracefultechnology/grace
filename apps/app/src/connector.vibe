@@ -3,7 +3,7 @@ import type { WebsiteTask } from "./websiteTask.vibe"
 import { Digest } from "effect/crypto"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { Schemas as AccountSchemas, type OtherReport, type Provider, type SecretEmailPassword, type SheetReport, type Use } from "../gen/app__accounts.effect.vibe"
-import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence, type ValidDetails, type ValidIdentity } from "../gen/app__calendar.effect.vibe"
+import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, noReminder, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence, type ValidDetails, type ValidIdentity } from "../gen/app__calendar.effect.vibe"
 import { seriesAt, type CalendarView, type DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import { Schemas as ConversationSchemas } from "../gen/app__conversation.effect.vibe"
 import type { DraftSnapshot, ListingScope, ReadReceipt, Recipient, ReplyHeader, SendStatus } from "../gen/app__email.effect.vibe"
@@ -308,12 +308,21 @@ function seriesOf(zones: ReadonlySet<string>, view: CalendarView, timed: readonl
 function details(e: ProviderEvent, startAt: number, endAt: number, timezone: string, kept: Kept): EntryDetails {
   return {
     title: e.title, location: e.location, notes: e.description, startAt, endAt, timezone, allDay: e.isAllDay,
-    participant: kept.participant, seriesId: kept.seriesId, recurrence: kept.recurrence, reminderEnabled: kept.reminderEnabled, leadTime: kept.leadTime, important: kept.important
+    participant: kept.participant, seriesId: kept.seriesId, recurrence: kept.recurrence, reminderEnabled: kept.reminderEnabled, leadTime: kept.leadTime, important: kept.important,
+    reminder: noReminder
   }
 }
 
+function sameReminder(a: EntryDetails["reminder"], b: EntryDetails["reminder"]) {
+  return a === b || (
+    a.planId === b.planId && a.category === b.category && a.tellFamily === b.tellFamily && a.photoRef === b.photoRef &&
+    a.days.length === b.days.length && a.days.every((d, i) => d === b.days[i]) &&
+    a.medIds.length === b.medIds.length && a.medIds.every((m, i) => m === b.medIds[i])
+  )
+}
+
 function sameDetails(a: EntryDetails, b: EntryDetails) {
-  return (Object.keys(a) as (keyof EntryDetails)[]).every((k) => a[k] === b[k])
+  return (Object.keys(a) as (keyof EntryDetails)[]).every((k) => k === "reminder" ? sameReminder(a.reminder, b.reminder) : a[k] === b[k])
 }
 
 const seriesVersionOf = (view: CalendarView, seriesId: string) => seriesId === "" ? 0 : Math.max(0, seriesAt(view, seriesId).version)

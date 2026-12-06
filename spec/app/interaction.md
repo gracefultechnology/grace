@@ -117,7 +117,8 @@ pure def lawInteractionPreservesAssistant(a: A::Assistant, input: Interaction, b
 Submitting human content supersedes prior conversational intent. Layout and
 keyboard ownership alter the observed browser geometry. Draft editing and
 reading alone do not submit a new request. A turn the host starts submits
-nothing but, like a request, needs Grace's reasoning. Type must preserve an already
+nothing but, like a request, needs Grace's reasoning. A voice ending stops or repeats Grace's
+speech, or ends listening, without a turn of hers. Type must preserve an already
 submitted response while muting it; stopping voice is distinct from stopping
 the entire website task. Whether a reply is spoken follows the person's voice
 output setting, never the host's word: `withAudible` puts that setting into a
@@ -142,6 +143,19 @@ pure def changesGeometry(input: Interaction): bool = match input {
   | ShowChat => true
   | DismissKeyboard => true
   | FocusWebsite => true
+  | _ => false
+}
+pure def isVoiceEnding(input: Interaction): bool = match input {
+  | StopVoice => true
+  | PauseSpeech => true
+  | ResumeSpeech => true
+  | RepeatReply(data) => true
+  | BargeIn(data) => true
+  | FinishSpeech(data) => true
+  | ServiceFailure(data) => true
+  | SpeechFailure(data) => true
+  | Silence(data) => true
+  | UnusableSpeech(data) => true
   | _ => false
 }
 pure def needsReasoning(input: Interaction): bool = match input {
@@ -188,4 +202,37 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
   KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }),
   WaitToSend({ revision: 1 }), RemoveWaiting({ position: 0, text: "Hello" }), ForgetOutage({ token: 0 }))
+```
+
+## Story: Grace knows what is on my screen, and nothing private on it
+
+> As Margaret, I want Grace to know in one line what I am looking at
+> ("Rides: ride to Dr. Patel, Friday at 9:20 am, not booked yet."), so she
+> can help with it, without ever being told a password, a card number, or a
+> medicine name on a screen I keep private.
+
+### Grace's description of the screen never carries a password or card number, a medicine name on a protected screen, or a benefits fact outside Benefits
+
+With every turn the host gives Grace one line describing the screen and the
+full rules only of the app on it, with the rules every app shares: Grace
+never submits, an app that is not connected says Not set up, and nothing is
+called done before its result is seen. The line is built from what the
+screen shows, through this check: a password or card number never goes in
+it, a medicine name goes in only while the screen is not protected (as
+[handoffs](./handoffs.md) names protected screens), and a benefits fact only
+while Benefits is open.
+
+```quint
+type ScreenDetail = PasswordDetail | CardNumberDetail | MedicineName | BenefitsFact | OrdinaryDetail
+pure def mayDescribe(detail: ScreenDetail, protectedScreen: bool, benefitsOpen: bool): bool =
+  if (detail == PasswordDetail or detail == CardNumberDetail) false
+  else if (detail == MedicineName) not(protectedScreen)
+  else if (detail == BenefitsFact) benefitsOpen
+  else true
+pure def lawNoPasswordOrCardEverReachesGrace(detail: ScreenDetail, protectedScreen: bool, benefitsOpen: bool): bool =
+  (detail == PasswordDetail or detail == CardNumberDetail) implies not(mayDescribe(detail, protectedScreen, benefitsOpen))
+pure def lawAProtectedScreenNamesNoMedicine(detail: ScreenDetail, benefitsOpen: bool): bool =
+  detail == MedicineName implies not(mayDescribe(detail, true, benefitsOpen))
+pure def lawBenefitsFactsOnlyInBenefits(detail: ScreenDetail, protectedScreen: bool): bool =
+  detail == BenefitsFact implies not(mayDescribe(detail, protectedScreen, false))
 ```

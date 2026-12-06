@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
@@ -6,14 +6,20 @@ import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-no
 import { inject } from "vitest"
 import { Client } from "pg"
 import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/google.vibe"
-import { approveSave, beginEdit, create, edit, initial as noEntry, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
+import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
+import { accountReadResponse } from "../src/accountPlugin.ts"
+import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { createEnclaveClient } from "../src/enclaveClient.vibe"
+import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlugin.ts"
 import { instances, Instances, tablet } from "../src/instances.vibe"
 import { Schemas as EmailItemSchemas, type Folder } from "../gen/app__emailItem.effect.vibe"
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
 import { type AccountRef, Connector, connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
+import { liveCallWithAnna } from "./liveCall.ts"
 import { client, expire, otherPassword, outage, parts, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
 
 const cloud = inject("cloud")
@@ -654,7 +660,7 @@ it.live("Browse my calendar and open an exact occurrence, and add and correct an
 })
 
 it.live("Browse my calendar and open an exact occurrence: a calendar the tablet stored before the form's Day and Time lists opens as it was", () => effect {
-  const details = { title: "Bridge club", location: "", participant: "", notes: "", startAt: 0, endAt: 60 * 60 * 1000, timezone: "UTC", allDay: false, seriesId: "", recurrence: "Once" as const, reminderEnabled: false, leadTime: 0, important: false }
+  const details = { title: "Bridge club", location: "", participant: "", notes: "", startAt: 0, endAt: 60 * 60 * 1000, timezone: "UTC", allDay: false, seriesId: "", recurrence: "Once" as const, reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder }
   const identity = { owner: "tablet", calendarId: "tablet", occurrenceId: "bridge", sourceRef: "", sourceAccount: 0, kind: "Appointment" as const, billRef: "", billOrigin: "", billAccount: "" }
   const { picker: _picker, ...before } = { ...noView, owner: "tablet", calendarId: "tablet", timezone: "UTC", entries: [save(approveSave(create(noEntry, identity, details, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore")] }
   provide Layer.provideMerge(instances, Layer.merge(accountsMachine(), KeyValueStore.layerMemory)) {
@@ -710,4 +716,138 @@ it.live("Read the Google mail and calendar I connected: the pinned Eliza Cloud r
     return error === "route_not_found" ? [method + " " + path] : []
   })
   try Effect.try(() => assert.deepStrictEqual({ unrouted: unrouted.flat(), providerCalls }, { unrouted: [], providerCalls: [] }))
+})
+
+effect function requestAndAwait(care: CarePlatform.Shape, requests: Queue.Queue<RemoteHelpRequest>) {
+  try Queue.offer(requests, { who: "anna" })
+  try Stream.runHead(Stream.filter(care.changes, (snap) => snap.remote.sharePhase === "ShareAsked"))
+}
+
+it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, and refuses a snoozed check-in (spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
+  const listenerReady = try Deferred.make<(event: RemoteKillSwitchEvent) => void>()
+  const slowPrivacy: PrivateViewPlugin = {
+    protect: () => Promise.resolve(),
+    terminateRemoteSession: () => Promise.resolve({ teardownMs: 280 }),
+    addListener: (_event, listener) => {
+      Deferred.doneUnsafe(listenerReady, Effect.succeed(listener))
+      return Promise.resolve({ remove: () => Promise.resolve() })
+    },
+  }
+  const errorLogs: string[] = []
+  const captureLogger = Logger.make<unknown, void>((options) => {
+    if (options.logLevel === "Error") {
+      errorLogs.push(String(options.message))
+    }
+  })
+
+  const breachAudited = try Deferred.make<string>()
+  const enclave = createEnclaveClient("https://enclave.grace.test", async (_input, init) => {
+    const sent = typeof init?.body === "string" ? init.body : ""
+    if (sent.includes("tablet_remote_kill_sla_breach_HardwareVolumeChord1s")) Deferred.doneUnsafe(breachAudited, Effect.succeed(sent))
+    return accountReadResponse(200, JSON.stringify({ ok: true }))
+  })
+  const requests = try Queue.unbounded<RemoteHelpRequest>()
+  provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { enclave, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
+    const care = try CarePlatform
+    const emitKill = try Deferred.await(listenerReady)
+    try requestAndAwait(care, requests)
+    try care.approveRemoteHelp()
+    const killed = try care.killRemoteSession("StopSafeZonePill")
+
+    try requestAndAwait(care, requests)
+    try care.approveRemoteHelp()
+    try Effect.try(() => emitKill({ trigger: "HardwareVolumeChord1s", teardownMs: 250 }))
+    const afterSlaBreach = try Stream.runHead(
+      Stream.filter(care.changes, (snap) => snap.remote.sharePhase === "NotSharing" && snap.remote.killCount === 1),
+    )
+
+    const audit = try Deferred.await(breachAudited)
+
+    try care.snoozeMorningCheckIn()
+    const refusedCheckIn = try care.completeMorningCheckIn("Feeling Well")
+
+    try Effect.try(() => assert.deepStrictEqual({
+      killedPhase: killed.remote.sharePhase,
+      killedCount: killed.remote.killCount,
+      killedUnder150: killed.remote.lastKillTeardownMs > 0 && killed.remote.lastKillTeardownMs < 150,
+      slaEndedPhase: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.sharePhase : "missing",
+      slaEndedViewers: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.viewers : "missing",
+      slaAudited: audit.includes("RemoteControl"),
+      slaErrorLogged: errorLogs.some((entry) => entry.includes("SLA breach") && entry.includes("250ms")),
+      snoozedMood: refusedCheckIn.morningMood,
+      snoozedStatus: refusedCheckIn.wellness.checkInStatus,
+    }, {
+      killedPhase: "NotSharing",
+      killedCount: 1,
+      killedUnder150: true,
+      slaEndedPhase: "NotSharing",
+      slaEndedViewers: [],
+      slaAudited: true,
+      slaErrorLogged: true,
+      snoozedMood: null,
+      snoozedStatus: "CheckInSnoozed",
+    }))
+  }
+})
+
+it.live('Zone-1 enclave client skips network calls when unconfigured and sends credentials, no-store, and error redirect via FetchHttpClient (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation")', () => effect {
+  const seen: string[] = []
+  const seenInits: { readonly credentials?: RequestCredentials; readonly cache?: RequestCache; readonly redirect?: RequestRedirect }[] = []
+  const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    seen.push((init?.method ?? "GET") + " " + url)
+    seenInits.push({ credentials: init?.credentials, cache: init?.cache, redirect: init?.redirect })
+    if (url.endsWith("/api/product/enclave/health")) {
+      return accountReadResponse(200, JSON.stringify({ status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" }))
+    }
+    return accountReadResponse(200, JSON.stringify({ ok: true }))
+  }
+  const idle = createEnclaveClient("", fakeFetch)
+  const insecure = createEnclaveClient("http://enclave.example.com", fakeFetch)
+  const active = createEnclaveClient("https://enclave.grace.test/", fakeFetch)
+
+  const idleHealth = try idle.checkHealth()
+  const idleAudit = try idle.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "test_noop" })
+  const health = try active.checkHealth()
+  const auditSent = try active.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill" })
+
+  const defaultPathInits: { readonly credentials?: RequestCredentials; readonly cache?: RequestCache; readonly redirect?: RequestRedirect }[] = []
+  const defaultFetch: typeof globalThis.fetch = async (input, init) => {
+    defaultPathInits.push({ credentials: init?.credentials, cache: init?.cache, redirect: init?.redirect })
+    return fakeFetch(input, init)
+  }
+  let defaultPathHealthStatus: string | undefined = undefined
+  provide FetchHttpClient.Fetch = defaultFetch {
+    defaultPathHealthStatus = (try createEnclaveClient("https://enclave.grace.test/").checkHealth())?.status
+  }
+
+  try Effect.try(() => assert.deepStrictEqual({
+    idleConfigured: idle.configured,
+    insecureConfigured: insecure.configured,
+    activeConfigured: active.configured,
+    idleHealth,
+    idleAudit,
+    healthStatus: health?.status,
+    defaultPathHealthStatus,
+    defaultPathInits,
+    auditSent,
+    seen,
+    customInitsValid: seenInits.every((item) => item.credentials === "include" && item.cache === "no-store" && item.redirect === "error"),
+  }, {
+    idleConfigured: false,
+    insecureConfigured: false,
+    activeConfigured: true,
+    idleHealth: undefined,
+    idleAudit: false,
+    healthStatus: "ok",
+    defaultPathHealthStatus: "ok",
+    defaultPathInits: [{ credentials: "include", cache: "no-store", redirect: "error" }],
+    auditSent: true,
+    seen: [
+      "GET https://enclave.grace.test/api/product/enclave/health",
+      "POST https://enclave.grace.test/api/product/enclave/audit",
+      "GET https://enclave.grace.test/api/product/enclave/health",
+    ],
+    customInitsValid: true,
+  }))
 })

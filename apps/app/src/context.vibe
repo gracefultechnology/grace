@@ -1,4 +1,5 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/mailboxes.md, "Grace is shown only what Margaret can see"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/calendars.md, "A switched-off account’s appointments and reminders show nowhere, to her or to Grace"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/mailboxes.md, "Grace is shown only what Margaret can see"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/calendars.md, "A switched-off account’s appointments and reminders show nowhere, to her or to Grace"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
+import { classifyHealthQuery } from "@repo/platform"
 import { Machine as Accounts, type Accounts as Registry, mailAccounts, type Problem, type Provider, told as accountsTold } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { calendarContext, type CalendarSource, type CalendarTold, dayRows, lead, openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
@@ -87,10 +88,13 @@ export effect function looker() {
 }
 
 const surfaces: Record<Surface, string> = {
-  Home: "Home", Calendar: "Calendar", Email: "Email", Passwords: "Passwords", Browser: "the internet", Files: "Files", DeviceSettings: "Settings"
+  Home: "Home", Calendar: "Calendar", Email: "Email", Passwords: "Passwords", Browser: "the internet", VideoCalling: "Video calling",
+  Reminders: "Reminders", Photos: "Photos", Documents: "Documents", Music: "Music", Videos: "Videos", Benefits: "Benefits", Rides: "Rides",
+  Delivery: "Delivery", Services: "Services", DeviceSettings: "Settings"
 }
 const pages: Record<SettingsPage, string> = {
-  TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi", AccountSettings: "Account", EmailCalendarSettings: "Email & calendar", AboutSettings: "About"
+  TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi", AccountSettings: "Account", EmailCalendarSettings: "Email & calendar",
+  PeopleWhoHelpSettings: "People who help", RememberedSettings: "What Grace remembers", AboutSettings: "About"
 }
 const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Other email" }
 const whereShown: Partial<Record<Folder, string>> = { TrashFolder: ", in Trash", SentFolder: ", their own email in Sent, which they can forward but not reply to" }
@@ -166,11 +170,13 @@ export function privateMessageIndex(c: Conversation): number {
   return bad < 0 ? -1 : offset + bad
 }
 
+export const divertedWords = "[A message Grace answered with a safety notice]"
+
 export function sendable(c: Conversation) {
   if (privateMessageIndex(c) >= 0) return undefined
   return sentHistory(c).map(({ author, text }) => ({
     role: author === "HumanMessage" ? "user" : "assistant",
-    content: withhold({ text, passwords: [] }),
+    content: author === "HumanMessage" && classifyHealthQuery(text).target !== "NoEscalation" ? divertedWords : withhold({ text, passwords: [] }),
   }))
 }
 

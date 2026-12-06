@@ -1,0 +1,191 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"
+import type { AuditCategory, AuditResultKind } from "@repo/shared"
+
+const HealthResponse = Schema.Struct({
+  status: Schema.Literal("ok"),
+  zoneMode: Schema.String,
+  enclaveHostZone: Schema.String,
+})
+
+const SyncAckResponse = Schema.Struct({
+  ok: Schema.optionalKey(Schema.Boolean),
+  status: Schema.optionalKey(Schema.String),
+})
+
+const JsonObjectResponse = Schema.Record(Schema.String, Schema.Unknown)
+
+const decodeHealth = Schema.decodeUnknownEffect(HealthResponse)
+const decodeSyncAck = Schema.decodeUnknownEffect(SyncAckResponse)
+const decodeJsonObject = Schema.decodeUnknownEffect(JsonObjectResponse)
+
+export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
+export type EnclavePayload = Schema.Schema.Type<typeof JsonObjectResponse>
+export type EnclaveConciergeVertical = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk"
+
+const ENCLAVE_CONCIERGE_VERTICALS: readonly EnclaveConciergeVertical[] = [
+  "rides",
+  "grocery",
+  "medications",
+  "bill-pay",
+  "home-services",
+  "human-desk",
+]
+
+const APP_ENCLAVE_PATHS = {
+  health: "/api/product/enclave/health",
+  audit: "/api/product/enclave/audit",
+  circle: "/api/product/enclave/circle",
+  calling: "/api/product/enclave/calling",
+  benefits: "/api/product/enclave/benefits",
+  documents: "/api/product/enclave/documents",
+  concierge: (vertical: EnclaveConciergeVertical) => `/api/product/enclave/concierge/${vertical}`,
+} as const
+
+export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST"; readonly path: string }[] = [
+  { method: "GET", path: APP_ENCLAVE_PATHS.health },
+  { method: "POST", path: APP_ENCLAVE_PATHS.audit },
+  { method: "GET", path: APP_ENCLAVE_PATHS.circle },
+  { method: "POST", path: APP_ENCLAVE_PATHS.circle },
+  { method: "GET", path: APP_ENCLAVE_PATHS.calling },
+  { method: "POST", path: APP_ENCLAVE_PATHS.calling },
+  { method: "GET", path: APP_ENCLAVE_PATHS.benefits },
+  { method: "POST", path: APP_ENCLAVE_PATHS.benefits },
+  { method: "GET", path: APP_ENCLAVE_PATHS.documents },
+  { method: "POST", path: APP_ENCLAVE_PATHS.documents },
+  ...ENCLAVE_CONCIERGE_VERTICALS.flatMap((vertical) => [
+    { method: "GET" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
+    { method: "POST" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
+  ]),
+]
+
+export type EnclaveAuditInput = {
+  readonly category: AuditCategory
+  readonly resultKind: AuditResultKind
+  readonly actionCode: string
+  readonly sealBatch?: boolean
+}
+
+error EnclaveRequestError {
+  readonly path: string
+  readonly status: number
+}
+
+export type EnclaveFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+export type EnclaveSyncClient = {
+  readonly configured: boolean
+  readonly origin: string
+  checkHealth(): (EnclaveHealth | undefined)!unknown
+  appendAudit(body: EnclaveAuditInput): boolean!unknown
+  getCircle(): (EnclavePayload | undefined)!unknown
+  postCircle(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getCalling(): (EnclavePayload | undefined)!unknown
+  postCalling(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getBenefits(): (EnclavePayload | undefined)!unknown
+  postBenefits(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getDocuments(): (EnclavePayload | undefined)!unknown
+  postDocuments(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getConcierge(vertical: EnclaveConciergeVertical): (EnclavePayload | undefined)!unknown
+  postConcierge(vertical: EnclaveConciergeVertical, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+}
+
+function normalizeEnclaveOrigin(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim().replace(/\/+$/, "")
+  if (trimmed === "") return ""
+  const parsed = URL.parse(trimmed)
+  if (parsed === null || parsed.username !== "" || parsed.password !== "") return ""
+  const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1" || parsed.hostname === "[::1]"
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) return ""
+  return parsed.origin
+}
+
+const configuredEnclaveOrigin = normalizeEnclaveOrigin(import.meta.env.VITE_ENCLAVE_API_ORIGIN)
+const enclaveHttpLayer = Layer.provide(
+  FetchHttpClient.layer,
+  Layer.succeed(FetchHttpClient.RequestInit, {
+    credentials: "include",
+    cache: "no-store",
+    redirect: "error",
+  }),
+)
+
+export function createEnclaveClient(
+  originOverride?: string,
+  fetcher?: EnclaveFetcher,
+): EnclaveSyncClient {
+  const origin = originOverride === undefined ? configuredEnclaveOrigin : normalizeEnclaveOrigin(originOverride)
+  const configured = origin !== ""
+
+  effect function sendJson<A>(
+    path: string,
+    method: "GET" | "POST",
+    decoder: (input: unknown) => A!unknown,
+    body?: Record<string, unknown>,
+  ): A!unknown {
+    if (fetcher !== undefined) {
+      const hasBody = body !== undefined
+      const requestInit: RequestInit = {
+        method,
+        credentials: "include",
+        cache: "no-store",
+        redirect: "error",
+        headers: hasBody
+          ? { "Content-Type": "application/json", Accept: "application/json" }
+          : { Accept: "application/json" },
+        ...(hasBody ? { body: JSON.stringify(body) } : {}),
+      }
+      const response = try timeout(
+        tryPromise((signal) => fetcher(origin + path, { ...requestInit, signal })),
+        "10 seconds",
+      )
+      if (!response.ok) throw new EnclaveRequestError({ path, status: response.status })
+      const raw: unknown = try tryPromise(() => response.json())
+      return try decoder(raw)
+    }
+    provide enclaveHttpLayer, HttpClient.TracerPropagationEnabled = false {
+      const http = try HttpClient.HttpClient
+      const base = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
+      const request = body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, body)
+      const response = try timeout(http.execute(request), "10 seconds")
+      if (response.status < 200 || response.status >= 300) {
+        throw new EnclaveRequestError({ path, status: response.status })
+      }
+      const raw: unknown = try response.json
+      return try decoder(raw)
+    }
+  }
+
+  effect function getObject(path: string): (EnclavePayload | undefined)!unknown {
+    if (!configured) return undefined
+    return try sendJson(path, "GET", decodeJsonObject)
+  }
+
+  effect function postObject(path: string, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown {
+    if (!configured) return undefined
+    return try sendJson(path, "POST", decodeJsonObject, body)
+  }
+
+  return {
+    configured,
+    origin,
+    checkHealth: () => effect {
+      if (!configured) return undefined
+      return try sendJson(APP_ENCLAVE_PATHS.health, "GET", decodeHealth)
+    },
+    appendAudit: (body) => effect {
+      if (!configured) return false
+      try sendJson(APP_ENCLAVE_PATHS.audit, "POST", decodeSyncAck, body)
+      return true
+    },
+    getCircle: () => getObject(APP_ENCLAVE_PATHS.circle),
+    postCircle: (body) => postObject(APP_ENCLAVE_PATHS.circle, body),
+    getCalling: () => getObject(APP_ENCLAVE_PATHS.calling),
+    postCalling: (body) => postObject(APP_ENCLAVE_PATHS.calling, body),
+    getBenefits: () => getObject(APP_ENCLAVE_PATHS.benefits),
+    postBenefits: (body) => postObject(APP_ENCLAVE_PATHS.benefits, body),
+    getDocuments: () => getObject(APP_ENCLAVE_PATHS.documents),
+    postDocuments: (body) => postObject(APP_ENCLAVE_PATHS.documents, body),
+    getConcierge: (vertical) => getObject(APP_ENCLAVE_PATHS.concierge(vertical)),
+    postConcierge: (vertical, body) => postObject(APP_ENCLAVE_PATHS.concierge(vertical), body),
+  }
+}

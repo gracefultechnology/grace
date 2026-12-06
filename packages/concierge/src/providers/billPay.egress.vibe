@@ -1,0 +1,42 @@
+// spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"
+import {
+  declassifyToCheckbookHeader,
+  declassifyToPlaidHeader,
+  type SecretCheckbookApiKey,
+  type SecretPlaidApiKey,
+} from "../../gen/concierge__billPayGuardrails.effect.vibe"
+import { fetchPlaidRollingAverage, postBillPayment } from "../providerHttp.ts"
+
+export function sendCheckbookPayment(
+  apiUrl: string,
+  apiKey: SecretCheckbookApiKey,
+  endpointPath: string,
+  payload: Readonly<Record<string, unknown>>,
+  idempotencyKey: string,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<string> {
+  return postBillPayment(
+    { apiUrl, apiKey: declassifyToCheckbookHeader(apiKey) },
+    endpointPath,
+    payload,
+    idempotencyKey,
+    timeoutMs,
+    fetchImpl,
+  )
+}
+
+export function queryPlaidRollingAverage(
+  apiUrl: string,
+  apiKey: SecretPlaidApiKey,
+  householdOpaqueId: string,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<number> {
+  return fetchPlaidRollingAverage(
+    { apiUrl, apiKey: declassifyToPlaidHeader(apiKey) },
+    householdOpaqueId,
+    timeoutMs,
+    fetchImpl,
+  )
+}

@@ -1,18 +1,18 @@
 # Grace device and Home
 
-Home uses the progressive-blur carousel from `prototype/Grace Prototype.html`.
-Its cards form one carousel whose pages overlap: each shows two neighbouring
-sections and the next steps on by one. Calendar stands with Email and
-Internet on the main page, Email and Internet with Files on the next, and
-Files with Passwords on the last. The person can move through these pages
-with arrows or horizontal swipes, and with page dots when Home fills the
-screen. The rail keeps Ask
-Grace available and provides separate Home and Close browser controls. Apps
-use icon headers; Settings' header names the open page with its icon, never
-"Settings", and the Account page is named Set up Grace while nobody is
-signed in to Grace, which [set-up](./setup.md) decides. Settings contains Text size, Brightness, Grace's voice, Wi-Fi,
-Account, Email & calendar and About this tablet; Volume and Wi-Fi also open rail
-popovers over the current app.
+Home is Camilla's progressive-blur carousel in `prototype/Grace Prototype.html`
+(`homeCards`, `hmGeom`, `hmApply`), extended to five pages that each hold two
+columns of cards. Every page has her column rhythm: the first column 480
+pixels wide, a 20-pixel gap, the second 470 wide, the next page starting 990
+pixels on, so the next page peeks in 52 pixels at the edge, which is her
+"there's more" sign. The person moves through the pages with her arrows,
+horizontal swipes and the page dots. The rail keeps Ask Grace available and
+provides separate Home and Close browser controls. Apps use icon headers;
+Settings' header names the open page with its icon, never "Settings", and the
+Account page is named Set up Grace until the tablet is signed in. Settings
+lists Text size, Brightness, Grace's voice, Wi-Fi, Account, Email & calendar,
+People who help, What Grace remembers and About this tablet; Volume and Wi-Fi
+also open rail popovers over the current app.
 
 This module owns device readiness and the selected surface. The assistant
 owns its conversation, task and microphone. `contextVersion` changes when
@@ -23,31 +23,42 @@ capabilities. Permission, network authentication and certificate decisions
 retain their real OS semantics. [Network joining](./network.md) owns the
 private join workflow; this shell alone owns observed connectivity.
 [Email accounts](./accounts.md) owns what the Email & calendar page lists and
-its sign-in flows; this shell owns only that the page is the one shown.
-References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype 1847–1882, 2038–2053,
-2247–2268 and 2278–2365.
+its sign-in flows; this shell owns only that the page is the one shown. What
+each card says is its owner's glance; this shell owns which card stands on
+which page and what every card does while the tablet is offline.
+References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype `homeCards`,
+`hmGeom`, `setView`, `drawBanner` and `netFix`.
 
 ## Story: Reach everyday tasks from Home
 
-> As a person using Grace, I can open Calendar, Email or Internet from the
-> main Home cards. I can use the next arrow or swipe left to reach Files,
-> then Passwords, and use the previous arrow or swipe right to go back.
-> Returning Home preserves my conversation and provider data.
-> With Grace open at the bottom, I can use every page of Home. The cards fill
-> the pane above Grace, aligned to her window, with the same gap above chat as
-> between chat and the rail. The greeting and bottom page dots yield that space
-> to the cards. In Settings, I can scroll the list to About this tablet and
-> scroll the selected page to its last control while Grace stays open.
+> As Margaret, I can open Calendar, Email or the Internet from the first page
+> of Home. With the next arrow, a swipe left or a page dot I reach Video
+> calling and Reminders; then Photos, with Music over Videos; then Documents,
+> with Benefits under it, and Rides; and last Delivery over Services, and
+> Passwords. The previous arrow or a swipe right goes back a page, and Home
+> or Back takes me to the first page in one step. Each card opens its own app,
+> and returning Home keeps my conversation and what each app holds.
+> With Grace open at the bottom, every page keeps the same cards, in narrower
+> columns above her window, and the page I am looking at stays the one I see
+> when Grace opens or closes. In Settings, I can scroll the list to About
+> this tablet and scroll the selected page to its last control while Grace
+> stays open.
 
 ### Startup distinguishes a usable shell from a recoverable startup failure
 
 ```quint
+import ridePlanning as RP from "../concierge/ridePlanning"
+import groceryAndErrands as GE from "../concierge/groceryAndErrands"
+import homeServices as HS from "../concierge/homeServices"
+import calling as CL from "../shared/calling"
 type Readiness = Starting | Ready | StartupFailed | Sleeping
-type Surface = Home | Calendar | Email | Browser | Files | Passwords | DeviceSettings
+type Surface = Home | Calendar | Email | Browser | VideoCalling | Reminders | Photos | Documents | Music | Videos
+  | Benefits | Rides | Delivery | Services | Passwords | DeviceSettings
 type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
-type HomePage = MainCards | FilesCard | PasswordsCard
-type RailPopover = NoPopover | WifiPopover | VolumePopover
-type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings | AboutSettings
+type HomePage = MainCards | CallsAndReminders | PhotosAndMusic | DocumentsAndRides | DeliveryAndPasswords
+type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
+type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings
+  | PeopleWhoHelpSettings | RememberedSettings | AboutSettings
 type Shell = {
   readiness: Readiness,
   surface: Surface,
@@ -81,49 +92,125 @@ pure def sometimesReadyAtHome(s: Shell): bool = s.readiness == Ready and s.surfa
 pure def sometimesStartupCanFail(s: Shell): bool = s.readiness == StartupFailed
 ```
 
-### Home cards open their named surface without activating a microphone or controller
+### Home's five pages hold their cards in the owner's order, two columns to a page
 
-Calendar displays real upcoming occurrences, Email displays real unread
-messages, and Internet previews the retained browser state. Sample names,
-dates, messages and balances from the prototype are not product defaults.
-A card opens from every Home page that shows it, one that only peeks in at
-the edge too. Files stands whole on the second and third pages and Passwords
-on the third, beside Files. Paging keeps the person on Home. Opening a card changes the navigation context and
-preserves permissions.
+The first page is Calendar, then Email over Internet; the second Video
+calling, then Reminders; the third Photos, then Music over Videos; the fourth
+Documents over Benefits, then Rides; the fifth Delivery over Services, then
+Passwords. A column holds one tall card or two short ones. Each card stands
+on exactly one page and opens its own app: Internet opens the browser, and
+no two cards open the same app. Layout, the page dots, the tour and Grace,
+when she shows the page that holds an app, all read this one table.
 
 ```quint
-pure def isTaskSurface(destination: Surface): bool =
-  destination == Home or destination == Calendar or destination == Email or destination == Browser or destination == Files or destination == Passwords
+type HomeCard = CalendarCard | EmailCard | InternetCard | VideoCallingCard | RemindersCard | PhotosCard | MusicCard
+  | VideosCard | DocumentsCard | BenefitsCard | RidesCard | DeliveryCard | ServicesCard | PasswordsCard
+type HomeColumn = { page: HomePage, cards: List[HomeCard] }
+pure val homePages: List[HomePage] = List(MainCards, CallsAndReminders, PhotosAndMusic, DocumentsAndRides, DeliveryAndPasswords)
+pure val homeColumns: List[HomeColumn] = List(
+  { page: MainCards, cards: List(CalendarCard) },
+  { page: MainCards, cards: List(EmailCard, InternetCard) },
+  { page: CallsAndReminders, cards: List(VideoCallingCard) },
+  { page: CallsAndReminders, cards: List(RemindersCard) },
+  { page: PhotosAndMusic, cards: List(PhotosCard) },
+  { page: PhotosAndMusic, cards: List(MusicCard, VideosCard) },
+  { page: DocumentsAndRides, cards: List(DocumentsCard, BenefitsCard) },
+  { page: DocumentsAndRides, cards: List(RidesCard) },
+  { page: DeliveryAndPasswords, cards: List(DeliveryCard, ServicesCard) },
+  { page: DeliveryAndPasswords, cards: List(PasswordsCard) })
+pure def cardOpens(card: HomeCard): Surface = match card {
+  | CalendarCard => Calendar
+  | EmailCard => Email
+  | InternetCard => Browser
+  | VideoCallingCard => VideoCalling
+  | RemindersCard => Reminders
+  | PhotosCard => Photos
+  | MusicCard => Music
+  | VideosCard => Videos
+  | DocumentsCard => Documents
+  | BenefitsCard => Benefits
+  | RidesCard => Rides
+  | DeliveryCard => Delivery
+  | ServicesCard => Services
+  | PasswordsCard => Passwords
+}
+pure def columnsOn(page: HomePage): List[HomeColumn] = homeColumns.select(c => c.page == page)
+pure def pageOf(card: HomeCard): HomePage =
+  homeColumns.foldl(MainCards, (found, c) => if (c.cards.includes(card)) c.page else found)
+pure def lawEveryPageHasTwoColumnsOfOneOrTwoCards(page: HomePage): bool =
+  homePages.includes(page) and columnsOn(page).length() == 2 and
+    columnsOn(page).every(c => c.cards.length() == 1 or c.cards.length() == 2)
+pure def lawEachCardStandsOnOnePageAndOpensItsOwnApp(card: HomeCard, other: HomeCard): bool =
+  homeColumns.select(c => c.cards.includes(card)).length() == 1 and
+    cardOpens(card) != Home and cardOpens(card) != DeviceSettings and
+    (card != other implies cardOpens(card) != cardOpens(other))
+pure def lawThePagesFollowTheOwnersOrder(card: HomeCard): bool =
+  homeColumns.listMap(c => c.page) ==
+    List(MainCards, MainCards, CallsAndReminders, CallsAndReminders, PhotosAndMusic, PhotosAndMusic,
+      DocumentsAndRides, DocumentsAndRides, DeliveryAndPasswords, DeliveryAndPasswords) and
+  columnsOn(pageOf(card)).some(c => c.cards.includes(card))
+```
+
+### Home cards open their named surface without activating a microphone or controller
+
+Calendar displays real upcoming appointments, Email displays real unread
+messages, and Internet previews the retained browser state. Sample names,
+dates, messages and balances from the prototype are not product defaults.
+The whole card is the button, from the page that shows it or the edge where
+it peeks in; the one control inside a card is Music's Play or Pause. Paging
+is the person's swipe, arrow or dot, or Grace showing the page that holds the
+app she was asked about; Home never pages itself, and paging keeps the person
+on Home. Opening a card changes the navigation context and preserves
+permissions. Offline, Video calling does not open: its tap gives the notice
+"Video calls need the internet."
+
+```quint
+pure def isTaskSurface(destination: Surface): bool = destination != DeviceSettings
 pure def canOpenSurface(s: Shell, destination: Surface): bool =
-  s.readiness == Ready and isTaskSurface(destination)
+  s.readiness == Ready and isTaskSurface(destination) and
+  (destination == VideoCalling implies s.connectivity == Online)
 pure def openSurface(s: Shell, destination: Surface): Shell = {
   ...s, surface: destination, returnSurface: destination,
   homePage: if (destination == Home) MainCards else s.homePage, railPopover: NoPopover,
   contextVersion: s.contextVersion + 1
 }
+pure def lawVideoCallingOpensOnlyOnline(s: Shell): bool =
+  (s.readiness == Ready and s.connectivity != Online) implies
+    (not(canOpenSurface(s, VideoCalling)) and canOpenSurface(s, Reminders) and canOpenSurface(s, Photos))
 pure def sometimesCalendarIsReachable(s: Shell): bool = s.surface == Calendar
 pure def sometimesEmailIsReachable(s: Shell): bool = s.surface == Email
 pure def sometimesBrowserIsReachable(s: Shell): bool = s.surface == Browser
-pure def sometimesFilesIsReachable(s: Shell): bool = s.surface == Files
+pure def sometimesRemindersIsReachable(s: Shell): bool = s.surface == Reminders
+pure def sometimesVideoCallingIsReachable(s: Shell): bool = s.surface == VideoCalling
 pure def sometimesPasswordsIsReachable(s: Shell): bool = s.surface == Passwords
 pure def canChooseHomePage(s: Shell, page: HomePage): bool = s.readiness == Ready and s.surface == Home
 pure def chooseHomePage(s: Shell, page: HomePage): Shell = {
   ...s, homePage: page, contextVersion: s.contextVersion + 1
 }
-pure def sometimesFilesCardIsReachable(s: Shell): bool = s.surface == Home and s.homePage == FilesCard
-pure def sometimesPasswordsCardIsReachable(s: Shell): bool = s.surface == Home and s.homePage == PasswordsCard
+pure def sometimesSecondHomePageIsReachable(s: Shell): bool = s.surface == Home and s.homePage == CallsAndReminders
+pure def sometimesLastHomePageIsReachable(s: Shell): bool = s.surface == Home and s.homePage == DeliveryAndPasswords
 ```
 
 ### Settings and rail popovers preserve the surface underneath
 
 Leaving a task surface invalidates its browser context. Returning does not
 itself authorize a new action. Home hides an existing browser; the browser's
-separate Close command clears its tabs. No connectivity check gates opening Settings, Home, Calendar or Files.
-Offline Email may show retained mail with an unavailable-refresh notice;
-the prototype's disabled launch is not permission to discard retained content.
-Wi-Fi and Volume popovers close on a second tap, outside tap or Close.
+separate Close command clears its tabs. No connectivity check gates opening
+Settings, Home, Calendar, Reminders, Photos or Documents. Offline Email may
+show retained mail with an unavailable-refresh notice; an app that needs the
+internet opens to Camilla's no-internet note with Connect or Get help, and
+never discards what it holds. Wi-Fi and Volume popovers close on a second
+tap, outside tap or Close. Settings lists its pages in one order, People who
+help and What Grace remembers just before About this tablet, which is last;
+the No internet help page is reached from Wi-Fi, not listed.
 
 ```quint
+pure val settingsRows: List[SettingsPage] = List(TextSizeSettings, BrightnessSettings, VoiceSettings, NetworkSettings,
+  AccountSettings, EmailCalendarSettings, PeopleWhoHelpSettings, RememberedSettings, AboutSettings)
+pure def lawSettingsEndWithPeopleRememberedAndAbout(page: SettingsPage): bool =
+  settingsRows.nthOr(6, AboutSettings) == PeopleWhoHelpSettings and settingsRows.nthOr(7, AboutSettings) == RememberedSettings and
+    settingsRows.nthOr(settingsRows.length() - 1, TextSizeSettings) == AboutSettings and
+    (settingsRows.includes(page) iff page != NetworkHelpSettings)
 pure def isNativeSurface(destination: Surface): bool =
   destination == DeviceSettings
 pure def canOpenNative(s: Shell, destination: Surface): bool =
@@ -145,7 +232,7 @@ pure def chooseSettingsPage(s: Shell, page: SettingsPage): Shell = {
   contextVersion: s.contextVersion + 1
 }
 pure def canTogglePopover(s: Shell, popover: RailPopover): bool =
-  s.readiness == Ready and popover != NoPopover
+  s.readiness == Ready and popover != NoPopover and (popover == AskPopover implies s.connectivity != Online)
 pure def togglePopover(s: Shell, popover: RailPopover): Shell = {
   ...s, railPopover: if (s.railPopover == popover) NoPopover else popover,
   contextVersion: s.contextVersion + 1
@@ -159,22 +246,44 @@ pure def sometimesSettingsWorkOffline(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == NetworkSettings and s.connectivity == Offline
 pure def sometimesEmailCalendarSettingsIsReachable(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == EmailCalendarSettings
+pure def sometimesPeopleWhoHelpIsReachable(s: Shell): bool =
+  s.surface == DeviceSettings and s.settingsPage == PeopleWhoHelpSettings
+```
+
+### About this tablet says when updates were last checked only after the host checked
+
+About this tablet says "Grace tablet · version 0.1". Under it, "Last checked
+for updates today at 9:02 am" shows only when the host has reported a check,
+with that check's time; nothing says everything is up to date.
+
+```quint
+type UpdateLine = NoUpdateLine | LastCheckedLine
+pure def aboutUpdateLine(hostReportedCheck: bool): UpdateLine = if (hostReportedCheck) LastCheckedLine else NoUpdateLine
+pure def lawAboutClaimsOnlyAReportedCheck(hostReportedCheck: bool): bool =
+  (aboutUpdateLine(hostReportedCheck) == LastCheckedLine) iff hostReportedCheck
 ```
 
 ### Wi-Fi with no internet offers Get help, every other lost connection offers Connect
 
 `WifiOnly` is a tablet that is on a Wi‑Fi network through which no internet
 comes, as when the internet company has an outage. Connecting again would not
-help, so wherever the tablet offers its one step, the notice on the screen, the rail's
-note, Email, the browser's offline page, Grace's grey message and the Wi‑Fi
-page, the step is Get help instead of Connect. Get help opens a page under
-Settings › Wi‑Fi with what to try and Check again; Back returns to Wi‑Fi. The
-page goes when the tablet is no longer on Wi‑Fi without internet. The rail's
-mark is then full with a red exclamation point, never struck through.
+help, so wherever the tablet offers its one step, the waiting notice, the
+rail's notes, Email, the browser's offline page, Grace's grey message and the
+Wi‑Fi page, the step is Get help instead of Connect. Get help opens a page
+under Settings › Wi‑Fi with what to try and Check again, and under the steps
+the plain line "Video calls need the internet. You can still call Susan from
+your phone."; Back returns to Wi‑Fi. The page goes when the tablet is no
+longer on Wi‑Fi without internet. The rail's mark is then full with a red
+exclamation point, never struck through.
+
+One step shows at a time: while the Wi‑Fi or Ask Grace note is open the
+waiting notice has no button, and while Grace's window is open there is no
+no-internet notice, since her window says it.
 
 ```quint
 pure def networkStep(connectivity: Connectivity): SettingsPage =
   if (connectivity == WifiOnly) NetworkHelpSettings else NetworkSettings
+pure def noteHasTheStep(s: Shell): bool = s.railPopover == WifiPopover or s.railPopover == AskPopover
 pure def lawTheNetworkStepIsOpen(s: Shell): bool =
   s.readiness == Ready implies canChooseSettingsPage(s, networkStep(s.connectivity))
 pure def alwaysNetworkHelpIsForWifiWithoutInternet(s: Shell): bool =
@@ -183,62 +292,66 @@ pure def sometimesNetworkHelpShown(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == NetworkHelpSettings
 ```
 
-### Offline, Ask Grace opens her chat
+### Offline, Ask Grace opens a note instead of Grace
 
 Grace's voice is in the cloud, so while the tablet is not connected she
-cannot answer. The Ask Grace orb then greys and stops moving, and a tap still
-opens her chat, where her earlier messages are and what she types waits to be
-sent. Ask Grace closes an open rail note.
+cannot answer. The Ask Grace orb then greys and stops moving, and a tap
+opens a note beside it, rather than Grace, saying she needs the internet to
+talk, with the tablet’s one step, Connect or Get help. Once the tablet is back
+online the note closes by itself and the orb opens Grace again.
 
 ```quint
-pure def lawRailNoteClosesOffline(s: Shell): bool =
-  (s.readiness == Ready and s.railPopover != NoPopover and s.connectivity != Online) implies
-    (canDismissPopover(s) and dismissPopover(s).railPopover == NoPopover)
+pure def lawAskNoteOnlyOffline(s: Shell): bool =
+  canTogglePopover(s, AskPopover) implies s.connectivity != Online
+pure def alwaysAskNoteOnlyWhileOffline(s: Shell): bool =
+  s.railPopover == AskPopover implies s.connectivity != Online
+pure def sometimesAskNoteShown(s: Shell): bool = s.railPopover == AskPopover
 ```
 
 ## Story: Know why a Home card is empty
 
-> As a person using Grace, I want each Home card to say what is in it or why
-> it is empty, never to go blank, and to be told a cause that empties several
-> cards once, in the notice, with its one fix. I want Grace to show me what
-> she can do where a card has nothing yet.
+> As Margaret, I want each Home card to say what is in it or why it is empty,
+> never to go blank, and to be told a cause that empties several cards once,
+> in one notice, with its one fix. I want Grace to show me what she can do
+> where a card has nothing yet. When the internet is down, I want no card to
+> tell me something is happening now that nobody could confirm.
 
 Each card keeps its shape when empty: faded rows where rows would be, dashed
 frames where photos go. A status says what is true in a few words. Grace’s
 offer, beside her sparkle, says what she can do; Files’ hint is not an
 offer, so it has no sparkle and says only how photos arrive. Email’s and Calendar’s statuses
 are [Email across accounts](./mailboxes.md)’s and
-[Calendars across accounts](./calendars.md)’s; one banner at a time, first
-no Wi-Fi, then a signed-out email, then no email added, is
-[Notices](./notices.md)’. The shell composes every sentence; the rules choose
-what each card says.
+[Calendars across accounts](./calendars.md)’s; the other cards' statuses are
+the glances of the apps they open. The one notice at a time, and its order,
+is [Notices](./notices.md)’. The shell composes every sentence; the rules
+choose what each card says.
 
-### Files says No photos yet, and how photos arrive while it holds nothing
+### Photos says No photos yet, and how photos arrive, while it holds none
 
-With no photos the Files card keeps dashed frames where photos go and says
-"No photos yet". With no photos and no document it also says, as plain
-text inside the large empty frame under its picture mark, "Photos you save
-from email will appear here." A card with photos shows them and no hint.
+Camilla's Files card is the Photos card. With no photos it keeps dashed
+frames where photos go and says "No photos yet", and, as plain text inside
+the large empty frame under its picture mark, "Photos your family sends will
+appear here." A card with photos shows them and no hint.
 
 ```quint
-type HomeFilesStatus = NoPhotosYet | ShowsPhotos
-pure def homeFilesStatus(photos: int): HomeFilesStatus = if (photos > 0) ShowsPhotos else NoPhotosYet
-pure def homeFilesHint(photos: int, documents: int): bool = photos == 0 and documents == 0
-pure def lawFilesHintOnlyWhenEmpty(photos: int, documents: int): bool =
-  (homeFilesHint(photos, documents) implies homeFilesStatus(photos) == NoPhotosYet) and
-  (homeFilesStatus(photos) == NoPhotosYet iff photos <= 0)
+type HomePhotosStatus = NoPhotosYet | ShowsPhotos
+pure def homePhotosStatus(photos: int): HomePhotosStatus = if (photos > 0) ShowsPhotos else NoPhotosYet
+pure def homePhotosHint(photos: int): bool = photos <= 0
+pure def lawPhotosHintOnlyWhenEmpty(photos: int): bool =
+  (homePhotosHint(photos) iff homePhotosStatus(photos) == NoPhotosYet) and
+  (homePhotosStatus(photos) == NoPhotosYet iff photos <= 0)
 ```
 
-### Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet
+### Passwords says None saved yet with Grace's offer, then only that they are kept on this tablet
 
-While no password is saved, the Passwords card says "None saved yet" and
-shows Grace’s offer, "Grace offers to save them as you sign in", with Add
-one, even while a banner is up; the offer has no ✕. Once any is saved it says
-"Kept only on this tablet", with a + that adds one. Like every Home card, the
-whole card opens Passwords, with no Open of its own. Only whether any is
-saved crosses from the vault to the app, never a count, a site or an account.
-While the app does not know, because the vault is locked or did not answer,
-the card shows neither the offer nor a status.
+While no password is saved, the Passwords card says "None saved yet" and,
+under Grace's sparkle, "Grace can save them when you sign in.", even while a
+notice is up; the offer has no ✕ and no button. Once any is saved it says
+"Kept on this tablet". Like every Home card, the whole card opens Passwords,
+with no Open, Add or + of its own. Only whether any is saved crosses from the
+vault to the app, never a count, a site or an account. While the app does not
+know, because the vault is locked or did not answer, the card shows neither
+the offer nor a status.
 
 ```quint
 type SavedPasswords = SavedUnknown | NoneSaved | SomeSaved
@@ -258,7 +371,7 @@ pure val savedValues = Set(SavedUnknown, NoneSaved, SomeSaved)
 ### Offline, Internet has no status and still opens the browser
 
 While the tablet is not connected, the Internet card says nothing under its
-name; the banner says why. Like every Home card, the whole card is the
+name; the notice says why. Like every Home card, the whole card is the
 button, with no Open of its own, and offline it is not greyed: it opens the
 browser, which shows its offline page with Connect
 ([the browser](./browser.md)). Online, it says which website was open, or
@@ -268,6 +381,74 @@ browser, which shows its offline page with Connect
 pure def internetStatusShown(connectivity: Connectivity): bool = connectivity == Online
 pure def lawOfflineInternetIsQuiet(connectivity: Connectivity): bool =
   internetStatusShown(connectivity) iff connectivity == Online
+```
+
+### Offline, a card fed by the internet keeps what it last showed and never shows something happening now
+
+While the tablet is not connected, every card whose news comes over the
+internet (Video calling, Photos, Music, Videos, Documents, Benefits, Rides,
+Delivery and Services) keeps what it last showed and says, as Camilla's
+cards do, "Last updated a few minutes ago". None of them shows a live state:
+no car on the way, no call under way, no delivery arriving; a ride booked for
+later still shows its day, time and place. Video calling keeps its faces.
+Calendar, Email and Internet keep their own offline words, and Reminders and
+Passwords, which live on the tablet, work as they do online.
+
+```quint
+pure def fedByTheInternet(card: HomeCard): bool =
+  not(card == CalendarCard or card == EmailCard or card == InternetCard or card == RemindersCard or card == PasswordsCard)
+pure def cardSaysLastUpdated(card: HomeCard, connectivity: Connectivity): bool =
+  connectivity != Online and fedByTheInternet(card)
+pure def cardShowsLive(card: HomeCard, connectivity: Connectivity, glanceIsLive: bool): bool =
+  glanceIsLive and not(cardSaysLastUpdated(card, connectivity))
+pure def lawOfflineCardsShowNothingLive(card: HomeCard, connectivity: Connectivity, glanceIsLive: bool): bool =
+  (connectivity != Online and fedByTheInternet(card)) implies
+    (cardSaysLastUpdated(card, connectivity) and not(cardShowsLive(card, connectivity, glanceIsLive)))
+pure def lawLocalCardsWorkOffline(connectivity: Connectivity, glanceIsLive: bool): bool =
+  not(cardSaysLastUpdated(RemindersCard, connectivity)) and
+    cardShowsLive(RemindersCard, connectivity, glanceIsLive) == glanceIsLive and
+    not(cardSaysLastUpdated(PasswordsCard, connectivity))
+```
+
+### Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now
+
+Each of these four cards takes its line from its own glance: [rides](../concierge/ridePlanning.md),
+[delivery](../concierge/groceryAndErrands.md), [services](../concierge/homeServices.md) and
+[video calling](../shared/calling.md). While the tablet is not connected, a line that says something is
+happening now is not shown, and the card says only "Last updated a few minutes ago" in its place:
+for Rides "Your car is here", "On the way", "Car in 6 min" and "Booking your ride…"; for Delivery
+"Arriving 2–4 pm"; for Services "Mike's arrived", "Booking Mike's…", "Cancelling…" and Grace or her
+team calling around; for Video calling "On a call with David" and "Calling David…". Every other line,
+a ride booked for Friday or a missed call included, stays as it was. Online, every line shows.
+
+```quint
+pure def rideLineIsLive(kind: RP::RideGlanceKind): bool =
+  kind == RP::GlanceCarHere or kind == RP::GlanceOnTheWay or kind == RP::GlanceCarComing or kind == RP::GlanceBooking
+pure def deliveryLineIsLive(kind: GE::DeliveryGlanceKind): bool = kind == GE::Arriving
+pure def servicesLineIsLive(kind: HS::ServicesGlanceKind): bool =
+  kind == HS::VisitArrived or kind == HS::BookingPro or kind == HS::CancellingVisit or
+    kind == HS::AskingPros or kind == HS::DeskLooking
+pure def callingLineIsLive(glance: CL::CallingGlance, callWith: str): bool =
+  glance == CL::OnCallWith({ onCallWho: callWith }) or glance == CL::CallingOut({ callingWho: callWith })
+pure def lineShown(connectivity: Connectivity, live: bool): bool = connectivity == Online or not(live)
+pure def lawOfflineRidesShowNoLiveLine(rideKind: RP::RideGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, rideLineIsLive(rideKind)) implies not(rideLineIsLive(rideKind))) and
+  (connectivity == Online implies lineShown(connectivity, rideLineIsLive(rideKind))) and
+  not(rideLineIsLive(RP::GlanceBooked))
+pure def lawOfflineDeliveryShowsNoLiveLine(deliveryKind: GE::DeliveryGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, deliveryLineIsLive(deliveryKind)) implies not(deliveryLineIsLive(deliveryKind))) and
+  (connectivity == Online implies lineShown(connectivity, deliveryLineIsLive(deliveryKind)))
+pure def lawOfflineServicesShowNoLiveLine(servicesKind: HS::ServicesGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, servicesLineIsLive(servicesKind)) implies not(servicesLineIsLive(servicesKind))) and
+  (connectivity == Online implies lineShown(connectivity, servicesLineIsLive(servicesKind))) and
+  not(servicesLineIsLive(HS::VisitBooked))
+pure def lawOfflineCallingShowsNoLiveLine(glance: CL::CallingGlance, callWith: str, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, callingLineIsLive(glance, callWith)) implies not(callingLineIsLive(glance, callWith))) and
+  (connectivity == Online implies lineShown(connectivity, callingLineIsLive(glance, callWith))) and
+  not(callingLineIsLive(CL::MissedCallFrom({ missedWho: callWith }), callWith))
+pure val callWithValues = Set("david", "susan")
+pure val glanceValues = Set(CL::OnCallWith({ onCallWho: "david" }), CL::CallingOut({ callingWho: "david" }),
+  CL::MissedCallFrom({ missedWho: "david" }), CL::CallableFaces)
 ```
 
 ## Story: Keep control through interruptions
@@ -313,7 +494,8 @@ reasoning works; manual navigation remains available.
 ```quint
 pure def setConnectivity(s: Shell, connectivity: Connectivity): Shell = {
   ...s, connectivity: connectivity, contextVersion: s.contextVersion + 1,
-  settingsPage: if (connectivity != WifiOnly and s.settingsPage == NetworkHelpSettings) NetworkSettings else s.settingsPage
+  settingsPage: if (connectivity != WifiOnly and s.settingsPage == NetworkHelpSettings) NetworkSettings else s.settingsPage,
+  railPopover: if (connectivity == Online and s.railPopover == AskPopover) NoPopover else s.railPopover
 }
 pure def setReasoningAvailability(s: Shell, available: bool): Shell = {
   ...s, reasoningAvailable: available, contextVersion: s.contextVersion + 1
@@ -354,7 +536,7 @@ rather than repeating the shell's rules.
 
 ```quint
 pure def validShell(s: Shell): bool =
-  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s)
+  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s) and alwaysAskNoteOnlyWhileOffline(s)
 ```
 
 ## Story: Keep the tablet to Grace
@@ -385,11 +567,9 @@ Android's autofill picker belongs to Settings. Passwords offers Set up autofill
 in Android only when Android reports lock task mode is off. This also covers a
 person manually pinning the screen. The option returns when support unpins the
 managed tablet. A website's link to another app, or a reminder's link to the
-calendar app, does not open it, and
-a private sign-in's Open email app or Open messages app [says the app could
-not
-open](./browserControls.md#only-the-person-can-open-a-verification-app-from-the-current-private-tab),
-while Open Grace Email still shows the connected inbox.
+calendar app, does not open it, and a website's Open email app or Open
+messages app [says the app could not open](./browserControls.md), while Open
+Grace Email still shows the connected inbox.
 
 ```quint
 type AndroidApp = GraceApp | WebBrowser | AppStore | AndroidSettings | OtherApps
@@ -419,8 +599,10 @@ Android will not turn off a lock screen that guards a PIN. The notification
 shade, Quick Settings and notifications are unavailable, so a swipe cannot
 reach Screen record or Cast. Touch navigation does not open recent apps. A
 diagnostic app-switch key sent over USB can show Lenovo's recent-apps view
-while the tablet remains pinned. A reminder that arrives while the browser
-is in front is not shown over it.
+while the tablet remains pinned. Notifications being unavailable, a due
+reminder, an incoming call and "Your car is here" instead bring Grace to the
+front, over the browser too, and wake the sleeping screen into their sheet
+([Notices](./notices.md)).
 
 ```quint
 pure def sharesTheScreen(systemControl: SystemControl): bool =

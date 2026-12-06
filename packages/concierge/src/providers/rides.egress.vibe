@@ -1,0 +1,60 @@
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+import {
+  declassifyToLyftHealthcareHeader,
+  declassifyToUberHealthHeader,
+  type SecretLyftHealthcareApiKey,
+  type SecretUberHealthApiKey,
+} from "../../gen/concierge__ridePlanning.effect.vibe"
+import { postBearerJson, postRideTrip } from "../providerHttp.ts"
+
+export function sendUberHealthTrip(
+  apiUrl: string,
+  apiKey: SecretUberHealthApiKey,
+  payload: Readonly<Record<string, unknown>>,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<string> {
+  return postRideTrip({ apiUrl, apiKey: declassifyToUberHealthHeader(apiKey) }, payload, timeoutMs, fetchImpl)
+}
+
+export function cancelUberHealthTrip(
+  apiUrl: string,
+  apiKey: SecretUberHealthApiKey,
+  tripRef: string,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<unknown> {
+  return postBearerJson(
+    { apiUrl, apiKey: declassifyToUberHealthHeader(apiKey) },
+    `/v1/trips/${encodeURIComponent(tripRef)}/cancel`,
+    {},
+    timeoutMs,
+    fetchImpl,
+  )
+}
+
+export function sendLyftHealthcareTrip(
+  apiUrl: string,
+  apiKey: SecretLyftHealthcareApiKey,
+  payload: Readonly<Record<string, unknown>>,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<string> {
+  return postRideTrip({ apiUrl, apiKey: declassifyToLyftHealthcareHeader(apiKey) }, payload, timeoutMs, fetchImpl)
+}
+
+export function cancelLyftHealthcareTrip(
+  apiUrl: string,
+  apiKey: SecretLyftHealthcareApiKey,
+  tripRef: string,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<unknown> {
+  return postBearerJson(
+    { apiUrl, apiKey: declassifyToLyftHealthcareHeader(apiKey) },
+    `/v1/trips/${encodeURIComponent(tripRef)}/cancel`,
+    {},
+    timeoutMs,
+    fetchImpl,
+  )
+}

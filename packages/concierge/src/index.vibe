@@ -1,0 +1,36 @@
+// spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import { billPayGuardrailLive } from "./billPay.vibe"
+import { groceryLive } from "./grocery.vibe"
+import { homeServicesLive } from "./homeServices.vibe"
+import { humanDeskLive } from "./humanDesk.vibe"
+import { medicationsLive } from "./medications.vibe"
+import { conciergeOrchestratorLive } from "./orchestration.vibe"
+import { outboundVoicePoolLive } from "./outboundVoice.vibe"
+import { ridePlanningLive } from "./ridePlanning.vibe"
+
+export type { Sender as ConciergeSender } from "../gen/_machine.ts"
+export { sentBy as conciergeSentBy } from "./actors.auth.vibe"
+
+export * from "./providers.vibe"
+export * from "./orchestration.vibe"
+export * from "./outboundVoice.vibe"
+export * from "./humanDesk.vibe"
+export * from "./medications.vibe"
+export * from "./ridePlanning.vibe"
+export * from "./grocery.vibe"
+export * from "./billPay.vibe"
+export * from "./homeServices.vibe"
+
+export const conciergeLive = () => {
+  const voicePoolLayer = outboundVoicePoolLive()
+  return Layer.mergeAll(
+    conciergeOrchestratorLive(),
+    voicePoolLayer,
+    humanDeskLive(),
+    Layer.provide(medicationsLive(), voicePoolLayer),
+    ridePlanningLive(),
+    groceryLive(),
+    billPayGuardrailLive(),
+    Layer.provide(homeServicesLive(), voicePoolLayer),
+  )
+}

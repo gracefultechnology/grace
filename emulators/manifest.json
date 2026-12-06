@@ -11,9 +11,28 @@
         "emulators/dns-autoconfig.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
-      "contractHash": "ba55de84ef4045331315a4a0821b2099666eeecffc9d220ee444cc4e2f0a2e5b",
+      "status": "verified",
+      "contractHash": "ae8601af4fbe165ad38cda2184b683723a3654da4a40b1326e9ad54d2e5630d3",
+      "verifiedAt": "2026-12-05T10:02:13.544Z",
+      "verifiedEndpoints": [
+        "GET /v1.1/comcast.net"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator."
+    },
+    {
+      "service": "carrier",
+      "kind": "voice",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "TELNYX_BAA_API_URL",
+      "docsUrl": "https://developers.telnyx.com/api/call-control",
+      "files": [
+        "emulators/index.ts",
+        "emulators/telnyx.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "4d6af909660d7fc4a712cead822e25c5b9d88533a12e26c84c64c440c92033bd",
+      "notes": "Carrier inbound webhook emulator (/__control/inbound-webhook with x-grace-carrier-secret)."
     },
     {
       "service": "cartesia",
@@ -26,7 +45,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "57c4984c7128446949551f10687776feb2beba13320f0b7e5cd7e5b87104b2d3",
+      "contractHash": "164d050d9dd0e17a4c9baffc7556bd8aa3a60022413984ae68e36d7c68e98fad",
       "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE PCM16 fixtures."
     },
     {
@@ -40,15 +59,23 @@
         "emulators/index.ts",
         "emulators/shared.ts"
       ],
-      "status": "verified",
-      "contractHash": "8d7d3a61d4608ad6d005466facf5f59615b4d09269fc6ae8251ecebecd5cb23d",
-      "verifiedAt": "2026-12-05T11:57:58.985Z",
-      "verifiedEndpoints": [
-        "GET /v1/models",
-        "POST /v1/chat/completions"
-      ],
-      "capturesDir": "emulators/captures/cerebras",
+      "status": "unverified",
+      "contractHash": "bf735dc5ec5825a98851ddcc4cffe392927cfea7f252d1103f92c1d43608582d",
       "notes": "Stateful Cerebras OpenAI-compatible chat completions (JSON + SSE) and models emulator."
+    },
+    {
+      "service": "checkbook",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CHECKBOOK_API_URL",
+      "docsUrl": "https://docs.checkbook.io/reference",
+      "files": [
+        "emulators/checkbook-plaid.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "da6131f9c64db02a0ed9ba9cca1ceee9e3a01e600592df98fe51b9cabeaeee69",
+      "notes": "Stateful Checkbook bill-pay emulator (/v3/payment/portal, /v3/check/digital, /v3/check/physical)."
     },
     {
       "service": "cloudflare",
@@ -62,7 +89,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "ebaf0aaece92e4916b102d5bf8d51654f0f2af5c7caa2d2645e3e0a9b1a9a6f2",
+      "contractHash": "c291baee6e67f130b3f7a98d4c3f1c401a4812736d4e191e119ad41720cfa74f",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clef/Qwen chat completions)."
     },
     {
@@ -75,9 +102,66 @@
         "emulators/connectivity.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
-      "contractHash": "bda15dc597599346dda6f7aab4606c83ccc94d50425b8b9b23e5eecbce404d39",
+      "status": "verified",
+      "contractHash": "c93b284687fca3e28d1d8127110e468af0c0dd960850e3f2215c734cc1421ed1",
+      "verifiedAt": "2026-12-05T10:02:13.104Z",
+      "verifiedEndpoints": [
+        "GET /generate_204"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator."
+    },
+    {
+      "service": "default-google-places",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GOOGLE_PLACES_API_URL",
+      "docsUrl": "https://developers.google.com/maps/documentation/places/web-service/text-search",
+      "files": [
+        "emulators/google-places.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "9a70c8c9784062ec537f0000f6abec14df073a9022ff42219b170a7747251a1c",
+      "notes": "Default Google Places base URL constant covered by google-places emulator."
+    },
+    {
+      "service": "default-openfda",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "OPENFDA_BASE_URL",
+      "docsUrl": "https://open.fda.gov/apis/drug/label/",
+      "files": [
+        "emulators/index.ts",
+        "emulators/rxnorm-openfda.ts"
+      ],
+      "status": "verified",
+      "contractHash": "4b577348af128a60eb8faeaaac674e6264ab7cd96ee20399d01c98706a11602a",
+      "verifiedAt": "2026-12-05T10:25:02.852Z",
+      "verifiedEndpoints": [
+        "GET /drug/label.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
+      "notes": "Default openFDA base URL constant covered by rxnorm-openfda emulator."
+    },
+    {
+      "service": "default-rxnav",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "RXNAV_BASE_URL",
+      "docsUrl": "https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html",
+      "files": [
+        "emulators/index.ts",
+        "emulators/rxnorm-openfda.ts"
+      ],
+      "status": "verified",
+      "contractHash": "4b577348af128a60eb8faeaaac674e6264ab7cd96ee20399d01c98706a11602a",
+      "verifiedAt": "2026-12-05T10:25:01.973Z",
+      "verifiedEndpoints": [
+        "GET /REST/rxcui/314076/properties.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
+      "notes": "Default RxNav base URL constant covered by rxnorm-openfda emulator."
     },
     {
       "service": "dns",
@@ -89,9 +173,33 @@
         "emulators/dns-autoconfig.ts",
         "emulators/index.ts"
       ],
-      "status": "unverified",
-      "contractHash": "ba55de84ef4045331315a4a0821b2099666eeecffc9d220ee444cc4e2f0a2e5b",
+      "status": "verified",
+      "contractHash": "ae8601af4fbe165ad38cda2184b683723a3654da4a40b1326e9ad54d2e5630d3",
+      "verifiedAt": "2026-12-05T10:02:28.026Z",
+      "verifiedEndpoints": [
+        "GET /resolve"
+      ],
+      "capturesDir": "../../../../../../../var/folders/1g/77s889gx10n7mtl6z1nfrxzm0000gn/T/grace-emu-verify-DeSZ71",
       "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
+    },
+    {
+      "service": "fda",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "OPENFDA_BASE_URL",
+      "docsUrl": "https://open.fda.gov/apis/drug/label/",
+      "files": [
+        "emulators/index.ts",
+        "emulators/rxnorm-openfda.ts"
+      ],
+      "status": "verified",
+      "contractHash": "4b577348af128a60eb8faeaaac674e6264ab7cd96ee20399d01c98706a11602a",
+      "verifiedAt": "2026-12-05T10:25:02.850Z",
+      "verifiedEndpoints": [
+        "GET /drug/label.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
+      "notes": "Deterministic FDA host alias covered by rxnorm-openfda emulator."
     },
     {
       "service": "google",
@@ -100,14 +208,41 @@
       "baseUrlEnv": "GOOGLE_API_BASE_URL",
       "docsUrl": "https://developers.google.com/gmail/api/reference/rest",
       "files": [
-        "emulators/google-mime.ts",
         "emulators/google.ts",
         "emulators/index.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "e423ac5575cb30444e39986157ea5aa0db8b923d13ac9c2d27aba159f2330f72",
-      "notes": "Stateful Google OAuth2/OIDC (PKCE, /v1/userinfo), full Gmail v1 (profile, history, labels, threads, messages, modify/trash/untrash/delete, RFC822 MIME, attachments, drafts, /__control/inject), and Calendar v3 (If-Match/etag) emulator."
+      "contractHash": "f2ba7fe6fe536d17642304963c5479c473d595e0110e842e17f82814df56a1e6",
+      "notes": "Stateful Google OAuth2/OIDC, Gmail v1, and Calendar v3 emulator."
+    },
+    {
+      "service": "google-places",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GOOGLE_PLACES_API_URL",
+      "docsUrl": "https://developers.google.com/maps/documentation/places/web-service/text-search",
+      "files": [
+        "emulators/google-places.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "9a70c8c9784062ec537f0000f6abec14df073a9022ff42219b170a7747251a1c",
+      "notes": "Stateful Google Places Text Search v1 emulator (/v1/places:searchText with X-Goog-Api-Key and X-Goog-FieldMask)."
+    },
+    {
+      "service": "grace-enclave",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_ENCLAVE_ORIGIN",
+      "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop-next/spec/platform/phiEnclave.md",
+      "files": [
+        "emulators/grace-enclave.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "32dbd8303f1649badfdebb9a811ccd275978051b0b2370f5911e87db50ced065",
+      "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, benefits, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
       "service": "graceforseniors",
@@ -116,19 +251,70 @@
       "baseUrlEnv": "GRACE_CLOUD_API_ORIGIN",
       "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop/apps/cloud/profile.json",
       "files": [
-        "emulators/grace-cloud-calendar-providers.ts",
-        "emulators/grace-cloud-gmail.ts",
-        "emulators/grace-cloud-google-http.ts",
-        "emulators/grace-cloud-llm.ts",
-        "emulators/grace-cloud-speech.ts",
-        "emulators/grace-cloud-types.ts",
         "emulators/grace-cloud.ts",
         "emulators/index.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "110ffb4af0ee9a7b85308f6327e71571f8612fe13f0888e3a1857423c704ae09",
-      "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator matching apps/app Effect Schemas, proxying real HTTP to Google Gmail/Calendar, Mail Providers, Cartesia TTS/STT, Stripe, and live/emulated SSE LLM inference."
+      "contractHash": "e85868fcb2b128942a252f20dbe534fba7cd19eee6e7db74fafc6bc49e330391",
+      "notes": "Stateful HTTP + WebSocket Grace Cloud Worker emulator covering auth/session/OTP/mobile-auth/user/files-scope/assetlinks/health/inbox, billing/Stripe webhook, chat completions + decisions, speech relay HTTP+WS, managed Google proxy, and multi-provider mail/calendar."
+    },
+    {
+      "service": "grocery",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GROCERY_API_URL",
+      "docsUrl": "https://docs.instacart.com/connect/",
+      "files": [
+        "emulators/grocery.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "810b64744246a771a3796d92098f0c67e23d7a18541ce166dce1bd1c20470a8c",
+      "notes": "Stateful grocery order emulator (/v1/orders with Bearer auth and Idempotency-Key replay)."
+    },
+    {
+      "service": "kms",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "KMS_ENDPOINT_URL",
+      "docsUrl": "https://docs.aws.amazon.com/kms/latest/APIReference/API_ScheduleKeyDeletion.html",
+      "files": [
+        "emulators/aws-kms-s3.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "2e2a28007cb79b442d51b9dad72f7f1f05bc0f996f13fce4ce240f13fda6b7b9",
+      "notes": "Stateful AWS KMS emulator (TrentService.ScheduleKeyDeletion, DescribeKey, CreateKey) for H-DEK crypto-shredding."
+    },
+    {
+      "service": "livekit-baa",
+      "kind": "voice",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "LIVEKIT_BAA_URL",
+      "docsUrl": "https://docs.livekit.io/reference/server-apis/",
+      "files": [
+        "emulators/index.ts",
+        "emulators/livekit.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "b9686db23c73d541c702c2b5be600bc3996fdd5ebfad4855ef799efae7326fb5",
+      "notes": "Stateful LiveKit BAA SFU HTTP RoomService + RFC 6455 WebSocket signaling emulator."
+    },
+    {
+      "service": "lyft-healthcare",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "LYFT_HEALTHCARE_API_URL",
+      "docsUrl": "https://dev.lyft.com/docs/healthcare",
+      "files": [
+        "emulators/index.ts",
+        "emulators/lyft-healthcare.ts",
+        "emulators/shared.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "f2ba2f3321d0c93ad233bb5fddbbe1fbbac05433f0054ec0fd5df33407bd7bae",
+      "notes": "Stateful Lyft Healthcare /v1/trips dispatch and cancellation emulator with Bearer auth."
     },
     {
       "service": "mail-providers",
@@ -137,12 +323,31 @@
       "baseUrlEnv": "MAIL_PROVIDERS_BASE_URL",
       "docsUrl": "https://learn.microsoft.com/en-us/graph/api/resources/mail-api-overview",
       "files": [
-        "emulators/mail-providers.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/mail-providers.ts"
       ],
       "status": "unverified",
-      "contractHash": "255c8a7210ecec5b843b209085e6440d5632cb49d1c0647fff0ad8cad2e87c52",
+      "contractHash": "ce112d9fbaa83fa0539fbf86d22a043de17b5194114b7cf44213c61da03df285",
       "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator."
+    },
+    {
+      "service": "nih",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "RXNAV_BASE_URL",
+      "docsUrl": "https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html",
+      "files": [
+        "emulators/index.ts",
+        "emulators/rxnorm-openfda.ts"
+      ],
+      "status": "verified",
+      "contractHash": "4b577348af128a60eb8faeaaac674e6264ab7cd96ee20399d01c98706a11602a",
+      "verifiedAt": "2026-12-05T10:25:01.971Z",
+      "verifiedEndpoints": [
+        "GET /REST/rxcui/314076/properties.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
+      "notes": "Deterministic NIH RxNav host alias covered by rxnorm-openfda emulator."
     },
     {
       "service": "ollama",
@@ -151,12 +356,12 @@
       "baseUrlEnv": "OLLAMA_BASE_URL",
       "docsUrl": "https://github.com/ollama/ollama/blob/main/docs/openai.md",
       "files": [
-        "emulators/openai.ts",
         "emulators/index.ts",
+        "emulators/openai.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "03733f5b6219b7863a494cd443249c53f6353b6a6776652151778b7b6ed6c848",
+      "contractHash": "534153e7e422c0f7220b56d2bc6160951b9746a0a08562c57e08c250d917a1f6",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -166,13 +371,46 @@
       "baseUrlEnv": "OPENAI_BASE_URL",
       "docsUrl": "https://platform.openai.com/docs/api-reference",
       "files": [
-        "emulators/openai.ts",
         "emulators/index.ts",
+        "emulators/openai.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "03733f5b6219b7863a494cd443249c53f6353b6a6776652151778b7b6ed6c848",
+      "contractHash": "534153e7e422c0f7220b56d2bc6160951b9746a0a08562c57e08c250d917a1f6",
       "notes": "Stateful OpenAI chat completions (JSON + SSE), responses, embeddings, and models emulator."
+    },
+    {
+      "service": "openfda",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "OPENFDA_BASE_URL",
+      "docsUrl": "https://open.fda.gov/apis/drug/label/",
+      "files": [
+        "emulators/index.ts",
+        "emulators/rxnorm-openfda.ts"
+      ],
+      "status": "verified",
+      "contractHash": "4b577348af128a60eb8faeaaac674e6264ab7cd96ee20399d01c98706a11602a",
+      "verifiedAt": "2026-12-05T10:25:02.847Z",
+      "verifiedEndpoints": [
+        "GET /drug/label.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
+      "notes": "Deterministic openFDA /drug/label.json monograph lookup emulator."
+    },
+    {
+      "service": "plaid",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "PLAID_API_URL",
+      "docsUrl": "https://plaid.com/docs/api/",
+      "files": [
+        "emulators/checkbook-plaid.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "da6131f9c64db02a0ed9ba9cca1ceee9e3a01e600592df98fe51b9cabeaeee69",
+      "notes": "Stateful Plaid rolling-average baseline emulator (/v1/rolling-average)."
     },
     {
       "service": "redis-rest",
@@ -181,12 +419,45 @@
       "baseUrlEnv": "INFERENCE_CACHE_REST_URL",
       "docsUrl": "https://upstash.com/docs/redis/features/restapi",
       "files": [
-        "emulators/redis-rest.ts",
+        "emulators/index.ts",
+        "emulators/redis-rest.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "a0f620b958b4bc633f6c96291abddd2b0d92550ad69770c5de2363f11da709f3",
+      "notes": "Stateful Upstash/Redis REST key-value, TTL, and pipeline emulator."
+    },
+    {
+      "service": "rxnav",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "RXNAV_BASE_URL",
+      "docsUrl": "https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html",
+      "files": [
+        "emulators/index.ts",
+        "emulators/rxnorm-openfda.ts"
+      ],
+      "status": "verified",
+      "contractHash": "4b577348af128a60eb8faeaaac674e6264ab7cd96ee20399d01c98706a11602a",
+      "verifiedAt": "2026-12-05T10:25:01.962Z",
+      "verifiedEndpoints": [
+        "GET /REST/rxcui/314076/properties.json"
+      ],
+      "capturesDir": "../../../../../../../tmp/grace-emu-n5-LTs4CR",
+      "notes": "Deterministic NLM RxNav /REST/rxcui/:rxcui/properties.json drug lookup emulator."
+    },
+    {
+      "service": "s3",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "S3_ENDPOINT_URL",
+      "docsUrl": "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html",
+      "files": [
+        "emulators/aws-kms-s3.ts",
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "95175ac50d298ec24b82f1c2ff4c994f9611b6ced797c851f51520d4d951b14d",
-      "notes": "Stateful Upstash/Redis REST key-value, TTL, and pipeline emulator."
+      "contractHash": "2e2a28007cb79b442d51b9dad72f7f1f05bc0f996f13fce4ce240f13fda6b7b9",
+      "notes": "Stateful AWS S3 PHI bucket emulator (PUT/GET/DELETE objects and household prefix purge)."
     },
     {
       "service": "stripe",
@@ -195,19 +466,49 @@
       "baseUrlEnv": "STRIPE_API_BASE_URL",
       "docsUrl": "https://docs.stripe.com/api",
       "files": [
-        "emulators/stripe.ts",
         "emulators/index.ts",
-        "emulators/shared.ts"
+        "emulators/shared.ts",
+        "emulators/stripe.ts"
       ],
       "status": "unverified",
-      "contractHash": "68ab718583b2042cd062eac9ab869637e9fbf7cdcfc416212882935e6f052f56",
+      "contractHash": "28c4ba377d88d45834ff88f4dab5f5a97579d5afa5fa5db506ace0537b402aca",
       "notes": "Stateful Stripe customers, prices, checkout sessions, billing portal, subscriptions, and HMAC webhook helper."
+    },
+    {
+      "service": "telnyx-baa",
+      "kind": "voice",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "TELNYX_BAA_API_URL",
+      "docsUrl": "https://developers.telnyx.com/api/call-control",
+      "files": [
+        "emulators/index.ts",
+        "emulators/telnyx.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "4d6af909660d7fc4a712cead822e25c5b9d88533a12e26c84c64c440c92033bd",
+      "notes": "Stateful Telnyx Call Control v2 emulator (/v2/calls, speak, transcription_stop/start, hold/unhold, bridge, hangup, inbound webhook)."
+    },
+    {
+      "service": "uber-health",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "UBER_HEALTH_API_URL",
+      "docsUrl": "https://developer.uber.com/docs/health/introduction",
+      "files": [
+        "emulators/index.ts",
+        "emulators/shared.ts",
+        "emulators/uber-health.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "8bd4d825b255d71283b943a3c5a92405020a38a60e079aab447fea5319937095",
+      "notes": "Stateful Uber Health /v1/trips dispatch and cancellation emulator with Bearer auth."
     }
   ],
   "ignoreHosts": [
     "demowebshop.tricentis.com",
     "katalon-demo-cura.herokuapp.com",
-    "mock.health"
+    "mock.health",
+    "youtu.be"
   ],
   "ignoreDirs": [
     "vibestack/studio/src"

@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
-import tokens from "@repo/design-system/tokens.json" with { type: "json" };
+import type tokens from "@repo/design-system/tokens.json";
 
-const { duration, ease } = tokens.motion;
+type Motion = (typeof tokens)["motion"];
+type Pace = { duration: keyof Motion["duration"]; ease: keyof Motion["ease"] };
+
 const reduced = "(prefers-reduced-motion: reduce)";
 
 const subscribe = (change: () => void) => {
@@ -18,9 +20,16 @@ export function useReducedMotion(): boolean {
 
 export const settles = "group/settles";
 
-type Pace = { duration: keyof typeof duration; ease: keyof typeof ease };
+function parseDuration(raw: string): number {
+  const value = parseFloat(raw);
+  if (!Number.isFinite(value)) return 0;
+  return raw.endsWith("ms") ? value : raw.endsWith("s") ? value * 1000 : value;
+}
 
 export function play(element: Element, keyframes: Keyframe[], pace: Pace): Animation | undefined {
   if (prefersStill()) return undefined;
-  return element.animate(keyframes, { duration: parseFloat(duration[pace.duration]), easing: ease[pace.ease] });
+  const style = getComputedStyle(element);
+  const duration = parseDuration(style.getPropertyValue(`--duration-${pace.duration}`).trim());
+  const easing = style.getPropertyValue(`--ease-${pace.ease}`).trim() || "linear";
+  return element.animate(keyframes, { duration, easing });
 }

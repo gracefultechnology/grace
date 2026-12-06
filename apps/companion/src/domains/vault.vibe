@@ -1,0 +1,53 @@
+// spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"; spec/companion/vaultManager.md, "The Activity log opens on a verified phone, and its record only grows"
+import {
+  canInspectAuditLog,
+  canUnlockVault,
+  type Machine,
+} from "../../gen/companion__vaultManager.effect.vibe"
+import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { sentBy } from "../actors.auth.vibe"
+import { recordVaultManagerReceipt } from "../receipts.vibe"
+import { actorFor, bridgeCall, ensureAllowed } from "./session.vibe"
+
+export function makeVaultActions(
+  session: HouseholdSession,
+  bridge: CompanionNativeBridge,
+  vault: Machine.Shape,
+  enclave: EnclaveClient.Shape,
+) {
+  effect function attest() {
+    const attested = try bridgeCall("GraceVault", () => bridge.vault.verifyDeviceAttestation())
+    if ((try vault.get()).attestation !== attested.status) {
+      try vault.send({ type: "reportAttestation", nextAttestation: attested.status }, sentBy("AttestationHost"))
+    }
+  }
+
+  return {
+    effect unlockVault() {
+      const by = try actorFor(session, "vault", EDITOR_ROLES)
+      try attest()
+      try ensureAllowed(canUnlockVault(try vault.get(), by), "This device couldn't be verified.")
+      const auth = try bridgeCall("GraceVault", () =>
+        bridge.vault.authenticateBiometric({ reason: "Unlock Grace Household Vault" }),
+      )
+      try ensureAllowed(auth.verified, "Biometric verification was cancelled or failed")
+      const proven = try vault.send({ type: "unlockVault" }, by)
+      try recordVaultManagerReceipt("unlock-vault", proven)
+    },
+    effect lockVault() {
+      const by = try actorFor(session, "vault", EDITOR_ROLES)
+      try vault.send({ type: "lockVault" }, by)
+    },
+    effect readActivityLog() {
+      const by = try actorFor(session, "vault", EDITOR_ROLES)
+      if ((try vault.get()).attestation !== "AttestationVerified") try attest()
+      try ensureAllowed(canInspectAuditLog(try vault.get(), by), "This device couldn't be verified.")
+      const records = try enclave.fetchAuditChain()
+      const proven = try vault.send({ type: "inspectAuditLog" }, by)
+      try recordVaultManagerReceipt("inspect-audit-log", proven)
+      return records
+    },
+  }
+}

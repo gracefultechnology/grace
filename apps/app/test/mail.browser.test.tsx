@@ -132,7 +132,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       expect(restored.messages.map((message) => message.identity)).toEqual(expect.arrayContaining(box.messages.map((message) => message.identity)));
     },
     workspaceEvent: (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => desk.send(event, sentBy("Person"))))),
-    browserTabs: () => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => Effect.map(desk.get(), (w) => w.browser.tabs.map((tab) => [tab.id, tabUrl(tab), tab.manualSignIn])))),
+    browserTabs: () => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => Effect.map(desk.get(), (w) => w.browser.tabs.map((tab) => [tab.id, tabUrl(tab), tab.privateField])))),
     pendingLink: (account: number) => runtime.runPromise(Effect.gen(function*() {
       const shelf = yield* Instances;
       const box = yield* shelf.mail(account);
@@ -503,41 +503,45 @@ it("See all my email in one place", async () => {
 
   await click(page.getByRole("button", { name: "Close Email" }));
   await expect.element(card).toHaveAccessibleDescription(/Your Riverside Power bill is ready/);
-  await click(page.getByRole("button", { name: "Page 2", exact: true }));
-  await click(page.getByRole("button", { name: /^Files/ }));
-  await expect.element(page.getByText("Sign in to see your files")).toBeVisible();
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await expect.element(page.getByText("Sign in to see your photos")).toBeVisible();
   await changeSession(true);
   const piano = page.getByRole("button", { name: "Piano.png", exact: true });
   await expect.element(piano).toBeVisible();
   await click(piano);
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toHaveAttribute("src", expect.stringMatching(png));
   await changeSession(false);
-  await expect.element(page.getByText("Sign in to see your files")).toBeVisible();
+  await expect.element(page.getByText("Sign in to see your photos")).toBeVisible();
   await expect.element(page.getByRole("img", { name: "Piano.png" })).not.toBeInTheDocument();
   await changeSession(true);
   await expect.element(piano).toBeVisible();
-  // spec/app/files.md, "Sharing a photo opens a draft without sending it"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/email.md, "Back and Close keep a composer worth keeping and close an empty one"
+  // spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/email.md, "Back and Close keep a composer worth keeping and close an empty one"
   await expect.element(page.getByText("From Ruth · Lunch on Sunday?")).toBeVisible();
-  await click(page.getByRole("radio", { name: "Documents" }));
+  await click(page.getByRole("button", { name: "Close Photos" }));
+  await click(page.getByRole("button", { name: "Page 4", exact: true }));
+  await click(page.getByRole("button", { name: /^Documents/ }));
   await expect.element(page.getByText(/^From Main St Clinic · Saved /)).toBeVisible();
-  await click(page.getByRole("radio", { name: "Photos" }));
-  await click(piano);
+  await click(page.getByRole("button", { name: "Close Documents" }));
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
   const share = page.getByRole("button", { name: "Share" });
   const recipients = page.getByRole("heading", { name: "Who is it to?" });
-  await expect.element(share).toBeVisible();
-  await click(share);
-  // spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"
-  await expect.element(recipients).toBeVisible();
+  const openPhotoEmailCompose = async () => {
+    await click(page.getByRole("button", { name: /^Photos/ }));
+    await click(piano);
+    await expect.element(share).toBeVisible();
+    await click(share);
+    await click(page.getByRole("button", { name: "Email it to someone else" }));
+    // spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"
+    await expect.element(recipients).toBeVisible();
+  };
+  await openPhotoEmailCompose();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
   await expect.element(page.getByText("Email discarded")).toBeVisible();
   await expect.element(row("Inbox")).toHaveAttribute("aria-current", "page");
   await click(page.getByRole("button", { name: "Close Email" }));
-  await click(page.getByRole("button", { name: "Page 2", exact: true }));
-  await click(page.getByRole("button", { name: /^Files/ }));
-  await click(piano);
-  await expect.element(share).toBeVisible();
-  await click(share);
-  await expect.element(recipients).toBeVisible();
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await openPhotoEmailCompose();
   await click(page.getByRole("button", { name: "Susan" }));
   await expect.element(subject()).toHaveValue("A photo");
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toBeVisible();
@@ -1132,10 +1136,6 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   await expect.element(address).toHaveValue(target ?? "");
   const first = await browserTabs();
   expect(first.slice(0, -1)).toEqual(changedTabs);
-  await workspaceEvent({ type: "changePage", browserInput: { tag: "OpenPrivateSignIn", url: "https://utility.example" } });
-  await expect.element(page.getByRole("textbox", { name: "Private website address" })).toBeVisible();
-  const withPrivateTab = await browserTabs();
-  expect(withPrivateTab.at(-1)?.[2]).toBe(true);
   await workspaceEvent({ type: "visit", destination: "Home" });
   await openEmail();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
@@ -1147,7 +1147,7 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   await click(ordinary);
   await expect.element(address).toHaveValue(destination ?? "");
   const after = await browserTabs();
-  expect(after.slice(0, -1)).toEqual(withPrivateTab);
+  expect(after.slice(0, -1)).toEqual(first);
   expect(after.at(-1)).toEqual([expect.any(Number), destination, false]);
   expect(await sent()).toEqual(priorMail);
 });

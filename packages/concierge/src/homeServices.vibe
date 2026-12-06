@@ -1,0 +1,364 @@
+// spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Only the person's own tap, or a caregiver's in the Companion, hires and releases the address"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"
+import { sentBy } from "./actors.auth.vibe"
+import type { Sender } from "../gen/_machine.ts"
+import { recordHomeServicesReceipt } from "./receipts.vibe"
+import {
+  detectPhiLeak,
+  platformSentBy,
+  ZoneTwoScrubberService,
+  type ScrubDecision,
+  type ZoneTwoRejected,
+} from "@repo/platform"
+import {
+  type Category,
+  type Event as HomeServiceEvent,
+  type HomeActor,
+  type Job,
+  type JobPhase,
+  Machine,
+  type PriceKind,
+  type ProAsk,
+  type ProSource,
+  Rejected as HomeServicesRejected,
+  Schemas,
+  type SecretHomeAddress,
+  type Services,
+  type ServicesGlance,
+  canPlaceVendorQuoteCall,
+  canSelectGooglePlacesVendor,
+  decodeState as decodeHomeServicesState,
+  initial as homeServicesInitial,
+  isHomeCaregiver,
+  isHomeHousehold,
+  machine,
+  servicesGlance,
+} from "../gen/concierge__homeServices.effect.vibe"
+import { placeVoiceCallAndCommit } from "./auditedMachine.vibe"
+import {
+  type OutboundVoiceError,
+  OutboundVoicePoolService,
+  type PlacedOutboundCallResult,
+} from "./outboundVoice.vibe"
+import {
+  type PlaceCandidate,
+  PlaceSearchProvider,
+  type ProviderBoundaryError,
+} from "./providers.vibe"
+
+export { HomeServicesRejected, decodeHomeServicesState, homeServicesInitial, isHomeCaregiver, isHomeHousehold, servicesGlance }
+export type {
+  Category,
+  HomeActor,
+  Job,
+  JobPhase,
+  PriceKind,
+  ProAsk,
+  ProSource,
+  SecretHomeAddress,
+  Services,
+  ServicesGlance,
+}
+
+export error HomeServiceBoundaryBlocked {
+  reason: ScrubDecision | "AddressLeakInQuoteSummary" | "NoPlaceCandidatesFound"
+  detail: string
+}
+
+export type HazardKind = Services["openProblems"][number]
+
+export type AskForHelpRequest = {
+  readonly jobId: string
+  readonly category: Category
+  readonly summary: string
+  readonly by: Sender<HomeActor>
+}
+
+export type SearchGooglePlacesVendorRequest = {
+  readonly jobId: string
+  readonly categoryQuery: string
+}
+
+export type SearchedGooglePlacesResult = {
+  readonly state: Services
+  readonly candidates: readonly PlaceCandidate[]
+}
+
+export type PlaceVendorQuoteCallRequest = {
+  readonly jobId: string
+  readonly proId: string
+  readonly source: ProSource
+  readonly householdId: string
+  readonly enclaveHouseholdId?: number
+  readonly kmsHouseholdId?: number
+  readonly baaExecuted?: boolean
+  readonly poolDid: string
+  readonly destinationRef: string
+  readonly by: Sender<HomeActor>
+}
+
+export type VendorQuoteCallResult = {
+  readonly state: Services
+  readonly call: PlacedOutboundCallResult
+}
+
+export type RecordVendorQuoteRequest = {
+  readonly jobId: string
+  readonly proId: string
+  readonly priceKind: PriceKind
+  readonly priceCents: number
+  readonly priceHiCents: number
+  readonly slot: number
+  readonly by: Sender<HomeActor>
+}
+
+export type RecordBookingResultRequest = {
+  readonly jobId: string
+  readonly agreed: boolean
+  readonly evidenceRef: string
+  readonly newPriceCents: number
+  readonly newSlot: number
+}
+
+export type SearchGooglePlacesError =
+  | HomeServicesRejected
+  | HomeServiceBoundaryBlocked
+  | ProviderBoundaryError
+  | ZoneTwoRejected
+
+export service HomeServicesService {
+  static readonly key = "@repo/concierge/HomeServicesService"
+  state(): Services!!
+  glance(): ServicesGlance!!
+  setUpServices(homeAddress: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>): Services!HomeServicesRejected
+  addTrustedPro(proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  askForHelp(req: AskForHelpRequest): Services!(HomeServicesRejected | HomeServiceBoundaryBlocked)
+  checkTrustedPros(jobId: string): Services!HomeServicesRejected
+  searchGooglePlaces(req: SearchGooglePlacesVendorRequest): SearchedGooglePlacesResult!SearchGooglePlacesError
+  placeVendorQuoteCall(req: PlaceVendorQuoteCallRequest): VendorQuoteCallResult!(HomeServicesRejected | HomeServiceBoundaryBlocked | OutboundVoiceError)
+  recordVendorQuote(req: RecordVendorQuoteRequest): Services!HomeServicesRejected
+  recordNoQuote(jobId: string, proId: string, saidNo: boolean, by: Sender<HomeActor>): Services!HomeServicesRejected
+  markNoneFound(jobId: string): Services!HomeServicesRejected
+  askAPerson(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  requestHireCoSign(jobId: string, proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  approveVendorQuote(jobId: string, proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  declineVendorQuote(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  releaseAddressAndDispatch(jobId: string, proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  recordBookingResult(req: RecordBookingResultRequest): Services!HomeServicesRejected
+  markArrived(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  completeService(jobId: string, invoiceRef: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  reportNoShow(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  offerOtherPrices(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  cancelService(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  recordCancelResult(jobId: string, confirmed: boolean): Services!HomeServicesRejected
+  observeHomeProblem(kind: HazardKind, open: boolean): Services!HomeServicesRejected
+}
+
+function jobOf(s: Services, jobId: string): Job | undefined {
+  return s.jobs.find((j) => j.id === jobId)
+}
+
+export const homeServicesFromMachine = Layer.effect(
+  HomeServicesService,
+  effect {
+    const homeMachine = try Machine
+    const places = try PlaceSearchProvider
+    const voicePool = try OutboundVoicePoolService
+    const scrubber = try ZoneTwoScrubberService
+    const gate = try Semaphore.make(1)
+    let lastAddressLower = ""
+
+    effect function send(event: HomeServiceEvent, by: Sender<HomeActor>) {
+      return try gate.withPermits(1)(effect {
+        const proven = try homeMachine.send<HomeServiceEvent>(event, by)
+        if (event.type === "releaseAddressAndDispatch") {
+          try recordHomeServicesReceipt("home-service-dispatch", proven)
+        } else if (event.type === "cancelService") {
+          try recordHomeServicesReceipt("home-service-cancel", proven)
+        }
+        return proven
+      })
+    }
+
+    return {
+      effect state() {
+        return try homeMachine.get()
+      },
+      effect glance() {
+        return servicesGlance(try homeMachine.get())
+      },
+      effect setUpServices(homeAddress: string, by: Sender<HomeActor>) {
+        const next = try send(
+          { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(Schemas.SecretHomeAddress)(homeAddress) },
+          by,
+        )
+        lastAddressLower = homeAddress.trim().toLowerCase()
+        return next
+      },
+      effect setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>) {
+        return try send({ type: "setServiceCap", serviceCapCents, askEveryTime }, by)
+      },
+      effect addTrustedPro(proId: string, by: Sender<HomeActor>) {
+        return try send({ type: "addTrustedPro", proId: proId.trim() }, by)
+      },
+      effect askForHelp(req: AskForHelpRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const summary = req.summary.trim()
+            if (detectPhiLeak(summary)) {
+              throw new HomeServiceBoundaryBlocked({
+                reason: "BlockedPhiDetected",
+                detail: "The job summary must contain zero PHI",
+              })
+            }
+            if (lastAddressLower !== "" && summary.toLowerCase().includes(lastAddressLower)) {
+              throw new HomeServiceBoundaryBlocked({
+                reason: "AddressLeakInQuoteSummary",
+                detail: "The street address stays withheld until a hire",
+              })
+            }
+            return try homeMachine.send<HomeServiceEvent>({ type: "askForHelp", jobId: req.jobId, category: req.category, summary }, req.by)
+          },
+        )
+      },
+      effect checkTrustedPros(jobId: string) {
+        return try send({ type: "checkTrustedPros", jobId }, sentBy("ConciergeAgent"))
+      },
+      effect searchGooglePlaces(req: SearchGooglePlacesVendorRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const current = try homeMachine.get()
+            if (!canSelectGooglePlacesVendor(current, req.jobId, "ConciergeAgent")) {
+              try homeMachine.send<HomeServiceEvent>({ type: "selectGooglePlacesVendor", jobId: req.jobId }, sentBy("ConciergeAgent"))
+            }
+            const cleanQuery = req.categoryQuery.trim()
+            const { step: scrubbed, projected } = try scrubber.scrubAndProject({
+              vendor: "GooglePlacesVendor",
+              fieldKind: "PlaceCategoryQueryField",
+              rawPayload: { placeCategoryQuery: cleanQuery },
+              by: platformSentBy("ConciergeBroker"),
+            })
+            if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
+              throw new HomeServiceBoundaryBlocked({
+                reason: projected.ok ? scrubbed.state.lastDecision : projected.decision,
+                detail: projected.ok ? "Google Places query blocked by Zone-2 PHI scrubber" : projected.detail,
+              })
+            }
+            uninterruptible {
+              const candidates = try places.searchCategory(cleanQuery)
+              if (candidates.length === 0) {
+                throw new HomeServiceBoundaryBlocked({
+                  reason: "NoPlaceCandidatesFound",
+                  detail: "Google Places returned no vetted vendor candidates",
+                })
+              }
+              const state = try homeMachine.send<HomeServiceEvent>({ type: "selectGooglePlacesVendor", jobId: req.jobId }, sentBy("ConciergeAgent"))
+              return { state, candidates: candidates.slice(0, 3) }
+            }
+          },
+        )
+      },
+      effect placeVendorQuoteCall(req: PlaceVendorQuoteCallRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const current = try homeMachine.get()
+            const event = { type: "placeVendorQuoteCall" as const, jobId: req.jobId, proId: req.proId.trim(), source: req.source }
+            const job = jobOf(current, req.jobId)
+            if (job === undefined || !canPlaceVendorQuoteCall(current, req.jobId, event.proId, req.source, req.by)) {
+              try homeMachine.send<HomeServiceEvent>(event, req.by)
+              throw new HomeServiceBoundaryBlocked({ reason: "NoPlaceCandidatesFound", detail: "The quote call cannot be placed now" })
+            }
+            const { call, committed: state } = try placeVoiceCallAndCommit(
+              voicePool,
+              {
+                householdId: req.householdId,
+                ...(req.enclaveHouseholdId === undefined ? {} : { enclaveHouseholdId: req.enclaveHouseholdId }),
+                ...(req.kmsHouseholdId === undefined ? {} : { kmsHouseholdId: req.kmsHouseholdId }),
+                ...(req.baaExecuted === undefined ? {} : { baaExecuted: req.baaExecuted }),
+                poolDid: req.poolDid,
+                destinationRef: req.destinationRef,
+                brandedReason: "Home Service Quote Request",
+                phiDetail: "",
+                by: sentBy("ConciergeAi"),
+              },
+              () => homeMachine.send<HomeServiceEvent>(event, req.by),
+            )
+            return { state, call }
+          },
+        )
+      },
+      effect recordVendorQuote(req: RecordVendorQuoteRequest) {
+        return try send(
+          {
+            type: "recordVendorQuote",
+            jobId: req.jobId,
+            proId: req.proId,
+            priceKind: req.priceKind,
+            priceCents: req.priceCents,
+            priceHiCents: req.priceHiCents,
+            slot: req.slot,
+          },
+          req.by,
+        )
+      },
+      effect recordNoQuote(jobId: string, proId: string, saidNo: boolean, by: Sender<HomeActor>) {
+        return try send({ type: "recordNoQuote", jobId, proId, saidNo }, by)
+      },
+      effect markNoneFound(jobId: string) {
+        return try send({ type: "markNoneFound", jobId }, sentBy("ConciergeAgent"))
+      },
+      effect askAPerson(jobId: string, by: Sender<HomeActor>) {
+        return try send({ type: "askAPerson", jobId }, by)
+      },
+      effect requestHireCoSign(jobId: string, proId: string, by: Sender<HomeActor>) {
+        return try send({ type: "requestHireCoSign", jobId, proId }, by)
+      },
+      effect approveVendorQuote(jobId: string, proId: string, by: Sender<HomeActor>) {
+        return try send({ type: "approveVendorQuote", jobId, proId }, by)
+      },
+      effect declineVendorQuote(jobId: string, by: Sender<HomeActor>) {
+        return try send({ type: "declineVendorQuote", jobId }, by)
+      },
+      effect releaseAddressAndDispatch(jobId: string, proId: string, by: Sender<HomeActor>) {
+        return try send({ type: "releaseAddressAndDispatch", jobId, proId }, by)
+      },
+      effect recordBookingResult(req: RecordBookingResultRequest) {
+        return try send(
+          {
+            type: "recordBookingResult",
+            jobId: req.jobId,
+            agreed: req.agreed,
+            evidenceRef: req.evidenceRef.trim(),
+            newPriceCents: req.newPriceCents,
+            newSlot: req.newSlot,
+          },
+          sentBy("ConciergeAgent"),
+        )
+      },
+      effect markArrived(jobId: string, by: Sender<HomeActor>) {
+        return try send({ type: "markArrived", jobId }, by)
+      },
+      effect completeService(jobId: string, invoiceRef: string, by: Sender<HomeActor>) {
+        return try send({ type: "completeService", jobId, invoiceRef: invoiceRef.trim() }, by)
+      },
+      effect reportNoShow(jobId: string, by: Sender<HomeActor>) {
+        return try send({ type: "reportNoShow", jobId }, by)
+      },
+      effect offerOtherPrices(jobId: string, by: Sender<HomeActor>) {
+        return try send({ type: "offerOtherPrices", jobId }, by)
+      },
+      effect cancelService(jobId: string, by: Sender<HomeActor>) {
+        return try send({ type: "cancelService", jobId }, by)
+      },
+      effect recordCancelResult(jobId: string, confirmed: boolean) {
+        return try send({ type: "recordCancelResult", jobId, confirmed }, sentBy("ConciergeAgent"))
+      },
+      effect observeHomeProblem(kind: HazardKind, open: boolean) {
+        return try send({ type: "observeHomeProblem", kind, open }, sentBy("CareCircleRelay"))
+      },
+    }
+  },
+)
+
+export const homeServicesLive = (start: Services = homeServicesInitial) =>
+  Layer.provide(homeServicesFromMachine, machine(start))

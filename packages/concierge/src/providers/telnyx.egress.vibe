@@ -1,0 +1,24 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+import { declassifyToTelnyxHeader, type SecretTelnyxApiKey } from "../../gen/concierge__outboundVoice.effect.vibe"
+import { postBearerJson, postTelnyxDial } from "../providerHttp.ts"
+
+export function sendTelnyxDial(
+  apiUrl: string,
+  apiKey: SecretTelnyxApiKey,
+  payload: Readonly<Record<string, unknown>>,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<string> {
+  return postTelnyxDial({ apiUrl, apiKey: declassifyToTelnyxHeader(apiKey) }, payload, timeoutMs, fetchImpl)
+}
+
+export function sendTelnyxAction(
+  apiUrl: string,
+  apiKey: SecretTelnyxApiKey,
+  endpointPath: string,
+  payload: Readonly<Record<string, unknown>>,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+): Promise<unknown> {
+  return postBearerJson({ apiUrl, apiKey: declassifyToTelnyxHeader(apiKey) }, endpointPath, payload, timeoutMs, fetchImpl)
+}

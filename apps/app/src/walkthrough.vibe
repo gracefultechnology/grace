@@ -1,4 +1,4 @@
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Review and authorize the exact payment"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
 import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
 import type { ValidBill } from "../gen/app__billKind.effect.vibe"
@@ -11,8 +11,7 @@ import { captureWebsiteCommand, convertPreparedReview, fillPermitted, journaledT
 import { factsFit, standing, termsFit, validWalkthroughFacts, type ValidWalkthroughFacts, type WalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import {
   Machine as Workspaces,
-  canApproveCommitment,
-  canApproveSpokenCommitment,
+  canConfirmCommitment,
   canBeginOnCurrentPage,
   canContinueTask,
   canObserve,
@@ -103,7 +102,7 @@ export service Walkthrough {
   dismissBlocker(target: string): WalkthroughStepOutcome!!
   continueTask(): boolean!!
   stageCommitment(review: CommitWalkthroughReview): boolean!!
-  approveCommitment(token?: number, text?: string): boolean!!
+  approveCommitment(): boolean!!
   declineCommitment(): boolean!!
   checkCommitmentOutcome(): boolean!!
   retryCommitmentSave(): boolean!!
@@ -346,43 +345,6 @@ effect function retryStaleStep(input: {
     selector: freshSelector,
     followableAnchor: isFollowableTopFrameAnchor(freshElement, freshSummary.url, input.allowedOrigins),
   }
-}
-
-effect function retryStaleCommit(input: {
-  readonly deps: WalkthroughDeps
-  readonly id: PageId
-  readonly pending: PendingCommitTarget
-  readonly grantId: string
-  readonly allowedOrigins: readonly string[]
-}): ({ readonly ok: boolean; readonly errText: string | undefined } | undefined)!! {
-  const freshRaw = input.deps.page.observePage(input.id) catch () => undefined
-  if (freshRaw === undefined || freshRaw.documentId !== input.pending.documentId) return undefined
-  const freshSummary = summarizeRedactedPage(freshRaw, input.pending.url)
-  if (freshSummary.origin !== input.pending.origin) return undefined
-  const matched = freshRaw.result.elements.find((item) => item.targetSelector === input.pending.selector)
-  if (matched === undefined || matched.disabled === true) return undefined
-  if (!freshSummary.targets.some((item) => item.id === matched.id && item.inReach)) return undefined
-  const freshExpiresAt = (try Clock.currentTimeMillis) + 15000
-  const retryCommand: PageActionCommand = {
-    subaction: "click",
-    snapshotId: freshSummary.snapshotId,
-    nodeId: matched.id,
-    taskPolicy: {
-      origin: input.pending.origin,
-      allowedOrigins: [...input.allowedOrigins],
-      allowSameSiteSubdomains: true,
-      maxConsequence: "stage",
-      expectedSelector: input.pending.selector,
-      expiresAt: freshExpiresAt,
-      assistantName: "Grace",
-      commitGrant: { grantId: input.grantId, selector: input.pending.selector, expiresAt: freshExpiresAt },
-      targets: [{ selector: input.pending.selector, action: "click" }],
-    },
-  }
-  try Ref.set(input.deps.lastObservation, freshRaw)
-  try Ref.set(input.deps.lastSummary, freshSummary)
-  const retried = input.deps.page.executePage(input.id, input.pending.documentId, retryCommand) catch () => undefined
-  return actionOutcome(retried)
 }
 
 type ObservedElement = LinkObservation["result"]["elements"][number]
@@ -1163,51 +1125,6 @@ function isUnsubmittedIntermediatePage(after: RedactedPageSummary, visible: stri
   if (!hasPositive && after.controls.some((control) => control.inReach && prePaymentControlPattern.test(control.label))) return true
   return !hasPositive && after.controls.some((control) => control.consequence === "Commit" && control.inReach)
 }
-
-function isCommitmentOutcomeSettled(
-  after: RedactedPageSummary,
-  rawText: string,
-  pending: PendingCommitTarget,
-  preHeading: string,
-  preUrl: string,
-): boolean {
-  const visible = outcomeVisibleText(after, rawText)
-  if (failureOutcomePattern.test(visible)) return true
-  const headingTrimmed = after.primaryHeading.trim()
-  const hasRef = referencePattern.test(visible) || structuredCodePattern.test(visible)
-  if (hasRef && !headingTrimmed.endsWith("?")) return true
-  const hasPositive = scheduledOutcomePattern.test(visible) || positiveOutcomePattern.test(visible)
-  const headingChanged = headingTrimmed !== "" && !headingTrimmed.endsWith("?") &&
-    (preHeading.trim() === "" || headingTrimmed.toLowerCase() !== preHeading.trim().toLowerCase())
-  const urlChanged = preUrl !== "" && after.url !== preUrl
-  const docChanged = after.documentId !== pending.documentId
-  if (isUnsubmittedIntermediatePage(after, visible, hasRef, hasPositive)) {
-    return urlChanged || docChanged || headingChanged
-  }
-  if (headingChanged && (hasPositive || urlChanged || docChanged)) return true
-  if ((urlChanged || docChanged) && hasPositive && !headingTrimmed.endsWith("?")) return true
-  return false
-}
-
-effect function waitForCommitmentOutcome(
-  deps: WalkthroughDeps,
-  pending: PendingCommitTarget,
-  preHeading: string,
-  preUrl: string,
-): (RedactedPageSummary | undefined)!! {
-  let latest = try observeCurrent(deps)
-  for (let attempt = 0; attempt < 14; attempt++) {
-    const raw = try Ref.get(deps.lastObservation)
-    if (latest !== undefined && isCommitmentOutcomeSettled(latest, raw?.result.text ?? "", pending, preHeading, preUrl)) {
-      return latest
-    }
-    try sleep("150 millis")
-    const next = try observeCurrent(deps)
-    if (next !== undefined) latest = next
-  }
-  return latest
-}
-
 function stripDuplicateReference(text: string, reference: string): string {
   const ref = reference.trim()
   if (ref === "" || !text.includes(ref)) return text
@@ -1432,7 +1349,9 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   if (readBack === undefined) return false
   const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens: commitmentTokensOf(readBack.state), succeeded: true }, sentBy("Store")) catch () => undefined
   if (journaled === undefined) return false
-  const linked = journaledTaskAttempt(handed.state, journaled.state, { task: journaled.state.commitmentTask, transfer })
+  const checked = deps.workspace.send({ type: "checkSusansOk", commitmentTokens: commitmentTokensOf(journaled.state), coSignRequired: false }, sentBy("Host")) catch () => undefined
+  if (checked === undefined) return false
+  const linked = journaledTaskAttempt(handed.state, checked.state, { task: checked.state.commitmentTask, transfer })
   try Ref.set(deps.progress, linked)
   if (linked.tag !== "Following") return false
   try Ref.set(deps.lastReview, review)
@@ -1452,99 +1371,34 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   return true
 }
 
-effect function approveTaskCommitment(deps: WalkthroughDeps, token?: number, text?: string): boolean!! {
+effect function approveTaskCommitment(deps: WalkthroughDeps): boolean!! {
   const startedAt = try Clock.currentTimeMillis
-  let w0 = try deps.workspace.get()
-  if (w0.commitment.stage === "Guarded" && !w0.commitment.fresh && !w0.commitment.dispatched) {
-    const priorReview = try Ref.get(deps.lastReview)
-    const pendingBefore = try Ref.get(deps.pendingCommit)
-    const fresh = try observeCurrent(deps)
-    const stillThere = fresh !== undefined && pendingBefore !== undefined && fresh.documentId === pendingBefore.documentId &&
-      fresh.targets.some((item) => item.id === pendingBefore.targetId && item.inReach)
-    if (priorReview !== undefined && stillThere && (try stageTaskCommitment(deps, priorReview))) {
-      w0 = try deps.workspace.get()
-    }
-  }
+  const w0 = try deps.workspace.get()
   const tokens = commitmentTokensOf(w0)
-  const spoken = token === undefined ? undefined : { token, text: text ?? "approve", owner: "HumanAudio" as const, complete: true, approves: true, correction: false }
-  const approved = canApproveCommitment(w0, tokens, "Person")
-    ? (deps.workspace.send({ type: "approveCommitment", commitmentTokens: tokens }, sentBy("Person")) catch () => undefined)
-    : spoken !== undefined && canApproveSpokenCommitment(w0, tokens, spoken, "Person")
-      ? (deps.workspace.send({ type: "approveSpokenCommitment", commitmentTokens: tokens, spoken }, sentBy("Person")) catch () => undefined)
-      : undefined
-  if (approved === undefined) return false
-  const submitted = deps.workspace.send({
-    type: "submitCommitment",
-    commitmentTokens: commitmentTokensOf(approved.state),
-  }, sentBy("Actuator")) catch () => undefined
-  const emitted = submitted?.out[0]
-  if (submitted === undefined || emitted === undefined || !currentEffect(submitted.state, emitted, "Actuator")) {
-    return false
-  }
-  try recordWorkspaceReceipt("submit-commitment", submitted)
-  const pending = try Ref.getAndSet(deps.pendingCommit, undefined)
-  if (pending === undefined) return false
-  const expiresAt = (try Clock.currentTimeMillis) + 15000
-  const grantId = `grant-${submitted.state.commitment.revision}-${submitted.state.commitment.attempt}-${startedAt}`
-  const tab = activeTab(submitted.state.browser)
-  const id = PageId.make(`tab-${tab.id}`)
-  const commitAllowedOrigins = [...new Set([pending.origin, ...pending.allowedOrigins].filter((item) => item.length > 0))]
-  const command: PageActionCommand = {
-    subaction: "click",
-    snapshotId: pending.snapshotId,
-    nodeId: pending.targetId,
-    taskPolicy: {
-      origin: pending.origin,
-      allowedOrigins: commitAllowedOrigins,
-      allowSameSiteSubdomains: true,
-      maxConsequence: "stage",
-      expectedSelector: pending.selector,
-      expiresAt,
-      assistantName: "Grace",
-      commitGrant: { grantId, selector: pending.selector, expiresAt },
-      targets: [{ selector: pending.selector, action: "click" }],
-    },
-  }
-  const preSummary = try Ref.get(deps.lastSummary)
-  const preHeading = preSummary?.primaryHeading || pending.heading
-  const preUrl = preSummary?.url || pending.url
-  const execution = deps.page.executePage(id, pending.documentId, command) catch () => undefined
-  let { ok, errText } = actionOutcome(execution)
-  if (!ok && isStaleRefError(errText)) {
-    const recovered = try retryStaleCommit({
-      deps,
-      id,
-      pending,
-      grantId,
-      allowedOrigins: commitAllowedOrigins,
-    })
-    if (recovered !== undefined) {
-      ok = recovered.ok
-      errText = recovered.errText
-    }
-  }
-  if (ok) try waitForNavigationSettle(deps, true)
-  const after = ok ? (try waitForCommitmentOutcome(deps, pending, preHeading, preUrl)) : undefined
-  if (ok) try recordObservedCommitmentOutcome(deps, after, pending)
-  const summary = after ?? (try Ref.get(deps.lastSummary))
+  const confirmed = canConfirmCommitment(w0, tokens, false, "Person")
+    ? (deps.workspace.receive({ type: "confirmCommitment", commitmentTokens: tokens, hasCorrection: false }, sentBy("Person")) catch () => undefined)
+    : undefined
+  if (confirmed !== undefined) try recordWorkspaceReceipt("submit-commitment", confirmed)
+  const pending = try Ref.get(deps.pendingCommit)
+  const summary = try Ref.get(deps.lastSummary)
   try recordTrace(deps, {
     step: (try Ref.get(deps.trace)).length + 1,
     timestamp: new Date(startedAt).toISOString(),
-    urlOriginPath: originPathOf(summary?.url ?? pending.origin),
+    urlOriginPath: originPathOf(summary?.url ?? pending?.origin ?? ""),
     domRevision: summary?.domRevision ?? 0,
     candidateCount: summary?.controls.length ?? 0,
     blockerKinds: summary ? summary.blockers.map((b) => b.kind) : [],
     darkPatternFlags: summary ? [...summary.darkPatternWarnings] : [],
     action: "approveCommitment",
-    targetRef: pending.targetId,
-    ...(pending.label ? { targetLabel: pending.label } : {}),
+    ...(pending ? { targetRef: pending.targetId } : {}),
+    ...(pending?.label ? { targetLabel: pending.label } : {}),
     consequence: "Commit",
-    gateVerdict: ok && after !== undefined ? "allowed" : "refused",
-    readbackVerified: ok && after !== undefined,
-    ...(ok && after !== undefined ? {} : { reason: errText ?? "Approved commitment execution failed." }),
+    gateVerdict: confirmed !== undefined ? "allowed" : "refused",
+    readbackVerified: false,
+    ...(confirmed !== undefined ? {} : { reason: "Her yes did not match the current read-back." }),
     latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
   })
-  return ok && after !== undefined
+  return confirmed !== undefined
 }
 
 export const walkthrough = Layer.provide(
@@ -1597,7 +1451,7 @@ export const walkthrough = Layer.provide(
         return observed !== undefined && (ready.execution.phase !== before.execution.phase || ready.assistant.activity !== before.assistant.activity)
       },
       stageCommitment: (review) => stageTaskCommitment(deps, review),
-      approveCommitment: (token, text) => approveTaskCommitment(deps, token, text),
+      approveCommitment: () => approveTaskCommitment(deps),
       declineCommitment: effect () => {
         try Ref.set(deps.pendingCommit, undefined)
         try Ref.set(deps.lastReview, undefined)

@@ -30,7 +30,7 @@ export function createAppRuntime(native: boolean): Runtime {
       vault: desktop.vault ?? passwordClient,
       files: desktop.files,
       account: desktop.account,
-      openPrivateVerificationApp: privateView ? (input) => privateView.openVerificationApp(input) : undefined,
+      privateView,
     }));
   }
   return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, agent: agentPlugin, vault: passwordClient }));

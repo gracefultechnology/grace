@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "grace-cloud-local",
-  "main": "dist/src/worker.js",
+  "main": "dist/bundle/worker.mjs",
   "compatibility_date": "2026-11-17",
   "compatibility_flags": [
     "nodejs_compat"

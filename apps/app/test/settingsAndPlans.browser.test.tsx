@@ -15,11 +15,11 @@ import { createAppRuntime } from "../src/runtime.ts";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
-import { AccountActions, apiOrigin } from "../src/graceAccount.vibe";
+import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import { client, modelTurns, otherPassword, outage, reply, script, signIn } from "./cloud.vibe";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, mount, signInToGrace, tapHomeCalendar, tabletView } from "./screen.tsx";
-import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, hello, revealAndEditPassword, routedControls, sentTurn, signInPrivately, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, hello, revealAndEditPassword, routedControls, sentTurn, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -260,9 +260,9 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await mount(runtime);
   await signInToGrace(runtime);
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
-    workspace.send({ type: "chooseHomePage", page: "FilesCard" }, sentBy("Person")))));
+    workspace.send({ type: "chooseHomePage", page: "PhotosAndMusic" }, sentBy("Person")))));
   await expect.poll(() => document.querySelector(`img[alt="${photo.name}"]`)).not.toBeNull();
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Files\b/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Photos\b/ })));
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Garden.jpg");
   await tap("Delete");
@@ -270,11 +270,12 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("img", { name: photo.name })).toBeVisible();
   await tap("Try again");
   await expect.poll(() => removals).toEqual([photo.id, photo.id]);
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
   expect(page.getByRole("button", { name: photo.name }).query()).toBeNull();
 
   const handoff = () => act(() => { incoming = request; notify(); return Promise.resolve(); });
-  await tap("Close Files");
+  await tap("Close Photos");
+  await tap("Page 3");
   await expect.element(page.getByText("No photos yet")).toBeVisible();
   await handoff();
   await tap("Cancel");
@@ -284,10 +285,10 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("status").filter({ hasText: "The attachment couldn’t be saved." })).toBeVisible();
   expect(entries).toEqual([]);
   await tap("Save attachment");
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   await handoff();
   await tap("Save attachment");
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   expect(entries).toEqual([attachment]);
   expect(transfers).toEqual([request, request, request]);
 });
@@ -358,10 +359,14 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).not.toBeInTheDocument();
   await swipe("left");
   await expect.element(page.getByRole("button", { name: "Page 3", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: /^Files\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Photos\b/ })).toBeVisible();
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 5", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
   await swipe("right");
-  await expect.element(filesPage).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
   await act(() => userEvent.click(page.getByRole("button", { name: "More apps" })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
@@ -371,84 +376,6 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await act(() => userEvent.type(draft, "Open passwords"));
   await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
-});
-
-it('Use private sign-in in the standalone browser (spec/app/browser.md, "Story: Sign in privately on a website")', async () => {
-  // spec/app/browserControls.md, "A new-mail hint belongs to one approved private visit"
-  const native = fakePlugin();
-  const cloud = inject("cloud");
-  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
-  const headers = { Authorization: `Bearer ${secret}` };
-  const status = await fetch(new URL("/api/v1/eliza/google/status", cloud), { headers });
-  const connected = Schema.decodeUnknownSync(Schema.Struct({ connectionId: Schema.String, identity: Schema.Struct({ email: Schema.String }) }))(await status.json());
-  const account = { id: "sign-in-help-owner", email: connected.identity.email };
-  const browserFetch = window.fetch.bind(window);
-  const deliver = async (subject: string) => {
-    const delivered = await browserFetch(new URL("/fake/gmail/incoming", cloud), {
-      method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ to: account.email, from: "Synthetic delivery", fromEmail: "arrivals@grace.test",
-        subject, body: "Your appointment details are available." }),
-    });
-    expect(delivered.ok).toBe(true);
-  };
-  const grant = connected.connectionId;
-  const configuredApi: unknown = apiOrigin;
-  const api = typeof configuredApi === "string" && configuredApi ? new URL(configuredApi, window.location.href).origin : window.location.origin;
-  const requests: { grant: string | null; since: string | null; arrived: boolean; cursor: string }[] = [];
-  const provider = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-    if (url.origin !== api) return browserFetch(input, init);
-    switch (url.pathname) {
-      case "/api/auth/session": return Response.json({ account });
-      case "/api/v1/billing/limits": return Response.json(browserBillingSnapshot());
-      case "/api/v1/eliza/google/status": return Response.json({
-        accountId: account.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true,
-        identity: { email: account.email }, connectionId: grant, grantedCapabilities: ["google.gmail.triage"],
-      });
-      case "/api/v1/eliza/google/gmail/triage": {
-        const search = new URL("/api/v1/eliza/google/gmail/search", cloud);
-        search.searchParams.set("query", "in:inbox");
-        search.searchParams.set("grantId", grant);
-        const result = await browserFetch(search, { headers, signal: init?.signal });
-        if (!result.ok) return result;
-        const inbox = Schema.decodeUnknownSync(Schema.Struct({
-          messages: Schema.Array(Schema.Unknown), nextPageToken: Schema.NullOr(Schema.String),
-        }))(await result.json());
-        return Response.json({ accountId: account.id, ...inbox });
-      }
-      case "/api/v1/eliza/google/gmail/inbox-v1/arrival": {
-        expect(init?.method).toBe("GET");
-        expect(init?.body).toBeUndefined();
-        const result = await browserFetch(new URL(url.pathname + url.search, cloud), { headers, signal: init?.signal });
-        if (!result.ok) return result;
-        const { arrived, cursor } = Schema.decodeUnknownSync(Schema.Struct({ arrived: Schema.Boolean, cursor: Schema.String }))(await result.json());
-        requests.push({ grant: url.searchParams.get("grantId"), since: url.searchParams.get("cursor"), arrived, cursor });
-        return Response.json({ arrived, cursor });
-      }
-      default: return url.pathname.startsWith("/api/") ? new Response(null, { status: 404 }) : browserFetch(input, init);
-    }
-  });
-  try {
-    await deliver("Already delivered to Grace Email");
-    await signInPrivately(native, async (field, text) => {
-      await act(() => userEvent.clear(field));
-      await act(() => userEvent.type(field, text));
-    }, { native: false }, async () => {
-      await expect.poll(() => requests.some(({ since, arrived }) => since !== null && !arrived), { timeout: 12000 }).toBe(true);
-      await expect.element(page.getByRole("status").filter({ hasText: "Watching for new mail in your connected inbox." })).toBeVisible();
-      expect(page.getByText("New mail arrived", { exact: true }).query()).toBeNull();
-      await deliver("Ordinary inbox arrival");
-    });
-    const baseline = requests[0]?.cursor;
-    expect(requests.map(({ grant }) => grant)).toEqual(requests.map(() => grant));
-    expect(requests.map(({ since, arrived }) => ({ since, arrived }))).toEqual([
-      { since: null, arrived: false }, { since: null, arrived: false },
-      { since: baseline, arrived: false }, { since: baseline, arrived: true },
-    ]);
-    expect(requests.at(-1)?.cursor).not.toBe(baseline);
-  } finally {
-    provider.mockRestore();
-  }
 });
 
 const passwordBackupApproval = {
@@ -677,6 +604,8 @@ it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk
     expect(await switching).toBe(true);
   });
 }, 60000);
+
+
 
 it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async () => {
   // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
@@ -1015,8 +944,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     await routeTo(page.getByRole("region", { name: "Review read plan" }));
     if (button("Collapse").query()) await tap(button("Collapse"));
     await tap(button("Start read plan"));
-    await tap(button("Allow Grace to read this browser"));
-    await tap(button("Resume Grace"));
+    await routeTo(page.getByRole("region", { name: "Task plan" }));
 
     browserCookieOwner = firstOwner;
     const guide = button("Show me the link");
@@ -1056,7 +984,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     const pending = runtime.runPromise(Effect.flatMap(Conversation, (conversation) => conversation.checkGuidedRead()));
     try {
       await Effect.runPromise(probing.await);
-      await tap(button("Turn off browser reading"));
+      await tap(button("Close Grace"));
     } finally {
       resumeProbe.openUnsafe();
     }
@@ -1064,7 +992,8 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     expect(await receipts()).toEqual([]);
 
     privatePage = false;
-    await tap(button("Allow Grace to read this browser"));
+    await tap(button("Ask Grace"));
+    if (button("Collapse").query()) await tap(button("Collapse"));
     await tap(button("Resume Grace"));
     await tap(button("Check page"));
     await expect.poll(receipts).toEqual(["Open page: " + browserUrl]);
@@ -1155,7 +1084,6 @@ it.each(["acknowledged", "lost"] as const)('Save a separately approved appointme
     await tap(button("Internet"));
     await visitExampleSite(native);
     await tap(button("Ask Grace"));
-    await tap(button("Allow Grace to read this browser"));
     await say(start);
     await routeTo(page.getByRole("region", { name: "Review read plan" }).getByText(start, { exact: true }));
     await tap(button("Collapse"));

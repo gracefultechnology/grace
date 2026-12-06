@@ -1,0 +1,186 @@
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+import { Effect, ManagedRuntime } from "effect";
+import { act } from "react";
+import { expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
+import { application } from "../src/app.vibe";
+import { CarePlatform } from "../src/carePlatform.vibe";
+import { fakeEnclave } from "./fakeEnclave.ts";
+import { actOnScreen, mount } from "./screen.tsx";
+import "../src/main.css";
+
+actOnScreen();
+
+async function setOnline(runtime: ManagedRuntime.ManagedRuntime<Workspaces, never>) {
+  await act(() =>
+    runtime.runPromise(
+      Effect.gen(function* () {
+        const ws = yield* Workspaces;
+        const current = yield* ws.get();
+        yield* ws.send(
+          {
+            type: "setAvailability",
+            availability: {
+              connection: "Online",
+              reasoning: true,
+              microphone: current.device.microphoneAllowed,
+              observation: current.device.observationAllowed,
+            },
+          },
+          sentBy("Host"),
+        );
+      }),
+    ),
+  );
+}
+
+async function mountOnline(options?: Parameters<typeof application>[2]) {
+  const runtime = ManagedRuntime.make(application(undefined, undefined, options));
+  await mount(runtime);
+  await setOnline(runtime);
+  return runtime;
+}
+
+async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: string) {
+  await act(() => userEvent.click(page.getByRole("button", { name: `Page ${pageNumber}`, exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: cardPattern })));
+  await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
+}
+
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+it("Video calling lifecycle, RailCallTile on Home, and People who help Settings", async () => {
+  const enclave = fakeEnclave();
+  await mountOnline({ native: false, care: { enclave: enclave.client } });
+
+  await openHomeApp(2, /^Video calling\b/, "Video calling");
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Call Susan" })));
+  await expect.element(page.getByText(/Calling Susan|Ringing Susan/)).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Answer preview" })));
+  await expect.element(page.getByRole("button", { name: "End call" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Mute" })));
+  await expect.element(page.getByRole("button", { name: "Unmute" })).toBeVisible();
+
+  const rail = page.getByRole("navigation", { name: "Rail" });
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Home", exact: true })));
+  const callTile = rail.getByRole("button", { name: "Return to call with Susan" });
+  await expect.element(callTile).toBeVisible();
+  await act(() => userEvent.click(callTile));
+  await expect.element(page.getByRole("button", { name: "End call" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "End call" })));
+
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People who help" })));
+  await expect.element(page.getByText("Susan").first()).toBeVisible();
+  await expect.element(page.getByText("David")).toBeVisible();
+  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/calling")).toBe(true);
+});
+
+// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
+it("Reminders due actions, adding a reminder, and Medicine refills", async () => {
+  const runtime = await mountOnline();
+
+  await openHomeApp(2, /^Reminders\b/, "Reminders");
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "I did it" })));
+  await expect.element(page.getByText(/Done just now/).first()).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add" })));
+  await act(() => userEvent.type(page.getByLabelText("What"), "Afternoon stretch"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Save reminder" })));
+  await expect.element(page.getByText("Afternoon stretch")).toBeVisible();
+
+  const refillButtons = page.getByRole("button", { name: "Refill" });
+  await act(() => userEvent.click(refillButtons.first()));
+  await expect.element(page.getByRole("button", { name: "It came" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "It came" })));
+  const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(snap.medicines.meds[0]?.daysSupplyRemaining).toBeGreaterThan(5);
+});
+
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
+it("Music inline Home control, Music stations, and Videos playback", async () => {
+  await mountOnline();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Music", exact: true })).not.toBeInTheDocument();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
+  await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "More stations" })));
+  await expect.element(page.getByText("Calm Piano")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Music" })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
+  await expect.element(page.getByRole("region", { name: "Videos", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
+  await expect.element(page.getByRole("button", { name: "Captions on" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Captions on" })));
+  await expect.element(page.getByRole("button", { name: "Captions off" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Finish video" })));
+  await expect.element(page.getByRole("button", { name: "Watch again" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Next:/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Video call Susan" })).toBeVisible();
+});
+
+// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/files.md, "Story: Find and open something I saved"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+it("Benefits, Documents, Rides, Delivery, Services, and Home hazard sheet", async () => {
+  const enclave = fakeEnclave();
+  await mountOnline({ native: false, care: { enclave: enclave.client } });
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Documents\b/ })));
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Documents" })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Benefits\b/ })));
+  await expect.element(page.getByRole("region", { name: "Benefits", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Start the questions" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "What counts?" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Benefits" })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Rides\b/ })));
+  await expect.element(page.getByRole("region", { name: "Rides", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Check price" }).first()));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Book ride" })));
+  await expect.element(page.getByText(/Driver: Carlos/)).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides" })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Delivery\b/ })));
+  await expect.element(page.getByRole("region", { name: "Delivery", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Check out" })));
+  await expect.element(page.getByText("Your orders")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Services\b/ })));
+  await expect.element(page.getByRole("region", { name: "Services", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Hire" })));
+  await expect.element(page.getByText("Booked")).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: /Report a problem at home/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Water won’t stop" })));
+  await expect.element(page.getByText("Safety steps")).toBeVisible();
+  await expect.element(page.getByText("Susan’s phone got your message.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Services" })));
+
+  const rail = page.getByRole("navigation", { name: "Rail" });
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "What Grace remembers" })));
+  await act(() => userEvent.type(page.getByLabelText("What should Grace call you?"), "Eleanor"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Save name" })));
+  await expect.element(page.getByText("Eleanor")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
+  await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Eleanor/)).toBeVisible();
+});

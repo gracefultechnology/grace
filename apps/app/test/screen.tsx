@@ -1,4 +1,4 @@
-import { Effect, Layer, ManagedRuntime, Schema } from "effect";
+import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -6,8 +6,11 @@ import { afterAll, beforeAll, beforeEach, expect, onTestFinished } from "vitest"
 import { commands, page, userEvent } from "vitest/browser";
 import { type Accounts, allowedUse, chooseProvider, initial, type Provider, sheetResult } from "../gen/app__accounts.ts";
 import { Machine as Setup, signedInTablet } from "../gen/app__setup.effect.vibe";
+import { type Event, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
-import type { CloudLink } from "../src/conversation.vibe";
+import type { Interaction } from "../gen/app__interaction.ts";
+import { sentBy } from "../src/actors.auth.vibe";
+import { type CloudLink, Conversation, helpAsked } from "../src/conversation.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import { App } from "../src/App.tsx";
 import type { Runtime } from "../src/useApp.ts";
@@ -192,3 +195,171 @@ export async function startQaProbes(storyId: string) {
     expect(evidence?.overflowFindings.filter((item) => item.kind === "document-overflow")).toEqual([]);
   };
 }
+
+const emergencyReply = /911.*988/;
+const grace = page.getByRole("region", { name: "Grace", exact: true });
+const call911 = grace.getByRole("button", { name: "Call 911", exact: true });
+const reportFlood = grace.getByRole("button", { name: "Report a flood", exact: true });
+const floodOffer = "I can report the flood to your caregivers.";
+type ModelReply = { text: string; actions: never[] };
+
+export async function emergencyJourney(runtime: Runtime, model: { answer: (said: string, reply: ModelReply) => Promise<void>; asked: () => number; told: () => string }) {
+  const workspace = await runtime.runPromise(Workspaces);
+  const now = () => runtime.runSync(workspace.get());
+  const conversation = () => now().assistant.conversation;
+  const send = (event: Event, by: "Person" | "Host") => act(() => runtime.runPromise(Effect.asVoid(workspace.send(event, sentBy(by)))));
+  const host = (input: (token: number) => Interaction) => send({ type: "interact", input: input(conversation().generation) }, "Host");
+  const type = async (text: string) => {
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(text));
+    await act(() => userEvent.keyboard("{Enter}"));
+  };
+  const speak = (text: string) => act(() => runtime.runPromise(Effect.gen(function* () {
+    const said = yield* Conversation;
+    if (!(yield* workspace.get()).device.microphoneAllowed) yield* workspace.send(microphone(true), sentBy("Host"));
+    yield* workspace.send({ type: "talk" }, sentBy("Person"));
+    const { generation } = (yield* workspace.get()).assistant.conversation;
+    yield* said.hear({ tag: "Hear", token: generation, text, owner: "HumanAudio" });
+  })));
+  const microphone = (allowed: boolean): Event => {
+    const { connectivity, reasoningAvailable, observationAllowed } = now().device;
+    return { type: "setAvailability", availability: { connection: connectivity, reasoning: reasoningAvailable, observation: observationAllowed, microphone: allowed } };
+  };
+  const graceSaid = (words: RegExp) => expect.poll(() => conversation().messages.filter(({ author, text }) => author === "GraceMessage" && words.test(text)).length);
+  const unoffered = async () => {
+    await expect.element(reportFlood).not.toBeInTheDocument();
+    await expect.element(call911).not.toBeInTheDocument();
+  };
+  const emergency = async () => {
+    const shown = conversation().messages.filter(({ author, text }) => author === "GraceMessage" && emergencyReply.test(text)).length;
+    const asked = model.asked();
+    await type("My chest hurts");
+    await graceSaid(emergencyReply).toBe(shown + 1);
+    expect(model.asked()).toBe(asked);
+    await expect.element(call911).not.toBeInTheDocument();
+  };
+  const flood = async () => {
+    await model.answer("My basement is flooding", { text: floodOffer, actions: [] });
+    await type("My basement is flooding");
+    await expect.element(grace.getByText(floodOffer, { exact: true }).last()).toBeVisible();
+    await unoffered();
+  };
+  const secretSeen = async (secret: string) => {
+    const seen = new Set<string>();
+    const look = () => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode())
+        if (node.textContent?.includes(secret) && !node.parentElement?.closest("textarea")) seen.add("drawn");
+    };
+    const watched = new MutationObserver(look);
+    watched.observe(document.body, { subtree: true, childList: true, characterData: true });
+    onTestFinished(() => watched.disconnect());
+    runtime.runFork(Stream.runForEach(workspace.changes, ({ assistant }) => Effect.sync(() => {
+      if (JSON.stringify(assistant.conversation.messages).includes(secret)) seen.add("transcript");
+    })));
+    await runtime.runPromise(Effect.yieldNow);
+    return () => [...seen];
+  };
+  const withheld = async (secret: string, text: string, answer: RegExp, say: (text: string) => Promise<unknown>) => {
+    const seen = await secretSeen(secret);
+    const asked = model.asked();
+    const earlier = conversation();
+    const shown = earlier.messages.filter((message) => message.author === "GraceMessage" && answer.test(message.text)).length;
+    await say(text);
+    await graceSaid(answer).toBe(shown + 1);
+    await expect.element(page.getByText(answer).last()).toBeVisible();
+    expect.soft([seen(), model.asked() - asked, JSON.stringify(conversation()).includes(secret)]).toEqual([[], 0, false]);
+    await expect.element(call911).not.toBeInTheDocument();
+    const late: Interaction[] = [
+      { tag: "FinishSpeech", token: earlier.generation, played: true }, { tag: "SpeechFailure", token: earlier.generation, failure: "ServiceBusy" },
+      { tag: "Respond", token: earlier.generation, text: "Late words", isQuestion: false, answers: [], audible: true },
+    ];
+    for (const input of late) await expect(runtime.runPromise(workspace.send({ type: "interact", input }, sentBy("Host")))).rejects.toBeDefined();
+  };
+  const private911 = /I removed private information.*911.*988/;
+  const secretAfterFlood = async (secret: string, text: string, answer: RegExp, say: (text: string) => Promise<unknown>) => {
+    await flood();
+    await withheld(secret, text, answer, say);
+    await unoffered();
+  };
+  return {
+    "a speech failure": async () => {
+      await emergency();
+      await flood();
+      await host((token) => ({ tag: "SpeechFailure", token, failure: "ServiceBusy" }));
+      await unoffered();
+      await send(microphone(!now().device.microphoneAllowed), "Host");
+      await unoffered();
+    },
+    "eight seconds of silence": async () => {
+      if (!now().device.microphoneAllowed) await send(microphone(true), "Host");
+      await flood();
+      await act(() => runtime.runPromise(Effect.gen(function* () {
+        yield* workspace.send({ type: "talk" }, sentBy("Person"));
+        const { generation } = (yield* workspace.get()).assistant.conversation;
+        yield* workspace.send({ type: "interact", input: { tag: "Silence", token: generation } }, sentBy("Host"));
+      })));
+      await unoffered();
+    },
+    "a typed card number": () => secretAfterFlood("4111", "My chest hurts and my card is 4111 1111 1111 1111", emergencyReply, type),
+    "a spoken card number": () => secretAfterFlood("4111", "My chest hurts and my card is 4111 1111 1111 1111", emergencyReply, speak),
+    "repeated failure": async () => {
+      await flood();
+      await host((token) => ({ tag: "SpeechFailure", token, failure: "ServiceBusy" }));
+      await host((token) => ({ tag: "SpeechFailure", token, failure: "CannotPlay" }));
+      await unoffered();
+      await act(() => runtime.runPromise(Effect.gen(function* () {
+        yield* workspace.send({ type: "interact", input: { tag: "HostTurn", turnOrigin: "PageEvent" } }, sentBy("Host"));
+        const { generation } = (yield* workspace.get()).assistant.conversation;
+        yield* workspace.send({ type: "interact", input: { tag: "ServiceFailure", token: generation, text: "Please try again." } }, sentBy("Host"));
+      })));
+      await unoffered();
+    },
+    "a second reply": async () => {
+      await emergency();
+      await flood();
+      await model.answer("I am scared", { text: "I am here with you.", actions: [] });
+      await type("I am scared");
+      await expect.element(page.getByText("I am here with you.", { exact: true })).toBeVisible();
+      await unoffered();
+      await model.answer("What is on my calendar?", { text: "Nothing is planned today.", actions: [] });
+      await type("What is on my calendar?");
+      await expect.element(page.getByText("Nothing is planned today.", { exact: true })).toBeVisible();
+      await expect.element(reportFlood).not.toBeInTheDocument();
+      expect(model.told()).toContain("What is on my calendar?");
+      expect(model.told()).not.toContain("chest hurts");
+    },
+    "an Ask Grace answer": async () => {
+      await emergency();
+      await flood();
+      await model.answer(helpAsked, { text: "Which email do you use?", actions: [] });
+      await act(() => runtime.runPromise(Effect.flatMap(Conversation, (said) => said.help("connectEmail"))));
+      await expect.element(page.getByText("Which email do you use?", { exact: true })).toBeVisible();
+      await unoffered();
+      expect(model.told()).not.toContain("chest hurts");
+    },
+    "Stop": async () => {
+      await flood();
+      await send({ type: "interact", input: { tag: "StopVoice" } }, "Person");
+      await unoffered();
+      await act(() => runtime.runPromise(Effect.gen(function* () {
+        yield* workspace.send({ type: "interact", input: { tag: "HostTurn", turnOrigin: "PageEvent" } }, sentBy("Host"));
+        yield* workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person"));
+      })));
+      await unoffered();
+      await send({ type: "closeGrace" }, "Person");
+      await send({ type: "openGrace" }, "Person");
+      await expect.element(reportFlood).not.toBeInTheDocument();
+    },
+    "a typed secret": async () => {
+      await withheld("4821", "Everything feels so heavy these days, my PIN is 4821", private911, type);
+      await secretAfterFlood("4821", "Everything feels so heavy these days, my PIN is 4821", private911, type);
+    },
+    "a spoken secret": async () => {
+      await withheld("4821", "Everything feels so heavy these days, my PIN is 4821", private911, speak);
+      await secretAfterFlood("4821", "Everything feels so heavy these days, my PIN is 4821", private911, speak);
+    },
+  };
+}
+
+export const emergencyMoments = ["a speech failure", "eight seconds of silence", "a typed card number", "a spoken card number", "repeated failure",
+  "a second reply", "an Ask Grace answer", "Stop", "a typed secret", "a spoken secret"] as const;

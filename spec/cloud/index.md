@@ -8,6 +8,8 @@ file-scope digests, keeps inference cache credentials behind a named egress
 module, and rewrites the registered Stripe billing webhook path before
 forwarding to `@elizaos/cloud-worker`.
 
+- [Zone-1 HIPAA Enclave HTTP surface](./enclave.md)
+
 ## Domain
 
 ### Gateway actors and counters

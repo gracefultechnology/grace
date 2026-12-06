@@ -1,14 +1,16 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Offline, every failure is told as no internet"
+import { classifyHealthQuery } from "@repo/platform"
 import type { SentBy } from "../gen/_machine.ts"
 import { privateNotice } from "../gen/app__conversation.effect.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { fromPerson } from "../gen/app__request.effect.vibe"
-import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, step, type admits as workspaceAdmits, type Event, type ReplyControlContext } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, privateSurfaceActive, replyControlContext, type admits as workspaceAdmits, type Event, type ReplyControlContext } from "../gen/app__workspace.effect.vibe"
 import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { agentTextLimit, personSays, tabletShows, turnText } from "./agentTurn.ts"
-import { looker, render, sendable } from "./context.vibe"
+import { divertedWords, looker, render, sendable } from "./context.vibe"
 import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
+import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
@@ -98,6 +100,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const workspace = try Workspaces
   const controls = try ReplyControls
   const turns = try Conversation
+  const health = try HealthGuard
   const setup = try Setup
   const agent = try Agent
   const managed = try ManagedReads
@@ -146,11 +149,13 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const message = messages[index]
     const words = transcript.origin === "HerRequest" && message?.author === "HumanMessage" ? message.text : undefined
     const before = messages.findLastIndex((said) => said.author !== "HumanMessage" || said.text === privateNotice)
-    const earlier = fromPerson(source.origin) ? [] : messages.slice(before + 1, -1).map((said) => withhold({ text: said.text, passwords: [] }))
+    const earlier = fromPerson(source.origin) ? [] : messages.slice(before + 1, -1).map((said) =>
+      classifyHealthQuery(said.text).target !== "NoEscalation" ? divertedWords : withhold({ text: said.text, passwords: [] }))
     const help = transcript.origin === "AskedForHelp" && source.origin === "AskedForHelp" ? source.context : undefined
     // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
     const page = transcript.origin === "PageEvent" && source.origin === "FromPage" ? source.context : undefined
     if (transcript.generation !== token || (words === undefined && help === undefined && page === undefined)) return
+    if (try health.answersQuestion(token)) return
     if (words !== undefined && (try Effect.orDie(Effect.try(() => sendable(transcript)))) === undefined) {
       try purgePrivateMessages(workspace, token)
       return
@@ -160,13 +165,14 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const shown = render(try look(), try Clock.currentTimeMillis, { notDone: [], unread: [] }, [], try managed.guidedSelection())
     const safeWords = words === undefined ? undefined : (try Effect.orDie(Effect.try(() => withhold({ text: words, passwords: [] }))))
     const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...earlier, safeWords].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
-    const { text } = try Effect.orDie(Effect.try(() => turnText([tabletShows, ...shown.text.split("\n")], prompt, agentTextLimit)))
+    const { text } = try Effect.orDie(Effect.try(() => turnText([tabletShows, healthBoundary, ...shown.text.split("\n")], prompt, agentTextLimit)))
     effect {
       const current = try Ref.get(opened)
       const conversation = current !== undefined && current.messages < messages.length ? current.conversation : (try timeout(createConversation(plugin), turnTimeout))
       const raw = try finalReply(plugin, conversation, text.trim())
       try Ref.set(opened, { conversation, messages: messages.length })
       const reply = try Schema.decodeUnknownEffect(Reply)(raw)
+      if (try health.replacesReply(token, reply)) return
       const safe = try Effect.orDie(Effect.try(() => withhold({ text: reply.text, passwords: [] })))
       const choicesSafe = try Effect.orDie(Effect.try(() => reply.answers.every((answer) => withhold({ text: answer, passwords: [] }) === answer)))
       const shouldSpeak = audible((try workspace.get()).preferences.session)
@@ -194,8 +200,9 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             review.generation === token && review.workVersion === workVersion &&
             review.request.owner === guidedOwner(guidedAuthority(try setup.get(), webView.window.location.hash), review.request.steps)
           const planReply = offered ? "Review the selected-item checks before starting." : "I can’t prepare that read plan on this tablet."
-          try sendHostEvent({ type: "interact", input: { tag: "Respond", token, text: planReply,
-            isQuestion: false, answers: [], audible: false } })
+          const planned = workspace.send({ type: "interact", input: { tag: "Respond", token, text: planReply,
+            isQuestion: false, answers: [], audible: false } }, sentBy("Host")) catch () => undefined
+          if (planned !== undefined) try health.settled(token, words, planned.state)
           return
         }
         const resolvedActions = resolveWorkspaceOpeningActions(reply.actions, before)
@@ -207,11 +214,11 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
         }
         const response: HostWorkspaceEvent = { type: "interact", input: { tag: "Respond", token, text: safe,
           isQuestion: reply.isQuestion, answers: choicesSafe ? [...reply.answers] : [], audible: shouldSpeak } }
-        if (safe === reply.text && scene.assistant.workVersion === before.assistant.workVersion &&
-            sameContext(replyControlContext(before), request.context) && enabled(before, response, "Host")) {
-          try controls.offer(request, step(before, response, "Host").state, resolvedActions.filter((action) => !opensWebsite(action)))
-        }
-        try workspace.send(response, sentBy("Host"))
+        const offerable = safe === reply.text && scene.assistant.workVersion === before.assistant.workVersion &&
+            sameContext(replyControlContext(before), request.context)
+        const answered = try workspace.send(response, sentBy("Host"))
+        const settled = try health.settled(token, words, answered.state)
+        if (offerable) try controls.offer(request, settled, resolvedActions.filter((action) => !opensWebsite(action)))
         try logInfo("Grace's reply", { actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
       })
     } catch effect () => {

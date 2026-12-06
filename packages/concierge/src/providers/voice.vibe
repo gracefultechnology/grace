@@ -1,0 +1,195 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+import { Schemas, type SecretTelnyxApiKey } from "../../gen/concierge__outboundVoice.effect.vibe"
+import {
+  ProviderBoundaryError,
+  requireNonBlankField,
+  requireZeroPhiField,
+  requireSealedEndpointConfig,
+  requireSafePathSegmentId,
+  runProviderHttp,
+} from "./boundary.vibe"
+import { parseHttpsUrl } from "../providerHttp.ts"
+import { sendTelnyxAction, sendTelnyxDial } from "./telnyx.egress.vibe"
+import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+const sealTelnyxKey = (raw: string): SecretTelnyxApiKey => Schema.decodeUnknownSync(Schemas.SecretTelnyxApiKey)(raw)
+
+export type SharedPoolDialRequest = {
+  readonly poolDid: string
+  readonly attestation: "StirShakenA"
+  readonly destinationRef: string
+  readonly brandedReason: string
+}
+
+export type OutboundDialReceipt = {
+  readonly callRef: string
+  readonly poolDid: string
+  readonly attestation: "StirShakenA"
+  readonly brandedReason: string
+}
+
+export type DisclosureReceipt = {
+  readonly callRef: string
+  readonly disclosed: true
+  readonly disclosureText: string
+}
+
+export type HoldMonitorReceipt = {
+  readonly callRef: string
+  readonly holdMonitorActive: boolean
+}
+
+export type ConferenceBridgeReceipt = {
+  readonly callRef: string
+  readonly participantRef: string
+  readonly bridged: true
+}
+
+export type VoicemailReceipt = {
+  readonly callRef: string
+  readonly message: string
+}
+
+export type HangupReceipt = {
+  readonly callRef: string
+  readonly ended: true
+}
+
+export service OutboundVoiceProvider {
+  static readonly key = "@repo/concierge/OutboundVoiceProvider"
+  dialFromSharedPool(req: SharedPoolDialRequest): OutboundDialReceipt!ProviderBoundaryError
+  playDisclosure(callRef: string, disclosureText: string): DisclosureReceipt!ProviderBoundaryError
+  setHoldMonitor(callRef: string, active: boolean): HoldMonitorReceipt!ProviderBoundaryError
+  bridgeConference(callRef: string, participantRef: string): ConferenceBridgeReceipt!ProviderBoundaryError
+  leaveVoicemail(callRef: string, zeroPhiMessage: string): VoicemailReceipt!ProviderBoundaryError
+  hangup(callRef: string): HangupReceipt!ProviderBoundaryError
+}
+
+export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  effect function requireTelnyxBaa(operation: string) {
+    if (env.TELNYX_BAA_EXECUTED !== "true") {
+      throw new ProviderBoundaryError({
+        provider: "TelnyxBaaVoiceProvider",
+        operation,
+        reason: "Executed Telnyx BAA flag TELNYX_BAA_EXECUTED=true is required",
+      })
+    }
+    const config = try requireSealedEndpointConfig(
+      "TelnyxBaaVoiceProvider",
+      operation,
+      env.TELNYX_BAA_API_URL,
+      env.TELNYX_BAA_API_KEY,
+      sealTelnyxKey,
+      "Telnyx BAA HTTPS API URL and API key are required",
+    )
+    const connectionId = env.TELNYX_CONNECTION_ID?.trim() ?? ""
+    if (connectionId === "") {
+      throw new ProviderBoundaryError({
+        provider: "TelnyxBaaVoiceProvider",
+        operation,
+        reason: "TELNYX_CONNECTION_ID is required for Call Control v2",
+      })
+    }
+    return { config, connectionId }
+  }
+
+  return Layer.succeed(OutboundVoiceProvider, {
+    effect dialFromSharedPool(req: SharedPoolDialRequest) {
+      const poolDid = try requireNonBlankField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "poolDid", req.poolDid)
+      const destinationRef = try requireNonBlankField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "destinationRef", req.destinationRef)
+      const brandedReason = try requireZeroPhiField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "brandedReason", req.brandedReason)
+      const { config, connectionId } = try requireTelnyxBaa("dialFromSharedPool")
+      const callRef = try runProviderHttp("TelnyxBaaVoiceProvider", "dialFromSharedPool", () =>
+        sendTelnyxDial(
+          config.apiUrl,
+          config.apiKey,
+          { connection_id: connectionId, from: poolDid, to: destinationRef, record: "none" },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef, poolDid, attestation: req.attestation, brandedReason }
+    },
+    effect playDisclosure(callRef: string, disclosureText: string) {
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "playDisclosure", "callRef", callRef)
+      const text = try requireNonBlankField("TelnyxBaaVoiceProvider", "playDisclosure", "disclosureText", disclosureText)
+      const { config } = try requireTelnyxBaa("playDisclosure")
+      const voice = env.TELNYX_VOICE?.trim() || "female"
+      try runProviderHttp("TelnyxBaaVoiceProvider", "playDisclosure", () =>
+        sendTelnyxAction(
+          config.apiUrl,
+          config.apiKey,
+          `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
+          { payload: text, voice, language: "en-US" },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef: ref, disclosed: true as const, disclosureText: text }
+    },
+    effect setHoldMonitor(callRef: string, active: boolean) {
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "setHoldMonitor", "callRef", callRef)
+      const { config } = try requireTelnyxBaa("setHoldMonitor")
+      try runProviderHttp("TelnyxBaaVoiceProvider", "setHoldMonitor", () =>
+        sendTelnyxAction(
+          config.apiUrl,
+          config.apiKey,
+          `/v2/calls/${encodeURIComponent(ref)}/actions/${active ? "transcription_stop" : "transcription_start"}`,
+          {},
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef: ref, holdMonitorActive: active }
+    },
+    effect bridgeConference(callRef: string, participantRef: string) {
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "bridgeConference", "callRef", callRef)
+      const participant = try requireNonBlankField("TelnyxBaaVoiceProvider", "bridgeConference", "participantRef", participantRef)
+      const livekitSfu = parseHttpsUrl(env.LIVEKIT_BAA_URL)
+      if (livekitSfu === undefined) {
+        throw new ProviderBoundaryError({
+          provider: "LiveKitBaaSfu",
+          operation: "bridgeConference",
+          reason: "Executed-BAA LiveKit HTTPS SFU URL LIVEKIT_BAA_URL is required",
+        })
+      }
+      const { config } = try requireTelnyxBaa("bridgeConference")
+      try runProviderHttp("TelnyxBaaVoiceProvider", "bridgeConference", () =>
+        sendTelnyxAction(
+          config.apiUrl,
+          config.apiKey,
+          `/v2/calls/${encodeURIComponent(ref)}/actions/bridge`,
+          { call_control_id: participant, sfu_url: livekitSfu.origin },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef: ref, participantRef: participant, bridged: true as const }
+    },
+    effect leaveVoicemail(callRef: string, zeroPhiMessage: string) {
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "leaveVoicemail", "callRef", callRef)
+      const message = try requireZeroPhiField("TelnyxBaaVoiceProvider", "leaveVoicemail", "zeroPhiMessage", zeroPhiMessage)
+      const { config } = try requireTelnyxBaa("leaveVoicemail")
+      const voice = env.TELNYX_VOICE?.trim() || "female"
+      try runProviderHttp("TelnyxBaaVoiceProvider", "leaveVoicemail", () =>
+        sendTelnyxAction(
+          config.apiUrl,
+          config.apiKey,
+          `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
+          { payload: message, voice, language: "en-US" },
+          timeoutMs,
+          fetchImpl,
+        ),
+      )
+      return { callRef: ref, message }
+    },
+    effect hangup(callRef: string) {
+      const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "hangup", "callRef", callRef)
+      const { config } = try requireTelnyxBaa("hangup")
+      try runProviderHttp("TelnyxBaaVoiceProvider", "hangup", () =>
+        sendTelnyxAction(config.apiUrl, config.apiKey, `/v2/calls/${encodeURIComponent(ref)}/actions/hangup`, {}, timeoutMs, fetchImpl),
+      )
+      return { callRef: ref, ended: true as const }
+    },
+  })
+}

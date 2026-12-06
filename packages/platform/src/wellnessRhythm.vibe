@@ -1,0 +1,103 @@
+// spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/wellnessAndEnrichment.md, "Proactive check-ins pause for quiet hours, snooze, opt-out and daily limits"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock"; spec/platform/wellnessAndEnrichment.md, "Disabled modules stay inaccessible and ManagedMemorySupport blocks unapproved tile or call-overlay injections"
+import type { Sender } from "../gen/_machine.ts"
+import {
+  type CarePlanTier,
+  type CheckInStatus,
+  type EnrichmentActor,
+  type EnrichmentEffect,
+  type EnrichmentModule,
+  type EnrichmentStep,
+  type Event,
+  Machine,
+  Rejected as WellnessRhythmRejected,
+  type WellnessEnrichment,
+  canAttachCallOverlayWidget,
+  canBlockUnapprovedInjection,
+  initial as wellnessRhythmInitial,
+  isModuleEnabled,
+  machine,
+} from "../gen/platform__wellnessAndEnrichment.effect.vibe"
+
+export {
+  type CarePlanTier,
+  type CheckInStatus,
+  type EnrichmentActor,
+  type EnrichmentEffect,
+  type EnrichmentModule,
+  type EnrichmentStep,
+  type WellnessEnrichment,
+  WellnessRhythmRejected,
+  isModuleEnabled,
+  wellnessRhythmInitial,
+}
+
+export service WellnessRhythmService {
+  state(): WellnessEnrichment!!
+  setQuietHours(active: boolean, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  setProactiveOptOut(optedOut: boolean, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  offerCheckIn(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  snoozeCheckIn(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  completeCheckIn(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  resetDailyCheckIns(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  setCarePlanTier(tier: CarePlanTier, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  toggleModule(modKind: EnrichmentModule, enable: boolean, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  openModule(modKind: EnrichmentModule, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  closeModule(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  applyApprovedTileChange(nextCount: number, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  attemptCallOverlay(modKind: EnrichmentModule, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+}
+
+export const wellnessRhythmFromMachine = Layer.effect(WellnessRhythmService, effect {
+  const wellness = try Machine
+  const overlayLock = try Semaphore.make(1)
+  return {
+    effect state() {
+      return try wellness.get()
+    },
+    effect setQuietHours(active: boolean, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "setQuietHours", active }, by))
+    },
+    effect setProactiveOptOut(optedOut: boolean, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "setProactiveOptOut", optedOut }, by))
+    },
+    effect offerCheckIn(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "offerProactiveCheckIn" }, by))
+    },
+    effect snoozeCheckIn(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "snoozeCheckIn" }, by))
+    },
+    effect completeCheckIn(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "completeCheckIn" }, by))
+    },
+    effect resetDailyCheckIns(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "resetDailyCheckIns" }, by))
+    },
+    effect setCarePlanTier(tier: CarePlanTier, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "setCarePlanTier", nextTier: tier }, by))
+    },
+    effect toggleModule(modKind: EnrichmentModule, enable: boolean, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "toggleModule", modKind, enableMod: enable }, by))
+    },
+    effect openModule(modKind: EnrichmentModule, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "openModule", modKind }, by))
+    },
+    effect closeModule(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "closeModule" }, by))
+    },
+    effect applyApprovedTileChange(nextCount: number, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "applyApprovedHomeTileChange", nextTileCount: nextCount }, by))
+    },
+    effect attemptCallOverlay(modKind: EnrichmentModule, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(effect {
+        const current = try wellness.get()
+        const eventType = !canAttachCallOverlayWidget(current, modKind, by) && canBlockUnapprovedInjection(current, modKind, by)
+          ? "blockUnapprovedInjection" as const
+          : "attachCallOverlayWidget" as const
+        return try wellness.send<Event>({ type: eventType, modKind }, by)
+      })
+    },
+  }
+})
+
+export const wellnessRhythmLive = (start: WellnessEnrichment = wellnessRhythmInitial) =>
+  Layer.provide(wellnessRhythmFromMachine, machine(start))

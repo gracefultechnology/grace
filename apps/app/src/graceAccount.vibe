@@ -9,7 +9,7 @@ import { checkoutFromResponse, normalizeSubscriptionCode, snapshotFromResponse, 
 import { accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
 import type { AccountRequest, accountRequests, TabletGoogleRead } from "./cloudRequests.vibe"
 import { recordSetupReceipt } from "./receipts.vibe"
-import { activeAccountPlugin, activePrivateView, desktopHost, webView } from "./surfacePlugin.ts"
+import { activeAccountPlugin, activePrivateView, androidHost, desktopHost, webView } from "./surfacePlugin.ts"
 
 const filesScope = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Session = Schema.Struct({ account: Schema.NullOr(Schema.Struct({ id: Schema.NonEmptyString, email: Schema.NullOr(Schema.String) })) })
@@ -49,7 +49,16 @@ const GoogleStatus = Schema.Struct({
 })
 schema GoogleAuthorization { authorizeUrl: string }
 
-export const apiOrigin = import.meta.env.VITE_GRACE_CLOUD_API_ORIGIN || (import.meta.env.DEV ? "" : "https://api.graceforseniors.com")
+const isLoopbackPreview = (() => {
+  if (androidHost) return false
+  const parsed = URL.parse(webView.window.location.href)
+  if (parsed === null) return false
+  return (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1" || parsed.hostname === "[::1]")
+})()
+
+export const apiOrigin = import.meta.env.VITE_GRACE_CLOUD_API_ORIGIN || (import.meta.env.DEV || isLoopbackPreview ? "" : "https://api.graceforseniors.com")
+const skipUnconfiguredPreviewSession = !import.meta.env.DEV && isLoopbackPreview && apiOrigin === ""
 export const webOrigin = import.meta.env.VITE_GRACE_CLOUD_WEB_ORIGIN || "https://app.graceforseniors.com"
 
 export function resolveApiOrigin(): string {
@@ -67,7 +76,8 @@ const deviceCode = /^[a-f0-9]{64}$/
 effect function pendingDevice() {
   const candidate = Effect.try(() => {
     const storage = webView.window.sessionStorage
-    const url = new URL(webView.window.location.href)
+    const url = URL.parse(webView.window.location.href)
+    if (url === null) return undefined
     const params = url.searchParams
     if (!params.has("device_challenge") && !params.has("device_state")) {
       const saved = storage.getItem(deviceAttemptKey)
@@ -263,8 +273,8 @@ effect function connectGoogle(transport: Transport, expectedEmail: string) {
     ...googlePermissions, expectedEmail,
   })
   const { authorizeUrl } = try decode(response, GoogleAuthorization)
-  const url = try Effect.try(() => new URL(authorizeUrl))
-  if (url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth" || url.username !== "" || url.password !== "") throw new AccountRequestFailed()
+  const url = URL.parse(authorizeUrl)
+  if (url === null || url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth" || url.username !== "" || url.password !== "") throw new AccountRequestFailed()
   try transport.openExternal(url)
 }
 
@@ -272,9 +282,9 @@ effect function openBilling(transport: Transport, operation: "checkout" | "porta
   const url = operation === "portal"
     ? (try decode(try accepted(transport, "/api/v1/subscriptions/portal", "POST"), Destination)).url
     : (try checkoutUrl(transport))
-  const destination = try Effect.try(() => new URL(url))
+  const destination = URL.parse(url)
   const origin = operation === "checkout" ? "https://checkout.stripe.com" : "https://billing.stripe.com"
-  if (destination.origin !== origin || destination.username !== "" || destination.password !== "") throw new AccountRequestFailed()
+  if (destination === null || destination.origin !== origin || destination.username !== "" || destination.password !== "") throw new AccountRequestFailed()
   try transport.openExternal(destination)
 }
 
@@ -311,6 +321,35 @@ effect function tabletDetails(plugin: AccountBridge, lease: MailLeaseUpgradePhas
   } catch () => ({ tag: "TabletAccountUnavailable" })
 }
 
+effect function readDevice(plugin: AccountBridge | undefined): GraceAccount!unknown {
+  if (plugin === undefined) throw new AccountRequestFailed()
+  const status: unknown = try timeout(tryPromise(() => plugin.status()), "5 seconds")
+  const result = try Schema.decodeUnknownEffect(DeviceAccountStatus)(status)
+  if (result.mailLease !== undefined) {
+    if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true || result.mailLeaseUpgrade !== undefined) throw new AccountRequestFailed()
+    const lease = { tag: "LeaseMailReady", ...result.mailLease } as const
+    return tabletAccount(lease, try tabletDetails(plugin, lease))
+  }
+  if (result.mailLeaseUpgrade !== undefined) {
+    if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true) throw new AccountRequestFailed()
+    const lease = upgradePhase[result.mailLeaseUpgrade]
+    return tabletAccount(lease, try tabletDetails(plugin, lease))
+  }
+  if (result.legacySignInNeedsCleanup === true) {
+    if (result.kind !== "signedOut") throw new AccountRequestFailed()
+    return { tag: "GraceDeviceSignInNeedsCleanup" }
+  }
+  if (result.kind === "signedOut") {
+    const methods = plugin.signInMethods?.bind(plugin)
+    const emailCode = methods === undefined ? false : (effect {
+      const response = try timeout(tryPromise(methods), "5 seconds")
+      return (try Schema.decodeUnknownEffect(TabletSignInMethods)(response)).emailCode
+    } catch () => false)
+    return { tag: "GraceDeviceSignedOut", emailCode }
+  }
+  return tabletAccount({ tag: "LeaseUpgradeNotRequired" }, try tabletDetails(plugin, { tag: "LeaseUpgradeNotRequired" }))
+}
+
 export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin: AccountBridge | undefined = activeAccountPlugin()) => Layer.effect(AccountActions, effect {
   const setup = try Setup
   const workspace = try Workspaces
@@ -334,8 +373,11 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
   }
 
   effect function refresh(confirmedLogout = false) {
-    const account: GraceAccount = native ? (readDevice() catch () => ({ tag: "AccountUnavailable" } as const)) :
-      (readAccount(setup, confirmedLogout) catch () => ({ tag: "AccountUnavailable" } as const))
+    const account: GraceAccount = native
+      ? (readDevice(plugin) catch () => ({ tag: "AccountUnavailable" } as const))
+      : skipUnconfiguredPreviewSession
+        ? ({ tag: "AccountUnavailable" } as const)
+        : (readAccount(setup, confirmedLogout) catch () => ({ tag: "AccountUnavailable" } as const))
     const previous = try setup.get()
     const fallback: GoogleLink = hasLocalConnector && previous.googleLink.tag === "GoogleLinkUnknown" ? { tag: "GoogleLinkUnknown" } : { tag: "GoogleLinkUnavailable" }
     const link: GoogleLink = effect {
@@ -350,35 +392,6 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     } catch () => fallback
     const held = setup.send({ type: native ? "reportGraceAccount" : "reportGraceService", report: account, link }) catch () => undefined
     return held?.state.graceAccount ?? ({ tag: "AccountUnavailable" } as const)
-  }
-
-  effect function readDevice(): GraceAccount!unknown {
-    if (plugin === undefined) throw new AccountRequestFailed()
-    const status: unknown = try timeout(tryPromise(() => plugin.status()), "5 seconds")
-    const result = try Schema.decodeUnknownEffect(DeviceAccountStatus)(status)
-    if (result.mailLease !== undefined) {
-      if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true || result.mailLeaseUpgrade !== undefined) throw new AccountRequestFailed()
-      const lease = { tag: "LeaseMailReady", ...result.mailLease } as const
-      return tabletAccount(lease, try tabletDetails(plugin, lease))
-    }
-    if (result.mailLeaseUpgrade !== undefined) {
-      if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true) throw new AccountRequestFailed()
-      const lease = upgradePhase[result.mailLeaseUpgrade]
-      return tabletAccount(lease, try tabletDetails(plugin, lease))
-    }
-    if (result.legacySignInNeedsCleanup === true) {
-      if (result.kind !== "signedOut") throw new AccountRequestFailed()
-      return { tag: "GraceDeviceSignInNeedsCleanup" }
-    }
-    if (result.kind === "signedOut") {
-      const methods = plugin.signInMethods?.bind(plugin)
-      const emailCode = methods === undefined ? false : (effect {
-        const response = try timeout(tryPromise(methods), "5 seconds")
-        return (try Schema.decodeUnknownEffect(TabletSignInMethods)(response)).emailCode
-      } catch () => false)
-      return { tag: "GraceDeviceSignedOut", emailCode }
-    }
-    return tabletAccount({ tag: "LeaseUpgradeNotRequired" }, try tabletDetails(plugin, { tag: "LeaseUpgradeNotRequired" }))
   }
 
   effect function perform(operation: AccountOperation) {
@@ -468,7 +481,8 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
       try refresh()
       if (!(try tabletHandoff.withPermit(stillConfirmed()))) return false
       const { redirectUrl } = try decode(try accepted(transport, "/api/auth/device/authorize", "POST", { ...device, expectedAccountId: operation.expectedAccountId }), DeviceApproval)
-      const destination = try Effect.try(() => new URL(redirectUrl))
+      const destination = URL.parse(redirectUrl)
+      if (destination === null) return false
       const states = destination.searchParams.getAll("state")
       const codes = destination.searchParams.getAll("code")
       if (!isTheRequestsOwnReturn(

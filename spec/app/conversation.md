@@ -20,7 +20,10 @@ message is not part of the MVP.
 `voice` means an explicitly active, unmuted voice exchange; it permits human
 barge-in while Grace speaks. `generation` identifies the current response and
 speech work. The runtime authenticates `by`; an event cannot supply its own
-trusted sender. Website audio is never human input. `answers` are the reply
+trusted sender. `exchange` counts the turns she started and `subject` the times
+she moved on; unlike `generation`, neither changes when audio or a service
+ends, so what a reply offers her is bound to these. Website audio is never
+human input. `answers` are the reply
 chips Grace offered with her current question, and `interrupted` records how
 much of each cut-off reply was spoken.
 
@@ -60,7 +63,7 @@ type Conversation = {
   draft: str, draftRevision: int, messages: List[Message],
   question: bool, answers: List[str], interrupted: List[Interruption],
   atBottom: bool, unread: bool, readingPosition: int,
-  streamed: int, origin: TurnOrigin,
+  streamed: int, origin: TurnOrigin, exchange: int, subject: int,
   outage: str, waiting: List[str]
 }
 pure val initial: Conversation = {
@@ -68,7 +71,7 @@ pure val initial: Conversation = {
   draft: "", draftRevision: 0, messages: List(),
   question: false, answers: List(), interrupted: List(),
   atBottom: true, unread: false, readingPosition: 0,
-  streamed: 0, origin: HerRequest,
+  streamed: 0, origin: HerRequest, exchange: 0, subject: 0,
   outage: "", waiting: List()
 }
 pure def appended(author: MessageAuthor, text: str, c: Conversation): Conversation =
@@ -134,7 +137,7 @@ generation.
 ```quint
 pure def submitted(text: str, c: Conversation): Conversation =
   { ...appended(HumanMessage, text, c), turn: Thinking, generation: c.generation + 1,
-    unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest, outage: "" }
+    unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest, exchange: c.exchange + 1, outage: "" }
 pure def canSendDraft(c: Conversation, revision: int, by: ConversationActor): bool =
   by == ConversationUser and not(c.voice) and c.draft != "" and revision == c.draftRevision
 pure def sendDraft(c: Conversation, revision: int, by: ConversationActor): Conversation =
@@ -245,6 +248,33 @@ pure def lawAVoiceExchangeKeepsListening(c: Conversation, token: int, text: str,
     finished.voice == (played and c.voice) and
     finished.turn == (if (played and c.voice) Listening else Ready) and
     finished.generation == c.generation and finished.question == c.question and finished.answers == c.answers)
+```
+
+### She moves on only when Grace answers her own turn about something else
+
+An emergency reply's help must stay within reach until she moves on. She has
+moved on only when Grace has answered a later turn of hers about another
+subject, or when she closes Grace or starts a new conversation. Another reply,
+a turn the host started, Stop, silence, a speech or response failure and asking
+Grace to call, text or tell someone are not moving on. The host reports it for the generation it answered, after the reply
+is written: a failure, Stop or a newer turn retires that generation, so a turn
+Grace never answered moves nothing.
+
+```quint
+pure def canMoveOn(c: Conversation, token: int, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and c.turn != Thinking and
+  (c.origin == HerRequest or c.origin == AskedForHelp) and
+  c.messages.length() > 0 and c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage).author == GraceMessage
+pure def moveOn(c: Conversation, token: int, by: ConversationActor): Conversation = { ...c, subject: c.subject + 1 }
+pure def stepOnlyMovingOnLeavesTheSubject(before: Conversation, via: str, after: Conversation): bool =
+  after.subject != before.subject implies via == "moveOn" or via == "newConversation"
+pure def stepOnlyHerTurnStartsAnExchange(before: Conversation, via: str, after: Conversation): bool =
+  after.exchange != before.exchange implies
+    via == "sendDraft" or via == "hear" or via == "chooseAnswer" or via == "newConversation" or
+    (via == "hostTurn" and after.origin == AskedForHelp)
+pure def stepSubjectsNeverReturn(before: Conversation, via: str, after: Conversation): bool =
+  after.subject >= before.subject and after.exchange >= before.exchange
+pure def sometimesMovedOn(c: Conversation): bool = c.subject > 0 and c.messages.length() > 0
 ```
 
 ### Answer chips come only with a closed question, two or three at a time
@@ -441,7 +471,7 @@ pure def alwaysReadingPositionExists(c: Conversation): bool =
   c.readingPosition >= 0 and c.readingPosition <= c.messages.length() and
   (c.atBottom implies c.readingPosition == c.messages.length() and not(c.unread))
 pure def alwaysGenerationsAreNonnegative(c: Conversation): bool =
-  c.generation >= 0 and c.draftRevision >= 0
+  c.generation >= 0 and c.draftRevision >= 0 and c.exchange >= 0 and c.subject >= 0
 pure def alwaysMessagesHaveContent(c: Conversation): bool =
   c.messages.every(m => m.text != "") and c.waiting.every(text => text != "")
 pure def stepTranscriptIsRetained(before: Conversation, via: str, after: Conversation): bool =
@@ -467,7 +497,11 @@ capture. Detection is external; this transition proves the removal and stale
 callback fence. A stale detection must rescan the current transcript rather
 than removing the same position in a different conversation. For multiple
 affected entries, the adapter applies this operation successively with each
-new generation before releasing the conversation for further use. Sanitized
+new generation before releasing the conversation for further use. A secret
+found in words she is submitting never enters the transcript: the turn is
+submitted as the notice and answered in the same step
+([workspace](./workspace.md)), so removing it never leaves her without an
+answer. Words shown while she talks pass the same check. Sanitized
 state replaces any retained prompt/context copy; raw capture buffers and logs
 are outside this model and must be scrubbed by the same privacy boundary.
 What the tablet tells Grace with each turn, on either path, passes through
@@ -478,8 +512,9 @@ Grace receives only a fixed status when such mail is open. The message
 provides no sender, subject, preview, body, attachment details or target
 to Grace and cannot satisfy a guided email read. The person can still read
 the mail in Email and enter requested information directly on the website.
-While private sign-in is active, Grace receives no ambient inbox, mail
-account, target or mail activity information. Other detected private text is
+While a password or sign-in code box on the website has focus, Grace
+receives nothing of the page and no ambient inbox, mail account, target or
+mail activity information. Other detected private text is
 masked before sending. Each thing told keeps to its own line.
 
 ```quint
@@ -518,7 +553,8 @@ turn starts one from this transcript.
 ```quint
 pure def canNewConversation(c: Conversation, by: ConversationActor): bool = by == ConversationUser
 pure def newConversation(c: Conversation, by: ConversationActor): Conversation =
-  { ...initial, generation: c.generation + 1, draftRevision: c.draftRevision + 1 }
+  { ...initial, generation: c.generation + 1, draftRevision: c.draftRevision + 1,
+    exchange: c.exchange + 1, subject: c.subject + 1 }
 ```
 
 ### Talking, typing, interruption and the fallback are reachable
@@ -837,7 +873,7 @@ pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor)
   ((c.turn == Ready and not(c.voice)) or (origin == PageEvent and c.turn == Listening))
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
   { ...c, turn: Thinking, voice: false, generation: c.generation + 1, streamed: 0, origin: origin,
-    question: false, answers: List(), outage: "" }
+    question: false, answers: List(), exchange: if (origin == AskedForHelp) c.exchange + 1 else c.exchange, outage: "" }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
   via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and
     (after.voice implies after.origin == OpeningLine and before.voice)

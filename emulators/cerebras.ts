@@ -91,7 +91,7 @@ export async function createCerebrasEmulator(
       scriptedReplies: [],
       lastPrompt: undefined,
     }),
-    onControl: handleScriptControl,
+    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
     onRequest: async (req, res, ctx) => {
       if (requireBearerAuth(req, res, options.requireAuth, { error: { message: "Missing Authorization bearer token", type: "invalid_request_error" } })) {
         return;

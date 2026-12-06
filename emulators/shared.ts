@@ -1,5 +1,17 @@
 import type { ServerResponse } from "node:http";
-import { asRecord, asString, bearerToken, sendJson, sendSseStream, type ParsedRequest, type SseEnvelope } from "vibestack/emulate";
+import {
+  asNumber,
+  asRecord,
+  asString,
+  bearerToken,
+  createEmulatorServer,
+  sendJson,
+  sendSseStream,
+  type EmulatorOptions,
+  type ParsedRequest,
+  type RunningEmulator,
+  type SseEnvelope,
+} from "vibestack/emulate";
 
 interface ScriptableState {
   scriptedReplies: string[];
@@ -46,19 +58,34 @@ export function formatEmulatedReply(reply: string, responseFormat: unknown): str
   return JSON.stringify({ text: reply, isQuestion: trimmed.endsWith("?"), answers: [], actions: [] });
 }
 
-export function handleScriptControl(
-  req: ParsedRequest,
-  res: ServerResponse,
-  ctx: { getState(): ScriptableState },
-): boolean {
+export function handleScriptControl(req: ParsedRequest, res: ServerResponse, state: ScriptableState): boolean {
   if (req.pathname !== "/__control/script" || req.method !== "POST") return false;
   const body = asRecord(req.body);
   const replies = Array.isArray(body?.replies)
     ? body.replies.filter((item): item is string => typeof item === "string")
     : [];
-  ctx.getState().scriptedReplies = [...replies];
+  state.scriptedReplies = [...replies];
   sendJson(res, 200, { ok: true, queued: replies.length });
   return true;
+}
+
+export function checkOptionalBearer(
+  req: ParsedRequest,
+  res: ServerResponse,
+  requireAuth: boolean | undefined,
+  unauthorizedBody: unknown,
+): boolean {
+  if (!requireAuth || bearerToken(req.headers)) return true;
+  sendJson(res, 401, unauthorizedBody);
+  return false;
+}
+
+export function handleOpenAiModelsList(
+  req: ParsedRequest,
+  res: ServerResponse,
+  models: ReadonlyArray<{ readonly id: string; readonly owned_by: string }>,
+): boolean {
+  return handleModelsList(req, res, models.map((m) => ({ id: m.id, ownedBy: m.owned_by })));
 }
 
 export async function sendChatCompletionResponse(res: ServerResponse, payload: ChatCompletionPayload): Promise<void> {
@@ -127,6 +154,46 @@ export function readFormOrJson(json: unknown, rawBody: string): Record<string, s
   return out;
 }
 
+export interface RideDispatchTrip {
+  readonly trip_id: string;
+  readonly tripRef: string;
+  readonly id: string;
+  readonly provider: string;
+  readonly pickupTimeMin: number;
+  readonly mobilityClass: string;
+  readonly driverNote: string;
+  status: "dispatched" | "cancelled";
+  readonly createdAt: string;
+  cancelledAt?: string;
+}
+
+export interface RideDispatchEmulatorState {
+  seq: number;
+  trips: Record<string, RideDispatchTrip>;
+}
+
+export interface RideDispatchEmulatorOptions extends EmulatorOptions {
+  readonly requireAuth?: boolean;
+}
+
+export function readIdempotencyKey(req: ParsedRequest): string | undefined {
+  const raw = req.headers["idempotency-key"];
+  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined;
+}
+
+export function replayIdempotentRecord<T extends object>(
+  res: ServerResponse,
+  idempotencyKey: string | undefined,
+  byKey: Record<string, string>,
+  records: Record<string, T>,
+): boolean {
+  const existingId = idempotencyKey ? byKey[idempotencyKey] : undefined;
+  const existing = existingId ? records[existingId] : undefined;
+  if (!existing) return false;
+  sendJson(res, 200, { ...existing, idempotentReplay: true });
+  return true;
+}
+
 export function requireBearerAuth(
   req: ParsedRequest,
   res: ServerResponse,
@@ -149,4 +216,91 @@ export function handleModelsList(
     data: models.map((m) => ({ id: m.id, object: "model", created: 0, owned_by: m.ownedBy })),
   });
   return true;
+}
+
+export function requireBearerAndList<T>(
+  req: ParsedRequest,
+  res: ServerResponse,
+  requireAuth: boolean,
+  listPath: string,
+  listKey: string,
+  records: Record<string, T>,
+): boolean {
+  if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
+    return true;
+  }
+  if (req.method === "GET" && req.pathname === listPath) {
+    sendJson(res, 200, { [listKey]: Object.values(records) });
+    return true;
+  }
+  return false;
+}
+
+export async function createRideDispatchEmulator(
+  config: { readonly label: string; readonly tripPrefix: string; readonly defaultProvider: string },
+  options: RideDispatchEmulatorOptions = {},
+): Promise<RunningEmulator<RideDispatchEmulatorState>> {
+  const requireAuth = options.requireAuth ?? true;
+  return createEmulatorServer<RideDispatchEmulatorState>({
+    options,
+    createInitial: () => ({ seq: 0, trips: {} }),
+    onRequest: (req, res, ctx) => {
+      const state = ctx.getState();
+      if (requireBearerAndList(req, res, requireAuth, "/v1/trips", "trips", state.trips)) {
+        return;
+      }
+      if (req.method === "POST" && req.pathname === "/v1/trips") {
+        const body = asRecord(req.body);
+        const pickupTimeMin = asNumber(body?.pickupTimeMin) ?? 15;
+        const mobilityClass = asString(body?.mobilityClass) ?? "Standard";
+        const driverNote = asString(body?.driverNote) ?? "";
+        const provider = asString(body?.provider) ?? config.defaultProvider;
+        if (!Number.isInteger(pickupTimeMin) || pickupTimeMin <= 0) {
+          sendJson(res, 400, { error: "invalid_pickup_time" });
+          return;
+        }
+        state.seq += 1;
+        const tripRef = `${config.tripPrefix}-${String(state.seq)}`;
+        const trip: RideDispatchTrip = {
+          trip_id: tripRef,
+          tripRef,
+          id: tripRef,
+          provider,
+          pickupTimeMin,
+          mobilityClass,
+          driverNote,
+          status: "dispatched",
+          createdAt: new Date(1764000000000 + state.seq * 1000).toISOString(),
+        };
+        state.trips[tripRef] = trip;
+        sendJson(res, 200, trip);
+        return;
+      }
+      const cancelMatch = /^\/v1\/trips\/([^/]+)\/cancel$/.exec(req.pathname);
+      if (req.method === "POST" && cancelMatch && cancelMatch[1]) {
+        const tripRef = decodeURIComponent(cancelMatch[1]);
+        const existing = state.trips[tripRef];
+        if (!existing) {
+          sendJson(res, 404, { error: "trip_not_found", tripRef });
+          return;
+        }
+        existing.status = "cancelled";
+        existing.cancelledAt = new Date(1764000000000 + (state.seq + 1) * 1000).toISOString();
+        sendJson(res, 200, { trip_id: tripRef, tripRef, cancelled: true, status: existing.status });
+        return;
+      }
+      const getMatch = /^\/v1\/trips\/([^/]+)$/.exec(req.pathname);
+      if (req.method === "GET" && getMatch && getMatch[1]) {
+        const tripRef = decodeURIComponent(getMatch[1]);
+        const existing = state.trips[tripRef];
+        if (!existing) {
+          sendJson(res, 404, { error: "trip_not_found", tripRef });
+          return;
+        }
+        sendJson(res, 200, existing);
+        return;
+      }
+      sendJson(res, 404, { error: `Unhandled ${config.label} route: ${req.method} ${req.pathname}` });
+    },
+  });
 }

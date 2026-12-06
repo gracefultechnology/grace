@@ -35,6 +35,7 @@ lemma QuietComponents(w: Workspace)
 
 lemma InterruptedInvariant(device: app__shell_Shell, browser: app__browser_Browser, w: Workspace)
   requires inv(w)
+  requires device.observationAllowed ==> app__assistant_isVisible(w.assistant)
   requires app__shell_inv(device)
   requires app__browser_inv(browser)
   ensures inv(interrupted(device, browser, w))
@@ -60,6 +61,7 @@ lemma CloseQuietWorkspace(w: Workspace)
   requires w.execution.phase == app__execution_OperationPhase.Idle || w.execution.phase == app__execution_OperationPhase.Paused
   requires app__assistant_isVisible(w.assistant)
   requires !app__assistant_unfinished(w.assistant) || w.assistant.activity.Paused?
+  requires !w.device.observationAllowed
   ensures inv(w.(assistant := app__assistant_close(w.assistant, app__conversation_ConversationActor.ConversationUser)))
 {
   ComponentInvariants(w);
@@ -127,6 +129,8 @@ lemma visit_ensures(w: Workspace, destination: app__shell_Surface, by_: Workspac
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> alwaysWakeRules(visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> alwaysActiveWakePausesWebsiteWork(visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> alwaysPreferencesRules(visit(w, destination, by_)))
+  ensures (inv(w) ==> canVisit(w, destination, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(visit(w, destination, by_)))
+  ensures (inv(w) ==> canVisit(w, destination, by_) ==> alwaysTheStepLineCountsWithinThePlan(visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepInterruptionsKeepTask(w, "visit", visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepWakeNeverDispatchesWebsite(w, "visit", visit(w, destination, by_), []))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepEffectsRequireCurrentContext(w, visit(w, destination, by_), []))
@@ -163,6 +167,8 @@ lemma openReleasedEmailLink_ensures(w: Workspace, release: ReleasedEmailLink, by
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> alwaysWakeRules(openReleasedEmailLink(w, release, by_)))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> alwaysActiveWakePausesWebsiteWork(openReleasedEmailLink(w, release, by_)))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> alwaysPreferencesRules(openReleasedEmailLink(w, release, by_)))
+  ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(openReleasedEmailLink(w, release, by_)))
+  ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> alwaysTheStepLineCountsWithinThePlan(openReleasedEmailLink(w, release, by_)))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepInterruptionsKeepTask(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_)))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepWakeNeverDispatchesWebsite(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_), []))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepEffectsRequireCurrentContext(w, openReleasedEmailLink(w, release, by_), []))
@@ -227,6 +233,8 @@ lemma togglePopover_ensures(w: Workspace, popover: app__shell_RailPopover, by_: 
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> alwaysWakeRules(togglePopover(w, popover, by_)))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> alwaysActiveWakePausesWebsiteWork(togglePopover(w, popover, by_)))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> alwaysPreferencesRules(togglePopover(w, popover, by_)))
+  ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(togglePopover(w, popover, by_)))
+  ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> alwaysTheStepLineCountsWithinThePlan(togglePopover(w, popover, by_)))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepInterruptionsKeepTask(w, "togglePopover", togglePopover(w, popover, by_)))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepWakeNeverDispatchesWebsite(w, "togglePopover", togglePopover(w, popover, by_), []))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepEffectsRequireCurrentContext(w, togglePopover(w, popover, by_), []))
@@ -263,6 +271,8 @@ lemma openGrace_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> alwaysWakeRules(openGrace(w, by_)))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> alwaysActiveWakePausesWebsiteWork(openGrace(w, by_)))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> alwaysPreferencesRules(openGrace(w, by_)))
+  ensures (inv(w) ==> canOpenGrace(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(openGrace(w, by_)))
+  ensures (inv(w) ==> canOpenGrace(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(openGrace(w, by_)))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepInterruptionsKeepTask(w, "openGrace", openGrace(w, by_)))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "openGrace", openGrace(w, by_), []))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepEffectsRequireCurrentContext(w, openGrace(w, by_), []))
@@ -297,6 +307,8 @@ lemma closeGrace_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> alwaysWakeRules(closeGrace(w, by_)))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> alwaysActiveWakePausesWebsiteWork(closeGrace(w, by_)))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> alwaysPreferencesRules(closeGrace(w, by_)))
+  ensures (inv(w) ==> canCloseGrace(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(closeGrace(w, by_)))
+  ensures (inv(w) ==> canCloseGrace(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(closeGrace(w, by_)))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepInterruptionsKeepTask(w, "closeGrace", closeGrace(w, by_)))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "closeGrace", closeGrace(w, by_), []))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepEffectsRequireCurrentContext(w, closeGrace(w, by_), []))
@@ -332,6 +344,8 @@ lemma talk_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canTalk(w, by_) ==> alwaysWakeRules(talk(w, by_)))
   ensures (inv(w) ==> canTalk(w, by_) ==> alwaysActiveWakePausesWebsiteWork(talk(w, by_)))
   ensures (inv(w) ==> canTalk(w, by_) ==> alwaysPreferencesRules(talk(w, by_)))
+  ensures (inv(w) ==> canTalk(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(talk(w, by_)))
+  ensures (inv(w) ==> canTalk(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(talk(w, by_)))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepInterruptionsKeepTask(w, "talk", talk(w, by_)))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "talk", talk(w, by_), []))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepEffectsRequireCurrentContext(w, talk(w, by_), []))
@@ -366,6 +380,8 @@ lemma purgePrivate_ensures(w: Workspace, token: int, messageIndex: int, purgeDra
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> alwaysWakeRules(purgePrivate(w, token, messageIndex, purgeDraft, by_)))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> alwaysActiveWakePausesWebsiteWork(purgePrivate(w, token, messageIndex, purgeDraft, by_)))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> alwaysPreferencesRules(purgePrivate(w, token, messageIndex, purgeDraft, by_)))
+  ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(purgePrivate(w, token, messageIndex, purgeDraft, by_)))
+  ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> alwaysTheStepLineCountsWithinThePlan(purgePrivate(w, token, messageIndex, purgeDraft, by_)))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepInterruptionsKeepTask(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_)))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepWakeNeverDispatchesWebsite(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_), []))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepEffectsRequireCurrentContext(w, purgePrivate(w, token, messageIndex, purgeDraft, by_), []))
@@ -378,6 +394,156 @@ lemma purgePrivate_ensures(w: Workspace, token: int, messageIndex: int, purgeDra
     QuietComponents(w);
     app__assistant_purgePrivate_ensures(w.assistant, token, messageIndex, purgeDraft, app__conversation_ConversationActor.ConversationRuntime);
     app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeHost);
+  }
+}
+
+lemma moveOn_ensures(w: Workspace, token: int, by_: WorkspaceActor)
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysDeviceRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysBrowserRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysAssistantRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysExecutionRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentRegistryIsCanonical(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentAssociation(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentUsesCanonicalIdentity(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentReviewUsesCurrentContext(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysPausedCommitmentCannotSubmit(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysOneTask(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysPausedTogether(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCurrentBeforeAction(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysRecordingHasPermission(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysOperationHasVisibleTask(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysEvidenceVersionsAreNonnegative(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysWakeRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysActiveWakePausesWebsiteWork(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysPreferencesRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysTheStepLineCountsWithinThePlan(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepInterruptionsKeepTask(w, "moveOn", moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepWakeNeverDispatchesWebsite(w, "moveOn", moveOn(w, token, by_), []))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepEffectsRequireCurrentContext(w, moveOn(w, token, by_), []))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepCommitmentSwitchRetainsRecords(w, "moveOn", moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "moveOn", moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepAHeldTaskDoesNotAdvance(w, "moveOn", moveOn(w, token, by_)))
+{
+  if inv(w) && canMoveOn(w, token, by_) {
+    ComponentInvariants(w);
+    app__conversation_moveOn_ensures(w.assistant.conversation, token, app__conversation_ConversationActor.ConversationRuntime);
+  }
+}
+
+lemma WithDraftWithheldInvariant(privateTurn: PrivateTurn, w: Workspace)
+  requires inv(w)
+  ensures inv(withDraftWithheld(privateTurn, w))
+{
+  ComponentInvariants(w);
+}
+
+lemma submitPrivate_ensures(w: Workspace, privateTurn: PrivateTurn, privateReply: string, by_: WorkspaceActor)
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysDeviceRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysBrowserRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysAssistantRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysExecutionRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentRegistryIsCanonical(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentAssociation(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentUsesCanonicalIdentity(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentReviewUsesCurrentContext(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysPausedCommitmentCannotSubmit(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysOneTask(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysPausedTogether(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCurrentBeforeAction(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysRecordingHasPermission(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysOperationHasVisibleTask(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysEvidenceVersionsAreNonnegative(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysWakeRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysActiveWakePausesWebsiteWork(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysPreferencesRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysTheStepLineCountsWithinThePlan(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepInterruptionsKeepTask(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepWakeNeverDispatchesWebsite(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_), []))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepEffectsRequireCurrentContext(w, submitPrivate(w, privateTurn, privateReply, by_), []))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepCommitmentSwitchRetainsRecords(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepAHeldTaskDoesNotAdvance(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+{
+  if inv(w) && canSubmitPrivate(w, privateTurn, privateReply, by_) {
+    WithDraftWithheldInvariant(privateTurn, w);
+    var covered := withDraftWithheld(privateTurn, w);
+    interact_ensures(covered, privateInput(privateTurn), by_);
+    var sent := submittedPrivately(privateTurn, by_, w);
+    assert inv(sent);
+    interact_ensures(sent, privateAnswer(privateReply, sent), WorkspaceActor.Host);
+  }
+}
+
+lemma WordsWithheldInvariant(text: string, w: Workspace)
+  requires inv(w)
+  ensures inv(wordsWithheld(text, w))
+{
+  ComponentInvariants(w);
+}
+
+lemma answerPrivate_ensures(w: Workspace, token: int, privateReply: string, by_: WorkspaceActor)
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysDeviceRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysBrowserRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysAssistantRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysExecutionRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentRegistryIsCanonical(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentAssociation(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentUsesCanonicalIdentity(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentReviewUsesCurrentContext(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysPausedCommitmentCannotSubmit(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysOneTask(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysPausedTogether(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCurrentBeforeAction(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysRecordingHasPermission(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysOperationHasVisibleTask(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysEvidenceVersionsAreNonnegative(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysWakeRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysActiveWakePausesWebsiteWork(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysPreferencesRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysTheStepLineCountsWithinThePlan(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepInterruptionsKeepTask(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepWakeNeverDispatchesWebsite(w, "answerPrivate", answerPrivate(w, token, privateReply, by_), []))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepEffectsRequireCurrentContext(w, answerPrivate(w, token, privateReply, by_), []))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepCommitmentSwitchRetainsRecords(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepAHeldTaskDoesNotAdvance(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+{
+  if inv(w) && canAnswerPrivate(w, token, privateReply, by_) {
+    WordsWithheldInvariant(lastWords(w), w);
+    var withheld := wordsWithheld(lastWords(w), w);
+    interact_ensures(withheld, privateAnswer(privateReply, w), WorkspaceActor.Host);
+  }
+}
+
+lemma lawASecretIsNeverRemovedInSilence_ensures(w: Workspace, token: int, privateReply: string, by_: WorkspaceActor)
+  ensures (lawASecretIsNeverRemovedInSilence(w, token, privateReply, by_) == true)
+{
+  if canAnswerPrivate(w, token, privateReply, by_) {
+    var removed := lastWords(w);
+    var withheld := wordsWithheld(removed, w).assistant.conversation.messages;
+    var answer := app__conversation_Message(app__conversation_MessageAuthor.GraceMessage, privateReply);
+    var after := answerPrivate(w, token, privateReply, by_).assistant.conversation;
+    assert |withheld| == |w.assistant.conversation.messages|;
+    assert after.messages == withheld + [answer];
+    assert !after.turn.Thinking?;
+    ProofLib.FoldLeftAppend((latest: string, message: app__conversation_Message) => (if message.author.GraceMessage? then message.text else latest), "", withheld, answer);
+    assert app__conversation_latestGraceText(after) == privateReply;
+    if removed != app__conversation_privateNotice && removed != privateReply {
+      forall m | m in after.messages
+        ensures m.text != removed
+      {
+        if m in withheld {
+          var index :| 0 <= index < |withheld| && withheld[index] == m;
+          assert w.assistant.conversation.messages[index].text != removed || m.text == app__conversation_privateNotice;
+        }
+      }
+    }
   }
 }
 
@@ -401,6 +567,8 @@ lemma cancelWake_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCancelWake(w, by_) ==> alwaysWakeRules(cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> alwaysActiveWakePausesWebsiteWork(cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> alwaysPreferencesRules(cancelWake(w, by_)))
+  ensures (inv(w) ==> canCancelWake(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(cancelWake(w, by_)))
+  ensures (inv(w) ==> canCancelWake(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepInterruptionsKeepTask(w, "cancelWake", cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "cancelWake", cancelWake(w, by_), []))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepEffectsRequireCurrentContext(w, cancelWake(w, by_), []))
@@ -434,6 +602,8 @@ lemma changePreferences_ensures(w: Workspace, settings: app__preferences_Display
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> alwaysWakeRules(changePreferences(w, settings, by_)))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> alwaysActiveWakePausesWebsiteWork(changePreferences(w, settings, by_)))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> alwaysPreferencesRules(changePreferences(w, settings, by_)))
+  ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(changePreferences(w, settings, by_)))
+  ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> alwaysTheStepLineCountsWithinThePlan(changePreferences(w, settings, by_)))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepInterruptionsKeepTask(w, "changePreferences", changePreferences(w, settings, by_)))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepWakeNeverDispatchesWebsite(w, "changePreferences", changePreferences(w, settings, by_), []))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepEffectsRequireCurrentContext(w, changePreferences(w, settings, by_), []))
@@ -468,6 +638,8 @@ lemma adjustPreferenceLevel_ensures(w: Workspace, levelStep: app__preferences_Le
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> alwaysWakeRules(adjustPreferenceLevel(w, levelStep, by_)))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> alwaysActiveWakePausesWebsiteWork(adjustPreferenceLevel(w, levelStep, by_)))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> alwaysPreferencesRules(adjustPreferenceLevel(w, levelStep, by_)))
+  ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(adjustPreferenceLevel(w, levelStep, by_)))
+  ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> alwaysTheStepLineCountsWithinThePlan(adjustPreferenceLevel(w, levelStep, by_)))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepInterruptionsKeepTask(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_)))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepWakeNeverDispatchesWebsite(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_), []))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepEffectsRequireCurrentContext(w, adjustPreferenceLevel(w, levelStep, by_), []))
@@ -498,6 +670,8 @@ lemma savePreferences_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> alwaysWakeRules(savePreferences(w, by_)))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> alwaysActiveWakePausesWebsiteWork(savePreferences(w, by_)))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> alwaysPreferencesRules(savePreferences(w, by_)))
+  ensures (inv(w) ==> canSavePreferences(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(savePreferences(w, by_)))
+  ensures (inv(w) ==> canSavePreferences(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(savePreferences(w, by_)))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepInterruptionsKeepTask(w, "savePreferences", savePreferences(w, by_)))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "savePreferences", savePreferences(w, by_), []))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepEffectsRequireCurrentContext(w, savePreferences(w, by_), []))
@@ -531,6 +705,8 @@ lemma preferencesSaved_ensures(w: Workspace, saveToken: int, succeeded: bool, by
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> alwaysWakeRules(preferencesSaved(w, saveToken, succeeded, by_)))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> alwaysActiveWakePausesWebsiteWork(preferencesSaved(w, saveToken, succeeded, by_)))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> alwaysPreferencesRules(preferencesSaved(w, saveToken, succeeded, by_)))
+  ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(preferencesSaved(w, saveToken, succeeded, by_)))
+  ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> alwaysTheStepLineCountsWithinThePlan(preferencesSaved(w, saveToken, succeeded, by_)))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepInterruptionsKeepTask(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_)))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepWakeNeverDispatchesWebsite(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_), []))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepEffectsRequireCurrentContext(w, preferencesSaved(w, saveToken, succeeded, by_), []))
@@ -565,6 +741,8 @@ lemma wakeNoSpeech_ensures(w: Workspace, timer: app__wake_WakeTimer, by_: Worksp
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> alwaysWakeRules(wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> alwaysActiveWakePausesWebsiteWork(wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> alwaysPreferencesRules(wakeNoSpeech(w, timer, by_).state))
+  ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(wakeNoSpeech(w, timer, by_).state))
+  ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> alwaysTheStepLineCountsWithinThePlan(wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepInterruptionsKeepTask(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepWakeNeverDispatchesWebsite(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state, wakeNoSpeech(w, timer, by_).out))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepEffectsRequireCurrentContext(w, wakeNoSpeech(w, timer, by_).state, wakeNoSpeech(w, timer, by_).out))
@@ -599,6 +777,8 @@ lemma wakeReturn_ensures(w: Workspace, timer: app__wake_WakeTimer, by_: Workspac
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> alwaysWakeRules(wakeReturn(w, timer, by_)))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> alwaysActiveWakePausesWebsiteWork(wakeReturn(w, timer, by_)))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> alwaysPreferencesRules(wakeReturn(w, timer, by_)))
+  ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(wakeReturn(w, timer, by_)))
+  ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> alwaysTheStepLineCountsWithinThePlan(wakeReturn(w, timer, by_)))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepInterruptionsKeepTask(w, "wakeReturn", wakeReturn(w, timer, by_)))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepWakeNeverDispatchesWebsite(w, "wakeReturn", wakeReturn(w, timer, by_), []))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepEffectsRequireCurrentContext(w, wakeReturn(w, timer, by_), []))
@@ -638,6 +818,8 @@ lemma stop_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canStop(w, by_) ==> alwaysWakeRules(stop(w, by_)))
   ensures (inv(w) ==> canStop(w, by_) ==> alwaysActiveWakePausesWebsiteWork(stop(w, by_)))
   ensures (inv(w) ==> canStop(w, by_) ==> alwaysPreferencesRules(stop(w, by_)))
+  ensures (inv(w) ==> canStop(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(stop(w, by_)))
+  ensures (inv(w) ==> canStop(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(stop(w, by_)))
   ensures (inv(w) ==> canStop(w, by_) ==> stepInterruptionsKeepTask(w, "stop", stop(w, by_)))
   ensures (inv(w) ==> canStop(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "stop", stop(w, by_), []))
   ensures (inv(w) ==> canStop(w, by_) ==> stepEffectsRequireCurrentContext(w, stop(w, by_), []))
@@ -875,6 +1057,8 @@ lemma newConversation_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canNewConversation(w, by_) ==> alwaysWakeRules(newConversation(w, by_)))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> alwaysActiveWakePausesWebsiteWork(newConversation(w, by_)))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> alwaysPreferencesRules(newConversation(w, by_)))
+  ensures (inv(w) ==> canNewConversation(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(newConversation(w, by_)))
+  ensures (inv(w) ==> canNewConversation(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(newConversation(w, by_)))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepInterruptionsKeepTask(w, "newConversation", newConversation(w, by_)))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "newConversation", newConversation(w, by_), []))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepEffectsRequireCurrentContext(w, newConversation(w, by_), []))
@@ -909,6 +1093,8 @@ lemma requestReplacement_ensures(w: Workspace, requestedTask: string, requestedG
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> alwaysWakeRules(requestReplacement(w, requestedTask, requestedGoal, by_)))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> alwaysActiveWakePausesWebsiteWork(requestReplacement(w, requestedTask, requestedGoal, by_)))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> alwaysPreferencesRules(requestReplacement(w, requestedTask, requestedGoal, by_)))
+  ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(requestReplacement(w, requestedTask, requestedGoal, by_)))
+  ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> alwaysTheStepLineCountsWithinThePlan(requestReplacement(w, requestedTask, requestedGoal, by_)))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepInterruptionsKeepTask(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_)))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepWakeNeverDispatchesWebsite(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_), []))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepEffectsRequireCurrentContext(w, requestReplacement(w, requestedTask, requestedGoal, by_), []))
@@ -944,6 +1130,8 @@ lemma keepTask_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canKeepTask(w, by_) ==> alwaysWakeRules(keepTask(w, by_)))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> alwaysActiveWakePausesWebsiteWork(keepTask(w, by_)))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> alwaysPreferencesRules(keepTask(w, by_)))
+  ensures (inv(w) ==> canKeepTask(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(keepTask(w, by_)))
+  ensures (inv(w) ==> canKeepTask(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(keepTask(w, by_)))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepInterruptionsKeepTask(w, "keepTask", keepTask(w, by_)))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "keepTask", keepTask(w, by_), []))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepEffectsRequireCurrentContext(w, keepTask(w, by_), []))
@@ -978,6 +1166,8 @@ lemma continueTask_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canContinueTask(w, by_) ==> alwaysWakeRules(continueTask(w, by_)))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> alwaysActiveWakePausesWebsiteWork(continueTask(w, by_)))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> alwaysPreferencesRules(continueTask(w, by_)))
+  ensures (inv(w) ==> canContinueTask(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(continueTask(w, by_)))
+  ensures (inv(w) ==> canContinueTask(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(continueTask(w, by_)))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepInterruptionsKeepTask(w, "continueTask", continueTask(w, by_)))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "continueTask", continueTask(w, by_), []))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepEffectsRequireCurrentContext(w, continueTask(w, by_), []))
@@ -1016,6 +1206,8 @@ lemma completeOrdinary_ensures(w: Workspace, completion: GoalCompletion, by_: Wo
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> alwaysWakeRules(completeOrdinary(w, completion, by_)))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> alwaysActiveWakePausesWebsiteWork(completeOrdinary(w, completion, by_)))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> alwaysPreferencesRules(completeOrdinary(w, completion, by_)))
+  ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(completeOrdinary(w, completion, by_)))
+  ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> alwaysTheStepLineCountsWithinThePlan(completeOrdinary(w, completion, by_)))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepInterruptionsKeepTask(w, "completeOrdinary", completeOrdinary(w, completion, by_)))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepWakeNeverDispatchesWebsite(w, "completeOrdinary", completeOrdinary(w, completion, by_), []))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepEffectsRequireCurrentContext(w, completeOrdinary(w, completion, by_), []))
@@ -1030,71 +1222,38 @@ lemma completeOrdinary_ensures(w: Workspace, completion: GoalCompletion, by_: Wo
   }
 }
 
-lemma approveSpokenCommitment_ensures(w: Workspace, commitmentTokens: CommitmentTokens, spoken: SpokenApproval, by_: WorkspaceActor)
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysDeviceRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysBrowserRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysAssistantRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysExecutionRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentRegistryIsCanonical(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentAssociation(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentUsesCanonicalIdentity(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCommitmentReviewUsesCurrentContext(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysPausedCommitmentCannotSubmit(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysOneTask(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysPausedTogether(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysCurrentBeforeAction(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysRecordingHasPermission(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysOperationHasVisibleTask(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysEvidenceVersionsAreNonnegative(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysWakeRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysActiveWakePausesWebsiteWork(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> alwaysPreferencesRules(approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepInterruptionsKeepTask(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepWakeNeverDispatchesWebsite(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_), []))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepEffectsRequireCurrentContext(w, approveSpokenCommitment(w, commitmentTokens, spoken, by_), []))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepCommitmentSwitchRetainsRecords(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
-  ensures (inv(w) ==> canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) ==> stepAHeldTaskDoesNotAdvance(w, "approveSpokenCommitment", approveSpokenCommitment(w, commitmentTokens, spoken, by_)))
+lemma confirmCommitment_ensures(w: Workspace, commitmentTokens: CommitmentTokens, hasCorrection: bool, by_: WorkspaceActor)
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysDeviceRules(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysBrowserRules(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysAssistantRules(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysExecutionRules(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysCommitmentRules(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysCommitmentRegistryIsCanonical(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysCommitmentAssociation(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysCommitmentUsesCanonicalIdentity(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysCommitmentReviewUsesCurrentContext(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysPausedCommitmentCannotSubmit(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysOneTask(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysPausedTogether(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysCurrentBeforeAction(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysRecordingHasPermission(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysOperationHasVisibleTask(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysEvidenceVersionsAreNonnegative(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysWakeRules(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysActiveWakePausesWebsiteWork(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysPreferencesRules(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepInterruptionsKeepTask(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_), []))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepEffectsRequireCurrentContext(w, confirmCommitment(w, commitmentTokens, hasCorrection, by_), []))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepCommitmentSwitchRetainsRecords(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepAHeldTaskDoesNotAdvance(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
 {
-  if inv(w) && canApproveSpokenCommitment(w, commitmentTokens, spoken, by_) {
+  if inv(w) && canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) {
     ComponentInvariants(w);
-    app__conversation_hear_ensures(w.assistant.conversation, spoken.token, spoken.text, spoken.owner, app__conversation_ConversationActor.ConversationRuntime);
-    app__commitment_authorize_ensures(w.commitment, commitmentTokens.revision, spoken.correction, app__task_TaskActor.Person);
-    app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeUser);
-  }
-}
-
-lemma approveCommitment_ensures(w: Workspace, commitmentTokens: CommitmentTokens, by_: WorkspaceActor)
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysDeviceRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysBrowserRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysAssistantRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysExecutionRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentRegistryIsCanonical(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentAssociation(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentUsesCanonicalIdentity(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCommitmentReviewUsesCurrentContext(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPausedCommitmentCannotSubmit(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysOneTask(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPausedTogether(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysCurrentBeforeAction(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysRecordingHasPermission(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysOperationHasVisibleTask(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysEvidenceVersionsAreNonnegative(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysWakeRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysActiveWakePausesWebsiteWork(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> alwaysPreferencesRules(approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepInterruptionsKeepTask(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepWakeNeverDispatchesWebsite(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_), []))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepEffectsRequireCurrentContext(w, approveCommitment(w, commitmentTokens, by_), []))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepCommitmentSwitchRetainsRecords(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
-  ensures (inv(w) ==> canApproveCommitment(w, commitmentTokens, by_) ==> stepAHeldTaskDoesNotAdvance(w, "approveCommitment", approveCommitment(w, commitmentTokens, by_)))
-{
-  if inv(w) && canApproveCommitment(w, commitmentTokens, by_) {
-    ComponentInvariants(w);
-    app__commitment_authorize_ensures(w.commitment, commitmentTokens.revision, false, app__task_TaskActor.Person);
+    app__commitment_confirmReadBack_ensures(w.commitment, commitmentTokens.revision, hasCorrection, app__task_TaskActor.Person);
     app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeUser);
   }
 }
@@ -1119,6 +1278,8 @@ lemma interact_ensures(w: Workspace, input: app__interaction_Interaction, by_: W
   ensures (inv(w) ==> canInteract(w, input, by_) ==> alwaysWakeRules(interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> alwaysActiveWakePausesWebsiteWork(interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> alwaysPreferencesRules(interact(w, input, by_)))
+  ensures (inv(w) ==> canInteract(w, input, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(interact(w, input, by_)))
+  ensures (inv(w) ==> canInteract(w, input, by_) ==> alwaysTheStepLineCountsWithinThePlan(interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepInterruptionsKeepTask(w, "interact", interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepWakeNeverDispatchesWebsite(w, "interact", interact(w, input, by_), []))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepEffectsRequireCurrentContext(w, interact(w, input, by_), []))
@@ -1154,6 +1315,8 @@ lemma bindCommitment_ensures(w: Workspace, key: app__task_Subject, by_: Workspac
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> alwaysWakeRules(bindCommitment(w, key, by_)))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> alwaysActiveWakePausesWebsiteWork(bindCommitment(w, key, by_)))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> alwaysPreferencesRules(bindCommitment(w, key, by_)))
+  ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(bindCommitment(w, key, by_)))
+  ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> alwaysTheStepLineCountsWithinThePlan(bindCommitment(w, key, by_)))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepInterruptionsKeepTask(w, "bindCommitment", bindCommitment(w, key, by_)))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepWakeNeverDispatchesWebsite(w, "bindCommitment", bindCommitment(w, key, by_), []))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepEffectsRequireCurrentContext(w, bindCommitment(w, key, by_), []))
@@ -1207,6 +1370,8 @@ lemma saveCommitment_ensures(w: Workspace, saveReport: SaveReport, by_: Workspac
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> alwaysWakeRules(saveCommitment(w, saveReport, by_)))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> alwaysActiveWakePausesWebsiteWork(saveCommitment(w, saveReport, by_)))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> alwaysPreferencesRules(saveCommitment(w, saveReport, by_)))
+  ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(saveCommitment(w, saveReport, by_)))
+  ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> alwaysTheStepLineCountsWithinThePlan(saveCommitment(w, saveReport, by_)))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepInterruptionsKeepTask(w, "saveCommitment", saveCommitment(w, saveReport, by_)))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepWakeNeverDispatchesWebsite(w, "saveCommitment", saveCommitment(w, saveReport, by_), []))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepEffectsRequireCurrentContext(w, saveCommitment(w, saveReport, by_), []))
@@ -1258,6 +1423,7 @@ lemma AfterInteractionInvariant(changed: app__assistant_Assistant, geometry: boo
   requires changed.activity.Paused? == w.assistant.activity.Paused?
   requires !(geometry || content) ==> changed.activity.DoingWork? == w.assistant.activity.DoingWork?
   requires changed.conversation.voice ==> w.device.readiness.Ready? && w.device.microphoneAllowed && app__shell_mayRequestReasoning(w.device) && app__assistant_isVisible(changed)
+  requires w.device.observationAllowed ==> app__assistant_isVisible(changed)
   ensures inv(afterInteraction(changed, geometry, content, w))
 {
   AfterInteractionComponents(changed, geometry, content, w);
@@ -1272,6 +1438,7 @@ lemma InteractionFrame(a: app__assistant_Assistant, input: app__interaction_Inte
   ensures app__interaction_interact(a, input, by_).activity.Paused? == a.activity.Paused?
   ensures !(app__interaction_changesGeometry(input) || app__interaction_submitsContent(input)) ==> app__interaction_interact(a, input, by_).activity.DoingWork? == a.activity.DoingWork?
   ensures app__interaction_interact(a, input, by_).conversation.voice ==> a.conversation.voice
+  ensures app__assistant_isVisible(app__interaction_interact(a, input, by_)) == app__assistant_isVisible(a)
 {
   app__interaction_lawInteractionPreservesAssistant_ensures(a, input, by_);
   match input {
@@ -1300,6 +1467,8 @@ lemma begin_ensures(w: Workspace, taskRequest: TaskRequest, by_: WorkspaceActor)
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> alwaysWakeRules(begin(w, taskRequest, by_)))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> alwaysActiveWakePausesWebsiteWork(begin(w, taskRequest, by_)))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> alwaysPreferencesRules(begin(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(begin(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> alwaysTheStepLineCountsWithinThePlan(begin(w, taskRequest, by_)))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "begin", begin(w, taskRequest, by_)))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "begin", begin(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, begin(w, taskRequest, by_), []))
@@ -1337,6 +1506,8 @@ lemma beginOpening_ensures(w: Workspace, taskRequest: TaskRequest, by_: Workspac
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysWakeRules(beginOpening(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysActiveWakePausesWebsiteWork(beginOpening(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysPreferencesRules(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysTheStepLineCountsWithinThePlan(beginOpening(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "beginOpening", beginOpening(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "beginOpening", beginOpening(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, beginOpening(w, taskRequest, by_), []))
@@ -1374,6 +1545,8 @@ lemma beginOnCurrentPage_ensures(w: Workspace, taskRequest: TaskRequest, by_: Wo
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysWakeRules(beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysActiveWakePausesWebsiteWork(beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysPreferencesRules(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysTheStepLineCountsWithinThePlan(beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, beginOnCurrentPage(w, taskRequest, by_), []))
@@ -1410,6 +1583,8 @@ lemma replaceTask_ensures(w: Workspace, taskRequest: TaskRequest, by_: Workspace
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> alwaysWakeRules(replaceTask(w, taskRequest, by_)))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> alwaysActiveWakePausesWebsiteWork(replaceTask(w, taskRequest, by_)))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> alwaysPreferencesRules(replaceTask(w, taskRequest, by_)))
+  ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(replaceTask(w, taskRequest, by_)))
+  ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> alwaysTheStepLineCountsWithinThePlan(replaceTask(w, taskRequest, by_)))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "replaceTask", replaceTask(w, taskRequest, by_)))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "replaceTask", replaceTask(w, taskRequest, by_), []))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, replaceTask(w, taskRequest, by_), []))
@@ -1453,6 +1628,8 @@ lemma closeBrowser_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysWakeRules(closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysActiveWakePausesWebsiteWork(closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysPreferencesRules(closeBrowser(w, by_)))
+  ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(closeBrowser(w, by_)))
+  ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepInterruptionsKeepTask(w, "closeBrowser", closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "closeBrowser", closeBrowser(w, by_), []))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepEffectsRequireCurrentContext(w, closeBrowser(w, by_), []))
@@ -1488,6 +1665,8 @@ lemma unexpectedPage_ensures(w: Workspace, unexpected: UnexpectedNavigation, by_
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> alwaysWakeRules(unexpectedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> alwaysActiveWakePausesWebsiteWork(unexpectedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> alwaysPreferencesRules(unexpectedPage(w, unexpected, by_)))
+  ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(unexpectedPage(w, unexpected, by_)))
+  ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> alwaysTheStepLineCountsWithinThePlan(unexpectedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepInterruptionsKeepTask(w, "unexpectedPage", unexpectedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepWakeNeverDispatchesWebsite(w, "unexpectedPage", unexpectedPage(w, unexpected, by_), []))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepEffectsRequireCurrentContext(w, unexpectedPage(w, unexpected, by_), []))
@@ -1522,6 +1701,8 @@ lemma unwatchedPage_ensures(w: Workspace, unexpected: UnexpectedNavigation, by_:
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> alwaysWakeRules(unwatchedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> alwaysActiveWakePausesWebsiteWork(unwatchedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> alwaysPreferencesRules(unwatchedPage(w, unexpected, by_)))
+  ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(unwatchedPage(w, unexpected, by_)))
+  ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> alwaysTheStepLineCountsWithinThePlan(unwatchedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepInterruptionsKeepTask(w, "unwatchedPage", unwatchedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepWakeNeverDispatchesWebsite(w, "unwatchedPage", unwatchedPage(w, unexpected, by_), []))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepEffectsRequireCurrentContext(w, unwatchedPage(w, unexpected, by_), []))
@@ -1556,6 +1737,8 @@ lemma receiveLoad_ensures(w: Workspace, loadReport: LoadReport, by_: WorkspaceAc
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> alwaysWakeRules(receiveLoad(w, loadReport, by_)))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> alwaysActiveWakePausesWebsiteWork(receiveLoad(w, loadReport, by_)))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> alwaysPreferencesRules(receiveLoad(w, loadReport, by_)))
+  ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(receiveLoad(w, loadReport, by_)))
+  ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> alwaysTheStepLineCountsWithinThePlan(receiveLoad(w, loadReport, by_)))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepInterruptionsKeepTask(w, "receiveLoad", receiveLoad(w, loadReport, by_)))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepWakeNeverDispatchesWebsite(w, "receiveLoad", receiveLoad(w, loadReport, by_), []))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepEffectsRequireCurrentContext(w, receiveLoad(w, loadReport, by_), []))
@@ -1595,6 +1778,8 @@ lemma stayOnPage_ensures(w: Workspace, stayed: StayedLoad, by_: WorkspaceActor)
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> alwaysWakeRules(stayOnPage(w, stayed, by_)))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> alwaysActiveWakePausesWebsiteWork(stayOnPage(w, stayed, by_)))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> alwaysPreferencesRules(stayOnPage(w, stayed, by_)))
+  ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(stayOnPage(w, stayed, by_)))
+  ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> alwaysTheStepLineCountsWithinThePlan(stayOnPage(w, stayed, by_)))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepInterruptionsKeepTask(w, "stayOnPage", stayOnPage(w, stayed, by_)))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepWakeNeverDispatchesWebsite(w, "stayOnPage", stayOnPage(w, stayed, by_), []))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepEffectsRequireCurrentContext(w, stayOnPage(w, stayed, by_), []))
@@ -1677,6 +1862,8 @@ lemma receiveProgress_ensures(w: Workspace, progress: ProgressReport, by_: Works
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> alwaysWakeRules(receiveProgress(w, progress, by_)))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> alwaysActiveWakePausesWebsiteWork(receiveProgress(w, progress, by_)))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> alwaysPreferencesRules(receiveProgress(w, progress, by_)))
+  ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(receiveProgress(w, progress, by_)))
+  ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> alwaysTheStepLineCountsWithinThePlan(receiveProgress(w, progress, by_)))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepInterruptionsKeepTask(w, "receiveProgress", receiveProgress(w, progress, by_)))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepWakeNeverDispatchesWebsite(w, "receiveProgress", receiveProgress(w, progress, by_), []))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepEffectsRequireCurrentContext(w, receiveProgress(w, progress, by_), []))
@@ -1766,6 +1953,8 @@ lemma changePage_ensures(w: Workspace, browserInput: app__browserControls_Browse
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> alwaysWakeRules(changePage(w, browserInput, by_)))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> alwaysActiveWakePausesWebsiteWork(changePage(w, browserInput, by_)))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> alwaysPreferencesRules(changePage(w, browserInput, by_)))
+  ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(changePage(w, browserInput, by_)))
+  ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> alwaysTheStepLineCountsWithinThePlan(changePage(w, browserInput, by_)))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepInterruptionsKeepTask(w, "changePage", changePage(w, browserInput, by_)))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepWakeNeverDispatchesWebsite(w, "changePage", changePage(w, browserInput, by_), []))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepEffectsRequireCurrentContext(w, changePage(w, browserInput, by_), []))
@@ -1976,6 +2165,8 @@ lemma changeLifecycle_ensures(w: Workspace, lifecycle: Lifecycle, by_: Workspace
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> alwaysWakeRules(changeLifecycle(w, lifecycle, by_)))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> alwaysActiveWakePausesWebsiteWork(changeLifecycle(w, lifecycle, by_)))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> alwaysPreferencesRules(changeLifecycle(w, lifecycle, by_)))
+  ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(changeLifecycle(w, lifecycle, by_)))
+  ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> alwaysTheStepLineCountsWithinThePlan(changeLifecycle(w, lifecycle, by_)))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepInterruptionsKeepTask(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_)))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepWakeNeverDispatchesWebsite(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_), []))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepEffectsRequireCurrentContext(w, changeLifecycle(w, lifecycle, by_), []))
@@ -2012,6 +2203,8 @@ lemma beginGuided_ensures(w: Workspace, request: GuidedRequest, by_: WorkspaceAc
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> alwaysWakeRules(beginGuided(w, request, by_)))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> alwaysActiveWakePausesWebsiteWork(beginGuided(w, request, by_)))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> alwaysPreferencesRules(beginGuided(w, request, by_)))
+  ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(beginGuided(w, request, by_)))
+  ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> alwaysTheStepLineCountsWithinThePlan(beginGuided(w, request, by_)))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepInterruptionsKeepTask(w, "beginGuided", beginGuided(w, request, by_)))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepWakeNeverDispatchesWebsite(w, "beginGuided", beginGuided(w, request, by_), []))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepEffectsRequireCurrentContext(w, beginGuided(w, request, by_), []))
@@ -2089,6 +2282,8 @@ lemma confirmGuided_ensures(w: Workspace, report: GuidedObservation, by_: Worksp
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> alwaysWakeRules(confirmGuided(w, report, by_)))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> alwaysActiveWakePausesWebsiteWork(confirmGuided(w, report, by_)))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> alwaysPreferencesRules(confirmGuided(w, report, by_)))
+  ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(confirmGuided(w, report, by_)))
+  ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmGuided(w, report, by_)))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepInterruptionsKeepTask(w, "confirmGuided", confirmGuided(w, report, by_)))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuided", confirmGuided(w, report, by_), []))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuided(w, report, by_), []))
@@ -2119,6 +2314,8 @@ lemma confirmGuidedNamedPage_ensures(w: Workspace, pageCheck: GuidedNamedPageChe
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> alwaysWakeRules(confirmGuidedNamedPage(w, pageCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> alwaysActiveWakePausesWebsiteWork(confirmGuidedNamedPage(w, pageCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> alwaysPreferencesRules(confirmGuidedNamedPage(w, pageCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(confirmGuidedNamedPage(w, pageCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmGuidedNamedPage(w, pageCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepInterruptionsKeepTask(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuidedNamedPage(w, pageCheck, by_), []))
@@ -2149,6 +2346,8 @@ lemma confirmGuidedSearch_ensures(w: Workspace, searchCheck: GuidedSearchCheck, 
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> alwaysWakeRules(confirmGuidedSearch(w, searchCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> alwaysActiveWakePausesWebsiteWork(confirmGuidedSearch(w, searchCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> alwaysPreferencesRules(confirmGuidedSearch(w, searchCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(confirmGuidedSearch(w, searchCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmGuidedSearch(w, searchCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepInterruptionsKeepTask(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuidedSearch(w, searchCheck, by_), []))
@@ -2179,6 +2378,8 @@ lemma confirmGuidedRecord_ensures(w: Workspace, recordCheck: GuidedRecordCheck, 
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> alwaysWakeRules(confirmGuidedRecord(w, recordCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> alwaysActiveWakePausesWebsiteWork(confirmGuidedRecord(w, recordCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> alwaysPreferencesRules(confirmGuidedRecord(w, recordCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(confirmGuidedRecord(w, recordCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmGuidedRecord(w, recordCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepInterruptionsKeepTask(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuidedRecord(w, recordCheck, by_), []))
@@ -2209,6 +2410,8 @@ lemma resume_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canResume(w, by_) ==> alwaysWakeRules(resume(w, by_)))
   ensures (inv(w) ==> canResume(w, by_) ==> alwaysActiveWakePausesWebsiteWork(resume(w, by_)))
   ensures (inv(w) ==> canResume(w, by_) ==> alwaysPreferencesRules(resume(w, by_)))
+  ensures (inv(w) ==> canResume(w, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(resume(w, by_)))
+  ensures (inv(w) ==> canResume(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(resume(w, by_)))
   ensures (inv(w) ==> canResume(w, by_) ==> stepInterruptionsKeepTask(w, "resume", resume(w, by_)))
   ensures (inv(w) ==> canResume(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "resume", resume(w, by_), []))
   ensures (inv(w) ==> canResume(w, by_) ==> stepEffectsRequireCurrentContext(w, resume(w, by_), []))

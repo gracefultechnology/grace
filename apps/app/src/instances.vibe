@@ -13,7 +13,7 @@ import { type Attached, type ChangeOp, Connector, type MailConnection, MailConte
 export error NotAnAccount { id: number }
 
 export schema HeldFile {
-  readonly id: string; readonly kind: "Photo" | "Pdf"; readonly name: string; readonly origin: string; readonly account: string
+  readonly id: string; readonly kind: "Photo" | "Video" | "Pdf" | "Scan"; readonly name: string; readonly origin: string; readonly account: string
   readonly container: string; readonly sourceRef: string; readonly contentRef: string; readonly group: string
   readonly savedAt: number; readonly pages: number
 }

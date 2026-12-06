@@ -19,7 +19,10 @@ function manualChunks(id: string): string | undefined {
 
 export default defineConfig({
   plugins: [vibelang(), react(), tailwindcss(), ...vibestackVite()],
-  resolve: { conditions: ["eliza-source", ...defaultClientConditions] },
+  resolve: {
+    dedupe: ["effect", "vibelang-runtime", "react", "react-dom"],
+    conditions: ["eliza-source", ...defaultClientConditions],
+  },
   build: {
     rollupOptions: {
       output: { manualChunks },
@@ -31,6 +34,7 @@ export default defineConfig({
     proxy: { "/api": { target: "http://localhost:8787", changeOrigin: true } },
   },
   preview: {
+    proxy: {},
     strictPort: false,
   },
 });
