@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import {
   asNumber,
   asRecord,
@@ -7,7 +8,14 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { readIdempotencyKey, replayIdempotentRecord, requireBearerAndList } from "./shared.ts";
+import { SEED_PHASE2 } from "./seed-data.ts";
+import {
+  idempotencyFingerprint,
+  readIdempotencyKey,
+  replayIdempotentRecord,
+  requireBearerAndList,
+  type IdempotentRecordEntry,
+} from "./shared.ts";
 
 export type BillPayRail = "portal" | "digital_check" | "physical_check";
 
@@ -19,14 +27,15 @@ export interface CheckbookPaymentRecord {
   readonly idempotencyKey?: string;
   readonly amountCents?: number;
   readonly payee?: string;
-  readonly status: "dispatched" | "in_process" | "mailed";
+  readonly fundingTokenRef?: string;
+  status: "dispatched" | "in_process" | "mailed" | "voided";
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
 export interface CheckbookPlaidEmulatorState {
   seq: number;
   payments: Record<string, CheckbookPaymentRecord>;
-  byIdempotencyKey: Record<string, string>;
+  byIdempotencyKey: Record<string, IdempotentRecordEntry>;
   rollingAveragesCents: Record<string, number>;
   defaultRollingAverageCents: number;
 }
@@ -34,6 +43,15 @@ export interface CheckbookPlaidEmulatorState {
 export interface CheckbookPlaidEmulatorOptions extends EmulatorOptions {
   readonly requireAuth?: boolean;
   readonly defaultRollingAverageCents?: number;
+}
+
+function voidPaymentRecord(res: ServerResponse, id: string, existing: CheckbookPaymentRecord): void {
+  if (existing.status === "voided") {
+    sendJson(res, 409, { error: "payment_already_voided", id });
+    return;
+  }
+  existing.status = "voided";
+  sendJson(res, 200, { id, paymentRef: id, voided: true, status: existing.status });
 }
 
 export async function createCheckbookPlaidEmulator(
@@ -46,11 +64,39 @@ export async function createCheckbookPlaidEmulator(
     options,
     createInitial: () => ({
       seq: 0,
-      payments: {},
+      payments: {
+        [SEED_PHASE2.billPay.portalPaymentId]: {
+          id: SEED_PHASE2.billPay.portalPaymentId,
+          paymentRef: SEED_PHASE2.billPay.portalPaymentId,
+          rail: "portal",
+          amountCents: SEED_PHASE2.billPay.portalAmountCents,
+          payee: SEED_PHASE2.billPay.portalPayeeRef,
+          fundingTokenRef: "tok-checking-1",
+          status: "dispatched",
+          payload: {
+            payeeRef: SEED_PHASE2.billPay.portalPayeeRef,
+            amountCents: SEED_PHASE2.billPay.portalAmountCents,
+            fundingTokenRef: "tok-checking-1",
+          },
+        },
+      },
       byIdempotencyKey: {},
-      rollingAveragesCents: {},
+      rollingAveragesCents: { ...SEED_PHASE2.billPay.plaidRollingAveragesCents },
       defaultRollingAverageCents: defaultAvg,
     }),
+    onControl: (req, res, ctx) => {
+      if (req.method !== "POST" || req.pathname !== "/__control/rolling-average") return false;
+      const body = asRecord(req.body);
+      const householdId = asString(body?.householdId)?.trim();
+      const cents = asNumber(body?.rollingAverageCents);
+      if (!householdId || cents === undefined || !Number.isInteger(cents) || cents < 0) {
+        sendJson(res, 400, { error: "invalid_rolling_average" });
+        return true;
+      }
+      ctx.getState().rollingAveragesCents[householdId] = cents;
+      sendJson(res, 200, { ok: true, householdId, rollingAverageCents: cents });
+      return true;
+    },
     onRequest: (req, res, ctx) => {
       const state = ctx.getState();
       if (requireBearerAndList(req, res, requireAuth, "/v3/payments", "payments", state.payments)) {
@@ -63,18 +109,30 @@ export async function createCheckbookPlaidEmulator(
           req.pathname === "/v3/check/digital" ||
           req.pathname === "/v3/check/physical")
       ) {
-        const idempotencyKey = readIdempotencyKey(req);
-        if (replayIdempotentRecord(res, idempotencyKey, state.byIdempotencyKey, state.payments)) {
-          return;
-        }
         const body = asRecord(req.body) ?? {};
-        state.seq += 1;
         const rail: BillPayRail =
           req.pathname === "/v3/payment/portal"
             ? "portal"
             : req.pathname === "/v3/check/digital"
               ? "digital_check"
               : "physical_check";
+        const idempotencyKey = readIdempotencyKey(req);
+        const fingerprint = idempotencyFingerprint(`checkbook:${rail}:${req.pathname}`, body);
+        if (replayIdempotentRecord(res, idempotencyKey, fingerprint, state.byIdempotencyKey, state.payments)) {
+          return;
+        }
+        const amountCents = asNumber(body.amountCents);
+        if (body.amountCents !== undefined && (amountCents === undefined || !Number.isInteger(amountCents) || amountCents <= 0)) {
+          sendJson(res, 400, { error: "invalid_amount_cents" });
+          return;
+        }
+        const fundingTokenRef = asString(body.fundingTokenRef);
+        if (rail === "portal" && body.fundingTokenRef !== undefined && (!fundingTokenRef || fundingTokenRef.trim() === "")) {
+          sendJson(res, 400, { error: "invalid_funding_token_ref" });
+          return;
+        }
+        const payee = asString(body.payeeRef) ?? asString(body.recipient) ?? asString(body.payee);
+        state.seq += 1;
         const prefix = rail === "portal" ? "cb-portal" : rail === "digital_check" ? "cb-dchk" : "cb-pchk";
         const id = `${prefix}-${String(state.seq)}`;
         const status = rail === "portal" ? "dispatched" : rail === "digital_check" ? "in_process" : "mailed";
@@ -84,15 +142,46 @@ export async function createCheckbookPlaidEmulator(
           ...(rail === "portal" ? {} : { check_id: id }),
           rail,
           ...(idempotencyKey ? { idempotencyKey } : {}),
-          ...(asNumber(body.amountCents) !== undefined ? { amountCents: asNumber(body.amountCents) } : {}),
-          ...(asString(body.payee) ? { payee: asString(body.payee) } : {}),
+          ...(amountCents !== undefined ? { amountCents } : {}),
+          ...(payee ? { payee } : {}),
+          ...(fundingTokenRef ? { fundingTokenRef } : {}),
           status,
           payload: body,
         };
         state.payments[id] = record;
-        if (idempotencyKey) state.byIdempotencyKey[idempotencyKey] = id;
+        if (idempotencyKey) state.byIdempotencyKey[idempotencyKey] = { id, fingerprint };
         sendJson(res, 200, record);
         return;
+      }
+
+      const voidMatch = /^\/v3\/payments\/([^/]+)\/void$/.exec(req.pathname);
+      if (req.method === "POST" && voidMatch && voidMatch[1]) {
+        const id = decodeURIComponent(voidMatch[1]);
+        const existing = state.payments[id];
+        if (!existing) {
+          sendJson(res, 404, { error: "payment_not_found", id });
+          return;
+        }
+        voidPaymentRecord(res, id, existing);
+        return;
+      }
+
+      const paymentMatch = /^\/v3\/payments\/([^/]+)$/.exec(req.pathname);
+      if (paymentMatch && paymentMatch[1]) {
+        const id = decodeURIComponent(paymentMatch[1]);
+        const existing = state.payments[id];
+        if (!existing) {
+          sendJson(res, 404, { error: "payment_not_found", id });
+          return;
+        }
+        if (req.method === "GET") {
+          sendJson(res, 200, existing);
+          return;
+        }
+        if (req.method === "DELETE") {
+          voidPaymentRecord(res, id, existing);
+          return;
+        }
       }
 
       if (req.method === "POST" && req.pathname === "/v1/rolling-average") {

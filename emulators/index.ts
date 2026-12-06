@@ -334,7 +334,9 @@ export async function startDevelopEmulators(
   };
 }
 
-export async function startAllGraceEmulators(): Promise<AllGraceEmulators> {
+export async function startAllGraceEmulators(
+  options: StartDevelopEmulatorsOptions = {},
+): Promise<AllGraceEmulators> {
   const [
     base,
     uberHealth,
@@ -347,7 +349,7 @@ export async function startAllGraceEmulators(): Promise<AllGraceEmulators> {
     googlePlaces,
     awsKmsS3,
   ] = await Promise.all([
-    startDevelopEmulators(),
+    startDevelopEmulators(options),
     createUberHealthEmulator(),
     createLyftHealthcareEmulator(),
     createTelnyxEmulator(),
@@ -364,6 +366,16 @@ export async function startAllGraceEmulators(): Promise<AllGraceEmulators> {
     kmsEndpointUrl: awsKmsS3.origin,
     s3EndpointUrl: awsKmsS3.origin,
     s3PhiBucket: "grace-phi-enclave",
+    kmsApiKey: "emu-kms-key",
+    s3ApiKey: "emu-s3-key",
+    uberHealthOrigin: uberHealth.origin,
+    lyftHealthcareOrigin: lyftHealthcare.origin,
+    groceryOrigin: grocery.origin,
+    checkbookPlaidOrigin: checkbookPlaid.origin,
+    rxnormOpenfdaOrigin: rxnormOpenfda.origin,
+    googlePlacesOrigin: googlePlaces.origin,
+    telnyxOrigin: telnyx.origin,
+    livekitOrigin: livekit.origin,
   });
 
   const phase2: readonly RunningEmulator<unknown>[] = [
@@ -385,6 +397,7 @@ export async function startAllGraceEmulators(): Promise<AllGraceEmulators> {
     UBER_HEALTH_API_KEY: "emu-uber-health-key",
     LYFT_HEALTHCARE_API_URL: lyftHealthcare.origin,
     LYFT_HEALTHCARE_API_KEY: "emu-lyft-healthcare-key",
+    TELNYX_BAA_EXECUTED: "true",
     TELNYX_BAA_API_URL: telnyx.origin,
     TELNYX_BAA_API_KEY: "emu-telnyx-baa-key",
     TELNYX_CONNECTION_ID: "conn-emu-1",
@@ -401,12 +414,40 @@ export async function startAllGraceEmulators(): Promise<AllGraceEmulators> {
     PLAID_API_KEY: "emu-plaid-key",
     GOOGLE_PLACES_API_URL: googlePlaces.origin,
     GOOGLE_PLACES_API_KEY: "emu-google-places-key",
+    ZONE1_BAA_EXECUTED: "true",
     KMS_ENDPOINT_URL: awsKmsS3.origin,
+    KMS_API_KEY: "emu-kms-key",
     S3_ENDPOINT_URL: awsKmsS3.origin,
+    S3_API_KEY: "emu-s3-key",
     S3_PHI_BUCKET: "grace-phi-enclave",
     GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
+    GRACE_ENCLAVE_URL: graceEnclave.origin,
+    VITE_ENCLAVE_API_ORIGIN: graceEnclave.origin,
     VITE_GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
   };
+
+  const seedInfo = buildSeedGuide({
+    graceCloudOrigin: base.graceCloud.origin,
+    googleOrigin: base.google.origin,
+    stripeOrigin: base.stripe.origin,
+    cartesiaOrigin: base.cartesia.origin,
+    connectivityOrigin: base.connectivity.origin,
+    dnsAutoconfigOrigin: base.dnsAutoconfig.origin,
+    mailProvidersOrigin: base.mailProviders.origin,
+    defaultSessionToken: base.defaultSessionToken,
+    phase2Origins: {
+      graceEnclaveOrigin: graceEnclave.origin,
+      uberHealthOrigin: uberHealth.origin,
+      lyftHealthcareOrigin: lyftHealthcare.origin,
+      groceryOrigin: grocery.origin,
+      checkbookPlaidOrigin: checkbookPlaid.origin,
+      rxnormOpenfdaOrigin: rxnormOpenfda.origin,
+      googlePlacesOrigin: googlePlaces.origin,
+      telnyxOrigin: telnyx.origin,
+      livekitOrigin: livekit.origin,
+      awsKmsS3Origin: awsKmsS3.origin,
+    },
+  });
 
   return {
     ...base,
@@ -420,6 +461,7 @@ export async function startAllGraceEmulators(): Promise<AllGraceEmulators> {
     googlePlaces,
     awsKmsS3,
     graceEnclave,
+    seedInfo,
     env,
     origins: [...base.origins, ...phase2.map((item) => item.origin)],
     resetAll: (namespace?: string) => {
