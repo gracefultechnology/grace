@@ -55,6 +55,10 @@ export type AccountClient = AccountBridge & Partial<Omit<AccountPlugin, keyof Ac
 
 export const accountPlugin = Capacitor.isPluginAvailable("GraceAccount") ? registerPlugin<AccountPlugin>("GraceAccount") : undefined;
 
+export function hasDesktopHost(): boolean {
+  return typeof window !== "undefined" && Reflect.get(window, "__graceDesktopHost") !== undefined;
+}
+
 export interface ReminderPlugin {
   enableManagedReminders(): Promise<void>;
   managedDue(): Promise<unknown>;

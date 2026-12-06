@@ -8,6 +8,8 @@ import type { TextSize } from "../gen/app__preferences.effect.vibe"
 import { type Event, type ProgressReport, Machine as Workspaces, Rejected, type Workspace, canChangePage, canReceiveProgress, canStayOnPage, canUnexpectedPage } from "../gen/app__workspace.effect.vibe"
 import { type BrowserInput, canOpenPrivateVerificationApp } from "../gen/app__browserControls.effect.vibe"
 import { type AndroidOutcome, type Event as WebsiteEvent, Machine as WebsiteRequests, Rejected as RequestRejected, type WebsiteActor, type WebsiteReply, canFollowView, isLeavePage, isMessage, opensElsewhere } from "../gen/app__websiteRequests.effect.vibe"
+import { gracePrivateViewProtectCall, gracePrivateViewVerificationCall } from "../gen/app__shell.effect.vibe"
+import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
 import { PageId, type RequestKey, Url } from "./nativePage.schema.ts"
 import { activePrivateView, type OpenPrivateVerificationApp, type PrivateVerificationApp, webView } from "./surfacePlugin.ts"
@@ -481,7 +483,7 @@ function browserProtection() {
   let privateWindow = false
   return effect (active: boolean) => {
     if (privacy === undefined || privateWindow === active) return true
-    const protectedWindow = Effect.as(tryPromise(() => privacy.protect({ view: "browser", active })), true) catch () => false
+    const protectedWindow = Effect.as(queryNativeCall(gracePrivateViewProtectCall.instance, nativePlatformFor(gracePrivateViewProtectCall.instance), () => tryPromise(() => privacy.protect({ view: "browser", active }))), true) catch () => false
     if (protectedWindow) privateWindow = active
     return protectedWindow
   }
@@ -503,7 +505,7 @@ function browserCommands(workspace: Workspaces.Shape, layer: PageLayers.Shape, n
       if (requestApp === undefined) return "unavailable"
       openingApp = true
       const requested = try ensuring(effect {
-        return Effect.as(tryPromise(() => requestApp({ app })), true) catch () => false
+        return Effect.as(queryNativeCall(gracePrivateViewVerificationCall.instance, nativePlatformFor(gracePrivateViewVerificationCall.instance), () => tryPromise(() => requestApp({ app }))), true) catch () => false
       }, sync(() => { openingApp = false }))
       return requested ? "requested" : "unavailable"
     },
