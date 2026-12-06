@@ -1,0 +1,119 @@
+// spec/app/handoffs.md, "Story: Open the same task from any surface"; spec/app/handoffs.md, "Story: Share the photo I am viewing through my chosen mailbox"
+import { sentBy } from "./actors.auth.vibe"
+import {
+  Machine as HandoffRegistry,
+  canChooseOwner,
+  canRequestOpen,
+  canResolutionFailed,
+  canResolve,
+  currentCalendarSource,
+  emailSource,
+  machine as handoffMachine,
+  trySharePhoto,
+  validOpening,
+  type PhotoHandoff,
+  type PhotoShareRequest,
+  type Registry,
+  type TaskOpening,
+} from "../gen/app__handoffs.effect.vibe"
+import { billSelection, type Mailbox } from "../gen/app__email.effect.vibe"
+import { selectedOccurrence, type CalendarView } from "../gen/app__calendarView.effect.vibe"
+import type { Files } from "../gen/app__files.effect.vibe"
+import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+
+function ownerOfAccount(account: GraceAccount | undefined): string {
+  return account?.tag === "GraceSignedIn" ? "web/" + account.accountId : account?.tag === "GraceDeviceSignedIn" ? "device" : ""
+}
+
+export service Handoffs {
+  get(): Registry!!
+  openFromEmail(mailbox: Mailbox): boolean!!
+  openFromCalendar(view: CalendarView): boolean!!
+  sharePhoto(files: Files, mailbox: Mailbox, request: PhotoShareRequest): PhotoHandoff!!
+}
+
+export const handoffs = Layer.provide(
+  Layer.effect(Handoffs, effect {
+    const registry = try HandoffRegistry
+    const workspace = try Workspaces
+    const setup = try Setup
+
+    effect function ensureOwner(owner: string) {
+      const current = try registry.get()
+      if (current.owner === owner) return true
+      if (!canChooseOwner(current, "RegistryUser")) return false
+      return (registry.send({ type: "chooseOwner", owner }, sentBy("RegistryUser")) catch () => undefined) !== undefined
+    }
+
+    effect function openTask(opening: TaskOpening) {
+      if (!validOpening(opening)) return false
+      const owner = opening.source.key.owner
+      if (!(try ensureOwner(owner))) return false
+      const current = try registry.get()
+      if (!canRequestOpen(current, opening, "RegistryUser")) return false
+      const requested = registry.send({ type: "requestOpen", opening }, sentBy("RegistryUser")) catch () => undefined
+      if (requested === undefined) return false
+      const recordRef = `${opening.source.key.kind}:${opening.source.key.origin}:${opening.source.key.account}:${opening.source.key.ref}`
+      if (!canResolve(requested.state, requested.state.requestVersion, recordRef, "RegistryStore")) {
+        if (canResolutionFailed(requested.state, requested.state.requestVersion, "RegistryStore")) {
+          registry.send({ type: "resolutionFailed", expectedVersion: requested.state.requestVersion }, sentBy("RegistryStore")) catch () => undefined
+        }
+        return false
+      }
+      const resolved = registry.send({ type: "resolve", expectedVersion: requested.state.requestVersion, recordRef }, sentBy("RegistryStore")) catch () => undefined
+      if (resolved === undefined) return false
+      const origin = opening.source.key.origin
+      if (origin) {
+        workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined
+        workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: origin } }, sentBy("Person")) catch () => undefined
+      }
+      return true
+    }
+
+    try fork.scoped Stream.runForEach(
+      Stream.changes(Stream.map(setup.changes, (s) => ownerOfAccount(s.graceAccount))),
+      effect (owner) => {
+        if (owner) try ensureOwner(owner)
+      },
+    )
+
+    return {
+      get: () => registry.get(),
+      openFromEmail: effect (mailbox) => {
+        const w = try workspace.get()
+        const source = emailSource(mailbox)
+        const opening: TaskOpening = {
+          source,
+          context: {
+            deviceVersion: w.device.contextVersion,
+            location: { tag: "MailLocation", selection: billSelection(mailbox) },
+          },
+        }
+        return try openTask(opening)
+      },
+      openFromCalendar: effect (view) => {
+        const w = try workspace.get()
+        const source = currentCalendarSource(view)
+        const entry = selectedOccurrence(view)
+        const opening: TaskOpening = {
+          source,
+          context: {
+            deviceVersion: w.device.contextVersion,
+            location: {
+              tag: "CalendarLocation",
+              owner: view.owner,
+              calendarId: view.calendarId,
+              occurrenceId: entry.identity.occurrenceId,
+              generation: view.generation,
+              revision: entry.revision,
+            },
+          },
+        }
+        return try openTask(opening)
+      },
+      sharePhoto: effect (files, mailbox, request) => trySharePhoto(files, mailbox, request, "RegistryUser"),
+    }
+  }),
+  handoffMachine(),
+)

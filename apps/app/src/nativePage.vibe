@@ -7,8 +7,8 @@ import { offeredHandoff, type AndroidOutcome, type Answer, type AppHandoff, type
 import type { PreferenceDevice } from "./preferencesPlugin.ts"
 import { type SurfacePlugin, identity } from "./surfacePlugin.ts"
 import {
-  AppUnavailable, DialogRequested, DownloadFinished, DownloadRequested, ExternalLinkRequested, FileChooserRequested, IdentityProviderRequested,
-  LinkObservation, PageActionResult, VisibleTextRead, NavigationChanged, PageStarted, type PageActionCommand, type PageId, PermissionClosed, PointResult, PurgeResult, RequestKey, SecurePage, SitePermissionAnswer, SitePermissionRequested,
+  AppUnavailable, DialogRequested, DownloadFinished, DownloadRequested, ExternalLinkRequested, FileChooserRequested, FullscreenChanged, IdentityProviderRequested,
+  LinkObservation, NewWindowRequested, PageActionResult, VisibleTextRead, NavigationChanged, PageStarted, type PageActionCommand, type PageId, PermissionClosed, PointResult, PurgeResult, RequestKey, SecurePage, SitePermissionAnswer, SitePermissionRequested,
   SitePermissionWithdrawn, SurfaceCrashed, type Url
 } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./walkthrough.schema.ts"
@@ -137,6 +137,8 @@ export data PageEvent {
   Changed { id: PageId; url: Url | undefined; loading: boolean; result: Load; secure: boolean; back: boolean; forward: boolean }
   Crashed { id: PageId }
   Started { id: PageId; url: Url | undefined }
+  NewWindow { id: PageId; url: Url }
+  Fullscreen { id: PageId; fullscreen: boolean }
   Asked { id: PageId; key: RequestKey; ask: Ask; topFrame: boolean; said: string }
   Downloaded { id: PageId; key: RequestKey; saved: boolean }
   Withdrawn { id: PageId; key: RequestKey }
@@ -184,6 +186,7 @@ export service NativePage {
   forward(id: PageId): void!PageFailed
   reload(id: PageId): void!PageFailed
   stop(id: PageId): void!PageFailed
+  zoom(id: PageId, percent: number): void!PageFailed
   destroy(id: PageId): void!PageFailed
   reply(reply: Reply): void!PageFailed
   grant(id: PageId, key: RequestKey): AndroidOutcome!PageFailed
@@ -192,7 +195,7 @@ export service NativePage {
 }
 
 const messages: Record<typeof DialogRequested.Type["kind"], MessageKind> = { alert: "AlertMessage", confirm: "ConfirmMessage", prompt: "PromptMessage", beforeunload: "LeavePageMessage" }
-const handoffs: Record<typeof ExternalLinkRequested.Type["handoff"], AppHandoff> = { "send-to": "SendToApp", dial: "DialApp", view: "ViewInApp", refuse: "RefusedLink" }
+const handoffs: Record<typeof ExternalLinkRequested.Type["handoff"], AppHandoff> = { "send-to": "SendToApp", dial: "DialApp", view: "ViewInApp", "compose-email": "ComposeEmail", refuse: "RefusedLink" }
 const providers: Record<typeof IdentityProviderRequested.Type["provider"], string> = { google: "Google", facebook: "Facebook" }
 const outcomes: Record<typeof SitePermissionAnswer.Type["outcome"], AndroidOutcome> = { granted: "AndroidGranted", denied: "AndroidEnded", "android-refused": "AndroidRefused", ended: "AndroidEnded" }
 
@@ -266,12 +269,23 @@ function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined
         ask: { tag: "SitePermission", origin: e.origin ?? "", kinds: { camera: e.kinds.includes("camera"), microphone: e.kinds.includes("microphone"), location: e.kinds.includes("location") } }
       }))),
       plugin.addListener("sitePermissionWithdrawn", hear(queue, SitePermissionWithdrawn, (e) => PageEvent.Withdrawn({ id: e.id, key: e.requestId }))),
-      plugin.addListener("externalLinkRequested", hear(queue, ExternalLinkRequested, (e) => PageEvent.Asked({
-        id: e.id, key: RequestKey.make(e.url), topFrame: true, said: e.url,
-        ask: { tag: "OtherApp", handoff: handoffs[e.handoff], fallback: Schema.is(SecurePage)(e.fallbackUrl) ? e.fallbackUrl : "" }
-      }))),
+      plugin.addListener("externalLinkRequested", hear(queue, ExternalLinkRequested, (e) => {
+        const handoff: AppHandoff = e.handoff === "send-to" && /^mailto:/iu.test(e.url) ? "ComposeEmail" : handoffs[e.handoff]
+        return PageEvent.Asked({
+          id: e.id, key: RequestKey.make(e.url), topFrame: true, said: e.url,
+          ask: { tag: "OtherApp", handoff, fallback: Schema.is(SecurePage)(e.fallbackUrl) ? e.fallbackUrl : "" }
+        })
+      })),
       plugin.addListener("identityProviderRequested", hear(queue, IdentityProviderRequested, (e) =>
-        PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "BlockedSignIn", provider: providers[e.provider] }, topFrame: true, said: "" })))
+        PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "BlockedSignIn", provider: providers[e.provider] }, topFrame: true, said: "" }))),
+      (plugin as { addListener(event: string, listener: (e: unknown) => void): Promise<{ remove(): Promise<void> }> }).addListener(
+        "newWindowRequested",
+        hear(queue, NewWindowRequested, (e) => PageEvent.NewWindow({ id: e.id, url: e.url })),
+      ),
+      (plugin as { addListener(event: string, listener: (e: unknown) => void): Promise<{ remove(): Promise<void> }> }).addListener(
+        "fullscreenChanged",
+        hear(queue, FullscreenChanged, (e) => PageEvent.Fullscreen({ id: e.id, fullscreen: e.fullscreen })),
+      )
     ]))),
     (handles) => promise(() => Promise.all(handles.map((h) => h.remove())))
   ))
@@ -337,6 +351,10 @@ function devicePage(plugin: SurfacePlugin, device: LockTaskDevice | undefined) {
     forward: (id) => call((p) => p.goForward(own(id))),
     reload: (id) => call((p) => p.reloadSurface(own(id))),
     stop: (id) => call((p) => p.stopLoading(own(id))),
+    zoom: (id, percent) => call((p) => {
+      const fn = Reflect.get(p, "setTextZoom") ?? Reflect.get(p, "setZoom")
+      return typeof fn === "function" ? Promise.resolve(fn.call(p, { ...own(id), zoomPercent: percent })) : Promise.resolve()
+    }),
     destroy: effect (id) => {
       observablePages.delete(id)
       try call((p) => p.destroySurface(own(id)))

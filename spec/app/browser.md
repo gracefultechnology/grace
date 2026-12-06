@@ -1,7 +1,7 @@
 # The browser
 
 Ordinary browsing works independently of Grace assistance. The current
-`prototype/Grace Prototype.html` sets the glass browser and bottom-docked
+`prototype/index.html` sets the glass browser and bottom-docked
 Grace appearance; it still mocks one provider and leaves address entry and
 additional tabs unimplemented (lines 1032–1066). This module adds real tab,
 address, loading, history and security behavior. References: PRD BROWSER01–02,
@@ -570,7 +570,7 @@ other: the adapter reports its connection as not secure, so the page loads
 without the padlock. On the tablet the surface refuses every certificate
 error and all mixed content, so the adapter reports a page that loaded at an
 `https://` address as secure. Decision: the prototype draws the padlock in every address bar,
-even on an empty new tab (`prototype/Grace Prototype.html`, line 829); that is
+even on an empty new tab (`prototype/index.html`, line 829); that is
 a drawing shortcut, not product behavior, since an origin is never itself
 proof that a website is safe.
 
@@ -643,4 +643,13 @@ pure def alwaysRecentDestinationsAreDistinct(b: Browser): bool =
 pure def stepRevisionNeverMovesBack(before: Browser, after: Browser): bool = after.revision >= before.revision
 pure def sometimesRecentWebsiteExists(b: Browser): bool = b.recent.length() > 0
 pure val urlValues = Set("", "a", "b", redirectedTo)
+```
+
+### Grace's browser reply actions bind only declared browser steps
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val navigateAction: AgentAction = { name: "navigate", machine: reflected, does: "navigate", as: "", irreversible: false }
+pure val browseAction: AgentAction = { name: "browse", machine: reflected, does: "goBack", as: "", irreversible: false }
+pure val privateSignInAction: AgentAction = { name: "privateSignIn", machine: reflected, does: "openPrivateSignIn", as: "", irreversible: false }
 ```

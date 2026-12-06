@@ -22,8 +22,18 @@ function wording(ask: Ask, said: string): { title: string; words?: string; no: s
     case "SitePermission": return { title: `Let ${site(ask.origin)} use your ${devices(ask.kinds)}?`, no: "Don't allow", yes: "Allow" };
     case "OtherApp":
       if (ask.handoff === "RefusedLink") return { title: "This link can't open here.", no: "Close" };
-      return { title: ask.handoff === "DialApp" ? "Open the phone to call?" : ask.handoff === "SendToApp" ? "Open an app to send a message?" : "Open another app?",
-        words: ask.fallback === "" ? said.replace(/^[a-z]+:/i, "") : `If no app opens it, ${site(ask.fallback)} opens here instead.`, no: "Cancel", yes: "Open" };
+      return {
+        title: ask.handoff === "DialApp"
+          ? "Open the phone to call?"
+          : ask.handoff === "ComposeEmail"
+            ? "Open Email to write to this address?"
+            : ask.handoff === "SendToApp"
+              ? "Open an app to send a message?"
+              : "Open another app?",
+        words: ask.fallback === "" ? said.replace(/^[a-z]+:/i, "") : `If no app opens it, ${site(ask.fallback)} opens here instead.`,
+        no: "Cancel",
+        yes: "Continue",
+      };
     case "BlockedSignIn": return { title: `${ask.provider} sign-in opens in your browser.`, no: "Cancel", yes: "Continue" };
   }
 }
@@ -40,9 +50,14 @@ function failure(ask: Ask): string {
   }
 }
 
-const downloadMark = { Saving: <Spinner size="sm" label="Saving" />, Saved: <CircleCheck aria-label="Saved" className="text-primary" />, SaveFailed: <CircleAlert aria-label="Not saved" className="text-destructive" />, NotSaved: <CircleAlert aria-label="Not saved" className="text-muted-foreground" /> };
+const downloadMark = {
+  Saving: <Spinner size="sm" label="Saving" />,
+  Saved: <CircleCheck aria-label="Saved" className="text-primary" />,
+  SaveFailed: <CircleAlert aria-label="Not saved" className="text-destructive" />,
+  NotSaved: <CircleAlert aria-label="Not saved" className="text-muted-foreground" />,
+};
 
-function Question({ request, said, answer }: { request: WebsiteRequest; said: string; answer: (accept: boolean, text: string) => void }) {
+function Question({ request, said, waiting, answer }: { request: WebsiteRequest; said: string; waiting: boolean; answer: (accept: boolean, text: string) => void }) {
   const [text, setText] = useState("");
   const asked = wording(request.ask, said);
   const prompt = request.ask.tag === "WebsiteMessage" && request.ask.dialog === "PromptMessage";
@@ -51,36 +66,48 @@ function Question({ request, said, answer }: { request: WebsiteRequest; said: st
     <Card role="alertdialog" aria-label={asked.title}>
       <CardTitle>{asked.title}</CardTitle>
       {asked.words && <p className="text-body break-words whitespace-pre-line text-muted-foreground">{asked.words}</p>}
+      {waiting && <p className="text-body text-muted-foreground">Waiting for Android…</p>}
       {prompt && <TextField label="Your answer" value={text} onChange={(e) => setText(e.target.value)} />}
       <CardFooter>
-        {!alert && <Button variant="tinted" size="pill" onClick={() => answer(false, "")}>{asked.no}</Button>}
-        {asked.yes && <Button variant="prominent" size="pill" onClick={() => answer(true, prompt ? text : "")}>{asked.yes}</Button>}
+        {!alert && <Button variant="tinted" size="pill" disabled={waiting} onClick={() => answer(false, "")}>{asked.no}</Button>}
+        {asked.yes && <Button variant="prominent" size="pill" disabled={waiting} onClick={() => answer(true, prompt ? text : "")}>{asked.yes}</Button>}
       </CardFooter>
     </Card>
   );
 }
 
 /** @model spec/app/websiteRequests.md */
-export function WebsiteRequests() {
+export function WebsiteRequests({ manualSignIn = false }: { manualSignIn?: boolean }) {
   const { requests, can, send, said } = useWebsiteRequests();
   if (!requests) return null;
-  const request = presented(requests);
-  const hasDownloads = requests.downloads.length > 0;
-  const hasOpenings = requests.openings.length > 0;
-  if (request.id === 0 && !hasDownloads && !hasOpenings) return null;
+  const active = manualSignIn ? undefined : presented(requests);
+  const asking = manualSignIn ? undefined : requests.asking[0];
+  const request = active && active.id > 0 ? active : asking;
+  const waiting = Boolean(asking && (!active || active.id === 0));
   const notices = [
-    ...requests.downloads.map((d: DownloadRecord) => ({ key: `d${d.id}`, mark: downloadMark[d.status], title: d.fileName, close: d.status === "Saving" ? undefined : { type: "dismissDownload", id: d.id } as const })),
-    ...requests.openings.filter((o: Opening) => o.failed).map((o: Opening) => ({ key: `o${o.id}`, mark: downloadMark.SaveFailed, title: failure(o.ask), close: { type: "dismissOpening", id: o.id } as const })),
+    ...(manualSignIn ? [] : requests.downloads.map((d: DownloadRecord) => ({
+      key: `d${d.id}`,
+      mark: downloadMark[d.status],
+      title: d.fileName,
+      close: d.status === "Saving" ? undefined : { type: "dismissDownload", id: d.id } as const,
+    }))),
+    ...requests.openings.filter((o: Opening) => o.failed).map((o: Opening) => ({
+      key: `o${o.id}`,
+      mark: downloadMark.SaveFailed,
+      title: failure(o.ask),
+      close: { type: "dismissOpening", id: o.id } as const,
+    })),
   ];
-  if (request.id === 0 && notices.length === 0) return null;
+  if (!request && notices.length === 0) return null;
   const answer = (accept: boolean, text: string) => {
+    if (!request || waiting) return;
     const event = { type: "answer", id: request.id, choice: { accept, text } } as const;
     if (can(event)) void send(event);
   };
 
   return (
     <OverPage className="absolute top-6 left-1/2 z-[2] flex w-[560px] max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col gap-3">
-      {request.id > 0 && <Question key={request.id} request={request} said={said(request.id)} answer={answer} />}
+      {request && <Question key={request.id} request={request} said={said(request.id)} waiting={waiting} answer={answer} />}
       {notices.map(({ key, mark, title, close }) => (
         <Card key={key} className="flex-row items-center gap-4 py-4">
           {mark}

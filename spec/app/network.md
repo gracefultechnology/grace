@@ -19,7 +19,7 @@ listed: Grace cannot join them, and a tablet she manages has no Android
 Wi-Fi screen to send the person to. Grace handles the four outcomes of her
 own join call. Network
 names, credentials and fixed delays in
-`prototype/Grace Prototype.html:1994–2036,2217–2227` are demo data, not
+`prototype/index.html:1994–2036,2217–2227` are demo data, not
 policy. No password, account password, library-card number or PIN enters
 this model.
 

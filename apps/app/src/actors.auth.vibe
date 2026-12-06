@@ -5,6 +5,8 @@ import type { ViewActor } from "../gen/app__calendarView.effect.vibe"
 import type { ConversationActor } from "../gen/app__conversation.effect.vibe"
 import type { MailActor } from "../gen/app__email.effect.vibe"
 import type { FileActor } from "../gen/app__files.effect.vibe"
+import type { RegistryActor } from "../gen/app__handoffs.effect.vibe"
+import type { MemoryActor } from "../gen/app__memory.effect.vibe"
 import type { NetworkActor } from "../gen/app__network.effect.vibe"
 import type { NoticeActor } from "../gen/app__notices.effect.vibe"
 import type { PreferenceActor } from "../gen/app__preferences.effect.vibe"
@@ -18,10 +20,12 @@ type AppActor =
   | ConversationActor
   | FileActor
   | MailActor
+  | MemoryActor
   | NetworkActor
   | NoticeActor
   | PreferenceActor
   | ProposalActor
+  | RegistryActor
   | TaskActor
   | VaultActor
   | ViewActor

@@ -473,6 +473,22 @@ pure def declassifySignInCodeEntered(code: SecretSignInCode): bool = code != ""
 pure def declassifyToAuthVerify(code: SecretSignInCode): str = code
 ```
 
+### Membership redemption codes and device authorization codes are secret
+
+A membership redemption code and a one-time device authorization callback code
+stay branded as secrets in the shell and leave only through their named egress
+sinks.
+
+```quint
+type SecretRedemptionCode = str
+pure def declassifyRedemptionCodeEntered(code: SecretRedemptionCode): bool = code != ""
+pure def declassifyToRedemption(code: SecretRedemptionCode): str = code
+
+type SecretDeviceAuthCode = str
+pure def declassifyDeviceAuthPresent(code: SecretDeviceAuthCode): bool = code != ""
+pure def declassifyToDeviceCallback(code: SecretDeviceAuthCode): str = code
+```
+
 ### Subscription actions belong to the Grace account that is signed in
 
 The acknowledged tablet can keep its delegated mail and calendar access
