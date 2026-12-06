@@ -1510,7 +1510,7 @@ jobs:
             tasks: ""
     environment: *cache-environment
     env: *cache-env
-    steps: &verification-steps
+    steps:
       # apps/app/scripts import upstream Eliza's Android tools from the vendor/eliza submodule.
       - uses: actions/checkout@v7
         with:
@@ -1519,121 +1519,37 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.lane }}
-          skip-prepare: ${{ matrix.lane == 'product' && 'true' || 'false' }}
-      - id: tool-selftest-cache
-        if: startsWith(matrix.lane, 'selftest-') && (env.TURBO_CACHE == 'local:rw' || github.event_name == 'push')
-        continue-on-error: true
-        shell: bash
-        env:
-          TASK: ${{ matrix.tasks }}
-          JOB: ${{ matrix.lane }}
-        run: |
-          hash=$(node vibestack/spec.ts tasks "$TASK" --only --dry=json --cache=local:w | jq -er --arg task "$TASK" '
-            .tasks | select(length == 1) | .[0]
-            | select(.taskId == $task and .resolvedTaskDefinition.cache == true and .resolvedTaskDefinition.outputs == [])
-            | .hash
-          ')
-          [[ $hash =~ ^[0-9a-f]{16}$ ]] || exit 0
-          archive=".turbo/cache/$hash.tar.zst"
-          meta=".turbo/cache/$hash-meta.json"
-          if [[ -f $archive && ! -L $archive && -s $archive && -f $meta && ! -L $meta && -s $meta ]] &&
-            jq -e --arg hash "$hash" '.hash == $hash and (.duration | type == "number" and . >= 0 and floor == .)' "$meta" >/dev/null; then
-            [[ $GITHUB_EVENT_NAME == push ]] || exit 0
-            echo 'lookup=true' >> "$GITHUB_OUTPUT"
-          fi
-          printf 'hash=%s\nkey=turbo-tool-selftest-v1-%s-%s-%s-%s\n' "$hash" "$RUNNER_OS" "$RUNNER_ARCH" "$JOB" "$hash" >> "$GITHUB_OUTPUT"
-      - id: restore-tool-selftest
-        if: steps.tool-selftest-cache.outputs.key != ''
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          key: ${{ steps.tool-selftest-cache.outputs.key }}
-          path: |
-            .turbo/tool-selftest-cache/${{ steps.tool-selftest-cache.outputs.hash }}.tar.zst
-            .turbo/tool-selftest-cache/${{ steps.tool-selftest-cache.outputs.hash }}-meta.json
-          lookup-only: ${{ steps.tool-selftest-cache.outputs.lookup == 'true' }}
-      - if: steps.restore-tool-selftest.outputs.cache-hit == 'true' && steps.tool-selftest-cache.outputs.lookup != 'true'
-        continue-on-error: true
-        shell: bash
-        env:
-          HASH: ${{ steps.tool-selftest-cache.outputs.hash }}
-        run: |
-          archive=".turbo/tool-selftest-cache/$HASH.tar.zst"
-          meta=".turbo/tool-selftest-cache/$HASH-meta.json"
-          [[ -f $archive && ! -L $archive && -s $archive && -f $meta && ! -L $meta && -s $meta ]] || exit 0
-          jq -e --arg hash "$HASH" '.hash == $hash and (.duration | type == "number" and . >= 0 and floor == .)' "$meta" >/dev/null || exit 0
-          mkdir -p .turbo/cache
-          rm -f ".turbo/cache/$HASH-manifest.json"
-          mv "$archive" "$meta" .turbo/cache/
+          skip-prepare: "true"
       - id: simulations
-        if: matrix.lane == 'product'
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           pattern: simulations-*
           path: ${{ runner.temp }}/simulation-receipts
       - id: import-simulations
-        if: matrix.lane == 'product' && steps.simulations.outcome == 'success'
+        if: steps.simulations.outcome == 'success'
         continue-on-error: true
         env:
           SIMULATION_RECEIPTS: ${{ runner.temp }}/simulation-receipts
         run: *import-simulation-receipts
       - name: Restore generated and built outputs for spec check
-        if: matrix.lane == 'product' && !cancelled() && steps.setup.outcome == 'success'
+        if: "!cancelled() && steps.setup.outcome == 'success'"
         run: pnpm all //#gen //#build @repo/app#build --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
       - id: verify-tasks
-        if: ${{ matrix.lane == 'product' && !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           VIBESTACK_CI_SKIP_TESTS: "1"
         run: pnpm all //#check --only --continue --concurrency=2 --summarize --log-order=stream -- --frozen
       - name: Verify external service emulators and QA story status
-        if: ${{ matrix.lane == 'product' && !cancelled() && steps.setup.outcome == 'success' && steps.verify-tasks.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.verify-tasks.outcome == 'success' }}
         run: |
           pnpm cli emulate status
           pnpm cli emulate audit
           pnpm cli qa status --summary
-      - id: fixture-tasks
-        if: ${{ matrix.lane != 'product' && !cancelled() && steps.setup.outcome == 'success' }}
-        env:
-          TASK: ${{ matrix.tasks }}
-        run: pnpm all "$TASK" --only --continue=dependencies-successful --summarize
-      - id: publish-tool-selftest
-        if: >-
-          github.event_name == 'push' && steps.tool-selftest-cache.outputs.key != '' &&
-          steps.restore-tool-selftest.outputs.cache-hit != 'true'
-        continue-on-error: true
-        shell: bash
-        env:
-          TASK: ${{ matrix.tasks }}
-          HASH: ${{ steps.tool-selftest-cache.outputs.hash }}
-        run: |
-          jq -e -s --arg task "$TASK" --arg hash "$HASH" '
-            map(select(.version == "1" and .execution.exitCode == 0 and (.tasks | length == 1)))
-            | map(.tasks[0] | select(.taskId == $task and .hash == $hash and .execution.exitCode == 0))
-            | length == 1
-          ' .turbo/runs/*.json >/dev/null || exit 0
-          archive=".turbo/cache/$HASH.tar.zst"
-          meta=".turbo/cache/$HASH-meta.json"
-          [[ -f $archive && ! -L $archive && -s $archive && -f $meta && ! -L $meta && -s $meta ]] || exit 0
-          jq -e --arg hash "$HASH" '.hash == $hash and (.duration | type == "number" and . >= 0 and floor == .)' "$meta" >/dev/null || exit 0
-          mkdir -p .turbo/tool-selftest-cache
-          cp "$archive" "$meta" .turbo/tool-selftest-cache/
-          echo 'ready=true' >> "$GITHUB_OUTPUT"
-      - if: steps.publish-tool-selftest.outputs.ready == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          key: ${{ steps.tool-selftest-cache.outputs.key }}
-          path: |
-            .turbo/tool-selftest-cache/${{ steps.tool-selftest-cache.outputs.hash }}.tar.zst
-            .turbo/tool-selftest-cache/${{ steps.tool-selftest-cache.outputs.hash }}-meta.json
       - name: Report Turbo task timings
         id: task-timings
         if: ${{ !cancelled() }}
         env:
-          RESTORED_FIXTURE_EVALUATOR: ${{ steps.setup.outputs.spec-evaluator-restored == 'true' && steps.fixture-tasks.outcome == 'success' }}
-          TASK: ${{ matrix.tasks }}
-          JOB: ${{ matrix.lane }}
           PRIOR_SPEC_HASH: ${{ steps.setup.outputs.spec-cache-inventory }}
         run: |
           for report in .turbo/runs/*.json; do
@@ -1657,16 +1573,12 @@ jobs:
           done
           shopt -s nullglob
           files=()
-          if [[ $JOB == selftest-* ]]; then
-            [[ -d .cache/selftest/.spec-cache ]] && mapfile -t files < <(find .cache/selftest/.spec-cache -type f | LC_ALL=C sort)
-          else
-            for dir in .spec-cache apps/*/.spec-cache packages/*/.spec-cache vibestack/studio/.spec-cache vibestack/examples/*/.spec-cache; do
-              [[ -d "$dir" ]] || continue
-              for f in "$dir"/*.json.zst "$dir"/*.json.gz; do
-                files+=("$f")
-              done
+          for dir in .spec-cache apps/*/.spec-cache packages/*/.spec-cache vibestack/studio/.spec-cache vibestack/examples/*/.spec-cache; do
+            [[ -d "$dir" ]] || continue
+            for f in "$dir"/*.json.zst "$dir"/*.json.gz; do
+              files+=("$f")
             done
-          fi
+          done
           current_hash=$(
             if (( ${#files[@]} )); then
               printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs -r stat -c '%n:%s' | sha256sum | cut -d' ' -f1
@@ -1677,23 +1589,10 @@ jobs:
           if [[ -n $PRIOR_SPEC_HASH && $current_hash == "$PRIOR_SPEC_HASH" ]]; then
             echo 'skip-spec-cache=true' >> "$GITHUB_OUTPUT"
             echo 'Skipping spec cache upload because .spec-cache is unchanged.'
-            exit 0
           fi
-          [[ $RESTORED_FIXTURE_EVALUATOR == true ]] || exit 0
-          reports=(.turbo/runs/*.json)
-          (( ${#reports[@]} )) || exit 0
-          jq -es --arg task "$TASK" '
-            map(select(.version == "1" and any(.tasks[]?; .taskId == $task)))
-            | length == 1 and
-              (.[0] | .execution.exitCode == 0 and .execution.attempted == 1 and .execution.cached == 1 and
-                (.tasks | length == 1 and (.[0] | .taskId == $task and .cache.status == "HIT" and
-                  .execution.exitCode == 0 and .resolvedTaskDefinition.outputs == [])))
-          ' "${reports[@]}" >/dev/null || exit 0
-          echo 'skip-spec-cache=true' >> "$GITHUB_OUTPUT"
-          echo 'Skipping the spec cache upload after a full fixture replay.'
       - id: superseded-spec-cache
         if: >-
-          cancelled() && matrix.lane == 'product' && steps.verify-tasks.conclusion == 'cancelled' &&
+          cancelled() && steps.verify-tasks.conclusion == 'cancelled' &&
           steps.setup.outputs.spec-cache-key != '' &&
           github.event_name == 'push' && github.run_attempt == '1' &&
           github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -1733,20 +1632,8 @@ jobs:
       - id: prune-turbo-cache
         if: always() && !inputs.cross_app_only && steps.setup.outputs.turbo-cache-key != '' && steps.closed-pr-cache.outputs.skip != 'true'
         shell: bash
-        env:
-          FIXTURE_INVENTORY: ${{ steps.setup.outputs.fixture-turbo-inventory }}
-          FULL_REPLAY: ${{ steps.task-timings.outputs.skip-spec-cache == 'true' }}
         run: |
           [[ -d .turbo/cache ]] || exit 0
-          if [[ $FULL_REPLAY == true && -s $FIXTURE_INVENTORY ]] &&
-            find .turbo/cache -regextype posix-extended \
-              \( -type f -regex '\.turbo/cache/[0-9a-f]{16}-manifest\.json' \) -prune -o \
-              \( -type d -printf '%p %y:%m\0' -o -printf '%p %y:%m:%D:%i:%s:%C@\0' \) |
-              LC_ALL=C sort -z | cmp -s "$FIXTURE_INVENTORY" - &&
-            expired=$(find .turbo/cache -type f -mtime +7 -print -quit) && [[ -z $expired ]]; then
-            echo 'Reusing the unchanged pull request Turbo archive after a full fixture replay.'
-            exit 0
-          fi
           shopt -s nullglob
           summaries=(.turbo/runs/*.json)
           if (( ${#summaries[@]} )); then
@@ -1770,7 +1657,7 @@ jobs:
         with:
           path: .turbo/cache
           key: ${{ steps.setup.outputs.turbo-cache-key }}
-      - if: always() && !inputs.cross_app_only && matrix.lane == 'product'
+      - if: always() && !inputs.cross_app_only
         uses: actions/upload-artifact@v7
         with:
           name: proof
@@ -1781,7 +1668,7 @@ jobs:
       - if: failure() && !inputs.cross_app_only
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.lane == 'product' && 'failures' || format('failures-{0}', matrix.lane) }}
+          name: failures
           path: |
             test/counterexamples/
             test/__traces__/
@@ -1888,7 +1775,234 @@ jobs:
             tasks: "//#selftest:tools:rest"
     environment: *cache-environment
     env: *cache-env
-    steps: *verification-steps
+    steps:
+      # apps/app/scripts import upstream Eliza's Android tools from the vendor/eliza submodule.
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - id: setup
+        uses: ./.github/actions/setup
+        with:
+          job: ${{ matrix.lane }}
+          skip-prepare: "false"
+      - id: tool-selftest-cache
+        if: env.TURBO_CACHE == 'local:rw' || github.event_name == 'push'
+        continue-on-error: true
+        shell: bash
+        env:
+          TASK: ${{ matrix.tasks }}
+          JOB: ${{ matrix.lane }}
+        run: |
+          hash=$(node vibestack/spec.ts tasks "$TASK" --only --dry=json --cache=local:w | jq -er --arg task "$TASK" '
+            .tasks | select(length == 1) | .[0]
+            | select(.taskId == $task and .resolvedTaskDefinition.cache == true and .resolvedTaskDefinition.outputs == [])
+            | .hash
+          ')
+          [[ $hash =~ ^[0-9a-f]{16}$ ]] || exit 0
+          archive=".turbo/cache/$hash.tar.zst"
+          meta=".turbo/cache/$hash-meta.json"
+          if [[ -f $archive && ! -L $archive && -s $archive && -f $meta && ! -L $meta && -s $meta ]] &&
+            jq -e --arg hash "$hash" '.hash == $hash and (.duration | type == "number" and . >= 0 and floor == .)' "$meta" >/dev/null; then
+            [[ $GITHUB_EVENT_NAME == push ]] || exit 0
+            echo 'lookup=true' >> "$GITHUB_OUTPUT"
+          fi
+          printf 'hash=%s\nkey=turbo-tool-selftest-v1-%s-%s-%s-%s\n' "$hash" "$RUNNER_OS" "$RUNNER_ARCH" "$JOB" "$hash" >> "$GITHUB_OUTPUT"
+      - id: restore-tool-selftest
+        if: steps.tool-selftest-cache.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          key: ${{ steps.tool-selftest-cache.outputs.key }}
+          path: |
+            .turbo/tool-selftest-cache/${{ steps.tool-selftest-cache.outputs.hash }}.tar.zst
+            .turbo/tool-selftest-cache/${{ steps.tool-selftest-cache.outputs.hash }}-meta.json
+          lookup-only: ${{ steps.tool-selftest-cache.outputs.lookup == 'true' }}
+      - if: steps.restore-tool-selftest.outputs.cache-hit == 'true' && steps.tool-selftest-cache.outputs.lookup != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          HASH: ${{ steps.tool-selftest-cache.outputs.hash }}
+        run: |
+          archive=".turbo/tool-selftest-cache/$HASH.tar.zst"
+          meta=".turbo/tool-selftest-cache/$HASH-meta.json"
+          [[ -f $archive && ! -L $archive && -s $archive && -f $meta && ! -L $meta && -s $meta ]] || exit 0
+          jq -e --arg hash "$HASH" '.hash == $hash and (.duration | type == "number" and . >= 0 and floor == .)' "$meta" >/dev/null || exit 0
+          mkdir -p .turbo/cache
+          rm -f ".turbo/cache/$HASH-manifest.json"
+          mv "$archive" "$meta" .turbo/cache/
+      - id: fixture-tasks
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          TASK: ${{ matrix.tasks }}
+        run: pnpm all "$TASK" --only --continue=dependencies-successful --summarize
+      - id: publish-tool-selftest
+        if: >-
+          github.event_name == 'push' && steps.tool-selftest-cache.outputs.key != '' &&
+          steps.restore-tool-selftest.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          TASK: ${{ matrix.tasks }}
+          HASH: ${{ steps.tool-selftest-cache.outputs.hash }}
+        run: |
+          jq -e -s --arg task "$TASK" --arg hash "$HASH" '
+            map(select(.version == "1" and .execution.exitCode == 0 and (.tasks | length == 1)))
+            | map(.tasks[0] | select(.taskId == $task and .hash == $hash and .execution.exitCode == 0))
+            | length == 1
+          ' .turbo/runs/*.json >/dev/null || exit 0
+          archive=".turbo/cache/$HASH.tar.zst"
+          meta=".turbo/cache/$HASH-meta.json"
+          [[ -f $archive && ! -L $archive && -s $archive && -f $meta && ! -L $meta && -s $meta ]] || exit 0
+          jq -e --arg hash "$HASH" '.hash == $hash and (.duration | type == "number" and . >= 0 and floor == .)' "$meta" >/dev/null || exit 0
+          mkdir -p .turbo/tool-selftest-cache
+          cp "$archive" "$meta" .turbo/tool-selftest-cache/
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - if: steps.publish-tool-selftest.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ steps.tool-selftest-cache.outputs.key }}
+          path: |
+            .turbo/tool-selftest-cache/${{ steps.tool-selftest-cache.outputs.hash }}.tar.zst
+            .turbo/tool-selftest-cache/${{ steps.tool-selftest-cache.outputs.hash }}-meta.json
+      - name: Report Turbo task timings
+        id: task-timings
+        if: ${{ !cancelled() }}
+        env:
+          RESTORED_FIXTURE_EVALUATOR: ${{ steps.setup.outputs.spec-evaluator-restored == 'true' && steps.fixture-tasks.outcome == 'success' }}
+          TASK: ${{ matrix.tasks }}
+          PRIOR_SPEC_HASH: ${{ steps.setup.outputs.spec-cache-inventory }}
+        run: |
+          for report in .turbo/runs/*.json; do
+            [[ -f "$report" ]] || continue
+            jq -r '
+              select(.version == "1" and (.tasks | type == "array"))
+              | .execution as $run
+              | select([$run.startTime, $run.endTime, $run.cached, $run.attempted] | all(type == "number"))
+              | "### Turbo task timings", "",
+                "Wall time \(($run.endTime - $run.startTime) / 1000) s. Cache hits \($run.cached) of \($run.attempted) attempted tasks.",
+                "",
+                "| Task | Wall time (s) | Cache | Exit code |",
+                "| --- | ---: | --- | ---: |",
+                ([.tasks[]
+                  | select([.execution.startTime, .execution.endTime] | all(type == "number"))
+                  | {id: .taskId, elapsed: ((.execution.endTime - .execution.startTime) / 1000), cache: .cache.status, exit: .execution.exitCode}]
+                  | sort_by(-.elapsed) | .[]
+                  | "| \(.id) | \(.elapsed) | \(.cache // "-") | \(.exit // "-") |"),
+                ""
+            ' "$report" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not read the Turbo run summary"
+          done
+          shopt -s nullglob
+          files=()
+          [[ -d .cache/selftest/.spec-cache ]] && mapfile -t files < <(find .cache/selftest/.spec-cache -type f | LC_ALL=C sort)
+          current_hash=$(
+            if (( ${#files[@]} )); then
+              printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs -r stat -c '%n:%s' | sha256sum | cut -d' ' -f1
+            else
+              printf 'empty'
+            fi
+          )
+          if [[ -n $PRIOR_SPEC_HASH && $current_hash == "$PRIOR_SPEC_HASH" ]]; then
+            echo 'skip-spec-cache=true' >> "$GITHUB_OUTPUT"
+            echo 'Skipping spec cache upload because .spec-cache is unchanged.'
+            exit 0
+          fi
+          [[ $RESTORED_FIXTURE_EVALUATOR == true ]] || exit 0
+          reports=(.turbo/runs/*.json)
+          (( ${#reports[@]} )) || exit 0
+          jq -es --arg task "$TASK" '
+            map(select(.version == "1" and any(.tasks[]?; .taskId == $task)))
+            | length == 1 and
+              (.[0] | .execution.exitCode == 0 and .execution.attempted == 1 and .execution.cached == 1 and
+                (.tasks | length == 1 and (.[0] | .taskId == $task and .cache.status == "HIT" and
+                  .execution.exitCode == 0 and .resolvedTaskDefinition.outputs == [])))
+          ' "${reports[@]}" >/dev/null || exit 0
+          echo 'skip-spec-cache=true' >> "$GITHUB_OUTPUT"
+          echo 'Skipping the spec cache upload after a full fixture replay.'
+      - id: closed-pr-cache
+        if: >-
+          always() && github.event_name == 'pull_request' && github.run_attempt == '1' &&
+          (steps.setup.outputs.spec-cache-key != '' || steps.setup.outputs.turbo-cache-key != '')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ -n $GH_TOKEN && $GITHUB_REF =~ ^refs/pull/([1-9][0-9]*)/merge$ ]] || exit 0
+          number=${BASH_REMATCH[1]}
+          pull=$(curl --fail --silent --max-time 4 -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$number") || exit 0
+          jq -e --argjson number "$number" '
+            .number == $number and .state == "closed" and (.closed_at | type == "string")
+          ' <<< "$pull" >/dev/null 2>&1 || exit 0
+          echo 'skip=true' >> "$GITHUB_OUTPUT"
+          echo "Skipping verification cache uploads for closed PR #$number."
+      - if: >-
+          always() && !inputs.cross_app_only && steps.setup.outputs.spec-cache-key != '' &&
+          steps.task-timings.outputs.skip-spec-cache != 'true' &&
+          steps.closed-pr-cache.outputs.skip != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.setup.outputs.spec-cache-path }}
+          key: ${{ steps.setup.outputs.spec-cache-key }}
+      - id: prune-turbo-cache
+        if: always() && !inputs.cross_app_only && steps.setup.outputs.turbo-cache-key != '' && steps.closed-pr-cache.outputs.skip != 'true'
+        shell: bash
+        env:
+          FIXTURE_INVENTORY: ${{ steps.setup.outputs.fixture-turbo-inventory }}
+          FULL_REPLAY: ${{ steps.task-timings.outputs.skip-spec-cache == 'true' }}
+        run: |
+          [[ -d .turbo/cache ]] || exit 0
+          if [[ $FULL_REPLAY == true && -s $FIXTURE_INVENTORY ]] &&
+            find .turbo/cache -regextype posix-extended \
+              \( -type f -regex '\.turbo/cache/[0-9a-f]{16}-manifest\.json' \) -prune -o \
+              \( -type d -printf '%p %y:%m\0' -o -printf '%p %y:%m:%D:%i:%s:%C@\0' \) |
+              LC_ALL=C sort -z | cmp -s "$FIXTURE_INVENTORY" - &&
+            expired=$(find .turbo/cache -type f -mtime +7 -print -quit) && [[ -z $expired ]]; then
+            echo 'Reusing the unchanged pull request Turbo archive after a full fixture replay.'
+            exit 0
+          fi
+          shopt -s nullglob
+          summaries=(.turbo/runs/*.json)
+          if (( ${#summaries[@]} )); then
+            set +o pipefail
+            jq -r '
+              .tasks[] | select(.cache.status == "HIT")
+              | .hash | select(type == "string" and test("^[a-f0-9]{16}$"))
+              | ".turbo/cache/\(.)" as $entry
+              | $entry + (".tar.zst", "-meta.json", "-manifest.json")
+            ' "${summaries[@]}" | xargs -r touch -c --
+          fi
+          find .turbo/cache -type f -mtime +7 -delete
+          for archive in .turbo/cache/*.tar.zst; do
+            metadata="${archive%.tar.zst}-meta.json"
+            [[ -f "$archive" && -s "$archive" && -f "$metadata" && -s "$metadata" ]] || continue
+            echo "populated=true" >> "$GITHUB_OUTPUT"
+            break
+          done
+      - if: always() && steps.prune-turbo-cache.outputs.populated == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/cache
+          key: ${{ steps.setup.outputs.turbo-cache-key }}
+      - if: failure() && !inputs.cross_app_only
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ format('failures-{0}', matrix.lane) }}
+          path: |
+            test/counterexamples/
+            test/__traces__/
+            apps/*/test/counterexamples/
+            apps/*/test/__traces__/
+            packages/*/test/counterexamples/
+            packages/*/test/__traces__/
+            apps/*/.cache/vitest/attachments/
+            packages/*/.cache/vitest/attachments/
+            vibestack/studio/test/counterexamples/
+            vibestack/studio/test/__traces__/
+            vibestack/examples/*/test/counterexamples/
+            vibestack/examples/*/test/__traces__/
+          if-no-files-found: ignore
+          include-hidden-files: true
   deploy-verify:
     name: workerd deploy verify
     needs: prepare-eliza
@@ -1943,7 +2057,7 @@ jobs:
   verification:
     name: verify
     needs: [changes, build-and-typecheck, test-unit, test-browser, lint-and-analyze, verify, vibestack-tools, vibestack-fixture-selftests, deploy-verify, cross-app]
-    if: always() && (needs.build-and-typecheck.result != 'skipped' || needs.cross-app.result != 'skipped')
+    if: ${{ always() && !cancelled() && (needs.build-and-typecheck.result != 'skipped' || needs.cross-app.result != 'skipped') }}
     runs-on: ${{ inputs.cross_app_only && vars.GRACE_CROSS_APP_RUNNER || 'ubuntu-24.04' }}
     steps:
       - name: Require every selected verification job to pass

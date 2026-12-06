@@ -229,13 +229,17 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
     method: "GET" | "POST",
     body?: Record<string, unknown>,
   ): Promise<Record<string, unknown>> => {
+    const targetUrl = new URL(url);
+    if (targetUrl.origin !== "https://api.cloudflare.com") {
+      throw new Error(`Refusing to send Cloudflare credentials to unexpected origin: ${targetUrl.origin}`);
+    }
     let lastError = "unknown Cloudflare API failure";
     let refreshedAuth = false;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       const creds = getCreds(refreshedAuth);
       refreshedAuth = false;
       try {
-        const res = await fetchImpl(url, {
+        const res = await fetchImpl(targetUrl.toString(), {
           method,
           headers: {
             Authorization: `Bearer ${Redacted.value(creds.token)}`,
@@ -319,10 +323,14 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       const creds = getCreds(refreshedAuth);
       refreshedAuth = false;
+      const targetUrl = new URL(url);
+      if (creds.source === "wrangler" && targetUrl.origin !== "https://api.cloudflare.com") {
+        throw new Error(`Refusing to send Wrangler OAuth token to unexpected origin: ${targetUrl.origin}`);
+      }
       const headers = new Headers(init?.headers);
       headers.set("Authorization", `Bearer ${Redacted.value(creds.token)}`);
       if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-      const res = await fetchImpl(url, {
+      const res = await fetchImpl(targetUrl.toString(), {
         ...init,
         method: init?.method ?? "POST",
         headers,

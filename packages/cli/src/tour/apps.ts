@@ -94,9 +94,23 @@ async function readRepository(dir: string, paths: readonly string[]): Promise<So
   const hash = createHash("sha256").update(commit).update(status).update(await git("diff", "HEAD", "--no-ext-diff", "--no-textconv", "--full-index", ...paths));
   for (const name of split(await git("ls-files", "-z", "--others", "--exclude-standard", ...paths))) {
     const file = path.join(dir, name);
-    const found = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (found?.isSymbolicLink()) hash.update(fs.readlinkSync(file));
-    else if (found?.isFile()) hash.update(fs.readFileSync(file));
+    try {
+      hash.update(fs.readlinkSync(file));
+      continue;
+    } catch (error: unknown) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "EINVAL") continue;
+    }
+    let fd: number;
+    try {
+      fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    } catch {
+      continue;
+    }
+    try {
+      if (fs.fstatSync(fd).isFile()) hash.update(fs.readFileSync(fd));
+    } finally {
+      fs.closeSync(fd);
+    }
   }
   const changes = [...split(status)];
   for (const entry of split(await git("ls-files", "-z", "--stage"))) {

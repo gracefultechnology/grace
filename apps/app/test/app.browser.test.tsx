@@ -2054,6 +2054,7 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await openBrowserAndAsk();
     await reviewPlan();
     await tap(page.getByRole("button", { name: "Start read plan" }));
+    await routeTo(showLink);
     currentPage = about;
     await native.report("tab-1", origin + about.path, 100);
     await tap(resume);

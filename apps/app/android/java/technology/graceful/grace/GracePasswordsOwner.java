@@ -48,7 +48,7 @@ final class GracePasswordsOwner {
 
  private static JsonCredentialSlots custody(Context context) {
   return new JsonCredentialSlots(new File(context.getNoBackupFilesDir(), "standalone-password-account"),
-    "technology.graceful.grace.password.standalone-owner.v1", slot -> 1024);
+    "technology.graceful.grace.password.standalone-owner.v1", slot -> slot != null ? 1024 : 0);
  }
 
  private static boolean hasNoPriorOwner(Context context) {

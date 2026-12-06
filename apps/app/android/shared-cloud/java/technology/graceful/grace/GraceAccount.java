@@ -92,7 +92,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  }
 
  static boolean handles(Context context, Uri address) {
-  return address != null && CALLBACK.getScheme().equals(address.getScheme())
+  return context != null && address != null && CALLBACK.getScheme().equals(address.getScheme())
    && CALLBACK.getEncodedAuthority().equals(address.getEncodedAuthority())
    && CALLBACK.getEncodedPath().equals(address.getEncodedPath());
  }
@@ -459,7 +459,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
        return;
       }
       if ("factor-asked".equals(data.optString("verdict"))) {
-       super.cancelMailLeaseUpgrade(accountCall(call, ignored -> call.reject("Mail sign-in requires additional verification"), null));
+       super.cancelMailLeaseUpgrade(accountCall(call, () -> call.reject("Mail sign-in requires additional verification"), null));
        return;
       }
       if (!"signed-in-as".equals(data.optString("verdict"))) {
@@ -483,7 +483,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
   ACCOUNT.execute(() -> {
    try {
     if ("signInPending".equals(accountProjection().optString("mailLeaseUpgrade"))) {
-     super.cancelMailLeaseUpgrade(accountCall(call, ignored -> { publishSession(); call.resolve(); }, null));
+     super.cancelMailLeaseUpgrade(accountCall(call, () -> { publishSession(); call.resolve(); }, null));
     } else call.resolve();
    } catch (Exception unavailable) { call.reject("Couldn't cancel mail sign-in"); }
   });
@@ -521,7 +521,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  @Override @PluginMethod public void signOut(PluginCall call) {
   recovery.accountChanged();
   try {
-   super.signOut(accountCall(call, ignored -> {
+   super.signOut(accountCall(call, () -> {
     notifyListeners("sessionChanged", projection(null), true);
     call.resolve();
    }, null));
@@ -559,16 +559,25 @@ public final class GraceAccount extends ElizaSignInPlugin {
   if (lease.mailUpgrade()) publishSession();
  }
 
+ private PluginCall accountCall(PluginCall caller, Runnable resolved, Enrollment lease) {
+  return accountCall(caller, new JSObject(), null, resolved, lease);
+ }
+
  private PluginCall accountCall(PluginCall caller, Consumer<JSObject> resolved, Enrollment lease) {
-  return accountCall(caller, new JSObject(), resolved, lease);
+  return accountCall(caller, new JSObject(), resolved, null, lease);
  }
 
  private PluginCall accountCall(PluginCall caller, JSObject input, Consumer<JSObject> resolved, Enrollment lease) {
+  return accountCall(caller, input, resolved, null, lease);
+ }
+
+ private PluginCall accountCall(PluginCall caller, JSObject input, Consumer<JSObject> resolved, Runnable onResolved, Enrollment lease) {
   input.put("environment", ENVIRONMENT);
   return new PluginCall(null, caller.getPluginId(), caller.getCallbackId(), caller.getMethodName(), input) {
    @Override public void resolve(JSObject data) {
     if (lease != null) closeEnrollment(lease);
-    resolved.accept(data);
+    if (resolved != null) resolved.accept(data);
+    else if (onResolved != null) onResolved.run();
    }
    @Override public void resolve() { resolve(new JSObject()); }
    @Override public void reject(String message, String code, Exception ignored, JSObject data) {
