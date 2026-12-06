@@ -79,12 +79,17 @@ describe("CareCircleService RBAC, care modes, access levels, and senior autonomy
 
         try circle.changeCarePlan("Collaborative", shared.sentBy("SeniorOwner"))
         const primaryCannotRaise = try exit(circle.changeCarePlan("ManagedMemorySupport", shared.sentBy("PrimaryCaregiver")))
+        const firstRequest = try circle.requestManagedPlan(shared.sentBy("PrimaryCaregiver"))
+        const declinedPlan = try circle.declineManagedPlan(shared.sentBy("SeniorOwner"))
         const requested = try circle.requestManagedPlan(shared.sentBy("PrimaryCaregiver"))
         const managed = try circle.changeCarePlan("ManagedMemorySupport", shared.sentBy("SeniorOwner"))
         const autofillOnly = try circle.setVaultMode("SeniorAutofillOnly", shared.sentBy("PrimaryCaregiver"))
         const managedPrimaryAccess = try circle.setAccess("editor1", "SeeScreen", shared.sentBy("PrimaryCaregiver"))
         try Effect.try(() => {
           assert.strictEqual(Exit.isFailure(primaryCannotRaise), true)
+          assert.strictEqual(firstRequest.managedPlanRequested, true)
+          assert.strictEqual(declinedPlan.managedPlanRequested, false)
+          assert.strictEqual(declinedPlan.carePlan, "Collaborative")
           assert.strictEqual(requested.managedPlanRequested, true)
           assert.strictEqual(managed.carePlan, "ManagedMemorySupport")
           assert.strictEqual(managed.managedPlanRequested, false)
@@ -340,9 +345,10 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
         try vault.grantMemberKey("editor1", wrapped, shared.sentBy("VaultPrimaryCaregiver"))
 
         const secretValue = "bank-secret-password-7712"
-        const storedOne = try vault.storeSealedItem("item-1", "https://bank.example", secretValue, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
-        const storedTwo = try vault.storeSealedItem("item-2", "https://bank.example", secretValue, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
-        const aadOriginSealed = try vault.storeSealedItem("acct:1", "https://trusted.example", secretValue, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
+        const sealedSecret = shared.sealVaultItem(secretValue)
+        const storedOne = try vault.storeSealedItem("item-1", "https://bank.example", sealedSecret, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
+        const storedTwo = try vault.storeSealedItem("item-2", "https://bank.example", sealedSecret, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
+        const aadOriginSealed = try vault.storeSealedItem("acct:1", "https://trusted.example", sealedSecret, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
         const aadSwapDenied = try exit(
           vault.openSealedItem(
             { ...aadOriginSealed.sealed, itemId: "acct", origin: "1:https://trusted.example" },
@@ -376,7 +382,8 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
 
         const autofillRes = try vault.autofill("https://bank.example", shared.sentBy("VaultSenior"))
         const blockedReveal = try exit(vault.reveal(shared.sentBy("VaultSenior")))
-        const conciergeSecret = "concierge-rejected-secret-9921"
+        const conciergeSecretRaw = "concierge-rejected-secret-9921"
+        const conciergeSecret = shared.sealVaultItem(conciergeSecretRaw)
         const conciergeDenied = try exit(
           vault.storeSealedItem("item-bad", "https://bank.example", conciergeSecret, householdKek, shared.sentBy("VaultConcierge")),
         )
@@ -387,7 +394,13 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
         const seniorRevealed = try vault.reveal(shared.sentBy("VaultSenior"))
 
         const rotated = try vault.revokeMemberAndRotateEpoch("editor1", shared.sentBy("VaultPrimaryCaregiver"))
+        const staleEpochOpenDenied = try exit(vault.openSealedItem(storedOne.sealed, householdKek))
         const clearedOne = try vault.clearRotatedFlag(shared.sentBy("VaultPrimaryCaregiver"))
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(staleEpochOpenDenied), true)
+          assert.isDefined(shared.verifyArgon2Floor(shared.MOBILE_FLOOR_ARGON2_PROFILE))
+          assert.isUndefined(shared.verifyArgon2Floor({ ...shared.MOBILE_FLOOR_ARGON2_PROFILE, memory: 1024 }))
+        })
 
         const [shortShare] = try Effect.try(() =>
           shared.splitSecret2of2(new Uint8Array(16).fill(7), shared.defaultCryptoBackend.randomBytes),
@@ -444,7 +457,7 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
           assert.strictEqual(JSON.stringify(storedOne.step).includes(secretValue), false)
           assert.strictEqual(JSON.stringify(stateAfterStore).includes(secretValue), false)
           assert.strictEqual(JSON.stringify(conciergeDenied).includes(secretValue), false)
-          assert.strictEqual(JSON.stringify(conciergeDenied).includes(conciergeSecret), false)
+          assert.strictEqual(JSON.stringify(conciergeDenied).includes(conciergeSecretRaw), false)
           assert.strictEqual(JSON.stringify(conciergeRevealDenied).includes(secretValue), false)
           assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeAutofill"), true)
           assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeReveal"), false)
@@ -500,6 +513,7 @@ describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir
 
       const delegated = browserShared.createCryptoBackend({
         kdf: (passphrase, salt, profile) => shared.defaultCryptoBackend.kdf(passphrase, salt, profile),
+        kdfSealed: (passphrase, salt, profile) => shared.defaultCryptoBackend.kdfSealed(passphrase, salt, profile),
         wrapHouseholdKek: (input) => shared.defaultCryptoBackend.wrapHouseholdKek(input),
         unwrapHouseholdKek: () => new Uint8Array(16),
       })
@@ -647,10 +661,13 @@ describe("DocumentVaultService secret-leak quarantine, visibility scopes, and 15
           assert.strictEqual(cleanOcr.scan.secretDetected, false)
           assert.strictEqual(cleanOcr.state.docStatus, "ExtractedUnverified")
           assert.strictEqual(verifiedFlags.visibleToSeniorPrompt, true)
+          assert.strictEqual(verifiedFlags.seniorMayOpen, true)
           assert.strictEqual(verifiedFlags.eligibleForExternalCall, true)
           assert.strictEqual(pointerFlags.existencePointerOnly, true)
+          assert.strictEqual(pointerFlags.seniorMayOpen, false)
           assert.strictEqual(pointerFlags.eligibleForAgentRetrieval, false)
           assert.strictEqual(seniorBlockedFlags.visibleToSeniorPrompt, false)
+          assert.strictEqual(shared.seniorMayOpen(archived), false)
           assert.strictEqual(Exit.isFailure(overCapLease), true)
           assert.strictEqual(leasedCaregiverFlags.eligibleForAgentRetrieval, true)
           assert.strictEqual(leasedSeniorFlags.eligibleForAgentRetrieval, false)
@@ -796,6 +813,61 @@ describe("CallingService video calls with screen help", () => {
           assert.strictEqual(missed.state.missedNotified, false)
           assert.deepStrictEqual(missed.out, [{ tag: "MissedCallPushSent", missedCallId: 2 }])
           assert.strictEqual(toldDavid.state.missedNotified, true)
+        })
+      }
+    },
+  )
+
+  it.effect("CallingService.receive files call-ring-connect receipts and covers Grace Help, join requests, audio/video toggles, and control transitions (spec/shared/calling.md, \"Story: Get help from Grace Help\"; spec/shared/calling.md, \"Story: Someone asks to join\")", () =>
+    effect {
+      provide shared.callingLive() {
+        const calls = try shared.CallingService
+        try calls.receive({ type: "syncSetUp", ready: true, staffed: true }, shared.sentBy("CallServer"))
+        try calls.receive(
+          { type: "syncCircle", callableIds: ["susan", "david"], seeIds: ["susan"], helpIds: ["susan"], primaryId: "susan", primaryCaregiverId: "susan" },
+          shared.sentBy("CallServer"),
+        )
+        const placed = try calls.receiveWithReceipts(
+          { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: shared.sealCallContext("chat") },
+          shared.sentBy("Tablet"),
+        )
+        try calls.receive({ type: "confirmRingDelivered" }, shared.sentBy("CallServer"))
+        try calls.receive({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer"))
+        try calls.receive({ type: "sfuJoined", who: "susan" }, shared.sentBy("CallServer"))
+        const micOff = try calls.receive({ type: "setMic", who: "senior", on: false }, shared.sentBy("Tablet"))
+        const camOff = try calls.receive({ type: "setCamera", who: "senior", on: false }, shared.sentBy("Tablet"))
+        const joinAsked = try calls.receive({ type: "askToJoin", who: "david" }, shared.sentBy("Phone"))
+        const joinTurnedDown = try calls.receive({ type: "turnDownJoin", person: "david" }, shared.sentBy("Tablet"))
+        try calls.receive({ type: "invitePerson", who: "senior", person: "david" }, shared.sentBy("Tablet"))
+        const expiredInvite = try calls.receive({ type: "expireInvite", person: "david" }, shared.sentBy("CallServer"))
+        const askScr = try calls.receive({ type: "askScreen", who: "susan" }, shared.sentBy("Phone"))
+        const withdrawnAsk = try calls.receive({ type: "withdrawAsk", who: "susan" }, shared.sentBy("Phone"))
+        const started = try calls.receiveWithReceipts({ type: "startSharing", viewerIds: ["susan"] }, shared.sentBy("Tablet"))
+        try calls.receive({ type: "confirmBiometric", who: "susan" }, shared.sentBy("Phone"))
+        try calls.receive({ type: "takeControl", who: "susan" }, shared.sentBy("Phone"))
+        const gaveBack = try calls.receive({ type: "giveBackControl", who: "susan" }, shared.sentBy("Phone"))
+        const stoppedSeeing = try calls.receive({ type: "stopSeeing", who: "susan" }, shared.sentBy("Phone"))
+        const ended = try calls.receive({ type: "leaveCall", who: "senior" }, shared.sentBy("Tablet"))
+        const support = try calls.receive(
+          { type: "placeCall", callee: "graceHelp", wantsScreen: false, privateContext: shared.sealCallContext("setup help") },
+          shared.sentBy("Tablet"),
+        )
+        const supportCancelled = try calls.receive({ type: "cancelCall", who: "senior" }, shared.sentBy("Tablet"))
+        try Effect.try(() => {
+          assert.strictEqual(placed.receipts.length, 1)
+          assert.strictEqual(started.receipts.length, 1)
+          assert.strictEqual(micOff.state.micOff.includes("senior"), true)
+          assert.strictEqual(camOff.state.camOff.includes("senior"), true)
+          assert.strictEqual(joinAsked.state.joinAsked.includes("david"), true)
+          assert.strictEqual(joinTurnedDown.state.joinAsked.includes("david"), false)
+          assert.strictEqual(expiredInvite.state.people.includes("david"), false)
+          assert.strictEqual(askScr.state.shareAskedBy, "susan")
+          assert.strictEqual(withdrawnAsk.state.shareAskedBy, "")
+          assert.strictEqual(gaveBack.state.controller, "senior")
+          assert.strictEqual(stoppedSeeing.state.sharePhase, "NotSharing")
+          assert.strictEqual(ended.state.phase, "Ended")
+          assert.strictEqual(support.state.withWhom, "graceHelp")
+          assert.strictEqual(supportCancelled.state.phase, "Ended")
         })
       }
     },

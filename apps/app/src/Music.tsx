@@ -1,25 +1,28 @@
-// spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "One sound at a time: a video pauses the radio, and the radio stays paused after it"
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "One sound at a time: a video pauses the radio, and the radio stays paused after it"; spec/app/music.md, "Story: See the radio on Home"
 import { AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
 import { Music as MusicIcon, Pause, Play, Radio, RotateCcw, Square } from "lucide-react";
-import type { Playback } from "../gen/app__music.ts";
+import { musicGlance, type Music as MusicState } from "../gen/app__music.ts";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { type Covered, useCareSurface } from "./useApp.ts";
 
-function playbackLine(playback: Playback, title: string): string {
-  switch (playback) {
-    case "Stopped":
+function playbackLine(music: MusicState): string {
+  const glance = musicGlance(music);
+  switch (glance.tag) {
+    case "MusicNotSetUp":
+      return glance.tryAgain ? "Can’t reach the radio list" : "Not set up";
+    case "NotPlaying":
       return "Choose a station to listen";
-    case "Loading":
+    case "MusicStarting":
       return "Starting…";
-    case "Playing":
-      return title ? `Playing · ${title}` : "Playing";
-    case "Paused":
+    case "MusicPlaying":
+      return glance.title ? `Playing · ${glance.title}` : "Playing";
+    case "MusicPaused":
       return "Paused";
-    case "PausedForCall":
+    case "MusicPausedForCall":
       return "Paused for a call";
-    case "PausedForVideo":
+    case "MusicPausedForVideo":
       return "Paused for video";
-    case "StreamFailed":
+    case "StationNotWorking":
       return "This station isn’t working";
   }
 }
@@ -29,9 +32,10 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
   const { music } = snapshot;
   const activeStation = music.stations.find((s) => s.id === music.station);
   const isPlaying = music.playback === "Playing";
+  const isLoading = music.playback === "Loading";
   const isFailed = music.playback === "StreamFailed";
   const isPaused = music.playback === "Paused" || music.playback === "PausedForCall" || music.playback === "PausedForVideo";
-  const canResume = isPaused && !music.inCall && !music.videoPlaying && online;
+  const canResume = isPaused && !music.inCall && !music.videoPlaying && online && music.radioList === "Reached";
 
   return (
     <AppWindow
@@ -57,7 +61,7 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
             </span>
             <div>
               <PageHeading level="title">{activeStation?.name ?? "Radio"}</PageHeading>
-              <PageText tone="secondary">{playbackLine(music.playback, music.title)}</PageText>
+              <PageText tone="secondary">{playbackLine(music)}</PageText>
             </div>
           </div>
 
@@ -75,10 +79,10 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
             ) : canResume ? (
               <Button variant="prominent" size="pill" onClick={() => void run((care) => care.resumeMusic())}>
                 <Play size={22} aria-hidden />
-                Resume
+                {music.playback === "StreamFailed" ? "Try again" : "Resume"}
               </Button>
-            ) : activeStation ? (
-              <Button variant="prominent" size="pill" disabled={!online || music.inCall} onClick={() => void run((care) => care.playMusic(activeStation.id))}>
+            ) : activeStation && !isLoading ? (
+              <Button variant="prominent" size="pill" disabled={!online || music.inCall || music.radioList !== "Reached"} onClick={() => void run((care) => care.playMusic(activeStation.id))}>
                 <Play size={22} aria-hidden />
                 Play
               </Button>
@@ -103,6 +107,7 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {music.stations.map((station) => {
                 const current = music.station === station.id && music.playback !== "Stopped";
+                const starting = current && isLoading;
                 return (
                   <Panel key={station.id} variant="white" className="flex flex-col gap-3 p-5 shadow-tile">
                     <div className="flex items-start justify-between gap-2">
@@ -110,7 +115,7 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
                         <div className="text-body-lg font-bold text-foreground">{station.name}</div>
                         <div className="text-body text-muted-foreground capitalize">{station.genre}</div>
                       </div>
-                      {current && isPlaying ? <SignalBadge tone="ok" size="sm">Playing</SignalBadge> : null}
+                      {current && isPlaying ? <SignalBadge tone="ok" size="sm">Playing</SignalBadge> : starting ? <SignalBadge tone="info" size="sm">Starting…</SignalBadge> : null}
                     </div>
                     <Button
                       variant="tinted"

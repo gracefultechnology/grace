@@ -4,8 +4,24 @@ import type {
   AuditResultKind,
   CarePlanMode,
 } from "@repo/shared"
-import { Schemas as CompanionSchemas, type ValidGrants } from "../gen/companion.effect.vibe"
-import { NOT_CONNECTED, type CompanionBenefitsState, type LiveKitConnection } from "./companionTypes.ts"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import {
+  Schemas as CompanionSchemas,
+  type SecretEnclaveSessionToken,
+  type ValidGrants,
+} from "../gen/companion.effect.vibe"
+import type { BillCarePlan } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import type { DeliveryKind, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
+import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
+import {
+  NOT_CONNECTED,
+  type CaregiverRole,
+  type CompanionAuditRecord,
+  type CompanionBenefitsState,
+  type LiveKitConnection,
+} from "./companionTypes.ts"
+import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 import {
   CallingResponseSchema,
   CloudBenefitsResponseSchema,
@@ -14,9 +30,7 @@ import {
   EnclaveAuditChainBody,
   EnclaveDocumentsGetSchema,
   LegacyInviteLookupSchema,
-  type EnclaveAuditRecordBody,
 } from "./enclaveWireSchemas.ts"
-import * as FetchHttpClient from "effect/http/FetchHttpClient"
 
 export error EnclaveRequestError {
   endpoint: string
@@ -31,6 +45,11 @@ export interface EnclaveAuditAppendInput {
   readonly sealBatch?: boolean
 }
 
+schema EnclaveMediaReceiptBody {
+  readonly id: string
+  readonly tabletReported: boolean
+}
+
 schema EnclaveCircleMemberSummary {
   readonly memberId: string
   readonly role: string
@@ -43,7 +62,7 @@ schema EnclaveCircleSnapshotBody {
   readonly members: readonly EnclaveCircleMemberSummary[]
 }
 
-export type EnclaveAuditChainRecord = EnclaveAuditRecordBody
+export type EnclaveAuditChainRecord = CompanionAuditRecord
 
 export interface EnclaveAuditChainSnapshot {
   readonly records: readonly EnclaveAuditChainRecord[]
@@ -60,6 +79,8 @@ export interface EnclaveInvitePayload {
   readonly invitedBy: string
   readonly firstName: string
   readonly grants: ValidGrants
+  readonly memberId?: string
+  readonly role?: CaregiverRole
 }
 
 export interface EnclaveMediaReceipt {
@@ -124,6 +145,12 @@ export interface EnclaveCircleActionPayload {
   readonly number?: number
 }
 
+export interface EnclaveCompanionSyncPayload {
+  readonly action?: string
+  readonly data: Readonly<Record<string, unknown>>
+  readonly expectedRevision?: number
+}
+
 export interface EnclavePairingActionPayload {
   readonly action: string
   readonly inviteCode?: string
@@ -139,7 +166,7 @@ export type EnclaveCallingActionPayload =
   | { readonly action: "joinCall" }
   | { readonly action: "tickRing"; readonly elapsedSec: number }
   | { readonly action: "confirmMissedPush" }
-  | { readonly event: Readonly<Record<string, unknown>> }
+  | { readonly event: CallingEvent | Readonly<Record<string, unknown>> }
 
 export interface EnclaveCalendarActionPayload {
   readonly action: string
@@ -156,12 +183,21 @@ export interface EnclaveCalendarActionPayload {
   readonly expectedRevision?: number
 }
 
-export interface EnclaveDocumentSwitchPayload {
-  readonly docId: string
-  readonly familyCanSee: boolean
-  readonly graceCanUse: boolean
-  readonly highSensitivity?: boolean
-}
+export type EnclaveDocumentSwitchPayload =
+  | {
+      readonly docId: string
+      readonly familyCanSee: boolean
+      readonly graceCanUse: boolean
+      readonly highSensitivity?: boolean
+    }
+  | {
+      readonly action: "updateScopes"
+      readonly documentId: string
+      readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
+      readonly allowAgentContext: boolean
+      readonly allowExternalCall: boolean
+      readonly highSensitivity: boolean
+    }
 
 export interface EnclaveNotificationActionPayload {
   readonly action: string
@@ -176,15 +212,29 @@ export interface EnclaveNotificationActionPayload {
   readonly expectedRevision?: number
 }
 
-export interface EnclaveMediaActionPayload {
-  readonly action: string
-  readonly kind: string
+export interface EnclaveMediaSyncData {
   readonly id: string
+  readonly kind: string
   readonly title?: string
   readonly url?: string
   readonly durationSec?: number
-  readonly expectedRevision?: number
 }
+
+export type EnclaveMediaActionPayload =
+  | {
+      readonly action: string
+      readonly kind: string
+      readonly id: string
+      readonly title?: string
+      readonly url?: string
+      readonly durationSec?: number
+      readonly expectedRevision?: number
+    }
+  | {
+      readonly action: string
+      readonly data: EnclaveMediaSyncData
+      readonly expectedRevision?: number
+    }
 
 export interface EnclavePushTokenPayload {
   readonly token: string
@@ -193,67 +243,63 @@ export interface EnclavePushTokenPayload {
 }
 
 export type EnclaveRideActionPayload =
-  | { readonly action: "setUpRideVendor"; readonly provider: "UberHealth" | "LyftConcierge" }
+  | { readonly action: "setUpRideVendor"; readonly provider: RideProvider }
   | {
       readonly action: "configureRides"
       readonly fareCapCents: number
       readonly askEveryTime: boolean
-      readonly mobility: "Standard" | "WheelchairAccessible" | "DoorThroughDoor"
-      readonly riderPhone: "NoRiderPhone" | "Landline" | "MobilePhone"
+      readonly mobility: Mobility
+      readonly riderPhone: RiderPhone
     }
   | {
       readonly action: "prepareRide"
       readonly id: string
-      readonly purpose: "MedicalAppointment" | "Errand"
+      readonly purpose: TripPurpose
       readonly destination: string
       readonly calendarRef: string
-      readonly whenMode: "Now" | "PickupAt" | "ArriveBy"
+      readonly whenMode: WhenMode
       readonly whenMin: number
       readonly travelMin: number
-      readonly returnMode: "NoReturn" | "ReturnAt" | "ReturnWhenReady"
+      readonly returnMode: ReturnMode
       readonly returnAtMin: number
       readonly driverNote: string
       readonly medicalNote?: string
     }
-  | { readonly action: "askCaregiverToBook"; readonly id: string }
-  | { readonly action: "declineRide"; readonly id: string }
-  | { readonly action: "bookRide"; readonly id: string }
-  | { readonly action: "cancelRide"; readonly id: string }
+  | { readonly action: "askCaregiverToBook" | "declineRide" | "bookRide" | "cancelRide"; readonly id: string }
   | { readonly action: "requoteRide"; readonly id: string; readonly whenMin: number }
+  | { readonly action: "triggerReadyToGoHome"; readonly id: string; readonly homeId: string }
 
 export type EnclaveGroceryActionPayload =
-  | { readonly action: "setUpStore"; readonly kind: "Groceries" | "Meals" }
+  | { readonly action: "setUpStore"; readonly kind: DeliveryKind }
   | {
       readonly action: "configureGroceryPolicy"
       readonly spendCapCents: number
       readonly askEveryTime: boolean
-      readonly policy: "PickSimilar" | "AskCaregiver" | "SkipAndRefund"
+      readonly policy: SubstitutionPolicy
     }
   | { readonly action: "setStaple"; readonly stapleName: string; readonly everyDays: number }
   | { readonly action: "approveGroceryCart"; readonly id: string; readonly rev: number }
-  | { readonly action: "declineGroceryCart"; readonly id: string }
-  | { readonly action: "cancelGroceryOrder"; readonly id: string }
+  | { readonly action: "declineGroceryCart" | "cancelGroceryOrder" | "requestCoSign" | "settleProblem"; readonly id: string }
 
 export type EnclaveHomeServiceActionPayload =
   | { readonly action: "setUpServices"; readonly homeAddress: string }
   | { readonly action: "setServiceCap"; readonly serviceCapCents: number; readonly askEveryTime: boolean }
   | { readonly action: "addTrustedPro"; readonly proId: string }
-  | { readonly action: "approveVendorQuote"; readonly jobId: string; readonly proId: string }
-  | { readonly action: "declineVendorQuote"; readonly jobId: string }
-  | { readonly action: "releaseAddressAndDispatch"; readonly jobId: string; readonly proId: string }
-  | { readonly action: "markArrived"; readonly jobId: string }
+  | { readonly action: "approveVendorQuote" | "releaseAddressAndDispatch" | "requestHireCoSign"; readonly jobId: string; readonly proId: string }
+  | { readonly action: "declineVendorQuote" | "markArrived" | "cancelService"; readonly jobId: string }
   | { readonly action: "completeService"; readonly jobId: string; readonly invoiceRef: string }
-  | { readonly action: "cancelService"; readonly jobId: string }
 
 export type EnclaveBillPayActionPayload =
   | {
       readonly action: "configureBillPolicy"
       readonly autoLimitCents: number
       readonly askEveryTime: boolean
-      readonly carePlan: CarePlanMode
+      readonly carePlan: BillCarePlan | CarePlanMode
     }
-  | { readonly action: "caregiverCoSignBill" }
-  | { readonly action: "haltBillPayment" }
+  | { readonly action: "caregiverCoSignBill" | "haltBillPayment" | "dispatchPayment" }
+
+export type EnclaveBenefitsActionPayload =
+  | { readonly action: "openAgencySite" | "recordTap" | "withdrawCase"; readonly caseId: string }
 
 export type EnclaveMedicationsActionPayload =
   | {
@@ -314,16 +360,17 @@ export service EnclaveClient {
   fetchCircle(): EnclaveCircleSnapshot!EnclaveRequestError
   syncCircleAction(payload: EnclaveCircleActionPayload): void!EnclaveRequestError
   lookupInvite(code: string): EnclaveInvitePayload!EnclaveRequestError
-  syncPairing(payload: EnclavePairingActionPayload): void!EnclaveRequestError
+  syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
   fetchCalendar(): EnclaveCalendarSnapshot!EnclaveRequestError
-  syncCalendar(payload: EnclaveCalendarActionPayload): void!EnclaveRequestError
+  syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   fetchCalling(): EnclaveCallingSnapshot!EnclaveRequestError
   syncCalling(payload: EnclaveCallingActionPayload): EnclaveCallingSnapshot!EnclaveRequestError
   fetchDocuments(): readonly EnclaveDocumentSnapshotItem[]!EnclaveRequestError
   syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload): void!EnclaveRequestError
   fetchBenefits(): EnclaveBenefitsSummary!EnclaveRequestError
-  syncNotifications(payload: EnclaveNotificationActionPayload): void!EnclaveRequestError
+  syncBenefits(payload: EnclaveBenefitsActionPayload): void!EnclaveRequestError
+  syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
   syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
@@ -349,15 +396,17 @@ function configuredEnclaveOrigin(): string {
   return typeof raw === "string" ? raw.trim() : ""
 }
 
-function configuredDevSessionToken(): string {
+function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
   const raw = import.meta.env.VITE_ENCLAVE_SESSION_TOKEN
-  return typeof raw === "string" ? raw.trim() : ""
+  return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
 }
 
 function configuredCarrierWebhookSecret(): string {
   const raw = (import.meta.env as Record<string, unknown>).VITE_CARRIER_WEBHOOK_SECRET
   return typeof raw === "string" ? raw.trim() : ""
 }
+
+export type EnclaveSessionTokenSource = SecretEnclaveSessionToken | (() => string | undefined)
 
 type ParsedOrigin =
   | { readonly kind: "unconfigured" }
@@ -423,6 +472,7 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "GET", path: ROUTE_PATHS.documents },
   { method: "POST", path: ROUTE_PATHS.documents },
   { method: "GET", path: ROUTE_PATHS.benefits },
+  { method: "POST", path: ROUTE_PATHS.benefits },
   { method: "POST", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "POST", path: ROUTE_PATHS.rides },
@@ -458,6 +508,7 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     fetchDocuments: () => reject(ROUTE_PATHS.documents),
     syncDocumentSwitches: () => reject(ROUTE_PATHS.documents),
     fetchBenefits: () => reject(ROUTE_PATHS.benefits),
+    syncBenefits: () => reject(ROUTE_PATHS.benefits),
     syncNotifications: () => reject(ROUTE_PATHS.notifications),
     registerPushToken: () => reject(ROUTE_PATHS.pushToken),
     syncMedia: () => reject(ROUTE_PATHS.media),
@@ -493,9 +544,28 @@ function asRecord(value: unknown): Readonly<Record<string, unknown>> {
     : {}
 }
 
+function parseCaregiverRole(raw: string | undefined): CaregiverRole | undefined {
+  if (raw === "PrimaryCaregiver" || raw === "CaregiverEditor" || raw === "FamilyMember" || raw === "CareHelper") {
+    return raw
+  }
+  return undefined
+}
+
 function decodeBenefitsSnapshot(raw: unknown): EnclaveBenefitsSummary | undefined {
   const cloud = Schema.decodeUnknownOption(CloudBenefitsResponseSchema)(raw)
-  if (Option.isNone(cloud)) return undefined
+  if (Option.isNone(cloud)) {
+    const rec = asRecord(raw)
+    if (typeof rec.connected === "boolean" && typeof rec.activeCases === "number") {
+      return {
+        connected: rec.connected,
+        activeCases: rec.activeCases,
+        eligibleCount: typeof rec.eligibleCount === "number" ? rec.eligibleCount : 0,
+        nextQuestion: typeof rec.nextQuestion === "string" ? rec.nextQuestion : "",
+        programs: [],
+      }
+    }
+    return undefined
+  }
   const stateRec = asRecord(cloud.value.state)
   const cases = Array.isArray(stateRec.cases) ? stateRec.cases : []
   const catalog = Array.isArray(stateRec.catalog) ? stateRec.catalog : []
@@ -525,26 +595,37 @@ function decodeBenefitsSnapshot(raw: unknown): EnclaveBenefitsSummary | undefine
 }
 
 function makeSyncBody(
-  action: string,
   payload: Readonly<Record<string, unknown>>,
-  expectedRevision?: number,
 ): Readonly<Record<string, unknown>> {
+  if ("data" in payload && typeof payload.data === "object" && payload.data !== null && !Array.isArray(payload.data)) {
+    return payload
+  }
+  const action = typeof payload.action === "string" ? payload.action : ""
+  const expectedRevision = typeof payload.expectedRevision === "number" ? payload.expectedRevision : undefined
   const data: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(payload)) {
     if (key === "action" || key === "expectedRevision" || value === undefined) continue
     data[key] = value
   }
   return {
-    action,
+    ...(action !== "" ? { action } : {}),
     data,
     ...(expectedRevision !== undefined ? { expectedRevision } : {}),
   }
 }
 
+function resolveSessionToken(source: EnclaveSessionTokenSource | undefined): SecretEnclaveSessionToken | undefined {
+  if (source === undefined) return configuredSessionToken()
+  if (typeof source === "function") {
+    return parseEnclaveSessionToken(source()) ?? configuredSessionToken()
+  }
+  return source
+}
+
 function makeEnclaveTransport(
   http: HttpClient.HttpClient,
   origin: string,
-  getSessionToken: () => string,
+  tokenSource?: EnclaveSessionTokenSource,
 ) {
   effect function execute(
     endpoint: string,
@@ -553,9 +634,9 @@ function makeEnclaveTransport(
   ) {
     let prepared = HttpClientRequest.setHeader(request, "accept", "application/json")
     if (authenticated) {
-      const token = getSessionToken().trim() || configuredDevSessionToken()
-      if (token !== "") {
-        prepared = HttpClientRequest.setHeader(prepared, "authorization", `Bearer ${token}`)
+      const token = resolveSessionToken(tokenSource)
+      if (token !== undefined) {
+        prepared = withEnclaveSessionBearer(prepared, token)
       }
     }
     const response = timeout(
@@ -657,6 +738,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
             const resolvedName = v.seniorDisplayName ?? v.seniorName
             if (resolvedName !== undefined && resolvedName !== "") {
               const grants = v.grants ?? defaultInviteGrants()
+              const parsedRole = parseCaregiverRole(v.role)
               return {
                 code: v.code ?? code,
                 inviteToken: v.inviteToken ?? v.code ?? code,
@@ -665,6 +747,8 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
                 invitedBy: v.invitedBy ?? v.invitedName ?? "Family",
                 firstName: resolvedName,
                 grants,
+                ...(v.memberId !== undefined ? { memberId: v.memberId } : {}),
+                ...(parsedRole !== undefined ? { role: parsedRole } : {}),
               }
             }
           }
@@ -681,8 +765,8 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
             grants: legacy.grants,
           }
         },
-        effect syncPairing(payload: EnclavePairingActionPayload) {
-          const body = makeSyncBody(payload.action, payload as unknown as Readonly<Record<string, unknown>>, payload.expectedRevision)
+        effect syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload) {
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
           const response = try postJson(ROUTE_PATHS.pairing, body)
           const raw = response.json catch effect () => ({})
           const parsed = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(raw)
@@ -718,8 +802,8 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
             data: envelope.data,
           }
         },
-        effect syncCalendar(payload: EnclaveCalendarActionPayload) {
-          const body = makeSyncBody(payload.action, payload as unknown as Readonly<Record<string, unknown>>, payload.expectedRevision)
+        effect syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload) {
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
           try postJson(ROUTE_PATHS.calendar, body)
         },
         effect fetchCalling() {
@@ -771,6 +855,10 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           }))
         },
         effect syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload) {
+          if ("action" in payload) {
+            try postJson(ROUTE_PATHS.documents, payload)
+            return
+          }
           try postJson(ROUTE_PATHS.documents, {
             action: "updateScopes",
             documentId: payload.docId,
@@ -790,8 +878,11 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           }
           return decoded
         },
-        effect syncNotifications(payload: EnclaveNotificationActionPayload) {
-          const body = makeSyncBody(payload.action, payload as unknown as Readonly<Record<string, unknown>>, payload.expectedRevision)
+        effect syncBenefits(payload: EnclaveBenefitsActionPayload) {
+          try postJson(ROUTE_PATHS.benefits, payload)
+        },
+        effect syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload) {
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
           try postJson(ROUTE_PATHS.notifications, body)
         },
         effect registerPushToken(payload: EnclavePushTokenPayload) {
@@ -809,19 +900,21 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
         },
         effect syncMedia(payload: EnclaveMediaActionPayload) {
           const endpoint = ROUTE_PATHS.media
-          const body = makeSyncBody(payload.action, payload as unknown as Readonly<Record<string, unknown>>, payload.expectedRevision)
+          const fallbackId = "data" in payload ? payload.data.id : payload.id
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
           const response = try postJson(endpoint, body)
           const raw = response.json catch effect () => ({})
           const envelope = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(raw)
           if (Option.isSome(envelope)) {
             const d = envelope.value.data
             return {
-              id: typeof d.id === "string" ? d.id : payload.id,
+              id: typeof d.id === "string" ? d.id : fallbackId,
               tabletReported: typeof d.tabletReported === "boolean" ? d.tabletReported : false,
               revision: envelope.value.revision,
             }
           }
-          return { id: payload.id, tabletReported: false }
+          const direct = Schema.decodeUnknownOption(EnclaveMediaReceiptBody)(raw)
+          return Option.isSome(direct) ? direct.value : { id: fallbackId, tabletReported: false }
         },
         effect syncRide(payload: EnclaveRideActionPayload) {
           try postJson(ROUTE_PATHS.rides, payload)
@@ -916,13 +1009,13 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
 
 function makeRemoteEnclaveLayer(
   origin: string,
-  getSessionToken: () => string = configuredDevSessionToken,
+  tokenSource?: EnclaveSessionTokenSource,
 ): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
   return Layer.effect(
     EnclaveClient,
     effect {
       const http = try HttpClient.HttpClient
-      const transport = makeEnclaveTransport(http, origin, getSessionToken)
+      const transport = makeEnclaveTransport(http, origin, tokenSource)
       return {
         ...makeEnclaveCoreMethods(origin, transport),
         ...makeEnclaveServicesAndOperatorMethods(origin, transport),
@@ -933,22 +1026,22 @@ function makeRemoteEnclaveLayer(
 
 export function enclaveClientFromHttp(
   origin: string,
-  getSessionToken?: () => string,
+  tokenSource?: EnclaveSessionTokenSource,
 ): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
   const parsed = parseEnclaveOrigin(origin)
   return match (parsed) {
     when { kind: "unconfigured" }: Layer.succeed(EnclaveClient, refusingShape(NOT_CONNECTED));
     when { kind: "invalid", let reason }: Layer.succeed(EnclaveClient, refusingShape(reason));
-    when { kind: "valid", let origin }: makeRemoteEnclaveLayer(origin, getSessionToken);
+    when { kind: "valid", let origin }: makeRemoteEnclaveLayer(origin, tokenSource);
   }
 }
 
 export function enclaveClientLive(
   origin: string = configuredEnclaveOrigin(),
-  getSessionToken?: () => string,
+  tokenSource: EnclaveSessionTokenSource | undefined = configuredSessionToken(),
 ): Layer.Layer<EnclaveClient> {
   return Layer.provide(
-    enclaveClientFromHttp(origin, getSessionToken),
+    enclaveClientFromHttp(origin, tokenSource),
     Layer.provide(
       FetchHttpClient.layer,
       Layer.succeed(FetchHttpClient.RequestInit, {

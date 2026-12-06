@@ -10,6 +10,7 @@ import {
   allFields,
   benefitsGlance,
   caseOf,
+  decodeEvent,
   decodeState,
   factCounts,
   factOf,
@@ -61,9 +62,27 @@ import {
   type Verdict,
   type WaitingCase,
 } from "../gen/shared__benefits.effect.vibe"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import { recordBenefitsReceipt } from "./receipts.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+type BenefitsReceipt = Receipt<"shared__benefits", "benefits-case-commit", BenefitsEvent["type"]>
+
+export type BenefitsStepWithReceipts = {
+  readonly state: Benefits
+  readonly receipts: readonly BenefitsReceipt[]
+}
+
+function isBenefitsCommitEvent(type: BenefitsEvent["type"]): boolean {
+  return (
+    type === "prepareCase"
+    || type === "recordTap"
+    || type === "recordEvidence"
+    || type === "confirmLetter"
+    || type === "withdrawCase"
+  )
+}
 
 export {
   NotAnEvent as BenefitsNotAnEvent,
@@ -131,6 +150,7 @@ export service BenefitsService {
   state(): Benefits!!
   send<E extends BenefitsEvent>(event: E, by: By<E["type"]>): Benefits!Rejected
   receive(input: unknown, by: By<BenefitsEvent["type"]>): Benefits!(Rejected | NotAnEvent)
+  receiveWithReceipts(input: unknown, by: By<BenefitsEvent["type"]>): BenefitsStepWithReceipts!(Rejected | NotAnEvent)
   setFact(key: FieldKey, value: FactValue, by: By<"setFact">): Benefits!Rejected
   proposeFact(key: FieldKey, value: FactValue, doc: string, by: By<"proposeFact">): Benefits!Rejected
   confirmFact(key: FieldKey, by: By<"confirmFact">): Benefits!Rejected
@@ -159,25 +179,62 @@ export const benefitsLive = (start?: Benefits) =>
       BenefitsService,
       effect {
         const m = try Machine
+        effect function sendTracked<E extends BenefitsEvent>(event: E, by: By<E["type"]>) {
+          const proven = try m.send(event, by)
+          const receipts: readonly BenefitsReceipt[] = isBenefitsCommitEvent(event.type)
+            ? [try recordBenefitsReceipt(proven)]
+            : []
+          return { state: proven, receipts }
+        }
+        effect function receiveTracked(input: unknown, by: By<BenefitsEvent["type"]>) {
+          const event = try decodeEvent(input)
+          const proven = try m.receive(event, by)
+          const receipts: readonly BenefitsReceipt[] = isBenefitsCommitEvent(event.type)
+            ? [try recordBenefitsReceipt(proven)]
+            : []
+          return { state: proven, receipts }
+        }
         return {
           state: () => m.get(),
-          send: (event, by) => m.send(event, by),
-          receive: (input, by) => m.receive(input, by),
+          send: (event, by) =>
+            effect {
+              return (try sendTracked(event, by)).state
+            },
+          receive: (input, by) =>
+            effect {
+              return (try receiveTracked(input, by)).state
+            },
+          receiveWithReceipts: receiveTracked,
           setFact: (key, value, by) => m.send({ type: "setFact", key, value }, by),
           proposeFact: (key, value, doc, by) => m.send({ type: "proposeFact", key, value, doc }, by),
           confirmFact: (key, by) => m.send({ type: "confirmFact", key }, by),
           loadCatalog: (cat, by) => m.send({ type: "loadCatalog", cat }, by),
           observeDay: (day, by) => m.send({ type: "observeDay", day }, by),
           sayNotForMe: (programId, by) => m.send({ type: "sayNotForMe", programId }, by),
-          prepareCase: (caseId, programId, by) => m.send({ type: "prepareCase", caseId, programId }, by),
+          prepareCase: (caseId, programId, by) =>
+            effect {
+              return (try sendTracked({ type: "prepareCase", caseId, programId }, by)).state
+            },
           openAgencySite: (caseId, by) => m.send({ type: "openAgencySite", caseId }, by),
-          recordTap: (caseId, by) => m.send({ type: "recordTap", caseId }, by),
+          recordTap: (caseId, by) =>
+            effect {
+              return (try sendTracked({ type: "recordTap", caseId }, by)).state
+            },
           feeAsked: (caseId, by) => m.send({ type: "feeAsked", caseId }, by),
           revisePacket: (caseId, by) => m.send({ type: "revisePacket", caseId }, by),
-          recordEvidence: (caseId, evidence, by) => m.send({ type: "recordEvidence", caseId, evidence }, by),
-          confirmLetter: (caseId, says, date, by) => m.send({ type: "confirmLetter", caseId, says, date }, by),
+          recordEvidence: (caseId, evidence, by) =>
+            effect {
+              return (try sendTracked({ type: "recordEvidence", caseId, evidence }, by)).state
+            },
+          confirmLetter: (caseId, says, date, by) =>
+            effect {
+              return (try sendTracked({ type: "confirmLetter", caseId, says, date }, by)).state
+            },
           answerMoreAsked: (caseId, by) => m.send({ type: "answerMoreAsked", caseId }, by),
-          withdrawCase: (caseId, by) => m.send({ type: "withdrawCase", caseId }, by),
+          withdrawCase: (caseId, by) =>
+            effect {
+              return (try sendTracked({ type: "withdrawCase", caseId }, by)).state
+            },
           syncEditorAccess: (on, by) => m.send({ type: "syncEditorAccess", on }, by),
           markAlreadyHas: (programId, by) => m.send({ type: "markAlreadyHas", programId }, by),
           screenProgram: (programId) =>
@@ -198,3 +255,11 @@ export const benefitsLive = (start?: Benefits) =>
     ),
     machine(start),
   )
+
+export effect function readBenefitsService() {
+  return try (try BenefitsService).state()
+}
+
+export effect function receiveBenefitsService(raw: unknown, actor: BenefitsActor) {
+  return try (try BenefitsService).receiveWithReceipts(raw, sentBy(actor))
+}

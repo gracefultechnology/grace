@@ -4052,7 +4052,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     }
   });
 
-  test("emulate serve --once outputs full emulator env and seed info, and CLOUDFLARE_API_BASE_URL routes to emulated Workers AI", async () => {
+  test("emulate serve --once outputs all 21 emulators, Phase 2 env + seed info, and supports live CLI audit verify-chain & privacy crypto-shred", async () => {
     const serveRec = createRecorder();
     expect(
       await runCli({
@@ -4071,17 +4071,30 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
         readonly seedInfo: {
           readonly auth: { readonly defaultEmailOtpCode: string; readonly defaultSmsOtpCode: string };
           readonly billing: { readonly promoCodes: readonly string[] };
+          readonly phase2: {
+            readonly householdId: string;
+            readonly careCircle: { readonly pendingInvite: { readonly code: string } };
+          };
         };
       };
     };
     expect(served.ok).toBe(true);
-    expect(Object.keys(served.data.services).length).toBe(11);
+    expect(Object.keys(served.data.services).length).toBe(21);
     expect(served.data.env.VITE_GRACE_CLOUD_WEB_ORIGIN).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_DNS_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    expect(served.data.env.VITE_ENCLAVE_API_ORIGIN).toBe(served.data.services.graceEnclave);
+    expect(served.data.env.GRACE_ENCLAVE_ORIGIN).toBe(served.data.services.graceEnclave);
+    expect(served.data.env.GRACE_ENCLAVE_URL).toBe(served.data.services.graceEnclave);
+    expect(served.data.env.TELNYX_BAA_EXECUTED).toBe("true");
+    expect(served.data.env.ZONE1_BAA_EXECUTED).toBe("true");
+    expect(served.data.env.KMS_API_KEY).toBeTruthy();
+    expect(served.data.env.S3_API_KEY).toBeTruthy();
     expect(served.data.seedInfo.auth.defaultEmailOtpCode).toBe("482910");
     expect(served.data.seedInfo.auth.defaultSmsOtpCode).toBe("739104");
     expect(served.data.seedInfo.billing.promoCodes).toContain("1234-5678-90AB-CDEF");
     expect(served.data.seedInfo.billing.promoCodes).toContain("ABCD-EF12-3456-7890");
+    expect(served.data.seedInfo.phase2.householdId).toBe("acct-grace-1");
+    expect(served.data.seedInfo.phase2.careCircle.pendingInvite.code).toBe("GRACE-PAIR-2026");
 
     const prevBase = process.env.CLOUDFLARE_API_BASE_URL;
     const prevToken = process.env.CLOUDFLARE_API_TOKEN;
@@ -4112,9 +4125,15 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     }
 
     const liveEmus = await import(pathToFileURL(path.join(templateRoot, "emulators/index.ts")).href) as {
-      readonly startDevelopEmulators: () => Promise<{ readonly graceCloud: { readonly origin: string }; readonly stopAll: () => Promise<void> }>;
+      readonly startAllGraceEmulators: () => Promise<{
+        readonly graceCloud: { readonly origin: string };
+        readonly graceEnclave: { readonly origin: string };
+        readonly defaultSessionToken: string;
+        readonly defaultAccountId: string;
+        readonly stopAll: () => Promise<void>;
+      }>;
     };
-    const startedLive = await liveEmus.startDevelopEmulators();
+    const startedLive = await liveEmus.startAllGraceEmulators();
     try {
       const liveRec = createRecorder();
       expect(
@@ -4128,6 +4147,57 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       ).toBe(0);
       const liveOut = parseJson(liveRec.out()) as { readonly ok: boolean };
       expect(liveOut.ok).toBe(true);
+
+      const auditRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "audit",
+            "verify-chain",
+            "--enclave-url",
+            startedLive.graceEnclave.origin,
+            "--token",
+            startedLive.defaultSessionToken,
+            "--json",
+          ],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: auditRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(auditRec.out())).toMatchObject({ ok: true, data: { ok: true } });
+
+      const shredRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "privacy",
+            "crypto-shred",
+            "--household",
+            startedLive.defaultAccountId,
+            "--enclave-url",
+            startedLive.graceEnclave.origin,
+            "--token",
+            startedLive.defaultSessionToken,
+            "--json",
+          ],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: shredRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(shredRec.out())).toMatchObject({
+        ok: true,
+        data: {
+          mode: "live",
+          hdekStatus: "HdekDestroyed",
+          activePhiStored: false,
+          backupsRecoverable: false,
+          identityMapPurged: true,
+        },
+      });
     } finally {
       await startedLive.stopAll();
     }

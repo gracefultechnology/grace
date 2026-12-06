@@ -1,58 +1,38 @@
 import type { CaregiverRole, HouseholdSession } from "../src/companionTypes.ts";
-import type { CompanionNativeBridge } from "../src/nativePlugins.ts";
+import { ALL_HOUSEHOLD_AREAS } from "../src/companionTypes.ts";
+import { createCompanionNativeBridge, type CompanionNativeBridge } from "../src/nativePlugins.ts";
 
 /** @throws {never} */
 export function connectedAs(role: CaregiverRole): HouseholdSession {
   return {
     kind: "Connected",
     role,
-    areas: [
-      "today",
-      "circle",
-      "vault",
-      "documents",
-      "calendar",
-      "services",
-      "calling",
-      "media",
-      "notifications",
-    ],
+    areas: ALL_HOUSEHOLD_AREAS,
     sessionToken: "eliza_session_test_token_12345",
   };
 }
 
 /** @throws {never} */
 export function permissiveNativeBridge(): CompanionNativeBridge {
-  let rttCounter = 0;
-  let sealedCounter = 0;
+  let photoCounter = 0;
+  const fallback = createCompanionNativeBridge(false);
   return {
-    voip: {
-      startTrustedCall: ({ callId }) => Promise.resolve({ accepted: true, callId, channel: "LiveKitBaaSfu" }),
-      answerCall: ({ callId }) => Promise.resolve({ accepted: true, callId }),
-      sendRttMessage: () => {
-        rttCounter += 1;
-        return Promise.resolve({ delivered: true, seq: rttCounter });
-      },
-      endCall: () => Promise.resolve({ ended: true }),
-    },
-    rtc: {
-      getCapabilities: () => Promise.resolve({ viewerOnly: true, dataChannelClient: true }),
-      openViewerSession: () => Promise.resolve({ sessionId: "rtc-viewer-1", viewerOnly: true }),
-      stopViewerSession: () => Promise.resolve({ stopped: true, teardownMs: 38 }),
-    },
+    call: fallback.call,
     vault: {
       verifyDeviceAttestation: () => Promise.resolve({ status: "AttestationVerified", provider: "AppAttest" }),
       authenticateBiometric: () => Promise.resolve({ verified: true, verifiedAtEpochSec: 1 }),
-      sealSecretPayload: ({ itemId, epoch }) => {
-        sealedCounter += 1;
-        return Promise.resolve({ sealedRef: `sealed-${itemId}-e${epoch}-${sealedCounter}`, epoch });
-      },
       deriveArgon2Key: () => Promise.resolve({ keyHex: "00".repeat(32) }),
     },
     alerts: {
       setQuietHours: ({ active }) => Promise.resolve({ active }),
       requestPermission: () =>
         Promise.resolve({ granted: true, pushToken: "apns-token-test-1", platform: "ios" as const }),
+    },
+    camera: {
+      getPhoto: () => {
+        photoCounter += 1;
+        return Promise.resolve({ photoRef: `photo-picked-${photoCounter}` });
+      },
     },
     scanner: {
       capturePhoto: () =>

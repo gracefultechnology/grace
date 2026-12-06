@@ -85,3 +85,6 @@ onlyBuiltDependencies:
 ignoredBuiltDependencies:
   - dprint
   - protobufjs
+
+patchedDependencies:
+  vibestack: patches/vibestack.patch

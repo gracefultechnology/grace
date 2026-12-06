@@ -13,7 +13,13 @@ import {
 } from "../gen/companion__sharedCalendar.effect.vibe"
 import { decodeEvent as decodeTodayDigestEvent, machine as todayDigestMachine, Machine as TodayDigestMachine, type DigestActor, type Event as TodayDigestEvent } from "../gen/companion__todayDigest.effect.vibe"
 import { decodeEvent as decodeVaultManagerEvent, machine as vaultManagerMachine, Machine as VaultManagerMachine, type Event as VaultManagerEvent, type VaultRole } from "../gen/companion__vaultManager.effect.vibe"
-import { sentBy } from "./actors.auth.vibe"
+import {
+  verifiedCalendarDriverSender,
+  verifiedDigestDriverSender,
+  verifiedNotifyDriverSender,
+  verifiedPairingDriverSender,
+  verifiedVaultDriverSender,
+} from "./actors.auth.vibe"
 
 type PairingReceipt = Receipt<"companion", "join-circle" | "remove-phone", PairingEvent["type"]>
 type NotificationsReceipt = Receipt<"companion__notifications", "dispatch-alert-push" | "dispatch-voip-push" | "confirm-alert-arrival", NotificationsEvent["type"]>
@@ -65,7 +71,7 @@ export effect function readPairing() {
 export effect function receivePairing(raw: unknown, actor: PairingActor) {
   const pairing = try PairingMachine
   const event = try decodePairingEvent(raw)
-  const proven = try pairing.receive(event, sentBy(actor))
+  const proven = try pairing.receive(event, verifiedPairingDriverSender(actor))
   const receipts: readonly PairingReceipt[] = event.type === "joinCircle"
     ? [try recordPairingReceipt("join-circle", proven)]
     : event.type === "removeThisPhone"
@@ -83,7 +89,7 @@ export effect function readNotifications() {
 export effect function receiveNotifications(raw: unknown, actor: NotifyActor) {
   const notifications = try NotificationsMachine
   const event = try decodeNotificationsEvent(raw)
-  const proven = try notifications.receive(event, sentBy(actor))
+  const proven = try notifications.receive(event, verifiedNotifyDriverSender(actor))
   const receipts: readonly NotificationsReceipt[] = event.type === "sendAlertPush"
     ? [try recordNotificationsReceipt("dispatch-alert-push", proven)]
     : event.type === "sendVoipCallPush"
@@ -106,7 +112,7 @@ export effect function receiveSharedCalendar(raw: unknown, actor: CalendarRole) 
   if (!mayEditSharedCalendar(actor)) {
     throw new SharedCalendarRejected({ event, state: try calendar.get(), by: actor })
   }
-  const proven = try calendar.receive(event, sentBy(actor))
+  const proven = try calendar.receive(event, verifiedCalendarDriverSender(actor))
   const receipts: readonly SharedCalendarReceipt[] = event.type === "createSharedEvent" || event.type === "createReminder"
     ? [try recordSharedCalendarReceipt("create-calendar-event", proven)]
     : event.type === "deleteSharedEvent"
@@ -126,7 +132,7 @@ export effect function readTodayDigest() {
 export effect function receiveTodayDigest(raw: unknown, actor: DigestActor) {
   const digest = try TodayDigestMachine
   const event = try decodeTodayDigestEvent(raw)
-  const proven = try digest.receive(event, sentBy(actor))
+  const proven = try digest.receive(event, verifiedDigestDriverSender(actor))
   const receipts: readonly TodayDigestReceipt[] = event.type === "changeCarePlanMode"
     ? [try recordTodayDigestReceipt("change-care-plan", proven)]
     : []
@@ -142,7 +148,7 @@ export effect function readVaultManager() {
 export effect function receiveVaultManager(raw: unknown, actor: VaultRole) {
   const vault = try VaultManagerMachine
   const event = try decodeVaultManagerEvent(raw)
-  const proven = try vault.receive(event, sentBy(actor))
+  const proven = try vault.receive(event, verifiedVaultDriverSender(actor))
   const receipts: readonly VaultManagerReceipt[] = event.type === "unlockVault"
     ? [try recordVaultManagerReceipt("unlock-vault", proven)]
     : event.type === "setDocumentSwitches"

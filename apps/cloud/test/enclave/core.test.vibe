@@ -165,12 +165,17 @@ module node {
   /** @throws {never} */
   export async function startLoopbackEnclaveUpstreams() {
     const requests: string[] = []
+    const telnyxCalls: Record<string, unknown>[] = []
     const server = http.createServer((req, res) => {
-      req.resume()
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
       req.on("end", () => {
         const rawUrl = req.url ?? "/"
         const method = req.method ?? "GET"
         requests.push(`${method} ${rawUrl}`)
+        if (method === "POST" && rawUrl === "/v2/calls" && chunks.length > 0) {
+          try { telnyxCalls.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>) } catch (err) { void err }
+        }
         const [status, contentType, body] = upstreamReplyFor(method, rawUrl, req.headers["x-amz-target"])
         res.writeHead(status, { "content-type": contentType }).end(body)
       })
@@ -179,6 +184,7 @@ module node {
     return {
       url,
       requests,
+      telnyxCalls,
       close: () => {
         server.close()
         server.closeAllConnections()
@@ -514,6 +520,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0205_grace_enclave_hardening.sql",
         "0206_grace_household_creation_closed.sql",
         "0207_grace_pass6_enclave.sql",
+        "0208_drop_legacy_break_glass.sql",
         "0208_grace_pass7_hardening.sql",
       ])
       try expectDeep(appliedSecond, [])
@@ -766,7 +773,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_grace_pass7_hardening.sql"])
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")
@@ -1333,13 +1340,12 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
         }, Effect.sync(() => stub.close()))
       }
       const unavailable = [503, "identity_unavailable"]
-      const helped = [200, "reportHomeHazard"]
       try expectDeep(try outage(), {
         recognized: [200, "ok"],
-        refusals: [[429, "7"], helped, unavailable, helped, unavailable, helped, unavailable, helped, unavailable, helped, unavailable, helped, unavailable, helped],
-        silent: [unavailable, helped], helpDown: [helped, unavailable, unavailable], tooLate: unavailable,
+        refusals: [[429, "7"], [429, "7"], unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable, unavailable],
+        silent: [unavailable, unavailable], helpDown: [unavailable, unavailable, unavailable], tooLate: unavailable,
         back: [200, "ok"], refused: [401, "authentication_required"], forgotten: unavailable,
-        again: [200, "ok"], unreachable: [unavailable, helped], followed: [],
+        again: [200, "ok"], unreachable: [unavailable, unavailable], followed: [],
       })
 
       const elizaDown = try callEnclave("GET", "/api/product/enclave/health", undefined, { elizaOrigin: "http://127.0.0.1:1" })
@@ -2420,20 +2426,30 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
       try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "recordEvidence", caseId: "c1", evidence: "ConfirmationPage" })).status, 200)
       const benefitsGet = try callEnclave("GET", "/api/product/enclave/benefits", undefined, { account: "acc_alpha_editor" })
       try expectDeep(benefitsGet.status, 200)
+      try expectDeep(benefitsGet.body.connected, true)
+      try expectDeep(benefitsGet.body.activeCases, 1)
 
       for (const area of ["digest", "calendar", "services", "notifications", "pairing", "media"] as const) {
-        const saved = try callEnclave("POST", `/api/product/enclave/companion/${area}`, { action: "save", data: { area, ok: true } })
+        const saved = try callEnclave("POST", `/api/product/enclave/companion/${area}`, { action: "save", data: { area, ok: true, id: `media-${area}`, tabletReported: false, online: true, batteryPct: 88 } })
         try expectDeep(saved.status, 200)
         try expectDeep(saved.body.revision, 1)
+        if (area === "media") {
+          try expectDeep([saved.body.id, saved.body.tabletReported], ["media-media", false])
+        }
         const loaded = try callEnclave("GET", `/api/product/enclave/companion/${area}`)
         try expectDeep(loaded.status, 200)
-        try expectDeep(loaded.body.data, { area, ok: true })
+        try expectDeep(loaded.body.data, { area, ok: true, id: `media-${area}`, tabletReported: false, online: true, batteryPct: 88 })
+        if (area === "digest") {
+          try expectDeep([loaded.body.seniorName, loaded.body.online, loaded.body.batteryPct], ["Margaret", true, 88])
+        }
       }
 
       const upstreams = try promise(() => startLoopbackEnclaveUpstreams())
       try ensuring(effect {
+        const systemSecret = "enclave-system-authority-test-secret"
         const loopbackEnv: EnclaveEnv = {
           ...defaultEnclaveEnv,
+          ENCLAVE_SYSTEM_SECRET: systemSecret,
           TELNYX_BAA_EXECUTED: "true",
           TELNYX_BAA_API_URL: upstreams.url,
           TELNYX_BAA_API_KEY: "telnyx-key",
@@ -2507,6 +2523,174 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
         try expectDeep(upstreams.requests.includes("POST /"), true)
         try expectDeep(upstreams.requests.some((r) => r.startsWith("GET /grace-phi-test?list-type=2")), true)
         try expectDeep(upstreams.requests.includes("POST /grace-phi-test?delete"), true)
+      }, Effect.sync(() => upstreams.close()))
+    }
+  })
+
+  it.effect("blocks human-desk self-attestation, observer spoofing, unauthorized companion writes, seals BlooioSms WORM DenyAudit, authenticates via cookies, and executes all wired spec transitions", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      try setupEnclaveDatabase()
+      try seedHousehold("hh_rbac", "acc_alpha")
+      const store = try Store
+      try store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_care_circle_members SET account_key = 'acc_alpha_senior' WHERE household_id = 'hh_rbac' AND member_id = 'senior'")
+      })
+
+      const familyInvite = try callEnclave("POST", "/api/product/enclave/circle", {
+        action: "invite",
+        memberId: "fam_rbac",
+        name: "Lily",
+        role: "FamilyMember",
+      })
+      try expectDeep(familyInvite.status, 201)
+      const familyCode = String(familyInvite.body.inviteToken ?? "")
+
+      const inviteLookupUnjoined = try callEnclave(
+        "POST",
+        "/api/product/enclave/companion/pairing",
+        { action: "lookupInvite", code: familyCode },
+        { account: "acc_beta" },
+      )
+      try expectDeep(inviteLookupUnjoined.status, 200)
+      try expectDeep(inviteLookupUnjoined.body.code, familyCode)
+      try expectDeep(inviteLookupUnjoined.body.firstName, "Margaret")
+      try expectDeep(inviteLookupUnjoined.body.invitedBy, "Susan")
+      try expectDeep((inviteLookupUnjoined.body.grants as Record<string, unknown>).call, true)
+
+      const inviteLookupMissing = try callEnclave(
+        "POST",
+        "/api/product/enclave/companion/pairing",
+        { action: "lookupInvite", code: "nonexistent-code-xyz" },
+        { account: "acc_beta" },
+      )
+      try expectDeep(inviteLookupMissing.status, 404)
+
+      try expectDeep(
+        (try callEnclave(
+          "POST",
+          "/api/product/enclave/circle",
+          { action: "accept", memberId: "fam_rbac", inviteToken: familyCode },
+          { account: "acc_alpha_family" },
+        )).status,
+        200,
+      )
+
+      effect function addCircleMember(memberId: string, name: string, role: string, account: string) {
+        const invited = try callEnclave("POST", "/api/product/enclave/circle", { action: "invite", memberId, name, role })
+        try expectDeep(invited.status, 201)
+        const token = String(invited.body.inviteToken ?? "")
+        const accepted = try callEnclave("POST", "/api/product/enclave/circle", { action: "accept", memberId, inviteToken: token }, { account })
+        try expectDeep(accepted.status, 200)
+      }
+      try addCircleMember("helper_rbac", "Eve", "CareHelper", "acc_alpha_exec")
+      try addCircleMember("desk_rbac", "Desk", "ConciergeAgent", "acc_alpha_concierge")
+
+      const upstreams = try promise(() => startLoopbackEnclaveUpstreams())
+      try ensuring(effect {
+        const systemSecret = "rbac-system-secret-fixture"
+        const envWithSecret: EnclaveEnv = {
+          ...defaultEnclaveEnv,
+          ENCLAVE_SYSTEM_SECRET: systemSecret,
+          TELNYX_BAA_EXECUTED: "true",
+          TELNYX_BAA_API_URL: upstreams.url,
+          TELNYX_BAA_API_KEY: "telnyx-key",
+          TELNYX_CONNECTION_ID: "conn-1",
+          LIVEKIT_BAA_URL: upstreams.url,
+        }
+
+        const blooioRes = try callEnclave("POST", "/api/product/enclave/phi/route", { endpoint: "BlooioSms" }, { env: envWithSecret })
+        try expectDeep(blooioRes.status, 403)
+        try expectDeep(blooioRes.body.admitted, false)
+        try expectDeep(blooioRes.body.endpoint, "BlooioSms")
+        try expectDeep(typeof blooioRes.body.auditSeq === "number", true)
+
+        const rotated = try callEnclave("POST", "/api/product/enclave/phi/route", { action: "rotateHdek" }, { env: envWithSecret })
+        try expectDeep(rotated.status, 200)
+        try expectDeep(rotated.body.rotated, true)
+        try expectDeep(rotated.body.hdekVersion, 2)
+
+        const extended = try callEnclave("POST", "/api/product/enclave/audit", { action: "extendRetention", targetDays: 2555 }, { env: envWithSecret })
+        try expectDeep(extended.status, 200)
+        try expectDeep(extended.body.retentionDays, 2555)
+
+        const deskSelfAttest = try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "verifyAgentPosture", agentId: "a1", fido2Ok: true, vdiOk: true }, { account: "acc_alpha_concierge", env: envWithSecret })
+        const deskAdminNoSecret = try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "verifyAgentPosture", agentId: "a1", fido2Ok: true, vdiOk: true }, { env: envWithSecret })
+        const deskJitSelf = try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "grantJitTaskContext" }, { account: "acc_alpha_concierge", env: envWithSecret })
+        const deskReassignSelf = try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "reassignTicket", newAgentId: "a2" }, { account: "acc_alpha_concierge", env: envWithSecret })
+        const deskRevokeSelf = try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "revokePosture" }, { account: "acc_alpha_concierge", env: envWithSecret })
+        const deskResetSelf = try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "resetClosedSession" }, { account: "acc_alpha_concierge", env: envWithSecret })
+        try expectDeep(
+          [deskSelfAttest.status, deskAdminNoSecret.status, deskJitSelf.status, deskReassignSelf.status, deskRevokeSelf.status, deskResetSelf.status],
+          [403, 403, 403, 403, 403, 403],
+        )
+
+        const spoofPharmacy = try callEnclave("POST", "/api/product/enclave/concierge/medications", { action: "reportPharmacyResponse", medId: "m1", observedCopay: 500, confirmationRef: "rx-1" }, { account: "acc_alpha_senior", env: envWithSecret })
+        const spoofEscalatedRefill = try callEnclave("POST", "/api/product/enclave/concierge/medications", { action: "resolveEscalatedRefill", medId: "m1", confirmationRef: "rx-1" }, { env: envWithSecret })
+        const spoofBillConfirm = try callEnclave("POST", "/api/product/enclave/concierge/bill-pay", { action: "confirmBillPayment", confirmationRef: "pay-1" }, { env: envWithSecret })
+        const spoofSfuJoined = try callEnclave("POST", "/api/product/enclave/calling", { action: "sfuJoined", who: "primary" }, { env: envWithSecret })
+        const spoofTickRing = try callEnclave("POST", "/api/product/enclave/calling", { action: "tickRing", elapsedSec: 10 }, { env: envWithSecret })
+        const spoofMissedPush = try callEnclave("POST", "/api/product/enclave/calling", { action: "confirmMissedPush" }, { env: envWithSecret })
+        const spoofTaskOutcome = try callEnclave("POST", "/api/product/enclave/concierge/tasks", { action: "observeProviderOutcome", taskId: "t-obs", confirmed: true, confirmationRef: "ref-1" }, { env: envWithSecret })
+        try expectDeep(
+          [spoofPharmacy.status, spoofEscalatedRefill.status, spoofBillConfirm.status, spoofSfuJoined.status, spoofTickRing.status, spoofMissedPush.status, spoofTaskOutcome.status],
+          [403, 403, 403, 403, 403, 403, 403],
+        )
+
+        const claimedActorBlocked = try callEnclave("POST", "/api/product/enclave/concierge/medications", { action: "addMedicine", by: "PharmacyObserver", medId: "m2", name: "Aspirin", rxCui: "1191", daysSupply: 30, refillsLeft: 1, controlled: false, expectedCopay: 500 }, { env: envWithSecret })
+        try expectDeep(claimedActorBlocked.status, 403)
+        try expectDeep(claimedActorBlocked.body.error, "system_actor_forbidden")
+
+        const famWriteDigest = try callEnclave("POST", "/api/product/enclave/companion/digest", { action: "save", data: { online: false } }, { account: "acc_alpha_family", env: envWithSecret })
+        const famWriteCalendar = try callEnclave("POST", "/api/product/enclave/companion/calendar", { action: "save", data: {} }, { account: "acc_alpha_family", env: envWithSecret })
+        const helperWriteServices = try callEnclave("POST", "/api/product/enclave/companion/services", { action: "save", data: {} }, { account: "acc_alpha_exec", env: envWithSecret })
+        const helperWriteMedia = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "sendPhotoOrClip", data: { id: "p1" } }, { account: "acc_alpha_exec", env: envWithSecret })
+        const famWriteRadio = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "addRadioStation", data: { id: "r1" } }, { account: "acc_alpha_family", env: envWithSecret })
+        const famSendPhoto = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "sendPhotoOrClip", data: { id: "p2" } }, { account: "acc_alpha_family", env: envWithSecret })
+        try expectDeep(
+          [famWriteDigest.status, famWriteCalendar.status, helperWriteServices.status, helperWriteMedia.status, famWriteRadio.status, famSendPhoto.status],
+          [403, 403, 403, 403, 403, 200],
+        )
+
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/documents", { action: "ingest", documentId: "doc-scope", docCategory: "LegalDirective", visibilityScope: "CaregiverOnly", highSensitivity: true, ciphertextHex: "deadbeef" }, { env: envWithSecret })).status, 201)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/documents", { action: "verify", documentId: "doc-scope", allowAgentContext: false, allowExternalCall: false }, { env: envWithSecret })).status, 200)
+        const docScopeUpdated = try callEnclave("POST", "/api/product/enclave/documents", { action: "updateScopes", documentId: "doc-scope", visibilityScope: "SeniorAndCaregiver", allowAgentContext: true }, { env: envWithSecret })
+        try expectDeep(docScopeUpdated.status, 200)
+        try expectDeep([docScopeUpdated.body.visibilityScope, docScopeUpdated.body.agentContextAllowed, docScopeUpdated.body.highSensitivity], ["SeniorAndCaregiver", true, true])
+
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/tasks", { action: "intake", taskId: "t-obs", vaultSlice: "RideSlice", budgetCapCents: 5000 }, { env: envWithSecret })).status, 201)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/tasks", { action: "beginAiExecution", taskId: "t-obs" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/tasks", { action: "presentQuote", taskId: "t-obs", amountCents: 2000, evidenceRef: "ev-1" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/tasks", { action: "approveQuote", taskId: "t-obs", rev: 1 }, { account: "acc_alpha_senior", env: envWithSecret })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/tasks", { action: "submitApprovedTask", taskId: "t-obs", rev: 1 }, { account: "acc_alpha_senior", env: envWithSecret })).status, 200)
+        const observedTask = try callEnclave("POST", "/api/product/enclave/concierge/tasks", { action: "observeProviderOutcome", taskId: "t-obs", confirmed: true, confirmationRef: "conf-1" }, { env: envWithSecret, headers: { "x-grace-system-secret": systemSecret } })
+        try expectDeep(observedTask.status, 200)
+        try expectDeep((observedTask.body.state as Record<string, unknown>).phase, "ObservedComplete")
+
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "dial", poolDid: "+15550100001", destinationRef: "+15550100099", brandedReason: "Appointment Confirmation", deliverDisclosure: true, consentChoice: "ConsentGranted" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
+        try expectDeep(upstreams.telnyxCalls[0]?.record, "none")
+        try expectDeep(upstreams.telnyxCalls[0]?.branded_reason, "Appointment Confirmation")
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "enterHoldMonitor" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "advanceHoldTick", minutes: 5 }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 403)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "advanceHoldTick", minutes: 5 }, { account: "acc_alpha_concierge", env: envWithSecret, headers: { "x-grace-system-secret": systemSecret } })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "resumeFromHold" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "escalateCallToHuman" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
+        const bridged = try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "bridgeWarmConference", participantRef: "part-1" }, { env: envWithSecret })
+        try expectDeep(bridged.status, 200)
+        try expectDeep((bridged.body.state as Record<string, unknown>).phase, "WarmConference")
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "end" }, { env: envWithSecret })).status, 200)
+
+        const cookieToken = `eliza_session_${"k".repeat(43)}`
+        const stub = try promise(() => startElizaAnswering({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ success: true, data: { id: "acc_alpha" } }) }))
+        try ensuring(effect {
+          const handler = try servedBy({ env: { ...envWithSecret, PUBLIC_API_ORIGIN: stub.url }, db: createStoreEnclaveDbClient(store) })
+          const hostCookieReq = try HttpClientRequest.toWeb(HttpClientRequest.get(`${enclaveOrigin}/api/product/enclave/health`, { headers: { cookie: `__Host-eliza-session=${cookieToken}` } }))
+          const plainCookieReq = try HttpClientRequest.toWeb(HttpClientRequest.get(`${enclaveOrigin}/api/product/enclave/health`, { headers: { cookie: `eliza-session=${cookieToken}` } }))
+          const dupCookieReq = try HttpClientRequest.toWeb(HttpClientRequest.get(`${enclaveOrigin}/api/product/enclave/health`, { headers: { cookie: `__Host-eliza-session=${cookieToken}; __Host-eliza-session=${cookieToken}` } }))
+          const hostCookieRes = try promise(() => handler(hostCookieReq))
+          const plainCookieRes = try promise(() => handler(plainCookieReq))
+          const dupCookieRes = try promise(() => handler(dupCookieReq))
+          try expectDeep([hostCookieRes.status, plainCookieRes.status, dupCookieRes.status], [200, 200, 401])
+        }, Effect.sync(() => stub.close()))
       }, Effect.sync(() => upstreams.close()))
     }
   })

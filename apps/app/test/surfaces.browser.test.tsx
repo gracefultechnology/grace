@@ -36,7 +36,9 @@ it("Video calling uses real media elements without Answer preview, sends Bearer 
   await expect.element(page.getByText(/Calling Susan|Ringing Susan/)).toBeVisible();
   expect(page.getByRole("button", { name: "Answer preview" }).query()).toBeNull();
 
-  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.connectCurrentCall())));
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) =>
+    Effect.andThen(care.observeSfuJoined("senior"), care.observeSfuJoined("primary")),
+  )));
   await expect.element(page.getByRole("button", { name: "End call" })).toBeVisible();
   expect(document.querySelector('video[aria-label="Video from Susan"]')).not.toBeNull();
   expect(document.querySelector('video[aria-label="Your camera preview"]')).not.toBeNull();
@@ -64,7 +66,6 @@ it("Video calling uses real media elements without Answer preview, sends Bearer 
   await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People who help" })));
   await expect.element(page.getByText("Susan").first()).toBeVisible();
   await expect.element(page.getByText("David")).toBeVisible();
-
   const callingPost = enclave.requests.find((r) => r.path === "/api/product/enclave/calling" && r.method === "POST");
   expect(callingPost).toBeDefined();
   expect(callingPost?.authorization).toBe("Bearer test-enclave-session-token");
@@ -102,7 +103,7 @@ it("Music uses real audio element with StreamFailed retry and Videos uses real v
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
-  const audio = document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"]');
+  const audio = document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"][data-station-id]');
   expect(audio).not.toBeNull();
   await act(() => {
     audio?.dispatchEvent(new Event("playing"));
@@ -112,6 +113,7 @@ it("Music uses real audio element with StreamFailed retry and Videos uses real v
 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: "More stations" }).query()).toBeNull();
   await act(() => {
     audio?.dispatchEvent(new Event("error"));
     return Promise.resolve();
@@ -125,7 +127,7 @@ it("Music uses real audio element with StreamFailed retry and Videos uses real v
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
   expect(page.getByRole("button", { name: "Finish video" }).query()).toBeNull();
 
-  const video = document.querySelector<HTMLVideoElement>('video[aria-label="Leo’s piano recital"]');
+  const video = document.querySelector<HTMLVideoElement>('video[aria-label="Leo’s piano recital"][data-video-id]');
   expect(video).not.toBeNull();
   await act(() => {
     video?.dispatchEvent(new Event("playing"));
@@ -217,7 +219,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
 // spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet, and Remembered", async () => {
   const enclave = fakeEnclave();
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await openHomeApp(4, /^Benefits\b/, "Benefits");
   await act(() => userEvent.click(page.getByRole("button", { name: "Start the questions" })));
@@ -227,6 +229,7 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
 
   await openHomeApp(4, /^Rides\b/, "Rides");
   await act(() => userEvent.click(page.getByRole("button", { name: "Check price" }).first()));
+  await expect.element(page.getByRole("button", { name: "Book ride" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Book ride" })));
   await expect.element(page.getByText(/Driver: Elena/)).toBeVisible();
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/rides" && r.body.includes('"bookRide"'))).toBe(true);
@@ -241,6 +244,7 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
 
   await openHomeApp(5, /^Services\b/, "Services");
   await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
+  await expect.element(page.getByRole("button", { name: "Hire" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Hire" })));
   const confirmHire = page.getByRole("button", { name: "Confirm hire" }).query();
   if (confirmHire) await act(() => userEvent.click(confirmHire));
@@ -249,8 +253,16 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
   await act(() => userEvent.click(page.getByRole("button", { name: /Report a problem at home/ })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Water won’t stop" })));
   await expect.element(page.getByText("Safety steps")).toBeVisible();
+  await expect.element(page.getByText(/letting Susan know/i)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Find a plumber now" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Close" })).toBeVisible();
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) =>
+    Effect.flatMap(care.snapshot(), (snap) => {
+      const alert = snap.circle.alerts.HomeProblem;
+      const num = alert.tag === "AlertSent" ? alert.number : 1;
+      return care.observeSusanAlertConfirmed("HomeProblem", num);
+    }),
+  )));
   await expect.element(page.getByText("Susan’s phone got your message.")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Services" })));

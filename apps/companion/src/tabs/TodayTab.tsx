@@ -1,6 +1,7 @@
 // spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
 import {
   Alert,
+  Avatar,
   Button,
   Dialog,
   DialogActions,
@@ -34,9 +35,16 @@ import {
   type StuckTaskKind,
   type TodayDigest,
 } from "../../gen/companion__todayDigest.ts";
+import type { BillPayPolicy } from "../../gen/concierge__billPayGuardrails.ts";
 import { canCancelGroceryOrder, type Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
-import { canCancelService, canMarkArrived, type Services } from "../../gen/concierge__homeServices.ts";
+import {
+  canCancelService,
+  canCompleteService,
+  canMarkArrived,
+  type Services,
+} from "../../gen/concierge__homeServices.ts";
 import { canCancelRide, type Rides } from "../../gen/concierge__ridePlanning.ts";
+import type { Benefits } from "../../gen/shared__benefits.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import {
   EDITOR_ROLES,
@@ -59,7 +67,9 @@ import { SendMediaSheet } from "../sheets/SendMediaSheet.tsx";
 import {
   useAboutHerState,
   useActionFeedback,
+  useBenefitsSelector,
   useBillCoSignState,
+  useBillPaySelector,
   useCalendarMeta,
   useCalendarSelector,
   useCareCircleSelector,
@@ -70,6 +80,7 @@ import {
   useServicesSelector,
   useSession,
   useTodayDigestSelector,
+  useUiMetaState,
 } from "../useCompanion.ts";
 
 const selectToday = (today: TodayDigest) => today;
@@ -79,6 +90,8 @@ const selectCalendar = (calendar: SharedCalendar) => calendar;
 const selectRides = (rides: Rides) => rides;
 const selectDeliveries = (deliveries: Deliveries) => deliveries;
 const selectServices = (services: Services) => services;
+const selectBillPay = (billPay: BillPayPolicy) => billPay;
+const selectBenefits = (benefits: Benefits) => benefits;
 
 function outcomeText(word: OutcomeWord, minuteOfDay: number): string {
   switch (word) {
@@ -88,9 +101,9 @@ function outcomeText(word: OutcomeWord, minuteOfDay: number): string {
     case "AskingNow":
       return "Asking now";
     case "AsksAgainAt":
-      return "Asks again soon";
+      return `Asks again · ${formatMinuteOfDay(minuteOfDay)}`;
     case "DoneAt":
-      return "Done";
+      return `Done · ${formatMinuteOfDay(minuteOfDay)}`;
     case "DoneSusanMarkedIt":
     case "DoneYouMarkedIt":
       return "Done · you marked it";
@@ -138,14 +151,26 @@ function needText(kind: NeedKind, label: string, today: TodayDigest, circle: Car
   }
 }
 
-function nowText(kind: NowKind): string {
+function nowTitle(
+  kind: NowKind,
+  refId: string,
+  rides: Rides,
+  deliveries: Deliveries,
+  services: Services,
+): string {
   switch (kind) {
-    case "RideOnItsWay":
-      return "A ride is on its way";
-    case "DeliveryArriving":
-      return "A delivery is arriving";
-    case "VisitUnderway":
-      return "A visit is going on";
+    case "RideOnItsWay": {
+      const ride = rides.rides.find((item) => item.id === refId);
+      return ride ? `Ride to ${ride.destination} is on its way` : "A ride is on its way";
+    }
+    case "DeliveryArriving": {
+      const order = deliveries.orders.find((item) => item.id === refId);
+      return order ? `${order.kind} delivery from ${order.channel} is arriving` : "A delivery is arriving";
+    }
+    case "VisitUnderway": {
+      const job = services.jobs.find((item) => item.id === refId);
+      return job ? `${job.summary} visit is going on` : "A visit is going on";
+    }
     case "NothingNow":
       return "";
   }
@@ -171,31 +196,41 @@ function resolveCoSignTarget(
   rides: Rides,
   deliveries: Deliveries,
   services: Services,
+  billPay: BillPayPolicy,
+  benefits: Benefits,
   bills: readonly BillCoSignItem[],
   applications: readonly ApplicationCoSignItem[],
 ): CoSignTarget | null {
-  const ride = rides.rides.find((item) => item.id === refId) ?? rides.rides.find((item) => item.phase === "AwaitingCoSign");
-  if (ride && (ride.id === refId || refId === "")) return { kind: "ride", id: ride.id };
-  const order = deliveries.orders.find((item) => item.id === refId) ?? deliveries.orders.find((item) => item.phase === "AwaitingCoSign");
-  if (order && (order.id === refId || refId === "")) return { kind: "order", id: order.id };
-  const job = services.jobs.find((item) => item.id === refId) ?? services.jobs.find((item) => item.phase === "AwaitingCoSign");
-  if (job && (job.id === refId || refId === "")) return { kind: "hire", jobId: job.id, proId: job.pickedPro };
-  const application = applications.find((item) => item.caseId === refId) ?? applications.find((item) => item.status === "NeedsYourOk");
-  if (application && (application.caseId === refId || refId === "")) return { kind: "application", caseId: application.caseId };
-  const bill = bills.find((item) => item.id === refId) ?? bills.find((item) => item.status === "NeedsYourOk");
-  if (bill) return { kind: "bill", id: bill.id };
+  const trimmed = refId.trim();
+  const ride = rides.rides.find((item) => item.id === trimmed) ?? (trimmed === "" ? rides.rides.find((item) => item.phase === "AwaitingCoSign") : undefined);
   if (ride) return { kind: "ride", id: ride.id };
+  const order = deliveries.orders.find((item) => item.id === trimmed) ?? (trimmed === "" ? deliveries.orders.find((item) => item.phase === "AwaitingCoSign") : undefined);
   if (order) return { kind: "order", id: order.id };
+  const job = services.jobs.find((item) => item.id === trimmed) ?? (trimmed === "" ? services.jobs.find((item) => item.phase === "AwaitingCoSign") : undefined);
   if (job) return { kind: "hire", jobId: job.id, proId: job.pickedPro };
+  const benefitCase = benefits.cases.find((item) => item.caseId === trimmed);
+  if (benefitCase) return { kind: "application", caseId: benefitCase.caseId };
+  const application = applications.find((item) => item.caseId === trimmed) ?? (trimmed === "" ? applications.find((item) => item.status === "NeedsYourOk") : undefined);
   if (application) return { kind: "application", caseId: application.caseId };
+  const bill = bills.find((item) => item.id === trimmed) ?? (trimmed === "" ? bills.find((item) => item.status === "NeedsYourOk") : undefined);
+  if (bill) return { kind: "bill", id: bill.id };
+  if (
+    billPay.phase !== "BillIdle" &&
+    (trimmed === "" || trimmed === "bill" || trimmed === billPay.serverRecord.payeeRef)
+  ) {
+    return { kind: "bill" };
+  }
   return null;
 }
 
 function entryDisplayTitle(
   entry: DigestEntry,
+  entryTitles: Readonly<Record<number, string>>,
   calendar: SharedCalendar,
   extraEvents: readonly { readonly kind: string; readonly title: string }[],
 ): string {
+  const custom = entryTitles[entry.seqNum];
+  if (custom) return custom;
   if (entry.kind === "ReminderItem") {
     if (calendar.phase === "ActiveEvent" && calendar.kind === "Reminder" && calendar.title.trim() !== "") {
       return calendar.title;
@@ -322,7 +357,7 @@ function NowDetailDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel="Close now details">
-        <DialogTitle>{nowText(today.now.nowKind)}</DialogTitle>
+        <DialogTitle>{nowTitle(today.now.nowKind, today.now.nowRef, rides, deliveries, services)}</DialogTitle>
         {error ? <Alert variant="caution">{error}</Alert> : null}
         {ride ? (
           <div className="flex flex-col gap-1.5 text-detail text-muted-foreground">
@@ -388,6 +423,20 @@ function NowDetailDialog({
               They&rsquo;re here
             </Button>
           ) : null}
+          {job && editor !== undefined && canCompleteService(services, job.id, "", editor) ? (
+            <Button
+              variant="prominent"
+              size="md"
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() => {
+                void run((shell) => shell.completeServiceVisit(job.id)).then((exit) => {
+                  if (Exit.isSuccess(exit)) onOpenChange(false);
+                });
+              }}
+            >
+              Finish visit
+            </Button>
+          ) : null}
           {job && editor !== undefined && canCancelService(services, job.id, editor) ? (
             <Button
               variant="outline"
@@ -415,6 +464,7 @@ function NowDetailDialog({
 
 function TodayHeroHeader({
   label,
+  seniorPhotoSrc,
   today,
   dimmed,
   isOffline,
@@ -427,6 +477,7 @@ function TodayHeroHeader({
   onSend,
 }: {
   readonly label: string;
+  readonly seniorPhotoSrc?: string;
   readonly today: TodayDigest;
   readonly dimmed: boolean;
   readonly isOffline: boolean;
@@ -443,14 +494,13 @@ function TodayHeroHeader({
       <div className="flex items-center gap-3">
         {label ? (
           <div
-            aria-hidden
             data-photo-dimmed={dimmed ? "true" : "false"}
             data-status-ring={isOnlineReported ? "online" : isOffline ? "offline" : "idle"}
-            className={`flex size-12 shrink-0 items-center justify-center rounded-full bg-lavender-soft text-body font-bold text-primary ring-2 ring-offset-2 ring-offset-background ${
+            className={`rounded-full ring-2 ring-offset-2 ring-offset-background ${
               dimmed ? "opacity-50 ring-border" : isOnlineReported ? "ring-signal" : "ring-border"
             }`}
           >
-            {label.slice(0, 1).toUpperCase()}
+            <Avatar name={label} src={seniorPhotoSrc} size={48} tone={4} />
           </div>
         ) : null}
         <div className="flex flex-col gap-0.5">
@@ -512,8 +562,15 @@ function TodayExtraDialogs({
   label,
   nameForHer,
   today,
+  calendar,
+  entryTitles,
+  extraEvents,
   selectedReminder,
+  selectedAppointment,
+  canEditToday,
   onCloseReminder,
+  onCloseAppointment,
+  onMarkDone,
   onOpenCalendar,
   photoDialogOpen,
   onPhotoDialogChange,
@@ -523,8 +580,15 @@ function TodayExtraDialogs({
   readonly label: string;
   readonly nameForHer: string;
   readonly today: TodayDigest;
+  readonly calendar: SharedCalendar;
+  readonly entryTitles: Readonly<Record<number, string>>;
+  readonly extraEvents: readonly { readonly kind: string; readonly title: string }[];
   readonly selectedReminder: DigestEntry | null;
+  readonly selectedAppointment: DigestEntry | null;
+  readonly canEditToday: boolean;
   readonly onCloseReminder: () => void;
+  readonly onCloseAppointment: () => void;
+  readonly onMarkDone: (seqNum: number) => void;
   readonly onOpenCalendar?: () => void;
   readonly photoDialogOpen: boolean;
   readonly onPhotoDialogChange: (open: boolean) => void;
@@ -538,15 +602,30 @@ function TodayExtraDialogs({
     <>
       <Dialog open={selectedReminder !== null} onOpenChange={(open) => { if (!open) onCloseReminder(); }}>
         <DialogContent closeLabel="Close reminder details">
-          <DialogTitle>Reminder · {selectedReminder ? formatMinuteOfDay(selectedReminder.minuteOfDay) : ""}</DialogTitle>
+          <DialogTitle>
+            {selectedReminder
+              ? `${entryDisplayTitle(selectedReminder, entryTitles, calendar, extraEvents)} · ${formatMinuteOfDay(selectedReminder.minuteOfDay)}`
+              : "Reminder"}
+          </DialogTitle>
           {selectedReminder ? (
             <p className="m-0 text-detail text-muted-foreground">
               Status: {outcomeText(shownWord(today, selectedReminder), selectedReminder.minuteOfDay)}
             </p>
           ) : null}
           <DialogActions>
+            {selectedReminder && canEditToday && selectedReminder.outcome.state !== "Done" ? (
+              <Button
+                variant="prominent"
+                size="md"
+                className="min-h-12 rounded-full text-control font-bold"
+                onClick={() => onMarkDone(selectedReminder.seqNum)}
+              >
+                <Check aria-hidden size={18} />
+                Mark done
+              </Button>
+            ) : null}
             <Button
-              variant="prominent"
+              variant="outline"
               size="md"
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
@@ -567,6 +646,32 @@ function TodayExtraDialogs({
             >
               <Video aria-hidden size={18} />
               Video call {nameForHer}
+            </Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={selectedAppointment !== null} onOpenChange={(open) => { if (!open) onCloseAppointment(); }}>
+        <DialogContent closeLabel="Close appointment details">
+          <DialogTitle>
+            {selectedAppointment
+              ? `${entryDisplayTitle(selectedAppointment, entryTitles, calendar, extraEvents)} · ${formatMinuteOfDay(selectedAppointment.minuteOfDay)}`
+              : "Appointment"}
+          </DialogTitle>
+          <p className="m-0 text-detail text-muted-foreground">
+            Scheduled for {selectedAppointment ? formatMinuteOfDay(selectedAppointment.minuteOfDay) : "today"}.
+          </p>
+          <DialogActions>
+            <Button
+              variant="prominent"
+              size="md"
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() => {
+                onCloseAppointment();
+                onOpenCalendar?.();
+              }}
+            >
+              Open in Calendar
             </Button>
           </DialogActions>
         </DialogContent>
@@ -632,14 +737,19 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const rides = useRidesSelector(selectRides);
   const deliveries = useDeliveriesSelector(selectDeliveries);
   const services = useServicesSelector(selectServices);
+  const billPay = useBillPaySelector(selectBillPay);
+  const benefits = useBenefitsSelector(selectBenefits);
   const billState = useBillCoSignState();
   const aboutHer = useAboutHerState();
+  const uiMeta = useUiMetaState();
   const label = useSeniorLabel();
   const { error, busy, run } = useActionFeedback();
 
   const [coSignTarget, setCoSignTarget] = useState<CoSignTarget | null>(null);
+  const [coSignMissingNotice, setCoSignMissingNotice] = useState<string | null>(null);
   const [nowDialogOpen, setNowDialogOpen] = useState(false);
   const [selectedReminder, setSelectedReminder] = useState<DigestEntry | null>(null);
+  const [selectedAppointment, setSelectedAppointment] = useState<DigestEntry | null>(null);
   const [sendOpen, setSendOpen] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
   const [photoDialogOpen, setPhotoDialogOpen] = useState(false);
@@ -657,6 +767,9 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const needs = needsShown(today);
   const nameForHer = label || "her";
   const dimmed = photoDimmed(today);
+  const seniorPhoto = personOf(circle, "senior").photo;
+  const seniorPhotoSrc = seniorPhoto.tag === "PhotoRef" ? seniorPhoto.hash : undefined;
+  const canEditToday = roleIn(session, "today", EDITOR_ROLES) !== undefined;
   const isOffline = heroLine(today) === "HeroOfflineSince";
   const isOnlineReported = today.tabletReported && !isOffline;
   const memberId = resolveMemberId(session, circle);
@@ -667,9 +780,11 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   return (
     <div data-companion-tab="today" className="flex flex-col gap-6">
       {error ? <Alert variant="caution">{error}</Alert> : null}
+      {coSignMissingNotice ? <Alert variant="info">{coSignMissingNotice}</Alert> : null}
 
       <TodayHeroHeader
         label={label}
+        seniorPhotoSrc={seniorPhotoSrc}
         today={today}
         dimmed={dimmed}
         isOffline={isOffline}
@@ -728,10 +843,17 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
                     rides,
                     deliveries,
                     services,
+                    billPay,
+                    benefits,
                     billState.bills,
                     billState.applications,
                   );
-                  if (target) setCoSignTarget(target);
+                  if (target) {
+                    setCoSignMissingNotice(null);
+                    setCoSignTarget(target);
+                  } else {
+                    setCoSignMissingNotice("That request is no longer waiting for your OK.");
+                  }
                 }}
                 onOpenReminder={() => {
                   const found = today.entries.find((entry) => entry.seqNum === need.seq) ?? null;
@@ -750,7 +872,9 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
             onClick={() => setNowDialogOpen(true)}
             className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-card border border-border bg-card px-4 py-3 text-left shadow-float"
           >
-            <span className="text-control font-bold text-foreground">{nowText(today.now.nowKind)}</span>
+            <span className="text-control font-bold text-foreground">
+              {nowTitle(today.now.nowKind, today.now.nowRef, rides, deliveries, services)}
+            </span>
             <SignalBadge tone="signal" size="sm" dot>
               Now
             </SignalBadge>
@@ -761,44 +885,37 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
       <section aria-label="Today" className="flex flex-col gap-2">
         <h2 className="m-0 text-body font-bold text-foreground">Today</h2>
         {!today.sharingEnabled ? (
-          <Alert variant="info">{label} paused sharing her day.</Alert>
+          <Alert variant="info">{label || "She"} paused sharing her day.</Alert>
         ) : today.entries.length === 0 ? (
           <p className="m-0 text-detail text-muted-foreground">Nothing on today</p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {today.entries.map((entry) => {
-              const title = entryDisplayTitle(entry, calendar, calendarMeta.extraEvents);
+              const title = entryDisplayTitle(entry, uiMeta.entryTitles, calendar, calendarMeta.extraEvents);
               const timeLabel =
                 entry.kind === "ReminderItem"
                   ? outcomeText(shownWord(today, entry), entry.minuteOfDay)
                   : formatMinuteOfDay(entry.minuteOfDay);
-              if (entry.kind === "ReminderItem") {
-                return (
-                  <li key={entry.seqNum}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedReminder(entry)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-row border border-border bg-card px-4 py-3 text-left"
-                    >
-                      <span className="flex items-center gap-3 text-control font-bold text-foreground">
-                        <Pill aria-hidden size={18} strokeWidth={2.2} />
-                        {title}
-                      </span>
-                      <span className="text-detail text-muted-foreground tabular-nums">{timeLabel}</span>
-                    </button>
-                  </li>
-                );
-              }
               return (
-                <li
-                  key={entry.seqNum}
-                  className="flex items-center justify-between gap-3 rounded-row border border-border bg-card px-4 py-3"
-                >
-                  <span className="flex items-center gap-3 text-control font-bold text-foreground">
-                    <CalendarDays aria-hidden size={18} strokeWidth={2.2} />
-                    {title}
-                  </span>
-                  <span className="text-detail text-muted-foreground tabular-nums">{timeLabel}</span>
+                <li key={entry.seqNum}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (entry.kind === "ReminderItem") setSelectedReminder(entry);
+                      else setSelectedAppointment(entry);
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-row border border-border bg-card px-4 py-3 text-left"
+                  >
+                    <span className="flex items-center gap-3 text-control font-bold text-foreground">
+                      {entry.kind === "ReminderItem" ? (
+                        <Pill aria-hidden size={18} strokeWidth={2.2} />
+                      ) : (
+                        <CalendarDays aria-hidden size={18} strokeWidth={2.2} />
+                      )}
+                      {title}
+                    </span>
+                    <span className="text-detail text-muted-foreground tabular-nums">{timeLabel}</span>
+                  </button>
                 </li>
               );
             })}
@@ -810,8 +927,19 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         label={label}
         nameForHer={nameForHer}
         today={today}
+        calendar={calendar}
+        entryTitles={uiMeta.entryTitles}
+        extraEvents={calendarMeta.extraEvents}
         selectedReminder={selectedReminder}
+        selectedAppointment={selectedAppointment}
+        canEditToday={canEditToday}
         onCloseReminder={() => setSelectedReminder(null)}
+        onCloseAppointment={() => setSelectedAppointment(null)}
+        onMarkDone={(seq) => {
+          void run((shell) => shell.markReminderDone(seq)).then((exit) => {
+            if (Exit.isSuccess(exit)) setSelectedReminder(null);
+          });
+        }}
         onOpenCalendar={onOpenCalendar}
         photoDialogOpen={photoDialogOpen}
         onPhotoDialogChange={setPhotoDialogOpen}

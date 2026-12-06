@@ -94,7 +94,6 @@ function factKeyLabel(factKey: string, kind: PersonalFact["kind"]): string {
     .toLowerCase();
   return words ? words[0].toUpperCase() + words.slice(1) : "Saved detail";
 }
-
 const selectSettingsSetup = (setup: Setup | undefined) => ({
   owner: surfaceOwner(setup, window.location.hash),
   setUp: setup === undefined || isSetUp(setup.graceAccount),
@@ -309,7 +308,7 @@ function RememberedSettingsPage() {
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
   const website = useWebsiteRequests();
-  const { send } = useWorkspace();
+  const { workspace, send } = useWorkspace();
   const [nameInput, setNameInput] = useState("");
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
   const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
@@ -318,6 +317,7 @@ function RememberedSettingsPage() {
   const facts = saved.facts;
   const storedFacts = facts.filter((f) => f.status === "Stored");
   const proposedFacts = facts.filter((f) => f.proposed);
+  const recentWebsites = workspace?.browser.recent ?? [];
   const clear = (confirmed: boolean) => {
     const event = { type: "answerClearBrowsingData", confirmed } as const;
     if (website.can(event)) void website.send(event);
@@ -439,6 +439,14 @@ function RememberedSettingsPage() {
       <section aria-label="Websites" className="flex flex-col gap-3">
         <PageHeading level="section">Websites</PageHeading>
         <ListRow
+          title="Recent websites"
+          subtitle={recentWebsites.length === 0
+            ? "No recent websites yet."
+            : `${recentWebsites.length} recent ${recentWebsites.length === 1 ? "website" : "websites"}: ${recentWebsites.slice(0, 3).join(", ")}`}
+          chevron={recentWebsites.length > 0}
+          onClick={recentWebsites.length > 0 ? () => void send({ type: "visit", destination: "Browser" }) : undefined}
+        />
+        <ListRow
           title="Sign out of all websites"
           leading={<Trash size={24} strokeWidth={2} aria-hidden />}
           onClick={() => { if (website.can({ type: "requestClearBrowsingData" })) void website.send({ type: "requestClearBrowsingData" }); }}
@@ -448,7 +456,7 @@ function RememberedSettingsPage() {
         </PageText>
         {website.requests?.clearing === "ClearFailed" ? (
           <Alert variant="destructive" icon={<CircleAlert />} className="flex items-center gap-4 text-body font-bold">
-            <span className="flex-1">Your browsing data wasn’t cleared.</span>
+            <span className="flex-1">Your browsing data wasn't cleared.</span>
             <Button variant="plain" size="compact-icon" aria-label="Close" onClick={() => { if (website.can({ type: "dismissClearFailed" })) void website.send({ type: "dismissClearFailed" }); }}>
               <X aria-hidden />
             </Button>
@@ -557,11 +565,16 @@ function deviceSummary(view: UpdateView): string {
   return `Grace tablet · ${version}`;
 }
 
-function updateStatusSummary(view: UpdateView): string {
+const checkedTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+function updateStatusSummary(view: UpdateView): string | undefined {
   const { status, busy } = view.machine;
   const target = view.meta.candidateVersionName;
   switch (status) {
-    case "UpToDate": return "Everything is up to date.";
+    case "UpToDate":
+      return view.meta.lastCheckedAt !== undefined
+        ? `Everything is up to date. Last checked ${checkedTime.format(new Date(view.meta.lastCheckedAt))}.`
+        : undefined;
     case "Checking": return "Checking for updates…";
     case "Available": return target ? `Update ${target} is available.` : "An update is available.";
     case "Downloading": return view.meta.downloadProgressPercent !== undefined ? `Downloading update (${view.meta.downloadProgressPercent}%)…` : "Downloading update…";

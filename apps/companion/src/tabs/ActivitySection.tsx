@@ -1,11 +1,8 @@
 // spec/companion/vaultManager.md, "Story: Read what happened in the household"
 import { Alert, Button } from "@repo/ui";
-import { Exit } from "effect";
-import { useState } from "react";
 import type { CompanionVaultManager } from "../../gen/companion__vaultManager.ts";
 import { formatAuditAction, formatAuditActor, formatIsoTimestamp } from "../companionTypes.ts";
-import type { EnclaveAuditChainRecord } from "../enclaveClient.vibe";
-import { useActionFeedback, useVaultManagerSelector } from "../useCompanion.ts";
+import { useActionFeedback, useActivityLogState, useVaultManagerSelector } from "../useCompanion.ts";
 
 const selectAuditLogOpen = (vault: CompanionVaultManager) => vault.auditLogOpen;
 
@@ -24,12 +21,12 @@ function auditCategoryLabel(category: string): string {
 
 export function ActivitySection() {
   const auditLogOpen = useVaultManagerSelector(selectAuditLogOpen);
+  const { records } = useActivityLogState();
   const { error, busy, run } = useActionFeedback();
-  const [records, setRecords] = useState<readonly EnclaveAuditChainRecord[]>();
 
   return (
-    <section aria-label="Activity log" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
-      <h2 className="m-0 text-body font-bold text-foreground">Activity Log</h2>
+    <section aria-label="Activity log" className="flex flex-col gap-3">
+      <h3 className="m-0 text-control font-bold text-foreground">Activity Log</h3>
 
       {error ? <Alert variant="caution">{error}</Alert> : null}
 
@@ -39,11 +36,7 @@ export function ActivitySection() {
         loading={busy}
         disabled={busy}
         className="min-h-11 self-start rounded-full"
-        onClick={() =>
-          void run((shell) => shell.readActivityLog()).then((exit) => {
-            if (Exit.isSuccess(exit)) setRecords(exit.value);
-          })
-        }
+        onClick={() => void run((shell) => shell.readActivityLog())}
       >
         View Activity Log
       </Button>

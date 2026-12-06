@@ -24,9 +24,9 @@ import { dayOf, hour, day as dayLength, instant } from "./calendar.vibe"
 import { FileLibrary } from "./fileLibrary.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import { Mail } from "./mail.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
 import { websiteAddress } from "./origin.ts"
 import { type CareAction, type Remind, tapOnlyCareActions } from "./reply.schema.ts"
-import { CarePlatform } from "./carePlatform.vibe"
 import { careStep, isCareAction } from "./replyControls.vibe"
 import { dayNumber } from "./schedule.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
@@ -677,7 +677,7 @@ export const agent = Layer.effect(Agent, effect {
     const planned = careStep(action, try care.snapshot())
     if (!planned.available) return "OwnerRefused"
     if (planned.openSurface) {
-      const visited = try run(visitSteps(planned.workspaceSurface, s.workspace))
+      const visited = try run(visitSteps(planned.surface, s.workspace))
       if (visited !== "Applied") return visited
     }
     const after = try planned.run(care)

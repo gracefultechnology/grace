@@ -1,6 +1,8 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
 import { benefitsGlance, homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
+import { musicGlance } from "../gen/app__music.ts";
+import { videoGlance } from "../gen/app__videos.ts";
 import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { reminderTabletStatus } from "./care/reminders.ts";
 import type { FileHome } from "./fileLibrary.vibe";
@@ -28,7 +30,7 @@ export function buildVideoCallingCard(
   if (!online) {
     return {
       title: "Video calling",
-      status: "Needs the internet",
+      status: "Last updated a few minutes ago",
       rows: [],
       ...open,
     };
@@ -109,41 +111,62 @@ export function buildMusicCard(
   if (!online) {
     return {
       title: "Music",
-      status: "Needs the internet",
+      status: "Last updated a few minutes ago",
       playing: false,
       toggleDisabled: true,
       onClick: open.onClick,
       onTogglePlay,
     };
   }
-  if (music.radioList === "CantReach") {
+  const glance = musicGlance(music);
+  if (glance.tag === "MusicNotSetUp") {
     return {
       title: "Music",
       status: "Not set up",
-      detail: "Tap to try again",
+      detail: glance.tryAgain ? "Can’t reach the radio list" : undefined,
       playing: false,
       toggleDisabled: true,
       onClick: open.onClick,
       onTogglePlay,
     };
   }
-  const playing = music.playback === "Playing" || music.playback === "Loading";
+  if (glance.tag === "MusicStarting") {
+    return {
+      title: "Music",
+      status: station?.name ?? "Radio",
+      detail: "Starting…",
+      playing: true,
+      toggleDisabled: true,
+      onClick: open.onClick,
+      onTogglePlay,
+    };
+  }
+  if (glance.tag === "StationNotWorking") {
+    return {
+      title: "Music",
+      status: station?.name ?? "Radio",
+      detail: "This station isn’t working",
+      playing: false,
+      toggleDisabled: music.inCall,
+      onClick: open.onClick,
+      onTogglePlay,
+    };
+  }
+  const playing = glance.tag === "MusicPlaying";
   return {
     title: "Music",
     status: station?.name ?? "Radio",
-    detail: music.playback === "Playing"
-      ? (music.title ? `Playing · ${music.title}` : "Playing")
-      : music.playback === "Loading"
-        ? "Starting…"
-        : music.playback === "StreamFailed"
-          ? "This station isn’t working"
-          : music.playback === "PausedForCall"
-            ? "Paused for a call"
-            : music.playback === "PausedForVideo"
-              ? "Paused for video"
-              : "Tap Play to listen",
+    detail: playing
+      ? (glance.title ? `Playing · ${glance.title}` : "Playing")
+      : glance.tag === "MusicPausedForCall"
+        ? "Paused for a call"
+        : glance.tag === "MusicPausedForVideo"
+          ? "Paused for video"
+          : glance.tag === "MusicPaused"
+            ? "Paused"
+            : "Not playing",
     playing,
-    toggleDisabled: music.inCall || music.radioList !== "Reached",
+    toggleDisabled: music.inCall,
     onClick: open.onClick,
     onTogglePlay,
   };
@@ -155,27 +178,36 @@ export function buildVideosCard(
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
   const { videos, clipsMeta } = snapshot;
-  if (!videos.configured) {
+  const glance = videoGlance(videos);
+  if (glance.tag === "VideosNotSetUp") {
     return { title: "Videos", status: "Not set up", rows: [], ...open };
   }
-  const firstClipId = videos.clips[0];
-  if (firstClipId) {
-    const info = clipsMeta[firstClipId];
-    const isNew = !videos.watched.includes(firstClipId);
+  if (glance.tag === "NoVideos") {
     return {
       title: "Videos",
-      status: info ? `From ${info.sender} · ${info.title}` : "Family clip",
-      badge: isNew ? "New" : undefined,
-      badgeTone: "info",
-      rows: [{ id: firstClipId, label: info?.title ?? firstClipId, detail: info ? `From ${info.sender}` : "Tap to watch" }],
+      status: "No videos yet",
+      rows: [{ id: "empty-videos", label: "Videos your family sends will appear here.", detail: "" }],
       ...open,
     };
   }
-  const firstShow = videos.shows[0];
+  if (glance.tag === "LatestVideo") {
+    const info = clipsMeta[glance.clip];
+    const fallbackLabel = glance.clip.replace(/^clip-/, "").replace(/-/g, " ");
+    const display = info?.title ?? (fallbackLabel.charAt(0).toUpperCase() + fallbackLabel.slice(1));
+    return {
+      title: "Videos",
+      status: glance.isNew ? "New from family" : display,
+      badge: glance.isNew ? "New" : undefined,
+      badgeTone: "info",
+      rows: [{ id: glance.clip, label: display, detail: info?.sender ? `From ${info.sender}` : "Family clip" }],
+      ...open,
+    };
+  }
+  const show = videos.shows.find((s) => s.id === glance.show);
   return {
     title: "Videos",
-    status: !online ? "Needs the internet" : firstShow ? firstShow.title : "No videos yet",
-    rows: firstShow ? [{ id: firstShow.id, label: firstShow.title, detail: `Added by ${firstShow.addedBy}` }] : [],
+    status: online ? (show?.title ?? glance.show) : "Last updated a few minutes ago",
+    rows: show ? [{ id: show.id, label: show.title, detail: `Added by ${show.addedBy}` }] : [],
     ...open,
   };
 }
@@ -187,8 +219,8 @@ export function buildDocumentsCard(
   const doc = files?.document;
   return {
     title: "Documents",
-    status: doc ? doc.name : "Bills, letters & scans",
-    rows: doc ? [{ id: doc.name, label: doc.name, detail: "Tap to read or pay" }] : [],
+    status: doc ? doc.name : "No documents yet",
+    rows: doc ? [{ id: doc.name, label: doc.name, detail: "Saved paper" }] : [],
     ...open,
   };
 }

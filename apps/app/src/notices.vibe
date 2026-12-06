@@ -82,12 +82,23 @@ function susanAlertLineForCare(snapshot: CarePlatformSnapshot): SusanAlertLine {
 }
 
 effect function attachCareNoticeSync(
+  workspace: Workspaces.Shape,
   care: CarePlatform.Shape,
   notices: Notices.Shape,
   serial: <A, E, R>(eff: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
 ) {
   const syncedAsks = new Map<string, number>()
   const syncedDue = new Set<string>()
+  const seenArrivedRides = new Set<string>()
+  let wasIncomingCall = false
+
+  effect function wakeIfSleeping() {
+    const current = try workspace.get()
+    if (current.device.readiness === "Sleeping") {
+      workspace.send({ type: "changeLifecycle", lifecycle: "WakeDevice" }, sentBy("Host")) catch () => undefined
+    }
+  }
+
   effect function syncCare(snapshot: CarePlatformSnapshot) {
     try serial(effect {
       const current = try notices.get()
@@ -95,11 +106,23 @@ effect function attachCareNoticeSync(
       if (alertLine !== current.susanAlert) {
         notices.send({ type: "observeSusanAlert", alertLine }, sentBy("App")) catch () => undefined
       }
+      const incomingNow = snapshot.remote.phase === "Ringing" && snapshot.remote.caller !== "" && snapshot.remote.caller !== "senior"
+      if (incomingNow && !wasIncomingCall) try wakeIfSleeping()
+      wasIncomingCall = incomingNow
+
       const inCall = snapshot.remote.phase === "Ringing" || snapshot.remote.phase === "Live"
       if (inCall !== current.inCall) {
         notices.send({ type: "observeCall", inCall }, sentBy("Host")) catch () => undefined
       }
       const carHere = snapshot.rides.rides.some((r) => r.phase === "CarHere")
+      if (carHere) {
+        for (const ride of snapshot.rides.rides) {
+          if (ride.phase === "CarHere" && !seenArrivedRides.has(ride.id)) {
+            seenArrivedRides.add(ride.id)
+            try wakeIfSleeping()
+          }
+        }
+      }
       if (carHere !== current.carHere) {
         notices.send({ type: "observeCar", carHere }, sentBy("Host")) catch () => undefined
       }
@@ -117,6 +140,7 @@ effect function attachCareNoticeSync(
       }
       for (const subject of nextDue) {
         if (!syncedDue.has(subject)) {
+          try wakeIfSleeping()
           const added = notices.send({ type: "remindDue", subject }, sentBy("App")) catch () => undefined
           if (added !== undefined) {
             syncedDue.add(subject)
@@ -160,7 +184,12 @@ effect function attachCareNoticeSync(
       }
     })
   }
-  try syncCare(try care.snapshot())
+  const initialCare = try care.snapshot()
+  wasIncomingCall = initialCare.remote.phase === "Ringing" && initialCare.remote.caller !== "" && initialCare.remote.caller !== "senior"
+  for (const ride of initialCare.rides.rides) {
+    if (ride.phase === "CarHere") seenArrivedRides.add(ride.id)
+  }
+  try syncCare(initialCare)
   try fork.scoped Stream.runForEach(care.changes, (snapshot) => syncCare(snapshot))
 }
 
@@ -285,7 +314,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   try fork.scoped Stream.runDrain(Stream.switchMap(showing, (x) => x === undefined ? Stream.empty : Stream.fromEffect(expireAfter(x))))
 
   if (Option.isSome(careOption)) {
-    try attachCareNoticeSync(careOption.value, notices, serial)
+    try attachCareNoticeSync(workspace, careOption.value, notices, serial)
   }
 
   if (reminderPort !== undefined) {

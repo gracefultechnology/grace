@@ -22,13 +22,6 @@ import {
   type Event as PhiEvent,
 } from "../gen/platform__phiEnclave.effect.vibe"
 import {
-  Machine as WellnessMachine,
-  decodeEvent as decodeWellnessEvent,
-  machine as wellnessMachine,
-  type EnrichmentActor,
-  type Event as WellnessEvent,
-} from "../gen/platform__wellnessAndEnrichment.effect.vibe"
-import {
   Machine as ZoneTwoMachine,
   decodeEvent as decodeZoneTwoEvent,
   machine as zoneTwoMachine,
@@ -41,7 +34,6 @@ type PhiReceipt = Receipt<"platform__phiEnclave", "phi-access" | "crypto-shred",
 type ZoneTwoReceipt = Receipt<"platform__zoneTwoBoundary", "zone2-dispatch" | "zone2-block", ZoneTwoEvent["type"]>
 type NonSamdReceipt = Receipt<"platform__nonSamdGuardrails", "non-samd-block" | "non-samd-b2b-export", GuardEvent["type"]>
 type DeviceReceipt = Receipt<"platform__deviceHardening", "attestation-verified" | "keystore-wipe", DeviceEvent["type"]>
-type WellnessReceipt = Receipt<"platform__wellnessAndEnrichment", "wellness-checkin" | "layout-lock-block", WellnessEvent["type"]>
 
 function platformRecorder<Spec extends string, Name extends string>(spec: Spec) {
   return effect function <E extends { readonly type: string }>(name: Name, proof: Accepted<Spec, E>): Receipt<Spec, Name, E["type"]>!! {
@@ -53,7 +45,7 @@ export const recordPhiEnclaveReceipt = platformRecorder<"platform__phiEnclave", 
 export const recordZoneTwoReceipt = platformRecorder<"platform__zoneTwoBoundary", "zone2-dispatch" | "zone2-block">("platform__zoneTwoBoundary")
 export const recordNonSamdReceipt = platformRecorder<"platform__nonSamdGuardrails", "non-samd-block" | "non-samd-b2b-export">("platform__nonSamdGuardrails")
 export const recordDeviceHardeningReceipt = platformRecorder<"platform__deviceHardening", "attestation-verified" | "keystore-wipe">("platform__deviceHardening")
-const recordWellnessReceipt = platformRecorder<"platform__wellnessAndEnrichment", "wellness-checkin" | "layout-lock-block">("platform__wellnessAndEnrichment")
+export const recordWellnessReceipt = platformRecorder<"platform__wellnessAndEnrichment", "wellness-checkin-offer" | "wellness-module-open" | "wellness-layout-block">("platform__wellnessAndEnrichment")
 
 export const phiEnclaveDriverLayer = phiMachine()
 
@@ -123,24 +115,6 @@ export effect function receiveDeviceHardeningDriver(raw: unknown, actor: Hardeni
     ? [try recordDeviceHardeningReceipt("attestation-verified", proven)]
     : event.type === "destroyHardwareKeystore"
       ? [try recordDeviceHardeningReceipt("keystore-wipe", proven)]
-      : []
-  return { state: proven.state, out: proven.out, receipts }
-}
-
-export const wellnessDriverLayer = wellnessMachine()
-
-export effect function readWellnessDriver() {
-  return try (try WellnessMachine).get()
-}
-
-export effect function receiveWellnessDriver(raw: unknown, actor: EnrichmentActor) {
-  const m = try WellnessMachine
-  const event = try decodeWellnessEvent(raw)
-  const proven = try m.receive(event, sentBy(actor))
-  const receipts: readonly WellnessReceipt[] = event.type === "offerProactiveCheckIn"
-    ? [try recordWellnessReceipt("wellness-checkin", proven)]
-    : event.type === "blockUnapprovedInjection"
-      ? [try recordWellnessReceipt("layout-lock-block", proven)]
       : []
   return { state: proven.state, out: proven.out, receipts }
 }

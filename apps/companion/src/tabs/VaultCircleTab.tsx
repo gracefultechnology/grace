@@ -1,6 +1,7 @@
 // spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
 import {
   Alert,
+  Avatar,
   Button,
   Dialog,
   DialogActions,
@@ -8,12 +9,10 @@ import {
   DialogTitle,
   Input,
   Label,
-  SegmentedControl,
   SignalBadge,
-  type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { Camera, Fingerprint, HeartHandshake, Lock, Pencil, Send, Smartphone, Trash2 } from "lucide-react";
+import { ArrowLeft, Camera, ChevronRight, Fingerprint, Lock, Pencil, Send, Smartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { CompanionPairing } from "../../gen/companion.ts";
 import type { SharedCalendar } from "../../gen/companion__sharedCalendar.ts";
@@ -34,8 +33,6 @@ import { SendMediaSheet } from "../sheets/SendMediaSheet.tsx";
 import {
   useAboutHerState,
   useActionFeedback,
-  useBenefitsState,
-  useBillCoSignState,
   useCalendarSelector,
   useCareCircleSelector,
   usePairingSelector,
@@ -44,6 +41,7 @@ import {
   useVaultManagerSelector,
 } from "../useCompanion.ts";
 import { ActivitySection } from "./ActivitySection.tsx";
+import { BenefitsSection } from "./BenefitsSection.tsx";
 import { CircleSection } from "./CircleSection.tsx";
 import { DocumentsSection } from "./DocumentsSection.tsx";
 import { ExternalSyncSection } from "./ExternalSyncSection.tsx";
@@ -207,73 +205,6 @@ function AboutHerSection({
   );
 }
 
-function BenefitsSection({
-  seniorLabel,
-  hasAccess,
-  onOpenApplication,
-}: {
-  readonly seniorLabel: string;
-  readonly hasAccess: boolean;
-  readonly onOpenApplication: (caseId: string) => void;
-}) {
-  const benefits = useBenefitsState();
-  const billState = useBillCoSignState();
-  const nameForHer = seniorLabel || "her";
-  const pendingApps = billState.applications.filter((item) => item.status === "NeedsYourOk");
-
-  return (
-    <section aria-label="Benefits" className="flex flex-col gap-3 rounded-tile border border-border bg-panel p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="m-0 flex items-center gap-2 text-control font-bold text-foreground">
-          <HeartHandshake aria-hidden size={18} />
-          Benefits
-        </h3>
-        <SignalBadge tone={hasAccess || benefits.connected ? "ok" : "neutral"} size="sm">
-          {hasAccess || benefits.connected ? `${benefits.activeCases} active` : "Not granted"}
-        </SignalBadge>
-      </div>
-      <p className="m-0 text-detail text-muted-foreground">
-        {benefits.connected
-          ? `${benefits.activeCases} active benefit case${benefits.activeCases === 1 ? "" : "s"} for ${nameForHer}.`
-          : `You can review benefit programs for ${nameForHer} once she grants access on her tablet.`}
-      </p>
-      {benefits.nextQuestion ? (
-        <p className="m-0 text-detail font-semibold text-foreground">Next question: {benefits.nextQuestion}</p>
-      ) : null}
-      {benefits.programs.length > 0 ? (
-        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-          {benefits.programs.map((program) => (
-            <li
-              key={program.id}
-              className="flex items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3 py-2 text-detail"
-            >
-              <span className="font-semibold text-foreground">{program.name}</span>
-              <SignalBadge tone="info" size="sm">
-                {program.status}
-              </SignalBadge>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {pendingApps.length > 0 ? (
-        <div className="flex flex-wrap gap-2">
-          {pendingApps.map((app) => (
-            <Button
-              key={app.caseId}
-              variant="outline"
-              size="sm"
-              className="min-h-11 rounded-full"
-              onClick={() => onOpenApplication(app.caseId)}
-            >
-              Review {app.programName}
-            </Button>
-          ))}
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
 function MyPagePersonalCards({
   seniorLabel,
   mePhotoSaved,
@@ -345,19 +276,36 @@ function MyPagePersonalCards({
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="my-photo-file">Choose a calling photo</Label>
-          <Input
-            id="my-photo-file"
-            type="file"
-            accept="image/*"
-            capture="user"
-            className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              if (!file) return;
-              setMyPhotoName(file.name);
-              setMyPhotoHash(hashPhotoFile(file));
-            }}
-          />
+          <div className="flex flex-wrap gap-2">
+            <Input
+              id="my-photo-file"
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="block min-h-12 flex-1 rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (!file) return;
+                setMyPhotoName(file.name);
+                setMyPhotoHash(hashPhotoFile(file));
+              }}
+            />
+            <Button
+              variant="outline"
+              size="md"
+              className="min-h-12 rounded-full"
+              onClick={() => {
+                void run((shell) => shell.pickCallingPhoto()).then((exit) => {
+                  if (Exit.isSuccess(exit) && exit.value.trim() !== "") {
+                    setMyPhotoHash(exit.value);
+                  }
+                });
+              }}
+            >
+              <Camera aria-hidden size={16} />
+              Choose photo
+            </Button>
+          </div>
           {myPhotoName ? <span className="text-detail text-muted-foreground">Selected: {myPhotoName}</span> : null}
           <Button
             variant="outline"
@@ -411,12 +359,9 @@ export function VaultCircleTab() {
   }
 
   const herPageLabel = seniorLabel ? `${seniorLabel}'s page` : "Her page";
-  const subPageOptions: SegmentedOption[] = [
-    { value: "her-page", label: herPageLabel },
-    { value: "my-page", label: "My page" },
-  ];
   const myMemberId = resolveMemberId(session, circle);
   const me = personOf(circle, myMemberId);
+  const myPhotoSrc = me.photo.tag === "PhotoRef" && me.photo.hash.startsWith("http") ? me.photo.hash : undefined;
   const editor = roleIn(session, "services", EDITOR_ROLES);
   const calendarAuthor = roleIn(session, "calendar", EDITOR_ROLES);
   const nameChoices = ["Mom", personOf(circle, "senior").name, "Grandma"].filter(
@@ -428,18 +373,26 @@ export function VaultCircleTab() {
       <h1 className="m-0 text-title-sm font-bold text-foreground">People</h1>
       {error ? <Alert variant="caution">{error}</Alert> : null}
 
-      <SegmentedControl
-        aria-label="People view"
-        size="sm"
-        value={subPage}
-        onValueChange={(next) => {
-          if (next === "her-page" || next === "my-page") setSubPage(next);
-        }}
-        options={subPageOptions}
-      />
-
       {subPage === "her-page" ? (
         <div className="flex flex-col gap-4">
+          <button
+            type="button"
+            aria-label="You — My page"
+            onClick={() => setSubPage("my-page")}
+            className="flex min-h-16 w-full cursor-pointer items-center justify-between gap-3 rounded-card border border-border bg-card px-5 py-3 text-left shadow-float"
+          >
+            <div className="flex items-center gap-3">
+              <Avatar name={me.name || "You"} src={myPhotoSrc} size={44} />
+              <div className="flex flex-col gap-0.5">
+                <span className="text-body font-bold text-foreground">You</span>
+                <span className="text-detail text-muted-foreground">
+                  My page · services, notifications, calendar sync &amp; this phone
+                </span>
+              </div>
+            </div>
+            <ChevronRight aria-hidden size={18} className="text-muted-foreground" />
+          </button>
+
           <AboutHerSection seniorLabel={seniorLabel} canEdit={editor !== undefined} run={run} busy={busy} />
           <CircleSection seniorLabel={seniorLabel} />
 
@@ -491,17 +444,25 @@ export function VaultCircleTab() {
               </Button>
             )}
 
-            <BenefitsSection
-              seniorLabel={seniorLabel}
-              hasAccess={me.benefitsAccess}
-              onOpenApplication={(caseId) => setCoSignTarget({ kind: "application", caseId })}
-            />
+            <BenefitsSection seniorLabel={seniorLabel} hasAccess={me.benefitsAccess} onOpenCoSign={setCoSignTarget} />
+            <ActivitySection />
           </section>
-
-          <ActivitySection />
         </div>
       ) : (
         <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 rounded-full"
+              onClick={() => setSubPage("her-page")}
+            >
+              <ArrowLeft aria-hidden size={15} />
+              {herPageLabel}
+            </Button>
+            <span className="text-control font-bold text-foreground">My page</span>
+          </div>
+
           <MyPagePersonalCards
             seniorLabel={seniorLabel}
             mePhotoSaved={me.photo.tag === "PhotoRef"}
@@ -579,9 +540,9 @@ export function VaultCircleTab() {
         </DialogContent>
       </Dialog>
 
-      <CoSignSheet target={coSignTarget} onClose={() => setCoSignTarget(null)} />
       <SendMediaSheet open={sendOpen} onOpenChange={setSendOpen} />
       <PairingFlow open={pairingOpen} onOpenChange={setPairingOpen} />
+      <CoSignSheet target={coSignTarget} onClose={() => setCoSignTarget(null)} />
     </div>
   );
 }

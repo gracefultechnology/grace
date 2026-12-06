@@ -36,6 +36,7 @@ export interface UpdateMeta {
   readonly osCurrentVersion: string | undefined
   readonly osTargetVersion: string | undefined
   readonly osErrorMessage: string | undefined
+  readonly lastCheckedAt: number | undefined
   readonly nativeAvailable: boolean
 }
 
@@ -60,6 +61,7 @@ const defaultMeta = (nativeAvailable: boolean): UpdateMeta => ({
   osCurrentVersion: undefined,
   osTargetVersion: undefined,
   osErrorMessage: undefined,
+  lastCheckedAt: undefined,
   nativeAvailable,
 })
 
@@ -162,6 +164,7 @@ effect function applySnapshot(
       try sendHost(machine, { type: "reportOsUpdate", osStatus: mappedOs })
     }
   }
+  const priorMeta = try Ref.get(metaRef)
   const nextMeta: UpdateMeta = {
     installedVersionName: parsed.installedVersionName.trim() || "0.1.0",
     candidateVersionName: parsed.candidateVersionName,
@@ -170,6 +173,7 @@ effect function applySnapshot(
     osCurrentVersion: parsed.osCurrentVersion,
     osTargetVersion: parsed.osTargetVersion,
     osErrorMessage: parsed.osErrorMessage,
+    lastCheckedAt: parsed.status === "checking" ? priorMeta.lastCheckedAt : Date.now(),
     nativeAvailable,
   }
   try Ref.set(metaRef, nextMeta)
@@ -229,6 +233,7 @@ export function updates(plugin: GraceUpdaterPlugin | undefined) {
             hasCandidate: false,
             candidate: { versionCode: 0, signerSha256: "" },
           })
+          try Ref.update(metaRef, (meta) => ({ ...meta, lastCheckedAt: Date.now() }))
           try publish
           return
         }

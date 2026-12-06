@@ -1,5 +1,7 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"
 import type { AuditCategory, AuditResultKind } from "@repo/shared"
+import type { SecretEnclaveSessionToken } from "../gen/app__savedDetails.effect.vibe"
+import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 
 const HealthResponse = Schema.Struct({
   status: Schema.Literal("ok"),
@@ -10,6 +12,7 @@ const HealthResponse = Schema.Struct({
 const SyncAckResponse = Schema.Struct({
   ok: Schema.optionalKey(Schema.Boolean),
   status: Schema.optionalKey(Schema.String),
+  auditSeq: Schema.optionalKey(Schema.Number),
 })
 
 const JsonObjectResponse = Schema.Record(Schema.String, Schema.Unknown)
@@ -47,7 +50,7 @@ const APP_ENCLAVE_PATHS = {
   concierge: (vertical: EnclaveConciergeVertical) => `/api/product/enclave/concierge/${vertical}`,
 } as const
 
-export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST"; readonly path: string }[] = [
+export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST" | "DELETE"; readonly path: string }[] = [
   { method: "GET", path: APP_ENCLAVE_PATHS.health },
   { method: "POST", path: APP_ENCLAVE_PATHS.audit },
   { method: "GET", path: APP_ENCLAVE_PATHS.circle },
@@ -58,12 +61,15 @@ export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST"; 
   { method: "POST", path: APP_ENCLAVE_PATHS.benefits },
   { method: "GET", path: APP_ENCLAVE_PATHS.documents },
   { method: "POST", path: APP_ENCLAVE_PATHS.documents },
+  { method: "DELETE", path: APP_ENCLAVE_PATHS.documents },
   { method: "GET", path: APP_ENCLAVE_PATHS.reminders },
   { method: "POST", path: APP_ENCLAVE_PATHS.reminders },
   { method: "GET", path: APP_ENCLAVE_PATHS.wellness },
   { method: "POST", path: APP_ENCLAVE_PATHS.wellness },
   { method: "GET", path: APP_ENCLAVE_PATHS.deviceHardening },
   { method: "POST", path: APP_ENCLAVE_PATHS.deviceHardening },
+  { method: "GET", path: APP_ENCLAVE_PATHS.companion("calendar") },
+  { method: "POST", path: APP_ENCLAVE_PATHS.companion("calendar") },
   { method: "GET", path: APP_ENCLAVE_PATHS.companion("media") },
   { method: "POST", path: APP_ENCLAVE_PATHS.companion("media") },
   ...ENCLAVE_CONCIERGE_VERTICALS.flatMap((vertical) => [
@@ -100,6 +106,7 @@ export type EnclaveSyncClient = {
   postBenefits(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getDocuments(): (EnclavePayload | undefined)!unknown
   postDocuments(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  deleteDocument(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getReminders(): (EnclavePayload | undefined)!unknown
   postReminders(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getWellness(): (EnclavePayload | undefined)!unknown
@@ -108,6 +115,10 @@ export type EnclaveSyncClient = {
   postDeviceHardening(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getCompanion(area: EnclaveCompanionArea): (EnclavePayload | undefined)!unknown
   postCompanion(area: EnclaveCompanionArea, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getCompanionCalendar(): (EnclavePayload | undefined)!unknown
+  postCompanionCalendar(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getCompanionMedia(): (EnclavePayload | undefined)!unknown
+  postCompanionMedia(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getConcierge(vertical: EnclaveConciergeVertical): (EnclavePayload | undefined)!unknown
   postConcierge(vertical: EnclaveConciergeVertical, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
 }
@@ -123,14 +134,21 @@ function normalizeEnclaveOrigin(raw: string | undefined): string {
 }
 
 const configuredEnclaveOrigin = normalizeEnclaveOrigin(import.meta.env.VITE_ENCLAVE_API_ORIGIN)
-const configuredSessionToken = (import.meta.env.VITE_ENCLAVE_SESSION_TOKEN ?? "").trim()
-const enclaveHttpLayer = Layer.provide(
+function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
+  const raw = import.meta.env.VITE_ENCLAVE_SESSION_TOKEN
+  return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
+}
+
+const enclaveRequestInit: RequestInit = {
+  credentials: "include",
+  cache: "no-store",
+  redirect: "error",
+}
+
+const enclaveHttpLayer = Layer.mergeAll(
   FetchHttpClient.layer,
-  Layer.succeed(FetchHttpClient.RequestInit, {
-    credentials: "include",
-    cache: "no-store",
-    redirect: "error",
-  }),
+  Layer.succeed(FetchHttpClient.RequestInit, enclaveRequestInit),
+  Layer.succeed(HttpClient.TracerPropagationEnabled, false),
 )
 
 export function createEnclaveClient(
@@ -140,53 +158,37 @@ export function createEnclaveClient(
 ): EnclaveSyncClient {
   const origin = originOverride === undefined ? configuredEnclaveOrigin : normalizeEnclaveOrigin(originOverride)
   const configured = origin !== ""
-  let dynamicToken: string | undefined = typeof initialToken === "string"
-    ? initialToken.trim() || undefined
-    : configuredSessionToken || undefined
+  let dynamicToken: SecretEnclaveSessionToken | undefined = typeof initialToken === "string"
+    ? parseEnclaveSessionToken(initialToken)
+    : configuredSessionToken()
   const tokenReader = typeof initialToken === "function" ? initialToken : undefined
 
-  function currentBearer(): string | undefined {
-    const raw = (tokenReader?.() ?? dynamicToken ?? "").trim()
-    return raw === "" ? undefined : `Bearer ${raw}`
+  function currentSessionToken(): SecretEnclaveSessionToken | undefined {
+    const raw = tokenReader?.()
+    return raw !== undefined ? parseEnclaveSessionToken(raw) : dynamicToken
   }
+
+  const transportLayer = fetcher === undefined
+    ? enclaveHttpLayer
+    : Layer.mergeAll(
+        FetchHttpClient.layer,
+        Layer.succeed(FetchHttpClient.RequestInit, enclaveRequestInit),
+        Layer.succeed(FetchHttpClient.Fetch, fetcher),
+        Layer.succeed(HttpClient.TracerPropagationEnabled, false),
+      )
 
   effect function sendJson<A>(
     path: string,
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     decoder: (input: unknown) => A!unknown,
     body?: Record<string, unknown>,
   ): A!unknown {
-    const auth = path === APP_ENCLAVE_PATHS.health ? undefined : currentBearer()
-    if (fetcher !== undefined) {
-      const hasBody = body !== undefined
-      const headers: Record<string, string> = {
-        Accept: "application/json",
-        ...(hasBody ? { "Content-Type": "application/json" } : {}),
-        ...(auth !== undefined ? { Authorization: auth } : {}),
-      }
-      const requestInit: RequestInit = {
-        method,
-        credentials: "include",
-        cache: "no-store",
-        redirect: "error",
-        headers,
-        ...(hasBody ? { body: JSON.stringify(body) } : {}),
-      }
-      const response = try timeout(
-        tryPromise((signal) => fetcher(origin + path, { ...requestInit, signal })),
-        "10 seconds",
-      )
-      if (!response.ok) throw new EnclaveRequestError({ path, status: response.status })
-      const raw: unknown = try tryPromise(() => response.json())
-      return try decoder(raw)
-    }
-    provide enclaveHttpLayer, HttpClient.TracerPropagationEnabled = false {
+    provide transportLayer {
       const http = try HttpClient.HttpClient
-      let base = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
-      if (auth !== undefined) {
-        base = HttpClientRequest.setHeader(base, "Authorization", auth)
-      }
-      const request = body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, body)
+      const token = path === APP_ENCLAVE_PATHS.health ? undefined : currentSessionToken()
+      const withAccept = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
+      const withAuth = token !== undefined ? withEnclaveSessionBearer(withAccept, token) : withAccept
+      const request = body === undefined ? withAuth : HttpClientRequest.bodyJsonUnsafe(withAuth, body)
       const response = try timeout(http.execute(request), "10 seconds")
       if (response.status < 200 || response.status >= 300) {
         throw new EnclaveRequestError({ path, status: response.status })
@@ -206,6 +208,11 @@ export function createEnclaveClient(
     return try sendJson(path, "POST", decodeJsonObject, body)
   }
 
+  effect function deleteObject(path: string, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown {
+    if (!configured) return undefined
+    return try sendJson(path, "DELETE", decodeJsonObject, body)
+  }
+
   function companionBody(body: Record<string, unknown>): Record<string, unknown> {
     if (typeof body.data === "object" && body.data !== null && !Array.isArray(body.data)) return body
     const action = typeof body.action === "string" && body.action.trim() !== "" ? body.action.trim() : undefined
@@ -216,7 +223,7 @@ export function createEnclaveClient(
     configured,
     origin,
     setSessionToken: (token) => {
-      dynamicToken = token?.trim() || undefined
+      dynamicToken = parseEnclaveSessionToken(token)
     },
     checkHealth: () => effect {
       if (!configured) return undefined
@@ -235,6 +242,7 @@ export function createEnclaveClient(
     postBenefits: (body) => postObject(APP_ENCLAVE_PATHS.benefits, body),
     getDocuments: () => getObject(APP_ENCLAVE_PATHS.documents),
     postDocuments: (body) => postObject(APP_ENCLAVE_PATHS.documents, body),
+    deleteDocument: (body) => deleteObject(APP_ENCLAVE_PATHS.documents, body),
     getReminders: () => getObject(APP_ENCLAVE_PATHS.reminders),
     postReminders: (body) => postObject(APP_ENCLAVE_PATHS.reminders, body),
     getWellness: () => getObject(APP_ENCLAVE_PATHS.wellness),
@@ -243,6 +251,10 @@ export function createEnclaveClient(
     postDeviceHardening: (body) => postObject(APP_ENCLAVE_PATHS.deviceHardening, body),
     getCompanion: (area) => getObject(APP_ENCLAVE_PATHS.companion(area)),
     postCompanion: (area, body) => postObject(APP_ENCLAVE_PATHS.companion(area), companionBody(body)),
+    getCompanionCalendar: () => getObject(APP_ENCLAVE_PATHS.companion("calendar")),
+    postCompanionCalendar: (body) => postObject(APP_ENCLAVE_PATHS.companion("calendar"), companionBody(body)),
+    getCompanionMedia: () => getObject(APP_ENCLAVE_PATHS.companion("media")),
+    postCompanionMedia: (body) => postObject(APP_ENCLAVE_PATHS.companion("media"), companionBody(body)),
     getConcierge: (vertical) => getObject(APP_ENCLAVE_PATHS.concierge(vertical)),
     postConcierge: (vertical, body) => postObject(APP_ENCLAVE_PATHS.concierge(vertical), body),
   }

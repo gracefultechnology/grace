@@ -8,20 +8,6 @@ import {
   type Event as AuditEvent,
 } from "../gen/shared__auditLog.effect.vibe"
 import {
-  Machine as BenefitsMachine,
-  decodeEvent as decodeBenefitsEvent,
-  machine as benefitsMachine,
-  type BenefitsActor,
-  type Event as BenefitsEvent,
-} from "../gen/shared__benefits.effect.vibe"
-import {
-  Machine as CallingMachine,
-  decodeEvent as decodeCallingEvent,
-  machine as callingMachine,
-  type CallDevice,
-  type Event as CallingEvent,
-} from "../gen/shared__calling.effect.vibe"
-import {
   Machine as CircleMachine,
   decodeEvent as decodeCircleEvent,
   machine as circleMachine,
@@ -48,8 +34,6 @@ type AuditReceipt = Receipt<"shared__auditLog", "audit-worm-append" | "audit-bat
 type CircleReceipt = Receipt<"shared__careCircle", "circle-grant-change", CircleEvent["type"]>
 type VaultReceipt = Receipt<"shared__vaultCrypto", "vault-envelope-commit", VaultEvent["type"]>
 type DocReceipt = Receipt<"shared__documentVault", "doc-visibility-change", DocEvent["type"]>
-type CallReceipt = Receipt<"shared__calling", "call-ring-connect", CallingEvent["type"]>
-type BenefitsReceipt = Receipt<"shared__benefits", "benefits-case-change", BenefitsEvent["type"]>
 
 function sharedRecorder<Spec extends string, Name extends string>(spec: Spec, fixedName: Name) {
   return <E extends { readonly type: string }>(proof: Accepted<Spec, E>): Receipt<Spec, Name, E["type"]>!! =>
@@ -66,7 +50,7 @@ export const recordCareCircleReceipt = sharedRecorder("shared__careCircle", "cir
 export const recordVaultCryptoReceipt = sharedRecorder("shared__vaultCrypto", "vault-envelope-commit")
 export const recordDocumentVaultReceipt = sharedRecorder("shared__documentVault", "doc-visibility-change")
 export const recordCallingReceipt = sharedRecorder("shared__calling", "call-ring-connect")
-const recordBenefitsReceipt = sharedRecorder("shared__benefits", "benefits-case-change")
+export const recordBenefitsReceipt = sharedRecorder("shared__benefits", "benefits-case-commit")
 
 export const auditLogDriverLayer = auditMachine()
 
@@ -138,42 +122,5 @@ export effect function receiveDocumentVaultDriver(raw: unknown, actor: DocActor)
     || event.type === "updateScopes"
     || event.type === "grantStepUpLease"
   const receipts: readonly DocReceipt[] = visibilityChanged ? [try recordDocumentVaultReceipt(proven)] : []
-  return { state: proven, receipts }
-}
-
-export const callingDriverLayer = callingMachine()
-
-export effect function readCallingDriver() {
-  return try (try CallingMachine).get()
-}
-
-export effect function receiveCallingDriver(raw: unknown, actor: CallDevice) {
-  const m = try CallingMachine
-  const event = try decodeCallingEvent(raw)
-  const proven = try m.receive(event, sentBy(actor))
-  const ringConnected = event.type === "placeCall"
-    || event.type === "answerCall"
-    || event.type === "startSharing"
-    || event.type === "stopSharing"
-  const receipts: readonly CallReceipt[] = ringConnected ? [try recordCallingReceipt(proven)] : []
-  return { state: proven.state, out: proven.out, receipts }
-}
-
-export const benefitsDriverLayer = benefitsMachine()
-
-export effect function readBenefitsDriver() {
-  return try (try BenefitsMachine).get()
-}
-
-export effect function receiveBenefitsDriver(raw: unknown, actor: BenefitsActor) {
-  const m = try BenefitsMachine
-  const event = try decodeBenefitsEvent(raw)
-  const proven = try m.receive(event, sentBy(actor))
-  const caseChanged = event.type === "prepareCase"
-    || event.type === "recordTap"
-    || event.type === "recordEvidence"
-    || event.type === "confirmLetter"
-    || event.type === "withdrawCase"
-  const receipts: readonly BenefitsReceipt[] = caseChanged ? [try recordBenefitsReceipt(proven)] : []
   return { state: proven, receipts }
 }

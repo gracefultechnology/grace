@@ -1,4 +1,5 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"; spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Calling, photo and notification permission bridge calls are declared as checked NativeCall instances"; spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"; spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Option, Schema } from "effect";
 import {
@@ -18,7 +19,7 @@ export type ActiveViewerMode = "ViewOnly" | "CoPilotPointer" | "ActiveTakeover";
 
 export type CallMedia = "VoiceOnly" | "VideoCall";
 
-export interface GraceVoipPlugin {
+export interface GraceCallPlugin {
   readonly startTrustedCall: (options: {
     readonly callId: string;
     readonly media: CallMedia;
@@ -26,14 +27,13 @@ export interface GraceVoipPlugin {
   readonly answerCall?: (options: {
     readonly callId: string;
   }) => Promise<{ readonly accepted: boolean; readonly callId: string }>;
-  readonly sendRttMessage: (options: {
+  readonly sendRttMessage?: (options: {
     readonly callId: string;
     readonly text: string;
   }) => Promise<{ readonly delivered: boolean; readonly seq: number }>;
   readonly endCall: (options: { readonly callId: string }) => Promise<{ readonly ended: boolean }>;
-}
-
-export interface GraceRtcPlugin {
+  readonly setMic: (options: { readonly callId: string; readonly on: boolean }) => Promise<{ readonly on: boolean }>;
+  readonly setCamera: (options: { readonly callId: string; readonly on: boolean }) => Promise<{ readonly on: boolean }>;
   readonly getCapabilities: () => Promise<{ readonly viewerOnly: true; readonly dataChannelClient: true }>;
   readonly openViewerSession: (options: {
     readonly mode: ActiveViewerMode;
@@ -51,7 +51,7 @@ export interface GraceVaultPlugin {
   readonly authenticateBiometric: (options: {
     readonly reason: string;
   }) => Promise<{ readonly verified: boolean; readonly verifiedAtEpochSec: number }>;
-  readonly sealSecretPayload: (options: {
+  readonly sealSecretPayload?: (options: {
     readonly itemId: string;
     readonly epoch: number;
     readonly secretPayload: string;
@@ -67,7 +67,7 @@ export interface GraceVaultPlugin {
 
 export interface GraceAlertsPlugin {
   readonly setQuietHours: (options: { readonly active: boolean }) => Promise<{ readonly active: boolean }>;
-  readonly requestPermission?: () => Promise<{
+  readonly requestPermission: () => Promise<{
     readonly granted: boolean;
     readonly pushToken?: string;
     readonly platform?: "ios" | "android" | "web";
@@ -82,11 +82,15 @@ export interface GraceScannerPlugin {
   }>;
 }
 
+export interface CompanionCameraBridge {
+  readonly getPhoto: () => Promise<{ readonly photoRef: string }>;
+}
+
 export interface CompanionNativeBridge {
-  readonly voip: GraceVoipPlugin;
-  readonly rtc: GraceRtcPlugin;
+  readonly call: GraceCallPlugin;
   readonly vault: GraceVaultPlugin;
   readonly alerts: GraceAlertsPlugin;
+  readonly camera: CompanionCameraBridge;
   readonly scanner?: GraceScannerPlugin;
 }
 
@@ -104,24 +108,149 @@ function unavailable<P extends object>(plugin: string, registered: P): P {
   });
 }
 
+function createBrowserGraceCallPlugin(): GraceCallPlugin {
+  let activeSession = 0;
+  let rttSeq = 0;
+  return {
+    startTrustedCall: ({ callId }) => Promise.resolve({ accepted: true, callId, channel: "LiveKitBaaSfu" }),
+    answerCall: ({ callId }) => Promise.resolve({ accepted: true, callId }),
+    sendRttMessage: () => {
+      rttSeq += 1;
+      return Promise.resolve({ delivered: true, seq: rttSeq });
+    },
+    endCall: () => Promise.resolve({ ended: true }),
+    setMic: ({ on }) => Promise.resolve({ on }),
+    setCamera: ({ on }) => Promise.resolve({ on }),
+    getCapabilities: () => Promise.resolve({ viewerOnly: true, dataChannelClient: true }),
+    openViewerSession: () => {
+      activeSession += 1;
+      return Promise.resolve({ sessionId: `web-viewer-${activeSession}`, viewerOnly: true });
+    },
+    stopViewerSession: () => Promise.resolve({ stopped: true, teardownMs: 24 }),
+  };
+}
+
+function createBrowserGraceAlertsPlugin(): GraceAlertsPlugin {
+  return {
+    setQuietHours: ({ active }) => Promise.resolve({ active }),
+    requestPermission: async () => {
+      const api = typeof globalThis !== "undefined" && "Notification" in globalThis ? globalThis.Notification : undefined;
+      if (api === undefined) return { granted: false };
+      if (api.permission === "granted") return { granted: true };
+      if (api.permission === "denied") return { granted: false };
+      if (typeof api.requestPermission !== "function") return { granted: false };
+      try {
+        const result = await api.requestPermission();
+        return { granted: result === "granted" };
+      } catch {
+        return { granted: false };
+      }
+    },
+  };
+}
+
+function createCompanionCameraBridge(native: boolean): CompanionCameraBridge {
+  return {
+    getPhoto: async () => {
+      if (native && Capacitor.isPluginAvailable("Camera")) {
+        const photo = await Camera.getPhoto({
+          quality: 80,
+          allowEditing: false,
+          resultType: CameraResultType.DataUrl,
+          source: CameraSource.Prompt,
+        });
+        const ref = photo.dataUrl ?? photo.webPath ?? "";
+        if (ref !== "") return { photoRef: ref };
+      }
+      if (typeof document === "undefined") return { photoRef: "" };
+      return await new Promise<{ readonly photoRef: string }>((resolve) => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/*";
+        input.onchange = () => {
+          const file = input.files?.[0];
+          if (!file) {
+            resolve({ photoRef: "" });
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            resolve({ photoRef: typeof reader.result === "string" ? reader.result : file.name });
+          };
+          reader.onerror = () => resolve({ photoRef: "" });
+          reader.readAsDataURL(file);
+        };
+        input.click();
+      });
+    },
+  };
+}
+
+interface NativeGraceVoipPlugin {
+  readonly startTrustedCall: GraceCallPlugin["startTrustedCall"];
+  readonly answerCall?: NonNullable<GraceCallPlugin["answerCall"]>;
+  readonly sendRttMessage?: NonNullable<GraceCallPlugin["sendRttMessage"]>;
+  readonly endCall: GraceCallPlugin["endCall"];
+}
+
+interface NativeGraceRtcPlugin {
+  readonly getCapabilities: GraceCallPlugin["getCapabilities"];
+  readonly openViewerSession: GraceCallPlugin["openViewerSession"];
+  readonly stopViewerSession: GraceCallPlugin["stopViewerSession"];
+}
+
 const registeredPlugins = {
-  voip: registerPlugin<GraceVoipPlugin>("GraceVoip"),
-  rtc: registerPlugin<GraceRtcPlugin>("GraceRtc"),
+  call: registerPlugin<GraceCallPlugin>("GraceCall"),
+  voip: registerPlugin<NativeGraceVoipPlugin>("GraceVoip"),
+  rtc: registerPlugin<NativeGraceRtcPlugin>("GraceRtc"),
   vault: registerPlugin<GraceVaultPlugin>("GraceVault"),
   alerts: registerPlugin<GraceAlertsPlugin>("GraceAlerts"),
   scanner: registerPlugin<GraceScannerPlugin>("GraceScanner"),
 };
 
+function createNativeSplitCallBridge(
+  voip: NativeGraceVoipPlugin,
+  rtc: NativeGraceRtcPlugin,
+): GraceCallPlugin {
+  return {
+    startTrustedCall: (options) => voip.startTrustedCall(options),
+    ...(voip.answerCall !== undefined ? { answerCall: voip.answerCall } : {}),
+    ...(voip.sendRttMessage !== undefined ? { sendRttMessage: voip.sendRttMessage } : {}),
+    endCall: (options) => voip.endCall(options),
+    setMic: ({ on }) => Promise.resolve({ on }),
+    setCamera: ({ on }) => Promise.resolve({ on }),
+    getCapabilities: () => rtc.getCapabilities(),
+    openViewerSession: (options) => rtc.openViewerSession(options),
+    stopViewerSession: (options) => rtc.stopViewerSession(options),
+  };
+}
+
 /** @throws {never} */
 export function createCompanionNativeBridge(native = Capacitor.isNativePlatform()): CompanionNativeBridge {
-  const available = <P extends object>(name: string, registered: P): P =>
-    native && Capacitor.isPluginAvailable(name) ? registered : unavailable(name, registered);
+  const vault =
+    native && Capacitor.isPluginAvailable("GraceVault")
+      ? registeredPlugins.vault
+      : unavailable("GraceVault", registeredPlugins.vault);
+  const call =
+    native && Capacitor.isPluginAvailable("GraceCall")
+      ? registeredPlugins.call
+      : native && Capacitor.isPluginAvailable("GraceVoip") && Capacitor.isPluginAvailable("GraceRtc")
+        ? createNativeSplitCallBridge(registeredPlugins.voip, registeredPlugins.rtc)
+        : createBrowserGraceCallPlugin();
+  const alerts =
+    native && Capacitor.isPluginAvailable("GraceAlerts")
+      ? registeredPlugins.alerts
+      : createBrowserGraceAlertsPlugin();
+  const scanner =
+    native && Capacitor.isPluginAvailable("GraceScanner")
+      ? registeredPlugins.scanner
+      : unavailable("GraceScanner", registeredPlugins.scanner);
   return {
-    voip: available("GraceVoip", registeredPlugins.voip),
-    rtc: available("GraceRtc", registeredPlugins.rtc),
-    vault: available("GraceVault", registeredPlugins.vault),
-    alerts: available("GraceAlerts", registeredPlugins.alerts),
-    scanner: available("GraceScanner", registeredPlugins.scanner),
+    call,
+    vault,
+    alerts,
+    camera: createCompanionCameraBridge(native),
+    scanner,
   };
 }
 
@@ -198,31 +327,4 @@ export function persistSession(session: HouseholdSession): void {
   } catch {
     return;
   }
-}
-
-export async function promptNotificationPermission(
-  bridge: CompanionNativeBridge,
-): Promise<{ readonly granted: boolean; readonly pushToken?: string; readonly platform: "ios" | "android" | "web" }> {
-  if (bridge.alerts.requestPermission !== undefined) {
-    try {
-      const nativeResult = await bridge.alerts.requestPermission();
-      return {
-        granted: nativeResult.granted,
-        ...(nativeResult.pushToken !== undefined ? { pushToken: nativeResult.pushToken } : {}),
-        platform: nativeResult.platform ?? "ios",
-      };
-    } catch {
-      void 0;
-    }
-  }
-  if (typeof globalThis.Notification !== "undefined") {
-    if (globalThis.Notification.permission === "granted") {
-      return { granted: true, platform: "web" };
-    }
-    if (typeof globalThis.Notification.requestPermission === "function") {
-      const result = await globalThis.Notification.requestPermission();
-      return { granted: result === "granted", platform: "web" };
-    }
-  }
-  return { granted: false, platform: "web" };
 }

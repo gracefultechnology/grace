@@ -274,7 +274,6 @@ function ProgramDetailView({
   const { send } = useWorkspaceActions();
   const [checkedPapers, setCheckedPapers] = useState<Readonly<Record<string, boolean>>>({});
   const [confirmWithdrawId, setConfirmWithdrawId] = useState<string | null>(null);
-
   const screening = screenBenefitOf(benefits, program.id);
   const badge = screeningLabel(screening);
   const existingCase = benefits.cases.find((c) => c.program === program.id && c.phase !== "Withdrawn");

@@ -224,6 +224,9 @@ function CallControlsBar({
   endWords,
   busy,
   localSessionRef,
+  onEndOrLeave,
+  onCancel,
+  onDecline,
   run,
 }: {
   readonly call: Call;
@@ -234,6 +237,9 @@ function CallControlsBar({
   readonly endWords: string;
   readonly busy: boolean;
   readonly localSessionRef: RefObject<CallMediaSession | null>;
+  readonly onEndOrLeave: () => void;
+  readonly onCancel: () => void;
+  readonly onDecline: () => void;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
   return (
@@ -282,7 +288,7 @@ function CallControlsBar({
           size="md"
           disabled={busy}
           className="min-h-12 rounded-full px-6 text-control font-bold"
-          onClick={() => void run((shell) => shell.leaveOrEndCall())}
+          onClick={onEndOrLeave}
         >
           <PhoneOff aria-hidden size={18} />
           {endWords}
@@ -293,7 +299,7 @@ function CallControlsBar({
           size="md"
           disabled={busy}
           className="min-h-12 rounded-full px-6 text-control font-bold"
-          onClick={() => void run((shell) => shell.cancelOutgoingCall())}
+          onClick={onCancel}
         >
           <PhoneOff aria-hidden size={18} />
           End
@@ -304,7 +310,7 @@ function CallControlsBar({
           size="md"
           disabled={busy}
           className="min-h-12 rounded-full px-6 text-control font-bold"
-          onClick={() => void run((shell) => shell.declineIncomingCall())}
+          onClick={onDecline}
         >
           <PhoneOff aria-hidden size={18} />
           Decline
@@ -314,16 +320,161 @@ function CallControlsBar({
   );
 }
 
-export function CallOverlay() {
+function MinimizedCallBar({
+  call,
+  me,
+  nameForHer,
+  canStopShare,
+  busy,
+  endWords,
+  onExpand,
+  onStopSharing,
+  onEndOrLeave,
+}: {
+  readonly call: Call;
+  readonly me: string;
+  readonly nameForHer: string;
+  readonly canStopShare: boolean;
+  readonly busy: boolean;
+  readonly endWords: string;
+  readonly onExpand: () => void;
+  readonly onStopSharing: () => void;
+  readonly onEndOrLeave: () => void;
+}) {
+  return (
+    <div
+      role="region"
+      aria-label="Active call bar"
+      className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3 rounded-card border border-border bg-card px-4 py-3 shadow-float"
+    >
+      <button
+        type="button"
+        className="flex min-h-11 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent text-left text-control font-bold text-foreground"
+        onClick={onExpand}
+      >
+        <SignalBadge tone="signal" size="sm" dot>
+          {call.phase === "Live" ? "Live" : outgoingRingWords(call)}
+        </SignalBadge>
+        <span>Call with {nameForHer}</span>
+      </button>
+      {canStopShare ? (
+        <StopSafeZonePill
+          size="compact"
+          kind="stop-sharing"
+          label="Stop sharing"
+          onClick={onStopSharing}
+        />
+      ) : null}
+      {canLeaveCall(call, me, "Phone") ? (
+        <Button
+          variant="destructive"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full font-bold"
+          onClick={onEndOrLeave}
+        >
+          {endWords}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function CallScreenMirrorStage({
+  call,
+  me,
+  nameForHer,
+  isPrivate,
+  mirrorMode,
+  activePointer,
+  pillWords,
+  busy,
+  onPointerPlace,
+  onTakeoverTap,
+  run,
+}: {
+  readonly call: Call;
+  readonly me: string;
+  readonly nameForHer: string;
+  readonly isPrivate: boolean;
+  readonly mirrorMode: RemoteMirrorMode;
+  readonly activePointer: RemotePointerCoord | undefined;
+  readonly pillWords: string;
+  readonly busy: boolean;
+  readonly onPointerPlace: (coord: RemotePointerCoord) => void;
+  readonly onTakeoverTap: (coord: RemotePointerCoord) => void;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      {isPrivate ? (
+        <Alert variant="info">{nameForHer} is on a private screen</Alert>
+      ) : null}
+      <RemoteMirrorFrame
+        mode={mirrorMode}
+        phase={mirrorPhaseOf(call)}
+        protectedSurface={isPrivate}
+        seniorName={nameForHer}
+        countdownSec={call.countdownLeft}
+        pointer={activePointer}
+        sidebandSummary={
+          call.controller === me
+            ? "You have control of her screen"
+            : "Tap anywhere to point for her"
+        }
+        onPointerPlace={onPointerPlace}
+        onTakeoverTap={onTakeoverTap}
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            {pillWords !== "" ? (
+              <Button
+                variant={pillWords === "Give back control" ? "outline" : "prominent"}
+                size="sm"
+                disabled={busy}
+                className="min-h-12 rounded-full text-control font-bold"
+                onClick={() => {
+                  if (pillWords === "Give back control") {
+                    void run((shell) => shell.giveBackScreenControl());
+                  } else {
+                    void run((shell) => shell.takeScreenControl());
+                  }
+                }}
+              >
+                <Hand aria-hidden size={18} />
+                {pillWords}
+              </Button>
+            ) : (
+              <span />
+            )}
+          </div>
+        }
+      />
+    </div>
+  );
+}
+
+export function CallOverlay({
+  minimized: externalMinimized,
+  onMinimizedChange,
+}: {
+  readonly minimized?: boolean;
+  readonly onMinimizedChange?: (minimized: boolean) => void;
+} = {}) {
   const session = useSession();
   const call = useCallingSelector(selectCall);
   const circle = useCareCircleSelector(selectCircle);
   const callMedia = useCallMediaState();
   const seniorLabel = useSeniorLabel();
   const { error, busy, run } = useActionFeedback();
-  const [minimized, setMinimized] = useState(false);
-  const [viewMode, setViewMode] = useState<"faces" | "screen">("faces");
-  const [pointer, setPointer] = useState<RemotePointerCoord | undefined>(undefined);
+  const [localMinimized, setLocalMinimized] = useState(false);
+  const [viewModeState, setViewModeState] = useState<{ readonly callId: number; readonly mode: "faces" | "screen" }>({
+    callId: 0,
+    mode: "faces",
+  });
+  const [pointerState, setPointerState] = useState<{ readonly callId: number; readonly coord: RemotePointerCoord | undefined }>({
+    callId: 0,
+    coord: undefined,
+  });
   const [addPickerOpen, setAddPickerOpen] = useState(false);
   const localSessionRef = useRef<CallMediaSession | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -332,12 +483,20 @@ export function CallOverlay() {
   if (session.kind !== "Connected") return null;
   if (call.phase !== "Ringing" && call.phase !== "Live") return null;
 
+  const minimized = externalMinimized ?? localMinimized;
+  const setMinimized = (next: boolean) => {
+    setLocalMinimized(next);
+    onMinimizedChange?.(next);
+  };
+
   const me = resolveCallerId(session, circle);
   const nameForHer = seniorLabel || "Her";
   const showSwitch = showsFacesScreenSwitch(call, me);
-  const activeView = showSwitch ? viewMode : "faces";
-  const pillWords = controlPillWords(call, me);
   const isPrivate = mirrorSaysPrivate(call);
+  const activeView = showSwitch && viewModeState.callId === call.callId ? viewModeState.mode : "faces";
+  const activePointer =
+    showSwitch && !isPrivate && pointerState.callId === call.callId ? pointerState.coord : undefined;
+  const pillWords = controlPillWords(call, me);
   const micMuted = call.micOff.includes(me);
   const camOff = call.camOff.includes(me);
   const endWords = callButtonWords(call, me);
@@ -349,6 +508,27 @@ export function CallOverlay() {
     call.caller !== me;
   const mirrorMode: RemoteMirrorMode =
     call.controller === me ? "ActiveTakeover" : showSwitch ? "CoPilotPointer" : "ViewOnly";
+
+  const handleEndOrLeave = () => {
+    setViewModeState({ callId: 0, mode: "faces" });
+    setPointerState({ callId: 0, coord: undefined });
+    setMinimized(false);
+    void run((shell) => shell.leaveOrEndCall());
+  };
+
+  const handleCancel = () => {
+    setViewModeState({ callId: 0, mode: "faces" });
+    setPointerState({ callId: 0, coord: undefined });
+    setMinimized(false);
+    void run((shell) => shell.cancelOutgoingCall());
+  };
+
+  const handleDecline = () => {
+    setViewModeState({ callId: 0, mode: "faces" });
+    setPointerState({ callId: 0, coord: undefined });
+    setMinimized(false);
+    void run((shell) => shell.declineIncomingCall());
+  };
 
   const addablePeople = call.callable.filter(
     (personId) => !call.people.includes(personId) && canInvitePerson(call, me, personId, "Phone"),
@@ -368,46 +548,28 @@ export function CallOverlay() {
   const handleViewChange = (next: string) => {
     if (next !== "faces" && next !== "screen") return;
     if (next === "faces") releaseControlIfHeld();
-    setViewMode(next);
+    setViewModeState({ callId: call.callId, mode: next });
+  };
+
+  const handleStopSharing = () => {
+    setViewModeState({ callId: call.callId, mode: "faces" });
+    setPointerState({ callId: call.callId, coord: undefined });
+    void run((shell) => shell.stopSeeingScreen());
   };
 
   if (minimized) {
     return (
-      <div
-        role="region"
-        aria-label="Active call bar"
-        className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3 rounded-card border border-border bg-card px-4 py-3 shadow-float"
-      >
-        <button
-          type="button"
-          className="flex min-h-11 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent text-left text-control font-bold text-foreground"
-          onClick={() => setMinimized(false)}
-        >
-          <SignalBadge tone="signal" size="sm" dot>
-            {call.phase === "Live" ? "Live" : outgoingRingWords(call)}
-          </SignalBadge>
-          <span>Call with {nameForHer}</span>
-        </button>
-        {canStopShare ? (
-          <StopSafeZonePill
-            size="compact"
-            kind="stop-sharing"
-            label="Stop sharing"
-            onClick={() => void run((shell) => shell.stopSeeingScreen())}
-          />
-        ) : null}
-        {canLeaveCall(call, me, "Phone") ? (
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={busy}
-            className="min-h-11 rounded-full font-bold"
-            onClick={() => void run((shell) => shell.leaveOrEndCall())}
-          >
-            {endWords}
-          </Button>
-        ) : null}
-      </div>
+      <MinimizedCallBar
+        call={call}
+        me={me}
+        nameForHer={nameForHer}
+        canStopShare={canStopShare}
+        busy={busy}
+        endWords={endWords}
+        onExpand={() => setMinimized(false)}
+        onStopSharing={handleStopSharing}
+        onEndOrLeave={handleEndOrLeave}
+      />
     );
   }
 
@@ -431,7 +593,7 @@ export function CallOverlay() {
                 size="compact"
                 kind="stop-sharing"
                 label="Stop sharing"
-                onClick={() => void run((shell) => shell.stopSeeingScreen())}
+                onClick={handleStopSharing}
               />
             ) : null}
             <Button
@@ -481,56 +643,25 @@ export function CallOverlay() {
         />
 
         {activeView === "screen" && showSwitch ? (
-          <div className="flex flex-col gap-3">
-            {isPrivate ? (
-              <Alert variant="info">{nameForHer} is on a private screen</Alert>
-            ) : null}
-            <RemoteMirrorFrame
-              mode={mirrorMode}
-              phase={mirrorPhaseOf(call)}
-              protectedSurface={isPrivate}
-              seniorName={nameForHer}
-              countdownSec={call.countdownLeft}
-              pointer={pointer}
-              sidebandSummary={
-                call.controller === me
-                  ? "You have control of her screen"
-                  : "Tap anywhere to point for her"
-              }
-              onPointerPlace={(coord) => {
-                setPointer(coord);
-                void run((shell) => shell.sendScreenCommand({ kind: "Point", x: coord.x, y: coord.y }));
-              }}
-              onTakeoverTap={(coord) => {
-                setPointer(coord);
-                void run((shell) => shell.sendScreenCommand({ kind: "Tap", x: coord.x, y: coord.y }));
-              }}
-              footer={
-                <div className="flex w-full flex-wrap items-center justify-between gap-2">
-                  {pillWords !== "" ? (
-                    <Button
-                      variant={pillWords === "Give back control" ? "outline" : "prominent"}
-                      size="sm"
-                      disabled={busy}
-                      className="min-h-12 rounded-full text-control font-bold"
-                      onClick={() => {
-                        if (pillWords === "Give back control") {
-                          void run((shell) => shell.giveBackScreenControl());
-                        } else {
-                          void run((shell) => shell.takeScreenControl());
-                        }
-                      }}
-                    >
-                      <Hand aria-hidden size={18} />
-                      {pillWords}
-                    </Button>
-                  ) : (
-                    <span />
-                  )}
-                </div>
-              }
-            />
-          </div>
+          <CallScreenMirrorStage
+            call={call}
+            me={me}
+            nameForHer={nameForHer}
+            isPrivate={isPrivate}
+            mirrorMode={mirrorMode}
+            activePointer={activePointer}
+            pillWords={pillWords}
+            busy={busy}
+            onPointerPlace={(coord) => {
+              setPointerState({ callId: call.callId, coord });
+              void run((shell) => shell.sendScreenCommand({ kind: "Point", x: coord.x, y: coord.y }));
+            }}
+            onTakeoverTap={(coord) => {
+              setPointerState({ callId: call.callId, coord });
+              void run((shell) => shell.sendScreenCommand({ kind: "Tap", x: coord.x, y: coord.y }));
+            }}
+            run={run}
+          />
         ) : (
           <CallFacesStage
             call={call}
@@ -561,6 +692,9 @@ export function CallOverlay() {
           endWords={endWords}
           busy={busy}
           localSessionRef={localSessionRef}
+          onEndOrLeave={handleEndOrLeave}
+          onCancel={handleCancel}
+          onDecline={handleDecline}
           run={run}
         />
       </div>

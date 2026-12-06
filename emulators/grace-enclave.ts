@@ -1,5 +1,6 @@
 import { Option } from "effect";
 import {
+  asNumber,
   asRecord,
   asString,
   bearerToken,
@@ -9,6 +10,7 @@ import {
   type ParsedRequest,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { SEED_PHASE2 } from "./seed-data.ts";
 import {
   appendAudit,
   handleAuditChainRoute,
@@ -30,6 +32,7 @@ import {
   type RouteContext,
 } from "./grace-enclave-routes.ts";
 import {
+  decodeCompanionPairingBody,
   decodeConciergeVoiceBody,
   sha256Hex,
   type ActorRole,
@@ -269,11 +272,44 @@ async function resolveSession(
   };
 }
 
+function extractSessionToken(req: ParsedRequest): string | undefined {
+  const bearer = bearerToken(req.headers);
+  if (bearer) return bearer;
+  const cookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+  if (!cookieHeader) return undefined;
+  const matches: string[] = [];
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if ((name === "__Host-eliza-session" || name === "eliza-session") && val.length > 0) {
+      matches.push(val);
+    }
+  }
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 function handleInviteLookup(req: ParsedRequest, state: GraceEnclaveEmulatorState, reply: ReplyFn): boolean {
   const isGetLookup = req.method === "GET" && req.pathname === "/api/product/enclave/companion/pairing/invite";
   const isPostLookup = req.method === "POST" && req.pathname === "/api/product/enclave/companion/pairing/lookup";
-  if (!isGetLookup && !isPostLookup) return false;
-  const bodyCode = isPostLookup ? asString(asRecord(req.body)?.code) : undefined;
+  const bodyRec = asRecord(req.body);
+  const decodedPairing =
+    req.method === "POST" && req.pathname === "/api/product/enclave/companion/pairing"
+      ? decodeCompanionPairingBody(req.body)
+      : Option.none();
+  const isPairingActionLookup =
+    Option.isSome(decodedPairing) && decodedPairing.value.action === "lookupInvite";
+  if (!isGetLookup && !isPostLookup && !isPairingActionLookup) return false;
+  const bodyCode = isPairingActionLookup && Option.isSome(decodedPairing)
+    ? "code" in decodedPairing.value
+      ? decodedPairing.value.code
+      : "data" in decodedPairing.value && typeof decodedPairing.value.data.code === "string"
+        ? decodedPairing.value.data.code
+        : undefined
+    : isPostLookup
+      ? asString(bodyRec?.code)
+      : undefined;
   const code = (isGetLookup ? req.query.code : bodyCode)?.trim() ?? "";
   if (!code) {
     reply(400, { error: "invalid_request", detail: "missing_invite_code" });
@@ -376,7 +412,38 @@ export async function createGraceEnclaveEmulator(
 
   return createEmulatorServer<GraceEnclaveEmulatorState>({
     options,
-    createInitial: () => ({ households: {}, invites: {}, requestCount: 0 }),
+    createInitial: () => ({
+      households: {},
+      invites: {
+        [SEED_PHASE2.careCircle.pendingInvite.code]: {
+          code: SEED_PHASE2.careCircle.pendingInvite.code,
+          householdId: SEED_PHASE2.householdId,
+          memberId: SEED_PHASE2.careCircle.pendingInvite.memberId,
+          role: SEED_PHASE2.careCircle.pendingInvite.role,
+          invitedBy: SEED_PHASE2.careCircle.pendingInvite.invitedBy,
+          firstName: SEED_PHASE2.careCircle.pendingInvite.firstName,
+          name: SEED_PHASE2.careCircle.pendingInvite.firstName,
+          used: false,
+        },
+      },
+      requestCount: 0,
+    }),
+    onControl: (req, res, ctx) => {
+      if (req.method === "POST" && req.pathname === "/__control/advance-recovery") {
+        const body = asRecord(req.body);
+        const householdId = asString(body?.householdId)?.trim();
+        const hours = asNumber(body?.hours) ?? 72;
+        if (!householdId) {
+          sendJson(res, 400, { error: "householdId_required" });
+          return true;
+        }
+        const hh = getOrCreateHousehold(ctx.getState(), householdId);
+        hh.vaultRecovery.recoveryElapsedHours += hours;
+        sendJson(res, 200, { ok: true, householdId, recoveryElapsedHours: hh.vaultRecovery.recoveryElapsedHours });
+        return true;
+      }
+      return false;
+    },
     onRequest: async (req, res, ctx) => {
       const state = ctx.getState();
       state.requestCount += 1;
@@ -418,7 +485,7 @@ export async function createGraceEnclaveEmulator(
       if (handleCarrierWebhook(req, state, carrierSecret, reply)) return;
 
       const nsHeader = typeof req.headers["x-emulator-namespace"] === "string" ? req.headers["x-emulator-namespace"] : undefined;
-      const session = await resolveSession(req, bearerToken(req.headers), nsHeader, options, systemActorSecret);
+      const session = await resolveSession(req, extractSessionToken(req), nsHeader, options, systemActorSecret);
       if (!session) {
         reply(401, { error: "authentication_required" });
         return;
@@ -436,7 +503,7 @@ export async function createGraceEnclaveEmulator(
       if (await handleCareCallingBenefitsRoutes(routeCtx)) return;
       if (handleVaultRoutes(routeCtx)) return;
       if (handleDocumentsRoutes(routeCtx)) return;
-      if (handleConciergeRoutes(routeCtx)) return;
+      if (await handleConciergeRoutes(routeCtx)) return;
       if (handleCompanionAndPlatformRoutes(routeCtx)) return;
       reply(404, { error: "not_found" });
     },

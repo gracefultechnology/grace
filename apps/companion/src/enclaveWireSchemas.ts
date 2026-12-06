@@ -14,8 +14,6 @@ export const EnclaveAuditRecordBodySchema = Schema.Struct({
   entryHashHex: Schema.String,
 });
 
-export type EnclaveAuditRecordBody = Schema.Schema.Type<typeof EnclaveAuditRecordBodySchema>;
-
 export const EnclaveAuditVerificationSchema = Schema.Struct({
   ok: Schema.Boolean,
   count: Schema.optionalKey(Schema.Number),

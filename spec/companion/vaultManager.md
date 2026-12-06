@@ -93,6 +93,44 @@ pure def lawUnverifiedAttestationBlocksDocumentSwitches(v: CompanionVaultManager
   v.attestation != AttestationVerified implies not(canSetDocumentSwitches(v, docId, familyCanSee, graceCanUse, by))
 ```
 
+### Device attestation and biometric unlock run only through native GraceVault calls
+
+`GraceVault` attestation, biometric unlock, and key derivation run only on iOS and Android through checked `NativeCall` instances and never fall back to a browser build.
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+
+pure val vaultVerifyAttestation: NativeCall = {
+  plugin: "GraceVault",
+  method: "verifyDeviceAttestation",
+  does: "reportAttestation",
+  as: senderName(AttestationHost),
+  platforms: Set(Ios, Android),
+  permissions: Set(Keychain),
+  machine: reflected
+}
+
+pure val vaultAuthenticateBiometric: NativeCall = {
+  plugin: "GraceVault",
+  method: "authenticateBiometric",
+  does: "unlockVault",
+  as: senderName(PrimaryCaregiver),
+  platforms: Set(Ios, Android),
+  permissions: Set(Biometrics),
+  machine: reflected
+}
+
+pure val vaultDeriveArgon2Key: NativeCall = {
+  plugin: "GraceVault",
+  method: "deriveArgon2Key",
+  does: "",
+  as: "",
+  platforms: Set(Ios, Android),
+  permissions: Set(Keychain),
+  machine: reflected
+}
+```
+
 ### Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked
 
 The enclave lists each document she shared with family, with Family can see it on, Grace can use it off, and the document vault's status: quarantined for holding a password, PIN or card code, words not yet checked, or words checked by a caregiver. The enclave reports when a caregiver checks a document's words. While the phone is unlocked, the primary caregiver may turn Family can see it and Grace can use it on or off; an editor sees the switches as lines. Grace can use a document only while family can see it and only once its words were checked, and never a quarantined one, so neither Grace nor an outbound call reads from it. Each change is recorded in the household's log.

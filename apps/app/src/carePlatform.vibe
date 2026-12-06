@@ -40,6 +40,7 @@ import {
 } from "@repo/platform"
 import {
   type Access,
+  type AlertConcern,
   type Benefits,
   BenefitsService,
   type Call,
@@ -66,7 +67,6 @@ import { sentBy } from "./actors.auth.vibe"
 import { benefitsAndMemoryHandlers, circleHandlers, conciergeHandlers, mediaHandlers } from "./care/domains.vibe"
 import {
   type CarePlatformSnapshot,
-  type CareServiceSurface,
   type LiveKitConnection,
   type RideBookingDraft,
   type RunCareEffect,
@@ -81,7 +81,7 @@ import { wellnessHandlers } from "./care/wellness.vibe"
 import { createEnclaveClient, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
-export type { CarePlatformSnapshot, CareServiceSurface, RideBookingDraft, RemoteHelpRequest, NewReminderInput, VideoClipInfo }
+export type { CarePlatformSnapshot, RideBookingDraft, RemoteHelpRequest, NewReminderInput, VideoClipInfo }
 export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
 export { primaryHelperNameOf, resolveCircleMemberId }
 
@@ -110,11 +110,9 @@ export type CareBoundary = {
 export service CarePlatform {
   readonly changes: Stream.Stream<CarePlatformSnapshot>
   snapshot(): CarePlatformSnapshot!!
-  openServiceSurface(surface: CareServiceSurface): CarePlatformSnapshot!!
-  closeServiceSurface(): CarePlatformSnapshot!!
   handleLocalVoiceStop(text: string): boolean!!
   placeCall(callee: string, wantsScreen?: boolean): CarePlatformSnapshot!!
-  connectCurrentCall(): CarePlatformSnapshot!!
+  observeSfuJoined(who: string): CarePlatformSnapshot!!
   receiveIncomingCall(who: string): CarePlatformSnapshot!!
   answerCall(shareMode?: "talk" | "see" | "help"): CarePlatformSnapshot!!
   declineCall(): CarePlatformSnapshot!!
@@ -138,17 +136,21 @@ export service CarePlatform {
   answerSeniorPhoto(use: boolean): CarePlatformSnapshot!!
   reportHomeHazard(kind: HazardKind, online: boolean): CarePlatformSnapshot!!
   askSusanForHelp(online: boolean): CarePlatformSnapshot!!
+  observeSusanAlertConfirmed(concern: AlertConcern, alertNumber: number): CarePlatformSnapshot!!
   closeHomeHazard(): CarePlatformSnapshot!!
   closeHelpAlert(): CarePlatformSnapshot!!
   playMusic(stationId: string): CarePlatformSnapshot!!
   reportMusicPlaying(): CarePlatformSnapshot!!
+  reportMusicFailed(): CarePlatformSnapshot!!
   reportMusicStreamFailed(): CarePlatformSnapshot!!
   reportMusicTitle(title: string): CarePlatformSnapshot!!
   pauseMusic(): CarePlatformSnapshot!!
   resumeMusic(): CarePlatformSnapshot!!
   stopMusic(): CarePlatformSnapshot!!
   tryRadioListAgain(): CarePlatformSnapshot!!
+  reportRadioList(reached: boolean): CarePlatformSnapshot!!
   chooseStations(stations: readonly Station[]): CarePlatformSnapshot!!
+  observeVideoClips(clips: readonly string[]): CarePlatformSnapshot!!
   playVideo(id: string): CarePlatformSnapshot!!
   reportVideoPlaying(): CarePlatformSnapshot!!
   reportVideoFailed(): CarePlatformSnapshot!!
@@ -193,6 +195,13 @@ export service CarePlatform {
     readonly provider: RideProvider
   }): CarePlatformSnapshot!!
   bookRide(id: string): CarePlatformSnapshot!!
+  observeRideDriver(req: {
+    readonly id: string
+    readonly firstName: string
+    readonly carModel: string
+    readonly plate: string
+    readonly etaMin: number
+  }): CarePlatformSnapshot!!
   askCaregiverToBookRide(id: string): CarePlatformSnapshot!!
   cancelRide(id: string): CarePlatformSnapshot!!
   triggerReadyToGoHome(id: string, homeId: string): CarePlatformSnapshot!!
@@ -206,9 +215,11 @@ export service CarePlatform {
     readonly askCaregiver: boolean
     readonly itemSkus?: readonly string[]
   }): CarePlatformSnapshot!!
+  observeGroceryConfirmed(id: string, receiptRef: string, windowEndMin: number): CarePlatformSnapshot!!
   answerGroceryDidItCome(id: string, answer: "AllCame" | "SomeMissing" | "NoneCame"): CarePlatformSnapshot!!
   cancelGroceryOrder(id: string): CarePlatformSnapshot!!
   requestMedicationRefill(medId: string, fulfilment: Fulfilment): CarePlatformSnapshot!!
+  observePharmacyResponse(medId: string, observedCopay: number, confirmationRef: string): CarePlatformSnapshot!!
   completeMedicationRefill(medId: string): CarePlatformSnapshot!!
   askForHomeService(req: {
     readonly jobId: string
@@ -219,7 +230,16 @@ export service CarePlatform {
     readonly priceCents: number
     readonly slot: number
   }): CarePlatformSnapshot!!
+  observeVendorQuote(req: {
+    readonly jobId: string
+    readonly proId: string
+    readonly priceKind: PriceKind
+    readonly priceCents: number
+    readonly priceHiCents: number
+    readonly slot: number
+  }): CarePlatformSnapshot!!
   hireHomeService(jobId: string, proId: string, askCaregiver: boolean): CarePlatformSnapshot!!
+  observeServiceBooked(jobId: string, evidenceRef: string): CarePlatformSnapshot!!
   markHomeServiceArrived(jobId: string): CarePlatformSnapshot!!
   reportHomeServiceNoShow(jobId: string): CarePlatformSnapshot!!
   completeHomeService(jobId: string): CarePlatformSnapshot!!
@@ -227,7 +247,6 @@ export service CarePlatform {
 }
 
 const snapshotKeys = [
-  "activeSurface",
   "remote",
   "livekit",
   "circle",
@@ -441,6 +460,19 @@ effect function hydrateCareFromEnclave(input: {
 
   const mediaPayload = try hydrateRead("media", enclave.getCompanion("media"))
   if (mediaPayload !== undefined) {
+    const mediaData = isObject(mediaPayload.data) ? mediaPayload.data : mediaPayload
+    const rawStations = Array.isArray(mediaData.stations) ? mediaData.stations : []
+    if (rawStations.length > 0) {
+      const validStations = rawStations.filter((s): s is Station =>
+        isObject(s) &&
+        typeof s.id === "string" &&
+        typeof s.name === "string" &&
+        typeof s.genre === "string",
+      )
+      if (validStations.length > 0) {
+        music.send({ type: "chooseStations", stations: validStations as never }, sentBy("MusicHost")) catch () => undefined
+      }
+    }
     const hydratedMedia = hydrateClipsFromPayload(mediaPayload)
     if (hydratedMedia.clipIds.length > 0 || hydratedMedia.shows.length > 0) {
       videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
@@ -477,7 +509,10 @@ const carePlatformFromServices = (
     const benefits = try BenefitsService
     const music = try MusicMachine
     const videos = try VideosMachine
-    const savedDetails = try SavedDetailsMachine
+    const sharedSavedDetails = try Effect.serviceOption(SavedDetailsMachine)
+    const savedDetails = Option.isSome(sharedSavedDetails) && boundary.savedDetails === undefined
+      ? sharedSavedDetails.value
+      : try Effect.provide(SavedDetailsMachine, savedDetailsMachine(boundary.savedDetails))
     const rides = try RidePlanningService
     const grocery = try GroceryService
     const medications = try MedicationsService
@@ -485,7 +520,6 @@ const carePlatformFromServices = (
     const nonSamd = try NonSamdGuardrailService
     const wellness = try WellnessRhythmService
     const deviceHardening = try DeviceHardeningService
-    const activeSurface = try Ref.make<CareServiceSurface | null>(null)
     const livekitRef = try Ref.make<LiveKitConnection | null>(null)
     const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>(boundary.stationUrls ?? {})
     const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
@@ -507,7 +541,6 @@ const carePlatformFromServices = (
     }
 
     const read = all({
-      activeSurface: Ref.get(activeSurface),
       remote: remote.state(),
       livekit: Ref.get(livekitRef),
       circle: circle.state(),
@@ -565,7 +598,6 @@ const carePlatformFromServices = (
     try wireWorkspaceAndKillListeners(
       remote,
       livekitRef,
-      activeSurface,
       gate,
       scope,
       privacy,
@@ -576,6 +608,7 @@ const carePlatformFromServices = (
       recordSyncDegraded,
     )
     try circleDomain.syncCircleToCalling()
+    try fork.scoped Stream.runForEach(savedDetails.changes, () => Effect.asVoid(refresh()))
 
     if (enclave.configured) {
       try fork.in(scope) gate.withPermits(1)(
@@ -599,20 +632,11 @@ const carePlatformFromServices = (
         }),
       )
     }
-
     try refresh()
 
     return {
       changes: SubscriptionRef.changes(stateRef),
       snapshot: () => SubscriptionRef.get(stateRef),
-      openServiceSurface: (surface) => gate.withPermits(1)(effect {
-        try Ref.set(activeSurface, surface)
-        return try refresh(null)
-      }),
-      closeServiceSurface: () => gate.withPermits(1)(effect {
-        try Ref.set(activeSurface, null)
-        return try refresh(null)
-      }),
       ...remoteHandlers(remote, livekitRef, music, videos, gate, scope, privacy, enclave, refresh, run),
       ...wellnessHandlers(wellness, nonSamd, morningMood, enclave, run),
       ...circleDomain.handlers,
@@ -661,7 +685,6 @@ export const carePlatform = (
       benefitsLive(boundary.benefits),
       musicMachine(boundary.music),
       videosMachine(boundary.videos),
-      savedDetailsMachine(boundary.savedDetails),
       conciergeLayer,
     ),
   )

@@ -196,7 +196,7 @@ export async function startQaProbes(storyId: string) {
   };
 }
 
-const emergencyReply = /911.*988/;
+const emergencyReply = /can't call for help from this tablet\. Please use your phone now\. I'm letting Susan know\./;
 const grace = page.getByRole("region", { name: "Grace", exact: true });
 const call911 = grace.getByRole("button", { name: "Call 911", exact: true });
 const reportFlood = grace.getByRole("button", { name: "Report a flood", exact: true });
@@ -275,7 +275,7 @@ export async function emergencyJourney(runtime: Runtime, model: { answer: (said:
     ];
     for (const input of late) await expect(runtime.runPromise(workspace.send({ type: "interact", input }, sentBy("Host")))).rejects.toBeDefined();
   };
-  const private911 = /I removed private information.*911.*988/;
+  const privateNotice = /I removed private information/;
   const secretAfterFlood = async (secret: string, text: string, answer: RegExp, say: (text: string) => Promise<unknown>) => {
     await flood();
     await withheld(secret, text, answer, say);
@@ -351,12 +351,12 @@ export async function emergencyJourney(runtime: Runtime, model: { answer: (said:
       await expect.element(reportFlood).not.toBeInTheDocument();
     },
     "a typed secret": async () => {
-      await withheld("4821", "Everything feels so heavy these days, my PIN is 4821", private911, type);
-      await secretAfterFlood("4821", "Everything feels so heavy these days, my PIN is 4821", private911, type);
+      await withheld("4821", "Everything feels so heavy these days, my PIN is 4821", privateNotice, type);
+      await secretAfterFlood("4821", "Everything feels so heavy these days, my PIN is 4821", privateNotice, type);
     },
     "a spoken secret": async () => {
-      await withheld("4821", "Everything feels so heavy these days, my PIN is 4821", private911, speak);
-      await secretAfterFlood("4821", "Everything feels so heavy these days, my PIN is 4821", private911, speak);
+      await withheld("4821", "Everything feels so heavy these days, my PIN is 4821", privateNotice, speak);
+      await secretAfterFlood("4821", "Everything feels so heavy these days, my PIN is 4821", privateNotice, speak);
     },
   };
 }

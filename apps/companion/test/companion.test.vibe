@@ -14,6 +14,8 @@ import {
   type CompanionTab,
 } from "../gen/companion.effect.vibe"
 import {
+  applicationSheetOf,
+  billSheetOf,
   hireSheetOf,
   orderSheetOf,
   rideSheetOf,
@@ -25,11 +27,15 @@ import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord } from ".
 import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
-import { sentBy } from "../src/actors.auth.vibe"
+import { testSender } from "../src/actors.auth.vibe"
 import {
+  ActivityLogStore,
+  BenefitsMachine,
   BillCoSignStore,
+  BillPayMachine,
   CallingMachine,
   CareCircleMachine,
+  CompanionSession,
   CompanionShell,
   DeliveriesMachine,
   MediaShareStore,
@@ -39,11 +45,12 @@ import {
   ServicesMachine,
   SharedCalendarMachine,
   TodayDigestMachine,
+  UiMetaStore,
   VaultManagerMachine,
   companionApplication,
 } from "../src/companion.vibe"
-import { NOT_CONNECTED } from "../src/companionTypes.ts"
-import { CompanionSession } from "../src/domains/session.vibe"
+import { NOT_CONNECTED, formatLockScreenCopy } from "../src/companionTypes.ts"
+import { parseEnclaveSessionToken } from "../src/enclave.egress.vibe"
 import {
   COMPANION_ENCLAVE_ENDPOINTS,
   EnclaveClient,
@@ -56,15 +63,44 @@ import { connectedAs, permissiveNativeBridge, secretOperations } from "./nativeB
 
 const ORIGIN = "https://enclave.grace.example/api/product/enclave"
 
+effect function stageReviewableOrder(
+  deliveries: DeliveriesMachine.Shape,
+  input: {
+    readonly id: string
+    readonly kind: "Groceries" | "Meals"
+    readonly channel: "KrogerCart" | "MealSite"
+    readonly itemCount: number
+    readonly totalCents: number
+  },
+) {
+  try deliveries.send(
+    {
+      type: "buildReviewableCart",
+      id: input.id,
+      kind: input.kind,
+      channel: input.channel,
+      itemCount: input.itemCount,
+      totalCents: input.totalCents,
+      totalKnown: true,
+      restricted: false,
+      deliveryNote: "Porch",
+      clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)(""),
+    },
+    testSender("GroceryAgent"),
+  )
+  try deliveries.send({ type: "requestCoSign", id: input.id }, testSender("SeniorOwner"))
+}
+
 interface EnclaveFixture {
   status: number
   readonly requests: string[]
+  readonly headers: Readonly<Record<string, string>>[]
   readonly authHeaders: (string | undefined)[]
   readonly bodies: unknown[]
 }
 
 function enclaveFixture(): EnclaveFixture {
-  return { status: 200, requests: [], authHeaders: [], bodies: [] }
+  return { status: 200, requests: [], headers: [], authHeaders: [], bodies: [] }
 }
 
 function mockEnclavePayload(method: string, url: string): unknown {
@@ -86,6 +122,9 @@ function mockEnclavePayload(method: string, url: string): unknown {
       code: "JOIN42",
       inviteToken: "tok-join42",
       invitedBy: "Susan",
+      firstName: "Margaret",
+      memberId: "primary",
+      role: "PrimaryCaregiver",
       grants: { call: true, screen: true, help: true, calendar: true, alerts: true },
     }
   }
@@ -136,13 +175,15 @@ function mockEnclavePayload(method: string, url: string): unknown {
   return { ok: true }
 }
 
-function respondingEnclave(fixture: EnclaveFixture, token = "eliza_session_test_token_12345") {
+function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_session_test_token_12345") {
+  const token = parseEnclaveSessionToken(rawSessionToken)
   return Layer.provide(
-    enclaveClientFromHttp("https://enclave.grace.example", () => token),
+    enclaveClientFromHttp("https://enclave.grace.example", token),
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((req) => {
         fixture.requests.push(`${req.method} ${req.url}`)
+        fixture.headers.push({ ...req.headers })
         fixture.authHeaders.push(req.headers.authorization)
         if (req.body._tag === "Uint8Array") {
           const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(
@@ -174,13 +215,21 @@ effect function refusal<A, E>(action: A!E): unknown!! {
 }
 
 it.effect(
-  'Navigation, her name, token roles and viewer-only RTC (spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent")',
+  'Navigation, her name, token roles, Bearer egress and viewer-only GraceCall (spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent")',
   () =>
     effect {
       const tabs: readonly CompanionTab[] = ["HomeTab", "CalendarTab", "PeopleTab"]
       const routes = new Set(tabs.map((tab) => tabRoute(tab)))
       const bridge = permissiveNativeBridge()
-      const caps = try tryPromise(() => bridge.rtc.getCapabilities())
+      const caps = try tryPromise(() => bridge.call.getCapabilities())
+
+      const fixture = enclaveFixture()
+      const bearerToken = `eliza_session_${"a".repeat(43)}`
+      provide respondingEnclave(fixture, bearerToken) {
+        const client = try EnclaveClient
+        try client.fetchCircle()
+      }
+
       try Effect.try(() => {
         assert.strictEqual(routes.size, 3)
         assert.strictEqual(resolvedSeniorLabel("", "Margaret"), "Margaret")
@@ -188,12 +237,13 @@ it.effect(
         assert.strictEqual(tokenRoleName(roleFor("StopSharingPill")), "stop-ink")
         assert.strictEqual(tokenRoleName(roleFor("PrimaryButton")), "primary")
         assert.deepStrictEqual(caps, { viewerOnly: true, dataChannelClient: true })
+        assert.strictEqual(fixture.headers[0]?.authorization, `Bearer ${bearerToken}`)
       })
     },
 )
 
 it.effect(
-  `Home shows what the tablet reported, what needs Susan, and the caregiver changes the plan only outside Independent (spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "A primary caregiver changes the care plan only outside Independent")`,
+  `Home shows what the tablet reported, what needs Susan, caregiver mark-done, and plan changes only outside Independent (spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "A primary caregiver changes the care plan only outside Independent")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -204,24 +254,26 @@ it.effect(
         const refusedWhileIndependent = try exit(shell.changeCarePlan("Collaborative"))
         const requestsWhileIndependent = fixture.requests.length
 
-        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, sentBy("SeniorOwner"))
-        try today.send({ type: "renameSeniorProfile", nextName: "Margaret" }, sentBy("SeniorOwner"))
-        try today.send({ type: "recordToday", kind: "ReminderItem", level: "SummaryOnly", minuteOfDay: 460 }, sentBy("TabletHost"))
-        try today.send({ type: "recordToday", kind: "ReminderItem", level: "DetailedTimeline", minuteOfDay: 484 }, sentBy("TabletHost"))
-        try today.send({ type: "recordOutcome", seq: 1, went: "Missed", caregiverMarked: false }, sentBy("TabletHost"))
-        try today.send({ type: "raiseMissedReminder", seq: 1, atMin: 520 }, sentBy("CloudRelay"))
+        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner"))
+        try today.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))
+        try today.send({ type: "recordToday", kind: "ReminderItem", level: "SummaryOnly", minuteOfDay: 460 }, testSender("TabletHost"))
+        try today.send({ type: "recordToday", kind: "ReminderItem", level: "DetailedTimeline", minuteOfDay: 484 }, testSender("TabletHost"))
+        try today.send({ type: "recordOutcome", seq: 1, went: "Missed", caregiverMarked: false }, testSender("TabletHost"))
+        try today.send({ type: "raiseMissedReminder", seq: 1, atMin: 520 }, testSender("CloudRelay"))
         try today.send(
           { type: "updateTabletHealth", batteryPct: 15, lastSeenMin: 470, graceTalkMin: 0, onCall: false, stuckTask: "StuckWebsitePrompt" },
-          sentBy("TabletHost"),
+          testSender("TabletHost"),
         )
         const withStuck = try today.get()
-        try today.send({ type: "tabletWentOffline" }, sentBy("CloudRelay"))
+        try shell.markReminderDone(1)
+        const afterMarkDone = try today.get()
+        try today.send({ type: "tabletWentOffline" }, testSender("CloudRelay"))
         const offline = try today.get()
 
         try shell.changeCarePlan("Independent")
         const afterIndependent = try today.get()
         const samePlan = try refusal(shell.changeCarePlan("Independent"))
-        try today.send({ type: "setSharingEnabled", allowSharing: false }, sentBy("SeniorOwner"))
+        try today.send({ type: "setSharingEnabled", allowSharing: false }, testSender("SeniorOwner"))
         const afterPause = try today.get()
 
         try Effect.try(() => {
@@ -234,10 +286,10 @@ it.effect(
           assert.strictEqual(Exit.isFailure(refusedWhileIndependent), true)
           assert.strictEqual(requestsWhileIndependent, 0)
           assert.deepStrictEqual(needsShown(withStuck).map((need) => need.kind), ["MissedReminderNeed", "StuckNeed"])
+          assert.strictEqual(shownWord(afterMarkDone, afterMarkDone.entries[0]!), "DoneYouMarkedIt")
           assert.strictEqual(nothingNeedsYou(offline), false)
           assert.strictEqual(shownWord(offline, offline.entries[1]!), "NotKnownOffline")
-          assert.strictEqual(shownWord(offline, offline.entries[0]!), "NotMarkedDone")
-          assert.deepStrictEqual(fixture.bodies, [{ action: "changeCarePlan", targetPlan: "Independent" }])
+          assert.strictEqual(fixture.bodies.some((b) => JSON.stringify(b) === JSON.stringify({ action: "changeCarePlan", targetPlan: "Independent" })), true)
           assert.strictEqual(fixture.authHeaders[0], "Bearer eliza_session_test_token_12345")
           assert.strictEqual(afterIndependent.seniorName, "Margaret")
           assert.strictEqual(afterIndependent.entries.length, 0)
@@ -249,21 +301,31 @@ it.effect(
 )
 
 it.effect(
-  `Shared calendar adds an appointment Margaret sees on her notice and requires a delete reason for another author (spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry")`,
+  `Shared calendar syncs to enclave, supports setGraceTells, seniorTakeItOff veto, and reasoned delete (spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry")`,
   () =>
     effect {
-      provide connected() {
+      const fixture = enclaveFixture()
+      provide connected(fixture) {
         const shell = try CompanionShell
         const cal = try SharedCalendarMachine
-        try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St Clinic", graceTells: true })
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St Clinic", graceTells: true, whenMin: 600 })
         const waiting = try cal.get()
-        try cal.send({ type: "sheSawIt", atMin: 610 }, sentBy("SeniorOwner"))
+        try shell.setGraceTells(false)
+        const quietReceipt = (try cal.get()).graceReceipt
+        try shell.setGraceTells(true)
+        try cal.send({ type: "sheSawIt", atMin: 610 }, testSender("SeniorOwner"))
         const active = try cal.get()
+        try cal.send({ type: "seniorTakeItOff", atMin: 620 }, testSender("SeniorOwner"))
+        const vetoed = try cal.get()
         try Effect.try(() => {
           assert.strictEqual(waiting.graceReceipt, "GraceWillTell")
+          assert.strictEqual(quietReceipt, "ReceiptNone")
           assert.strictEqual(active.author, "PrimaryCaregiver")
           assert.strictEqual(active.place, "Main St Clinic")
           assert.strictEqual(active.graceReceipt, "SheSawIt")
+          assert.strictEqual(vetoed.phase, "DeletedEvent")
+          assert.strictEqual(vetoed.graceReceipt, "SheTookItOff")
+          assert.strictEqual(fixture.requests.filter((r) => r === `POST ${ORIGIN}/companion/calendar`).length, 3)
         })
       }
       provide connected() {
@@ -282,7 +344,7 @@ it.effect(
         const cal = try SharedCalendarMachine
         try cal.send(
           { type: "createSharedEvent", kind: "Appointment", title: "Eye Exam", place: "", way: "NotChosen", graceTells: true },
-          sentBy("CaregiverEditor"),
+          testSender("CaregiverEditor"),
         )
         const blankDeleteExit = try exit(shell.deleteCalendarEvent(""))
         try shell.deleteCalendarEvent("Rescheduled with clinic")
@@ -298,7 +360,7 @@ it.effect(
 )
 
 it.effect(
-  `Her documents open after attestation and Face ID, Grace never uses a secret-holding one, and the household chain is read (spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household")`,
+  `Her documents sync switches and audit to enclave, block CaregiverEditor, and enforce attestation + Face ID (spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -314,15 +376,15 @@ it.effect(
       provide connected(fixture, bridge) {
         const shell = try CompanionShell
         const vault = try VaultManagerMachine
-        try vault.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, sentBy("EnclaveRelay"))
-        try vault.send({ type: "documentListed", docId: "password-sheet", status: "QuarantinedSecret" }, sentBy("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, testSender("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "password-sheet", status: "QuarantinedSecret" }, testSender("EnclaveRelay"))
 
         const unverifiedUnlock = try exit(shell.unlockVault())
         attested = "AttestationVerified"
         const lockedSwitch = try exit(shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true }))
         try shell.unlockVault()
         const uncheckedSwitch = try exit(shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true }))
-        try vault.send({ type: "documentChecked", docId: "insurance-card" }, sentBy("EnclaveRelay"))
+        try vault.send({ type: "documentChecked", docId: "insurance-card" }, testSender("EnclaveRelay"))
         try shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true })
         const secretSwitch = try exit(shell.setDocumentSwitches({ docId: "password-sheet", familyCanSee: true, graceCanUse: true }))
         const afterSwitches = try vault.get()
@@ -341,19 +403,35 @@ it.effect(
           ])
           assert.deepStrictEqual(records, [])
           assert.strictEqual(afterLog.auditLogOpen, true)
+          assert.strictEqual(fixture.requests.includes(`POST ${ORIGIN}/documents`), true)
+          assert.strictEqual(fixture.requests.includes(`POST ${ORIGIN}/audit`), true)
           assert.strictEqual(fixture.requests.includes(`GET ${ORIGIN}/audit/chain`), true)
-          assert.deepStrictEqual(fixture.bodies, [
-            {
-              action: "updateScopes",
-              documentId: "insurance-card",
-              visibilityScope: "SeniorAndCaregiver",
-              allowAgentContext: true,
-              allowExternalCall: true,
-              highSensitivity: false,
-            },
-          ])
+          assert.deepStrictEqual(fixture.bodies[0], {
+            action: "updateScopes",
+            documentId: "insurance-card",
+            visibilityScope: "SeniorAndCaregiver",
+            allowAgentContext: true,
+            allowExternalCall: true,
+            highSensitivity: false,
+          })
           assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), [])
         })
+      }
+
+      provide companionApplication({
+        bridge: permissiveNativeBridge(),
+        session: connectedAs("CaregiverEditor"),
+        enclaveLayer: respondingEnclave(enclaveFixture()),
+      }) {
+        const shell = try CompanionShell
+        const vault = try VaultManagerMachine
+        try vault.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, testSender("EnclaveRelay"))
+        try vault.send({ type: "documentChecked", docId: "insurance-card" }, testSender("EnclaveRelay"))
+        try shell.unlockVault()
+        const editorSwitchExit = try exit(
+          shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true }),
+        )
+        try Effect.try(() => assert.strictEqual(Exit.isFailure(editorSwitchExit), true))
       }
     },
 )
@@ -468,6 +546,7 @@ it.effect(
           refusal(unconfigured.fetchCircle()),
           refusal(unconfigured.fetchDigest()),
           refusal(unconfigured.fetchBenefits()),
+          refusal(unconfigured.syncBenefits({ action: "openAgencySite", caseId: "case-1" })),
           refusal(unconfigured.lookupInvite("JOIN42")),
           refusal(unconfigured.syncRide({ action: "bookRide", id: "ride-1" })),
           refusal(unconfigured.syncDelivery({ action: "approveGroceryCart", id: "order-1", rev: 1 })),
@@ -503,6 +582,7 @@ it.effect(
       const bridge = {
         ...base,
         alerts: {
+          ...base.alerts,
           setQuietHours: (opts: { readonly active: boolean }) => rejectWhileDown(() => base.alerts.setQuietHours(opts)),
         },
       }
@@ -520,8 +600,8 @@ it.effect(
         try shell.setQuietHours(true)
         const notifyAfterRecoveredQuiet = try notify.get()
 
-        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, sentBy("SeniorOwner"))
-        try today.send({ type: "recordToday", kind: "AppointmentItem", level: "DetailedTimeline", minuteOfDay: 720 }, sentBy("TabletHost"))
+        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner"))
+        try today.send({ type: "recordToday", kind: "AppointmentItem", level: "DetailedTimeline", minuteOfDay: 720 }, testSender("TabletHost"))
         try shell.unlockVault()
         fixture.status = 503
         const failedPlan = try exit(shell.changeCarePlan("Independent"))
@@ -533,6 +613,7 @@ it.effect(
           assert.strictEqual(Exit.isFailure(failedQuiet), true)
           assert.strictEqual(notifyAfterFailedQuiet.quietHoursActive, false)
           assert.strictEqual(notifyAfterRecoveredQuiet.quietHoursActive, true)
+          assert.strictEqual(fixture.requests.includes(`POST ${ORIGIN}/companion/notifications`), true)
           assert.strictEqual(Exit.isFailure(failedPlan), true)
           assert.strictEqual(todayAfterFailedPlan.careMode, "Collaborative")
           assert.strictEqual(todayAfterFailedPlan.entries.length, 1)
@@ -544,57 +625,97 @@ it.effect(
 )
 
 it.effect(
-  `Pairing transitions NotConnected to Connected, asks again at most once, preserves invite token, sets callsHer and removes this phone (spec/companion/index.md, "Story: Join Margaret's circle")`,
+  `Reactive pairing transitions NotConnected -> Connected, hydrates, registers push token, and removeThisPhone / revokeSession wipe all stores (spec/companion/index.md, "Story: Join Margaret's circle")`,
   () =>
     effect {
       const fixture = enclaveFixture()
-      provide companionApplication({
-        bridge: permissiveNativeBridge(),
-        enclaveLayer: respondingEnclave(fixture),
-      }) {
+      provide companionApplication({ bridge: permissiveNativeBridge(), enclaveLayer: respondingEnclave(fixture) }) {
         const shell = try CompanionShell
-        const sessionStore = (try CompanionSession).store
+        const sessionSvc = try CompanionSession
         const pairing = try PairingMachine
         const circle = try CareCircleMachine
+        const today = try TodayDigestMachine
+        const cal = try SharedCalendarMachine
+        const mediaStore = (try MediaShareStore).store
+        const activityStore = (try ActivityLogStore).store
+        const uiMetaStore = (try UiMetaStore).store
 
-        const beforeSession = sessionStore.get()
+        const beforeSession = try sessionSvc.get()
+        try shell.openInvite("JOIN42")
+        try shell.cancelPairing()
+        const afterCancel = (try pairing.get()).stage
+
+        try shell.openInvite("JOIN42")
+        try shell.joinCircle()
+        try shell.storeCallingPhoto("photo-hash-1")
+        try pairing.send({ type: "seniorAnswerJoin", yes: false }, testSender("SeniorTablet"))
+        try shell.askAgainToJoin()
+        const secondAskRefused = try exit(shell.askAgainToJoin())
+        try pairing.send({ type: "seniorAnswerJoin", yes: true }, testSender("SeniorTablet"))
+        try shell.requestPairingNotifications("Mom")
+
+        const pairedSession = try sessionSvc.get()
+        const pairedState = try pairing.get()
+        const circleAfter = try circle.get()
+        const todayHydrated = try today.get()
+        const uiHydrated = try sync(() => uiMetaStore.get())
+
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Cardiology", place: "Heart Clinic", graceTells: true })
+        try shell.sendPhotoOrClip({ title: "Roses", durationSec: 20 })
+        try shell.unlockVault()
+        try shell.readActivityLog()
+
+        try shell.removeThisPhone()
+        const afterRemoveSession = try sessionSvc.get()
+        const afterRemovePairing = try pairing.get()
+        const afterRemoveToday = try today.get()
+        const afterRemoveCal = try cal.get()
+        const afterRemoveMedia = try sync(() => mediaStore.get())
+        const afterRemoveActivity = try sync(() => activityStore.get())
+        const afterRemoveUi = try sync(() => uiMetaStore.get())
+
         try shell.openInvite("JOIN42")
         try shell.joinCircle()
         try shell.skipPairingPhoto()
-        try pairing.send({ type: "seniorAnswerJoin", yes: false }, sentBy("SeniorTablet"))
-        try shell.askAgainToJoin()
-        const secondAskRefused = try exit(shell.askAgainToJoin())
-        try pairing.send({ type: "seniorAnswerJoin", yes: true }, sentBy("SeniorTablet"))
-        try shell.finishPairingNotifications(true, "Mom", "apns-token-1", "ios")
-        const pairedState = try pairing.get()
-        const connectedSession = sessionStore.get()
-        const circleAfter = try circle.get()
-        try pairing.send({ type: "callEndedWithoutPhoto" }, sentBy("EnclaveRelay"))
+        try pairing.send({ type: "seniorAnswerJoin", yes: true }, testSender("SeniorTablet"))
+        try shell.skipPairingNotifications("Mom")
+        const rePairedSession = try sessionSvc.get()
+        try pairing.send({ type: "callEndedWithoutPhoto" }, testSender("EnclaveRelay"))
         const afterNudge = try pairing.get()
-        try shell.removeThisPhone()
-        const removedState = try pairing.get()
-        const disconnectedSession = sessionStore.get()
+        try shell.revokeSession({ source: "EnclaveRelay", verifiedByEnclave: true })
+        const revokedSession = try sessionSvc.get()
 
         try Effect.try(() => {
           assert.strictEqual(beforeSession.kind, "NotConnected")
-          assert.strictEqual(connectedSession.kind, "Connected")
-          assert.strictEqual(disconnectedSession.kind, "NotConnected")
+          assert.strictEqual(afterCancel, "Unpaired")
           assert.strictEqual(fixture.requests[0], `GET ${ORIGIN}/companion/pairing/invite?code=JOIN42`)
           assert.strictEqual(fixture.authHeaders[0], undefined)
           assert.strictEqual(fixture.requests.includes(`POST ${ORIGIN}/companion/push-token`), true)
           assert.strictEqual(Exit.isFailure(secondAskRefused), true)
+          assert.strictEqual(pairedSession.kind, "Connected")
           assert.strictEqual(pairedState.stage, "Paired")
           assert.strictEqual(pairedState.notificationsOn, true)
           assert.strictEqual(callsHerFor(circleAfter, "primary"), "Mom")
+          assert.strictEqual(personOf(circleAfter, "primary").photo.tag, "PhotoRef")
+          assert.strictEqual(todayHydrated.seniorName, "Margaret")
+          assert.strictEqual(uiHydrated.benefitsConnected, true)
+          assert.strictEqual(afterRemoveSession.kind, "NotConnected")
+          assert.strictEqual(afterRemovePairing.stage, "Unpaired")
+          assert.strictEqual(afterRemoveToday.seniorName, "")
+          assert.strictEqual(afterRemoveCal.phase, "NoEvent")
+          assert.deepStrictEqual(afterRemoveMedia.items, [])
+          assert.strictEqual(afterRemoveActivity.records, undefined)
+          assert.strictEqual(afterRemoveUi.benefitsConnected, false)
+          assert.strictEqual(rePairedSession.kind, "Connected")
           assert.strictEqual(afterNudge.photoNudgeCount, 1)
-          assert.strictEqual(removedState.stage, "Unpaired")
+          assert.strictEqual(revokedSession.kind, "NotConnected")
         })
       }
     },
 )
 
 it.effect(
-  `Video call and screen help enforce Face ID takeover, pointer vs tap with coordinates, private screen redaction and Stop sharing (spec/companion/index.md, "Story: Be in a call with Margaret from my phone")`,
+  `Video call and screen help cover mute/cam, withdrawAsk, invitePerson, Leave vs End, Face ID takeover, pointer/tap coords, and giveBackControl (spec/companion/index.md, "Story: Be in a call with Margaret from my phone")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -603,44 +724,65 @@ it.effect(
         const calling = try CallingMachine
 
         try shell.startVideoCall(false, "check-in")
-        try calling.send({ type: "answerCall" }, sentBy("Tablet"))
-        try calling.send({ type: "sfuJoined", who: "senior" }, sentBy("CallServer"))
-        try calling.send({ type: "sfuJoined", who: "susan" }, sentBy("CallServer"))
+        try shell.cancelOutgoingCall()
+        const afterCancel = (try calling.get()).phase
+
+        try shell.startVideoCall(false, "check-in")
+        try calling.send({ type: "answerCall" }, testSender("Tablet"))
+        try calling.send({ type: "sfuJoined", who: "senior" }, testSender("CallServer"))
+        try calling.send({ type: "sfuJoined", who: "susan" }, testSender("CallServer"))
         const liveTwo = try calling.get()
 
+        try shell.setCallMic(false)
+        try shell.setCallCamera(false)
+        try shell.invitePersonToCall("david")
+        try calling.send({ type: "sfuJoined", who: "david" }, testSender("CallServer"))
+        const liveThree = try calling.get()
+
         try shell.askToSeeScreen()
-        try calling.send({ type: "startSharing", viewerIds: ["susan"] }, sentBy("Tablet"))
+        try shell.withdrawScreenAsk()
+        const afterWithdraw = (try calling.get()).sharePhase
+
+        try shell.askToSeeScreen()
+        try calling.send({ type: "startSharing", viewerIds: ["susan"] }, testSender("Tablet"))
         const sharingState = try calling.get()
         const pointStatus = try shell.sendScreenCommand({ kind: "Point", x: 42, y: 68 })
         try shell.takeScreenControl()
         const controlling = try calling.get()
         const tapStatus = try shell.sendScreenCommand({ kind: "Tap", x: 75, y: 20 })
-        try calling.send({ type: "showScreen", kind: "PasswordsScreen" }, sentBy("Tablet"))
+        try shell.giveBackScreenControl()
+        const afterGiveBack = (try calling.get()).controller
+
+        try calling.send({ type: "showScreen", kind: "PasswordsScreen" }, testSender("Tablet"))
         const privateState = try calling.get()
-        try calling.send({ type: "showScreen", kind: "OrdinaryScreen" }, sentBy("Tablet"))
+        try calling.send({ type: "showScreen", kind: "OrdinaryScreen" }, testSender("Tablet"))
         try shell.stopSeeingScreen()
         const afterStop = try calling.get()
         try shell.leaveOrEndCall()
         const endedState = try calling.get()
 
         try Effect.try(() => {
+          assert.strictEqual(afterCancel, "Ended")
           assert.strictEqual(callButtonWords(liveTwo, "susan"), "End")
+          assert.strictEqual(callButtonWords(liveThree, "susan"), "Leave")
+          assert.strictEqual(afterWithdraw, "NotSharing")
           assert.strictEqual(showsFacesScreenSwitch(sharingState, "susan"), true)
           assert.strictEqual(pointStatus, "PointedOnly")
           assert.strictEqual(controlPillWords(controlling, "susan"), "Give back control")
           assert.strictEqual(tapStatus, "AcceptedCommand")
+          assert.strictEqual(afterGiveBack, "senior")
           assert.strictEqual(privateState.videoRedacted, true)
           assert.strictEqual(controlPillWords(privateState, "susan"), "")
           assert.strictEqual(afterStop.sharePhase, "NotSharing")
           assert.strictEqual(afterStop.phase, "Live")
-          assert.strictEqual(endedState.phase, "Ended")
+          assert.strictEqual(endedState.phase, "Live")
         })
       }
     },
 )
 
 it.effect(
-  `ServicesHub co-signs rides, deliveries, home services, bills and configures services and spending limits (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment")`,
+  `ServicesHub co-signs rides, deliveries, home services, BillPayMachine, BenefitsMachine applications, declines, cancels, and visit completion (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -649,11 +791,17 @@ it.effect(
         const rides = try RidesMachine
         const deliveries = try DeliveriesMachine
         const services = try ServicesMachine
-        const cal = try SharedCalendarMachine
+        const billPay = try BillPayMachine
+        const benefits = try BenefitsMachine
         const billStore = (try BillCoSignStore).store
+        const cal = try SharedCalendarMachine
+
+        try shell.updateSpendingLimits({ ridesCents: 4000, deliveryCents: 10000, servicesCents: 12000, askEveryTime: false })
+        const riderPhoneBeforeSetup = (try rides.get()).riderPhone
 
         try shell.setupRideService({ provider: "UberHealth", riderPhone: "MobilePhone", mobility: "Standard" })
         try shell.setupDeliveryStore("Groceries")
+        try shell.setDeliverySubstitution("AskCaregiver")
         try shell.addGroceryStaple("Milk", 7)
         try shell.setupHomeServices("120 Oak St")
         try shell.addTrustedPro("mikes-plumbing")
@@ -694,14 +842,16 @@ it.effect(
             quoteRef: "q-1",
             expiresAt: 500,
           },
-          sentBy("RideOrchestrator"),
+          testSender("RideOrchestrator"),
         )
-        try rides.send({ type: "askCaregiverToBook", id: rideId }, sentBy("SeniorOwner"))
+        try rides.send({ type: "askCaregiverToBook", id: rideId }, testSender("SeniorOwner"))
         try shell.approveRide(rideId)
-        try rides.send({ type: "acceptRequest", id: rideId, vendorRef: "uh-88213" }, sentBy("DriverWebhook"))
+        try rides.send({ type: "acceptRequest", id: rideId, vendorRef: "uh-88213" }, testSender("DriverWebhook"))
         const afterRideBook = try rides.get()
         const bookedRide = afterRideBook.rides.find((item) => item.id === rideId)!
         const afterBookShown = gettingThereFor((try cal.get()).gettingThere, afterRideBook, "Dr. Patel")
+        try shell.cancelRide(rideId)
+        const cancelledRide = (try rides.get()).rides.find((item) => item.id === rideId)!
 
         try deliveries.send(
           {
@@ -716,45 +866,102 @@ it.effect(
             deliveryNote: "Leave by porch",
             clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)("low-sodium"),
           },
-          sentBy("GroceryAgent"),
+          testSender("GroceryAgent"),
         )
-        try deliveries.send({ type: "requestCoSign", id: "order-1" }, sentBy("SeniorOwner"))
+        try deliveries.send({ type: "requestCoSign", id: "order-1" }, testSender("SeniorOwner"))
         try shell.approveOrder("order-1")
         const orderAfter = (try deliveries.get()).orders.find((item) => item.id === "order-1")!
 
-        try services.send({ type: "askForHelp", jobId: "job-1", category: "Plumber", summary: "Fix sink" }, sentBy("SeniorOwner"))
-        try services.send({ type: "checkTrustedPros", jobId: "job-1" }, sentBy("ConciergeAgent"))
-        try services.send({ type: "placeVendorQuoteCall", jobId: "job-1", proId: "mikes-plumbing", source: "TrustedPro" }, sentBy("ConciergeAgent"))
+        try shell.setupDeliveryStore("Meals")
+        try stageReviewableOrder(deliveries, {
+          id: "order-2",
+          kind: "Meals",
+          channel: "MealSite",
+          itemCount: 3,
+          totalCents: 12000,
+        })
+        try shell.declineOrder("order-2")
+        const orderDeclined = (try deliveries.get()).orders.find((item) => item.id === "order-2")!
+
+        try services.send({ type: "askForHelp", jobId: "job-1", category: "Plumber", summary: "Fix sink" }, testSender("SeniorOwner"))
+        try services.send({ type: "checkTrustedPros", jobId: "job-1" }, testSender("ConciergeAgent"))
+        try services.send({ type: "placeVendorQuoteCall", jobId: "job-1", proId: "mikes-plumbing", source: "TrustedPro" }, testSender("ConciergeAgent"))
         try services.send(
           { type: "recordVendorQuote", jobId: "job-1", proId: "mikes-plumbing", priceKind: "FixedPrice", priceCents: 18000, priceHiCents: 18000, slot: 600 },
-          sentBy("ConciergeAgent"),
+          testSender("ConciergeAgent"),
         )
-        try services.send({ type: "requestHireCoSign", jobId: "job-1", proId: "mikes-plumbing" }, sentBy("SeniorOwner"))
+        const prematureHire = try exit(shell.approveHire("job-1", "mikes-plumbing"))
+        try services.send({ type: "requestHireCoSign", jobId: "job-1", proId: "mikes-plumbing" }, testSender("SeniorOwner"))
         const jobBefore = (try services.get()).jobs.find((item) => item.id === "job-1")!
         try shell.approveHire("job-1", "mikes-plumbing")
         const jobAfter = (try services.get()).jobs.find((item) => item.id === "job-1")!
+        try services.send(
+          { type: "recordBookingResult", jobId: "job-1", agreed: true, evidenceRef: "mp-44", newPriceCents: 18000, newSlot: 600 },
+          testSender("ConciergeAgent"),
+        )
+        try shell.markServiceArrived("job-1")
+        try shell.completeServiceVisit("job-1", "inv-9")
+        const jobCompleted = (try services.get()).jobs.find((item) => item.id === "job-1")!
+
+        try billPay.send(
+          {
+            type: "evaluateBill",
+            payeeRef: "city-water",
+            amountCents: 18000,
+            rollingAvgCents: 10000,
+            payeeVerified: false,
+            portalSupported: true,
+            preferDigitalCheck: false,
+            fundingTokenRef: "tok-1",
+          },
+          testSender("BillSystem"),
+        )
+        const billNeeds = billSheetOf(try billPay.get())
+        try shell.approveBill()
+        const billAfter = billSheetOf(try billPay.get())
 
         try shell.stageBillForCoSign({
-          id: "bill-1",
+          id: "bill-staged-1",
           payee: "City Water",
-          title: "Monthly Water Bill",
-          amountCents: 9500,
-          dueLabel: "Due Friday",
+          title: "Monthly Water",
+          amountCents: 18000,
+          dueLabel: "Friday",
           status: "NeedsYourOk",
         })
-        try shell.approveBill("bill-1")
+        try shell.approveBill("bill-staged-1")
+
+        try benefits.send({ type: "setFact", key: "HouseholdSize", value: { tag: "Count", n: 1 } }, testSender("PrimaryInCompanion"))
+        try benefits.send({ type: "setFact", key: "MedicareA", value: { tag: "YesNo", yes: true } }, testSender("PrimaryInCompanion"))
+        try benefits.send({ type: "setFact", key: "MonthlyIncome", value: { tag: "Amount", lo: 120000, hi: 120000 } }, testSender("PrimaryInCompanion"))
+        try benefits.send({ type: "prepareCase", caseId: "case-eh", programId: "extraHelp" }, testSender("PrimaryInCompanion"))
+        const appBefore = applicationSheetOf((try benefits.get()).cases[0]!)
+        try shell.approveApplication("case-eh")
+        const appAfter = applicationSheetOf((try benefits.get()).cases[0]!)
+        try shell.declineApplication("case-eh")
+        const appWithdrawn = (try benefits.get()).cases[0]!.phase
 
         const limits = spendingLimits(try rides.get(), try deliveries.get(), try services.get())
 
         try Effect.try(() => {
+          assert.strictEqual(riderPhoneBeforeSetup, "NoRiderPhone")
           assert.strictEqual(beforeBook, "BookARide")
           assert.strictEqual(rideSheetOf(bookedRide), "Booked")
           assert.strictEqual(afterBookShown, "RideBooked")
+          assert.strictEqual(cancelledRide.phase, "Cancelled")
           assert.strictEqual(orderAfter.phase, "Reviewing")
           assert.strictEqual(orderSheetOf(orderAfter), "WaitingForHerTap")
+          assert.strictEqual(orderDeclined.phase, "Reviewing")
+          assert.strictEqual(orderDeclined.coSignedBy, "NoTap")
+          assert.strictEqual(Exit.isFailure(prematureHire), true)
           assert.strictEqual(sheetShowsAddress(jobBefore.phase, jobBefore.addressReleased), false)
           assert.strictEqual(sheetShowsAddress(jobAfter.phase, jobAfter.addressReleased), true)
           assert.strictEqual(hireSheetOf(jobAfter), "Sending")
+          assert.strictEqual(jobCompleted.phase, "Done")
+          assert.strictEqual(billNeeds, "NeedsYourOk")
+          assert.strictEqual(billAfter, "WaitingForHerTap")
+          assert.strictEqual(appBefore, "NeedsYourOk")
+          assert.strictEqual(appAfter, "WaitingForHerTap")
+          assert.strictEqual(appWithdrawn, "Withdrawn")
           assert.strictEqual(billStore.get().bills[0]?.status, "Approved")
           assert.strictEqual(billStore.get().billLimitCents, 20000)
           assert.strictEqual(limits.ridesCents, 4000)
@@ -766,7 +973,7 @@ it.effect(
 )
 
 it.effect(
-  `Care Circle management, hazard alerts, notification watches, VoIP wakes and media sharing obey spec rules (spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Pair VoIP wakes with Margaret's incoming call"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret")`,
+  `Care Circle, hazards, notification watches, quiet-hours hold/release, lock-screen zero-PHI, VoIP wakes and media sharing (spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Pair VoIP wakes with Margaret's incoming call"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -780,37 +987,64 @@ it.effect(
         try shell.inviteCircleMember({ memberId: "david", name: "David", role: "CaregiverEditor" })
         try shell.revokeCircleMember("david")
         try shell.chooseCallsHer("Mom")
+        try shell.setMyCallingPhoto("susan-photo-1")
+        try shell.offerSeniorPhoto("margaret-photo-1")
 
-        try circle.send({ type: "reportHomeHazard", kind: "GasSmell" }, sentBy("SeniorOwner"))
-        try today.send({ type: "raiseNeed", kind: "HazardNeed", refId: "hazard-1", atMin: 581 }, sentBy("CloudRelay"))
+        try circle.send({ type: "reportHomeHazard", kind: "GasSmell" }, testSender("SeniorOwner"))
+        try today.send({ type: "raiseNeed", kind: "HazardNeed", refId: "hazard-1", atMin: 581 }, testSender("CloudRelay"))
         try notify.send(
           { type: "sendAlertPush", eventId: "ev-home", source: "HomeHazard", atMin: 581, alertNumber: 1, phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("gas") },
-          sentBy("EnclaveNotifier"),
+          testSender("EnclaveNotifier"),
         )
         try shell.confirmAlertPushArrived("ev-home")
         const deliveredLine = alertLine("HomeProblem", alertOf(try circle.get(), "HomeProblem"))
         try shell.closeHomeHazard()
         const closedHazard = homePaused(try circle.get())
 
+        try circle.send({ type: "askSusanForHelp" }, testSender("SeniorOwner"))
+        try shell.closeHelpAlert()
+
+        try shell.setQuietHours(true)
+        try notify.send(
+          { type: "sendAlertPush", eventId: "ev-needs", source: "CoSignWaiting", atMin: 590, alertNumber: 0, phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("") },
+          testSender("EnclaveNotifier"),
+        )
+        const heldDuringQuiet = (try notify.get()).heldPushes.length
+        try shell.setQuietHours(false)
+        const releasedAfterQuiet = (try notify.get()).heldPushes.length
+
+        const lockedFetch = try exit(shell.fetchUnlockedNotificationDetail())
+        try shell.setDeviceUnlocked(true)
+        const unlockedDetail = try shell.fetchUnlockedNotificationDetail()
+        try shell.setDeviceUnlocked(false)
+
         try shell.setMissedReminders(false)
         try shell.setMissedReminders(true)
         try shell.setRideUpdates(true)
         try shell.watchReminder("occ-8am", 480)
-        try notify.send({ type: "advanceServerClock", toMin: 545 }, sentBy("ServerClock"))
-        try notify.send({ type: "reportTabletContact", atMin: 545 }, sentBy("TabletReporter"))
+        try shell.watchReminder("occ-9am", 540)
+        try shell.markReminderAnswered("occ-9am")
+        try notify.send({ type: "advanceServerClock", toMin: 545 }, testSender("ServerClock"))
+        try notify.send({ type: "reportTabletContact", atMin: 545 }, testSender("TabletReporter"))
         try shell.fireReminderWatch("occ-8am")
         try shell.sendVoipCallPush("ev-call", "call-1")
+        try shell.endVoipIncomingCall()
         const notifyAfter = try notify.get()
+        const lockCopy = formatLockScreenCopy("missed_reminder", 480, "Mom")
 
         const overLimitClip = try exit(shell.sendPhotoOrClip({ title: "Too long", durationSec: 181 }))
         const photoId = try shell.sendPhotoOrClip({ title: "Garden roses", durationSec: 45 })
         const beforeConfirmWords = sendWords((try sync(() => mediaStore.get())).items[0]?.tabletReported ?? false)
         try shell.confirmMediaOnTablet(photoId)
         const afterConfirmWords = sendWords((try sync(() => mediaStore.get())).items[0]?.tabletReported ?? false)
+        let firstStationId = ""
         for (let i = 1; i <= 6; i += 1) {
-          try shell.addRadioStation({ name: `Station ${i}`, streamUrl: `https://radio.example/${i}` })
+          const stationId = try shell.addRadioStation({ name: `Station ${i}`, streamUrl: `https://radio.example/${i}` })
+          if (i === 1) firstStationId = stationId
         }
         const seventhStation = try exit(shell.addRadioStation({ name: "Station 7", streamUrl: "https://radio.example/7" }))
+        try shell.removeRadioStation(firstStationId)
+        const stationsAfterRemove = (try sync(() => mediaStore.get())).stations.length
         try shell.sendVideoShow({ title: "Gardening Hour", youtubeUrl: "https://youtu.be/abc123" })
         const circleAfter = try circle.get()
         const todayAfter = try today.get()
@@ -821,13 +1055,19 @@ it.effect(
           assert.strictEqual(personOf(circleAfter, "primary").callsHer, "Mom")
           assert.strictEqual(deliveredLine, "SusanHasYourMessage")
           assert.strictEqual(closedHazard, false)
+          assert.strictEqual(heldDuringQuiet, 1)
+          assert.strictEqual(releasedAfterQuiet, 0)
+          assert.strictEqual(Exit.isFailure(lockedFetch), true)
+          assert.strictEqual(unlockedDetail.includes("Margaret"), true)
           assert.strictEqual(todayAfter.needs.length, 0)
           assert.strictEqual(notifyAfter.queuedPushes.some((p) => p.category === "missed_reminder"), true)
           assert.strictEqual(notifyAfter.queuedPushes.some((p) => p.channel === "VoipPushKit" && p.pairedCallId === "call-1"), true)
+          assert.strictEqual(lockCopy, "Mom hasn't answered her 8 am reminder")
           assert.strictEqual(Exit.isFailure(overLimitClip), true)
           assert.strictEqual(beforeConfirmWords, "Sending…")
           assert.strictEqual(afterConfirmWords, "Sent")
           assert.strictEqual(Exit.isFailure(seventhStation), true)
+          assert.strictEqual(stationsAfterRemove, 5)
           assert.strictEqual(mediaAfter.items.length, 2)
         })
       }
@@ -917,7 +1157,7 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 30)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 31)
             assert.strictEqual(declaredRoutes.size, 59)
             assert.deepStrictEqual(missingRoutes, [])
           })
@@ -1133,15 +1373,15 @@ it.effect(
         try shell.setQuietHoursWindow("21:30", "07:30")
         try shell.sendPhotoOrClip({ title: "Roses", durationSec: 10 })
 
-        try vault.send({ type: "documentListed", docId: "doc-1", status: "ExtractedUnverified" }, sentBy("EnclaveRelay"))
-        try vault.send({ type: "documentChecked", docId: "doc-1" }, sentBy("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "doc-1", status: "ExtractedUnverified" }, testSender("EnclaveRelay"))
+        try vault.send({ type: "documentChecked", docId: "doc-1" }, testSender("EnclaveRelay"))
         try shell.unlockVault()
         try shell.setDocumentSwitches({ docId: "doc-1", familyCanSee: true, graceCanUse: true })
 
         try shell.startVideoCall(false, "check-in")
-        try calling.send({ type: "answerCall" }, sentBy("Tablet"))
-        try calling.send({ type: "sfuJoined", who: "senior" }, sentBy("CallServer"))
-        try calling.send({ type: "sfuJoined", who: "susan" }, sentBy("CallServer"))
+        try calling.send({ type: "answerCall" }, testSender("Tablet"))
+        try calling.send({ type: "sfuJoined", who: "senior" }, testSender("CallServer"))
+        try calling.send({ type: "sfuJoined", who: "susan" }, testSender("CallServer"))
         try shell.leaveOrEndCall()
 
         try shell.setupRideService({ provider: "UberHealth", riderPhone: "MobilePhone", mobility: "Standard" })
@@ -1168,34 +1408,25 @@ it.effect(
         })
         try rides.send(
           { type: "quoteRide", id: rideId, provider: "UberHealth", fareCents: 2500, fareMaxCents: 2800, returnFareCents: 2000, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 500 },
-          sentBy("RideOrchestrator"),
+          testSender("RideOrchestrator"),
         )
-        try rides.send({ type: "askCaregiverToBook", id: rideId }, sentBy("SeniorOwner"))
+        try rides.send({ type: "askCaregiverToBook", id: rideId }, testSender("SeniorOwner"))
         try shell.approveRide(rideId)
 
-        try deliveries.send(
-          {
-            type: "buildReviewableCart",
-            id: "ord-1",
-            kind: "Groceries",
-            channel: "KrogerCart",
-            itemCount: 4,
-            totalCents: 12000,
-            totalKnown: true,
-            restricted: false,
-            deliveryNote: "Porch",
-            clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)(""),
-          },
-          sentBy("GroceryAgent"),
-        )
-        try deliveries.send({ type: "requestCoSign", id: "ord-1" }, sentBy("SeniorOwner"))
+        try stageReviewableOrder(deliveries, {
+          id: "ord-1",
+          kind: "Groceries",
+          channel: "KrogerCart",
+          itemCount: 4,
+          totalCents: 12000,
+        })
         try shell.approveOrder("ord-1")
 
-        try services.send({ type: "askForHelp", jobId: "job-1", category: "Plumber", summary: "Fix pipe" }, sentBy("SeniorOwner"))
-        try services.send({ type: "checkTrustedPros", jobId: "job-1" }, sentBy("ConciergeAgent"))
-        try services.send({ type: "placeVendorQuoteCall", jobId: "job-1", proId: "pro-1", source: "TrustedPro" }, sentBy("ConciergeAgent"))
-        try services.send({ type: "recordVendorQuote", jobId: "job-1", proId: "pro-1", priceKind: "FixedPrice", priceCents: 15000, priceHiCents: 15000, slot: 600 }, sentBy("ConciergeAgent"))
-        try services.send({ type: "requestHireCoSign", jobId: "job-1", proId: "pro-1" }, sentBy("SeniorOwner"))
+        try services.send({ type: "askForHelp", jobId: "job-1", category: "Plumber", summary: "Fix pipe" }, testSender("SeniorOwner"))
+        try services.send({ type: "checkTrustedPros", jobId: "job-1" }, testSender("ConciergeAgent"))
+        try services.send({ type: "placeVendorQuoteCall", jobId: "job-1", proId: "pro-1", source: "TrustedPro" }, testSender("ConciergeAgent"))
+        try services.send({ type: "recordVendorQuote", jobId: "job-1", proId: "pro-1", priceKind: "FixedPrice", priceCents: 15000, priceHiCents: 15000, slot: 600 }, testSender("ConciergeAgent"))
+        try services.send({ type: "requestHireCoSign", jobId: "job-1", proId: "pro-1" }, testSender("SeniorOwner"))
         try shell.approveHire("job-1", "pro-1")
 
         try shell.stageBillForCoSign({

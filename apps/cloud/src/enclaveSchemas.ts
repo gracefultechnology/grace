@@ -121,6 +121,7 @@ const RESOLVED_CLOUD_ENDPOINTS: ReadonlyMap<string, CloudEndpoint> = new Map<str
   ["CloudflareWorkersAi", "CloudflareWorkersAi"],
   ["NonBaaCartesia", "NonBaaCartesia"],
   ["ZoneTwoVendorEndpoint", "ZoneTwoVendorEndpoint"],
+  ["BlooioSms", "BlooioSms"],
 ])
 
 const FORBIDDEN_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
@@ -132,6 +133,25 @@ const FORBIDDEN_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
   "CarrierSystem",
   "CallServer",
   "BenefitsEnclave",
+  "DocEnclavePipeline",
+  "PharmacyObserver",
+  "DriverWebhook",
+  "MerchantObserver",
+  "IdentityProvider",
+  "TicketRouter",
+  "CareCircleRelay",
+  "ConciergeBroker",
+  "BillingBroker",
+  "PushBroker",
+  "EnclaveAttester",
+  "TheftSupport",
+  "ProactiveScheduler",
+  "ReleaseUpdater",
+  "GraceRuntime",
+  "B2bProgramAdmin",
+  "CalleeParty",
+  "ConciergeHuman",
+  "BillSystem",
 ])
 
 const NonBlankText = Schema.NonEmptyString.check(Schema.isPattern(/\S/))
@@ -146,18 +166,29 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const AuditCategorySchema = Schema.Literals(["Phi", "Vault", "RemoteControl", "VoiceCall", "Auth"])
 const AuditResultKindSchema = Schema.Literals(["AllowAudit", "DenyAudit", "ErrorAudit"])
 
-export const AuditAppendBodySchema = Schema.Struct({
-  category: AuditCategorySchema,
-  resultKind: AuditResultKindSchema,
-  actionCode: NonBlankText,
-  rawPayload: Schema.optionalKey(Schema.String),
-  sealBatch: Schema.optionalKey(Schema.Boolean),
-})
+export const AuditAppendBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("extendRetention"),
+    targetDays: PositiveInt,
+  }),
+  Schema.Struct({
+    category: AuditCategorySchema,
+    resultKind: AuditResultKindSchema,
+    actionCode: NonBlankText,
+    rawPayload: Schema.optionalKey(Schema.String),
+    sealBatch: Schema.optionalKey(Schema.Boolean),
+  }),
+])
 
-export const PhiRouteBodySchema = Schema.Struct({
-  endpoint: NonBlankText,
-  targetHousehold: Schema.optionalKey(PositiveInt),
-})
+export const PhiRouteBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("rotateHdek"),
+  }),
+  Schema.Struct({
+    endpoint: NonBlankText,
+    targetHousehold: Schema.optionalKey(PositiveInt),
+  }),
+])
 
 const ZoneTwoVendorSchema = Schema.Literals([
   "StripeVendor",
@@ -356,6 +387,10 @@ export const ConciergeVoiceBodySchema = Schema.Union([
     consentChoice: ConsentStateSchema,
   }),
   Schema.Struct({
+    action: Schema.Literal("inbound"),
+    inboundKind: InboundKindSchema,
+  }),
+  Schema.Struct({
     action: Schema.Literal("enterHoldMonitor"),
   }),
   Schema.Struct({
@@ -366,15 +401,11 @@ export const ConciergeVoiceBodySchema = Schema.Union([
     action: Schema.Literal("resumeFromHold"),
   }),
   Schema.Struct({
-    action: Schema.Literal("bridgeWarmConference"),
-    participantRef: NonBlankText,
-  }),
-  Schema.Struct({
     action: Schema.Literal("escalateCallToHuman"),
   }),
   Schema.Struct({
-    action: Schema.Literal("inbound"),
-    inboundKind: InboundKindSchema,
+    action: Schema.Literal("bridgeWarmConference"),
+    participantRef: NonBlankText,
   }),
   Schema.Struct({
     action: Schema.Literal("voicemail"),
@@ -471,7 +502,7 @@ export const ConciergeRidesBodySchema = Schema.Union([
     travelMin: NonNegativeInt,
     returnMode: ReturnModeSchema,
     returnAtMin: NonNegativeInt,
-    driverNote: NonBlankText,
+    driverNote: Schema.String,
     medicalNote: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
@@ -680,7 +711,7 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
     newSlot: NonNegativeInt,
   }),
   Schema.Struct({ action: Schema.Literal("markArrived"), jobId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("completeService"), jobId: NonBlankText, invoiceRef: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("completeService"), jobId: NonBlankText, invoiceRef: Schema.String }),
   Schema.Struct({ action: Schema.Literal("reportNoShow"), jobId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("offerOtherPrices"), jobId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("cancelService"), jobId: NonBlankText }),
@@ -710,6 +741,18 @@ export const CompanionSyncBodySchema = Schema.Struct({
   expectedRevision: Schema.optionalKey(NonNegativeInt),
   data: Schema.Record(Schema.String, Schema.Unknown),
 })
+
+export const CompanionPairingBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("lookupInvite"),
+    code: NonBlankText,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("lookupInvite"),
+    data: Schema.Struct({ code: NonBlankText }),
+  }),
+  CompanionSyncBodySchema,
+])
 
 export const CompanionPushTokenBodySchema = Schema.Struct({
   deviceId: NonBlankText,
@@ -854,8 +897,8 @@ export const DocumentActionBodySchema = Schema.Union([
     documentId: NonBlankText,
     visibilityScope: DocVisibilityScopeSchema,
     allowAgentContext: Schema.Boolean,
-    allowExternalCall: Schema.Boolean,
-    highSensitivity: Schema.Boolean,
+    allowExternalCall: Schema.optionalKey(Schema.Boolean),
+    highSensitivity: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     action: Schema.Literal("grantStepUpLease"),
@@ -888,6 +931,7 @@ export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBi
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema)
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema)
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
+export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema)
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema)
 export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema)
 export const decodeWellnessBody = Schema.decodeUnknownOption(WellnessBodySchema)

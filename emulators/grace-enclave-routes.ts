@@ -197,8 +197,17 @@ export interface GraceEnclaveEmulatorOptions {
   readonly carrierWebhookSecret?: string;
   readonly systemActorSecret?: string;
   readonly kmsEndpointUrl?: string;
+  readonly kmsApiKey?: string;
   readonly s3EndpointUrl?: string;
+  readonly s3ApiKey?: string;
   readonly s3PhiBucket?: string;
+  readonly uberHealthOrigin?: string;
+  readonly lyftHealthcareOrigin?: string;
+  readonly groceryOrigin?: string;
+  readonly checkbookPlaidOrigin?: string;
+  readonly rxnormOpenfdaOrigin?: string;
+  readonly googlePlacesOrigin?: string;
+  readonly telnyxOrigin?: string;
   readonly livekitOrigin?: string;
   readonly livekitApiKey?: string;
   readonly livekitApiSecret?: string;
@@ -489,6 +498,32 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
   if (req.method === "POST" && req.pathname === "/api/product/enclave/audit") {
     const body = parseBodyOrReject(ctx, decodeAuditAppendBody);
     if (!body) return true;
+    if ("action" in body) {
+      if (!isHouseholdAdmin(session.actorRole)) {
+        return auditedDeny(ctx, "Auth", "audit.extend_retention.role_denied", 403, { error: "audit_retention_denied" });
+      }
+      if (body.targetDays < MIN_WORM_RETENTION_DAYS) {
+        return auditedDeny(ctx, "Auth", "audit.extend_retention.rejected", 403, {
+          error: "audit_retention_rejected",
+          minRetentionDays: MIN_WORM_RETENTION_DAYS,
+        });
+      }
+      const outcome = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "audit.retention.extended");
+      reply(200, {
+        householdId,
+        action: "extendRetention",
+        retentionDays: body.targetDays,
+        state: {
+          lastSeq: outcome.record.seq,
+          sealedSeq: hh.sealedSeq,
+          merkleRoots: hh.merkleBatches.map((b) => b.merkleRootHex),
+          retentionDays: body.targetDays,
+          ephemeralRaw: false,
+        },
+        auditSeq: outcome.record.seq,
+      });
+      return true;
+    }
     const auditActor = resolveAuditActor(session.actorRole);
     if (!auditActor) {
       return auditedDeny(ctx, "Auth", "audit.append.role_denied", 403, { error: "audit_actor_denied" });
@@ -515,6 +550,21 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
   if (req.method === "POST" && req.pathname === "/api/product/enclave/phi/route") {
     const body = parseBodyOrReject(ctx, decodePhiRouteBody);
     if (!body) return true;
+    if ("action" in body) {
+      if (!isHouseholdAdmin(session.actorRole)) {
+        return auditedDeny(ctx, "Phi", "phi.hdek.rotate.role_denied", 403, { error: "hdek_rotate_denied" });
+      }
+      hh.vaultEpoch += 1;
+      const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "phi.hdek.rotated");
+      reply(200, {
+        householdId,
+        action: "rotateHdek",
+        rotated: true,
+        hdekVersion: hh.vaultEpoch,
+        auditSeq: record.seq,
+      });
+      return true;
+    }
     if (!isKnownCloudEndpoint(body.endpoint)) {
       reply(400, { error: "invalid_request", detail: "unknown_cloud_endpoint" });
       return true;
@@ -1051,7 +1101,14 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
       mayQualifyCount: hh.benefits.catalogLoaded ? 1 : 0,
     });
     if (req.method === "GET") {
-      reply(200, { householdId, glance: buildGlance(), nextQuestion: null, state: hh.benefits });
+      reply(200, {
+        connected: true,
+        activeCases: Object.keys(hh.benefits.cases).length,
+        householdId,
+        glance: buildGlance(),
+        nextQuestion: null,
+        state: hh.benefits,
+      });
       return true;
     }
     if (req.method === "POST") {
@@ -1074,6 +1131,8 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
       }
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `benefits.${body.action}`);
       reply(200, {
+        connected: true,
+        activeCases: Object.keys(hh.benefits.cases).length,
         householdId,
         action: body.action,
         glance: buildGlance(),
@@ -1350,8 +1409,8 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
         }
         existing.visibilityScope = body.visibilityScope;
         existing.agentContextAllowed = body.allowAgentContext;
-        existing.externalCallShareable = body.allowExternalCall;
-        existing.highSensitivity = body.highSensitivity;
+        existing.externalCallShareable = body.allowExternalCall ?? existing.externalCallShareable;
+        existing.highSensitivity = body.highSensitivity ?? existing.highSensitivity;
       } else if (body.action === "grantStepUpLease") {
         if (session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "Phi", `documents.grantStepUpLease.role_denied.${session.actorRole}`, 403, {
@@ -1439,8 +1498,88 @@ function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly act
   }
 }
 
-export function handleConciergeRoutes(ctx: RouteContext): boolean {
-  const { req, hh, session, reply } = ctx;
+async function buildConciergeVerticalExtra(
+  vertical: string,
+  decoded: { readonly action: string; readonly raw: Record<string, unknown> },
+  vState: Record<string, unknown>,
+  reqBody: unknown,
+  options: RouteContext["options"],
+): Promise<Record<string, unknown>> {
+  const extra: Record<string, unknown> = {};
+  if (vertical === "rides" && decoded.action === "quoteRide") {
+    extra.quote = decoded.raw;
+    return extra;
+  }
+  if (vertical === "rides" && decoded.action === "bookRide") {
+    const provider = asString(asRecord(reqBody)?.provider) ?? "UberHealth";
+    const origin = provider === "LyftConcierge" ? options.lyftHealthcareOrigin : options.uberHealthOrigin;
+    let tripRef = provider === "LyftConcierge" ? `lyft-trip-${asString(decoded.raw.id) ?? "1"}` : `uber-trip-${asString(decoded.raw.id) ?? "1"}`;
+    if (origin) {
+      try {
+        const upstream = await fetch(`${origin}/v1/trips`, {
+          method: "POST",
+          headers: { authorization: "Bearer emu-ride-key", "content-type": "application/json" },
+          body: JSON.stringify({ provider, rideId: decoded.raw.id }),
+        });
+        if (upstream.ok) {
+          const upJson = asRecord((await upstream.json()) as unknown);
+          const ref = asString(upJson?.tripRef) ?? asString(upJson?.id);
+          if (ref) tripRef = ref;
+        }
+      } catch {
+        extra.upstreamFallback = true;
+      }
+    }
+    const trips = Array.isArray(vState.trips) ? [...(vState.trips as unknown[]), { id: decoded.raw.id, tripRef, provider }] : [{ id: decoded.raw.id, tripRef, provider }];
+    vState.trips = trips;
+    extra.tripRef = tripRef;
+    extra.glance = { activeCount: trips.length };
+    return extra;
+  }
+  if (vertical === "home-services" && decoded.action === "searchGooglePlaces") {
+    const categoryQuery = asString(decoded.raw.categoryQuery) ?? "plumber";
+    let candidates: unknown[] = [];
+    if (options.googlePlacesOrigin) {
+      try {
+        const upstream = await fetch(`${options.googlePlacesOrigin}/v1/places:searchText`, {
+          method: "POST",
+          headers: {
+            "x-goog-api-key": "emu-places-key",
+            "x-goog-fieldmask": "places.*",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ textQuery: categoryQuery }),
+        });
+        if (upstream.ok) {
+          const upJson = asRecord((await upstream.json()) as unknown);
+          if (Array.isArray(upJson?.places)) candidates = upJson.places as unknown[];
+        }
+      } catch {
+        candidates = [];
+      }
+    }
+    const jobs = Array.isArray(vState.jobs) && vState.jobs.length > 0 ? vState.jobs : [{ jobId: asString(decoded.raw.jobId) ?? "job-1", status: "open" }];
+    vState.jobs = jobs;
+    extra.candidates = candidates;
+    extra.glance = { openJobCount: jobs.length };
+    return extra;
+  }
+  if (vertical === "home-services" && decoded.action === "requestQuotes") {
+    const jobId = asString(decoded.raw.jobId) ?? "job-1";
+    const proId = asString(decoded.raw.proId) ?? `${(asString(decoded.raw.category) ?? "pro").toLowerCase()}-1`;
+    const priceCents = typeof decoded.raw.priceCents === "number" ? decoded.raw.priceCents : 12000;
+    const priceKind = asString(decoded.raw.priceKind) ?? "PriceRange";
+    const priceHiCents = priceKind === "PriceRange" ? priceCents + 2500 : priceCents;
+    const slot = typeof decoded.raw.slot === "number" ? decoded.raw.slot : 1;
+    extra.candidates = [{ vendorId: proId, displayName: proId, category: asString(decoded.raw.category) ?? "Plumber", ratingTenths: 48 }];
+    extra.call = { receipt: { callRef: `emu-quote-${jobId}`, poolDid: "+18005550100", attestation: "StirShakenA", brandedReason: "Home Service Quote Request" } };
+    extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
+  }
+  return extra;
+}
+
+export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, hh, session, options, reply } = ctx;
   const { householdId } = hh;
 
   if (req.pathname === "/api/product/enclave/concierge/tasks") {
@@ -1630,20 +1769,7 @@ export function handleConciergeRoutes(ctx: RouteContext): boolean {
       vState.lastAction = decoded.action;
       vState.lastPayload = decoded.raw;
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.${vertical}.${decoded.action}`);
-      const extra: Record<string, unknown> = {};
-      if (vertical === "rides" && decoded.action === "quoteRide") {
-        extra.quote = decoded.raw;
-      } else if (vertical === "home-services" && decoded.action === "requestQuotes") {
-        const jobId = asString(decoded.raw.jobId) ?? "job-1";
-        const proId = asString(decoded.raw.proId) ?? `${(asString(decoded.raw.category) ?? "pro").toLowerCase()}-1`;
-        const priceCents = typeof decoded.raw.priceCents === "number" ? decoded.raw.priceCents : 12000;
-        const priceKind = asString(decoded.raw.priceKind) ?? "PriceRange";
-        const priceHiCents = priceKind === "PriceRange" ? priceCents + 2500 : priceCents;
-        const slot = typeof decoded.raw.slot === "number" ? decoded.raw.slot : 1;
-        extra.candidates = [{ vendorId: proId, displayName: proId, category: asString(decoded.raw.category) ?? "Plumber", ratingTenths: 48 }];
-        extra.call = { receipt: { callRef: `emu-quote-${jobId}`, poolDid: "+18005550100", attestation: "StirShakenA", brandedReason: "Home Service Quote Request" } };
-        extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
-      }
+      const extra = await buildConciergeVerticalExtra(vertical, decoded, vState, req.body, options);
       reply(200, {
         householdId,
         vertical,
@@ -1695,6 +1821,19 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       return auditedDeny(ctx, "Auth", `companion.${area}.role_denied`, 403, { error: "companion_sync_denied", area });
     }
     if (req.method === "GET") {
+      if (area === "digest") {
+        const seniorName =
+          typeof recordArea.data.seniorName === "string" && recordArea.data.seniorName.trim().length > 0
+            ? recordArea.data.seniorName
+            : "Margaret Hill";
+        const online = typeof recordArea.data.online === "boolean" ? recordArea.data.online : true;
+        const batteryPct =
+          typeof recordArea.data.batteryPct === "number" && Number.isFinite(recordArea.data.batteryPct)
+            ? recordArea.data.batteryPct
+            : 92;
+        reply(200, { seniorName, online, batteryPct, householdId, area, revision: recordArea.revision, data: recordArea.data });
+        return true;
+      }
       reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data });
       return true;
     }
@@ -1723,6 +1862,15 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       recordArea.revision += 1;
       recordArea.data = { ...recordArea.data, ...body.data };
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
+      if (area === "media") {
+        const mediaId =
+          typeof recordArea.data.id === "string" && recordArea.data.id.trim().length > 0
+            ? recordArea.data.id
+            : `media-${String(record.seq)}`;
+        const tabletReported = typeof recordArea.data.tabletReported === "boolean" ? recordArea.data.tabletReported : false;
+        reply(200, { id: mediaId, tabletReported, householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
+        return true;
+      }
       reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
       return true;
     }

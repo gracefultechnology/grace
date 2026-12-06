@@ -7,60 +7,35 @@ import {
   isSafePathSegmentId,
 } from "@repo/concierge"
 import { detectPhiLeak } from "@repo/platform"
+import {
+  Schemas as EnclaveSchemas,
+  declassifyTelnyxApiKeyPresent,
+  type SecretTelnyxApiKey,
+} from "../gen/cloud__enclave.effect.vibe"
+import { postTelnyxBaaJson } from "./enclave/telnyx.egress.vibe"
 import { type EnclaveEnv, decodeTelnyxCallControlResponse } from "./enclaveSchemas.ts"
 
-module node {
-  import { isAllowedProviderUrl } from "@repo/concierge"
-
-  export interface BaaVoiceHttpConfig {
-    readonly apiUrl: string
-    readonly apiKey: string
-    readonly connectionId: string
-    readonly voice: string
-  }
-
-  const TELNYX_HTTP_TIMEOUT_MS = 5_000
-
-  /** @throws {Error} */
-  export async function postTelnyxBaaJson(
-    config: BaaVoiceHttpConfig,
-    endpointPath: string,
-    payload: Readonly<Record<string, unknown>>,
-  ): Promise<unknown> {
-    const target = new URL(endpointPath, config.apiUrl)
-    if (!isAllowedProviderUrl(target)) {
-      throw new Error("Telnyx BAA endpoint must use HTTPS or loopback HTTP")
-    }
-    const response = await fetch(target, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${config.apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(payload),
-      redirect: "error",
-      signal: AbortSignal.timeout(TELNYX_HTTP_TIMEOUT_MS),
-    })
-    if (!response.ok) {
-      throw new Error(`Telnyx BAA API returned HTTP ${String(response.status)}`)
-    }
-    const parsed: unknown = await response.json()
-    if (typeof parsed !== "object" || parsed === null) {
-      throw new Error("Telnyx BAA API returned non-object JSON payload")
-    }
-    return parsed
-  }
+interface BaaVoiceHttpConfig {
+  readonly apiUrl: string
+  readonly apiKey: SecretTelnyxApiKey
+  readonly connectionId: string
+  readonly voice: string
 }
 
-import { postTelnyxBaaJson, type BaaVoiceHttpConfig } from node
+function parseTelnyxApiKey(raw: string | undefined): SecretTelnyxApiKey | undefined {
+  const trimmed = raw?.trim() ?? ""
+  if (trimmed.length === 0) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(EnclaveSchemas.SecretTelnyxApiKey)(trimmed))
+  return decoded !== undefined && declassifyTelnyxApiKeyPresent(decoded) ? decoded : undefined
+}
 
 function resolveBaaVoiceConfig(env: EnclaveEnv): BaaVoiceHttpConfig | undefined {
   if (env.TELNYX_BAA_EXECUTED !== "true") return undefined
   const apiUrl = env.TELNYX_BAA_API_URL?.trim() ?? ""
-  const apiKey = env.TELNYX_BAA_API_KEY?.trim() ?? ""
+  const apiKey = parseTelnyxApiKey(env.TELNYX_BAA_API_KEY)
   const connectionId = env.TELNYX_CONNECTION_ID?.trim() ?? ""
   const parsedUrl = URL.parse(apiUrl)
-  if (parsedUrl === null || !isAllowedProviderUrl(parsedUrl) || apiKey.length === 0 || connectionId.length === 0) return undefined
+  if (parsedUrl === null || !isAllowedProviderUrl(parsedUrl) || apiKey === undefined || connectionId.length === 0) return undefined
   return {
     apiUrl,
     apiKey,
@@ -88,15 +63,7 @@ effect function callTelnyx(
   payload: Readonly<Record<string, unknown>>,
 ) {
   const config = try requireVoiceConfig(env, operation)
-  const response = try tryPromise({
-    try: () => postTelnyxBaaJson(config, endpointPath, payload),
-    catch: (cause) =>
-      new ProviderBoundaryError({
-        provider: "TelnyxBaaVoiceProvider",
-        operation,
-        reason: cause instanceof Error ? cause.message : String(cause),
-      }),
-  })
+  const response = try postTelnyxBaaJson(operation, config.apiUrl, config.apiKey, endpointPath, payload)
   return { config, response }
 }
 
@@ -116,6 +83,8 @@ export function makeBaaOutboundVoiceProvider(env: EnclaveEnv) {
         connection_id: config.connectionId,
         from: req.poolDid,
         to: req.destinationRef,
+        branded_reason: reason,
+        record: "none",
       })
       const decoded = decodeTelnyxCallControlResponse(response)
       if (Option.isNone(decoded)) {

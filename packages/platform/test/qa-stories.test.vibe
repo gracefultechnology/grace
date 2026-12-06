@@ -1,26 +1,24 @@
-// spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
+// spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
 import { assert, it } from "@effect/vitest"
 import {
   DeviceHardeningService,
+  NonSamdGuardrailService,
+  PhiEnclaveService,
+  WellnessRhythmService,
+  ZoneTwoScrubberService,
   deviceHardeningLive,
   hasDetectedPhi,
+  nonSamdGuardrailLive,
+  phiEnclaveLive,
   sealPhiField,
   verifyAttestationCheck,
+  wellnessRhythmLive,
   zoneTwoAllowRules,
+  zoneTwoScrubberLive,
 } from "../src/index.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
-import {
-  deviceHardeningDriverLayer,
-  nonSamdDriverLayer,
-  phiEnclaveDriverLayer,
-  receiveDeviceHardeningDriver,
-  receiveNonSamdDriver,
-  receivePhiEnclaveDriver,
-  receiveZoneTwoDriver,
-  zoneTwoDriverLayer,
-} from "../src/receipts.vibe"
 
-it.effect('ZoneTwoAllowRule instances and declassifyPhiDetected enforce non-PHI allowlists across all 6 vendors (spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields")', () => effect {
+it.effect('ZoneTwoScrubberService enforces ZoneTwoAllowRule allowlists and blocks unlisted fields (spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields")', () => effect {
   const cleanPhi = sealPhiField("")
   const dirtyPhi = sealPhiField("lisinopril_10mg")
   try Effect.try(() => {
@@ -29,23 +27,30 @@ it.effect('ZoneTwoAllowRule instances and declassifyPhiDetected enforce non-PHI 
     assert.strictEqual(hasDetectedPhi(cleanPhi), false)
     assert.strictEqual(hasDetectedPhi(dirtyPhi), true)
   })
-  provide zoneTwoDriverLayer {
-    const cleanStep = try receiveZoneTwoDriver(
-      { type: "dispatchZoneTwo", vendor: "StripeVendor", fieldKind: "OpaqueHouseholdIdField", publicValue: "hh_opaque_01", attachedPhi: "" },
-      "BillingBroker",
-    )
-    const blockedStep = try receiveZoneTwoDriver(
-      { type: "blockZoneTwo", vendor: "StripeVendor", fieldKind: "UnlistedCustomField", publicValue: "hh_opaque_01", attachedPhi: "" },
-      "BillingBroker",
-    )
+  provide zoneTwoScrubberLive() {
+    const scrubber = try ZoneTwoScrubberService
+    const cleanStep = try scrubber.scrubAndProject({
+      vendor: "StripeVendor",
+      fieldKind: "OpaqueHouseholdIdField",
+      rawPayload: { householdId: "hh_opaque_01", planCode: "grace_family_monthly" },
+      by: sentBy("BillingBroker"),
+    })
+    const blockedStep = try scrubber.scrubAndProject({
+      vendor: "StripeVendor",
+      fieldKind: "UnlistedCustomField",
+      rawPayload: { householdId: "hh_opaque_01", notes: "takes lisinopril" },
+      by: sentBy("BillingBroker"),
+    })
     try Effect.try(() => {
-      assert.strictEqual(cleanStep.receipts.length, 1)
-      assert.strictEqual(blockedStep.receipts.length, 1)
+      assert.strictEqual(cleanStep.projected.ok, true)
+      assert.strictEqual(cleanStep.step.state.lastDecision, "DispatchedClean")
+      assert.strictEqual(blockedStep.projected.ok, false)
+      assert.strictEqual(blockedStep.step.state.blockedCount, 1)
     })
   }
 })
 
-it.effect('ValidAttestation brand gates platform mTLS leases and files attestation-verified receipts (spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic")', () => effect {
+it.effect('DeviceHardeningService rejects unverified attestations and issues attested mTLS leases (spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic")', () => effect {
   const validAosp = verifyAttestationCheck({ devPlatform: "AospGraceTablet", att: "AospKeyAttestAvbVerified", avbOk: true })
   const invalidAosp = verifyAttestationCheck({ devPlatform: "AospGraceTablet", att: "AospKeyAttestAvbVerified", avbOk: false })
   try Effect.try(() => {
@@ -54,29 +59,64 @@ it.effect('ValidAttestation brand gates platform mTLS leases and files attestati
   })
   provide deviceHardeningLive() {
     const dev = try DeviceHardeningService
+    const rejected = dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: false, by: sentBy("EnclaveAttester") }) catch (err) => err._tag
     const leased = try dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: true, by: sentBy("EnclaveAttester") })
-    try Effect.try(() => assert.strictEqual(leased.state.mtlsLeaseActive, true))
-  }
-  provide deviceHardeningDriverLayer {
-    const leased = try receiveDeviceHardeningDriver({ type: "issueAttestedLease", att: "AospKeyAttestAvbVerified", avbOk: true }, "EnclaveAttester")
-    const wiped = try receiveDeviceHardeningDriver({ type: "destroyHardwareKeystore" }, "PrimaryAdmin")
+    const wiped = try dev.destroyHardwareKeystore(sentBy("PrimaryAdmin"))
     try Effect.try(() => {
-      assert.strictEqual(leased.receipts.length, 1)
-      assert.strictEqual(wiped.receipts.length, 1)
+      assert.strictEqual(rejected, "Rejected")
+      assert.strictEqual(leased.state.mtlsLeaseActive, true)
+      assert.strictEqual(wiped.state.keystoreDestroyed, true)
     })
   }
 })
 
-it.effect('PHI enclave and non-SaMD drivers file receipts on PHI access and clinical output blocks (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries")', () => effect {
-  provide phiEnclaveDriverLayer {
-    const accessed = try receivePhiEnclaveDriver(
-      { type: "accessPhi", rlsHousehold: 1, kmsHousehold: 1, endpoint: "AwsBedrockZdr", baaExecuted: true },
-      "HouseholdMember",
-    )
-    try Effect.try(() => assert.strictEqual(accessed.receipts.length, 1))
+it.effect('PhiEnclaveService, NonSamdGuardrailService, and WellnessRhythmService enforce domain rules end to end (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
+  provide phiEnclaveLive() {
+    const enclave = try PhiEnclaveService
+    const accessed = try enclave.admitPhiRoute({
+      rlsHousehold: 1,
+      kmsHousehold: 1,
+      endpoint: "AwsBedrockZdr",
+      baaExecuted: true,
+      by: sentBy("HouseholdMember"),
+    })
+    try enclave.requestDeletion(1, sentBy("CaregiverAdmin"))
+    const purgedDenialTag = (effect {
+      try enclave.admitPhiRoute({
+        rlsHousehold: 1,
+        kmsHousehold: 1,
+        endpoint: "AwsBedrockZdr",
+        baaExecuted: true,
+        by: sentBy("HouseholdMember"),
+      })
+      return "Succeeded"
+    }) catch (err) => err._tag
+    const afterPurged = try enclave.state()
+    try Effect.try(() => {
+      assert.strictEqual(accessed.state.routedPhiCount, 1)
+      assert.strictEqual(purgedDenialTag, "PhiRouteDenied")
+      assert.strictEqual(afterPurged.deniedRouteCount, 1)
+    })
   }
-  provide nonSamdDriverLayer {
-    const blocked = try receiveNonSamdDriver({ type: "blockForbiddenOutput", outputKind: "ClinicalDiagnosisLabel" }, "GraceRuntime")
-    try Effect.try(() => assert.strictEqual(blocked.receipts.length, 1))
+  provide nonSamdGuardrailLive() {
+    const guard = try NonSamdGuardrailService
+    const blocked = try guard.evaluateAndEmit({
+      queryText: "Do I have pneumonia?",
+      proposedKind: "ClinicalDiagnosisLabel",
+      by: sentBy("GraceRuntime"),
+    })
+    try Effect.try(() => {
+      assert.strictEqual(blocked.outcome, "blocked")
+      assert.strictEqual(blocked.step.state.blockedCount, 1)
+    })
+  }
+  provide wellnessRhythmLive() {
+    const wellness = try WellnessRhythmService
+    const offered = try wellness.offerCheckIn(sentBy("ProactiveScheduler"))
+    const opened = try wellness.openModule("RadioAndMusicModule", sentBy("SeniorParticipant"))
+    try Effect.try(() => {
+      assert.strictEqual(offered.state.checkInsToday, 1)
+      assert.strictEqual(opened.state.activeModule, "RadioAndMusicModule")
+    })
   }
 })

@@ -7,21 +7,55 @@ import { Machine, Schemas, instances, machine } from "../../gen/cloud__enclave.e
 import { verifyCarrierWebhookSecret } from "../../src/enclave/carrierAuth.egress.vibe"
 import { createHttpCryptoShredPort } from "../../src/enclave/cryptoShred.egress.vibe"
 import { enclaveCallerDigest, withEnclaveSessionBearer } from "../../src/enclave/session.egress.vibe"
+import { verifyEnclaveSystemSecret } from "../../src/enclave/systemAuth.egress.vibe"
+import { postTelnyxBaaJson } from "../../src/enclave/telnyx.egress.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
-import { jsonResponse } from "../../src/enclaveRequest.ts"
-import { NoEnclaveRoute, admitEnclaveRoute, enclaveMutationRoutes, handleEnclaveRequest } from "../../src/enclaveRoutes.vibe"
+import { jsonResponse, sessionToken } from "../../src/enclaveRequest.ts"
+import { NoEnclaveRoute, admitEnclaveRoute, enclaveMutationRoutes, handleEnclaveRequest, handleEnclaveRequestWithGateway } from "../../src/enclaveRoutes.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory, revokeGraceAppCloudReads, setGraceAppCredential } from "../../src/graceMigrations.vibe"
 import { NotThisSender } from "../../src/kinds/endpoint.vibe"
 import { createStoreEnclaveDbClient } from "../../src/server.vibe"
 
 module node {
+  import http from "node:http"
+
+  /** @throws {never} */
+  export async function startEgressEchoServer() {
+    const seenAuth: string[] = []
+    const seenBodies: unknown[] = []
+    const server = http.createServer(async (req, res) => {
+      const parts: Buffer[] = []
+      for await (const part of req) {
+        parts.push(Buffer.isBuffer(part) ? part : Buffer.from(String(part)))
+      }
+      seenAuth.push(req.headers.authorization ?? "")
+      const raw = Buffer.concat(parts).toString("utf8")
+      if (raw.length > 0) {
+        try { seenBodies.push(JSON.parse(raw) as unknown) } catch { seenBodies.push(raw) }
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { call_control_id: "cc-1" } }))
+    })
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve) })
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      url: `http://127.0.0.1:${String(port)}`,
+      seenAuth,
+      seenBodies,
+      close: () => {
+        server.close()
+        server.closeAllConnections()
+      },
+    }
+  }
+
   /** @throws {never} */
   export function xmlResponse(status: number, body: string): Response {
     return new Response(body, { status, headers: { "content-type": "application/xml" } })
   }
 }
 
-import { xmlResponse } from node
+import { startEgressEchoServer, xmlResponse } from node
 
 const household = "hh_schema"
 const member = { account: "acc_schema_primary", householdId: household }
@@ -92,8 +126,18 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       }
       try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
 
-      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_grace_pass7_hardening.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
       try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
+      try expectDeep(
+        try run("SELECT proname FROM pg_proc WHERE proname = 'app_current_break_glass_active'"),
+        [],
+      )
+      const legacyConstraintsBlocked = [
+        try exit(run("INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ('hh_old_a', 'legacy_resp', 'EmergencyResponder', 'ActiveMember', 'test', 'acc_legacy_resp')")),
+        try exit(run("INSERT INTO grace_audit_log (household_id, seq, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex) VALUES ('hh_old_a', 99, 'BreakGlass', 'AllowAudit', 'AuditSenior', 'legacy', 'now', repeat('0', 64), repeat('a', 64))")),
+        try exit(run("INSERT INTO grace_audit_log (household_id, seq, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex) VALUES ('hh_old_a', 100, 'Auth', 'AllowAudit', 'AuditResponder', 'legacy', 'now', repeat('0', 64), repeat('b', 64))")),
+      ]
+      try expectDeep(legacyConstraintsBlocked.map(Exit.isFailure), [true, true, true])
       try expectDeep(
         try run("SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS forced FROM pg_class WHERE relname LIKE 'grace\\_%' AND relkind = 'r'"),
         [{ forced: true }],
@@ -105,6 +149,11 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
           try runAs("EnclaveSystem", "hh_old_a", "SELECT indexed_for_rag, agent_context_allowed FROM grace_documents"),
         ],
         [[{ num: 1 }], [{ num: 2 }], [{ indexed_for_rag: false, agent_context_allowed: false }]],
+      )
+      try run("INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'quarantined_row', 'GeneralDocument', 'SeniorAndCaregiver', 'QuarantinedSecret', decode('deadbeef','hex')), ('hh_old_a', 'archived_row', 'GeneralDocument', 'SeniorAndCaregiver', 'ArchivedDoc', decode('deadbeef','hex'))")
+      try expectDeep(
+        (try runAs("SeniorOwner", "hh_old_a", "SELECT document_id FROM grace_documents ORDER BY document_id")).map((r) => r.document_id),
+        ["doc"],
       )
 
       const badCredential = try exit(setGraceAppCredential("postgres://grace_owner:secret@db/grace"))
@@ -233,21 +282,60 @@ describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (sp
       assert.deepStrictEqual(unmodeled, [])
     }
   })
+
+  it.effect("does not file compliance receipts or advance gateway counters when a route handler rejects a request", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined }), machine()) {
+      try applyGraceMigrations(1)
+      const store = try Store
+      const url = new URL("https://enclave.example.test/api/product/enclave/audit")
+      const badReq = try HttpClientRequest.toWeb(
+        HttpClientRequest.bodyText(
+          HttpClientRequest.post(url.toString(), { headers: { "content-type": "application/json" } }),
+          JSON.stringify({ invalid: true }),
+          "application/json",
+        ),
+      )
+      const outcome = try handleEnclaveRequestWithGateway(
+        badReq,
+        url,
+        { ENCLAVE_ZONE_MODE: "two-zone-hipaa", WEB_ORIGIN: "https://app.example.test", PUBLIC_API_ORIGIN: "https://api.example.test", ZONE1_BAA_EXECUTED: "true" },
+        createStoreEnclaveDbClient(store),
+        { account: "acc_unseeded" },
+      )
+      assert.strictEqual(outcome.response.status, 400)
+      assert.deepStrictEqual(outcome.receipts, [])
+      const stateAfterReject = try (try Machine).get()
+      assert.strictEqual(stateAfterReject.auditWrites, 0)
+    }
+  })
 })
 
 describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks (spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks")', () => {
-  it.effect("routes enclave session tokens, carrier secrets, and KMS/S3 API keys exclusively through their egress modules", () => effect {
+  it.effect("routes enclave session tokens, carrier/system secrets, Telnyx, and KMS/S3 API keys exclusively through their egress modules", () => effect {
     const rawSession = "eliza_session_" + "e".repeat(43)
     const brandedSession = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSessionToken)(rawSession)
     const prepared = withEnclaveSessionBearer(HttpClientRequest.get("https://api.example.test/api/v1/user"), brandedSession)
     assert.strictEqual(prepared.headers.authorization, `Bearer ${rawSession}`)
     assert.strictEqual(enclaveCallerDigest(brandedSession), sha256HexUtf8(rawSession))
 
+    const healthUrl = "https://enclave.example.test/api/product/enclave/health"
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: `Bearer ${rawSession}` } }))), rawSession)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `__Host-eliza-session=${rawSession}` } }))), rawSession)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `eliza-session=${rawSession}` } }))), rawSession)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `__Host-eliza-session=${rawSession}; __Host-eliza-session=${rawSession}` } }))), undefined)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: "Bearer invalid", cookie: `__Host-eliza-session=${rawSession}` } }))), undefined)
+
     const carrierConfigured = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("carrier-secret-fixture")
     const carrierMatch = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("carrier-secret-fixture")
     const carrierWrong = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("wrong-secret-fixture")
     assert.isTrue(verifyCarrierWebhookSecret(carrierConfigured, carrierMatch))
     assert.isFalse(verifyCarrierWebhookSecret(carrierConfigured, carrierWrong))
+
+    const systemConfigured = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("system-secret-fixture")
+    const systemMatch = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("system-secret-fixture")
+    const systemWrong = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("wrong-system-fixture")
+    assert.isTrue(verifyEnclaveSystemSecret(systemConfigured, systemMatch))
+    assert.isFalse(verifyEnclaveSystemSecret(systemConfigured, systemWrong))
 
     const seenRequests: Array<{ readonly method: string; readonly url: string; readonly auth: string; readonly amzDate: string; readonly body: string }> = []
     const stubFetch: typeof fetch = async (input, init) => {
@@ -298,5 +386,12 @@ describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret b
     assert.isTrue((seenRequests[1]?.auth ?? "").includes("/s3/aws4_request"))
     assert.isTrue((seenRequests[2]?.url ?? "").includes("?delete"))
     assert.isTrue((seenRequests[2]?.body ?? "").includes("<Key>households/hh_egress/doc-1.bin</Key>"))
+
+    const echo = try promise(() => startEgressEchoServer())
+    try ensuring(effect {
+      const telnyxKey = try Schema.decodeUnknownEffect(Schemas.SecretTelnyxApiKey)("telnyx-secret-fixture")
+      try postTelnyxBaaJson("dialFromSharedPool", echo.url, telnyxKey, "/v2/calls", { connection_id: "c1", from: "+15550100001", to: "+15550100099", record: "none" })
+      assert.deepStrictEqual(echo.seenAuth, ["Bearer telnyx-secret-fixture"])
+    }, Effect.sync(() => echo.close()))
   })
 })

@@ -20,7 +20,11 @@ export function fakeEnclave(
     const parsed = URL.parse(rawUrl);
     const path = parsed?.pathname ?? rawUrl;
     const method = init?.method ?? "GET";
-    const body = typeof init?.body === "string" ? init.body : "";
+    const body = typeof init?.body === "string"
+      ? init.body
+      : init?.body instanceof Uint8Array
+        ? new TextDecoder().decode(init.body)
+        : "";
     const headers = new Headers(init?.headers);
     const authorization = headers.get("Authorization");
     const entry: FakeEnclaveRequest = { path, method, body, authorization };
@@ -30,11 +34,14 @@ export function fakeEnclave(
       return Response.json({ error: "enclave_refused" }, { status });
     }
     if (path === "/api/product/enclave/health") {
-      return Response.json({ status: "ok", zoneMode: "Zone1Baa", enclaveHostZone: "Zone1" }, { status });
+      return Response.json(
+        { status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" },
+        { status },
+      );
     }
     if (path === "/api/product/enclave/audit") {
       auditSeq += 1;
-      return Response.json({ ok: true, auditSeq }, { status });
+      return Response.json({ ok: true, householdId: "household-1", auditSeq }, { status });
     }
     if (path === "/api/product/enclave/calling") {
       auditSeq += 1;
@@ -177,7 +184,7 @@ export function fakeEnclave(
     }
     if (path.startsWith("/api/product/enclave/")) {
       auditSeq += 1;
-      return Response.json({ ok: true, householdId: 1, auditSeq }, { status });
+      return Response.json({ ok: true, householdId: "household-1", auditSeq }, { status });
     }
     return Response.json({ ok: true }, { status });
   };

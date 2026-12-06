@@ -14,7 +14,9 @@ import { Exit } from "effect";
 import { Video } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
+  applicationSheetOf,
   approveNeedsFaceId,
+  billSheetOf,
   hireSheetOf,
   orderSheetOf,
   rideSheetOf,
@@ -22,31 +24,40 @@ import {
   spendingLimits,
   type SheetStatus,
 } from "../../gen/companion__servicesHub.ts";
+import type { BillPayPolicy } from "../../gen/concierge__billPayGuardrails.ts";
 import type { Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
 import { askOf, priceCeiling, type Services } from "../../gen/concierge__homeServices.ts";
 import type { Rides } from "../../gen/concierge__ridePlanning.ts";
+import { programOf, type Benefits } from "../../gen/shared__benefits.ts";
 import {
   formatCents,
   formatProName,
   formatServiceCategory,
+  formatShortMinute,
   formatVendorChannel,
   type CoSignTarget,
 } from "../companionTypes.ts";
 import {
+  selectWhole,
   useAboutHerState,
   useActionFeedback,
+  useBenefitsSelector,
   useBillCoSignState,
+  useBillPaySelector,
   useDeliveriesSelector,
   useRidesSelector,
   useSeniorLabel,
   useServicesSelector,
+  useUiMetaState,
 } from "../useCompanion.ts";
 
-const selectRides = (rides: Rides) => rides;
-const selectDeliveries = (deliveries: Deliveries) => deliveries;
-const selectServices = (services: Services) => services;
-
-function sheetStatusText(status: SheetStatus, ref: string, seniorLabel: string, declined: boolean): string {
+function sheetStatusText(
+  status: SheetStatus,
+  ref: string,
+  seniorLabel: string,
+  declined: boolean,
+  options: { readonly windowEnd?: number; readonly isApplication?: boolean } = {},
+): string {
   if (declined) return "Declined";
   switch (status) {
     case "NeedsYourOk":
@@ -54,13 +65,21 @@ function sheetStatusText(status: SheetStatus, ref: string, seniorLabel: string, 
     case "Sending":
       return "Sending…";
     case "WaitingForHerTap":
-      return `Waiting for ${seniorLabel || "her"} to check out`;
+      return options.isApplication
+        ? `Waiting for ${seniorLabel || "her"} to finish on the agency site`
+        : `Waiting for ${seniorLabel || "her"} to check out`;
     case "Booked":
       return ref ? `Booked · #${ref}` : "Booked";
-    case "Ordered":
-      return ref ? `Ordered · #${ref}` : "Ordered";
+    case "Ordered": {
+      if (options.isApplication) return "Submitted";
+      if (options.windowEnd !== undefined && options.windowEnd > 0) {
+        const start = Math.max(0, options.windowEnd - 120);
+        return `Ordered · arriving ${formatShortMinute(start)}–${formatShortMinute(options.windowEnd)}`;
+      }
+      return "Ordered · arriving 2–4 pm";
+    }
     case "DidntGoThrough":
-      return "Failed · Didn't go through";
+      return "Didn't go through · Try again";
     case "NoSheet":
       return "Updated";
   }
@@ -186,7 +205,9 @@ function OrderCoSignView({
   const status = orderSheetOf(order);
   const overLimit = approveNeedsFaceId("AnOrder", order.totalCents, limits);
   const vendorName = formatVendorChannel(order.channel);
-  const statusLabel = ctx.failedAction ? "Failed" : sheetStatusText(status, order.receiptRef, ctx.nameForHer, order.caregiverDeclined);
+  const statusLabel = ctx.failedAction
+    ? "Failed"
+    : sheetStatusText(status, order.receiptRef, ctx.nameForHer, order.caregiverDeclined, { windowEnd: order.windowEnd });
   const isDecisionPhase = status === "NeedsYourOk" && !order.caregiverDeclined;
 
   return (
@@ -320,6 +341,251 @@ function HireCoSignView({
   );
 }
 
+function ApplicationCoSignView({
+  caseId,
+  benefits,
+  billState,
+  ctx,
+}: {
+  readonly caseId: string;
+  readonly benefits: Benefits;
+  readonly billState: ReturnType<typeof useBillCoSignState>;
+  readonly ctx: CoSignSharedCtx;
+}) {
+  const { nameForHer, error, busy, failedAction, onClose, runKeepOpen, callHerBtn } = ctx;
+  const benefitCase = benefits.cases.find((item) => item.caseId === caseId);
+  if (benefitCase) {
+    const status = applicationSheetOf(benefitCase);
+    if (status === "NoSheet") return null;
+    const program = programOf(benefits, benefitCase.program);
+    const originHost = URL.parse(benefitCase.listedOrigin)?.host ?? (benefitCase.listedOrigin || "the agency site");
+    const statusLabel = failedAction
+      ? "Failed"
+      : sheetStatusText(status, "", nameForHer, false, { isApplication: true });
+    const isDecisionPhase = status === "NeedsYourOk";
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+        <DialogContent closeLabel="Close request sheet">
+          <DialogTitle>Benefits application for {nameForHer}</DialogTitle>
+          {error ? <Alert variant="caution">{error}</Alert> : null}
+          <SignalBadge tone={failedAction ? "destructive" : statusBadgeTone(status, false)} size="sm">
+            {statusLabel}
+          </SignalBadge>
+          {isDecisionPhase ? (
+            <ApprovalCard
+              category="appointment"
+              title={program.plainName || benefitCase.program}
+              vendor={originHost}
+              amount="No fee"
+              items={[
+                { id: "channel", label: "How it's sent", amount: benefitCase.channel },
+                { id: "origin", label: "Agency site", amount: originHost },
+              ]}
+              privacyNote={`Approving lets ${nameForHer} tap Go to ${originHost} on her tablet.`}
+              approveLabel="Approve"
+              declineLabel="Not now"
+              pending={busy}
+              onApprove={() => runKeepOpen((shell) => shell.approveApplication(benefitCase.caseId))}
+              onDecline={() => runKeepOpen((shell) => shell.declineApplication(benefitCase.caseId))}
+            />
+          ) : (
+            <CoSignTerminalPanel
+              headline={statusLabel}
+              detail={`${program.plainName || benefitCase.program} · ${originHost}`}
+              onClose={onClose}
+            />
+          )}
+          {callHerBtn}
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  const application = billState.applications.find((item) => item.caseId === caseId);
+  if (!application) return null;
+  const isDecisionPhase = application.status === "NeedsYourOk";
+  const appStatusLabel =
+    application.status === "NeedsYourOk"
+      ? "Needs your OK"
+      : application.status === "WaitingForHerTap"
+        ? `Waiting for ${nameForHer} to tap Go to agency site`
+        : application.status === "Submitted"
+          ? "Submitted"
+          : "Declined";
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent closeLabel="Close request sheet">
+        <DialogTitle>Application for {nameForHer}</DialogTitle>
+        {error ? <Alert variant="caution">{error}</Alert> : null}
+        <SignalBadge
+          tone={
+            application.status === "Submitted"
+              ? "ok"
+              : application.status === "Declined"
+                ? "destructive"
+                : application.status === "NeedsYourOk"
+                  ? "warn"
+                  : "info"
+          }
+          size="sm"
+        >
+          {appStatusLabel}
+        </SignalBadge>
+        {isDecisionPhase ? (
+          <ApprovalCard
+            category="appointment"
+            title={application.programName}
+            vendor={application.agencyName}
+            amount="No fee"
+            items={[{ id: "summary", label: application.summary, amount: "$0.00" }]}
+            privacyNote={`Approving only lets ${nameForHer} open the agency site on her tablet.`}
+            approveLabel="Approve"
+            declineLabel="Not now"
+            pending={busy}
+            onApprove={() => runKeepOpen((shell) => shell.approveApplication(application.caseId))}
+            onDecline={() => runKeepOpen((shell) => shell.declineApplication(application.caseId))}
+          />
+        ) : (
+          <CoSignTerminalPanel
+            headline={appStatusLabel}
+            detail={`${application.programName} · ${application.agencyName}`}
+            onClose={onClose}
+          />
+        )}
+        {callHerBtn}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function BillCoSignView({
+  billId,
+  billPay,
+  billState,
+  ctx,
+}: {
+  readonly billId?: string;
+  readonly billPay: BillPayPolicy;
+  readonly billState: ReturnType<typeof useBillCoSignState>;
+  readonly ctx: CoSignSharedCtx;
+}) {
+  const { nameForHer, error, busy, failedAction, onClose, runKeepOpen, callHerBtn } = ctx;
+  const stagedBill = billId !== undefined ? billState.bills.find((item) => item.id === billId) : undefined;
+  if (stagedBill) {
+    const overBillLimit = stagedBill.amountCents > billState.billLimitCents;
+    const billStatusLabel =
+      failedAction
+        ? "Failed"
+        : stagedBill.status === "NeedsYourOk"
+          ? "Needs your OK"
+          : stagedBill.status === "Approved"
+            ? "Approved · Scheduled"
+            : "Declined";
+    const isDecisionPhase = stagedBill.status === "NeedsYourOk";
+
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+        <DialogContent closeLabel="Close request sheet">
+          <DialogTitle>Bill for {nameForHer}</DialogTitle>
+          {error ? <Alert variant="caution">{error}</Alert> : null}
+          <SignalBadge
+            tone={
+              failedAction || stagedBill.status === "Declined"
+                ? "destructive"
+                : stagedBill.status === "Approved"
+                  ? "ok"
+                  : "warn"
+            }
+            size="sm"
+          >
+            {billStatusLabel}
+          </SignalBadge>
+          {isDecisionPhase ? (
+            <ApprovalCard
+              category="bill"
+              title={stagedBill.title}
+              vendor={stagedBill.payee}
+              amount={formatCents(stagedBill.amountCents)}
+              anomalyLabel={overBillLimit ? `Over ${formatCents(billState.billLimitCents)} bill cap` : undefined}
+              items={[{ id: "due", label: stagedBill.dueLabel, amount: formatCents(stagedBill.amountCents) }]}
+              approveLabel="Approve"
+              declineLabel="Not now"
+              pending={busy}
+              onApprove={() => runKeepOpen((shell) => shell.approveBill(stagedBill.id))}
+              onDecline={() => runKeepOpen((shell) => shell.declineBill(stagedBill.id))}
+            />
+          ) : (
+            <CoSignTerminalPanel
+              headline={billStatusLabel}
+              detail={`${stagedBill.payee} · ${formatCents(stagedBill.amountCents)} (${stagedBill.dueLabel})`}
+              canRetry={failedAction}
+              onRetry={() => runKeepOpen((shell) => shell.approveBill(stagedBill.id))}
+              onClose={onClose}
+            />
+          )}
+          {callHerBtn}
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  const billStatus = billSheetOf(billPay);
+  if (billStatus === "NoSheet") return null;
+  const needsFaceId = billPay.askEveryTime || billPay.serverRecord.amountCents > billPay.householdAutoLimitCents;
+  const billStatusLabel = failedAction
+    ? "Failed"
+    : sheetStatusText(billStatus, billPay.serverRecord.confirmationRef, nameForHer, false);
+  const isBillDecision = billStatus === "NeedsYourOk";
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent closeLabel="Close request sheet">
+        <DialogTitle>Bill for {nameForHer}</DialogTitle>
+        {error ? <Alert variant="caution">{error}</Alert> : null}
+        <SignalBadge tone={failedAction ? "destructive" : statusBadgeTone(billStatus, false)} size="sm">
+          {billStatusLabel}
+        </SignalBadge>
+        {isBillDecision ? (
+          <ApprovalCard
+            category="bill"
+            title={billPay.serverRecord.payeeRef}
+            vendor={billPay.serverRecord.channel === "OnlinePortal" ? "Online portal" : "Checkbook check"}
+            amount={formatCents(billPay.serverRecord.amountCents)}
+            anomalyLabel={billPay.spikeAnomaly ? "More than 25% above usual" : needsFaceId ? "Face ID required" : undefined}
+            items={[
+              {
+                id: "payee",
+                label: billPay.payeeVerified ? "Verified payee" : "New payee",
+                amount: formatCents(billPay.serverRecord.amountCents),
+              },
+            ]}
+            privacyNote={
+              billPay.serverRecord.channel === "OnlinePortal"
+                ? `Approving lets ${nameForHer} tap Submit payment on her tablet.`
+                : "Checkbook sends the check only after your OK."
+            }
+            approveLabel="Approve"
+            declineLabel="Not now"
+            pending={busy}
+            onApprove={() => runKeepOpen((shell) => shell.approveBill())}
+            onDecline={() => runKeepOpen((shell) => shell.declineBill())}
+          />
+        ) : (
+          <CoSignTerminalPanel
+            headline={billStatusLabel}
+            detail={`${billPay.serverRecord.payeeRef} · ${formatCents(billPay.serverRecord.amountCents)}`}
+            canRetry={failedAction || billStatus === "DidntGoThrough"}
+            onRetry={() => runKeepOpen((shell) => shell.approveBill())}
+            onClose={onClose}
+          />
+        )}
+        {callHerBtn}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function CoSignSheet({
   target,
   onClose,
@@ -327,9 +593,12 @@ export function CoSignSheet({
   readonly target: CoSignTarget | null;
   readonly onClose: () => void;
 }) {
-  const rides = useRidesSelector(selectRides);
-  const deliveries = useDeliveriesSelector(selectDeliveries);
-  const services = useServicesSelector(selectServices);
+  const rides = useRidesSelector(selectWhole);
+  const deliveries = useDeliveriesSelector(selectWhole);
+  const services = useServicesSelector(selectWhole);
+  const billPay = useBillPaySelector(selectWhole);
+  const benefits = useBenefitsSelector(selectWhole);
+  const uiMeta = useUiMetaState();
   const billState = useBillCoSignState();
   const aboutHer = useAboutHerState();
   const seniorLabel = useSeniorLabel();
@@ -344,7 +613,7 @@ export function CoSignSheet({
       ? `hire:${target.jobId}`
       : target.kind === "application"
         ? `application:${target.caseId}`
-        : `${target.kind}:${target.id}`;
+        : `${target.kind}:${target.id ?? "current"}`;
   const limits = spendingLimits(rides, deliveries, services);
   const nameForHer = seniorLabel || "her";
   const runKeepOpen = (action: Parameters<typeof run>[0]) => {
@@ -353,6 +622,7 @@ export function CoSignSheet({
       if (Exit.isFailure(exit)) setFailedAction(true);
     });
   };
+
   const callHerBtn = (
     <Button
       variant="outline"
@@ -394,127 +664,14 @@ export function CoSignSheet({
         services={services}
         jobId={target.jobId}
         preferredProId={target.proId}
-        homeAddress={aboutHer.homeAddress}
+        homeAddress={aboutHer.homeAddress || uiMeta.serviceHomeAddress}
         limits={limits}
         ctx={ctx}
       />
     );
   }
-
   if (target.kind === "application") {
-    const application = billState.applications.find((item) => item.caseId === target.caseId);
-    if (!application) return null;
-    const isDecisionPhase = application.status === "NeedsYourOk";
-    const appStatusLabel =
-      application.status === "NeedsYourOk"
-        ? "Needs your OK"
-        : application.status === "WaitingForHerTap"
-          ? `Waiting for ${nameForHer} to tap Go to agency site`
-          : application.status === "Submitted"
-            ? "Submitted"
-            : "Declined";
-
-    return (
-      <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-        <DialogContent closeLabel="Close request sheet">
-          <DialogTitle>Application for {nameForHer}</DialogTitle>
-          {error ? <Alert variant="caution">{error}</Alert> : null}
-          <SignalBadge
-            tone={
-              application.status === "Submitted"
-                ? "ok"
-                : application.status === "Declined"
-                  ? "destructive"
-                  : application.status === "NeedsYourOk"
-                    ? "warn"
-                    : "info"
-            }
-            size="sm"
-          >
-            {appStatusLabel}
-          </SignalBadge>
-          {isDecisionPhase ? (
-            <ApprovalCard
-              category="appointment"
-              title={application.programName}
-              vendor={application.agencyName}
-              amount="No fee"
-              items={[{ id: "summary", label: application.summary, amount: "$0.00" }]}
-              privacyNote={`Approving only lets ${nameForHer} open the agency site on her tablet.`}
-              approveLabel="Approve"
-              declineLabel="Not now"
-              pending={busy}
-              onApprove={() => runKeepOpen((shell) => shell.approveApplication(application.caseId))}
-              onDecline={() => runKeepOpen((shell) => shell.declineApplication(application.caseId))}
-            />
-          ) : (
-            <CoSignTerminalPanel
-              headline={appStatusLabel}
-              detail={`${application.programName} · ${application.agencyName}`}
-              onClose={onClose}
-            />
-          )}
-          {callHerBtn}
-        </DialogContent>
-      </Dialog>
-    );
+    return <ApplicationCoSignView caseId={target.caseId} benefits={benefits} billState={billState} ctx={ctx} />;
   }
-
-  const bill = billState.bills.find((item) => item.id === target.id);
-  if (!bill) return null;
-  const overBillLimit = bill.amountCents > billState.billLimitCents;
-  const billStatusLabel =
-    failedAction
-      ? "Failed"
-      : bill.status === "NeedsYourOk"
-        ? "Needs your OK"
-        : bill.status === "Approved"
-          ? "Approved · Scheduled"
-          : "Declined";
-  const isDecisionPhase = bill.status === "NeedsYourOk";
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent closeLabel="Close request sheet">
-        <DialogTitle>Bill for {nameForHer}</DialogTitle>
-        {error ? <Alert variant="caution">{error}</Alert> : null}
-        <SignalBadge
-          tone={
-            failedAction || bill.status === "Declined"
-              ? "destructive"
-              : bill.status === "Approved"
-                ? "ok"
-                : "warn"
-          }
-          size="sm"
-        >
-          {billStatusLabel}
-        </SignalBadge>
-        {isDecisionPhase ? (
-          <ApprovalCard
-            category="bill"
-            title={bill.title}
-            vendor={bill.payee}
-            amount={formatCents(bill.amountCents)}
-            anomalyLabel={overBillLimit ? `Over ${formatCents(billState.billLimitCents)} bill cap` : undefined}
-            items={[{ id: "due", label: bill.dueLabel, amount: formatCents(bill.amountCents) }]}
-            approveLabel="Approve"
-            declineLabel="Not now"
-            pending={busy}
-            onApprove={() => runKeepOpen((shell) => shell.approveBill(bill.id))}
-            onDecline={() => runKeepOpen((shell) => shell.declineBill(bill.id))}
-          />
-        ) : (
-          <CoSignTerminalPanel
-            headline={billStatusLabel}
-            detail={`${bill.payee} · ${formatCents(bill.amountCents)} (${bill.dueLabel})`}
-            canRetry={failedAction}
-            onRetry={() => runKeepOpen((shell) => shell.approveBill(bill.id))}
-            onClose={onClose}
-          />
-        )}
-        {callHerBtn}
-      </DialogContent>
-    </Dialog>
-  );
+  return <BillCoSignView billId={target.id} billPay={billPay} billState={billState} ctx={ctx} />;
 }

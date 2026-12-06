@@ -1,10 +1,22 @@
 // spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Captions are on unless she turns them off"; spec/app/videos.md, "The end screen's Next names the video that comes next, and there is none after the last"
+import { personOf } from "@repo/shared";
 import { AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { Film, Pause, Play, RotateCcw, Subtitles, Video, X } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { resolveCircleMemberId, type VideoClipInfo } from "./carePlatform.vibe";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
-import { type Covered, useCareSurface } from "./useApp.ts";
+import { type Covered, useCareSurface, useFileLibrarySnapshot } from "./useApp.ts";
+
+const rawMediaOrigin: unknown = import.meta.env.VITE_MEDIA_ORIGIN;
+const mediaOrigin = typeof rawMediaOrigin === "string" ? rawMediaOrigin.trim().replace(/\/+$/, "") : "";
+
+function clipStreamUrl(id: string): string | undefined {
+  return mediaOrigin ? `${mediaOrigin}/clips/${encodeURIComponent(id)}.mp4` : undefined;
+}
+
+function showStreamUrl(id: string): string | undefined {
+  return mediaOrigin ? `${mediaOrigin}/shows/${encodeURIComponent(id)}.mp4` : undefined;
+}
 
 function videoTitle(
   id: string,
@@ -18,8 +30,29 @@ function videoTitle(
 
 export function Videos({ onClose, ...cover }: Covered & { onClose: () => void }) {
   const { snapshot, run, send, online } = useCareSurface();
+  const fileSnapshot = useFileLibrarySnapshot();
 
-  const { videos, clipsMeta, circle } = snapshot;
+  const { videos, circle, remote } = snapshot;
+
+  const clipsMeta = useMemo<Readonly<Record<string, VideoClipInfo>>>(() => {
+    const merged: Record<string, VideoClipInfo> = { ...snapshot.clipsMeta };
+    if (fileSnapshot.kind === "ready") {
+      for (const entry of fileSnapshot.model.entries) {
+        if (entry.kind !== "Video") continue;
+        const senderId = entry.origin === "companion" ? entry.account : "";
+        const senderName = senderId ? (personOf(circle, senderId).name || fileSnapshot.origins[entry.id]?.from || senderId) : (fileSnapshot.origins[entry.id]?.from || "Family");
+        merged[entry.id] = {
+          title: entry.name.replace(/\.\w+$/, ""),
+          sender: senderName,
+          senderId,
+          duration: "Family clip",
+          url: clipStreamUrl(entry.contentRef || entry.id),
+        };
+      }
+    }
+    return merged;
+  }, [snapshot.clipsMeta, fileSnapshot, circle]);
+
   const orderedIds = [...videos.clips, ...videos.shows.map((s) => s.id)];
   const currentIndex = orderedIds.indexOf(videos.current);
   const nextId = currentIndex >= 0 && currentIndex + 1 < orderedIds.length ? orderedIds[currentIndex + 1] : undefined;
@@ -44,8 +77,10 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
     const ended = videos.playback === "VideoEnded";
     const playing = videos.playback === "VideoPlaying";
     const resolvedSenderId = currentClip
-      ? (resolveCircleMemberId(circle, currentClip.senderId) ?? resolveCircleMemberId(circle, currentClip.sender) ?? "primary")
+      ? (resolveCircleMemberId(circle, currentClip.senderId) ?? resolveCircleMemberId(circle, currentClip.sender) ?? (currentClip.senderId || undefined))
       : undefined;
+    const canCallSender = resolvedSenderId !== undefined && remote.callable.includes(resolvedSenderId);
+    const src = currentClip?.url ?? (currentClip ? clipStreamUrl(videos.current) : showStreamUrl(videos.current));
     return (
       <AppWindow
         {...cover}
@@ -70,7 +105,7 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                     Next: {videoTitle(nextId, clipsMeta, videos.shows)}
                   </Button>
                 ) : null}
-                {currentClip && resolvedSenderId ? (
+                {currentClip && canCallSender && resolvedSenderId ? (
                   <Button
                     variant="tinted"
                     size="pill"
@@ -91,8 +126,10 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
             <Panel className="flex flex-col gap-5 p-6">
               <div className="flex flex-col items-center gap-3 rounded-row bg-surface-subtle p-4 text-center">
                 <video
+                  key={videos.current}
                   ref={bindVideo}
-                  src={currentClip?.url}
+                  data-video-id={videos.current}
+                  src={src}
                   controls
                   playsInline
                   aria-label={title}
@@ -101,9 +138,7 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                   onEnded={() => void run((care) => care.endVideo())}
                   onError={() => void run((care) => care.reportVideoFailed())}
                 >
-                  {currentClip?.captionsUrl ? (
-                    <track kind="captions" src={currentClip.captionsUrl} label="English" default={videos.captions} />
-                  ) : null}
+                  <track kind="captions" src={currentClip?.captionsUrl} label="English" default={videos.captions} />
                 </video>
                 <PageText tone="secondary">
                   {videos.playback === "VideoLoading"
@@ -123,6 +158,11 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                   <Button variant="prominent" size="pill" onClick={() => void run((care) => care.pauseVideo())}>
                     <Pause size={22} aria-hidden />
                     Pause
+                  </Button>
+                ) : videos.playback === "VideoFailed" ? (
+                  <Button variant="prominent" size="pill" disabled={videos.inCall} onClick={() => void run((care) => care.playVideo(videos.current))}>
+                    <RotateCcw size={22} aria-hidden />
+                    Try again
                   </Button>
                 ) : (
                   <Button variant="prominent" size="pill" disabled={videos.inCall} onClick={() => void run((care) => care.resumeVideo())}>
@@ -164,11 +204,11 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
 
         {!videos.configured ? (
           <EmptyState title="Videos isn’t set up yet">
-            <PageText tone="secondary">Family clips and shows from your family will appear here.</PageText>
+            <PageText tone="secondary">Videos your family sends will appear here.</PageText>
           </EmptyState>
         ) : videos.clips.length === 0 && videos.shows.length === 0 ? (
           <EmptyState title="No videos yet">
-            <PageText tone="secondary">When family sends a clip or adds a show, it appears here.</PageText>
+            <PageText tone="secondary">Videos your family sends will appear here.</PageText>
           </EmptyState>
         ) : (
           <>

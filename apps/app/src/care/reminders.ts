@@ -1,7 +1,12 @@
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/calendar.md, "The detail offers I did it only while it can be answered, and each outcome has one word"
-import type { OutcomeState, ReminderCategory } from "../../gen/app__calendar.ts";
+import {
+  type OutcomeState,
+  type ReminderCategory,
+  type ReminderRepeatsRecurrence,
+  maxSnoozes,
+} from "../../gen/app__calendar.ts";
 
-export type ReminderRecurrence = "Daily" | "OnDays" | "Once";
+export type ReminderRecurrence = ReminderRepeatsRecurrence;
 
 export type TabletReminder = {
   readonly id: string;
@@ -30,8 +35,7 @@ export type NewReminderInput = {
   readonly tellFamily: boolean;
 };
 
-export const maxReminderSnoozes = 2;
-
+export const maxReminderSnoozes = maxSnoozes;
 export function reminderOffersDone(reminder: TabletReminder): boolean {
   return reminder.outcome === "Reminded" || reminder.outcome === "Snoozed" || reminder.outcome === "Missed";
 }

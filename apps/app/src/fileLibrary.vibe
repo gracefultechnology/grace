@@ -4,11 +4,12 @@ import { sentBy } from "./actors.auth.vibe"
 import {
   apply, type admits as fileAdmits, type Files, type Event, type SavedFile, enabled, fileAt, findFileAction,
   graceFilesCaptureCall, graceFilesCloseCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall,
-  initial, photos as libraryPhotos, type step, validCatalog, type ValidCatalog,
+  initial, isPaged, photos as libraryPhotos, type step, validCatalog, type ValidCatalog,
 } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { graceAccountStatusCall, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
+import { createEnclaveClient } from "./enclaveClient.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Handoffs } from "./handoffs.vibe"
@@ -32,11 +33,11 @@ export const canImport = (ready: Ready) => ready.importer && !ready.busy && read
 export type FileHome = { photos: { src: string; alt: string }[]; document?: { name: string } }
 type Command =
   | { kind: "open"; id: string }
-  | { kind: "deletePhoto"; id: string; lease: string; generation: number }
+  | { kind: "deletePhoto" | "deleteFile"; id: string; lease: string; generation: number }
   | { kind: "undoDelete" }
   | { kind: "sharePhoto"; id: string; lease: string; generation: number }
-  | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string; name: string; fileKind: "photo" | "document" }
-  | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" }
+  | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string; name?: string; fileKind?: "photo" | "document" }
+  | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" | "advanceSlide" }
   | { kind: "readAloud"; id: string; text: string }
   | { kind: "stopReading" }
   | { kind: "tab"; tab: "Photos" | "Documents" }
@@ -74,7 +75,7 @@ effect function readAttachmentImport(port: FileStorage.Shape["port"]) {
 function fileMatchesQuery(entry: SavedFile, origin: Partial<Origin> | undefined, needle: string): boolean {
   const from = origin?.from ?? ""
   const subject = origin?.subject ?? ""
-  const kind = entry.kind === "Pdf" ? "pdf document" : "photo picture image"
+  const kind = isPaged(entry.kind) ? "pdf scan document" : entry.kind === "Video" ? "video clip" : "photo picture image"
   return [entry.name, from, subject, kind].some((field) => field.toLowerCase().includes(needle))
 }
 
@@ -97,6 +98,8 @@ type FileContentAccess = {
 }
 
 function fileContents({ port, latest, advance, keep, exposeCatalog }: FileContentAccess) {
+  const enclave = createEnclaveClient()
+
   effect function clearBusy(lease: string) {
     const current = try SubscriptionRef.get(latest)
     if (current.kind === "ready" && current.lease === lease && current.busy) {
@@ -157,7 +160,7 @@ function fileContents({ port, latest, advance, keep, exposeCatalog }: FileConten
     }, clearBusy(ready.lease))
   }
 
-  effect function deletePhoto(ready: Ready, command: Extract<Command, { kind: "deletePhoto" }>) {
+  effect function deleteFile(ready: Ready, command: Extract<Command, { kind: "deletePhoto" | "deleteFile" }>) {
     if (!port || ready.lease !== command.lease || !ready.model.contentReady) return false
     const { id, generation } = command
     const { ready: removing, proof } = try advance({ ...ready, busy: true }, { type: "deleteFile", id, generation }, "FileUser")
@@ -171,6 +174,9 @@ function fileContents({ port, latest, advance, keep, exposeCatalog }: FileConten
         effect (event, by) => (try advance({ ...removing, busy: false, image: event.fileReceipt.succeeded ? undefined : ready.image }, event, by)).proof,
       )
       if (succeeded) {
+        if (enclave.configured) {
+          enclave.deleteDocument({ docId: id, householdId: "household-1" }) catch () => undefined
+        }
         const after = try SubscriptionRef.get(latest)
         if (after.kind === "ready" && after.lease === ready.lease) try exposeCatalog(after)
       }
@@ -178,7 +184,7 @@ function fileContents({ port, latest, advance, keep, exposeCatalog }: FileConten
     }, clearBusy(ready.lease))
   }
 
-  return { readSelected, importOwner, deletePhoto }
+  return { readSelected, importOwner, deleteFile }
 }
 
 function loadMissingThumbs(port: FileStorage.Shape["port"], lease: string, entries: readonly SavedFile[], thumbs: Record<string, string>) {
@@ -228,7 +234,7 @@ effect function readHomePreview(port: NonNullable<FileStorage.Shape["port"]>, ow
     const catalog = Effect.flatMap(runNativeCall(graceFilesListCall.instance, nativePlatformFor(graceFilesListCall.instance), () => tryPromise(() => port.list({ lease: opened.lease }))), Schema.decodeUnknownEffect(Catalog)) catch () => undefined
     const entries = (catalog?.entries ?? []).slice(0, 250).map((entry) => savedFile(entry, owner, opened.lease))
     const photos = entries.filter((entry) => entry.kind === "Photo").slice(0, 3)
-    const document = entries.find((entry) => entry.kind === "Pdf")
+    const document = entries.find((entry) => isPaged(entry.kind))
     const thumbs = new Map(try loadMissingThumbs(port, opened.lease, photos, {}))
     if (catalog === undefined) return undefined
     return {
@@ -356,12 +362,15 @@ function createSlideshowAndShareOps(
       generation: command.generation,
       member: command.member,
     }, "FileUser")
+    const targetEntry = fileAt(ready.model, command.id)
+    const itemName = command.name ?? targetEntry.name
+    const itemKind: "photo" | "document" = command.fileKind ?? (isPaged(targetEntry.kind) ? "document" : "photo")
     let succeeded = false
     if (Option.isSome(careOption)) {
       const afterShare = try careOption.value.shareMediaWithFamily({
-        kind: command.fileKind,
+        kind: itemKind,
         id: command.id,
-        name: command.name,
+        name: itemName,
         recipientId: command.member,
       })
       succeeded = afterShare.lastNotice === null
@@ -483,6 +492,26 @@ effect function sharePhotoViaHandoff(
   return true
 }
 
+effect function watchCallStopsSlideshow(
+  careOption: Option.Option<CarePlatform.Shape>,
+  latest: SubscriptionRef.SubscriptionRef<FileSnapshot>,
+  serial: Semaphore.Semaphore,
+  stopSlideshowFiber: () => void!!,
+  advanceHost: (ready: Ready, event: SentBy<Event, typeof fileAdmits, "FileHost">) => unknown!unknown,
+) {
+  if (Option.isNone(careOption)) return
+  const callActive = Stream.changes(Stream.map(careOption.value.changes, (state) => state.remote.phase !== "NoCall"))
+  try fork.scoped Stream.runForEach(callActive, effect (ringing) => {
+    if (!ringing) return
+    try serial.withPermit(effect {
+      const current = try SubscriptionRef.get(latest)
+      if (current.kind !== "ready" || !current.model.slideshow) return
+      try stopSlideshowFiber()
+      advanceHost(current, { type: "stopSlideshow" }) catch () => undefined
+    })
+  })
+}
+
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
   const { port } = try FileStorage
   const desk = try Workspaces
@@ -517,8 +546,12 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
 
   effect function exposeCatalog(ready: Ready) {
     if (Option.isSome(sharedLibrary)) try sharedLibrary.value.sync(ready.model)
+    if (Option.isSome(careOption)) {
+      const videoIds = ready.model.entries.filter((entry) => entry.kind === "Video").map((entry) => entry.id)
+      if (videoIds.length > 0) try careOption.value.observeVideoClips(videoIds)
+    }
     const photos = ready.model.entries.filter((entry) => entry.kind === "Photo")
-    const document = ready.model.entries.find((entry) => entry.kind === "Pdf")
+    const document = ready.model.entries.find((entry) => isPaged(entry.kind))
     const thumbs: Record<string, string> = Object.fromEntries(photos.flatMap((entry) => ready.thumbs[entry.id] !== undefined ? [[entry.id, ready.thumbs[entry.id]]] : []))
     for (const [id, preview] of try loadMissingThumbs(port, ready.lease, photos.slice(0, 6), thumbs)) if (preview !== undefined) thumbs[id] = preview
     const projected = photos.slice(0, 3).flatMap((entry) => thumbs[entry.id] ? [{ src: thumbs[entry.id], alt: entry.name }] : [])
@@ -601,13 +634,16 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     }
   }
 
-  const { readSelected, importOwner, deletePhoto } = fileContents({ port, latest, advance, keep, exposeCatalog })
+  const { readSelected, importOwner, deleteFile } = fileContents({ port, latest, advance, keep, exposeCatalog })
 
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
 
   const { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, undoDelete, sendToFamily } =
     createSlideshowAndShareOps(port, latest, serial, scope, careOption, advance, keep, exposeCatalog)
+
+  const advanceHost = (ready: Ready, event: SentBy<Event, typeof fileAdmits, "FileHost">) => advance(ready, event, "FileHost")
+  try watchCallStopsSlideshow(careOption, latest, serial, stopSlideshowFiber, advanceHost)
 
   effect function run(command: Command) {
     if (command.kind === "account") {
@@ -624,23 +660,25 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     switch (command.kind) {
       case "retry":
         if (current.model.selected) {
-          if (fileAt(current.model, current.model.selected).kind === "Pdf" && current.model.contentReady) return try readSelected(current)
+          if (isPaged(fileAt(current.model, current.model.selected).kind) && current.model.contentReady) return try readSelected(current)
           const loading = (try advance({ ...current, image: undefined, issue: false }, { type: "openFile", id: current.model.selected }, "FileUser")).ready
           return try readSelected(loading)
         }
         try load(current)
         return true
       case "deletePhoto":
+      case "deleteFile":
         try stopSlideshowFiber()
         try cancelSpeech()
-        return try deletePhoto(current, command)
+        return try deleteFile(current, command)
       case "undoDelete":
         return try undoDelete(current)
       case "sharePhoto": return try sharePhoto(current, command)
       case "sendToFamily": return try sendToFamily(current, command)
       case "startSlideshow": return try startSlideshow(current)
       case "stopSlideshow": return try stopSlideshow(current)
-      case "nextSlide": {
+      case "nextSlide":
+      case "advanceSlide": {
         if (!current.model.slideshow) return false
         const { ready: stepped } = try advance(current, { type: "nextSlide" }, "FileHost")
         const nextPhoto = libraryPhotos(stepped.model)[stepped.model.slide]

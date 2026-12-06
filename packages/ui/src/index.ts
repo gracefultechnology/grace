@@ -115,7 +115,6 @@ export * from "./components/SettingsAbout.tsx";
 export * from "./components/SettingsApp.tsx";
 export * from "./components/SettingsBrightness.tsx";
 export * from "./components/SettingsPageHeading.tsx";
-export * from "./components/SettingsPrivacy.tsx";
 export * from "./components/SettingsSwitchRow.tsx";
 export * from "./components/SettingsTextSize.tsx";
 export * from "./components/SettingsVoice.tsx";

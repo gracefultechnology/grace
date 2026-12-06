@@ -3,29 +3,20 @@ package technology.graceful.grace;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.net.Uri;
 import android.os.Build;
-import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowManager;
-import androidx.lifecycle.Lifecycle;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.util.HashSet;
-import java.util.Set;
 
 @CapacitorPlugin(name = "GracePrivateView")
 public final class PrivateViewPlugin extends Plugin {
  private static final String ACTION_TERMINATE_REMOTE_SESSION = "technology.graceful.grace.ACTION_TERMINATE_REMOTE_SESSION";
- private static final long DIALER_OPEN_WAIT_MS = 3000L;
- private final Handler mainHandler = new Handler(Looper.getMainLooper());
- private final Set<PluginCall> openingDialer = new HashSet<>();
  private boolean vault;
  private boolean browser;
  private boolean account;
@@ -154,63 +145,6 @@ public final class PrivateViewPlugin extends Plugin {
    }
    if (current instanceof MainActivity host) host.setHostTransparent(transparent);
    call.resolve();
-  });
- }
-
- private boolean canCall(Activity current) {
-  PackageManager packages = current.getPackageManager();
-  return packages.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
-   || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && packages.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING));
- }
-
- private void resolveDial(PluginCall call, String status) {
-  call.resolve(new JSObject().put("status", status));
- }
-
- @Override protected void handleOnPause() {
-  super.handleOnPause();
-  openingDialer.forEach(call -> resolveDial(call, "opened"));
-  openingDialer.clear();
- }
-
- @Override protected void handleOnDestroy() {
-  mainHandler.removeCallbacksAndMessages(null);
-  openingDialer.clear();
-  super.handleOnDestroy();
- }
-
- @PluginMethod public void dialEmergency(PluginCall call) {
-  Activity activity = getActivity();
-  if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-   resolveDial(call, "unavailable");
-   return;
-  }
-  activity.runOnUiThread(() -> {
-   Activity current = getActivity();
-   if (current == null || current.isFinishing() || current.isDestroyed()) {
-    resolveDial(call, "unavailable");
-    return;
-   }
-   if (!canCall(current)) {
-    resolveDial(call, "unavailable");
-    return;
-   }
-   boolean inFront = getActivity().getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
-   try {
-    current.startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "911", null))
-     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-   } catch (ActivityNotFoundException | SecurityException unavailable) {
-    resolveDial(call, "unavailable");
-    return;
-   }
-   if (!inFront) {
-    resolveDial(call, "unconfirmed");
-    return;
-   }
-   openingDialer.add(call);
-   mainHandler.postDelayed(() -> {
-    if (openingDialer.remove(call)) resolveDial(call, "unconfirmed");
-   }, DIALER_OPEN_WAIT_MS);
   });
  }
 

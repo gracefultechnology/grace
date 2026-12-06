@@ -14,6 +14,12 @@ The concierge never originates a call using the older adult's personal phone num
 type SecretPhiCallDetail = str
 type SecretTelnyxApiKey = str
 pure def declassifyToTelnyxHeader(key: SecretTelnyxApiKey): str = key
+type PathSegmentIdCheck = { value: str, length: int, hasForbiddenChars: bool }
+pure def validPathSegmentId(check: PathSegmentIdCheck): bool =
+  check.value != "" and check.value != "." and check.value != ".." and check.length >= 1 and not(check.hasForbiddenChars)
+type ProviderUrlCheck = { protocol: str, host: str, hasCredentials: bool }
+pure def validProviderUrl(check: ProviderUrlCheck): bool =
+  not(check.hasCredentials) and (check.protocol == "https:" or (check.protocol == "http:" and (check.host == "127.0.0.1" or check.host == "localhost" or check.host == "::1" or check.host == "[::1]")))
 type VoiceActor = SeniorOwner | PrimaryCaregiver | ConciergeAi | ConciergeHuman | CalleeParty | CarrierSystem
 type CallerIdSource = NoCallerId | SharedAttestedPoolDid | SeniorPersonalNumber
 type AttestationLevel = NoAttestation | StirShakenA | StirShakenB | StirShakenC

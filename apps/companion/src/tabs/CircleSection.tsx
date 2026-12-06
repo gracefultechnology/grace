@@ -23,14 +23,15 @@ import {
   type TodayDigest,
 } from "../../gen/companion__todayDigest.ts";
 import {
-  accessWordsOnTablet,
   canInviteMember,
   canOfferSeniorPhoto,
   canRequestManagedPlan,
   canRevokeMember,
+  canSetAccess,
   personOf,
   roleOf,
   statusOf,
+  type Access,
   type ActorRole,
   type CareCircle,
 } from "../../gen/shared__careCircle.ts";
@@ -57,6 +58,23 @@ const INVITE_ROLE_OPTIONS: SegmentedOption[] = [
   { value: "CareHelper", label: "Helper" },
 ];
 
+const ACCESS_OPTIONS: SegmentedOption[] = [
+  { value: "CallOnly", label: "Call only" },
+  { value: "SeeScreen", label: "See screen" },
+  { value: "HelpOnScreen", label: "Help on screen" },
+];
+
+function companionAccessWords(access: Access, nameForHer: string): string {
+  const possessive = nameForHer === "her" ? "her" : `${nameForHer}'s`;
+  switch (access) {
+    case "CallOnly":
+      return `Can call ${nameForHer}`;
+    case "SeeScreen":
+      return `Can see ${possessive} screen`;
+    case "HelpOnScreen":
+      return `Can help on ${possessive} screen (after Face ID)`;
+  }
+}
 function statusBadgeTone(status: string): "ok" | "info" | "neutral" {
   if (status === "ActiveMember") return "ok";
   if (status === "InvitedMember") return "info";
@@ -173,6 +191,64 @@ function CircleModals({
   );
 }
 
+function SeniorPhotoOfferSection({
+  circle,
+  primary,
+  nameForHer,
+  busy,
+  run,
+}: {
+  readonly circle: CareCircle;
+  readonly primary: ActorRole;
+  readonly nameForHer: string;
+  readonly busy: boolean;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  const [seniorPhotoHash, setSeniorPhotoHash] = useState("");
+  const [seniorPhotoName, setSeniorPhotoName] = useState("");
+  return (
+    <div className="flex flex-col gap-2 pt-2">
+      <Label htmlFor="offer-senior-photo">Offer a calling photo for {nameForHer}</Label>
+      <Input
+        id="offer-senior-photo"
+        type="file"
+        accept="image/*"
+        className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (!file) return;
+          setSeniorPhotoName(file.name);
+          setSeniorPhotoHash(hashPhotoFile(file));
+        }}
+      />
+      {seniorPhotoName ? <span className="text-detail text-muted-foreground">Selected: {seniorPhotoName}</span> : null}
+      <Button
+        variant="outline"
+        size="md"
+        loading={busy}
+        disabled={busy || !canOfferSeniorPhoto(circle, seniorPhotoHash.trim(), primary)}
+        className="min-h-12 self-start rounded-full text-control font-bold"
+        onClick={() => {
+          void run((shell) => shell.offerSeniorPhoto(seniorPhotoHash)).then((exit) => {
+            if (Exit.isSuccess(exit)) {
+              setSeniorPhotoHash("");
+              setSeniorPhotoName("");
+            }
+          });
+        }}
+      >
+        <Camera aria-hidden size={16} />
+        Offer photo
+      </Button>
+      {circle.proposedSeniorPhoto ? (
+        <p className="m-0 text-detail text-muted-foreground">
+          Waiting for {nameForHer} to approve the offered photo on her tablet.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function CircleSection({ seniorLabel }: { readonly seniorLabel: string }) {
   const session = useSession();
   const circle = useCareCircleSelector(selectCircle);
@@ -183,10 +259,9 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
   const [inviteRole, setInviteRole] = useState<ActorRole>("CaregiverEditor");
   const [qrInvite, setQrInvite] = useState<{ readonly name: string; readonly code: string } | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<{ readonly memberId: string; readonly name: string } | null>(null);
-  const [seniorPhotoHash, setSeniorPhotoHash] = useState("");
-  const [seniorPhotoName, setSeniorPhotoName] = useState("");
 
   const primary = roleIn(session, "circle", PRIMARY_ROLES);
+  const canEditAccess = primary !== undefined && circle.carePlan === "ManagedMemorySupport";
   const nameForHer = seniorLabel || "her";
 
   const handlePlanChange = (next: string) => {
@@ -237,7 +312,7 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
         className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-bold text-foreground">Care Circle</h2>
+          <h2 className="m-0 text-body font-bold text-foreground">About {nameForHer}</h2>
           {primary !== undefined ? (
             <Button
               variant={inviteOpen ? "outline" : "prominent"}
@@ -346,11 +421,27 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
                   </div>
                 </div>
                 {role !== "SeniorOwner" ? (
-                  <div className="flex flex-col gap-1 text-detail text-muted-foreground">
+                  <div className="flex flex-col gap-2 text-detail text-muted-foreground">
                     <span>
-                      {accessWordsOnTablet(person.access)} · She sets this
+                      {companionAccessWords(person.access, nameForHer)}
+                      {!canEditAccess ? " · she sets this" : ""}
                     </span>
                     <span>Benefits: {person.benefitsAccess ? "Can manage" : "Not granted"}</span>
+                    {canEditAccess && primary !== undefined && status !== "RevokedMember" && role !== "ConciergeAgent" ? (
+                      <SegmentedControl
+                        aria-label={`Screen access for ${displayName}`}
+                        size="sm"
+                        value={person.access}
+                        onValueChange={(next) => {
+                          if (next !== "CallOnly" && next !== "SeeScreen" && next !== "HelpOnScreen") return;
+                          const level: Access = next;
+                          if (canSetAccess(circle, memberId, level, primary)) {
+                            void run((shell) => shell.setMemberAccess(memberId, level));
+                          }
+                        }}
+                        options={ACCESS_OPTIONS}
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </li>
@@ -359,45 +450,13 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
         </ul>
 
         {primary !== undefined ? (
-          <div className="flex flex-col gap-2 pt-2">
-            <Label htmlFor="offer-senior-photo">Offer a calling photo for {nameForHer}</Label>
-            <Input
-              id="offer-senior-photo"
-              type="file"
-              accept="image/*"
-              className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (!file) return;
-                setSeniorPhotoName(file.name);
-                setSeniorPhotoHash(hashPhotoFile(file));
-              }}
-            />
-            {seniorPhotoName ? <span className="text-detail text-muted-foreground">Selected: {seniorPhotoName}</span> : null}
-            <Button
-              variant="outline"
-              size="md"
-              loading={busy}
-              disabled={busy || !canOfferSeniorPhoto(circle, seniorPhotoHash.trim(), primary)}
-              className="min-h-12 self-start rounded-full text-control font-bold"
-              onClick={() => {
-                void run((shell) => shell.offerSeniorPhoto(seniorPhotoHash)).then((exit) => {
-                  if (Exit.isSuccess(exit)) {
-                    setSeniorPhotoHash("");
-                    setSeniorPhotoName("");
-                  }
-                });
-              }}
-            >
-              <Camera aria-hidden size={16} />
-              Offer photo
-            </Button>
-            {circle.proposedSeniorPhoto ? (
-              <p className="m-0 text-detail text-muted-foreground">
-                Waiting for {nameForHer} to approve the offered photo on her tablet.
-              </p>
-            ) : null}
-          </div>
+          <SeniorPhotoOfferSection
+            circle={circle}
+            primary={primary}
+            nameForHer={nameForHer}
+            busy={busy}
+            run={run}
+          />
         ) : null}
       </section>
 

@@ -40,7 +40,7 @@ it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens 
 
   await expect.element(page.getByRole("button", { name: "Calendar Nothing planned" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Email No email added yet" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Video calling Needs the internet" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Video calling Last updated a few minutes ago" })).toBeVisible();
   await expect.element(page.getByRole("status").getByText("Not connected to the internet")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("status").getByRole("button", { name: "Close", exact: true })));
 

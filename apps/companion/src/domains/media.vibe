@@ -5,11 +5,10 @@ import {
   isYoutubeUrl,
   newId,
   type CompanionMediaState,
-  type HouseholdSession,
 } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
-import { actorFor, ensureAllowed } from "./session.vibe"
+import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
 
 export service MediaShareStore {
   static readonly key = "@repo/companion/MediaShareStore"
@@ -32,13 +31,13 @@ interface SendVideoShowInput {
 }
 
 export function makeMediaActions(
-  sessionStore: ReactiveStore<HouseholdSession>,
+  sessionSvc: CompanionSession.Shape,
   mediaStore: ReactiveStore<CompanionMediaState>,
   enclave: EnclaveClient.Shape,
 ) {
   return {
     effect sendPhotoOrClip(input: SendPhotoOrClipInput) {
-      try actorFor(sessionStore, "media", ALL_CAREGIVER_ROLES)
+      try actorFor(sessionSvc, "media", ALL_CAREGIVER_ROLES)
       const title = input.title.trim()
       try ensureAllowed(title !== "", "Add a caption or choose a photo first.")
       try ensureAllowed(
@@ -48,10 +47,12 @@ export function makeMediaActions(
       const id = `media-${newId()}`
       const receipt = try enclave.syncMedia({
         action: "sendPhotoOrClip",
-        kind: "PhotoClip",
-        id,
-        title,
-        durationSec: input.durationSec,
+        data: {
+          kind: "PhotoClip",
+          id,
+          title,
+          durationSec: input.durationSec,
+        },
       })
       try sync(() => mediaStore.update((current) => ({
         ...current,
@@ -70,7 +71,7 @@ export function makeMediaActions(
       return id
     },
     effect addRadioStation(input: AddRadioStationInput) {
-      try actorFor(sessionStore, "media", ALL_CAREGIVER_ROLES)
+      try actorFor(sessionSvc, "media", ALL_CAREGIVER_ROLES)
       const name = input.name.trim()
       const streamUrl = input.streamUrl.trim()
       try ensureAllowed(name !== "" && streamUrl !== "", "Enter the station name and stream link.")
@@ -82,10 +83,12 @@ export function makeMediaActions(
       const id = `station-${newId()}`
       const receipt = try enclave.syncMedia({
         action: "addRadioStation",
-        kind: "RadioStation",
-        id,
-        title: name,
-        url: streamUrl,
+        data: {
+          kind: "RadioStation",
+          id,
+          title: name,
+          url: streamUrl,
+        },
       })
       try sync(() => mediaStore.update((state) => ({
         ...state,
@@ -97,15 +100,15 @@ export function makeMediaActions(
       return id
     },
     effect removeRadioStation(stationId: string) {
-      try actorFor(sessionStore, "media", ALL_CAREGIVER_ROLES)
-      try enclave.syncMedia({ action: "removeRadioStation", kind: "RadioStation", id: stationId })
+      try actorFor(sessionSvc, "media", ALL_CAREGIVER_ROLES)
+      try enclave.syncMedia({ action: "removeRadioStation", data: { kind: "RadioStation", id: stationId } })
       try sync(() => mediaStore.update((state) => ({
         ...state,
         stations: state.stations.filter((station) => station.id !== stationId),
       })))
     },
     effect sendVideoShow(input: SendVideoShowInput) {
-      try actorFor(sessionStore, "media", ALL_CAREGIVER_ROLES)
+      try actorFor(sessionSvc, "media", ALL_CAREGIVER_ROLES)
       const title = input.title.trim()
       const youtubeUrl = input.youtubeUrl.trim()
       try ensureAllowed(title !== "", "Enter a title for the show.")
@@ -113,10 +116,12 @@ export function makeMediaActions(
       const id = `show-${newId()}`
       const receipt = try enclave.syncMedia({
         action: "sendVideoShow",
-        kind: "VideoShow",
-        id,
-        title,
-        url: youtubeUrl,
+        data: {
+          kind: "VideoShow",
+          id,
+          title,
+          url: youtubeUrl,
+        },
       })
       try sync(() => mediaStore.update((current) => ({
         ...current,

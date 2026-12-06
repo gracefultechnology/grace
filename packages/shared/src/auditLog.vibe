@@ -100,16 +100,22 @@ export const createAuditLogLive = (
                 const householdId = input.householdId.trim()
                 const actionCode = householdId === "" ? "" : input.actionCode.trim()
                 uninterruptible {
-                  const appended = try m.send(
+                  const appended = m.send(
                     {
                       type: "appendAudit",
                       category: input.category,
                       resultKind: input.resultKind,
                       actionCode,
-                      rawPayload: Schema.decodeUnknownSync(Schemas.SecretAuditPayload)(""),
+                      rawPayload: sealAuditPayload(input.rawPayload ?? ""),
                     },
                     input.by,
-                  )
+                  ) catch effect (err) => {
+                    const safeEvent = err.event.type === "appendAudit"
+                      ? { ...err.event, rawPayload: sealAuditPayload("") }
+                      : err.event
+                    const safeState = { ...err.state, ephemeralRawPayload: sealAuditPayload("") }
+                    throw new Rejected({ event: safeEvent, state: safeState, by: err.by })
+                  }
                   try recordAuditLogReceipt("audit-worm-append", appended)
                   const purged = try m.send({ type: "purgeEphemeralRaw" }, sentBy("AuditEnclaveService"))
                   const nowMs = try Clock.currentTimeMillis
@@ -134,15 +140,16 @@ export const createAuditLogLive = (
               effect {
                 const sealed = try m.send({ type: "sealMerkleBatch" }, by)
                 try recordAuditLogReceipt("audit-batch-seal", sealed)
+                const boundedSeq = Math.min(Math.max(sealed.state.sealedSeq, 0), records.length)
                 const merkleRootHex = computeMerkleRoot(
                   crypto.sha256Hex,
-                  records.slice(0, sealed.state.sealedSeq).map((entry) => entry.entryHashHex),
+                  records.slice(0, boundedSeq).map((entry) => entry.entryHashHex),
                 )
                 return {
                   state: sealed.state,
                   out: sealed.out,
                   merkleRootHex,
-                  uptoSeq: sealed.state.sealedSeq,
+                  uptoSeq: boundedSeq,
                 }
               },
             ),

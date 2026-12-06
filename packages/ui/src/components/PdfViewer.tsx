@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import { Forward } from "lucide-react";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { Button } from "./Button.tsx";
-import { pendingMark, type MailActionStatusLabels, type MailSaveStatus } from "./mailActions.ts";
+import { headerPill, pendingMark, type MailActionStatusLabels, type MailSaveStatus } from "./mailActions.ts";
 import { MailActionStatus } from "./MailActionStatus.tsx";
 import { mailIcons } from "./mailIcons.ts";
 import type { MailReadStatus } from "./MailMessageView.tsx";
@@ -24,6 +25,14 @@ export type PdfViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" | "
   onSave?: () => void;
   /** The Save button's words. */
   saveLabel?: string;
+  /** Shares the document. */
+  onShare?: () => void;
+  /** Deletes the document from Files. */
+  onDelete?: () => void;
+  /** The Share button's words. */
+  shareLabel?: string;
+  /** The Delete button's words. */
+  deleteLabel?: string;
   /** `loading` a blank page; `failed` (unreadable, unsupported or corrupt content) says so with Try again. Save waits for the page. */
   status?: MailReadStatus;
   /** Opens it again after it failed. */
@@ -55,6 +64,10 @@ export function PdfViewer({
   savable = false,
   onSave,
   saveLabel = "Save to Documents",
+  onShare,
+  onDelete,
+  shareLabel = "Share",
+  deleteLabel = "Delete",
   status = "ready",
   onRetry,
   errorLabel = "This attachment couldn’t be shown. Try again.",
@@ -69,11 +82,27 @@ export function PdfViewer({
   return (
     <AppWindow
       actions={
-        savable && (
-          <Button variant="plain" size="compact" className="text-grace-ink" aria-busy={saveStatus === "saving" || undefined} disabled={held || saveStatus === "saving"} onClick={onSave}>
-            {pendingMark(saveStatus === "saving", <mailIcons.down {...pill} />)}
-            {saveLabel}
-          </Button>
+        (savable || onShare || onDelete) && (
+          <>
+            {savable && (
+              <Button variant="plain" size="compact" className="text-grace-ink" aria-busy={saveStatus === "saving" || undefined} disabled={held || saveStatus === "saving"} onClick={onSave}>
+                {pendingMark(saveStatus === "saving", <mailIcons.down {...pill} />)}
+                {saveLabel}
+              </Button>
+            )}
+            {onShare && (
+              <Button variant="plain" size="compact" className={headerPill} disabled={held} onClick={onShare}>
+                <Forward {...pill} />
+                {shareLabel}
+              </Button>
+            )}
+            {onDelete && (
+              <Button variant="plain" size="compact" className={headerPill} disabled={held} onClick={onDelete}>
+                <mailIcons.trash {...pill} />
+                {deleteLabel}
+              </Button>
+            )}
+          </>
         )
       }
       {...props}

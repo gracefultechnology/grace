@@ -5,10 +5,7 @@ import { type Benefits, type Call, type CareCircle, personOf, roleOf, statusOf }
 import type { Music } from "../../gen/app__music.effect.vibe"
 import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
 import type { Videos } from "../../gen/app__videos.effect.vibe"
-import type { CareServiceSurface } from "./availability.ts"
 import type { TabletReminder } from "./reminders.ts"
-
-export type { CareServiceSurface }
 
 export type LiveKitConnection = {
   readonly url: string
@@ -31,9 +28,7 @@ export type RideBookingDraft = {
   readonly purpose: TripPurpose
   readonly whenMin?: number
 }
-
 export type CarePlatformSnapshot = {
-  readonly activeSurface: CareServiceSurface | null
   readonly remote: Call
   readonly livekit: LiveKitConnection | null
   readonly circle: CareCircle

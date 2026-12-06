@@ -8,9 +8,11 @@ import { useMachineSelector as useSharedCalendarMachine } from "../gen/companion
 import type { TodayDigest } from "../gen/companion__todayDigest.ts";
 import { useMachineSelector as useTodayDigestMachine } from "../gen/companion__todayDigest.react.ts";
 import { useMachineSelector as useVaultManagerMachine } from "../gen/companion__vaultManager.react.ts";
+import { useMachineSelector as useBillPayMachine } from "../gen/concierge__billPayGuardrails.react.ts";
 import { useMachineSelector as useDeliveriesMachine } from "../gen/concierge__groceryAndErrands.react.ts";
 import { useMachineSelector as useServicesMachine } from "../gen/concierge__homeServices.react.ts";
 import { useMachineSelector as useRidesMachine } from "../gen/concierge__ridePlanning.react.ts";
+import { useMachineSelector as useBenefitsMachine } from "../gen/shared__benefits.react.ts";
 import { useMachineSelector as useCallingMachine } from "../gen/shared__calling.react.ts";
 import { personOf, type CareCircle } from "../gen/shared__careCircle.ts";
 import { useMachineSelector as useCareCircleMachine } from "../gen/shared__careCircle.react.ts";
@@ -18,20 +20,24 @@ import { CompanionShell, readCompanion, type CompanionActions, type CompanionRun
 import {
   resolveMemberId,
   type CompanionAboutHerState,
+  type CompanionActivityLogState,
   type CompanionBenefitsState,
   type CompanionBillState,
   type CompanionCallMediaState,
   type CompanionCalendarMeta,
   type CompanionMediaState,
   type CompanionNotificationPrefs,
+  type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts";
 
 type CompanionReading = Effect.Success<ReturnType<typeof readCompanion>>;
 type MachineStates = Omit<
   CompanionReading,
-  | "sessionStore"
+  | "sessionSvc"
   | "mediaStore"
+  | "activityLogStore"
+  | "uiMetaStore"
   | "billStore"
   | "benefitsStore"
   | "aboutHerStore"
@@ -48,10 +54,18 @@ export interface PrimedCompanion {
 
 export const CompanionContext = createContext<PrimedCompanion | null>(null);
 
-export async function primeCompanion(runtime: CompanionRuntime): Promise<PrimedCompanion> {
+export async function primeCompanion(
+  runtime: CompanionRuntime,
+  options: { readonly hydrate?: boolean } = {},
+): Promise<PrimedCompanion> {
+  if (options.hydrate) {
+    await runtime.runPromiseExit(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.hydrateHousehold()));
+  }
   const reading = await runtime.runPromise(readCompanion());
-  if (reading.sessionStore.get().kind === "Connected") {
-    void runtime.runPromise(Effect.ignore(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.hydrateFromEnclave())));
+  if (reading.sessionSvc.snapshot().kind === "Connected") {
+    void runtime.runPromise(
+      Effect.ignore(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.hydrateFromEnclave())),
+    );
   }
   return { runtime, reading };
 }
@@ -63,13 +77,23 @@ function useCompanion(): PrimedCompanion {
 }
 
 export function useSession(): HouseholdSession {
-  const { sessionStore } = useCompanion().reading;
-  return useSyncExternalStore(sessionStore.subscribe, sessionStore.get, sessionStore.get);
+  const { sessionSvc } = useCompanion().reading;
+  return useSyncExternalStore(sessionSvc.subscribe, sessionSvc.snapshot, sessionSvc.snapshot);
 }
 
 export function useMediaState(): CompanionMediaState {
   const { mediaStore } = useCompanion().reading;
   return useSyncExternalStore(mediaStore.subscribe, mediaStore.get, mediaStore.get);
+}
+
+export function useActivityLogState(): CompanionActivityLogState {
+  const { activityLogStore } = useCompanion().reading;
+  return useSyncExternalStore(activityLogStore.subscribe, activityLogStore.get, activityLogStore.get);
+}
+
+export function useUiMetaState(): CompanionUiMetaState {
+  const { uiMetaStore } = useCompanion().reading;
+  return useSyncExternalStore(uiMetaStore.subscribe, uiMetaStore.get, uiMetaStore.get);
 }
 
 export function useBillCoSignState(): CompanionBillState {
@@ -102,13 +126,8 @@ export function useCallMediaState(): CompanionCallMediaState {
   return useSyncExternalStore(callMediaStore.subscribe, callMediaStore.get, callMediaStore.get);
 }
 
-export function shallowEqual<T>(a: T, b: T): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  return keysA.every((key) => Object.hasOwn(b, key) && Object.is(Reflect.get(a, key), Reflect.get(b, key)));
+export function selectWhole<T>(state: T): T {
+  return state;
 }
 
 type UseMachine<S> = <T>(
@@ -142,6 +161,8 @@ export const useCareCircleSelector = primedSelector("circle", useCareCircleMachi
 export const useRidesSelector = primedSelector("rides", useRidesMachine);
 export const useDeliveriesSelector = primedSelector("deliveries", useDeliveriesMachine);
 export const useServicesSelector = primedSelector("services", useServicesMachine);
+export const useBillPaySelector = primedSelector("billPay", useBillPayMachine);
+export const useBenefitsSelector = primedSelector("benefits", useBenefitsMachine);
 
 const selectTodayName = (today: TodayDigest) => today.seniorName;
 const selectPairingName = (pairing: CompanionPairing) => pairing.firstName;

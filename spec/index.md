@@ -12,5 +12,5 @@ One meaningful question and current instruction remain understandable through sp
 - [Grace Cloud gateway](./cloud/)
 - [Agent action kind](./kinds/agentAction.md)
 - [Enclave endpoint kind](./kinds/enclaveEndpoint.md)
-- [Zone-2 allowlist rule kind](./kinds/zoneTwoRule.md)
 - [Native bridge kind](./kinds/nativeBridge.md)
+- [Zone-2 allowlist rule kind](./kinds/zoneTwoRule.md)

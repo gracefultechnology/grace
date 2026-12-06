@@ -27,6 +27,7 @@ import {
 import { isLiveKitCallingConfigured, provisionLiveKitCallGrant } from "./enclave/livekit.egress.vibe"
 import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import { sha256HexUtf8 } from "./enclaveCrypto.ts"
+import { generateRequestId } from "./enclaveRequest.ts"
 import {
   type EnclaveDependencies,
   InvalidRequestBody,
@@ -45,6 +46,7 @@ import {
   type EnclaveEnv,
   decodeBenefitsBody,
   decodeCallingBody,
+  decodeCompanionPairingBody,
   decodeCompanionPushTokenBody,
   decodeCompanionSyncBody,
 } from "./enclaveSchemas.ts"
@@ -56,6 +58,7 @@ import {
   loadCompanionSync,
   loadPushTokens,
   lookupCareCircleInviteByTokenHash,
+  lookupInviteByTokenHash,
   persistBenefitsState,
   persistCallingState,
   persistCompanionSync,
@@ -63,8 +66,12 @@ import {
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
 
+const SELF_PAIRING_ACTIONS: ReadonlySet<string> = new Set([
+  "removeThisPhone",
+  "photoStored",
+  "notificationsAnswered",
+])
 const OWNER_AND_PRIMARY_ONLY_AREAS: ReadonlySet<CompanionSyncArea> = new Set(["pairing"])
-const HELPER_FORBIDDEN_AREAS: ReadonlySet<CompanionSyncArea> = new Set(["pairing", "notifications", "services"])
 const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "syncCircle",
   "syncSetUp",
@@ -83,11 +90,23 @@ function rawCallingEventType(event: unknown): string | undefined {
   return typeof typeVal === "string" ? typeVal : undefined
 }
 
-function canWriteCompanionArea(role: ActorRole, area: CompanionSyncArea): boolean {
+function isCompanionEditorOrAdmin(role: ActorRole): boolean {
+  return role === "SeniorOwner" || role === "PrimaryCaregiver" || role === "CaregiverEditor"
+}
+
+function canReadCompanionArea(role: ActorRole, area: CompanionSyncArea): boolean {
+  if (role === "ConciergeAgent") return false
+  if (area === "services") return isCompanionEditorOrAdmin(role)
+  return true
+}
+
+function canWriteCompanionArea(role: ActorRole, area: CompanionSyncArea, action: string | undefined): boolean {
   if (role === "ConciergeAgent") return false
   if (role === "SeniorOwner" || role === "PrimaryCaregiver") return true
+  if (area === "pairing") return action !== undefined && SELF_PAIRING_ACTIONS.has(action)
   if (role === "CaregiverEditor") return !OWNER_AND_PRIMARY_ONLY_AREAS.has(area)
-  return !HELPER_FORBIDDEN_AREAS.has(area)
+  if (area === "media") return role === "FamilyMember" && action === "sendPhotoOrClip"
+  return false
 }
 
 export effect function handleCallingGet(db: EnclaveDbClient, account: string) {
@@ -384,7 +403,10 @@ export effect function handleBenefitsGet(db: EnclaveDbClient, account: string) {
         error: "benefits_access_denied",
       })
     }
+    const activeCases = state.cases.filter((item) => item.phase !== "Withdrawn").length
     return enclaveJson(200, {
+      connected: true,
+      activeCases,
       householdId: caller.householdId,
       glance: benefitsGlance(state),
       nextQuestion: nextBenefitsQuestion(state.facts, state.alreadyHas, state.catalog, state.today),
@@ -447,7 +469,10 @@ export effect function handleBenefitsPost(request: Request, db: EnclaveDbClient,
           actionCode: `benefits.${body.action}`,
           by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
         })
+        const activeCases = next.cases.filter((item) => item.phase !== "Withdrawn").length
         return enclaveJson(200, {
+          connected: true,
+          activeCases,
           householdId: caller.householdId,
           action: body.action,
           glance: benefitsGlance(next),
@@ -473,13 +498,34 @@ export effect function handleBenefitsPost(request: Request, db: EnclaveDbClient,
 
 export effect function handleCompanionSyncGet(area: CompanionSyncArea, db: EnclaveDbClient, account: string) {
   return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-    if (caller.actorRole === "ConciergeAgent") {
+    if (!canReadCompanionArea(caller.actorRole, area)) {
       return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.read.role_denied`, "AuditEnclaveService", 403, {
         error: "companion_sync_denied",
         area,
       })
     }
     const stored = try loadCompanionSync(tx, caller.householdId, area)
+    if (area === "digest") {
+      const circle = try loadCareCircleState(tx, caller.householdId)
+      const seniorFromCircle = circle.knownIds.includes("senior") ? personOf(circle, "senior").name : ""
+      const seniorName =
+        typeof stored.data.seniorName === "string" && stored.data.seniorName.trim().length > 0
+          ? stored.data.seniorName
+          : seniorFromCircle.length > 0
+            ? seniorFromCircle
+            : "Margaret"
+      const online = typeof stored.data.online === "boolean" ? stored.data.online : true
+      const batteryPct = typeof stored.data.batteryPct === "number" && Number.isFinite(stored.data.batteryPct) ? stored.data.batteryPct : 100
+      return enclaveJson(200, {
+        seniorName,
+        online,
+        batteryPct,
+        householdId: caller.householdId,
+        area,
+        revision: stored.revision,
+        data: stored.data,
+      })
+    }
     return enclaveJson(200, {
       householdId: caller.householdId,
       area,
@@ -495,9 +541,44 @@ export effect function handleCompanionSyncPost(
   db: EnclaveDbClient,
   account: string,
 ) {
+  if (area === "pairing") {
+    const pairingBody = try decodeBodyWith(request, decodeCompanionPairingBody)
+    if ("code" in pairingBody) {
+      return try handleInviteLookup(pairingBody.code, db)
+    }
+    if (pairingBody.action === "lookupInvite" && typeof pairingBody.data.code === "string" && pairingBody.data.code.trim().length > 0) {
+      return try handleInviteLookup(pairingBody.data.code.trim(), db)
+    }
+    return try persistCompanionSyncPayload(area, pairingBody, db, account)
+  }
   const body = try decodeBodyWith(request, decodeCompanionSyncBody)
+  return try persistCompanionSyncPayload(area, body, db, account)
+}
+
+effect function handleInviteLookup(code: string, db: EnclaveDbClient) {
+  const invite = try lookupInviteByTokenHash(db, sha256HexUtf8(code))
+  if (invite === undefined) {
+    return enclaveJson(404, { error: "invite_not_found" })
+  }
+  return enclaveJson(200, {
+    code,
+    invitedBy: invite.invitedBy,
+    firstName: invite.firstName,
+    memberId: invite.memberId,
+    role: invite.role,
+    grants: invite.grants,
+    householdId: invite.householdId,
+  })
+}
+
+effect function persistCompanionSyncPayload(
+  area: CompanionSyncArea,
+  body: { readonly action?: string; readonly expectedRevision?: number; readonly data: Readonly<Record<string, unknown>> },
+  db: EnclaveDbClient,
+  account: string,
+) {
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    if (!canWriteCompanionArea(caller.actorRole, area)) {
+    if (!canWriteCompanionArea(caller.actorRole, area, body.action)) {
       return try forbiddenActorDeny(
         tx,
         caller.householdId,
@@ -522,6 +603,22 @@ export effect function handleCompanionSyncPost(
       actionCode: `companion.${area}.${body.action ?? "sync"}`,
       by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
     })
+    if (area === "media") {
+      const mediaId =
+        typeof saved.data.id === "string" && saved.data.id.trim().length > 0
+          ? saved.data.id
+          : generateRequestId()
+      const tabletReported = typeof saved.data.tabletReported === "boolean" ? saved.data.tabletReported : false
+      return enclaveJson(200, {
+        id: mediaId,
+        tabletReported,
+        householdId: caller.householdId,
+        area,
+        revision: saved.revision,
+        data: saved.data,
+        auditSeq: audit.record.seq,
+      })
+    }
     return enclaveJson(200, {
       householdId: caller.householdId,
       area,

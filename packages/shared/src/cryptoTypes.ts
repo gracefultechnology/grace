@@ -1,5 +1,7 @@
 // spec/shared/vaultCrypto.md, "Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles"
 
+import { validArgon2Floor, type SecretVaultItem, type SecretVaultPassphrase, type ValidArgon2Floor } from "../gen/shared__vaultCrypto.ts"
+
 export const MIN_ARGON2_MEMORY_KIB = 65536
 export const MIN_ARGON2_PASSES = 3
 export const MIN_ARGON2_PARALLELISM = 1
@@ -88,6 +90,14 @@ export interface SealVaultItemInput {
   readonly householdKek: Uint8Array
 }
 
+export interface SealVaultSecretInput {
+  readonly itemId: string
+  readonly origin: string
+  readonly epoch: number
+  readonly secret: SecretVaultItem
+  readonly householdKek: Uint8Array
+}
+
 export interface OpenVaultItemInput {
   readonly sealed: SealedVaultCiphertext
   readonly householdKek: Uint8Array
@@ -99,12 +109,18 @@ export interface NativeCryptoDelegate {
     nonce: Uint8Array,
     profile?: Argon2Profile,
   ) => Promise<Uint8Array> | Uint8Array
+  readonly kdfSealed?: (
+    passphrase: SecretVaultPassphrase,
+    nonce: Uint8Array,
+    profile?: Argon2Profile,
+  ) => Promise<Uint8Array> | Uint8Array
   readonly wrapHouseholdKek?: (input: WrapHouseholdKekInput) => Promise<WrappedKekEnvelope> | WrappedKekEnvelope
   readonly unwrapHouseholdKek?: (input: UnwrapHouseholdKekInput) => Promise<Uint8Array> | Uint8Array
 }
 
 export interface CryptoBackend {
   readonly kdf: (passphrase: Uint8Array | string, nonce: Uint8Array, profile?: Argon2Profile) => Promise<Uint8Array>
+  readonly kdfSealed: (passphrase: SecretVaultPassphrase, nonce: Uint8Array, profile?: Argon2Profile) => Promise<Uint8Array>
   readonly sha256Hex: (input: Uint8Array | string) => string
   readonly randomBytes: (length: number) => Uint8Array
   readonly generateX25519KeyPair: () => Promise<X25519KeyPair>
@@ -112,6 +128,7 @@ export interface CryptoBackend {
   readonly wrapHouseholdKek: (input: WrapHouseholdKekInput) => Promise<WrappedKekEnvelope>
   readonly unwrapHouseholdKek: (input: UnwrapHouseholdKekInput) => Promise<Uint8Array>
   readonly sealVaultItem: (input: SealVaultItemInput) => Promise<SealedVaultCiphertext>
+  readonly sealVaultSecret: (input: SealVaultSecretInput) => Promise<SealedVaultCiphertext>
   readonly openVaultItem: (input: OpenVaultItemInput) => Promise<Uint8Array>
 }
 
@@ -128,17 +145,27 @@ const utf8Encoder = new TextEncoder()
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true })
 
 /** @throws {never} */
+export function verifyArgon2Floor(profile: Argon2Profile): ValidArgon2Floor | undefined {
+  if (
+    profile.variant !== "argon2id" ||
+    !Number.isInteger(profile.memory) ||
+    !Number.isInteger(profile.passes) ||
+    !Number.isInteger(profile.parallelism)
+  ) {
+    return undefined
+  }
+  const candidate = {
+    memoryKiB: profile.memory,
+    passes: profile.passes,
+    parallelism: profile.parallelism,
+    tagLength: profile.tagLength,
+  }
+  return validArgon2Floor(candidate) ? candidate : undefined
+}
+
+/** @throws {never} */
 export function isValidArgon2Profile(profile: Argon2Profile): boolean {
-  return (
-    profile.variant === "argon2id" &&
-    Number.isInteger(profile.memory) &&
-    profile.memory >= MIN_ARGON2_MEMORY_KIB &&
-    Number.isInteger(profile.passes) &&
-    profile.passes >= MIN_ARGON2_PASSES &&
-    Number.isInteger(profile.parallelism) &&
-    profile.parallelism >= MIN_ARGON2_PARALLELISM &&
-    profile.tagLength === ARGON2_TAG_LENGTH
-  )
+  return verifyArgon2Floor(profile) !== undefined
 }
 
 /** @throws {Error} */

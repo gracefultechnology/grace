@@ -6,10 +6,13 @@ import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe";
+import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe";
 import { Schemas as CallingSchemas } from "../gen/shared__calling.effect.vibe";
 import { App } from "../src/App.tsx";
-import { sentBy } from "../src/actors.auth.vibe";
+import { testSender } from "../src/actors.auth.vibe";
 import {
+  BenefitsMachine,
+  BillPayMachine,
   CallMediaStore,
   CallingMachine,
   CareCircleMachine,
@@ -65,6 +68,8 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
       householdId: "household-1",
       invitedBy: "Susan",
       firstName: "Margaret",
+      memberId: "primary",
+      role: "PrimaryCaregiver",
       grants: Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
         call: true,
         screen: true,
@@ -102,9 +107,10 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
       nextQuestion: "Does Margaret pay heating bills?",
       programs: [{ id: "liheap", name: "LIHEAP Heating Help", status: "Preparing" }],
     }),
+  syncBenefits: () => Effect.void,
   syncNotifications: () => Effect.void,
   registerPushToken: () => Effect.void,
-  syncMedia: (payload) => Effect.succeed({ id: payload.id, tabletReported: false }),
+  syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
   syncRide: () => Effect.void,
   syncDelivery: () => Effect.void,
   syncHomeService: () => Effect.void,
@@ -154,7 +160,7 @@ async function mountCompanion(options: CompanionOptions = {}, initialPath = "/")
 
 // spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"
 it("A fresh launch invents nothing and hides Her things while unpaired", async () => {
-  await mountCompanion();
+  const runtime = await mountCompanion();
 
   const shown: string[] = [];
   for (const tab of [/^Home/, /^Calendar/, /^People/]) {
@@ -163,8 +169,12 @@ it("A fresh launch invents nothing and hides Her things while unpaired", async (
     shown.push(document.body.textContent ?? "");
   }
   expect(shown.join(" ")).not.toMatch(/Margaret|Care recipient|Mum|\$\d|Cardiology|Lisinopril|Utility|Online|Riverside|\d+%/);
+
   await expect.element(page.getByRole("button", { name: "Unlock with Face ID" })).not.toBeInTheDocument();
   await expect.element(page.getByText("Her things")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Join a circle" })).toBeVisible();
+  const vault = await runtime.runPromise(Effect.flatMap(VaultManagerMachine, (m) => m.get()));
+  expect(vault).toMatchObject({ attestation: "AttestationPending", biometricUnlocked: false, vaultSessionActive: false });
 });
 
 // spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"
@@ -196,10 +206,10 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) =>
       Effect.all([
-        m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, sentBy("SeniorOwner")),
+        m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner")),
         m.send(
           { type: "updateTabletHealth", batteryPct: 15, lastSeenMin: 545, graceTalkMin: 540, onCall: false, stuckTask: "StuckSignIn" },
-          sentBy("TabletHost"),
+          testSender("TabletHost"),
         ),
       ]),
     ),
@@ -208,7 +218,7 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await expect.element(page.getByText("Stuck on a sign-in page")).toBeVisible();
   await expect.element(page.getByText(/Battery low/)).toBeVisible();
   await expect.element(page.getByText("Nothing needs you")).not.toBeInTheDocument();
-  await runtime.runPromise(Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "tabletWentOffline" }, sentBy("CloudRelay"))));
+  await runtime.runPromise(Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "tabletWentOffline" }, testSender("CloudRelay"))));
   await expect.element(page.getByText(/Offline since 9:05 AM · nothing after that is known/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Video call Margaret" })).toBeDisabled();
   await expect.element(page.getByRole("link", { name: "Call her phone" })).toBeVisible();
@@ -221,25 +231,28 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await userEvent.type(page.getByLabelText("Event title"), "Dr. Patel Checkup");
   await page.getByRole("button", { name: "Save Shared Event" }).click();
   await expect.element(page.getByText("Dr. Patel Checkup")).toBeVisible();
+  await expect.element(page.getByText(/Added by/)).toBeVisible();
   await expect.element(page.getByText("Grace will tell Margaret")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Add Event" })).toBeVisible();
-  await runtime.runPromise(Effect.flatMap(SharedCalendarMachine, (m) => m.send({ type: "sheSawIt", atMin: 610 }, sentBy("SeniorOwner"))));
+  await runtime.runPromise(Effect.flatMap(SharedCalendarMachine, (m) => m.send({ type: "sheSawIt", atMin: 610 }, testSender("SeniorOwner"))));
   await expect.element(page.getByText("Margaret saw it · 10:10 AM")).toBeVisible();
   await page.getByRole("button", { name: "Delete Event" }).click();
   await expect.element(page.getByText("Removed: Dr. Patel Checkup")).toBeVisible();
+  await page.getByRole("button", { name: /History/ }).click();
+  await expect.element(page.getByText(/added the event/)).toBeVisible();
 
   await runtime.runPromise(
     Effect.flatMap(VaultManagerMachine, (m) =>
       Effect.all([
-        m.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, sentBy("EnclaveRelay")),
-        m.send({ type: "documentListed", docId: "secret-note", status: "QuarantinedSecret" }, sentBy("EnclaveRelay")),
-        m.send({ type: "documentChecked", docId: "insurance-card" }, sentBy("EnclaveRelay")),
+        m.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, testSender("EnclaveRelay")),
+        m.send({ type: "documentListed", docId: "secret-note", status: "QuarantinedSecret" }, testSender("EnclaveRelay")),
+        m.send({ type: "documentChecked", docId: "insurance-card" }, testSender("EnclaveRelay")),
       ]),
     ),
   );
   await page.getByRole("button", { name: /^People/ }).click();
   await expect.element(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
-  await expect.element(page.getByText(/She sets this/).first()).toBeVisible();
+  await expect.element(page.getByText(/she sets this/i).first()).toBeVisible();
   await expect.element(page.getByText("LIHEAP Heating Help")).toBeVisible();
   await page.getByRole("button", { name: "View Activity Log" }).click();
   await expect.element(page.getByText("Document sharing changed")).toBeVisible();
@@ -252,17 +265,17 @@ it("Exercises all 3 companion tabs end to end", async () => {
   const graceCanUse = page.getByRole("checkbox", { name: "Grace can use it to help Margaret" }).first();
   await graceCanUse.click();
   await expect.element(graceCanUse).toBeChecked();
+  const vault = await runtime.runPromise(Effect.flatMap(VaultManagerMachine, (m) => m.get()));
+  expect(vault.docs[0]).toEqual({ docId: "insurance-card", familyCanSee: true, graceCanUse: true, status: "VerifiedDoc" });
 
-  await page.getByRole("radio", { name: "My page" }).click();
-  await runtime.runPromise(
-    Effect.flatMap(SharedCalendarMachine, (m) =>
-      Effect.all([
-        m.send({ type: "connectExternalSync", provider: "GoogleCal", direction: "BothWays" }, sentBy("PrimaryCaregiver")),
-        m.send({ type: "syncExternalItem", extId: "ext-caregiver-personal", visibility: "CaregiverPersonal" }, sentBy("PrimaryCaregiver")),
-      ]),
-    ),
-  );
+  await page.getByRole("button", { name: "You — My page" }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar" }).click();
+  await userEvent.type(page.getByLabelText("Calendar item ID"), "ext-caregiver-personal");
+  await page.getByRole("button", { name: "Sync item" }).click();
   await expect.element(page.getByText("Private Only").first()).toBeVisible();
+
+  await page.getByRole("button", { name: /Margaret's page/ }).click();
+  await expect.element(page.getByText("Document sharing changed")).toBeVisible();
 });
 
 // spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
@@ -277,7 +290,7 @@ it("Reasoned deletes use preset radios and missing native vault refuses", async 
     Effect.flatMap(SharedCalendarMachine, (m) =>
       m.send(
         { type: "createSharedEvent", kind: "Appointment", title: "Eye Exam", place: "Main St Clinic", way: "CarService", graceTells: true },
-        sentBy("CaregiverEditor"),
+        testSender("CaregiverEditor"),
       ),
     ),
   );
@@ -301,7 +314,7 @@ it("Reasoned deletes use preset radios and missing native vault refuses", async 
 });
 
 // spec/companion/index.md, "Story: Join Margaret's circle"
-it("Pairing from NotConnected transitions live and persists session", async () => {
+it("Pairing from NotConnected transitions live, persists session, and removes cleanly", async () => {
   localStorage.clear();
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
@@ -315,9 +328,16 @@ it("Pairing from NotConnected transitions live and persists session", async () =
   await expect.element(page.getByText("Susan invited you to Margaret's circle")).toBeVisible();
   await expect.element(page.getByText("Can see Margaret's screen")).toBeVisible();
   await page.getByRole("button", { name: "Join" }).click();
-  await page.getByRole("button", { name: "Later" }).click();
+  await page.getByRole("button", { name: "Choose photo" }).click();
+  await page.getByRole("button", { name: "Save photo" }).click();
+  await expect.element(page.getByRole("heading", { name: "Waiting for Margaret" })).toBeVisible();
   await runtime.runPromise(
-    Effect.flatMap(PairingMachine, (m) => m.send({ type: "seniorAnswerJoin", yes: true }, sentBy("SeniorTablet"))),
+    Effect.flatMap(PairingMachine, (m) => m.send({ type: "seniorAnswerJoin", yes: false }, testSender("SeniorTablet"))),
+  );
+  await expect.element(page.getByText("Margaret said not now")).toBeVisible();
+  await page.getByRole("button", { name: "Ask again" }).click();
+  await runtime.runPromise(
+    Effect.flatMap(PairingMachine, (m) => m.send({ type: "seniorAnswerJoin", yes: true }, testSender("SeniorTablet"))),
   );
   await page.getByRole("button", { name: "Mom", exact: true }).click();
   await page.getByRole("button", { name: "Turn on notifications" }).click();
@@ -327,11 +347,18 @@ it("Pairing from NotConnected transitions live and persists session", async () =
   expect(pairingState.stage).toBe("Paired");
   expect(pairingState.notificationsOn).toBe(true);
   expect(localStorage.getItem("grace.companion.session.v1")).toContain("PrimaryCaregiver");
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  await expect.element(page.getByRole("button", { name: "You — My page" })).toBeVisible();
+  await page.getByRole("button", { name: "You — My page" }).click();
+  await page.getByRole("button", { name: "Remove this phone" }).click();
+  await page.getByRole("button", { name: "Confirm Remove Phone" }).click();
+  await expect.element(page.getByText(NOT_CONNECTED).first()).toBeVisible();
   localStorage.clear();
 });
 
 // spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
-it("CoSignSheet stays open across Waiting and supports AnApplication", async () => {
+it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async () => {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
@@ -342,16 +369,20 @@ it("CoSignSheet stays open across Waiting and supports AnApplication", async () 
     Effect.all([
       Effect.flatMap(TodayDigestMachine, (m) =>
         Effect.all([
-          m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, sentBy("SeniorOwner")),
-          m.send({ type: "updateTabletHealth", batteryPct: 80, lastSeenMin: 580, graceTalkMin: 575, onCall: false, stuckTask: "NoStuckTask" }, sentBy("TabletHost")),
-          m.send({ type: "raiseNeed", kind: "HazardNeed", refId: "haz-1", atMin: 581 }, sentBy("CloudRelay")),
-          m.send({ type: "raiseNeed", kind: "CoSignNeed", refId: "order-1", atMin: 582 }, sentBy("CloudRelay")),
+          m.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner")),
+          m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner")),
+          m.send({ type: "updateTabletHealth", batteryPct: 80, lastSeenMin: 580, graceTalkMin: 575, onCall: false, stuckTask: "NoStuckTask" }, testSender("TabletHost")),
+          m.send({ type: "recordToday", kind: "ReminderItem", level: "DetailedTimeline", minuteOfDay: 480 }, testSender("TabletHost")),
+          m.send({ type: "recordOutcome", seq: 1, went: "Missed", caregiverMarked: false }, testSender("TabletHost")),
+          m.send({ type: "raiseMissedReminder", seq: 1, atMin: 540 }, testSender("CloudRelay")),
+          m.send({ type: "raiseNeed", kind: "HazardNeed", refId: "haz-1", atMin: 581 }, testSender("CloudRelay")),
+          m.send({ type: "raiseNeed", kind: "CoSignNeed", refId: "order-1", atMin: 582 }, testSender("CloudRelay")),
         ]),
       ),
-      Effect.flatMap(CareCircleMachine, (m) => m.send({ type: "reportHomeHazard", kind: "GasSmell" }, sentBy("SeniorOwner"))),
+      Effect.flatMap(CareCircleMachine, (m) => m.send({ type: "reportHomeHazard", kind: "GasSmell" }, testSender("SeniorOwner"))),
       Effect.flatMap(DeliveriesMachine, (m) =>
         Effect.all([
-          m.send({ type: "setUpStore", kind: "Groceries" }, sentBy("PrimaryCaregiver")),
+          m.send({ type: "setUpStore", kind: "Groceries" }, testSender("PrimaryCaregiver")),
           m.send(
             {
               type: "buildReviewableCart",
@@ -365,9 +396,32 @@ it("CoSignSheet stays open across Waiting and supports AnApplication", async () 
               deliveryNote: "Porch",
               clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)("low-sodium"),
             },
-            sentBy("GroceryAgent"),
+            testSender("GroceryAgent"),
           ),
-          m.send({ type: "requestCoSign", id: "order-1" }, sentBy("SeniorOwner")),
+          m.send({ type: "requestCoSign", id: "order-1" }, testSender("SeniorOwner")),
+        ]),
+      ),
+      Effect.flatMap(BillPayMachine, (m) =>
+        m.send(
+          {
+            type: "evaluateBill",
+            payeeRef: "city-water",
+            amountCents: 9500,
+            rollingAvgCents: 5000,
+            payeeVerified: false,
+            portalSupported: true,
+            preferDigitalCheck: false,
+            fundingTokenRef: "tok-1",
+          },
+          testSender("BillSystem"),
+        ),
+      ),
+      Effect.flatMap(BenefitsMachine, (m) =>
+        Effect.all([
+          m.send({ type: "setFact", key: "HouseholdSize", value: { tag: "Count", n: 1 } }, testSender("PrimaryInCompanion")),
+          m.send({ type: "setFact", key: "MedicareA", value: { tag: "YesNo", yes: true } }, testSender("PrimaryInCompanion")),
+          m.send({ type: "setFact", key: "MonthlyIncome", value: { tag: "Amount", lo: 120000, hi: 120000 } }, testSender("PrimaryInCompanion")),
+          m.send({ type: "prepareCase", caseId: "case-eh", programId: "extraHelp" }, testSender("PrimaryInCompanion")),
         ]),
       ),
       Effect.flatMap(CompanionShell, (shell) =>
@@ -387,6 +441,10 @@ it("CoSignSheet stays open across Waiting and supports AnApplication", async () 
   await page.getByRole("button", { name: "It’s dealt with" }).click();
   await expect.element(page.getByText("Margaret reported a gas smell")).not.toBeInTheDocument();
 
+  await page.getByRole("button", { name: "Open reminder" }).click();
+  await page.getByRole("button", { name: "Mark done" }).click();
+  await expect.element(page.getByText("Done · you marked it")).toBeVisible();
+
   await page.getByRole("button", { name: "Approve or decline" }).click();
   await expect.element(page.getByRole("dialog").getByText("Needs your OK")).toBeVisible();
   await expect.element(page.getByText("Kroger")).toBeVisible();
@@ -397,6 +455,13 @@ it("CoSignSheet stays open across Waiting and supports AnApplication", async () 
   expect(deliveries.orders[0]?.coSignedBy).toBe("CaregiverInCompanion");
 
   await page.getByRole("button", { name: /^People/ }).click();
+  await page.getByRole("button", { name: "Review application" }).click();
+  await expect.element(page.getByRole("dialog").getByText("Help paying for medicines")).toBeVisible();
+  await page.getByRole("button", { name: "Approve" }).click();
+  const benefitsState = await runtime.runPromise(Effect.flatMap(BenefitsMachine, (m) => m.get()));
+  expect(benefitsState.cases[0]?.phase).toBe("AtAgency");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
   await page.getByRole("button", { name: "Review LIHEAP Heating Help" }).click();
   await expect.element(page.getByText("Application for Margaret")).toBeVisible();
   await page.getByRole("button", { name: "Approve" }).click();
@@ -411,19 +476,19 @@ async function mountAsMargaret() {
     enclaveLayer: acceptingEnclave,
   });
   await runtime.runPromise(
-    Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, sentBy("SeniorOwner"))),
+    Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))),
   );
   return runtime;
 }
 
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"
-it("CallOverlay answers incoming calls and keeps StopSafeZonePill persistent", async () => {
+it("CallOverlay answers incoming calls, supports screen control and keeps StopSafeZonePill persistent", async () => {
   const runtime = await mountAsMargaret();
   await runtime.runPromise(
     Effect.flatMap(CallingMachine, (m) =>
       m.send(
         { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)("hi") },
-        sentBy("Tablet"),
+        testSender("Tablet"),
       ),
     ),
   );
@@ -432,7 +497,7 @@ it("CallOverlay answers incoming calls and keeps StopSafeZonePill persistent", a
   await page.getByRole("button", { name: "Answer" }).click();
 
   await runtime.runPromise(
-    Effect.flatMap(CallingMachine, (m) => m.send({ type: "startSharing", viewerIds: ["susan"] }, sentBy("Tablet"))),
+    Effect.flatMap(CallingMachine, (m) => m.send({ type: "startSharing", viewerIds: ["susan"] }, testSender("Tablet"))),
   );
 
   await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
@@ -448,6 +513,10 @@ it("CallOverlay answers incoming calls and keeps StopSafeZonePill persistent", a
   const afterFaces = await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()));
   expect(afterFaces.controller).toBe("senior");
 
+  await page.getByRole("button", { name: "Back to tabs" }).click();
+  await expect.element(page.getByRole("button", { name: /Live Call with Margaret/ })).toBeVisible();
+  await page.getByRole("button", { name: /Live Call with Margaret/ }).click();
+
   await page.getByRole("button", { name: "Stop sharing" }).click();
   const call = await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()));
   expect(call.sharePhase).toBe("NotSharing");
@@ -455,12 +524,21 @@ it("CallOverlay answers incoming calls and keeps StopSafeZonePill persistent", a
 });
 
 // spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
-it("My page manages Care Circle, Services, Bills limits and Quiet Hours", async () => {
+it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media", async () => {
   const runtime = await mountAsMargaret();
   await page.getByRole("button", { name: "Send to Margaret" }).click();
   await userEvent.type(page.getByLabelText("Photo or clip caption"), "Garden roses");
   await page.getByRole("button", { name: "Send to Margaret" }).last().click();
   await expect.element(page.getByText("Sending…")).toBeVisible();
+  await page.getByRole("radio", { name: "Radio" }).click();
+  await userEvent.type(page.getByLabelText("Station name"), "Jazz FM");
+  await userEvent.type(page.getByLabelText("Stream link"), "https://radio.example/jazz");
+  await page.getByRole("button", { name: "Add station" }).click();
+  await expect.element(page.getByText("Jazz FM")).toBeVisible();
+  await page.getByRole("radio", { name: "Shows" }).click();
+  await userEvent.type(page.getByLabelText("Show title"), "Gardening Hour");
+  await userEvent.type(page.getByLabelText("YouTube link"), "https://youtu.be/garden1");
+  await page.getByRole("button", { name: "Send to Margaret" }).last().click();
   await page.getByRole("button", { name: "Close send sheet" }).click();
 
   await page.getByRole("button", { name: /^People/ }).click();
@@ -475,7 +553,25 @@ it("My page manages Care Circle, Services, Bills limits and Quiet Hours", async 
   await expect.element(page.getByText("Remove David from circle?")).toBeVisible();
   await page.getByRole("button", { name: "Confirm Revoke" }).click();
 
-  await page.getByRole("radio", { name: "My page" }).click();
+  await runtime.runPromise(
+    Effect.flatMap(NotificationsMachine, (m) =>
+      m.send(
+        {
+          type: "sendAlertPush",
+          eventId: "ev-home-1",
+          source: "HomeHazard",
+          atMin: 581,
+          alertNumber: 1,
+          phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("Lisinopril"),
+        },
+        testSender("EnclaveNotifier"),
+      ),
+    ),
+  );
+
+  await page.getByRole("button", { name: "You — My page" }).click();
+  await expect.element(page.getByText("Grace: something at home needs you")).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/Lisinopril/);
   await page.getByRole("button", { name: "Connect ride service" }).click();
   await expect.element(page.getByLabelText("Bills ($)")).toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Ask before paying a new payee" })).toBeVisible();
@@ -500,6 +596,31 @@ it("My page manages Care Circle, Services, Bills limits and Quiet Hours", async 
   await page.getByRole("button", { name: "Cancel ride" }).click();
   await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.setGettingThere("FamilyDrives", "Dr. Patel")));
   await expect.element(page.getByText("Someone's driving")).toBeVisible();
+});
+
+it(`CaregiverEditor sees document switches as plain text rather than checkboxes (spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it")`, async () => {
+  const runtime = await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs("CaregiverEditor"),
+    enclaveLayer: acceptingEnclave,
+  });
+  await runtime.runPromise(
+    Effect.all([
+      Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))),
+      Effect.flatMap(VaultManagerMachine, (m) =>
+        Effect.all([
+          m.send({ type: "documentListed", docId: "medicare-card", status: "ExtractedUnverified" }, testSender("EnclaveRelay")),
+          m.send({ type: "documentChecked", docId: "medicare-card" }, testSender("EnclaveRelay")),
+        ]),
+      ),
+    ]),
+  );
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  await page.getByRole("button", { name: "Unlock with Face ID" }).click();
+  await expect.element(page.getByText("Family can see it: Yes")).toBeVisible();
+  await expect.element(page.getByText("Grace can use it to help Margaret: No")).toBeVisible();
+  await expect.element(page.getByRole("checkbox", { name: "Family can see it" })).not.toBeInTheDocument();
 });
 
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"

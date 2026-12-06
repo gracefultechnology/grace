@@ -234,7 +234,7 @@
       ],
       "Story: Susan sets up stores and the spending limit / Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit": [
         "20928efb3e40",
-        "b5ae7a3d1710"
+        "75ca474130ab"
       ],
       "## Story: Restock the usual": [
         "cfb97acbe2b3"
@@ -242,22 +242,22 @@
       "Story: Restock the usual / Grace may build and change a cart, which only reviews it": [
         "e4c4673af404",
         "551f4f9b26a4",
-        "957713a79afe"
+        "cb36a05711db"
       ],
       "Story: Restock the usual / Only the person's own tap starts checkout, on the store's page on her tablet": [
         "83d3d76c5612",
         "8399e2b47373",
-        "957713a79afe"
+        "cb36a05711db"
       ],
       "Story: Restock the usual / An order counts as placed only on the store's confirmation, and moves on only on what is observed": [
         "c3c80d9176bf",
         "6d334ead1017",
-        "957713a79afe"
+        "cb36a05711db"
       ],
       "Story: Restock the usual / A problem with an order is settled by the person's Got it or the store's refund": [
         "6810a27307a7",
         "e7fe3b53a6a3",
-        "957713a79afe"
+        "cb36a05711db"
       ],
       "## Story: Over the limit": [
         "076a0be33982"
@@ -265,12 +265,12 @@
       "Story: Over the limit / An OK covers one revision of the cart, and Not now returns it to the person": [
         "640f16bdb90a",
         "056aac421111",
-        "957713a79afe"
+        "cb36a05711db"
       ],
       "Story: Over the limit / The person or a caregiver can cancel an order before the store has it": [
         "067bccce56a6",
         "9510cd3b2854",
-        "957713a79afe"
+        "cb36a05711db"
       ],
       "## Story: See delivery on Home": [
         "cccf28022ab1"
@@ -278,7 +278,7 @@
       "Story: See delivery on Home / The Home card shows the most urgent order under way or one that ended today, or what is due": [
         "4af2b48addf5",
         "2b561c88a290",
-        "66dc2deb2a19"
+        "5bea81ea5b0c"
       ],
       "## Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable": [
         "e3b0c44298fc"
@@ -286,7 +286,7 @@
       "Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable / Each kind of order is reachable": [
         "e3b0c44298fc",
         "1bed2ae1768e",
-        "b42ad6420894"
+        "8ff48961acd3"
       ]
     },
     "spec/shared/careCircle.md": {
@@ -650,45 +650,45 @@
     },
     "spec/kinds/nativeBridge.md": {
       "@document": [
-        "59af33da9586"
+        "ef47e8f33b9f"
       ],
       "## A native call": [
         "e3b0c44298fc"
       ],
       "A native call / A native call names a registered plugin method, the step and sender it drives, and its platforms and permissions": [
         "8a1ebf6ae307",
-        "33884be0e6dc",
+        "a915eb0618b1",
         "d7b24eda66f2"
       ],
-      "A native call / Every native call targets one of Grace's 11 registered Capacitor plugins": [
+      "A native call / Every native call targets one of Grace's 17 registered Capacitor plugins": [
         "e3b0c44298fc",
         "078ef0ffb1dd",
-        "24d028f349c2"
+        "722a86303104"
       ],
       "A native call / Every native call has a non-empty method name": [
         "e3b0c44298fc",
         "940c2ab71d3b",
-        "24d028f349c2"
+        "722a86303104"
       ],
       "A native call / A native call with a non-empty step drives a step of its machine": [
         "e3b0c44298fc",
         "459f82f52fdc",
-        "24d028f349c2"
+        "722a86303104"
       ],
       "A native call / A native call's sender is admitted by its step's guard, or empty where it drives no step or its machine names no sender": [
         "e3b0c44298fc",
         "5065f2dce07c",
-        "24d028f349c2"
+        "722a86303104"
       ],
       "A native call / Every native call targets at least one platform": [
         "e3b0c44298fc",
         "a41e86819e99",
-        "24d028f349c2"
+        "722a86303104"
       ],
       "A native call / No two native calls of the project share a plugin and a method": [
         "e3b0c44298fc",
         "39233ef2290e",
-        "24d028f349c2"
+        "722a86303104"
       ]
     },
     "spec/app/shell.md": {
@@ -755,7 +755,7 @@
       "Story: Know why a Home card is empty / Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now": [
         "0a1f5b1b2214",
         "dc34901b5363",
-        "d8d527574871"
+        "e1554450f949"
       ],
       "## Story: Keep control through interruptions": [
         "e6f15410f9f7"
@@ -805,7 +805,7 @@
       "Story: Keep the tablet to Grace / Private view native bridge calls use only GracePrivateView": [
         "e3b0c44298fc",
         "8d257737b8db",
-        "1512cbc4810e"
+        "4fb541dee923"
       ]
     },
     "spec/app/browser.md": {
@@ -1134,7 +1134,7 @@
       "Story: Talk with Grace through her cloud voice / Embedded agent native bridge calls drive only runtime-admitted conversation responses": [
         "e3b0c44298fc",
         "ea1d9b344433",
-        "d9c411d5abef"
+        "b3a002a82015"
       ]
     },
     "spec/app/assistant.md": {
@@ -1535,7 +1535,7 @@
       "Story: Adjust Grace without losing my choices / Preference and display native bridge calls use only GraceRecords and GraceDevice with admitted steps": [
         "e3b0c44298fc",
         "c027fa9d9bdb",
-        "8094a6232a2b"
+        "d6508efe665e"
       ]
     },
     "spec/app/wake.md": {
@@ -1576,7 +1576,7 @@
       "Story: Call Grace from any app or while the screen sleeps / Wake native bridge calls use only GraceWake and admitted wake steps": [
         "e3b0c44298fc",
         "b9116747784e",
-        "74b59a638826"
+        "40fb547d7bc2"
       ]
     },
     "spec/app/interaction.md": {
@@ -1747,7 +1747,7 @@
       "Story: Save, share and remove the chosen file / Saved files native bridge calls use only GraceFiles and admitted file steps": [
         "e3b0c44298fc",
         "3fc4276e1352",
-        "4f3783cf7f97"
+        "9f4d3a51fddd"
       ]
     },
     "spec/app/emailItem.md": {
@@ -2199,7 +2199,7 @@
       "Story: Delete this occurrence or the whole repeating event / Reminder native bridge calls use only GraceReminders and admitted calendar steps": [
         "e3b0c44298fc",
         "ab42e6996a3c",
-        "eef407ca5d2e"
+        "c89e7b16a423"
       ]
     },
     "spec/app/handoffs.md": {
@@ -3136,7 +3136,7 @@
       "Story: Watch a website's video fullscreen / Surface native bridge calls use only ElizaSurfaceManager and admitted page-layer steps": [
         "e3b0c44298fc",
         "a4894e2766de",
-        "1512cbc4810e"
+        "4fb541dee923"
       ]
     },
     "spec/app/notices.md": {
@@ -3416,6 +3416,10 @@
         "e3b0c44298fc",
         "94f7595e092c",
         "6cdae29173cd"
+      ],
+      "Story: See, change and delete what Grace remembers / Enclave session tokens stay secret behind the tablet's egress sink": [
+        "dcbcaad374da",
+        "11b2c32468b8"
       ]
     },
     "spec/app/memoryActuation.md": {
@@ -3502,6 +3506,11 @@
         "e3b0c44298fc",
         "4a9a7fe6322d",
         "1b142cb86432"
+      ],
+      "Story: See the radio on Home / Grace's music voice action binds only the listener-admitted play step": [
+        "e3b0c44298fc",
+        "85bfebd5358d",
+        "fca8abaf6a81"
       ]
     },
     "spec/app/network.md": {
@@ -3551,7 +3560,7 @@
       "Story: See why no networks are listed / Wi-Fi native bridge calls use only GraceDevice and ElizaWiFi with admitted steps": [
         "e3b0c44298fc",
         "7c5907d8deed",
-        "25b17e335aa8"
+        "bca50a8f1c8e"
       ]
     },
     "spec/app/taskKinds.md": {
@@ -3884,7 +3893,7 @@
       "Story: Back up and recover my saved passwords / Account and password native bridge calls use only registered plugins and admitted steps": [
         "e3b0c44298fc",
         "e2e51ae8ee04",
-        "1512cbc4810e"
+        "4fb541dee923"
       ]
     },
     "spec/app/taskBridge.md": {
@@ -4022,6 +4031,11 @@
       "Story: See videos on Home / Samples": [
         "e3b0c44298fc",
         "fa9a148d261c"
+      ],
+      "Story: See videos on Home / Grace's video action binds only the viewer-admitted play step": [
+        "e3b0c44298fc",
+        "cf53aac04898",
+        "b28f8890bfd7"
       ]
     },
     "spec/kinds/enclaveEndpoint.md": {
@@ -4052,8 +4066,8 @@
         "e18ee53833fb"
       ],
       "An enclave endpoint / Every enclave endpoint operates in Zone 1 with an executed BAA and an audit category": [
-        "e3b0c44298fc",
-        "93417391aedf",
+        "5e925d818271",
+        "3716cfbddc04",
         "e18ee53833fb"
       ],
       "An enclave endpoint / Anonymous access is permitted only on the liveness probe, the carrier voice webhook, and invite-code pairing lookup": [
@@ -4108,23 +4122,23 @@
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Liveness probe and core compliance enclave routes": [
         "e3b0c44298fc",
-        "53608d481ec8",
-        "6e9a107c4e8b"
+        "ee5488f58fb8",
+        "b3f4daa0f006"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Shared household, calling, benefits, document, and vault enclave routes": [
         "e3b0c44298fc",
         "ac85ca6d71e2",
-        "6e9a107c4e8b"
+        "b3f4daa0f006"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Concierge vertical and carrier voice webhook enclave routes": [
         "e3b0c44298fc",
-        "bf1adfb1f378",
-        "6e9a107c4e8b"
+        "406b81a3b3b6",
+        "b3f4daa0f006"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Companion sync enclave routes": [
         "e3b0c44298fc",
-        "4f1af7cd5624",
-        "6e9a107c4e8b"
+        "b0a261dc68d4",
+        "b3f4daa0f006"
       ],
       "## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks": [
         "6adb73657964"
@@ -4140,6 +4154,10 @@
       "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks / KMS and S3 crypto-shred API keys leave only into their respective authorization headers": [
         "e3b0c44298fc",
         "bbc2ce9ac891"
+      ],
+      "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks / Telnyx BAA voice API keys leave only into Telnyx authorization headers": [
+        "592d5c5bc379",
+        "c24b546fe0dc"
       ]
     },
     "spec/cloud/index.md": {
@@ -4255,6 +4273,15 @@
         "5a16cc3d9f02",
         "92733d120b5a"
       ],
+      "Story: Keep companion navigation, naming and semantic tokens consistent / Enclave session tokens stay secret behind the Companion's egress sink": [
+        "d8e244765032",
+        "ce1c0ed916ee"
+      ],
+      "Story: Keep companion navigation, naming and semantic tokens consistent / Calling, photo and notification permission bridge calls are declared as checked NativeCall instances": [
+        "fe5b07c52e2a",
+        "df028604173b",
+        "0d3db2cb4489"
+      ],
       "## Story: Join Margaret's circle": [
         "fa7e0fadb02e"
       ],
@@ -4329,6 +4356,11 @@
         "593259986151",
         "34d89d8c0a1a",
         "7d8ca0a4dece"
+      ],
+      "Story: Get a push only when something needs me, and never her private details / Quiet hours updates run through a checked GraceAlerts native call": [
+        "472826c59634",
+        "a4ed926793a0",
+        "cfaf21cb5d66"
       ],
       "Story: Get a push only when something needs me, and never her private details / Ride and delivery updates push only when the caregiver turned them on, and missed-reminder pushes only while they are on": [
         "174e4750b990",
@@ -4418,6 +4450,127 @@
         "b28f05fae8f9"
       ]
     },
+    "spec/concierge/billPayGuardrails.md": {
+      "@document": [
+        "dd97ef3401f3"
+      ],
+      "## Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign": [
+        "efb115db2659"
+      ],
+      "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign / Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts": [
+        "f909cf6fd9cc",
+        "de9820504561"
+      ],
+      "## Story: A bill that needs Susan's OK pauses at the review": [
+        "589194379fdd"
+      ],
+      "Story: A bill that needs Susan's OK pauses at the review / Grace points at Submit payment only on a bill that needs no OK, or that Susan approved": [
+        "b0a787133262",
+        "1e148e5a19dd",
+        "8f34637841ac"
+      ],
+      "## Story: Dispatch portal or Checkbook.io payments with zero server PAN storage": [
+        "4a1d7c0556a3"
+      ],
+      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Raw card data never enters server records or dispatch effects and is cleared before dispatch": [
+        "d0bcc8fa9085",
+        "522bfc8cc0bc",
+        "7757b077f60b"
+      ],
+      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Only the person's own tap pays a bill on its website, and a check goes on her tap or Susan's in the app": [
+        "7bb3c496454a",
+        "a339a106fe38",
+        "8f34637841ac"
+      ],
+      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Routine bills, >25% spike alerts, Checkbook checks, a bill paid without the OK, a routine bill held because Susan asks every time and halted anomalies are reachable": [
+        "e3b0c44298fc",
+        "802e2ff71d61",
+        "449e7038fcd9"
+      ]
+    },
+    "spec/shared/benefits.md": {
+      "@document": [
+        "c4204c966f3b"
+      ],
+      "## Story: Find help I may qualify for": [
+        "503f7ba9cafe"
+      ],
+      "Story: Find help I may qualify for / Facts carry where they came from, and a fact read from a document counts only once a person confirms it": [
+        "878be36bdeee",
+        "a66ba7872085"
+      ],
+      "Story: Find help I may qualify for / Each criterion meets, fails or is not known, and a program may qualify only when one path fully meets": [
+        "8cc08cd5583d",
+        "cd5aa2a5e853",
+        "a10b17d08ab1"
+      ],
+      "Story: Find help I may qualify for / A stale rule or a state Grace does not cover says \"not set up\", and a program that needs an assessment is only referred": [
+        "8816e5f89332",
+        "4611093504cd",
+        "5031e9a429ee"
+      ],
+      "Story: Find help I may qualify for / Grace asks only the question that unblocks the most programs, and stops when nothing is blocked": [
+        "2b5e89b7ec00",
+        "69720507ff20",
+        "a934b2b46330"
+      ],
+      "Story: Find help I may qualify for / The catalog is versioned public data, and every program cites its source": [
+        "7564f53beb08",
+        "fb73c3443074",
+        "a10b17d08ab1"
+      ],
+      "## Story: See benefits on Home": [
+        "20a13a993828"
+      ],
+      "Story: See benefits on Home / The Benefits card shows one state, the most pressing first": [
+        "81a6e52bcd8f",
+        "4f7e123520fa",
+        "dd5f17b0ebb8"
+      ],
+      "Story: See benefits on Home / \"Not for me\" stops a program being counted, and she can change her mind": [
+        "548a902d2886",
+        "6bb8adf7d8a1",
+        "a10b17d08ab1"
+      ],
+      "## Story: Apply only with my own tap": [
+        "3311372f3a0f"
+      ],
+      "Story: Apply only with my own tap / A case starts only for a program she may qualify for, and only a person's own tap sends it": [
+        "cca90908e3c8",
+        "af806da24341",
+        "118879614838"
+      ],
+      "Story: Apply only with my own tap / A page asking for a fee stops the walkthrough, and changing the packet asks for a new tap": [
+        "625bc3085985",
+        "b1bbfc9acafb",
+        "dd5f17b0ebb8"
+      ],
+      "Story: Apply only with my own tap / Grace never fills or speaks a Social Security number, Medicare number or bank detail, and fills the rest only on the agency's listed site": [
+        "ade53da36e5c",
+        "732c857b453a"
+      ],
+      "## Story: Follow an application by what really happened": [
+        "a4c121acb8a4"
+      ],
+      "Story: Follow an application by what really happened / \"Sent\" needs an observed confirmation, and a decision needs a letter a person confirmed": [
+        "688340ac4094",
+        "23a6a27da244",
+        "dd5f17b0ebb8"
+      ],
+      "Story: Follow an application by what really happened / Every deadline, renewal and appeal date is on the calendar": [
+        "6a252c71ccd9",
+        "986e4ab65593",
+        "a10b17d08ab1"
+      ],
+      "## Story: Let my caregiver help with benefits": [
+        "baf82c50ce5d"
+      ],
+      "Story: Let my caregiver help with benefits / Only the senior, the primary caregiver and an editor she chose see or change benefits": [
+        "34782950bc80",
+        "82e620b46da0",
+        "f0e9a782df42"
+      ]
+    },
     "spec/companion/servicesHub.md": {
       "@document": [
         "f9cf0343dee8"
@@ -4428,12 +4581,17 @@
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The sheet's status line follows the record, and says booked or ordered only with the vendor's reference": [
         "a557827e4326",
         "f58e747c5207",
-        "9c39ddc4956e"
+        "4fec1d4bbdb5"
+      ],
+      "Story: OK what Margaret asked for from my phone, and see only what really happened / Bills and benefits applications follow their own guardrail and benefits records on the co-sign sheet": [
+        "f178f72fa8ca",
+        "8ec2b4e864e8",
+        "b75ccbca81ad"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / Approve sends a ride or a hire, but only reopens the last button for her on a store's or an agency's page": [
         "808ab8719284",
         "375ce265b195",
-        "aca13ce562f4"
+        "2c9b88bd0e10"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The sheet shows her home address only for a hire that is approved and being booked": [
         "eda927245b6f",
@@ -4443,7 +4601,7 @@
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The Companion starts no vendor request except a ride from an appointment's Getting there": [
         "e6a40fdef1e9",
         "833add4d85f5",
-        "148e8f2ec55b"
+        "ecdfc2d4b28e"
       ],
       "## Story: See Margaret's services and my spending limits on My page": [
         "2a01007bea23"
@@ -4451,12 +4609,12 @@
       "Story: See Margaret's services and my spending limits on My page / Each of her services reads Connected or Not set up from its own records": [
         "1d5afc60d6f3",
         "75fc4df94596",
-        "9c39ddc4956e"
+        "4fec1d4bbdb5"
       ],
       "Story: See Margaret's services and my spending limits on My page / Spending limits are one screen over the ride, delivery and services caps": [
         "b02e09baa314",
         "c0af9ff4fd2b",
-        "dc950362e1ba"
+        "ca9731700a88"
       ]
     },
     "spec/companion/todayDigest.md": {
@@ -4596,6 +4754,11 @@
         "430fba45a447",
         "4934361ab3a4"
       ],
+      "Story: Choose who sees each of Margaret's documents and whether Grace may use it / Device attestation and biometric unlock run only through native GraceVault calls": [
+        "feca0b7d19d3",
+        "3280d2474448",
+        "0b0702877ef3"
+      ],
       "Story: Choose who sees each of Margaret's documents and whether Grace may use it / Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked": [
         "f3eae46bcdc2",
         "a298436d6a42",
@@ -4613,44 +4776,6 @@
         "e3b0c44298fc",
         "ca5507cfe78f",
         "ac3f50bf9560"
-      ]
-    },
-    "spec/concierge/billPayGuardrails.md": {
-      "@document": [
-        "dd97ef3401f3"
-      ],
-      "## Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign": [
-        "efb115db2659"
-      ],
-      "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign / Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts": [
-        "f909cf6fd9cc",
-        "de9820504561"
-      ],
-      "## Story: A bill that needs Susan's OK pauses at the review": [
-        "589194379fdd"
-      ],
-      "Story: A bill that needs Susan's OK pauses at the review / Grace points at Submit payment only on a bill that needs no OK, or that Susan approved": [
-        "b0a787133262",
-        "1e148e5a19dd",
-        "8f34637841ac"
-      ],
-      "## Story: Dispatch portal or Checkbook.io payments with zero server PAN storage": [
-        "4a1d7c0556a3"
-      ],
-      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Raw card data never enters server records or dispatch effects and is cleared before dispatch": [
-        "d0bcc8fa9085",
-        "522bfc8cc0bc",
-        "7757b077f60b"
-      ],
-      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Only the person's own tap pays a bill on its website, and a check goes on her tap or Susan's in the app": [
-        "7bb3c496454a",
-        "a339a106fe38",
-        "8f34637841ac"
-      ],
-      "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage / Routine bills, >25% spike alerts, Checkbook checks, a bill paid without the OK, a routine bill held because Susan asks every time and halted anomalies are reachable": [
-        "e3b0c44298fc",
-        "802e2ff71d61",
-        "449e7038fcd9"
       ]
     },
     "spec/concierge/humanDesk.md": {
@@ -4692,12 +4817,12 @@
       ],
       "Story: Keep the list of medicines and look up labels without identity / Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden": [
         "3b5cf418f934",
-        "0d49675e4f37"
+        "e29ef5aeeafe"
       ],
       "Story: Keep the list of medicines and look up labels without identity / Every scheduled day that passes lowers the supply, a caregiver can correct it, and the refill offer shows at 7 days or less": [
         "05987ed5f864",
         "798dc37c58cf",
-        "8d5990425e02"
+        "fe7ecf1a63f6"
       ],
       "## Story: Refill a medicine with my own tap": [
         "19985ef75938"
@@ -4705,22 +4830,22 @@
       "Story: Refill a medicine with my own tap / Only the person's own tap, or a caregiver's in the Companion, asks the pharmacy for a refill": [
         "e0402856e476",
         "40444a0e184b",
-        "8d5990425e02"
+        "fe7ecf1a63f6"
       ],
       "Story: Refill a medicine with my own tap / A refill is asked for only at 7 days of supply or less": [
         "a23a7704445d",
         "1f4cd1d1ee9a",
-        "8d5990425e02"
+        "fe7ecf1a63f6"
       ],
       "Story: Refill a medicine with my own tap / Refills go to a person on zero refills, controlled substances or copay spikes, are ready only on the pharmacy's confirmation, and add supply when picked up or delivered": [
         "60b483b29fc1",
         "6bf5c5f5b1a2",
-        "8d5990425e02"
+        "fe7ecf1a63f6"
       ],
       "Story: Refill a medicine with my own tap / Routine refills picked up and delivered, all three escalations and label lookups are reachable": [
         "e3b0c44298fc",
         "9acaeeac2d2d",
-        "8d5990425e02"
+        "fe7ecf1a63f6"
       ]
     },
     "spec/concierge/orchestration.md": {
@@ -4767,7 +4892,7 @@
       ],
       "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number / Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio": [
         "f8698c8e0a75",
-        "0d710fb29ae1"
+        "7d4f8ea2266a"
       ],
       "## Story: Disclose AI identity and transcription consent before conversation": [
         "054dd5c2e38e"
@@ -4775,7 +4900,7 @@
       "Story: Disclose AI identity and transcription consent before conversation / Mandatory AI and all-party transcription disclosure precedes any active conversation": [
         "ae872d7d84a3",
         "6a1847de59c8",
-        "ef7dbd41a70f"
+        "451132de20e7"
       ],
       "## Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails": [
         "16527776a340"
@@ -4783,17 +4908,17 @@
       "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails / Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI": [
         "2727280776c2",
         "117fd3b12201",
-        "ef7dbd41a70f"
+        "451132de20e7"
       ],
       "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails / Outbound call paths, refusals, holds, bridges and voicemails are all reachable": [
         "e3b0c44298fc",
         "d7ae72e35230",
-        "ef7dbd41a70f"
+        "451132de20e7"
       ]
     },
     "spec/index.md": {
       "@document": [
-        "2cb75c57de2e"
+        "079ee39c87e3"
       ]
     },
     "spec/kinds/zoneTwoRule.md": {
@@ -4877,7 +5002,7 @@
         "d843975b4cb9"
       ],
       "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries / Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation": [
-        "53855ef9d991",
+        "b9fd6930e1d4",
         "d92b58f4d6ae"
       ],
       "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries / Grace never emits a diagnosis or dosing advice, and each effect matches the step that made it": [
@@ -4931,12 +5056,12 @@
       ],
       "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation / Only executed-BAA Zone-1 endpoints matching both RLS and KMS household context admit PHI": [
         "1dcebe34ef0b",
-        "ae87782a933e"
+        "29a09d95f941"
       ],
       "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation / PHI routing stays strictly inside executed-BAA Zone 1 and honors household RLS and KMS isolation": [
         "e3b0c44298fc",
         "854faa18913d",
-        "64e457b89352"
+        "a61f303dae12"
       ],
       "## Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits": [
         "f4198f65907d"
@@ -4944,12 +5069,12 @@
       "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits / Deletion purges active PHI first, then shreds the household H-DEK and identity mapping irreversibly": [
         "6d8404dee2ce",
         "7d50c77f356d",
-        "64e457b89352"
+        "a61f303dae12"
       ],
       "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits / Enclave access, unsafe-route blocking, H-DEK rotation and cryptographic shredding are reachable": [
         "e3b0c44298fc",
         "71a67117b3ca",
-        "7e67c4215095"
+        "a645155bddcc"
       ]
     },
     "spec/platform/wellnessAndEnrichment.md": {
@@ -5035,89 +5160,6 @@
         "86035b9c75b3"
       ]
     },
-    "spec/shared/benefits.md": {
-      "@document": [
-        "c4204c966f3b"
-      ],
-      "## Story: Find help I may qualify for": [
-        "503f7ba9cafe"
-      ],
-      "Story: Find help I may qualify for / Facts carry where they came from, and a fact read from a document counts only once a person confirms it": [
-        "878be36bdeee",
-        "a66ba7872085"
-      ],
-      "Story: Find help I may qualify for / Each criterion meets, fails or is not known, and a program may qualify only when one path fully meets": [
-        "8cc08cd5583d",
-        "cd5aa2a5e853",
-        "a10b17d08ab1"
-      ],
-      "Story: Find help I may qualify for / A stale rule or a state Grace does not cover says \"not set up\", and a program that needs an assessment is only referred": [
-        "8816e5f89332",
-        "4611093504cd",
-        "5031e9a429ee"
-      ],
-      "Story: Find help I may qualify for / Grace asks only the question that unblocks the most programs, and stops when nothing is blocked": [
-        "2b5e89b7ec00",
-        "69720507ff20",
-        "a934b2b46330"
-      ],
-      "Story: Find help I may qualify for / The catalog is versioned public data, and every program cites its source": [
-        "7564f53beb08",
-        "fb73c3443074",
-        "a10b17d08ab1"
-      ],
-      "## Story: See benefits on Home": [
-        "20a13a993828"
-      ],
-      "Story: See benefits on Home / The Benefits card shows one state, the most pressing first": [
-        "81a6e52bcd8f",
-        "4f7e123520fa",
-        "dd5f17b0ebb8"
-      ],
-      "Story: See benefits on Home / \"Not for me\" stops a program being counted, and she can change her mind": [
-        "548a902d2886",
-        "6bb8adf7d8a1",
-        "a10b17d08ab1"
-      ],
-      "## Story: Apply only with my own tap": [
-        "3311372f3a0f"
-      ],
-      "Story: Apply only with my own tap / A case starts only for a program she may qualify for, and only a person's own tap sends it": [
-        "cca90908e3c8",
-        "af806da24341",
-        "118879614838"
-      ],
-      "Story: Apply only with my own tap / A page asking for a fee stops the walkthrough, and changing the packet asks for a new tap": [
-        "625bc3085985",
-        "b1bbfc9acafb",
-        "dd5f17b0ebb8"
-      ],
-      "Story: Apply only with my own tap / Grace never fills or speaks a Social Security number, Medicare number or bank detail, and fills the rest only on the agency's listed site": [
-        "ade53da36e5c",
-        "732c857b453a"
-      ],
-      "## Story: Follow an application by what really happened": [
-        "a4c121acb8a4"
-      ],
-      "Story: Follow an application by what really happened / \"Sent\" needs an observed confirmation, and a decision needs a letter a person confirmed": [
-        "688340ac4094",
-        "23a6a27da244",
-        "dd5f17b0ebb8"
-      ],
-      "Story: Follow an application by what really happened / Every deadline, renewal and appeal date is on the calendar": [
-        "6a252c71ccd9",
-        "986e4ab65593",
-        "a10b17d08ab1"
-      ],
-      "## Story: Let my caregiver help with benefits": [
-        "baf82c50ce5d"
-      ],
-      "Story: Let my caregiver help with benefits / Only the senior, the primary caregiver and an editor she chose see or change benefits": [
-        "34782950bc80",
-        "82e620b46da0",
-        "f0e9a782df42"
-      ]
-    },
     "spec/shared/index.md": {
       "@document": [
         "8ec04fec1f7f"
@@ -5132,7 +5174,7 @@
       ],
       "Story: Pair the senior tablet and enforce zero-knowledge secret isolation / Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles": [
         "7080cd1b1647",
-        "83e75ee7a7b3"
+        "de540dca9863"
       ],
       "## Story: Rotate vault epoch on member revocation and flag external credentials": [
         "a93ba65434b1"
@@ -5140,7 +5182,7 @@
       "Story: Rotate vault epoch on member revocation and flag external credentials / Revoking a member removes them from active grants, increments the epoch, and flags viewable items": [
         "32d62e30f5fd",
         "cb7a8f21bff1",
-        "698e7cc72f26"
+        "e0e5ce6c3406"
       ],
       "## Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery": [
         "c08c705541ad"
@@ -5148,7 +5190,7 @@
       "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery / Executor recovery requires both Shamir shares, loud alerts, and 72 uncancelled hours, and aborts immediately on veto": [
         "b2ad53c4011f",
         "f29501f76bf3",
-        "698e7cc72f26"
+        "e0e5ce6c3406"
       ]
     }
   },

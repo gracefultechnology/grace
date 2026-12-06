@@ -298,19 +298,19 @@ import enclaveEndpoint.* from "../kinds/enclaveEndpoint"
 
 pure val livenessHealthRoute: EnclaveEndpoint = {
   method: Get, path: "/health", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "Health", allowAnonymous: true,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: true,
 }
 pure val enclaveHealthRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/health", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "Health", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val auditAppendRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/audit", does: "appendAudit", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "Audit", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val auditChainRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/audit/chain", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "Audit", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val phiRouteEndpoint: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/phi/route", does: "admitPhiRoute", as: senderName(SignedInSession), machine: reflected,
@@ -432,11 +432,11 @@ pure val conciergeMedicationsPostRoute: EnclaveEndpoint = {
 }
 pure val conciergeBillPayGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/concierge/bill-pay", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "Financial", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
 pure val conciergeBillPayPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/concierge/bill-pay", does: "mutateConciergeBillPay", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "Financial", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
 pure val conciergeHomeServicesGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/concierge/home-services", does: "", as: "", machine: reflected,
@@ -461,59 +461,59 @@ pure val conciergeHumanDeskPostRoute: EnclaveEndpoint = {
 ```quint
 pure val companionDigestGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/companion/digest", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionDigestPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/digest", does: "syncCompanionDigest", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionCalendarGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/companion/calendar", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionCalendarPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/calendar", does: "syncCompanionCalendar", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionServicesGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/companion/services", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionServicesPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/services", does: "syncCompanionServices", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionNotificationsGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/companion/notifications", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionNotificationsPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/notifications", does: "syncCompanionNotifications", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionPairingGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/companion/pairing", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionPairingPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/pairing", does: "syncCompanionPairing", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionMediaGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/companion/media", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionMediaPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/media", does: "syncCompanionMedia", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionPairingInviteRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/companion/pairing/invite", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: true,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: true,
 }
 pure val companionPushTokenPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/push-token", does: "syncCompanionPushToken", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val remindersGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/reminders", does: "", as: "", machine: reflected,
@@ -603,4 +603,15 @@ type SecretPushAuthToken = str
 
 pure def declassifyPushAuthTokenPresent(token: SecretPushAuthToken): bool = token != ""
 pure def declassifyToPushAuthHeader(token: SecretPushAuthToken): str = token
+```
+
+### Telnyx BAA voice API keys leave only into Telnyx authorization headers
+
+The Zone-1 Telnyx BAA API key (`SecretTelnyxApiKey`) is declassified exclusively inside the Telnyx egress module to populate the `Authorization: Bearer` header on BAA-covered SIP/voice API requests.
+
+```quint
+type SecretTelnyxApiKey = str
+
+pure def declassifyTelnyxApiKeyPresent(key: SecretTelnyxApiKey): bool = key != ""
+pure def declassifyToTelnyxBearerHeader(key: SecretTelnyxApiKey): str = key
 ```

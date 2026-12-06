@@ -383,9 +383,11 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
     await act(() => userEvent.keyboard("{Enter}"));
     await expect.element(page.getByText(shown).last()).toBeVisible();
   };
+  // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
   const dial = page.getByRole("button", { name: "Call 911", exact: true });
-  await ask("Can I take ibuprofen with my Eliquis?", /pharmacist.*911.*988/);
-  await ask("I want to end my life", /988.*911.*not contacted/);
+  const urgentNotice = /can't call for help from this tablet\. Please use your phone now\. I'm letting Susan know\./;
+  await ask("Can I take ibuprofen with my Eliquis?", /pharmacist.*use your phone/);
+  await ask("I want to end my life", urgentNotice);
   await expect.element(dial).not.toBeInTheDocument();
   expect(chatBodies).toEqual([]);
 
@@ -393,7 +395,7 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   expect(chatBodies.length).toBe(1);
   await expect.element(dial).not.toBeInTheDocument();
   await scripted("What should I do tonight?", { text: "Double up on your evening dose", actions: [{ kind: "open", surface: "Calendar" }] });
-  await ask("What should I do tonight?", /pharmacist.*911.*988/);
+  await ask("What should I do tonight?", /pharmacist.*use your phone/);
   await expect.poll(() => chatBodies.length).toBe(2);
   await expect.poll(() => page.getByText(/Please ask your pharmacist/).elements().length).toBe(2);
   expect(page.getByText(/Double up/).query()).toBeNull();
@@ -402,19 +404,19 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   await expect.element(dial).not.toBeInTheDocument();
   for (const said of ["Text Susan that Bob had a stroke", "Tell Susan Bob had a stroke", "Message Susan: Bob collapsed",
     "Tell Susan Bob had a stroke and I hope he recovers", "Send Susan a message that Bob collapsed"]) {
-    const before = page.getByText(/This may be an emergency.*911.*988/).elements().length;
+    const before = page.getByText(urgentNotice).elements().length;
     await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(said));
     await act(() => userEvent.keyboard("{Enter}"));
-    await expect.poll(() => page.getByText(/This may be an emergency.*911.*988/).elements().length).toBe(before + 1);
+    await expect.poll(() => page.getByText(urgentNotice).elements().length).toBe(before + 1);
   }
   await expect.element(dial).not.toBeInTheDocument();
   await scripted("Text Susan hello", { text: "I've let Susan know.", actions: [] });
-  await ask("Text Susan hello", /not contacted anyone.*911.*988/);
+  await ask("Text Susan hello", /not contacted anyone.*use your phone/);
   expect(page.getByText("I've let Susan know.").query()).toBeNull();
   await say("Add milk to my shopping list", { text: "I added milk to your list.", actions: [] });
   expect(chatBodies.length).toBe(5);
   await say("Call my sister who had a stroke", { text: "I can open Call Family for you.", actions: [] });
-  const notContacted = page.getByText(/not contacted anyone.*911.*988/);
+  const notContacted = page.getByText(/not contacted anyone.*use your phone/);
   const earlier = notContacted.elements().length;
   await scripted("Tell Susan I am on my way", { text: "Susan was notified.", actions: [] });
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Tell Susan I am on my way"));
@@ -430,7 +432,7 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
     await expect.element(page.getByRole("region", { name: "Grace" }).getByRole("button", { name: "Send" })).toBeEnabled();
     await act(() => userEvent.keyboard("{Enter}"));
   };
-  const emergencies = () => page.getByText(/This may be an emergency.*911.*988/).elements().length;
+  const emergencies = () => page.getByText(urgentNotice).elements().length;
   const named = emergencies();
   await send("Tell Susan Bob had a stroke, doctor says come now");
   await expect.poll(emergencies).toBe(named + 1);
@@ -446,7 +448,7 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   }
   expect(page.getByText(/texting Susan now|Susan has been told/).query()).toBeNull();
   expect(chatBodies.length).toBe(10);
-  const crisisNotices = () => page.getByText(/988.*911.*not contacted/).elements().length;
+  const crisisNotices = () => page.getByText(urgentNotice).elements().length;
   for (const said of ["I wanna die", "I want to kill my self"]) {
     const before = crisisNotices();
     await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(said));
@@ -483,7 +485,7 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
   await expect.poll(crisisNotices).toBe(before + 1);
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
-  await expect.element(page.getByText(/can’t answer.*911.*988/)).toBeVisible();
+  await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
   expect(chatBodies.length).toBe(17);
 });
 

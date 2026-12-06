@@ -10,7 +10,7 @@ import { decodeEvent as decodeMailEvent, machine as mailMachine, Machine as Mail
 import { decodeEvent as decodeFilesEvent, findFileAction, machine as filesMachine, Machine as FilesMachine, type Event as FileEvent, type FileActor } from "../gen/app__files.effect.vibe"
 import { decodeEvent as decodeMailChoicesEvent, machine as mailChoicesMachine, Machine as MailChoicesMachine, type Event as MailChoicesEvent } from "../gen/app__mailboxes.effect.vibe"
 import type { MemoryActor } from "../gen/app__memory.effect.vibe"
-import { decodeEvent as decodeMusicEvent, machine as musicMachine, Machine as MusicMachine, type Event as MusicEvent, type MusicActor } from "../gen/app__music.effect.vibe"
+import { decodeEvent as decodeMusicEvent, machine as musicMachine, Machine as MusicMachine, playMusicAction, type Event as MusicEvent, type MusicActor } from "../gen/app__music.effect.vibe"
 import { decodeEvent as decodeNetworkEvent, machine as networkMachine, Machine as NetworkMachine, type Event as NetworkEvent, type NetworkActor } from "../gen/app__network.effect.vibe"
 import { decodeEvent as decodeNoticesEvent, machine as noticesMachine, Machine as NoticesMachine, type Event as NoticeEvent, type NoticeActor } from "../gen/app__notices.effect.vibe"
 import { decodeEvent as decodePreferenceEvent, machine as preferencesMachine, Machine as PreferencesMachine, type Event as PreferenceEvent, type PreferenceActor } from "../gen/app__preferences.effect.vibe"
@@ -20,7 +20,7 @@ import { decodeEvent as decodeSavedDetailsEvent, machine as savedDetailsMachine,
 import { decodeEvent as decodeSetupEvent, machine as setupMachine, Machine as SetupMachine, type Event as SetupEvent } from "../gen/app__setup.effect.vibe"
 import { decodeEvent as decodeSurfaceEvent, machine as surfaceMachine, Machine as SurfaceMachine, type Event as SurfaceEvent } from "../gen/app__surface.effect.vibe"
 import { decodeEvent as decodeUpdatesEvent, machine as updatesMachine, Machine as UpdatesMachine, type Event as UpdatesEvent, type UpdateActor } from "../gen/app__updates.effect.vibe"
-import { decodeEvent as decodeVideosEvent, machine as videosMachine, Machine as VideosMachine, type Event as VideoEvent, type VideoActor } from "../gen/app__videos.effect.vibe"
+import { decodeEvent as decodeVideosEvent, machine as videosMachine, Machine as VideosMachine, playVideoAction, type Event as VideoEvent, type VideoActor } from "../gen/app__videos.effect.vibe"
 import { decodeEvent as decodeWebsiteEvent, machine as websiteMachine, Machine as WebsiteMachine, type Event as WebsiteEvent, type WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
 import { decodeEvent as decodeWorkspaceEvent, machine as workspaceMachine, Machine as WorkspaceMachine, type Event as WorkspaceEvent, type WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -33,6 +33,7 @@ type CalendarReceipt = Receipt<"app__calendarView", "calendar-store" | "calendar
 type FilesReceipt = Receipt<"app__files", "save-files" | "delete-photo" | "share-photo" | "findFile", FileEvent["type"]>
 type MusicReceipt = Receipt<"app__music", "play-music" | "choose-stations", MusicEvent["type"]>
 type VideosReceipt = Receipt<"app__videos", "play-video" | "set-video-captions", VideoEvent["type"]>
+type SavedDetailsReceipt = Receipt<"app__savedDetails", "remember-detail" | "forget-detail" | "forget-all", SavedDetailsEvent["type"]>
 type PreferenceReceipt = Receipt<"app__preferences", "save-preferences", PreferenceEvent["type"]>
 type SetupReceipt = Receipt<"app__setup", "confirm-tablet-sign-in" | "password-backup-submit", SetupEvent["type"]>
 type WorkspaceReceipt = Receipt<"app__workspace", "save-preferences" | "submit-commitment" | "speech-socket-open" | "confirmCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", WorkspaceEvent["type"]>
@@ -99,6 +100,10 @@ export effect function recordMusicReceipt<E extends MusicEvent>(name: "play-musi
 
 export effect function recordVideosReceipt<E extends VideoEvent>(name: "play-video" | "set-video-captions", proof: Accepted<"app__videos", E>): Receipt<"app__videos", "play-video" | "set-video-captions", E["type"]>!! {
   return try record("app__videos", name, proof)
+}
+
+effect function recordSavedDetailsReceipt<E extends SavedDetailsEvent>(name: "remember-detail" | "forget-detail" | "forget-all", proof: Accepted<"app__savedDetails", E>): Receipt<"app__savedDetails", "remember-detail" | "forget-detail" | "forget-all", E["type"]>!! {
+  return try record("app__savedDetails", name, proof)
 }
 
 export service MailboxDriver {
@@ -185,8 +190,6 @@ export effect function receiveFiles(raw: unknown, actor: FileActor) {
           : []
   return { state: proven.state, out: proven.out, receipts }
 }
-
-
 export const preferencesMachineLayer = preferencesMachine()
 
 export effect function readPreferences() {
@@ -344,6 +347,11 @@ export effect function readMusic() {
 export effect function receiveMusic(raw: unknown, actor: MusicActor) {
   const music = try MusicMachine
   const event = try decodeMusicEvent(raw)
+  if (event.type === "play" && actor === playMusicAction.instance.as) {
+    const proven = try dispatchAgentAction(playMusicAction, event, sentBy(playMusicAction.instance.as), (ev, by) => music.send(ev, by))
+    const receipts: readonly MusicReceipt[] = [try recordMusicReceipt("play-music", proven)]
+    return { state: proven, receipts }
+  }
   const proven = try music.receive(event, sentBy(actor))
   const receipts: readonly MusicReceipt[] = event.type === "play"
     ? [try recordMusicReceipt("play-music", proven)]
@@ -362,6 +370,11 @@ export effect function readVideos() {
 export effect function receiveVideos(raw: unknown, actor: VideoActor) {
   const videos = try VideosMachine
   const event = try decodeVideosEvent(raw)
+  if (event.type === "playVideo" && actor === playVideoAction.instance.as) {
+    const proven = try dispatchAgentAction(playVideoAction, event, sentBy(playVideoAction.instance.as), (ev, by) => videos.send(ev, by))
+    const receipts: readonly VideosReceipt[] = [try recordVideosReceipt("play-video", proven)]
+    return { state: proven, receipts }
+  }
   const proven = try videos.receive(event, sentBy(actor))
   const receipts: readonly VideosReceipt[] = event.type === "playVideo"
     ? [try recordVideosReceipt("play-video", proven)]
@@ -370,7 +383,6 @@ export effect function receiveVideos(raw: unknown, actor: VideoActor) {
       : []
   return { state: proven, receipts }
 }
-
 export const mailboxesMachineLayer = mailChoicesMachine()
 
 export effect function readMailboxes() {
@@ -420,10 +432,16 @@ export effect function readSavedDetails() {
 }
 
 export effect function receiveSavedDetails(raw: unknown, actor: MemoryActor) {
-  const savedDetails = try SavedDetailsMachine
+  const details = try SavedDetailsMachine
   const event = try decodeSavedDetailsEvent(raw)
-  const proven = try savedDetails.receive(event, sentBy(actor))
-  const receipts: readonly Receipt<"app__savedDetails", never, SavedDetailsEvent["type"]>[] = []
+  const proven = try details.receive(event, sentBy(actor))
+  const receipts: readonly SavedDetailsReceipt[] = event.type === "rememberDetail"
+    ? [try recordSavedDetailsReceipt("remember-detail", proven)]
+    : event.type === "forgetDetail"
+      ? [try recordSavedDetailsReceipt("forget-detail", proven)]
+      : event.type === "forgetAll"
+        ? [try recordSavedDetailsReceipt("forget-all", proven)]
+        : []
   return { state: proven.state, out: proven.out, receipts }
 }
 

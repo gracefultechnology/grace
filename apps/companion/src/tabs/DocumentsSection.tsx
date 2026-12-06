@@ -1,6 +1,10 @@
 // spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"
 import { Alert, Checkbox, SignalBadge } from "@repo/ui";
-import { canSetDocumentSwitches, type CompanionVaultManager, type DocumentShare } from "../../gen/companion__vaultManager.ts";
+import {
+  canSetDocumentSwitches,
+  type CompanionVaultManager,
+  type DocumentShare,
+} from "../../gen/companion__vaultManager.ts";
 import { PRIMARY_ROLES, areaConnected, formatDocumentTitle, roleIn } from "../companionTypes.ts";
 import { useActionFeedback, useSession, useVaultManagerSelector } from "../useCompanion.ts";
 
@@ -48,24 +52,35 @@ function DocumentRow({
         </SignalBadge>
       </div>
       {error ? <Alert variant="caution">{error}</Alert> : null}
-      <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
-        <Checkbox
-          aria-label="Family can see it"
-          checked={doc.familyCanSee}
-          disabled={!canSet(!doc.familyCanSee, doc.familyCanSee && doc.graceCanUse)}
-          onCheckedChange={(checked) => set(checked === true, checked === true && doc.graceCanUse)}
-        />
-        <span>Family can see it</span>
-      </label>
-      <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
-        <Checkbox
-          aria-label={`Grace can use it to help ${seniorLabel}`}
-          checked={doc.graceCanUse}
-          disabled={!canSet(doc.familyCanSee, !doc.graceCanUse)}
-          onCheckedChange={(checked) => set(doc.familyCanSee, checked === true)}
-        />
-        <span>Grace can use it to help {seniorLabel}</span>
-      </label>
+      {owner !== undefined ? (
+        <>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
+            <Checkbox
+              aria-label="Family can see it"
+              checked={doc.familyCanSee}
+              disabled={!canSet(!doc.familyCanSee, doc.familyCanSee && doc.graceCanUse)}
+              onCheckedChange={(checked) => set(checked === true, checked === true && doc.graceCanUse)}
+            />
+            <span>Family can see it</span>
+          </label>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
+            <Checkbox
+              aria-label={`Grace can use it to help ${seniorLabel}`}
+              checked={doc.graceCanUse}
+              disabled={!canSet(doc.familyCanSee, !doc.graceCanUse)}
+              onCheckedChange={(checked) => set(doc.familyCanSee, checked === true)}
+            />
+            <span>Grace can use it to help {seniorLabel}</span>
+          </label>
+        </>
+      ) : (
+        <div className="flex flex-col gap-1 text-detail text-muted-foreground">
+          <span>Family can see it: {doc.familyCanSee ? "Yes" : "No"}</span>
+          <span>
+            Grace can use it to help {seniorLabel}: {doc.graceCanUse ? "Yes" : "No"}
+          </span>
+        </div>
+      )}
     </li>
   );
 }

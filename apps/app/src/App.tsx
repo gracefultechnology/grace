@@ -104,7 +104,6 @@ import {
 import type { GraceHand } from "./walkthrough.vibe";
 import { site } from "./origin.ts";
 
-const LazyCareSurfaceOverlay = lazy(() => import("./CareSurfaces.tsx").then((module) => ({ default: module.CareSurfaceOverlay })));
 const LazyVideoCalling = lazy(() => import("./VideoCalling.tsx").then((module) => ({ default: module.VideoCalling })));
 const LazyReminders = lazy(() => import("./Reminders.tsx").then((module) => ({ default: module.Reminders })));
 const LazyMusic = lazy(() => import("./Music.tsx").then((module) => ({ default: module.Music })));
@@ -314,7 +313,6 @@ const selectCanMuteToggle = (w: Workspace | undefined) =>
 const selectCanVisitHome = (w: Workspace | undefined) =>
   w !== undefined && enabled(w, visitHome, "Person");
 
-const selectCareSurfaceOpen = (snapshot: CarePlatformSnapshot) => snapshot.activeSurface !== null;
 const selectRailCallLive = (snapshot: CarePlatformSnapshot) =>
   snapshot.remote.phase === "Live" ? activeCallNameOf(snapshot) : null;
 
@@ -423,7 +421,6 @@ function railWifi(connectivity: Connectivity, bars: number | undefined): { icon:
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"
 function RailSection({ onGoHome }: { onGoHome: () => void }) {
   const slice = useWorkspaceSelector(selectRailSlice, sameOptionalSlice);
-  const careSurfaceOpen = useCarePlatformSelector(selectCareSurfaceOpen);
   const liveCallName = useCarePlatformSelector(selectRailCallLive);
   const now = useMinute();
   const battery = useBattery();
@@ -480,7 +477,7 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
             if (slice.canOpenGrace) void send(openGraceEvent);
             else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
           }} />}>
-        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home" && !careSurfaceOpen} disabled={!slice.canHome} onClick={onGoHome} />
+        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} onClick={onGoHome} />
         <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
       {popoverOpen && (
@@ -593,6 +590,8 @@ function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClic
     }
   }
 }
+
+const selectResumeSetup = (setup: Setup | undefined) => setup !== undefined && canResume(setup);
 
 const emptyPhotos: MailPhoto[] = [];
 
@@ -746,8 +745,6 @@ function HomeScreenConnected({
   );
 }
 
-const selectResumeSetup = (setup: Setup | undefined) => setup !== undefined && canResume(setup);
-
 // spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Photos says No photos yet, and how photos arrive, while it holds none"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/setup.md, "Story: Set up my tablet"
 function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
   const runtime = useRuntime();
@@ -845,7 +842,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides), [care, online, visitProps.rides]);
   const deliveryProps = useMemo(() => buildDeliveryCard(care, online, visitProps.delivery), [care, online, visitProps.delivery]);
   const servicesProps = useMemo(() => buildServicesCard(care, online, visitProps.services), [care, online, visitProps.services]);
-  const greetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care);
+  const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
 
   const passwordsCardProps = useMemo(
     () => passwordsProps(saved, visitProps.passwords),
@@ -878,7 +875,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
             docked={docked}
             keyboard={keyboard}
             covered={covered}
-            greetingName={greetingName}
+            greetingName={homeGreetingName}
             visitProps={visitProps}
             internet={internetProps}
             videoCalling={videoCallingProps}
@@ -1029,6 +1026,9 @@ function RemoteApprovalOverlay() {
   );
 }
 
+const rawRadioStreamOrigin: unknown = import.meta.env.VITE_RADIO_STREAM_ORIGIN;
+const radioStreamOrigin = typeof rawRadioStreamOrigin === "string" ? rawRadioStreamOrigin.trim().replace(/\/+$/, "") : "";
+
 const defaultRadioStreams: Readonly<Record<string, string>> = {
   news: "https://npr-ice.streamguys1.com/live.mp3",
   classical: "https://cms.stream.publicradio.org/cms.mp3",
@@ -1042,7 +1042,9 @@ function MusicAudioHost() {
   const snapshot = useCarePlatform();
   const { run } = useCarePlatformActions();
   const { music, stationUrls } = snapshot;
-  const activeUrl = music.station !== "" ? (stationUrls[music.station] ?? defaultRadioStreams[music.station]) : undefined;
+  const activeUrl = music.station !== ""
+    ? (stationUrls[music.station] ?? (radioStreamOrigin ? `${radioStreamOrigin}/${encodeURIComponent(music.station)}.mp3` : defaultRadioStreams[music.station]))
+    : undefined;
   const shouldPlay = (music.playback === "Loading" || music.playback === "Playing") && activeUrl !== undefined;
   const bindAudio = useCallback((el: HTMLAudioElement | null) => {
     if (!el) return;
@@ -1057,7 +1059,9 @@ function MusicAudioHost() {
   if (!activeUrl) return null;
   return (
     <audio
+      key={music.station}
       ref={bindAudio}
+      data-station-id={music.station}
       src={activeUrl}
       preload="none"
       aria-label="Radio audio"
@@ -1084,9 +1088,6 @@ function NoticesWithReminders({ keyboard }: { keyboard: number }) {
     )}</WithCalendars>
   );
 }
-
-const selectActiveSurfaceCare = (snapshot: CarePlatformSnapshot) => snapshot.activeSurface;
-
 const surfaceFallback = (
   <div role="status" className="flex h-full w-full items-center justify-center rounded-window bg-card">
     <Spinner size="lg" label="Opening" />
@@ -1095,20 +1096,10 @@ const surfaceFallback = (
 
 function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleeping }: { surface: Surface; top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean }) {
   const owner = useSetupSelector(selectOwner);
-  const activeSurface = useCarePlatformSelector(selectActiveSurfaceCare);
   if (sleeping && surface !== "Browser") return null;
   const ours = owner === "Ours";
   const boxStyle = { top, bottom, contain: "layout style" } as const;
   if (surface === "Home") {
-    if (activeSurface !== null) {
-      return (
-        <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}>
-          <Suspense fallback={surfaceFallback}>
-            <LazyCareSurfaceOverlay surface={activeSurface} covered={covered} />
-          </Suspense>
-        </OverPage>
-      );
-    }
     return <HomeSurface top={top} bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} />;
   }
   return (
@@ -1206,8 +1197,6 @@ function Screen() {
   }, []);
   const goHome = useCallback(() => {
     const actions = workspaceActionsFor(runtime);
-    const care = carePlatformActionsFor(runtime);
-    if (care.current().activeSurface !== null) void care.run((service) => service.closeServiceSurface());
     if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
   }, [runtime]);
   const bindKeys = useCallback((element: HTMLDivElement | null) => {
@@ -1267,11 +1256,6 @@ function Screen() {
         event.preventDefault();
         if (action === "DismissAddress" && document.activeElement instanceof HTMLElement) document.activeElement.blur();
         void actions.send(backEvents[action]);
-        return;
-      }
-      if (now.device.surface === "Home" && care.current().activeSurface !== null) {
-        event.preventDefault();
-        void care.run((service) => service.closeServiceSurface());
         return;
       }
       if (action === "Unconsumed") return;

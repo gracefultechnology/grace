@@ -1,19 +1,20 @@
 import type { Driver, Options } from "../../gen/platform__wellnessAndEnrichment.conformance.ts";
-import { readWellnessDriver, receiveWellnessDriver, wellnessDriverLayer } from "../../src/receipts.vibe";
+import { readWellnessService, receiveWellnessService, wellnessRhythmLive } from "../../src/wellnessRhythm.vibe";
 import { platformDriver, platformWalks } from "./shared/harness.ts";
 
 export const options: Options = {
   ...platformWalks,
   receipts: {
-    offerProactiveCheckIn: ["wellness-checkin"],
-    blockUnapprovedInjection: ["layout-lock-block"],
+    offerProactiveCheckIn: ["wellness-checkin-offer"],
+    openModule: ["wellness-module-open"],
+    blockUnapprovedInjection: ["wellness-layout-block"],
   },
 };
 
 export const driver: Driver & AsyncDisposable = platformDriver({
-  layer: wellnessDriverLayer,
+  layer: wellnessRhythmLive(),
   actors: ["SeniorParticipant", "PrimaryAdmin", "ProactiveScheduler", "ReleaseUpdater"] as const,
-  read: readWellnessDriver,
-  receive: receiveWellnessDriver,
+  read: readWellnessService,
+  receive: receiveWellnessService,
   emitOutput: true,
 });

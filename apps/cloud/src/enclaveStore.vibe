@@ -436,7 +436,7 @@ effect function resolveHouseholdCaller(
 ) {
   try dbQuery(
     db,
-    "SELECT set_config('app.current_account_key', $1, true), set_config('app.current_household_id', '', true), set_config('app.current_actor_role', 'AuthResolver', true), set_config('app.current_invite_token_hash', $2, true), set_config('app.current_is_vault_executor', 'false', true), set_config('app.break_glass_active', 'false', true)",
+    "SELECT set_config('app.current_account_key', $1, true), set_config('app.current_household_id', '', true), set_config('app.current_actor_role', 'AuthResolver', true), set_config('app.current_invite_token_hash', $2, true), set_config('app.current_is_vault_executor', 'false', true)",
     [account, options.inviteAcceptance?.tokenHash ?? ""],
   )
 
@@ -502,6 +502,77 @@ export effect function withHouseholdTransaction<A, E>(
   return try runInDbTransaction(db, (tx) => effect {
     const caller = try resolveHouseholdCaller(tx, account, options)
     return try body(caller, tx)
+  })
+}
+
+interface LookedUpInvite {
+  readonly householdId: string
+  readonly memberId: string
+  readonly role: ActorRole
+  readonly invitedBy: string
+  readonly firstName: string
+  readonly grants: {
+    readonly call: boolean
+    readonly screen: boolean
+    readonly help: boolean
+    readonly calendar: boolean
+    readonly alerts: boolean
+  }
+}
+
+export effect function lookupInviteByTokenHash(db: EnclaveDbClient, tokenHash: string) {
+  return try runInDbTransaction(db, (tx) => effect {
+    try dbQuery(
+      tx,
+      "SELECT set_config('app.current_account_key', '', true), set_config('app.current_household_id', '', true), set_config('app.current_actor_role', 'AuthResolver', true), set_config('app.current_invite_token_hash', $1, true), set_config('app.current_is_vault_executor', 'false', true)",
+      [tokenHash],
+    )
+    const inviteRow = (try dbQuery(
+      tx,
+      "SELECT household_id, member_id, actor_role, invited_by, access_level FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
+      [tokenHash],
+    )).rows[0]
+    if (inviteRow === undefined) return undefined
+    const householdId = readString(inviteRow, "household_id")
+    const memberId = readString(inviteRow, "member_id")
+    if (householdId.length === 0 || memberId.length === 0) return undefined
+    const hdekStatus = try lockHouseholdRequireHdekStatus(tx, householdId, "household_key_missing", "shared")
+    if (hdekStatus !== "HdekActive") {
+      throw new HouseholdShreddedError({ householdId, hdekStatus })
+    }
+    const role = try decodeLiteral(inviteRow, "actor_role", ACTOR_ROLES)
+    const access = try decodeLiteral(inviteRow, "access_level", ACCESS_LEVELS)
+    const invitedById = readString(inviteRow, "invited_by", "primary")
+    const nameRows = (try dbQuery(
+      tx,
+      "SELECT member_id, display_name FROM grace_care_circle_members WHERE household_id = $1 AND member_id IN ('senior', $2)",
+      [householdId, invitedById],
+    )).rows
+    let firstName = "Margaret"
+    let invitedBy = defaultPersonName(invitedById)
+    for (const row of nameRows) {
+      const id = readString(row, "member_id")
+      const display = readString(row, "display_name")
+      if (id === "senior" && display.length > 0) firstName = display
+      if (id === invitedById && display.length > 0) invitedBy = display
+    }
+    const help = access === "HelpOnScreen"
+    const screen = help || access === "SeeScreen"
+    const result: LookedUpInvite = {
+      householdId,
+      memberId,
+      role,
+      invitedBy,
+      firstName,
+      grants: {
+        call: true,
+        screen,
+        help,
+        calendar: role === "PrimaryCaregiver" || role === "CaregiverEditor" || role === "FamilyMember" || role === "CareHelper",
+        alerts: role === "PrimaryCaregiver" || role === "CaregiverEditor",
+      },
+    }
+    return result
   })
 }
 
@@ -577,10 +648,16 @@ export effect function loadLatestMerkleBatch(db: EnclaveDbQueryable, householdId
 
 effect function dbQueryAsEnclaveSystem(db: EnclaveDbQueryable, sql: string, params: readonly unknown[]) {
   const caller = (try dbQuery(db, "SELECT current_setting('app.current_actor_role', true) AS role")).rows[0]
+  const previousRole = typeof caller?.role === "string" ? caller.role : ""
   try dbQuery(db, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
-  const result = try dbQuery(db, sql, params)
-  try dbQuery(db, "SELECT set_config('app.current_actor_role', $1, true)", [caller?.role ?? ""])
-  return result
+  return try ensuring(
+    dbQuery(db, sql, params),
+    effect {
+      dbQuery(db, "SELECT set_config('app.current_actor_role', $1, true)", [previousRole]) catch effect (err) => {
+        try logError(JSON.stringify({ event: "enclave_restore_role_failed", operation: err.operation, detail: err.detail }))
+      }
+    },
+  )
 }
 
 effect function lockAuditAppendAndReadHead(db: EnclaveDbQueryable, householdId: string) {
@@ -883,6 +960,14 @@ export effect function loadPhiEnclaveState(db: EnclaveDbQueryable, householdId: 
     wormPseudonymizedOnly: true,
   }
   return { state, kmsKeyArn, kmsBoundToHousehold }
+}
+
+export effect function persistHdekRotation(db: EnclaveDbQueryable, householdId: string, nextVersion: number) {
+  try dbQueryAsEnclaveSystem(
+    db,
+    "UPDATE grace_household_keys SET hdek_version = $2, updated_at = NOW() WHERE household_id = $1",
+    [householdId, nextVersion],
+  )
 }
 
 export effect function loadHouseholdCarePlan(db: EnclaveDbQueryable, householdId: string) {

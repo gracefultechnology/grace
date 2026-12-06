@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
 import type { DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
 
@@ -60,6 +60,22 @@ export interface RadioStationItem {
 export interface CompanionMediaState {
   readonly items: readonly SentMediaItem[];
   readonly stations: readonly RadioStationItem[];
+}
+
+export interface CompanionAuditRecord {
+  readonly seq: number;
+  readonly householdId: string;
+  readonly category: string;
+  readonly resultKind: string;
+  readonly actor: string;
+  readonly actionCode: string;
+  readonly timestampIso: string;
+  readonly prevHashHex: string;
+  readonly entryHashHex: string;
+}
+
+export interface CompanionActivityLogState {
+  readonly records: readonly CompanionAuditRecord[] | undefined;
 }
 
 export type BillCoSignStatus = "NeedsYourOk" | "Approved" | "Declined";
@@ -150,11 +166,29 @@ export interface CompanionCallMediaState {
   readonly lastCoords: { readonly x: number; readonly y: number } | null;
 }
 
+export interface CompanionUiMetaState {
+  readonly calendarEventWhenMin: number | undefined;
+  readonly entryTitles: Readonly<Record<number, string>>;
+  readonly serviceHomeAddress: string;
+  readonly benefitsConnected: boolean;
+  readonly benefitsActiveCases: number;
+  readonly unlockedAlertDetail: string | undefined;
+}
+
+export const INITIAL_UI_META: CompanionUiMetaState = {
+  calendarEventWhenMin: undefined,
+  entryTitles: {},
+  serviceHomeAddress: "",
+  benefitsConnected: false,
+  benefitsActiveCases: 0,
+  unlockedAlertDetail: undefined,
+};
+
 export type CoSignTarget =
   | { readonly kind: "ride"; readonly id: string }
   | { readonly kind: "order"; readonly id: string }
   | { readonly kind: "hire"; readonly jobId: string; readonly proId: string }
-  | { readonly kind: "bill"; readonly id: string }
+  | { readonly kind: "bill"; readonly id?: string }
   | { readonly kind: "application"; readonly caseId: string };
 
 export const NOT_CONNECTED = "Not connected to a household yet.";
@@ -261,6 +295,46 @@ export function formatMinuteOfDay(minuteOfDay: number): string {
 }
 
 /** @throws {never} */
+export function formatShortMinute(minuteOfDay: number): string {
+  const clamped = Math.max(0, Math.min(1439, Math.trunc(minuteOfDay)));
+  const hour24 = Math.floor(clamped / 60);
+  const minute = clamped % 60;
+  const period = hour24 >= 12 ? "pm" : "am";
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return minute === 0 ? `${hour12} ${period}` : `${hour12}:${String(minute).padStart(2, "0")} ${period}`;
+}
+
+/** @throws {never} */
+export function formatLockScreenCopy(category: string, atMin: number, seniorLabel: string): string {
+  const who = seniorLabel.trim() || "She";
+  const possessive = seniorLabel.trim() ? `${seniorLabel.trim()}'s` : "her";
+  switch (category) {
+    case "home_problem":
+      return "Grace: something at home needs you";
+    case "she_asked":
+      return `${who} asked for help`;
+    case "missed_call":
+      return `Missed call from ${seniorLabel.trim() || "her"}`;
+    case "missed_reminder":
+      return `${who} hasn't answered her ${formatShortMinute(atMin)} reminder`;
+    case "tablet_unreachable":
+      return `Can't reach ${possessive} tablet since ${formatShortMinute(atMin)}`;
+    case "needs_ok":
+      return "Something needs your OK";
+    case "stuck":
+      return `${who} may need help on her tablet`;
+    case "ride_update":
+      return "Ride or delivery update";
+    case "join_answered":
+      return `${who} answered your join request`;
+    case "incoming_call":
+      return `${who} is calling`;
+    default:
+      return "Grace notification";
+  }
+}
+
+/** @throws {never} */
 export function isYoutubeUrl(raw: string): boolean {
   const parsed = URL.parse(raw.trim());
   if (parsed === null) return false;
@@ -312,8 +386,6 @@ export function formatProName(proId: string): string {
 }
 
 const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
-  remote_session_stopped_safe_zone: "Screen sharing stopped",
-  remote_session_stopped_sla_breach: "Screen sharing stop was slow or unconfirmed",
   doc_switches_changed: "Document sharing changed",
   "documents.updateScopes": "Document sharing changed",
   "circle.invite": "Invited someone to the circle",
@@ -324,6 +396,7 @@ const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "circle.closeHelpAlert": "Help ask marked dealt with",
   "calling.takeControl": "Took screen control",
   "calling.stopSeeing": "Stopped viewing screen",
+  "calling.event": "Updated call state",
   "services.approve": "Approved a request",
   "services.decline": "Said not now to a request",
   "privacy.hdek.crypto_shred": "Household encryption key shredded",

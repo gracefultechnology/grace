@@ -81,18 +81,24 @@ const act = <const A extends string, const F extends Schema.Struct.Fields>(actio
 const bare = <const A extends string>(action: A) => Schema.Struct({ action: Schema.Literal(action) });
 const opt = Schema.optionalKey;
 
-export const AuditAppendBodySchema = Schema.Struct({
-  category: AuditCategorySchema,
-  resultKind: AuditResultKindSchema,
-  actionCode: NonBlankText,
-  rawPayload: Schema.optionalKey(Schema.String),
-  sealBatch: Schema.optionalKey(Schema.Boolean),
-});
+export const AuditAppendBodySchema = Schema.Union([
+  act("extendRetention", { targetDays: PositiveInt }),
+  Schema.Struct({
+    category: AuditCategorySchema,
+    resultKind: AuditResultKindSchema,
+    actionCode: NonBlankText,
+    rawPayload: Schema.optionalKey(Schema.String),
+    sealBatch: Schema.optionalKey(Schema.Boolean),
+  }),
+]);
 
-export const PhiRouteBodySchema = Schema.Struct({
-  endpoint: NonBlankText,
-  targetHousehold: Schema.optionalKey(PositiveInt),
-});
+export const PhiRouteBodySchema = Schema.Union([
+  bare("rotateHdek"),
+  Schema.Struct({
+    endpoint: NonBlankText,
+    targetHousehold: Schema.optionalKey(PositiveInt),
+  }),
+]);
 
 export const ZoneTwoVendorSchema = Schema.Literals([
   "StripeVendor",
@@ -578,7 +584,7 @@ export const DocumentActionBodySchema = Schema.Union([
     ciphertextHex: HexCiphertext,
   }),
   act("verify", { documentId: NonBlankText, allowAgentContext: Schema.Boolean, allowExternalCall: Schema.Boolean }),
-  act("updateScopes", { documentId: NonBlankText, visibilityScope: DocVisibilityScopeSchema, allowAgentContext: Schema.Boolean, allowExternalCall: Schema.Boolean, highSensitivity: Schema.Boolean }),
+  act("updateScopes", { documentId: NonBlankText, visibilityScope: DocVisibilityScopeSchema, allowAgentContext: Schema.Boolean, allowExternalCall: opt(Schema.Boolean), highSensitivity: opt(Schema.Boolean) }),
   act("grantStepUpLease", { documentId: NonBlankText, durationMin: PositiveInt }),
   act("archive", { documentId: NonBlankText }),
 ]);
@@ -649,6 +655,12 @@ export const DeviceHardeningBodySchema = Schema.Union([
   act("destroyKeystoreThenErase", devId),
 ]);
 
+export const CompanionPairingBodySchema = Schema.Union([
+  act("lookupInvite", { code: NonBlankText }),
+  act("lookupInvite", { data: Schema.Struct({ code: NonBlankText }) }),
+  CompanionSyncBodySchema,
+]);
+
 export const B2bQuestionnaireBodySchema = Schema.Union([
   act("setChannel", { channel: Schema.Literals(["ConsumerD2c", "B2bClinicianProgram"]) }),
   act("export", { questionnaireId: NonBlankText, requestedScored: opt(Schema.Boolean) }),
@@ -672,6 +684,7 @@ export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBi
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema);
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema);
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema);
+export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema);
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema);
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema);
 export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema);

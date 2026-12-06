@@ -1,5 +1,6 @@
 // spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"
 
+import { validShamirShare, type ValidShamirShare } from "../gen/shared__vaultCrypto.ts"
 import { sha256Hex, timingSafeEqualStrings } from "./sha256.ts"
 
 export interface ShamirShare {
@@ -66,11 +67,18 @@ export function zeroize(bytes: Uint8Array): void {
 }
 
 /** @throws {never} */
+export function verifyShamirShare(share: ShamirShare): ValidShamirShare | undefined {
+  const commitmentVerified =
+    (share.index === 1 || share.index === 2) &&
+    share.bytes.byteLength > 0 &&
+    timingSafeEqualStrings(shareCommitment(share.index, share.bytes), share.commitmentHex)
+  const candidate = { index: share.index, byteLength: share.bytes.byteLength, commitmentVerified }
+  return validShamirShare(candidate) ? candidate : undefined
+}
+
+/** @throws {never} */
 export function isValidShamirShare(share: ShamirShare): boolean {
-  if ((share.index !== 1 && share.index !== 2) || share.bytes.byteLength === 0) {
-    return false
-  }
-  return timingSafeEqualStrings(shareCommitment(share.index, share.bytes), share.commitmentHex)
+  return verifyShamirShare(share) !== undefined
 }
 
 /** @throws {Error} */

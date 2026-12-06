@@ -1,13 +1,15 @@
 // spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "A fall or a call for help alerts Susan's phone the same way"
-import { type HazardKind, alertLine, alertOf, homePaused } from "@repo/shared";
+import { type HazardKind, alertLine, alertOf, homePaused, roleOf } from "@repo/shared";
+import { caregiverCallButtonLabel } from "@repo/platform";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, PageHeading, PageText, Panel } from "@repo/ui";
-import { Droplets, Flame, ShieldAlert, Wind, Wrench } from "lucide-react";
+import { Droplets, Flame, ShieldAlert, Video, Wind, Wrench } from "lucide-react";
 import { useState } from "react";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { OverPage } from "./PageLayer.tsx";
 import { useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+const selectGraceClosed = (w: { assistant: { presentation: string } } | undefined) => w?.assistant.presentation === "Closed";
 
 const hazardOptions: readonly {
   readonly kind: HazardKind;
@@ -102,16 +104,20 @@ export function ActiveHazardSheet() {
   const { run } = useCarePlatformActions();
   const { send } = useWorkspaceActions();
   const online = useWorkspaceSelector(selectOnline) ?? false;
-  const { circle } = snapshot;
+  const graceClosed = useWorkspaceSelector(selectGraceClosed) ?? true;
+  const { circle, remote } = snapshot;
+  const primaryId = circle.knownIds.find((id) => roleOf(circle, id) === "PrimaryCaregiver") ?? "primary";
   const helperName = primaryHelperNameOf(circle);
 
   const hasHazard = homePaused(circle);
   const helpAlert = alertOf(circle, "HelpAsked");
   const hasHelp = helpAlert.tag !== "NoAlert";
+  const incomingCall = remote.phase === "Ringing" && remote.caller !== "" && remote.caller !== "senior";
+  const remoteAsk = remote.sharePhase === "ShareAsked";
   const activeKinds = circle.openProblems;
   const eventKey = `${circle.alertsSent}:${activeKinds.join(",")}:${hasHelp}`;
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
-  const open = (hasHazard || hasHelp) && dismissedKey !== eventKey;
+  const open = (hasHazard || (hasHelp && graceClosed)) && !incomingCall && !remoteAsk && dismissedKey !== eventKey;
   const activeDetails = hazardOptions.filter((h) => activeKinds.includes(h.kind));
   const hasWater = activeKinds.includes("WaterWontStop");
   const statusLine = hasHazard
@@ -123,7 +129,7 @@ export function ActiveHazardSheet() {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) setDismissedKey(eventKey); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
-      <DialogContent className="gap-5">
+      <DialogContent className="gap-5" data-active-hazard-sheet={hasHazard ? "hazard" : "help"}>
         <div className="flex items-center gap-3 text-alert">
           <ShieldAlert size={30} strokeWidth={2.2} aria-hidden />
           <DialogTitle>{hasHazard ? "Safety steps" : `Message for ${helperName}`}</DialogTitle>
@@ -140,7 +146,7 @@ export function ActiveHazardSheet() {
           <Panel>
             <PageText>
               {online
-                ? `Grace is letting ${helperName} know you asked for help.`
+                ? `I can’t call for help from this tablet. Please use your phone now. I’m letting ${helperName} know.`
                 : `There’s no internet, so Grace can’t reach ${helperName}. Call ${helperName} from your phone.`}
             </PageText>
           </Panel>
@@ -183,9 +189,24 @@ export function ActiveHazardSheet() {
               </Button>
             </>
           ) : (
-            <Button variant="prominent" size="pill" onClick={() => void run((care) => care.closeHelpAlert())}>
-              Close
-            </Button>
+            <>
+              <Button
+                variant="prominent"
+                size="pill"
+                disabled={!online}
+                onClick={() => {
+                  void run((care) => care.closeHelpAlert());
+                  void run((care) => care.placeCall(primaryId));
+                  void send({ type: "visit", destination: "VideoCalling" });
+                }}
+              >
+                <Video size={22} aria-hidden />
+                {caregiverCallButtonLabel(helperName)}
+              </Button>
+              <Button variant="tinted" size="pill" onClick={() => void run((care) => care.closeHelpAlert())}>
+                Close
+              </Button>
+            </>
           )}
         </DialogActions>
       </DialogContent>

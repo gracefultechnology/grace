@@ -1,20 +1,30 @@
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
-import { declassifyToGroceryHeader, type SecretGroceryApiKey } from "../../gen/concierge__groceryAndErrands.effect.vibe"
-import { postGroceryOrder } from "../providerHttp.ts"
+module node {
+  import { declassifyToGroceryHeader, type SecretGroceryApiKey } from "../../gen/concierge__groceryAndErrands.ts"
+  import { buildProviderUrl, parseGroceryOrderRef, parseJsonResponse } from "../providerHttp.ts"
 
-export function sendGroceryOrder(
-  apiUrl: string,
-  apiKey: SecretGroceryApiKey,
-  payload: Readonly<Record<string, unknown>>,
-  idempotencyKey: string,
-  timeoutMs: number,
-  fetchImpl?: typeof fetch,
-): Promise<string> {
-  return postGroceryOrder(
-    { apiUrl, apiKey: declassifyToGroceryHeader(apiKey) },
-    payload,
-    idempotencyKey,
-    timeoutMs,
-    fetchImpl,
-  )
+  /** @throws {never} */
+  export async function sendGroceryOrder(
+    apiUrl: string,
+    apiKey: SecretGroceryApiKey,
+    payload: Readonly<Record<string, unknown>>,
+    idempotencyKey: string,
+    timeoutMs: number,
+  ): Promise<string> {
+    const init: RequestInit = {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        "Idempotency-Key": idempotencyKey,
+        "content-type": "application/json",
+        authorization: `Bearer ${declassifyToGroceryHeader(apiKey)}`,
+      },
+      body: JSON.stringify(payload),
+    }
+    const response = await globalThis.fetch(buildProviderUrl(apiUrl, "/v1/orders"), init)
+    return parseGroceryOrderRef(await parseJsonResponse(response))
+  }
 }
+
+export { sendGroceryOrder } from node

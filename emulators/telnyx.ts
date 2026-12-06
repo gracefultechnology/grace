@@ -7,6 +7,7 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { SEED_PHASE2 } from "./seed-data.ts";
 
 export interface TelnyxCallActionLog {
   readonly action: string;
@@ -39,6 +40,23 @@ export interface TelnyxEmulatorOptions extends EmulatorOptions {
   readonly defaultCarrierWebhookSecret?: string;
 }
 
+function createInitialCalls(): Record<string, TelnyxCallRecord> {
+  return {
+    [SEED_PHASE2.voice.telnyxCallControlId]: {
+      callControlId: SEED_PHASE2.voice.telnyxCallControlId,
+      callSessionId: "sess_telnyx_seed_1",
+      connectionId: "conn-emu-1",
+      from: SEED_PHASE2.voice.poolDid,
+      to: SEED_PHASE2.voice.calleeNumber,
+      record: "none",
+      status: "active",
+      holdMonitorActive: false,
+      spokenPayloads: [],
+      actions: [],
+    },
+  };
+}
+
 export async function createTelnyxEmulator(
   options: TelnyxEmulatorOptions = {},
 ): Promise<RunningEmulator<TelnyxEmulatorState>> {
@@ -49,7 +67,7 @@ export async function createTelnyxEmulator(
     options,
     createInitial: () => ({
       seq: 0,
-      calls: {},
+      calls: createInitialCalls(),
       webhooksDispatched: 0,
     }),
     onControl: async (req, res, ctx) => {
@@ -61,13 +79,22 @@ export async function createTelnyxEmulator(
           return true;
         }
         const secret = asString(body?.carrierSecret) ?? defaultSecret;
-        const payload = asRecord(body?.payload) ?? {
-          action: "inbound",
-          inboundKind: "ColdUnmatchedInbound",
-          poolDid: "+15135550194",
-          callerRef: "+15135550199",
-        };
-        const householdId = asString(body?.householdId) ?? asString(payload.householdId);
+        const rawPayload = asRecord(body?.payload);
+        const householdId = asString(body?.householdId)
+          ?? asString(rawPayload?.householdId)
+          ?? SEED_PHASE2.householdId;
+        const payload: Record<string, unknown> = rawPayload
+          ? {
+              action: asString(rawPayload.action) ?? "inbound",
+              inboundKind: asString(rawPayload.inboundKind) ?? "ColdUnmatchedInbound",
+              ...rawPayload,
+            }
+          : {
+              action: "inbound",
+              inboundKind: "ColdUnmatchedInbound",
+              poolDid: SEED_PHASE2.voice.poolDid,
+              callerRef: "+15135550199",
+            };
         const upstream = await fetch(targetUrl, {
           method: "POST",
           headers: {
@@ -159,11 +186,18 @@ export async function createTelnyxEmulator(
           sendJson(res, 404, { errors: [{ code: "90018", title: "Call does not exist" }] });
           return;
         }
+        if (call.status === "ended") {
+          sendJson(res, 409, { errors: [{ code: "90019", title: "Call has already ended" }] });
+          return;
+        }
         const payload = asRecord(req.body) ?? {};
-        call.actions.push({ action, payload });
         if (action === "speak") {
-          const text = asString(payload.payload);
-          if (text) call.spokenPayloads.push(text);
+          const text = asString(payload.payload)?.trim();
+          if (!text) {
+            sendJson(res, 422, { errors: [{ code: "10015", title: "payload is required for speak action" }] });
+            return;
+          }
+          call.spokenPayloads.push(text);
         } else if (action === "transcription_stop") {
           call.holdMonitorActive = true;
         } else if (action === "transcription_start") {
@@ -173,12 +207,18 @@ export async function createTelnyxEmulator(
         } else if (action === "unhold") {
           call.status = "active";
         } else if (action === "bridge") {
+          const peerId = asString(payload.call_control_id)?.trim();
+          if (!peerId) {
+            sendJson(res, 422, { errors: [{ code: "10015", title: "call_control_id is required for bridge action" }] });
+            return;
+          }
           call.status = "bridged";
-          call.bridgedParticipant = asString(payload.call_control_id);
+          call.bridgedParticipant = peerId;
           call.bridgedSfuUrl = asString(payload.sfu_url);
         } else if (action === "hangup") {
           call.status = "ended";
         }
+        call.actions.push({ action, payload });
         sendJson(res, 200, {
           data: {
             result: "ok",
