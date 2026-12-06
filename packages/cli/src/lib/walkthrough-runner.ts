@@ -363,7 +363,12 @@ export function resolveAllowedOrigins(startUrl: string, allowExtraOrigins?: read
 }
 
 export function sanitizeVideoBasename(raw: string, fallbackPrefix = "walkthrough"): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 72);
+  const dashed = raw.replace(/[^a-zA-Z0-9._-]+/gu, "-");
+  let start = 0;
+  let end = dashed.length;
+  while (start < end && dashed.charCodeAt(start) === 45) start += 1;
+  while (end > start && dashed.charCodeAt(end - 1) === 45) end -= 1;
+  const cleaned = dashed.slice(start, end).slice(0, 72);
   return cleaned || `${fallbackPrefix}-${String(Date.now())}`;
 }
 

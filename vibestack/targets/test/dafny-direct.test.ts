@@ -389,4 +389,54 @@ describe("direct Quint IR -> Dafny 4.11 proof spine", () => {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
   }, 180_000);
+
+  it("matches local untagged enums matching imported enums and tagged sums with conflicting payload fields", async () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-match-enum-"));
+    try {
+      const specDir = path.join(scratch, "spec");
+      fs.mkdirSync(specDir, { recursive: true });
+      fs.writeFileSync(path.join(specDir, "base.md"), [
+        "# Base",
+        "",
+        "## Modes",
+        "",
+        "### Modes and asks",
+        "",
+        "```quint",
+        "type Mode = Solo | Shared",
+        "type Ask = AddAsk({ review: int }) | DropAsk({ review: str })",
+        "type State = { mode: Mode }",
+        "pure val initial: State = { mode: Solo }",
+        "pure def setMode(s: State, mode: Mode): State = { mode: mode }",
+        "pure def alwaysOk(s: State): bool = s.mode == Solo or s.mode == Shared",
+        "```",
+        "",
+      ].join("\n"));
+      fs.writeFileSync(path.join(specDir, "consumer.md"), [
+        "# Consumer",
+        "",
+        "## Matching",
+        "",
+        "### Matches local enum and imported tagged sum",
+        "",
+        "```quint",
+        'import base as B from "./base"',
+        "type Mode = Solo | Shared",
+        "type State = { mode: Mode, ask: B::Ask }",
+        'pure val initial: State = { mode: Solo, ask: B::AddAsk({ review: 1 }) }',
+        "pure def setMode(s: State, mode: Mode): State = { ...s, mode: mode }",
+        "pure def rank(m: Mode): int = match m { | Solo => 0 | Shared => 1 }",
+        "pure def score(a: B::Ask): int = match a { | AddAsk(r) => r.review | DropAsk(_) => 0 }",
+        "pure def alwaysNonNeg(s: State): bool = rank(s.mode) >= 0 and score(s.ask) >= 0",
+        "```",
+        "",
+      ].join("\n"));
+      const res = await proveProjectSpecs(scratch, ["base.ts", "consumer.ts"]);
+      const consumer = res.get("consumer.ts")!;
+      expect(consumer.errors).toEqual([]);
+      expect(consumer.unproved).toEqual([]);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 180_000);
 });

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import https from "node:https";
+import { rootCertificates } from "node:tls";
 import {
   glideAndClickLocator,
   glideAndClickPoint,
@@ -9,6 +10,7 @@ import {
   type HumanPacingLocatorLike,
   type HumanPacingPageLike,
 } from "./app-sim-capture.ts";
+import { createLoopbackTlsCert } from "./app-sim-host.ts";
 import { asString, isRecord } from "./guards.ts";
 import type { WallClockVideoRecorder } from "./video-media.ts";
 import type { PlaywrightInputPageMethods } from "./walkthrough-runner.ts";
@@ -97,7 +99,8 @@ export function requestLocalHttp(args: {
   const headers = args.headers ?? {};
   if (parsed.protocol === "https:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")) {
     return new Promise((resolve) => {
-      const req = https.request(parsed, { method, headers, rejectUnauthorized: false, timeout: 5_000 }, (res) => {
+      const ca = [...rootCertificates, createLoopbackTlsCert("127.0.0.1").cert];
+      const req = https.request(parsed, { method, headers, ca, timeout: 5_000 }, (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
         res.on("end", () => resolve({ status: res.statusCode ?? 500, body: Buffer.concat(chunks).toString("utf8") }));
@@ -177,7 +180,9 @@ export async function approveExternalMobilePush(agentInputs: Record<string, unkn
     }
   }
   if (!target) return false;
-  const approveUrl = target.url.endsWith("/approve") ? target.url : `${target.url.replace(/\/+$/u, "")}/approve`;
+  let trimmedUrl = target.url;
+  while (trimmedUrl.endsWith("/")) trimmedUrl = trimmedUrl.slice(0, -1);
+  const approveUrl = trimmedUrl.endsWith("/approve") ? trimmedUrl : `${trimmedUrl}/approve`;
   const res = await requestLocalHttp({
     url: approveUrl,
     method: "POST",
