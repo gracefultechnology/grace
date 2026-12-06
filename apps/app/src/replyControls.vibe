@@ -2,7 +2,7 @@
 import { sentBy } from "./actors.auth.vibe"
 import { brightnessChoice, muteChoice, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { SettingsPage } from "../gen/app__shell.effect.vibe"
-import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, replyControlsCurrent, type Event, type ReplyControlContext, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, replyOffer, replyOfferHeld, replyOfferVisible, type Event, type ReplyControlContext, type ReplyOffer as Binding, type ReplyScope, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Machine as Setup, type GraceAccount, maySendManagedMail, mayChangeManaged } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
 import { websiteAddress } from "./origin.ts"
@@ -28,12 +28,14 @@ type Control =
   | { kind: "stageCommitment"; title: string; summary: string; target: string; amountCents?: number; currency?: string; recurring?: boolean }
   | { kind: "approveCommitment"; title: string; token: number; text: string }
   | { kind: "declineCommitment"; title: string }
-export type ReplyOffer = { id: number; context: ReplyControlContext; messageIndex: number; messageText: string; labels: string[]; blocked: boolean }
+type Bound = { scope: ReplyScope; binding: Binding; messageIndex: number; messageText: string }
+export type ReplyOffer = { id: number; labels: string[]; bounds: readonly Bound[]; blocked?: Bound }
 type RequestScene = {
   context: ReplyControlContext; managed: ManagedSnapshot; care: CarePlatformSnapshot
   fileSearch?: { query: string; owner: string }
 }
-type Offer = { visible: ReplyOffer; controls: readonly Control[] }
+type Offered = { control: Control; bound: Bound }
+type Offer = { id: number; offered: readonly Offered[]; blocked?: Bound }
 
 export service ReplyControls {
   readonly state: Stream.Stream<ReplyOffer | undefined>
@@ -43,12 +45,9 @@ export service ReplyControls {
   choose(id: number, index: number): boolean!!
 }
 
-export function replyOfferIsVisible(w: Workspace, offer: ReplyOffer) {
-  const conversation = w.assistant.conversation
-  const message = conversation.messages[offer.messageIndex]
-  return !privateSurfaceActive(w) && replyControlsCurrent(w, offer.context) && conversation.messages.length === offer.messageIndex + 1 &&
-    message?.author === "GraceMessage" && message.text === offer.messageText
-}
+const holds = (w: Workspace, { binding, scope, messageIndex, messageText }: Bound) => replyOfferHeld(w, binding, scope, messageIndex, messageText)
+export const replyControlIsVisible = (w: Workspace, { binding, scope, messageIndex, messageText }: Bound) =>
+  replyOfferVisible(w, binding, scope, messageIndex, messageText)
 
 const surfaceName: Record<Extract<Suggested, { kind: "open" }>["surface"], string> = {
   Home: "Home", Calendar: "Calendar", Email: "Email", Browser: "Internet", Photos: "Photos", Documents: "Documents", DeviceSettings: "Settings",
@@ -78,6 +77,8 @@ const careActionStep = (
 const careActionKinds: ReadonlySet<string> = new Set([
   "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
 ])
+
+const emergencyHelp: ReadonlySet<string> = new Set(["startSosCountdown", "dialLocal911", "reportHomeHazard"])
 
 export function isCareAction(action: Suggested): action is CareAction {
   return careActionKinds.has(action.kind)
@@ -278,24 +279,28 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   const care = try CarePlatform
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const active = try SubscriptionRef.make<Offer | undefined>(undefined)
-  let hasActive = false
-  const setActive = (next: Offer | undefined) => effect {
-    hasActive = next !== undefined
-    try SubscriptionRef.set(active, next)
-  }
   const serial = try Ref.make(0)
   const gate = try Semaphore.make(1)
 
-  effect function offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[]) {
-    if (!actions.length) {
-      if (hasActive) try setActive(undefined)
-      return
-    }
-    const w = response
-    const context = replyControlContext(w)
-    const index = w.assistant.conversation.messages.length - 1
-    const message = w.assistant.conversation.messages[index]
+  effect function keep(offered: readonly Offered[], blocked?: Bound) {
+    const id = try Ref.updateAndGet(serial, (prior) => prior + 1)
+    try SubscriptionRef.set(active, offered.length > 0 || blocked !== undefined ? { id, offered, blocked } : undefined)
+  }
+
+  effect function add(w: Workspace, controls: readonly Control[], blocked: boolean) {
+    const messageIndex = w.assistant.conversation.messages.length - 1
+    const message = w.assistant.conversation.messages[messageIndex]
     if (message?.author !== "GraceMessage") return
+    const bound = (scope: ReplyScope): Bound => ({ scope, binding: replyOffer(w), messageIndex, messageText: message.text })
+    const lasting = ((try SubscriptionRef.get(active))?.offered ?? []).filter((item) => item.bound.scope === "UntilSheMovesOn" && holds(w, item.bound))
+    const latest = controls.map((control): Offered => ({ control, bound: bound(control.kind === "care" && emergencyHelp.has(control.action.kind) ? "UntilSheMovesOn" : "ForThisExchange") }))
+    const offered = [...new Map([...lasting, ...latest].map((item) => [item.control.title, item] as const)).values()]
+    try keep(offered, blocked ? bound("ForThisExchange") : undefined)
+  }
+
+  effect function offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[]) {
+    if (!actions.length) return
+    const w = response
     const account = try setup.get()
     const planned = actions.slice(0, 3).map((action) => {
       const direct = plan(action, w, scene)
@@ -309,9 +314,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         : mayChangeManaged(account.graceAccount, account.googleLink, proposal.accountId, proposal.grant, proposal.kind === "trash" ? "ManagedTrash" : "ManagedAppointmentChange")
       return allowed ? control : undefined
     })
-    const controls = [...new Map(planned.flatMap((control) => control ? [[control.title, control] as const] : [])).values()]
-    const id = try Ref.updateAndGet(serial, (prior) => prior + 1)
-    try setActive({ visible: { id, context, messageIndex: index, messageText: message.text, labels: controls.map((control) => control.title), blocked: planned.some((item) => item === undefined) }, controls })
+    try add(w, planned.flatMap((control) => control ? [control] : []), planned.some((item) => item === undefined))
   }
 
   effect function showCareSurface(planned: CareStep) {
@@ -321,10 +324,11 @@ export const replyControls = Layer.effect(ReplyControls, effect {
 
   effect function choose(id: number, index: number) {
     const kept = try SubscriptionRef.get(active)
-    if (kept?.visible.id !== id || !replyOfferIsVisible(try desk.get(), kept.visible)) return false
-    const choice = kept.controls[index]
-    if (!choice) return false
-    try setActive(undefined)
+    const picked = kept?.id === id ? kept.offered[index] : undefined
+    if (!kept || !picked || !replyControlIsVisible(try desk.get(), picked.bound)) return false
+    const choice = picked.control
+    const lasting = kept.offered.filter(({ bound }) => bound.scope === "UntilSheMovesOn")
+    if (lasting.length < kept.offered.length) try keep(lasting)
     switch (choice.kind) {
       case "findFile": return try files.findFromReply(choice.query, choice.owner)
       case "workspace":
@@ -390,25 +394,20 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         return Option.isSome(walkthrough) && (try walkthrough.value.declineCommitment())
     }
   }
-  try fork.scoped Stream.runForEach(desk.changes, effect (workspace) => {
-    if (!hasActive) return
-    try gate.withPermit(effect {
-      const proposal = try SubscriptionRef.get(active)
-      if (!proposal) {
-        hasActive = false
-        return
-      }
-      const context = proposal.visible.context
-      const conversation = workspace.assistant.conversation
-      const keep = replyOfferIsVisible(workspace, proposal.visible) || (conversation.turn === "Thinking" &&
-        conversation.generation === context.generation && workspace.device.contextVersion === context.device &&
-        workspace.preferences.revision === context.preferences)
-      if (!keep) try setActive(undefined)
-    })
-  })
+  const shown = (offer: Offer | undefined): ReplyOffer | undefined => offer && {
+    id: offer.id, labels: offer.offered.map(({ control }) => control.title), bounds: offer.offered.map(({ bound }) => bound), blocked: offer.blocked,
+  }
+  try fork.scoped Stream.runForEach(desk.changes, () => gate.withPermit(effect {
+    const current = try SubscriptionRef.get(active)
+    if (!current) return
+    const workspace = try desk.get()
+    const offered = current.offered.filter(({ bound }) => holds(workspace, bound))
+    const blocked = current.blocked && holds(workspace, current.blocked) ? current.blocked : undefined
+    if (offered.length < current.offered.length || blocked !== current.blocked) try keep(offered, blocked)
+  }))
   return {
-    state: Stream.map(SubscriptionRef.changes(active), (offer) => offer?.visible),
-    get: () => Effect.map(SubscriptionRef.get(active), (offer) => offer?.visible),
+    state: Stream.map(SubscriptionRef.changes(active), shown),
+    get: () => Effect.map(SubscriptionRef.get(active), shown),
     capture: effect () => {
       const w = try desk.get()
       const person = w.assistant.conversation.messages.at(-1)

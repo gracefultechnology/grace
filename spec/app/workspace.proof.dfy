@@ -397,6 +397,156 @@ lemma purgePrivate_ensures(w: Workspace, token: int, messageIndex: int, purgeDra
   }
 }
 
+lemma moveOn_ensures(w: Workspace, token: int, by_: WorkspaceActor)
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysDeviceRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysBrowserRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysAssistantRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysExecutionRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentRegistryIsCanonical(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentAssociation(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentUsesCanonicalIdentity(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCommitmentReviewUsesCurrentContext(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysPausedCommitmentCannotSubmit(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysOneTask(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysPausedTogether(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysCurrentBeforeAction(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysRecordingHasPermission(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysOperationHasVisibleTask(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysEvidenceVersionsAreNonnegative(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysWakeRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysActiveWakePausesWebsiteWork(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysPreferencesRules(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysTheStepLineCountsWithinThePlan(moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepInterruptionsKeepTask(w, "moveOn", moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepWakeNeverDispatchesWebsite(w, "moveOn", moveOn(w, token, by_), []))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepEffectsRequireCurrentContext(w, moveOn(w, token, by_), []))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepCommitmentSwitchRetainsRecords(w, "moveOn", moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "moveOn", moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepAHeldTaskDoesNotAdvance(w, "moveOn", moveOn(w, token, by_)))
+{
+  if inv(w) && canMoveOn(w, token, by_) {
+    ComponentInvariants(w);
+    app__conversation_moveOn_ensures(w.assistant.conversation, token, app__conversation_ConversationActor.ConversationRuntime);
+  }
+}
+
+lemma WithDraftWithheldInvariant(privateTurn: PrivateTurn, w: Workspace)
+  requires inv(w)
+  ensures inv(withDraftWithheld(privateTurn, w))
+{
+  ComponentInvariants(w);
+}
+
+lemma submitPrivate_ensures(w: Workspace, privateTurn: PrivateTurn, privateReply: string, by_: WorkspaceActor)
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysDeviceRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysBrowserRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysAssistantRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysExecutionRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentRegistryIsCanonical(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentAssociation(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentUsesCanonicalIdentity(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCommitmentReviewUsesCurrentContext(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysPausedCommitmentCannotSubmit(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysOneTask(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysPausedTogether(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysCurrentBeforeAction(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysRecordingHasPermission(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysOperationHasVisibleTask(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysEvidenceVersionsAreNonnegative(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysWakeRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysActiveWakePausesWebsiteWork(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysPreferencesRules(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysTheStepLineCountsWithinThePlan(submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepInterruptionsKeepTask(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepWakeNeverDispatchesWebsite(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_), []))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepEffectsRequireCurrentContext(w, submitPrivate(w, privateTurn, privateReply, by_), []))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepCommitmentSwitchRetainsRecords(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepAHeldTaskDoesNotAdvance(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+{
+  if inv(w) && canSubmitPrivate(w, privateTurn, privateReply, by_) {
+    WithDraftWithheldInvariant(privateTurn, w);
+    var covered := withDraftWithheld(privateTurn, w);
+    interact_ensures(covered, privateInput(privateTurn), by_);
+    var sent := submittedPrivately(privateTurn, by_, w);
+    assert inv(sent);
+    interact_ensures(sent, privateAnswer(privateReply, sent), WorkspaceActor.Host);
+  }
+}
+
+lemma WordsWithheldInvariant(text: string, w: Workspace)
+  requires inv(w)
+  ensures inv(wordsWithheld(text, w))
+{
+  ComponentInvariants(w);
+}
+
+lemma answerPrivate_ensures(w: Workspace, token: int, privateReply: string, by_: WorkspaceActor)
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysDeviceRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysBrowserRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysAssistantRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysExecutionRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentRegistryIsCanonical(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentAssociation(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentUsesCanonicalIdentity(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCommitmentReviewUsesCurrentContext(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysPausedCommitmentCannotSubmit(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysOneTask(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysPausedTogether(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysCurrentBeforeAction(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysRecordingHasPermission(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysOperationHasVisibleTask(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysEvidenceVersionsAreNonnegative(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysWakeRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysActiveWakePausesWebsiteWork(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysPreferencesRules(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysTheStepLineCountsWithinThePlan(answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepInterruptionsKeepTask(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepWakeNeverDispatchesWebsite(w, "answerPrivate", answerPrivate(w, token, privateReply, by_), []))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepEffectsRequireCurrentContext(w, answerPrivate(w, token, privateReply, by_), []))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepCommitmentSwitchRetainsRecords(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepAHeldTaskDoesNotAdvance(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+{
+  if inv(w) && canAnswerPrivate(w, token, privateReply, by_) {
+    WordsWithheldInvariant(lastWords(w), w);
+    var withheld := wordsWithheld(lastWords(w), w);
+    interact_ensures(withheld, privateAnswer(privateReply, w), WorkspaceActor.Host);
+  }
+}
+
+lemma lawASecretIsNeverRemovedInSilence_ensures(w: Workspace, token: int, privateReply: string, by_: WorkspaceActor)
+  ensures (lawASecretIsNeverRemovedInSilence(w, token, privateReply, by_) == true)
+{
+  if canAnswerPrivate(w, token, privateReply, by_) {
+    var removed := lastWords(w);
+    var withheld := wordsWithheld(removed, w).assistant.conversation.messages;
+    var answer := app__conversation_Message(app__conversation_MessageAuthor.GraceMessage, privateReply);
+    var after := answerPrivate(w, token, privateReply, by_).assistant.conversation;
+    assert |withheld| == |w.assistant.conversation.messages|;
+    assert after.messages == withheld + [answer];
+    assert !after.turn.Thinking?;
+    ProofLib.FoldLeftAppend((latest: string, message: app__conversation_Message) => (if message.author.GraceMessage? then message.text else latest), "", withheld, answer);
+    assert app__conversation_latestGraceText(after) == privateReply;
+    if removed != app__conversation_privateNotice && removed != privateReply {
+      forall m | m in after.messages
+        ensures m.text != removed
+      {
+        if m in withheld {
+          var index :| 0 <= index < |withheld| && withheld[index] == m;
+          assert w.assistant.conversation.messages[index].text != removed || m.text == app__conversation_privateNotice;
+        }
+      }
+    }
+  }
+}
+
 lemma cancelWake_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCancelWake(w, by_) ==> alwaysDeviceRules(cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> alwaysBrowserRules(cancelWake(w, by_)))

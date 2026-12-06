@@ -12,6 +12,7 @@ import { fileLibrary } from "./fileLibrary.vibe"
 import { type FilesPort, filesPlugin } from "./filesPlugin.ts"
 import { managedReads } from "./managedReads.vibe"
 import { replyControls } from "./replyControls.vibe"
+import { healthGuard } from "./healthGuard.vibe"
 import { graceTurns } from "./graceTurns.vibe"
 import { graceSpeech } from "./graceSpeech.vibe"
 import { wakePlugin, type WakePort } from "./graceSpeechPlatform.ts"
@@ -138,6 +139,6 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started, persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? activeAccountPlugin())), shell)
-  const controlled = Layer.provideMerge(Layer.mergeAll(replyControls, conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser"))), managed)
+  const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, managed)))
   return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined))), controlled)
 }

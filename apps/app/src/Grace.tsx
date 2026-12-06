@@ -5,6 +5,7 @@ import {
   GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, type PaymentStatus, paymentStatusLabels,
   TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
 } from "@repo/ui";
+import { unansweredNotice } from "@repo/platform";
 import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
@@ -15,7 +16,7 @@ import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { canConfirmCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
-import { ReplyControls, replyOfferIsVisible } from "./replyControls.vibe";
+import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
 import type { BrowserGuidance } from "./browserGuide.vibe";
 import type { GuidedCheck } from "./conversation.vibe";
@@ -594,11 +595,17 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   if (!workspace) return null;
   const { assistant, plan, review, device, browser } = workspace;
   const conversation = assistant.conversation;
-  const currentOffer = offered && replyOfferIsVisible(workspace, offered) ? offered : undefined;
+  const offeredControls = (offered?.labels ?? []).map((label, index) => ({ label, index })).filter(({ index }) => {
+    const bound = offered?.bounds[index];
+    return bound !== undefined && replyControlIsVisible(workspace, bound);
+  });
+  const blockedOffer = offered?.blocked !== undefined && replyControlIsVisible(workspace, offered.blocked);
   const expanded = assistant.presentation === "Expanded";
   const localCommands = localPasswordCommands(device);
   const needsInternet = talkNeedsInternet(workspace);
   const canTalk = needsInternet || mayOfferTalk(workspace);
+  const unanswered = !device.reasoningAvailable || (localCommands && (guide.mic === "GuideMicNoMatch" ||
+    (conversation.draft.trim() !== "" && passwordDirection(conversation.draft) === "NoPasswordGuide")));
   const talk = (acknowledged?: VoiceNotice) => {
     if (acknowledged) setVoiceNotice(undefined);
     runtime.runFork(Effect.flatMap(SpeechActions, (speech) =>
@@ -747,11 +754,11 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
             thinking={conversation.turn === "Thinking"}
             inserted={resolvedInserted} />
-          {currentOffer && currentOffer.labels.length > 0 && (
-            <AnswerChips>{currentOffer.labels.map((offerLabel, index) =>
-              <AnswerChip key={offerLabel} onClick={() => chooseReply(currentOffer.id, index)}>{offerLabel}</AnswerChip>)}</AnswerChips>
+          {offered && offeredControls.length > 0 && (
+            <AnswerChips>{offeredControls.map(({ label, index }) =>
+              <AnswerChip key={label} onClick={() => chooseReply(offered.id, index)}>{label}</AnswerChip>)}</AnswerChips>
           )}
-          {(currentOffer?.blocked || unavailable === conversation.generation) &&
+          {(blockedOffer || unavailable === conversation.generation) &&
             <PageText role="status">Grace can’t complete that action here.</PageText>}
           {showReview && <ReadPlanReviewSection goal={review.request.goal} keyedReviewSteps={keyedReviewSteps} failed={startFailure === review.revision}
             onStart={() => {
@@ -779,6 +786,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           {!resolvedSuperseded && commitmentCard}
           <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
+          {unanswered && <PageText>{unansweredNotice(conversation.draft)}</PageText>}
         </GraceMessages>
       </GraceWindow>
       <VoiceNoticeDialog notice={voiceNotice} continueWith={talk} cancel={cancelVoiceNotice} />

@@ -10,6 +10,7 @@ import { echoes, spokenAnswer } from "./heard.ts"
 import { gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
 import { Passwords } from "./passwords.vibe"
 import { CarePlatform, isRemoteSessionStoppable } from "./carePlatform.vibe"
+import { withhold } from "./private.ts"
 import { recordConversationDebt } from "./receipts.vibe"
 import { sendSpeechHello } from "./speech.egress.vibe"
 import { activeAccountPlugin, desktopHost, webView } from "./surfacePlugin.ts"
@@ -497,8 +498,9 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       try SubscriptionRef.set(heard, undefined)
       try Ref.set(said, undefined)
     } else if (words !== "" && showsHeardWords((try workspace.get()).assistant.conversation, token, "HumanAudio")) {
-      try SubscriptionRef.set(heard, { token, words })
-      try Ref.set(said, { token, words })
+      const shown = Effect.try(() => withhold({ text: words, passwords: [] })) catch () => ""
+      try SubscriptionRef.set(heard, { token, words: shown })
+      try Ref.set(said, { token, words: shown })
     }
     if (event.type === "end-of-turn" && card) {
       const text = event.transcript?.trim() ?? ""

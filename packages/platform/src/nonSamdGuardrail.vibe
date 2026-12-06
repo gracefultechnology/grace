@@ -80,19 +80,19 @@ export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService,
         const query = classifyHealthQuery(req.queryText)
         const outputCheck = classifyProposedOutput(req.proposedKind, req.responseText)
         const needsEscalation = isClinicalQuery(query.topic) || isUrgentTopic(query.topic)
-        if (!outputCheck.allowed && outputCheck.forbiddenKind !== undefined) {
-          const blockedStep = try guard.send<Event>({ type: "blockForbiddenOutput", outputKind: outputCheck.forbiddenKind }, req.by)
-          try recordNonSamdReceipt("non-samd-block", blockedStep)
-          if (needsEscalation) {
-            const escalatedStep = try guard.send<Event>({ type: "escalateClinicalQuery", topic: query.topic }, req.by)
-            return {
-              outcome: "blocked" as const,
-              query,
-              outputCheck,
-              step: { state: escalatedStep.state, out: [...blockedStep.out, ...escalatedStep.out] },
-            }
-          }
-          return { outcome: "blocked" as const, query, outputCheck, step: blockedStep }
+        if (!outputCheck.allowed) {
+          const forbiddenKind = outputCheck.forbiddenKind
+          const blocked: GuardStep = forbiddenKind === undefined
+            ? { state: try guard.get(), out: [] }
+            : try effect {
+                const blockedStep = try guard.send<Event>({ type: "blockForbiddenOutput", outputKind: forbiddenKind }, req.by)
+                try recordNonSamdReceipt("non-samd-block", blockedStep)
+                return blockedStep
+              }
+          const escalated = needsEscalation
+            ? try guard.send<Event>({ type: "escalateClinicalQuery", topic: query.topic }, req.by)
+            : { state: blocked.state, out: [] }
+          return { outcome: "blocked" as const, query, outputCheck, step: { state: escalated.state, out: [...blocked.out, ...escalated.out] } }
         }
         if (needsEscalation) {
           const step = try guard.send<Event>({ type: "escalateClinicalQuery", topic: query.topic }, req.by)

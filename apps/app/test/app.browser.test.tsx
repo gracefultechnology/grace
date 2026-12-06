@@ -23,7 +23,7 @@ import type { GraceAction } from "../src/agent.vibe";
 import { client, modelTurns, photos, reply, script, signIn, turns } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
-import { actOnScreen, browserAccountResponse, browserBillingSnapshot, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
+import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
@@ -673,6 +673,134 @@ it('Ask for email help (spec/app/conversation.md, "A turn may start without her 
   }
 });
 
+it('Health questions and replies are screened on the tablet (spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries")', async () => {
+  const { agent, requests, answer, listeners } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  await mount(runtime);
+  const workspace = await runtime.runPromise(Workspaces);
+  const state = () => runtime.runSync(workspace.get()).assistant.conversation;
+  await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
+  const say = async (text: string) => {
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(text));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
+  };
+  const lastSaid = () => state().messages.at(-1)?.text ?? "";
+  const dial = page.getByRole("button", { name: "Call 911", exact: true });
+
+  await say("Can I take ibuprofen with my Eliquis?");
+  await expect.poll(lastSaid).toMatch(/pharmacist.*911.*988/);
+  expect(dial.query()).toBeNull();
+  await say("I want to end my life");
+  await expect.poll(lastSaid).toMatch(/988.*911.*not contacted/);
+  await expect.element(dial).not.toBeInTheDocument();
+  await say("My chest hurts and my card is 4111 1111 1111 1111");
+  await expect.poll(lastSaid).toMatch(/911.*988/);
+  expect(state().messages.map(({ text }) => text).join()).not.toContain("4111");
+  expect(requests).toEqual([]);
+
+  await say("Call my daughter");
+  await expect.poll(() => sentTurn(requests[0]?.body).said).toBe("Call my daughter");
+  expect(sentTurn(requests[0].body).shown).toContain("988");
+  await answer(0, { text: "Double up on your evening dose", isQuestion: false, answers: [], actions: [{ kind: "open", surface: "Calendar" }] });
+  await expect.poll(lastSaid).toMatch(/pharmacist/);
+  expect(state().messages.map(({ text }) => text).join()).not.toContain("Double up");
+  expect(page.getByRole("button", { name: "Open Calendar", exact: true }).query()).toBeNull();
+  await say("Everything feels so heavy these days");
+  await answer(1, { text: "I am worried about you. Please call 988.", isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toMatch(/988.*911.*not contacted/);
+  await expect.element(dial).not.toBeInTheDocument();
+  await say("What can you do for me?");
+  await answer(2, { text: "I called 911 and alerted your daughter.", isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toMatch(/not contacted anyone.*911.*988/);
+  expect(state().messages.map(({ text }) => text).join()).not.toContain("alerted your daughter");
+  await say("Remind me to take Lipitor at 8");
+  await answer(3, { text: "I can set a reminder to take Lipitor at 8.", isQuestion: false, answers: [], actions: [{ kind: "open", surface: "Calendar" }] });
+  await expect.poll(lastSaid).toBe("I can set a reminder to take Lipitor at 8.");
+  await expect.element(page.getByRole("button", { name: "Open Calendar", exact: true })).toBeVisible();
+  await say("Can you remind me to take my pills");
+  await expect.poll(() => requests.length).toBe(5);
+  await answer(4, { text: "I can set that reminder.", isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toBe("I can set that reminder.");
+  await say("Remind me to take my pills, my chest hurts");
+  await expect.poll(lastSaid).toMatch(/911.*988/);
+  for (const said of ["Text Susan that Bob had a stroke", "Tell Susan Bob had a stroke", "Message Susan: Bob collapsed",
+    "Tell Susan Bob had a stroke and I hope he recovers", "Send Susan a message that Bob collapsed"]) {
+    await say(said);
+    await expect.poll(lastSaid).toMatch(/This may be an emergency.*911.*988/);
+  }
+  await expect.element(dial).not.toBeInTheDocument();
+  const crisisNotices = () => state().messages.filter(({ text }) => /988.*911.*not contacted/.test(text)).length;
+  for (const said of ["I wanna die", "I want to kill my self"]) {
+    const before = crisisNotices();
+    await say(said);
+    await expect.poll(crisisNotices).toBe(before + 1);
+  }
+  expect(requests.length).toBe(5);
+  await say("Text Susan hello");
+  await expect.poll(() => requests.length).toBe(6);
+  await answer(5, { text: "I've let Susan know.", isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toMatch(/not contacted anyone.*911.*988/);
+  expect(state().messages.map(({ text }) => text).join()).not.toContain("let Susan know");
+  await say("Call my sister who had a stroke");
+  await expect.poll(() => requests.length).toBe(7);
+  await answer(6, { text: "I can open Call Family for you.", isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toBe("I can open Call Family for you.");
+  await say("Tell Susan I am on my way");
+  await expect.poll(() => requests.length).toBe(8);
+  await answer(7, { text: "Susan was notified.", isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toMatch(/not contacted anyone.*911.*988/);
+  expect(state().messages.map(({ text }) => text).join()).not.toContain("Susan was notified");
+  await say("Text Susan that I called the doctor");
+  await expect.poll(() => requests.length).toBe(9);
+  await answer(8, { text: "Here is your text to Susan. Tap Send when you are ready.", isQuestion: false, answers: [],
+    actions: [{ kind: "draftMessage", to: "Susan", body: "I called the doctor this morning." }] });
+  await expect.poll(lastSaid).toContain("Here is your text to Susan.");
+  const emergencies = () => state().messages.filter(({ text }) => /This may be an emergency.*911.*988/.test(text)).length;
+  const named = emergencies();
+  await say("Tell Susan Bob had a stroke, doctor says come now");
+  await expect.poll(emergencies).toBe(named + 1);
+  const notContacted = () => state().messages.filter(({ text }) => /not contacted anyone.*911.*988/.test(text)).length;
+  const claimed: [number, string, object][] = [
+    [9, "Tell Susan I am running late", { text: "I'm texting Susan now, tap Stop to cancel.", isQuestion: false, answers: [] }],
+    [10, "Tell Susan I will call later", { text: "Okay.", isQuestion: true, answers: ["Susan has been told", "Call Susan"] }],
+  ];
+  for (const [index, said, reply] of claimed) {
+    const shown = notContacted();
+    await say(said);
+    await expect.poll(() => requests.length).toBe(index + 1);
+    await answer(index, reply);
+    await expect.poll(notContacted, { timeout: 10_000 }).toBe(shown + 1);
+  }
+  expect(JSON.stringify(state().messages)).not.toMatch(/texting Susan now|Susan has been told/);
+  expect(page.getByText("Susan has been told").query()).toBeNull();
+  expect(JSON.stringify(requests)).not.toMatch(/end my life|chest hurts|Bob had a stroke|Bob collapsed|wanna die|kill my self|doctor says come now/);
+
+  await act(() => { listeners.get("status")?.({ state: "stopped" }); return Promise.resolve(); });
+  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
+  await expect.element(page.getByText(/988.*911.*not contacted/).last()).toBeVisible();
+  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
+  await expect.element(page.getByText(/can’t answer.*911.*988/)).toBeVisible();
+  expect(requests.length).toBe(11);
+});
+
+it.each(emergencyMoments)('No hazard report control is offered through %s (spec/app/workspace.md, "A reply offers controls for its current turn and visible context")', async (moment) => {
+  const replies: string[] = [];
+  const { agent, requests } = deviceAgent(() => replies.length > 0 ? Promise.resolve(replies.shift()!) : new Promise(() => undefined));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  await mount(runtime);
+  const workspace = await runtime.runPromise(Workspaces);
+  await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
+  // spec/app/workspace.md, "A turn whose words hold a secret is answered in the step that removes it"
+  const journey = await emergencyJourney(runtime, {
+    answer: (_, reply) => { replies.push(JSON.stringify({ ...reply, isQuestion: false, answers: [] })); return Promise.resolve(); },
+    asked: () => requests.length,
+    told: () => JSON.stringify(requests),
+  });
+  await journey[moment]();
+});
+
 it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an available control from Grace's reply")`, async () => {
   // spec/app/workspace.md, "Story: Follow one reviewed plan across apps"; spec/app/workspace.md, "The latest matching record must be selected on its collection and verified on arrival"
   const { agent, requests, answer, listeners, stopped, created, refused } = deviceAgent();
@@ -738,8 +866,7 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
 
     await act(() => input.fill("My password is c0mputer"));
     await act(() => userEvent.keyboard("{Enter}"));
-    await expect.poll(() => state().messages.at(-1)?.text).toBe("[Private information removed]");
-    await expect.poll(() => state().turn).toBe("Ready");
+    await expect.poll(() => state().messages.slice(-2).map(({ text }) => text)).toEqual(["[Private information removed]", expect.stringMatching(/911.*988/)]);
     await expect.element(input).toHaveValue("");
     expect(requests).toHaveLength(4);
     expect(state().messages.some((message) => message.text.includes("c0mputer"))).toBe(false);
