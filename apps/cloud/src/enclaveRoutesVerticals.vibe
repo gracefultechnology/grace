@@ -105,7 +105,7 @@ import {
 } from "./enclaveStore.vibe"
 
 function verticalProvidersLayer(env: EnclaveEnv, deps: EnclaveDependencies) {
-  const base = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env, deps.externalFetch)
+  const base = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env)
   return deps.voiceProvider !== undefined ? Layer.merge(base, deps.voiceProvider) : base
 }
 

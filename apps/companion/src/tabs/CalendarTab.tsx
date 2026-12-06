@@ -716,6 +716,109 @@ function CalendarDeleteConfirmDialog({
   );
 }
 
+function ActiveCalendarEventCard({
+  calendar,
+  calendarMeta,
+  rides,
+  author,
+  activeAuthor,
+  seniorLabel,
+  eventWhenMin,
+  totalDayRows,
+  canToggleGraceTells,
+  busy,
+  onToggleGraceTells,
+  onDeleteClick,
+}: {
+  readonly calendar: SharedCalendar;
+  readonly calendarMeta: ReturnType<typeof useCalendarMeta>;
+  readonly rides: Rides;
+  readonly author: CalendarRole | undefined;
+  readonly activeAuthor: { readonly name: string; readonly photo?: string };
+  readonly seniorLabel: string;
+  readonly eventWhenMin: number | undefined;
+  readonly totalDayRows: number;
+  readonly canToggleGraceTells: boolean;
+  readonly busy: boolean;
+  readonly onToggleGraceTells: (checked: boolean) => void;
+  readonly onDeleteClick: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2.5" data-day-rows={totalDayRows}>
+      <div className="flex flex-col gap-2.5 rounded-row border border-border bg-panel px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col gap-0.5">
+            <span
+              className={
+                calendar.kind === "FamilyVisit"
+                  ? "text-control font-bold text-visit"
+                  : "text-control font-bold text-foreground"
+              }
+            >
+              {calendar.title}
+            </span>
+            {calendarMeta.activeDate || calendarMeta.activeTime ? (
+              <span className="text-detail text-muted-foreground tabular-nums">
+                {[calendarMeta.activeDate, calendarMeta.activeTime].filter(Boolean).join(" · ")}
+              </span>
+            ) : eventWhenMin !== undefined ? (
+              <span className="text-detail text-muted-foreground">
+                {formatMinuteOfDay(eventWhenMin)}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2 text-detail text-muted-foreground">
+            <Avatar name={activeAuthor.name} src={activeAuthor.photo} size={28} />
+            <span>Added by {activeAuthor.name}</span>
+          </div>
+        </div>
+
+        {calendar.place ? (
+          <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
+            <MapPin aria-hidden size={14} /> {calendar.place}
+          </span>
+        ) : null}
+
+        <GettingThereRow
+          calendar={calendar}
+          rides={rides}
+          author={author}
+          eventWhenMin={eventWhenMin}
+        />
+
+        {canToggleGraceTells ? (
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
+            <Checkbox
+              aria-label={`Grace tells ${seniorLabel}`}
+              checked={calendar.graceTells}
+              onCheckedChange={(checked) => onToggleGraceTells(checked === true)}
+            />
+            <span>Grace tells {seniorLabel}</span>
+          </label>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <SignalBadge tone="info" size="sm" icon={<CheckCircle2 size={14} />}>
+            {receiptLabel(calendar.graceReceipt, calendar.receiptAtMin, seniorLabel)}
+          </SignalBadge>
+          {author !== undefined ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              className="min-h-11 rounded-full border-destructive/35 text-destructive"
+              onClick={onDeleteClick}
+            >
+              <Trash2 aria-hidden size={15} />
+              Delete Event
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function CalendarTab() {
   const session = useSession();
   const calendar = useCalendarSelector(selectCalendarMain);
@@ -826,78 +929,20 @@ export function CalendarTab() {
         ) : null}
 
         {calendar.phase === "ActiveEvent" ? (
-          <div className="flex flex-col gap-2.5" data-day-rows={totalDayRows}>
-            <div className="flex flex-col gap-2.5 rounded-row border border-border bg-panel px-4 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-col gap-0.5">
-                  <span
-                    className={
-                      calendar.kind === "FamilyVisit"
-                        ? "text-control font-bold text-visit"
-                        : "text-control font-bold text-foreground"
-                    }
-                  >
-                    {calendar.title}
-                  </span>
-                  {calendarMeta.activeDate || calendarMeta.activeTime ? (
-                    <span className="text-detail text-muted-foreground tabular-nums">
-                      {[calendarMeta.activeDate, calendarMeta.activeTime].filter(Boolean).join(" · ")}
-                    </span>
-                  ) : uiMeta.calendarEventWhenMin !== undefined ? (
-                    <span className="text-detail text-muted-foreground">
-                      {formatMinuteOfDay(uiMeta.calendarEventWhenMin)}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-2 text-detail text-muted-foreground">
-                  <Avatar name={activeAuthor.name} src={activeAuthor.photo} size={28} />
-                  <span>Added by {activeAuthor.name}</span>
-                </div>
-              </div>
-
-              {calendar.place ? (
-                <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
-                  <MapPin aria-hidden size={14} /> {calendar.place}
-                </span>
-              ) : null}
-
-              <GettingThereRow
-                calendar={calendar}
-                rides={rides}
-                author={author}
-                eventWhenMin={uiMeta.calendarEventWhenMin}
-              />
-
-              {canToggleGraceTells ? (
-                <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
-                  <Checkbox
-                    aria-label={`Grace tells ${seniorLabel}`}
-                    checked={calendar.graceTells}
-                    onCheckedChange={(checked) => void run((shell) => shell.setGraceTells(checked === true))}
-                  />
-                  <span>Grace tells {seniorLabel}</span>
-                </label>
-              ) : null}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <SignalBadge tone="info" size="sm" icon={<CheckCircle2 size={14} />}>
-                  {receiptLabel(calendar.graceReceipt, calendar.receiptAtMin, seniorLabel)}
-                </SignalBadge>
-                {author !== undefined ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    className="min-h-11 rounded-full border-destructive/35 text-destructive"
-                    onClick={handleDeleteClick}
-                  >
-                    <Trash2 aria-hidden size={15} />
-                    Delete Event
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          </div>
+          <ActiveCalendarEventCard
+            calendar={calendar}
+            calendarMeta={calendarMeta}
+            rides={rides}
+            author={author}
+            activeAuthor={activeAuthor}
+            seniorLabel={seniorLabel}
+            eventWhenMin={uiMeta.calendarEventWhenMin}
+            totalDayRows={totalDayRows}
+            canToggleGraceTells={canToggleGraceTells}
+            busy={busy}
+            onToggleGraceTells={(checked) => void run((shell) => shell.setGraceTells(checked))}
+            onDeleteClick={handleDeleteClick}
+          />
         ) : appointmentItems.length === 0 && reminderItems.length === 0 && calendar.phase === "NoEvent" ? (
           <Alert variant="info">No shared events yet.</Alert>
         ) : null}

@@ -31,12 +31,12 @@ import {
   type CompanionNotificationPrefs,
   type CompanionUiMetaState,
 } from "../companionTypes.ts"
+import { recordNotificationsReceipt } from "../receipts.vibe"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
-import type { CompanionNativeBridge } from "../nativePlugins.ts"
-import { recordNotificationsReceipt } from "../receipts.vibe"
-import type { ReactiveStore } from "./reactiveStore.ts"
 import { ActionRefused, ensureAllowed, type CompanionSession } from "./session.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
 
 export service NotificationPrefsStore {
   static readonly key = "@repo/companion/NotificationPrefsStore"

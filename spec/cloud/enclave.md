@@ -509,11 +509,11 @@ pure val companionMediaPostRoute: EnclaveEndpoint = {
 }
 pure val companionPairingInviteRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/companion/pairing/invite", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: true,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: true,
 }
 pure val companionPushTokenPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/push-token", does: "syncCompanionPushToken", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val remindersGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/reminders", does: "", as: "", machine: reflected,

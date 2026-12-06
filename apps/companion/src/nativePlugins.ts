@@ -328,30 +328,3 @@ export function persistSession(session: HouseholdSession): void {
     return;
   }
 }
-
-export async function promptNotificationPermission(
-  bridge: CompanionNativeBridge,
-): Promise<{ readonly granted: boolean; readonly pushToken?: string; readonly platform: "ios" | "android" | "web" }> {
-  if (bridge.alerts.requestPermission !== undefined) {
-    try {
-      const nativeResult = await bridge.alerts.requestPermission();
-      return {
-        granted: nativeResult.granted,
-        ...(nativeResult.pushToken !== undefined ? { pushToken: nativeResult.pushToken } : {}),
-        platform: nativeResult.platform ?? "ios",
-      };
-    } catch {
-      void 0;
-    }
-  }
-  if (typeof globalThis.Notification !== "undefined") {
-    if (globalThis.Notification.permission === "granted") {
-      return { granted: true, platform: "web" };
-    }
-    if (typeof globalThis.Notification.requestPermission === "function") {
-      const result = await globalThis.Notification.requestPermission();
-      return { granted: result === "granted", platform: "web" };
-    }
-  }
-  return { granted: false, platform: "web" };
-}

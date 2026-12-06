@@ -85,22 +85,19 @@ export function makeCalendarActions(
       const eventTime = input.time?.trim() ?? ""
       const place = input.place.trim()
       const way = input.way ?? "NotChosen"
+      const scheduleTiming = {
+        graceTells: input.graceTells,
+        ...(eventDate !== "" ? { date: eventDate } : {}),
+        ...(eventTime !== "" ? { time: eventTime } : {}),
+        ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
+      }
 
       if (current.phase !== "NoEvent") {
         const extraId = `cal-${newId()}`
         const kind = input.kind === "Reminder" ? "Reminder" : input.kind === "FamilyVisit" ? "FamilyVisit" : "Appointment"
         try enclave.syncCalendar({
           action: "addAdditionalEvent",
-          data: {
-            title,
-            kind,
-            place,
-            way,
-            graceTells: input.graceTells,
-            ...(eventDate !== "" ? { date: eventDate } : {}),
-            ...(eventTime !== "" ? { time: eventTime } : {}),
-            ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
-          },
+          data: { title, kind, place, way, ...scheduleTiming },
         })
         try sync(() =>
           calendarMetaStore.update((meta) => ({
@@ -132,16 +129,7 @@ export function makeCalendarActions(
         )
         try enclave.syncCalendar({
           action: "createReminder",
-          data: {
-            title,
-            category,
-            repeats,
-            days,
-            graceTells: input.graceTells,
-            ...(eventDate !== "" ? { date: eventDate } : {}),
-            ...(eventTime !== "" ? { time: eventTime } : {}),
-            ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
-          },
+          data: { title, category, repeats, days, ...scheduleTiming },
         })
         const proven = try calendar.send(
           { type: "createReminder", title, category, repeats, days, graceTells: input.graceTells },
@@ -156,16 +144,7 @@ export function makeCalendarActions(
       )
       try enclave.syncCalendar({
         action: "createSharedEvent",
-        data: {
-          kind: input.kind,
-          title,
-          place,
-          way,
-          graceTells: input.graceTells,
-          ...(eventDate !== "" ? { date: eventDate } : {}),
-          ...(eventTime !== "" ? { time: eventTime } : {}),
-          ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
-        },
+        data: { kind: input.kind, title, place, way, ...scheduleTiming },
       })
       const proven = try calendar.send(
         { type: "createSharedEvent", kind: input.kind, title, place, way, graceTells: input.graceTells },

@@ -112,6 +112,21 @@ interface BookAppointmentRideInput {
   readonly driverNote?: string
 }
 
+effect function setApplicationStatus(
+  billStore: ReactiveStore<CompanionBillState>,
+  caseId: string,
+  nextStatus: "WaitingForHerTap" | "Declined",
+) {
+  try sync(() =>
+    billStore.update((state) => ({
+      ...state,
+      applications: state.applications.map((item) =>
+        item.caseId === caseId ? { ...item, status: nextStatus } : item,
+      ),
+    })),
+  )
+}
+
 effect function resolveApplicationDecision(
   sessionSvc: CompanionSession.Shape,
   billStore: ReactiveStore<CompanionBillState>,
@@ -123,14 +138,112 @@ effect function resolveApplicationDecision(
     (item) => item.caseId === caseId && item.status === "NeedsYourOk",
   )
   if (app === undefined) throw new ActionRefused({ reason: "That application isn't waiting for your OK." })
-  try sync(() =>
-    billStore.update((state) => ({
-      ...state,
-      applications: state.applications.map((item) =>
-        item.caseId === caseId ? { ...item, status: nextStatus } : item,
-      ),
-    })),
+  try setApplicationStatus(billStore, caseId, nextStatus)
+}
+
+effect function requireBiometricFaceId(bridge: CompanionNativeBridge, reason: string) {
+  const auth = try invokeNativeCall(vaultAuthenticateBiometric, () =>
+    bridge.vault.authenticateBiometric({ reason }),
   )
+  try ensureAllowed(auth.verified, "Face ID verification was cancelled or failed.")
+}
+
+function makeBillAndBenefitsCoSignActions(
+  sessionSvc: CompanionSession.Shape,
+  bridge: CompanionNativeBridge,
+  rides: RidesMachine.Shape,
+  deliveries: DeliveriesMachine.Shape,
+  services: ServicesMachine.Shape,
+  billPay: BillPayMachine.Shape,
+  benefits: BenefitsMachine.Shape,
+  billStore: ReactiveStore<CompanionBillState>,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    effect stageBillForCoSign(item: BillCoSignItem) {
+      try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try sync(() => billStore.update((current) => ({
+        ...current,
+        bills: [...current.bills.filter((existing) => existing.id !== item.id), item],
+      })))
+    },
+    effect approveBill(billId?: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const currentBills = try sync(() => billStore.get())
+      const staged = billId !== undefined
+        ? currentBills.bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
+        : undefined
+      if (staged !== undefined) {
+        const limits = spendingLimits(try rides.get(), try deliveries.get(), try services.get())
+        if (limits.askEveryTime || staged.amountCents > currentBills.billLimitCents) {
+          try requireBiometricFaceId(bridge, "Approve bill over your spending limit")
+        }
+        try enclave.syncBillDecision({ action: "caregiverCoSignBill" })
+        try sync(() => billStore.update((state) => ({
+          ...state,
+          bills: state.bills.map((item) => (item.id === billId ? { ...item, status: "Approved" } : item)),
+        })))
+        if (canCaregiverCoSignBill(try billPay.get(), by)) {
+          try billPay.send({ type: "caregiverCoSignBill" }, by)
+        }
+        return
+      }
+      const current = try billPay.get()
+      try ensureAllowed(canCaregiverCoSignBill(current, by), "No bill is waiting for your OK.")
+      if (current.askEveryTime || current.serverRecord.amountCents > current.householdAutoLimitCents) {
+        try requireBiometricFaceId(bridge, "Approve bill over your spending limit")
+      }
+      try enclave.syncBillDecision({ action: "caregiverCoSignBill" })
+      try billPay.send({ type: "caregiverCoSignBill" }, by)
+    },
+    effect declineBill(billId?: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const staged = billId !== undefined
+        ? (try sync(() => billStore.get())).bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
+        : undefined
+      if (staged !== undefined) {
+        try enclave.syncBillDecision({ action: "haltBillPayment" })
+        try sync(() => billStore.update((state) => ({
+          ...state,
+          bills: state.bills.map((item) => (item.id === billId ? { ...item, status: "Declined" } : item)),
+        })))
+        if (canHaltBillPayment(try billPay.get(), by)) {
+          try billPay.send({ type: "haltBillPayment" }, by)
+        }
+        return
+      }
+      try ensureAllowed(canHaltBillPayment(try billPay.get(), by), "No bill is waiting for your OK.")
+      try enclave.syncBillDecision({ action: "haltBillPayment" })
+      try billPay.send({ type: "haltBillPayment" }, by)
+    },
+    effect stageApplicationForCoSign(item: ApplicationCoSignItem) {
+      try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try sync(() => billStore.update((current) => ({
+        ...current,
+        applications: [...current.applications.filter((existing) => existing.caseId !== item.caseId), item],
+      })))
+    },
+    effect approveApplication(caseId: string) {
+      const by = benefitsRoleSender(try sessionSvc.get())
+      if (by !== undefined && canOpenAgencySite(try benefits.get(), caseId, by)) {
+        try enclave.syncBenefits({ action: "openAgencySite", caseId })
+        try benefits.send({ type: "openAgencySite", caseId }, by)
+        try setApplicationStatus(billStore, caseId, "WaitingForHerTap")
+        return
+      }
+      try resolveApplicationDecision(sessionSvc, billStore, caseId, "WaitingForHerTap")
+    },
+    effect declineApplication(caseId: string) {
+      const by = benefitsRoleSender(try sessionSvc.get())
+      if (by !== undefined && canWithdrawCase(try benefits.get(), caseId, by)) {
+        try enclave.syncBenefits({ action: "withdrawCase", caseId })
+        try benefits.send({ type: "withdrawCase", caseId }, by)
+        try setApplicationStatus(billStore, caseId, "Declined")
+        return
+      }
+      try resolveApplicationDecision(sessionSvc, billStore, caseId, "Declined")
+    },
+  }
 }
 
 function makeCoSignActions(
@@ -145,13 +258,6 @@ function makeCoSignActions(
   billStore: ReactiveStore<CompanionBillState>,
   enclave: EnclaveClient.Shape,
 ) {
-  effect function requireFaceId(reason: string) {
-    const auth = try invokeNativeCall(vaultAuthenticateBiometric, () =>
-      bridge.vault.authenticateBiometric({ reason }),
-    )
-    try ensureAllowed(auth.verified, "Face ID verification was cancelled or failed.")
-  }
-
   return {
     effect approveRide(rideId: string, homeId?: string) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
@@ -162,7 +268,7 @@ function makeCoSignActions(
       if (ride === undefined) throw new ActionRefused({ reason: "That ride isn't available anymore." })
       const totalCents = ride.quote.fareMaxCents + (ride.returnMode === "NoReturn" ? 0 : ride.quote.returnFareCents)
       if (approveNeedsFaceId("ARide", totalCents, spendingLimits(rs, ds, ss))) {
-        try requireFaceId("Approve ride over your spending limit")
+        try requireBiometricFaceId(bridge, "Approve ride over your spending limit")
       }
       const nextHomeId = homeLegNeeded(ride) ? (homeId && homeId.trim() !== "" ? homeId.trim() : `${rideId}-home`) : ""
       try ensureAllowed(canBookRide(rs, rideId, nextHomeId, by), "That ride can't be booked right now.")
@@ -237,7 +343,7 @@ function makeCoSignActions(
       const order = ds.orders.find((item) => item.id === orderId)
       if (order === undefined) throw new ActionRefused({ reason: "That order isn't available anymore." })
       if (approveNeedsFaceId("AnOrder", order.totalCents, spendingLimits(rs, ds, ss))) {
-        try requireFaceId("Approve order over your spending limit")
+        try requireBiometricFaceId(bridge, "Approve order over your spending limit")
       }
       try ensureAllowed(
         canApproveGroceryCart(ds, orderId, order.revision, by),
@@ -269,7 +375,7 @@ function makeCoSignActions(
       const ask = askOf(ss, jobId, proId)
       const totalCents = priceCeiling(ask.priceKind, ask.priceCents, ask.priceHiCents)
       if (approveNeedsFaceId("AHire", totalCents, spendingLimits(rs, ds, ss))) {
-        try requireFaceId("Approve home service over your spending limit")
+        try requireBiometricFaceId(bridge, "Approve home service over your spending limit")
       }
       try ensureAllowed(canReleaseAddressAndDispatch(ss, jobId, proId, by), "That hire can't be approved right now.")
       try enclave.syncHomeService({ action: "releaseAddressAndDispatch", jobId, proId })
@@ -300,103 +406,17 @@ function makeCoSignActions(
       try enclave.syncHomeService({ action: "cancelService", jobId })
       try services.send({ type: "cancelService", jobId }, by)
     },
-    effect stageBillForCoSign(item: BillCoSignItem) {
-      try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      try sync(() => billStore.update((current) => ({
-        ...current,
-        bills: [...current.bills.filter((existing) => existing.id !== item.id), item],
-      })))
-    },
-    effect approveBill(billId?: string) {
-      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      const currentBills = try sync(() => billStore.get())
-      const staged = billId !== undefined
-        ? currentBills.bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
-        : undefined
-      if (staged !== undefined) {
-        const limits = spendingLimits(try rides.get(), try deliveries.get(), try services.get())
-        if (limits.askEveryTime || staged.amountCents > currentBills.billLimitCents) {
-          try requireFaceId("Approve bill over your spending limit")
-        }
-        try enclave.syncBillDecision({ action: "caregiverCoSignBill" })
-        try sync(() => billStore.update((state) => ({
-          ...state,
-          bills: state.bills.map((item) => (item.id === billId ? { ...item, status: "Approved" } : item)),
-        })))
-        if (canCaregiverCoSignBill(try billPay.get(), by)) {
-          try billPay.send({ type: "caregiverCoSignBill" }, by)
-        }
-        return
-      }
-      const current = try billPay.get()
-      try ensureAllowed(canCaregiverCoSignBill(current, by), "No bill is waiting for your OK.")
-      if (current.askEveryTime || current.serverRecord.amountCents > current.householdAutoLimitCents) {
-        try requireFaceId("Approve bill over your spending limit")
-      }
-      try enclave.syncBillDecision({ action: "caregiverCoSignBill" })
-      try billPay.send({ type: "caregiverCoSignBill" }, by)
-    },
-    effect declineBill(billId?: string) {
-      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      const staged = billId !== undefined
-        ? (try sync(() => billStore.get())).bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
-        : undefined
-      if (staged !== undefined) {
-        try enclave.syncBillDecision({ action: "haltBillPayment" })
-        try sync(() => billStore.update((state) => ({
-          ...state,
-          bills: state.bills.map((item) => (item.id === billId ? { ...item, status: "Declined" } : item)),
-        })))
-        if (canHaltBillPayment(try billPay.get(), by)) {
-          try billPay.send({ type: "haltBillPayment" }, by)
-        }
-        return
-      }
-      try ensureAllowed(canHaltBillPayment(try billPay.get(), by), "No bill is waiting for your OK.")
-      try enclave.syncBillDecision({ action: "haltBillPayment" })
-      try billPay.send({ type: "haltBillPayment" }, by)
-    },
-    effect stageApplicationForCoSign(item: ApplicationCoSignItem) {
-      try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      try sync(() => billStore.update((current) => ({
-        ...current,
-        applications: [...current.applications.filter((existing) => existing.caseId !== item.caseId), item],
-      })))
-    },
-    effect approveApplication(caseId: string) {
-      const by = benefitsRoleSender(try sessionSvc.get())
-      if (by !== undefined && canOpenAgencySite(try benefits.get(), caseId, by)) {
-        try enclave.syncBenefits({ action: "openAgencySite", caseId })
-        try benefits.send({ type: "openAgencySite", caseId }, by)
-        try sync(() =>
-          billStore.update((state) => ({
-            ...state,
-            applications: state.applications.map((item) =>
-              item.caseId === caseId ? { ...item, status: "WaitingForHerTap" } : item,
-            ),
-          })),
-        )
-        return
-      }
-      try resolveApplicationDecision(sessionSvc, billStore, caseId, "WaitingForHerTap")
-    },
-    effect declineApplication(caseId: string) {
-      const by = benefitsRoleSender(try sessionSvc.get())
-      if (by !== undefined && canWithdrawCase(try benefits.get(), caseId, by)) {
-        try enclave.syncBenefits({ action: "withdrawCase", caseId })
-        try benefits.send({ type: "withdrawCase", caseId }, by)
-        try sync(() =>
-          billStore.update((state) => ({
-            ...state,
-            applications: state.applications.map((item) =>
-              item.caseId === caseId ? { ...item, status: "Declined" } : item,
-            ),
-          })),
-        )
-        return
-      }
-      try resolveApplicationDecision(sessionSvc, billStore, caseId, "Declined")
-    },
+    ...makeBillAndBenefitsCoSignActions(
+      sessionSvc,
+      bridge,
+      rides,
+      deliveries,
+      services,
+      billPay,
+      benefits,
+      billStore,
+      enclave,
+    ),
   }
 }
 

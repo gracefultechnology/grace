@@ -40,11 +40,11 @@ import {
   resolveCallerId,
   type CompanionCallMediaState,
 } from "../companionTypes.ts"
-import type { EnclaveClient } from "../enclaveClient.vibe"
-import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
-import type { CompanionNativeBridge } from "../nativePlugins.ts"
-import type { ReactiveStore } from "./reactiveStore.ts"
 import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
+import type { EnclaveClient } from "../enclaveClient.vibe"
 
 export service CallMediaStore {
   static readonly key = "@repo/companion/CallMediaStore"

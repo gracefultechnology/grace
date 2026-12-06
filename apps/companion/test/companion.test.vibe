@@ -63,6 +63,34 @@ import { connectedAs, permissiveNativeBridge, secretOperations } from "./nativeB
 
 const ORIGIN = "https://enclave.grace.example/api/product/enclave"
 
+effect function stageReviewableOrder(
+  deliveries: DeliveriesMachine.Shape,
+  input: {
+    readonly id: string
+    readonly kind: "Groceries" | "Meals"
+    readonly channel: "KrogerCart" | "MealSite"
+    readonly itemCount: number
+    readonly totalCents: number
+  },
+) {
+  try deliveries.send(
+    {
+      type: "buildReviewableCart",
+      id: input.id,
+      kind: input.kind,
+      channel: input.channel,
+      itemCount: input.itemCount,
+      totalCents: input.totalCents,
+      totalKnown: true,
+      restricted: false,
+      deliveryNote: "Porch",
+      clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)(""),
+    },
+    testSender("GroceryAgent"),
+  )
+  try deliveries.send({ type: "requestCoSign", id: input.id }, testSender("SeniorOwner"))
+}
+
 interface EnclaveFixture {
   status: number
   readonly requests: string[]
@@ -845,22 +873,13 @@ it.effect(
         const orderAfter = (try deliveries.get()).orders.find((item) => item.id === "order-1")!
 
         try shell.setupDeliveryStore("Meals")
-        try deliveries.send(
-          {
-            type: "buildReviewableCart",
-            id: "order-2",
-            kind: "Meals",
-            channel: "MealSite",
-            itemCount: 3,
-            totalCents: 12000,
-            totalKnown: true,
-            restricted: false,
-            deliveryNote: "Porch",
-            clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)(""),
-          },
-          testSender("GroceryAgent"),
-        )
-        try deliveries.send({ type: "requestCoSign", id: "order-2" }, testSender("SeniorOwner"))
+        try stageReviewableOrder(deliveries, {
+          id: "order-2",
+          kind: "Meals",
+          channel: "MealSite",
+          itemCount: 3,
+          totalCents: 12000,
+        })
         try shell.declineOrder("order-2")
         const orderDeclined = (try deliveries.get()).orders.find((item) => item.id === "order-2")!
 
@@ -1394,22 +1413,13 @@ it.effect(
         try rides.send({ type: "askCaregiverToBook", id: rideId }, testSender("SeniorOwner"))
         try shell.approveRide(rideId)
 
-        try deliveries.send(
-          {
-            type: "buildReviewableCart",
-            id: "ord-1",
-            kind: "Groceries",
-            channel: "KrogerCart",
-            itemCount: 4,
-            totalCents: 12000,
-            totalKnown: true,
-            restricted: false,
-            deliveryNote: "Porch",
-            clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)(""),
-          },
-          testSender("GroceryAgent"),
-        )
-        try deliveries.send({ type: "requestCoSign", id: "ord-1" }, testSender("SeniorOwner"))
+        try stageReviewableOrder(deliveries, {
+          id: "ord-1",
+          kind: "Groceries",
+          channel: "KrogerCart",
+          itemCount: 4,
+          totalCents: 12000,
+        })
         try shell.approveOrder("ord-1")
 
         try services.send({ type: "askForHelp", jobId: "job-1", category: "Plumber", summary: "Fix pipe" }, testSender("SeniorOwner"))

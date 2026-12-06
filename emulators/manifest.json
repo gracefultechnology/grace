@@ -270,7 +270,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "272d0ad332b3553f5c67923b58e8e70d0422476c2295ae6ddbc7362f78866195",
+      "contractHash": "c222eaf41b4bcdccd5a72d8afcb93d04114b860e75637679ed9ee8ce7455c51d",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, benefits, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -412,7 +412,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "8b83a19f3e0694e9c23c9171d1115c51f857377a0fe9d600331e4915b762295a",
+      "contractHash": "012212187c2d97fc9b2504216f3f2c2354c75f256c0b4641a982c1ba2470a0ad",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -427,7 +427,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "8b83a19f3e0694e9c23c9171d1115c51f857377a0fe9d600331e4915b762295a",
+      "contractHash": "012212187c2d97fc9b2504216f3f2c2354c75f256c0b4641a982c1ba2470a0ad",
       "notes": "Stateful OpenAI chat completions (JSON + json_object + SSE), responses, embeddings, and models emulator."
     },
     {

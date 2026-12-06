@@ -542,11 +542,9 @@ export effect function readCompanion() {
 
 export {
   ActivityLogStore,
-  AboutHerStore,
   BenefitsMachine,
   BillCoSignStore,
   BillPayMachine,
-  CalendarMetaStore,
   CallMediaStore,
   CallingMachine,
   CareCircleMachine,

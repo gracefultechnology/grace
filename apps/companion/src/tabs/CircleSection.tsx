@@ -191,6 +191,64 @@ function CircleModals({
   );
 }
 
+function SeniorPhotoOfferSection({
+  circle,
+  primary,
+  nameForHer,
+  busy,
+  run,
+}: {
+  readonly circle: CareCircle;
+  readonly primary: ActorRole;
+  readonly nameForHer: string;
+  readonly busy: boolean;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  const [seniorPhotoHash, setSeniorPhotoHash] = useState("");
+  const [seniorPhotoName, setSeniorPhotoName] = useState("");
+  return (
+    <div className="flex flex-col gap-2 pt-2">
+      <Label htmlFor="offer-senior-photo">Offer a calling photo for {nameForHer}</Label>
+      <Input
+        id="offer-senior-photo"
+        type="file"
+        accept="image/*"
+        className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (!file) return;
+          setSeniorPhotoName(file.name);
+          setSeniorPhotoHash(hashPhotoFile(file));
+        }}
+      />
+      {seniorPhotoName ? <span className="text-detail text-muted-foreground">Selected: {seniorPhotoName}</span> : null}
+      <Button
+        variant="outline"
+        size="md"
+        loading={busy}
+        disabled={busy || !canOfferSeniorPhoto(circle, seniorPhotoHash.trim(), primary)}
+        className="min-h-12 self-start rounded-full text-control font-bold"
+        onClick={() => {
+          void run((shell) => shell.offerSeniorPhoto(seniorPhotoHash)).then((exit) => {
+            if (Exit.isSuccess(exit)) {
+              setSeniorPhotoHash("");
+              setSeniorPhotoName("");
+            }
+          });
+        }}
+      >
+        <Camera aria-hidden size={16} />
+        Offer photo
+      </Button>
+      {circle.proposedSeniorPhoto ? (
+        <p className="m-0 text-detail text-muted-foreground">
+          Waiting for {nameForHer} to approve the offered photo on her tablet.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function CircleSection({ seniorLabel }: { readonly seniorLabel: string }) {
   const session = useSession();
   const circle = useCareCircleSelector(selectCircle);
@@ -201,8 +259,6 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
   const [inviteRole, setInviteRole] = useState<ActorRole>("CaregiverEditor");
   const [qrInvite, setQrInvite] = useState<{ readonly name: string; readonly code: string } | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<{ readonly memberId: string; readonly name: string } | null>(null);
-  const [seniorPhotoHash, setSeniorPhotoHash] = useState("");
-  const [seniorPhotoName, setSeniorPhotoName] = useState("");
 
   const primary = roleIn(session, "circle", PRIMARY_ROLES);
   const canEditAccess = primary !== undefined && circle.carePlan === "ManagedMemorySupport";
@@ -394,45 +450,13 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
         </ul>
 
         {primary !== undefined ? (
-          <div className="flex flex-col gap-2 pt-2">
-            <Label htmlFor="offer-senior-photo">Offer a calling photo for {nameForHer}</Label>
-            <Input
-              id="offer-senior-photo"
-              type="file"
-              accept="image/*"
-              className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (!file) return;
-                setSeniorPhotoName(file.name);
-                setSeniorPhotoHash(hashPhotoFile(file));
-              }}
-            />
-            {seniorPhotoName ? <span className="text-detail text-muted-foreground">Selected: {seniorPhotoName}</span> : null}
-            <Button
-              variant="outline"
-              size="md"
-              loading={busy}
-              disabled={busy || !canOfferSeniorPhoto(circle, seniorPhotoHash.trim(), primary)}
-              className="min-h-12 self-start rounded-full text-control font-bold"
-              onClick={() => {
-                void run((shell) => shell.offerSeniorPhoto(seniorPhotoHash)).then((exit) => {
-                  if (Exit.isSuccess(exit)) {
-                    setSeniorPhotoHash("");
-                    setSeniorPhotoName("");
-                  }
-                });
-              }}
-            >
-              <Camera aria-hidden size={16} />
-              Offer photo
-            </Button>
-            {circle.proposedSeniorPhoto ? (
-              <p className="m-0 text-detail text-muted-foreground">
-                Waiting for {nameForHer} to approve the offered photo on her tablet.
-              </p>
-            ) : null}
-          </div>
+          <SeniorPhotoOfferSection
+            circle={circle}
+            primary={primary}
+            nameForHer={nameForHer}
+            busy={busy}
+            run={run}
+          />
         ) : null}
       </section>
 

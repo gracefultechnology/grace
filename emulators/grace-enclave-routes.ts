@@ -1498,6 +1498,86 @@ function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly act
   }
 }
 
+async function buildConciergeVerticalExtra(
+  vertical: string,
+  decoded: { readonly action: string; readonly raw: Record<string, unknown> },
+  vState: Record<string, unknown>,
+  reqBody: unknown,
+  options: RouteContext["options"],
+): Promise<Record<string, unknown>> {
+  const extra: Record<string, unknown> = {};
+  if (vertical === "rides" && decoded.action === "quoteRide") {
+    extra.quote = decoded.raw;
+    return extra;
+  }
+  if (vertical === "rides" && decoded.action === "bookRide") {
+    const provider = asString(asRecord(reqBody)?.provider) ?? "UberHealth";
+    const origin = provider === "LyftConcierge" ? options.lyftHealthcareOrigin : options.uberHealthOrigin;
+    let tripRef = provider === "LyftConcierge" ? `lyft-trip-${asString(decoded.raw.id) ?? "1"}` : `uber-trip-${asString(decoded.raw.id) ?? "1"}`;
+    if (origin) {
+      try {
+        const upstream = await fetch(`${origin}/v1/trips`, {
+          method: "POST",
+          headers: { authorization: "Bearer emu-ride-key", "content-type": "application/json" },
+          body: JSON.stringify({ provider, rideId: decoded.raw.id }),
+        });
+        if (upstream.ok) {
+          const upJson = asRecord((await upstream.json()) as unknown);
+          const ref = asString(upJson?.tripRef) ?? asString(upJson?.id);
+          if (ref) tripRef = ref;
+        }
+      } catch {
+        extra.upstreamFallback = true;
+      }
+    }
+    const trips = Array.isArray(vState.trips) ? [...(vState.trips as unknown[]), { id: decoded.raw.id, tripRef, provider }] : [{ id: decoded.raw.id, tripRef, provider }];
+    vState.trips = trips;
+    extra.tripRef = tripRef;
+    extra.glance = { activeCount: trips.length };
+    return extra;
+  }
+  if (vertical === "home-services" && decoded.action === "searchGooglePlaces") {
+    const categoryQuery = asString(decoded.raw.categoryQuery) ?? "plumber";
+    let candidates: unknown[] = [];
+    if (options.googlePlacesOrigin) {
+      try {
+        const upstream = await fetch(`${options.googlePlacesOrigin}/v1/places:searchText`, {
+          method: "POST",
+          headers: {
+            "x-goog-api-key": "emu-places-key",
+            "x-goog-fieldmask": "places.*",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ textQuery: categoryQuery }),
+        });
+        if (upstream.ok) {
+          const upJson = asRecord((await upstream.json()) as unknown);
+          if (Array.isArray(upJson?.places)) candidates = upJson.places as unknown[];
+        }
+      } catch {
+        candidates = [];
+      }
+    }
+    const jobs = Array.isArray(vState.jobs) && vState.jobs.length > 0 ? vState.jobs : [{ jobId: asString(decoded.raw.jobId) ?? "job-1", status: "open" }];
+    vState.jobs = jobs;
+    extra.candidates = candidates;
+    extra.glance = { openJobCount: jobs.length };
+    return extra;
+  }
+  if (vertical === "home-services" && decoded.action === "requestQuotes") {
+    const jobId = asString(decoded.raw.jobId) ?? "job-1";
+    const proId = asString(decoded.raw.proId) ?? `${(asString(decoded.raw.category) ?? "pro").toLowerCase()}-1`;
+    const priceCents = typeof decoded.raw.priceCents === "number" ? decoded.raw.priceCents : 12000;
+    const priceKind = asString(decoded.raw.priceKind) ?? "PriceRange";
+    const priceHiCents = priceKind === "PriceRange" ? priceCents + 2500 : priceCents;
+    const slot = typeof decoded.raw.slot === "number" ? decoded.raw.slot : 1;
+    extra.candidates = [{ vendorId: proId, displayName: proId, category: asString(decoded.raw.category) ?? "Plumber", ratingTenths: 48 }];
+    extra.call = { receipt: { callRef: `emu-quote-${jobId}`, poolDid: "+18005550100", attestation: "StirShakenA", brandedReason: "Home Service Quote Request" } };
+    extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
+  }
+  return extra;
+}
+
 export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, hh, session, options, reply } = ctx;
   const { householdId } = hh;
@@ -1689,66 +1769,7 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       vState.lastAction = decoded.action;
       vState.lastPayload = decoded.raw;
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.${vertical}.${decoded.action}`);
-      const extra: Record<string, unknown> = {};
-      if (vertical === "rides" && decoded.action === "quoteRide") {
-        extra.quote = decoded.raw;
-      } else if (vertical === "rides" && decoded.action === "bookRide") {
-        const provider = asString(asRecord(req.body)?.provider) ?? "UberHealth";
-        const origin = provider === "LyftConcierge" ? options.lyftHealthcareOrigin : options.uberHealthOrigin;
-        let tripRef = provider === "LyftConcierge" ? `lyft-trip-${asString(decoded.raw.id) ?? "1"}` : `uber-trip-${asString(decoded.raw.id) ?? "1"}`;
-        if (origin) {
-          try {
-            const upstream = await fetch(`${origin}/v1/trips`, {
-              method: "POST",
-              headers: { authorization: "Bearer emu-ride-key", "content-type": "application/json" },
-              body: JSON.stringify({ provider, rideId: decoded.raw.id }),
-            });
-            if (upstream.ok) {
-              const upJson = asRecord((await upstream.json()) as unknown);
-              const ref = asString(upJson?.tripRef) ?? asString(upJson?.id);
-              if (ref) tripRef = ref;
-            }
-          } catch {
-            // keep synthetic tripRef when upstream is unavailable
-          }
-        }
-        const trips = Array.isArray(vState.trips) ? [...(vState.trips as unknown[]), { id: decoded.raw.id, tripRef, provider }] : [{ id: decoded.raw.id, tripRef, provider }];
-        vState.trips = trips;
-        extra.tripRef = tripRef;
-        extra.glance = { activeCount: trips.length };
-      } else if (vertical === "home-services" && decoded.action === "searchGooglePlaces") {
-        const categoryQuery = asString(decoded.raw.categoryQuery) ?? "plumber";
-        let candidates: unknown[] = [];
-        if (options.googlePlacesOrigin) {
-          try {
-            const upstream = await fetch(`${options.googlePlacesOrigin}/v1/places:searchText`, {
-              method: "POST",
-              headers: { "x-goog-api-key": "emu-places-key", "content-type": "application/json" },
-              body: JSON.stringify({ textQuery: categoryQuery }),
-            });
-            if (upstream.ok) {
-              const upJson = asRecord((await upstream.json()) as unknown);
-              if (Array.isArray(upJson?.places)) candidates = upJson.places as unknown[];
-            }
-          } catch {
-            // fall through to local default
-          }
-        }
-        const jobs = Array.isArray(vState.jobs) && vState.jobs.length > 0 ? vState.jobs : [{ jobId: asString(decoded.raw.jobId) ?? "job-1", status: "open" }];
-        vState.jobs = jobs;
-        extra.candidates = candidates;
-        extra.glance = { openJobCount: jobs.length };
-      } else if (vertical === "home-services" && decoded.action === "requestQuotes") {
-        const jobId = asString(decoded.raw.jobId) ?? "job-1";
-        const proId = asString(decoded.raw.proId) ?? `${(asString(decoded.raw.category) ?? "pro").toLowerCase()}-1`;
-        const priceCents = typeof decoded.raw.priceCents === "number" ? decoded.raw.priceCents : 12000;
-        const priceKind = asString(decoded.raw.priceKind) ?? "PriceRange";
-        const priceHiCents = priceKind === "PriceRange" ? priceCents + 2500 : priceCents;
-        const slot = typeof decoded.raw.slot === "number" ? decoded.raw.slot : 1;
-        extra.candidates = [{ vendorId: proId, displayName: proId, category: asString(decoded.raw.category) ?? "Plumber", ratingTenths: 48 }];
-        extra.call = { receipt: { callRef: `emu-quote-${jobId}`, poolDid: "+18005550100", attestation: "StirShakenA", brandedReason: "Home Service Quote Request" } };
-        extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
-      }
+      const extra = await buildConciergeVerticalExtra(vertical, decoded, vState, req.body, options);
       reply(200, {
         householdId,
         vertical,

@@ -32,9 +32,18 @@ const DRIVER_ENV: EnclaveEnv = {
   TELNYX_BAA_EXECUTED: "true",
   CARRIER_WEBHOOK_SECRET: DRIVER_CARRIER_SECRET,
   ENCLAVE_SYSTEM_SECRET: DRIVER_SYSTEM_SECRET,
+  STRIPE_API_URL: "https://stripe.driver.test",
+  STRIPE_API_KEY: "driver-stripe-fixture",
 };
 
 const DRIVER_DEPS: EnclaveDependencies = {
+  externalFetch: () =>
+    Promise.resolve(
+      new Response(JSON.stringify({ id: "cus_driver_1" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ),
   cryptoShredPort: {
     shredHousehold: () => Promise.resolve({ kmsScheduledDeletion: true, s3ObjectsPurged: true }),
   },
@@ -66,6 +75,7 @@ interface DriverHarness {
   readonly store: Store.Shape;
   stepCounter: number;
   voiceActive: boolean;
+  quietHoursActive: boolean;
 }
 
 let harnessPromise: Promise<DriverHarness> | undefined;
@@ -148,6 +158,7 @@ async function initDriverHarness(): Promise<DriverHarness> {
     store,
     stepCounter: 0,
     voiceActive: false,
+    quietHoursActive: false,
   };
 }
 
@@ -412,13 +423,13 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
     case "mutateWellness":
       return makeJson("POST", "/api/product/enclave/wellness", {
         action: "setQuietHours",
-        active: seq % 2 === 0,
+        active: !harness.quietHoursActive,
       });
     case "mutateDeviceHardening":
       return makeJson("POST", "/api/product/enclave/device/hardening", {
         action: "enroll",
         deviceId: `tablet-${String(seq)}`,
-        platform: "AospGraceTablet",
+        platform: "StockAndroidTablet",
       });
     case "mutateComplianceB2b":
       return makeJson(
@@ -505,6 +516,9 @@ function executeEnclaveStep(instanceKey: string, payload: unknown, sender?: unkn
           if (response.status >= 200 && response.status < 300) {
             if (event.type === "mutateConciergeVoice") {
               harness.voiceActive = !harness.voiceActive;
+            }
+            if (event.type === "mutateWellness") {
+              harness.quietHoursActive = !harness.quietHoursActive;
             }
             recordedReceipts.set(instanceKey, receipts);
             return "accepted" as const;

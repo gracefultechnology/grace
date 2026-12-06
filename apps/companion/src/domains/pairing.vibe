@@ -162,6 +162,25 @@ export function makePairingActions(
     )
   }
 
+  effect function requestAndApplyNotifications(callsHerWord?: string) {
+    const permission = try invokeNativeCall(alertsRequestPermission, () => bridge.alerts.requestPermission())
+    try completeNotificationDecision(
+      permission.granted,
+      callsHerWord,
+      permission.pushToken,
+      permission.platform ?? "web",
+    )
+    return permission.granted
+  }
+
+  effect function resetLocalPairingState() {
+    pendingMeta = { role: "PrimaryCaregiver" }
+    activeInvite = undefined
+    try sessionSvc.set({ kind: "NotConnected" })
+    try sync(() => persistSession({ kind: "NotConnected" }))
+    try resetter.wipeAll()
+  }
+
   return {
     effect openInvite(code: string) {
       const trimmed = code.trim()
@@ -258,14 +277,7 @@ export function makePairingActions(
       try pairing.send({ type: "cancelPairing" }, by)
     },
     effect requestPairingNotifications(callsHerWord?: string) {
-      const permission = try invokeNativeCall(alertsRequestPermission, () => bridge.alerts.requestPermission())
-      try completeNotificationDecision(
-        permission.granted,
-        callsHerWord,
-        permission.pushToken,
-        permission.platform ?? "web",
-      )
-      return permission.granted
+      return try requestAndApplyNotifications(callsHerWord)
     },
     effect finishPairingNotifications(
       granted: boolean,
@@ -276,13 +288,7 @@ export function makePairingActions(
       try completeNotificationDecision(granted, callsHerWord, pushToken, platform)
     },
     effect requestAndFinishPairingNotifications(callsHerWord?: string) {
-      const permission = try invokeNativeCall(alertsRequestPermission, () => bridge.alerts.requestPermission())
-      try completeNotificationDecision(
-        permission.granted,
-        callsHerWord,
-        permission.pushToken,
-        permission.platform ?? "web",
-      )
+      try requestAndApplyNotifications(callsHerWord)
     },
     effect skipPairingNotifications(callsHerWord?: string) {
       const current = try pairing.get()
@@ -301,11 +307,7 @@ export function makePairingActions(
       try enclave.syncPairing({ action: "removeThisPhone", data: { inviteCode: current.inviteCode, inviteToken } })
       const proven = try pairing.send({ type: "removeThisPhone" }, by)
       try recordPairingReceipt("remove-phone", proven)
-      pendingMeta = { role: "PrimaryCaregiver" }
-      activeInvite = undefined
-      try sessionSvc.set({ kind: "NotConnected" })
-      try sync(() => persistSession({ kind: "NotConnected" }))
-      try resetter.wipeAll()
+      try resetLocalPairingState()
     },
     effect revokeSession(envelope: VerifiedRelayEnvelope = { source: "EnclaveRelay", verifiedByEnclave: true }) {
       const current = try pairing.get()
@@ -313,11 +315,7 @@ export function makePairingActions(
       if (sender === undefined) throw new ActionRefused({ reason: "Revocation couldn't be verified." })
       try ensureAllowed(canRevokeSession(current, sender), "This phone isn't paired yet.")
       try pairing.send({ type: "revokeSession" }, sender)
-      pendingMeta = { role: "PrimaryCaregiver" }
-      activeInvite = undefined
-      try sessionSvc.set({ kind: "NotConnected" })
-      try sync(() => persistSession({ kind: "NotConnected" }))
-      try resetter.wipeAll()
+      try resetLocalPairingState()
     },
   }
 }

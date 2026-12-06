@@ -130,6 +130,83 @@ function PairingNotificationsStep({
   );
 }
 
+function PairingPairedStep({
+  pairing,
+  showAddPhotoForPaired,
+  photoHash,
+  onPhotoHashChange,
+  onPickFromCamera,
+  onDone,
+  run,
+}: {
+  readonly pairing: CompanionPairing;
+  readonly showAddPhotoForPaired: boolean;
+  readonly photoHash: string;
+  readonly onPhotoHashChange: (value: string) => void;
+  readonly onPickFromCamera: () => void;
+  readonly onDone: () => void;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      {showAddPhotoForPaired ? (
+        <>
+          <p className="m-0 text-detail text-muted-foreground">
+            Add a photo so {pairing.firstName || "she"} sees your face on calls.
+          </p>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pairing-postcall-photo">Calling photo</Label>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="pairing-postcall-photo"
+                placeholder="Choose a photo"
+                value={photoHash}
+                onChange={(event) => onPhotoHashChange(event.currentTarget.value)}
+                className="h-12 flex-1 text-detail"
+              />
+              <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={onPickFromCamera}>
+                <Camera aria-hidden size={18} />
+                Choose photo
+              </Button>
+            </div>
+          </div>
+          <DialogActions>
+            <Button
+              variant="prominent"
+              size="md"
+              disabled={photoHash.trim() === ""}
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() =>
+                void run((shell) => shell.storeCallingPhoto(photoHash)).then((exit) => {
+                  if (Exit.isSuccess(exit)) {
+                    onPhotoHashChange("");
+                    onDone();
+                  }
+                })
+              }
+            >
+              <Camera aria-hidden size={18} />
+              Save photo
+            </Button>
+            <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={onDone}>
+              Done
+            </Button>
+          </DialogActions>
+        </>
+      ) : (
+        <>
+          <Alert variant="info">{pairing.notificationsOn ? "Notifications are on." : "Notifications are off."}</Alert>
+          <DialogActions>
+            <Button variant="prominent" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={onDone}>
+              Done
+            </Button>
+          </DialogActions>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function PairingFlow({
   open,
   onOpenChange,
@@ -355,62 +432,15 @@ export function PairingFlow({
         ) : null}
 
         {pairing.stage === "Paired" ? (
-          <div className="flex flex-col gap-3">
-            {showAddPhotoForPaired ? (
-              <>
-                <p className="m-0 text-detail text-muted-foreground">
-                  Add a photo so {pairing.firstName || "she"} sees your face on calls.
-                </p>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="pairing-postcall-photo">Calling photo</Label>
-                  <div className="flex flex-wrap gap-2">
-                    <Input
-                      id="pairing-postcall-photo"
-                      placeholder="Choose a photo"
-                      value={photoHash}
-                      onChange={(event) => setPhotoHash(event.currentTarget.value)}
-                      className="h-12 flex-1 text-detail"
-                    />
-                    <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={pickFromCamera}>
-                      <Camera aria-hidden size={18} />
-                      Choose photo
-                    </Button>
-                  </div>
-                </div>
-                <DialogActions>
-                  <Button
-                    variant="prominent"
-                    size="md"
-                    disabled={photoHash.trim() === ""}
-                    className="min-h-12 rounded-full text-control font-bold"
-                    onClick={() =>
-                      void run((shell) => shell.storeCallingPhoto(photoHash)).then((exit) => {
-                        if (Exit.isSuccess(exit)) {
-                          setPhotoHash("");
-                          onOpenChange(false);
-                        }
-                      })
-                    }
-                  >
-                    <Camera aria-hidden size={18} />
-                    Save photo
-                  </Button>
-                  <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => onOpenChange(false)}>
-                    Done
-                  </Button>
-                </DialogActions>
-              </>
-            ) : (
-              <>
-                <Alert variant="info">{pairing.notificationsOn ? "Notifications are on." : "Notifications are off."}</Alert>
-                <DialogActions>
-                  <Button variant="prominent" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={() => onOpenChange(false)}>
-                    Done
-                  </Button>
-                </DialogActions>
-              </>
-            )}
-          </div>
+          <PairingPairedStep
+            pairing={pairing}
+            showAddPhotoForPaired={showAddPhotoForPaired}
+            photoHash={photoHash}
+            onPhotoHashChange={setPhotoHash}
+            onPickFromCamera={pickFromCamera}
+            onDone={() => onOpenChange(false)}
+            run={run}
+          />
         ) : null}
       </DialogContent>
     </Dialog>

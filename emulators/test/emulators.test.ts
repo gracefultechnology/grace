@@ -1984,12 +1984,31 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     const conciergeDist = pathToFileURL(path.resolve(import.meta.dirname, "../../packages/concierge/dist/src/index.js")).href;
     const concierge = (await import(conciergeDist)) as {
       readonly makeConciergeProvidersHttpLayer: (env: Readonly<Record<string, string>>) => unknown;
-      readonly RideDispatchProvider: unknown;
-      readonly GroceryMerchantProvider: unknown;
-      readonly BillPayProvider: unknown;
-      readonly DrugLookupProvider: unknown;
-      readonly PlaceSearchProvider: unknown;
-      readonly OutboundVoiceProvider: unknown;
+      readonly RideDispatchProvider: Effect.Effect<{
+        readonly dispatchTrip: (req: unknown) => Effect.Effect<{ readonly tripRef: string }, unknown>;
+        readonly cancelTrip: (ref: string) => Effect.Effect<{ readonly cancelled: true }, unknown>;
+      }, unknown, unknown>;
+      readonly GroceryMerchantProvider: Effect.Effect<{
+        readonly submitCart: (req: unknown) => Effect.Effect<{ readonly orderRef: string }, unknown>;
+      }, unknown, unknown>;
+      readonly BillPayProvider: Effect.Effect<{
+        readonly dispatchPortalPayment: (req: unknown) => Effect.Effect<{ readonly paymentRef: string }, unknown>;
+        readonly dispatchCheckbookCheck: (req: unknown) => Effect.Effect<{ readonly paymentRef: string }, unknown>;
+        readonly fetchRollingAverageCents: (hh: string) => Effect.Effect<number, unknown>;
+      }, unknown, unknown>;
+      readonly DrugLookupProvider: Effect.Effect<{
+        readonly lookupByRxcui: (rxcui: string) => Effect.Effect<{ readonly genericName: string }, unknown>;
+      }, unknown, unknown>;
+      readonly PlaceSearchProvider: Effect.Effect<{
+        readonly searchCategory: (q: string) => Effect.Effect<readonly { readonly vendorId: string }[], unknown>;
+      }, unknown, unknown>;
+      readonly OutboundVoiceProvider: Effect.Effect<{
+        readonly dialFromSharedPool: (req: unknown) => Effect.Effect<{ readonly callRef: string }, unknown>;
+        readonly playDisclosure: (ref: string, text: string) => Effect.Effect<{ readonly disclosed: true }, unknown>;
+        readonly setHoldMonitor: (ref: string, active: boolean) => Effect.Effect<{ readonly holdMonitorActive: boolean }, unknown>;
+        readonly bridgeConference: (ref: string, peer: string) => Effect.Effect<{ readonly bridged: true }, unknown>;
+        readonly hangup: (ref: string) => Effect.Effect<{ readonly ended: true }, unknown>;
+      }, unknown, unknown>;
     };
     expect(emulators.env.TELNYX_BAA_EXECUTED).toBe("true");
     expect(emulators.env.ZONE1_BAA_EXECUTED).toBe("true");
@@ -2004,31 +2023,12 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
 
     const result = await runWithLayer(
       Effect.gen(function* () {
-        const rides = (yield* (concierge.RideDispatchProvider as never)) as {
-          readonly dispatchTrip: (req: unknown) => Effect.Effect<{ readonly tripRef: string }, unknown>;
-          readonly cancelTrip: (ref: string) => Effect.Effect<{ readonly cancelled: true }, unknown>;
-        };
-        const grocery = (yield* (concierge.GroceryMerchantProvider as never)) as {
-          readonly submitCart: (req: unknown) => Effect.Effect<{ readonly orderRef: string }, unknown>;
-        };
-        const bills = (yield* (concierge.BillPayProvider as never)) as {
-          readonly dispatchPortalPayment: (req: unknown) => Effect.Effect<{ readonly paymentRef: string }, unknown>;
-          readonly dispatchCheckbookCheck: (req: unknown) => Effect.Effect<{ readonly paymentRef: string }, unknown>;
-          readonly fetchRollingAverageCents: (hh: string) => Effect.Effect<number, unknown>;
-        };
-        const drugs = (yield* (concierge.DrugLookupProvider as never)) as {
-          readonly lookupByRxcui: (rxcui: string) => Effect.Effect<{ readonly genericName: string }, unknown>;
-        };
-        const places = (yield* (concierge.PlaceSearchProvider as never)) as {
-          readonly searchCategory: (q: string) => Effect.Effect<readonly { readonly vendorId: string }[], unknown>;
-        };
-        const voice = (yield* (concierge.OutboundVoiceProvider as never)) as {
-          readonly dialFromSharedPool: (req: unknown) => Effect.Effect<{ readonly callRef: string }, unknown>;
-          readonly playDisclosure: (ref: string, text: string) => Effect.Effect<{ readonly disclosed: true }, unknown>;
-          readonly setHoldMonitor: (ref: string, active: boolean) => Effect.Effect<{ readonly holdMonitorActive: boolean }, unknown>;
-          readonly bridgeConference: (ref: string, peer: string) => Effect.Effect<{ readonly bridged: true }, unknown>;
-          readonly hangup: (ref: string) => Effect.Effect<{ readonly ended: true }, unknown>;
-        };
+        const rides = yield* concierge.RideDispatchProvider;
+        const grocery = yield* concierge.GroceryMerchantProvider;
+        const bills = yield* concierge.BillPayProvider;
+        const drugs = yield* concierge.DrugLookupProvider;
+        const places = yield* concierge.PlaceSearchProvider;
+        const voice = yield* concierge.OutboundVoiceProvider;
 
         const uber = yield* rides.dispatchTrip({ provider: "UberHealth", pickupTimeMin: 15, mobilityClass: "Standard", driverNote: "Front door" });
         const uberCancelled = yield* rides.cancelTrip(uber.tripRef);
@@ -2490,38 +2490,27 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(docDeleteOk.status).toBe(200);
     expect(await docDeleteOk.json()).toMatchObject({ deleted: true, documentId: "doc-ins-1" });
 
-    const vaultEpochConflict = await fetch(`${base}/api/product/enclave/vault/envelopes`, {
-      method: "POST",
-      headers: caregiverHeaders,
-      body: JSON.stringify({
-        itemId: "item-stale",
-        origin: "https://water.example.invalid",
-        epoch: 99,
-        dekIvHex: "a".repeat(24),
-        wrappedDekHex: "b".repeat(32),
-        wrappedDekTagHex: "c".repeat(32),
-        itemIvHex: "d".repeat(24),
-        ciphertextHex: "deadbeef",
-        authTagHex: "e".repeat(32),
-      }),
-    });
+    const postVaultEnvelope = (itemId: string, epoch: number) =>
+      fetch(`${base}/api/product/enclave/vault/envelopes`, {
+        method: "POST",
+        headers: caregiverHeaders,
+        body: JSON.stringify({
+          itemId,
+          origin: "https://water.example.invalid",
+          epoch,
+          dekIvHex: "a".repeat(24),
+          wrappedDekHex: "b".repeat(32),
+          wrappedDekTagHex: "c".repeat(32),
+          itemIvHex: "d".repeat(24),
+          ciphertextHex: "deadbeef",
+          authTagHex: "e".repeat(32),
+        }),
+      });
+
+    const vaultEpochConflict = await postVaultEnvelope("item-stale", 99);
     expect(vaultEpochConflict.status).toBe(409);
 
-    const vaultOk = await fetch(`${base}/api/product/enclave/vault/envelopes`, {
-      method: "POST",
-      headers: caregiverHeaders,
-      body: JSON.stringify({
-        itemId: "item-1",
-        origin: "https://water.example.invalid",
-        epoch: 1,
-        dekIvHex: "a".repeat(24),
-        wrappedDekHex: "b".repeat(32),
-        wrappedDekTagHex: "c".repeat(32),
-        itemIvHex: "d".repeat(24),
-        ciphertextHex: "deadbeef",
-        authTagHex: "e".repeat(32),
-      }),
-    });
+    const vaultOk = await postVaultEnvelope("item-1", 1);
     expect(vaultOk.status).toBe(201);
 
     const execCommit = "a".repeat(64);

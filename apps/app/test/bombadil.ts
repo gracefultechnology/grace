@@ -28,8 +28,9 @@ const homePagerHasFivePages = extract(({ document }) => {
   if (pageButtons.length === 5) return true;
   if (pageButtons.length > 0) return false;
   const graceOpen = document.querySelector('section[aria-label="Grace"]');
+  const graceActive = graceOpen !== null && !graceOpen.hasAttribute("inert") && graceOpen.getAttribute("aria-hidden") !== "true";
   const compactArrows = pager.querySelector("button[aria-label='More apps'], button[aria-label='Previous page']");
-  return Boolean(graceOpen && isShown(graceOpen) && compactArrows && isShown(compactArrows));
+  return Boolean(graceActive && compactArrows && isShown(compactArrows));
 });
 
 const noLegacyEmergencyOrSosControls = extract(({ document }) => {

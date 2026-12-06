@@ -422,6 +422,7 @@ export async function createGraceEnclaveEmulator(
           role: SEED_PHASE2.careCircle.pendingInvite.role,
           invitedBy: SEED_PHASE2.careCircle.pendingInvite.invitedBy,
           firstName: SEED_PHASE2.careCircle.pendingInvite.firstName,
+          name: SEED_PHASE2.careCircle.pendingInvite.firstName,
           used: false,
         },
       },

@@ -130,15 +130,6 @@ export function selectWhole<T>(state: T): T {
   return state;
 }
 
-export function shallowEqual<T>(a: T, b: T): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  return keysA.every((key) => Object.hasOwn(b, key) && Object.is(Reflect.get(a, key), Reflect.get(b, key)));
-}
-
 type UseMachine<S> = <T>(
   runtime: CompanionRuntime,
   select: (state: S | undefined) => T,
