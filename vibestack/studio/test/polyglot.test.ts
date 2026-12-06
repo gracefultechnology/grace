@@ -65,7 +65,11 @@ describe('polyglot Studio project metadata (spec/index.md, "Story: Preview the a
   });
 
   it('supports vibestack.json#studio.{dev,build,check} and polyglot build/check fallbacks (spec/index.md, "Story: Build the app"; spec/index.md, "Story: Check")', () => {
-    expect(parseCommandString('uv run uvicorn "app:app" --reload')).toEqual(["uv", ["run", "uvicorn", "app:app", "--reload"]]);
+    expect(parseCommandString('uv run uvicorn "app:app" --reload')).toEqual({
+      command: "uv",
+      args: ["run", "uvicorn", "app:app", "--reload"],
+      env: {},
+    });
 
     const configuredDir = makeTempDir("studio-cfg-");
     writeFiles(configuredDir, {
@@ -78,22 +82,22 @@ describe('polyglot Studio project metadata (spec/index.md, "Story: Preview the a
       }),
     });
     expect(appScript(configuredDir)).toBe("cargo run --bin server");
-    expect(devCommand(configuredDir)).toEqual(["cargo", ["run", "--bin", "server"]]);
-    expect(buildCommand(configuredDir)).toEqual(["cargo", ["build", "--release"]]);
+    expect(devCommand(configuredDir)).toEqual({ command: "cargo", args: ["run", "--bin", "server"], env: {} });
+    expect(buildCommand(configuredDir)).toEqual({ command: "cargo", args: ["build", "--release"], env: {} });
     expect(checkCommand(configuredDir)).toBe("vibestack check --strict");
 
     const rustDir = makeTempDir("studio-rust-auto-");
     writeFiles(rustDir, {
       "Cargo.toml": '[package]\nname = "engine"\nversion = "0.1.0"\n',
     });
-    expect(buildCommand(rustDir)).toEqual(["cargo", ["build"]]);
+    expect(buildCommand(rustDir)).toEqual({ command: "cargo", args: ["build"], env: {} });
     expect(checkCommand(rustDir)).toBe("vibestack check");
 
     const foundryDir = makeTempDir("studio-foundry-auto-");
     writeFiles(foundryDir, {
       "foundry.toml": '[profile.default]\nsrc = "src"\n',
     });
-    expect(buildCommand(foundryDir)).toEqual(["forge", ["build"]]);
+    expect(buildCommand(foundryDir)).toEqual({ command: "forge", args: ["build"], env: {} });
     expect(checkCommand(foundryDir)).toBe("vibestack check");
   });
 
