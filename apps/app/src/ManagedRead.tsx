@@ -11,6 +11,7 @@ import { calendarGrid } from "./calendarDisplay.ts";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
 import type { Navigation } from "../gen/app__calendarView.ts";
 import { webOrigin } from "./graceAccount.vibe";
+import { NoticeHost } from "./notices.vibe";
 import { senderName, useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
 
 const calendarDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -88,6 +89,9 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
       setMailbox(edited);
     }
   };
+  const setNoticeReviewing = (reviewing: boolean) => {
+    runtime.runFork(Effect.flatMap(Effect.service(NoticeHost), (host) => host.setManagedReviewing(reviewing)));
+  };
   const send = (checkOnly: boolean) => startTransition(async () => {
     let current = mailbox;
     let opId = current.operationId;
@@ -99,6 +103,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
       current = stepMailbox(approved, { type: "sendDraft", operationId: opId, recipientValid: true, persisted: true }, "MailHost");
       setApprovedGrant(opGrant);
       setMailbox(current);
+      setNoticeReviewing(true);
     }
     const payload: LocalMailDraft = {
       recipient: current.draft.to,
@@ -110,6 +115,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     const result = await runtime.runPromiseExit(
       Effect.flatMap(ManagedReads, (reads) => reads.sendMail({ accountId, email, grant, draft: payload, checkOnly, replyTo: reply?.source })),
     );
+    setNoticeReviewing(false);
     if (Exit.isSuccess(result) && result.value) {
       await onEditing?.(false);
       setApprovedGrant(undefined);
@@ -152,6 +158,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
   }
   if (mailbox.sendStatus === "Composing") return <form className="flex flex-col gap-3" onSubmit={(event) => {
     event.preventDefault();
+    setNoticeReviewing(true);
     setMailbox((box) => stepMailbox(box, { type: "reviewDraft" }, "MailUser"));
   }}>
     <PageHeading>{reply ? "Reply" : "New email"}</PageHeading>
@@ -175,7 +182,10 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     <PageText className="whitespace-pre-wrap break-words">{mailbox.draft.body}</PageText>
     {reviewing ? (
       <div className="flex gap-3">
-        <Button variant="tinted" size="pill" disabled={pending} onClick={() => setMailbox((box) => stepMailbox(box, { type: "editDraft", content: box.draft }, "MailUser"))}>Edit draft</Button>
+        <Button variant="tinted" size="pill" disabled={pending} onClick={() => {
+          setNoticeReviewing(false);
+          setMailbox((box) => stepMailbox(box, { type: "editDraft", content: box.draft }, "MailUser"));
+        }}>Edit draft</Button>
         <Button variant="prominent" size="pill" loading={pending} onClick={() => send(false)}>Confirm and send</Button>
       </div>
     ) : <>

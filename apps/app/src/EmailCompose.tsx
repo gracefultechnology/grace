@@ -224,6 +224,7 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
       attachments={attachments}
       onRemoveAttachment={editable ? (index) => offered(box, removal(index))?.() : undefined}
       sendStatus={statusOf(m)}
+      onRetrySave={!m.sendResultSaved && (m.sendStatus === "Sent" || m.sendStatus === "SendFailed") ? () => void mail.retrySendSave(box.id) : undefined}
       onSend={ready ? () => void mail.confirmSend(box.id, m.revision) : undefined}
       onDiscard={offered(box, throwAway) && (() => void discard(box))}
       draftError={!attachmentsValid ? "Remove any unsupported or duplicate files. Email can send up to 10 attachments." :

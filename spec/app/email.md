@@ -1,7 +1,7 @@
 # Email
 
 Email uses the same account, consent, private-data and interruption rules as
-browser assistance. `prototype/Grace Prototype.html:1996–2038,2317–2346` is
+browser assistance. `prototype/index.html:1996–2038,2317–2346` is
 the source for Inbox, Sent, Drafts and Trash, message and attachment readers,
 recipient selection, composing, replying, forwarding and draft preservation.
 The earlier PRD's ACC-01–06 supply connector/read requirements. Provider
@@ -184,7 +184,7 @@ message or attachment even though the request guard validated its reference.
 
 Mail already on the tablet stays readable while the account's sign-in has
 expired or been revoked: "Your Gmail emails are still here. New ones arrive
-once you sign in." (`prototype/Grace Prototype.html:2119`). The connector then
+once you sign in." (`prototype/index.html:2119`). The connector then
 answers listings, searches and opens from the tablet's copy, and new mail waits
 for the person to sign in again. `readable` is that fact: a live connection
 with read access, or a bound mailbox whose sign-in expired or was revoked.
@@ -269,7 +269,7 @@ pure def sometimesReadWhileSignInExpired(m: Mailbox): bool = retainedOnly(m) and
 ### Grace's mail actions run the person's own guards and never approve, send, delete for good or open a link
 
 When the person asks, Grace lists, searches and opens mail from any screen
-(`prototype/Grace Prototype.html:2244,2277–2280`), writes or answers an email
+(`prototype/index.html:2244,2277–2280`), writes or answers an email
 for the person to check, and tidies it. Each of her actions is one
 `assistMail` event naming what she does, and each runs exactly the guard and
 transition the person's own tap would, so she can do nothing the person could
@@ -295,7 +295,7 @@ this spec refuses her without it but cannot itself establish it.
   look at or move an open message while the same send operation continues.
 
 This departs from the prototype on purpose in two places. The prototype's open
-and search drop an open composer (`prototype/Grace Prototype.html:2278–2279`);
+and search drop an open composer (`prototype/index.html:2278–2279`);
 here she is refused while a composer is open, so she never discards what the
 person is writing. The prototype's search always clears the open message; here
 a search from Inbox keeps the selection reference and its success returns to
@@ -414,7 +414,7 @@ pure def sometimesDraftsFolder(m: Mailbox): bool = m.folder == I::DraftsFolder
 ### Drafts shows the provider's count of saved drafts, whichever folder is open
 
 The Drafts row in the folder list shows how many drafts the account has
-saved (`prototype/Grace Prototype.html:2030–2038`), before she ever opens Drafts.
+saved (`prototype/index.html:2030–2038`), before she ever opens Drafts.
 The mailbox keeps that number as the provider reports it: the connector
 reports the account's draft count with each listing, and again after a draft
 is saved, deleted or removed after its email went, for the mailbox's current
@@ -454,7 +454,7 @@ per-message operation revision even after the user opens another message.
 
 Undo appears only after the provider acknowledges the move to Trash, never while
 it is pending, and stays available until the toast closes (ten seconds in
-`prototype/Grace Prototype.html:1826`), the next listing refresh, or another
+`prototype/index.html:1826`), the next listing refresh, or another
 change to that message, whichever comes first. The host reports the toast
 closing, by its timer or the person's dismissal, through `closeUndoToast`,
 which withdraws that Undo and nothing else.
@@ -582,7 +582,7 @@ pure def sometimesBillReady(m: Mailbox): bool = billReady(m)
 
 The message reader shows "Grace thinks this email is a scam. Don't tap its
 links." above a suspicious message, with the sender's real address
-(`prototype/Grace Prototype.html:1960–1961`). The warning comes only from the
+(`prototype/index.html:1960–1961`). The warning comes only from the
 connector's classifier evidence in the read that opened that message, bound to
 its reference and read generation; rendered text cannot raise or clear it.
 Opening another message, choosing a folder, moving the message or reconnecting
@@ -592,12 +592,12 @@ clearing it: the warning shows only beside the message on screen, and a link
 held behind it cannot be confirmed from the list.
 
 Links in a flagged message never open from a single tap. The prototype draws the
-link as plain text (`prototype/Grace Prototype.html:1962`); here a tap holds it
+link as plain text (`prototype/index.html:1962`); here a tap holds it
 behind the warning, and only the person's separate confirmation of that same
 link releases it to the host, which hands it to the Browser. The mailbox must
 still be connected with read access when she confirms. Cancel drops it.
 A link in an unflagged message is released at once. Grace never taps a link
-(`prototype/Grace Prototype.html:2107`): only the person opens or confirms one.
+(`prototype/index.html:2107`): only the person opens or confirms one.
 A flagged message cannot become a bill source, so a scam's payment request never
 reaches the payment ledger.
 
@@ -653,7 +653,7 @@ reply and forwarding are unavailable until that message is restored. Her own
 email in Sent offers Forward and never Reply, an email she sent to herself
 offers Forward and never Reply in Inbox too (next rule), and a saved draft in Drafts is
 never replied to, so neither she nor Grace replies to what she wrote herself; the prototype offers
-Reply on a sent email (`prototype/Grace Prototype.html:2023`), and the owner
+Reply on a sent email (`prototype/index.html:2023`), and the owner
 chose Forward only.
 
 ```quint
@@ -712,7 +712,7 @@ pure def currentDraft(m: Mailbox): DraftSnapshot = {
 ### The composer remembers who she is choosing for, Cc and Bcc, and where she attaches from
 
 What the composer is asking her is the mailbox's, so Grace is told it too
-(`prototype/Grace Prototype.html:2228`): the recipient picker and which row
+(`prototype/index.html:2228`): the recipient picker and which row
 it fills, whether she tapped Add next to "Cc/Bcc", and whether she is
 choosing a photo or a file to attach (lines 2016–2021, 2329–2340). Write,
 Forward (Grace's too) and Share from Files open the new email at its
@@ -752,13 +752,13 @@ pure def sometimesChoosingAFile(m: Mailbox): bool = m.composeVisible and m.choos
 ### A reply is addressed to the selected message's verified reply-to
 
 Reply opens the composer already addressed, with the "Re:" subject and no
-recipient picker (`prototype/Grace Prototype.html:2197`). The connector reads the
+recipient picker (`prototype/index.html:2197`). The connector reads the
 reply address of the message on screen; its header names the message it was
 read from and the read generation it belongs to, and is accepted only when that
 is the open message at the current read generation. The host then dispatches
 `replyToMessage`. The prototype
 addresses every reply to the sender (`m.from`,
-`prototype/Grace Prototype.html:2142,2197`); this spec deliberately follows the
+`prototype/index.html:2142,2197`); this spec deliberately follows the
 message's own reply-to header instead, which may name a different address, as
 mail clients do, and the connector supplies whichever address that header
 names. The recipient therefore never arrives as an edit the person
@@ -768,7 +768,7 @@ as an email she sent to herself has, opens no reply, so that email in Inbox
 offers Forward only, as her email in Sent does; the connector gives her own
 address exactly as her account spells it.
 The automatic subject is remembered, so it alone does not make the composer
-worth keeping (`prototype/Grace Prototype.html:2199`).
+worth keeping (`prototype/index.html:2199`).
 
 ```quint
 type ReplyHeader = { ref: str, generation: int, address: str, subject: str, verified: bool }
@@ -790,13 +790,13 @@ pure def sometimesReplyAddressed(m: Mailbox): bool = m.composeVisible and m.repl
 
 When the person asks Grace to answer the email on screen, Grace writes the body
 in the person's voice and the reply opens with her words in it; she points at
-Send and never sends (`prototype/Grace Prototype.html:2244,2280`). Her request
+Send and never sends (`prototype/index.html:2244,2280`). Her request
 first opens an ordinary reply through `replyToMessage`, so the connector, not
 Grace, supplies its recipient and subject from the verified header; Grace then
 adds only the body to that open, still empty draft (`assistMail` with
 `AssistFill`). She cannot change who it goes to, and she never writes over
 words the person typed. Unlike the prototype, which builds the whole reply from
-Grace's request in one step (`prototype/Grace Prototype.html:2280`), nothing
+Grace's request in one step (`prototype/index.html:2280`), nothing
 Grace sends can address an email. Her draft is visible in the composer, at a
 new revision and with no approval. Only the person's Send tap
 (`confirmVisibleSend`) or explicit approval (`approveDraft`) at that exact
@@ -907,7 +907,7 @@ pure def sometimesSendFailed(m: Mailbox): bool = m.sendStatus == SendFailed
 
 When the person taps Send while the tablet cannot reach her email company, the
 email waits in Outbox and goes by itself when the tablet is back online
-(`prototype/Grace Prototype.html:2118,2342`). The person's Send approves the
+(`prototype/index.html:2118,2342`). The person's Send approves the
 exact draft as always; the host then persists the send intent with a fresh
 operation identifier, as for a direct send, and `queueSend` puts a snapshot of
 that approved draft in Outbox and closes the composer, which is free for
@@ -928,7 +928,7 @@ it, so an email in Outbox goes at most once. That waiting entries go by
 themselves is the host's duty, since reachability is not in this state.
 
 The prototype moves Outbox mail to Sent the moment the tablet is online
-(`prototype/Grace Prototype.html:2193`) and tells Grace the email was sent when
+(`prototype/index.html:2193`) and tells Grace the email was sent when
 it was only queued (line 2342); here it leaves Outbox only on the provider's
 evidence, and queued is never reported as sent.
 
@@ -1046,7 +1046,7 @@ attachment that cannot go and why: a kind email cannot carry or bytes no longer
 on the tablet, an attachment that could not be read again from the email it
 came from, or, when together they are too large, each of the largest that must
 come out for the rest to fit, so she can remove them and save the rest. The
-prototype saves every draft (`prototype/Grace Prototype.html:2337`); here no
+prototype saves every draft (`prototype/index.html:2337`); here no
 saved draft silently lacks what she attached. Reopening Drafts reads the selected provider draft
 and restores all recipients and attachments as that draft's own, so a saved
 draft can be open in the composer again and sends with what it holds. Discard of an existing draft awaits durable deletion; the
@@ -1104,7 +1104,7 @@ pure def sometimesSavedDraftReopened(m: Mailbox): bool = m.composeVisible and m.
 
 A composer is worth keeping when it already has a stored draft, a body, an
 attachment, or a subject the person typed rather than the automatic "Re:" or
-"Fwd:" one. The prototype's Back (`prototype/Grace Prototype.html:2199`) keeps a
+"Fwd:" one. The prototype's Back (`prototype/index.html:2199`) keeps a
 body, an attachment, or a typed subject on a new message only. This spec
 departs from it in three ways, on purpose. A subject the person typed is kept
 on a reply too, where the prototype drops any reply subject (`!c.replyTo`), so
@@ -1112,7 +1112,7 @@ words the person wrote are never lost. A composer reopened from a stored draft
 counts even when emptied, so closing it never silently abandons that stored
 draft; only Discard removes it. Back and Close both use this one test, so a
 typed subject is kept on Close too, where the prototype's Close
-(`prototype/Grace Prototype.html:2156`) would drop it. A
+(`prototype/index.html:2156`) would drop it. A
 composer worth keeping is preserved (`preserveDraft`); any other closes without
 being stored (`closeEmptyComposer`), as the prototype drops it. A composer worth
 keeping never ends with no draft except through the person's Discard: at once
@@ -1216,7 +1216,7 @@ pure def sometimesDraftRetired(m: Mailbox): bool = m.draftId != "" and retiredVe
 ### Sending a saved draft takes it out of Drafts
 
 A draft she saved, or reopened from Drafts, leaves the provider's Drafts once
-its email goes, as in the prototype (`prototype/Grace Prototype.html:2342`):
+its email goes, as in the prototype (`prototype/index.html:2342`):
 only once the provider's Sent is durably recorded, for an email sent at once
 or one that waited in Outbox, is its draft ID put in `sentDrafts`; sending,
 waiting in Outbox, uncertainty or failure never removes it. While the tablet is online the host

@@ -55,6 +55,7 @@ function stubNativePage(
     forward: () => Effect.void,
     reload: () => Effect.void,
     stop: () => Effect.void,
+    zoom: () => Effect.void,
     destroy: () => Effect.void,
     reply: () => Effect.void,
     grant: () => Effect.succeed("AndroidGranted" as const),

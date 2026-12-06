@@ -1,6 +1,6 @@
 # Grace device and Home
 
-Home uses the progressive-blur carousel from `prototype/Grace Prototype.html`.
+Home uses the progressive-blur carousel from `prototype/index.html`.
 Its cards form one carousel whose pages overlap: each shows two neighbouring
 sections and the next steps on by one. Calendar stands with Email and
 Internet on the main page, Email and Internet with Files on the next, and

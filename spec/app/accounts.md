@@ -1,6 +1,6 @@
 # Email accounts on this tablet
 
-Settings › Email & calendar in `prototype/Grace Prototype.html` lists the
+Settings › Email & calendar in `prototype/index.html` lists the
 email accounts on the tablet, adds one by signing in on the email company’s
 own page, checks an Other email’s servers, turns each account’s Email,
 Calendar and Contacts on or off, signs in again and removes an account. This

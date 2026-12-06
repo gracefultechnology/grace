@@ -1,6 +1,6 @@
 # Calendar views and recurring deletion
 
-`prototype/Grace Prototype.html:1893–1931,2157–2176` defines Week/Month, Today,
+`prototype/index.html:1893–1931,2157–2176` defines Week/Month, Today,
 previous/next period, selected-day rows, upcoming previews, event detail and
 Delete only this one / Delete every one / Keep it. This module owns the current
 view and the only live collection of [occurrences](./calendar.md), including
@@ -260,7 +260,7 @@ pure def sometimesDetail(v: CalendarView): bool = v.selectedId != ""
 
 ### Coming up lists saved events after the selected day
 
-Below the selected day, Week shows Coming up (`Grace Prototype.html:1914–1916`):
+Below the selected day, Week shows Coming up (`prototype/index.html:1914–1916`):
 the events of the following days, across the week boundary. The adapter gives
 the interval from the end of the selected day to 14 days later; the UI shows
 the first four by start time. Those 14 days and four rows are the prototype's
@@ -296,11 +296,11 @@ New unsaved entries disappear on Cancel and retire their occurrence IDs, so an
 old save callback cannot target a new draft with the same ID. Store acknowledgments name the current
 approved revision, and clock events target the canonical occurrence ID rather
 than a captured state. Reminder changes need no artificial content revision.
-The Add form makes a New appointment only (`Grace Prototype.html:1918`); the
+The Add form makes a New appointment only (`prototype/index.html:1918`); the
 person cannot make up a bill's identity. A bill occurrence enters only by a
 verified import. A new entry, from Add or from Grace's confirmed proposal, may
 be marked important, by the form's Important switch or by the proposal she
-agreed to, and has a positive length, the prototype's one hour by default (`Grace Prototype.html:2172`),
+agreed to, and has a positive length, the prototype's one hour by default (`prototype/index.html:2172`),
 which edits then keep. A form change applies through Calendar's `formDetails`.
 The important mark belongs to the whole repeating event, as the prototype
 draws every repetition of a marked event red (its `red` is a field of the
@@ -607,7 +607,7 @@ pure val createdValues = Set(
 ### An exact confirmed appointment enters the calendar without opening it
 
 Grace can propose an appointment while the person stays on Home or another
-screen (`Grace Prototype.html:2105–2106,2133–2137`). The displayed question
+screen (`prototype/index.html:2105–2106,2133–2137`). The displayed question
 owns one immutable proposal until it is confirmed, corrected or cancelled.
 An open Calendar may show that proposal as an unsaved preview. It has no
 scheduled reminder and cannot start a write.
@@ -632,14 +632,16 @@ type AppointmentReview = {
   entry: EntrySeed, calendarGeneration: int, displayTimezone: str
 }
 type ConfirmedAppointment = { entry: EntrySeed, review: AppointmentReview }
-pure def canConfirmAppointment(v: CalendarView, request: ConfirmedAppointment, by: ViewActor): bool =
+pure def confirmAppointmentAllowed(v: CalendarView, request: ConfirmedAppointment): bool =
   val bound = { ...v, owner: request.entry.identity.owner, calendarId: request.entry.identity.calendarId,
     timezone: request.review.displayTimezone }
-  by == ViewConsent and request.entry == request.review.entry and
+  request.entry == request.review.entry and
   request.review.calendarGeneration == v.generation and request.review.displayTimezone != "" and
   request.entry.identity.kind == C::Appointment and C::validDetails(request.entry.details) and
   (v.owner == "" or (v.owner == bound.owner and v.calendarId == bound.calendarId and v.timezone == bound.timezone)) and
   freshEntryAllowed(bound, request.entry)
+pure def canConfirmAppointment(v: CalendarView, request: ConfirmedAppointment, by: ViewActor): bool =
+  by == ViewConsent and confirmAppointmentAllowed(v, request)
 pure def confirmAppointment(v: CalendarView, request: ConfirmedAppointment, by: ViewActor): CalendarView =
   val created = C::create(C::initial, request.entry.identity, request.entry.details, C::CalendarUser)
   val approved = C::approveSave(created, created.revision, C::CalendarUser)
@@ -790,7 +792,7 @@ pure def lawImportedBillHasVerifiedKey(v: CalendarView, entry: EntrySeed, billEv
 ### Saving a repeating event updates its whole series through the same form
 
 The prototype edits the recurring event, not an isolated repetition
-(`Grace Prototype.html:1894,2165,2171`). The one form and one Save choice apply
+(`prototype/index.html:1894,2165,2171`). The one form and one Save choice apply
 to the series without an added scope question. Each series has one versioned
 definition. Opening Edit uses that definition's original anchor date and
 settings, as the prototype does, rather than silently moving the anchor to
@@ -886,7 +888,7 @@ pure def sometimesSeriesStopped(v: CalendarView): bool = v.series.some(s => s.de
 
 ### Closing Calendar cancels unsubmitted edits and retains submitted writes
 
-Close follows the prototype's existing behavior (`Grace Prototype.html:2156`):
+Close follows the prototype's existing behavior (`prototype/index.html:2156`):
 cancel an unapproved form, clear detail and the deletion question, and return Home.
 A never-saved occurrence is removed and its ID retired; an existing occurrence
 keeps its committed data. This is the owning Calendar route the shell invokes
@@ -925,18 +927,18 @@ pure def sometimesCalendarClosed(v: CalendarView): bool = not(v.opened) and v.ow
 
 On Home, a shown reminder is the banner with the bell, the event's title, its
 day, time and place, See details and Dismiss
-(`Grace Prototype.html:1865–1871`). The banner is hidden while Grace is
+(`prototype/index.html:1865–1871`). The banner is hidden while Grace is
 expanded or the tablet sleeps. On any other screen it arrives as the toast
 "Reminder: " followed by the title, the day in lower case, "at" and the time,
-with no comma (`Grace Prototype.html:2275`). See details opens
-Calendar on that exact occurrence's detail (`Grace Prototype.html:2228`). It is
+with no comma (`prototype/index.html:2275`). See details opens
+Calendar on that exact occurrence's detail (`prototype/index.html:2228`). It is
 refused while a form is being edited or a deletion is being stored, so it never
 discards an edit. It leaves the reminder shown (clearing only any
 `ChangedElsewhere` note on that occurrence, like `openOccurrence`); Dismiss on
 the banner, toast or detail dismisses it, and Snooze in the detail hides it and
 shows it again ten minutes later. This deliberately departs from the prototype,
 whose See details also clears the banner (`X.banner=null`,
-`Grace Prototype.html:2228`): the story asks that opening the event not dismiss
+`prototype/index.html:2228`): the story asks that opening the event not dismiss
 its reminder, so the banner is back on Home until the person dismisses it. The
 detail is the ordinary one, so Back returns to the calendar.
 
@@ -967,7 +969,7 @@ pure def sometimesReminderOpened(v: CalendarView): bool =
 
 The prototype has no bill in Calendar, so this follows its event detail: Open
 bill sits in the detail's action row beside Edit and Delete
-(`Grace Prototype.html:1903`), and the status line shows the payment
+(`prototype/index.html:1903`), and the status line shows the payment
 aggregate's visible outcome from the handoff registry, Unknown when that record
 is unavailable. Open bill asks the handoff registry to open the bill; it never
 pays, schedules or approves anything. It is offered only for the open, selected,
@@ -1170,4 +1172,13 @@ pure val weight_keepOccurrence = 5
 pure val weight_approveDeletion = 5
 pure val weight_changeOccurrence = 8
 pure val weight_saveSeries = 6
+```
+
+### Grace's calendar reply actions bind only admitted calendar steps
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val deleteAppointmentAction: AgentAction = { name: "deleteAppointment", machine: reflected, does: "approveDeletion", as: senderName(ViewUser), irreversible: true }
+pure val confirmAppointmentAction: AgentAction = { name: "confirmAppointment", machine: reflected, does: "confirmAppointment", as: senderName(ViewConsent), irreversible: true }
+pure val cancelAppointmentAction: AgentAction = { name: "cancelAppointment", machine: reflected, does: "keepOccurrence", as: senderName(ViewUser), irreversible: false }
 ```

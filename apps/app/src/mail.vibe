@@ -2,11 +2,11 @@
 import type { Accepted, Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
-import { type admits as mailAdmits, canEditDraft, canQueueSend, canSendDraft, currentDraft, draftStoreBusy, emptyContent, enabled, type Event as MailEvent, type Machine as MailMachine, mayExportAttachments, type MessageTarget, replyable, type DraftContent, type DraftSnapshot, type Mailbox, type QueuedSend, type ReplyHeader } from "../gen/app__email.effect.vibe"
+import { type admits as mailAdmits, canEditDraft, canPersistSendResult, canQueueSend, canSendDraft, currentDraft, draftStoreBusy, emptyContent, enabled, type Event as MailEvent, type Machine as MailMachine, mayExportAttachments, type MessageTarget, replyable, type DraftContent, type DraftSnapshot, type Mailbox, type QueuedSend, type ReplyHeader } from "../gen/app__email.effect.vibe"
 import { recordMailSendReceipt } from "./receipts.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import { validMessageRecord, type MessageChange, type MessageRecord, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
-import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, told, undoable } from "../gen/app__mailboxes.effect.vibe"
+import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, sendsFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Connector, sendableAttachment, sendableAttachments, type Contact, type MailConnection, type NeedsSignIn, type SendOutcome, type Unsendable } from "./connector.vibe"
 import { Library } from "./files.vibe"
@@ -32,6 +32,7 @@ export type Boards = { readonly subscribe: (listener: () => void) => () => void;
 export service Mail {
   reply(id: number): void!!
   confirmSend(id: number, revision: number): void!!
+  retrySendSave(id: number): void!!
   closeUndo(id: number, target: MessageTarget): void!!
   moveDraft(from: number, to: number): void!!
   save(id: number, refs: readonly string[]): void!!
@@ -320,6 +321,34 @@ function prunedBoard(board: Board, a: Registry): Partial<Board> | undefined {
   }
 }
 
+effect function sharePhotoOn(
+  registry: Accounts.Shape,
+  shelf: Instances.Shape,
+  quiet: Set<number>,
+  photo: SavedFile,
+) {
+  if (!sendableAttachments([photo])) return false
+  const a = try registry.get()
+  const sources = try Effect.forEach(a.accounts.filter((account) => account.use.mail), effect (account) => {
+    const box = shelf.mail(account.id) catch () => undefined
+    return box === undefined ? [] : [{ account: account.id, mailbox: try box.get() }]
+  })
+  const visible = sources.flat()
+  if (visible.some((source) => source.mailbox.composeVisible)) return false
+  const open = visible.filter((source) => sendsFrom(source.mailbox) && enabled(source.mailbox, { type: "startDraft", reply: false }, "MailUser"))
+  const from = open.find((source) => source.mailbox.provider === photo.origin && source.mailbox.account === photo.account) ?? open[0]
+  if (from === undefined) return false
+  const id = from.account
+  const box = shelf.mail(id) catch () => undefined
+  if (box === undefined) return false
+  const placed = place(box, { ...emptyContent, subject: "A photo" }, [photo]) catch () => false
+  if (!placed) {
+    quiet.add(id)
+    box.send({ type: "discardDraft", confirmed: true }, sentBy("MailUser")) catch () => quiet.delete(id)
+  }
+  return placed
+}
+
 export const mailing = Layer.effect(Mail, effect {
   const registry = try Accounts
   const shelf = try Instances
@@ -518,27 +547,7 @@ export const mailing = Layer.effect(Mail, effect {
     return photo !== undefined && (try attachTo(owned.box, owned.m, photo, library))
   }
 
-  effect function share(photo: SavedFile) {
-    if (!sendableAttachments([photo])) return false
-    const a = try registry.get()
-    const sources = try Effect.forEach(a.accounts, effect (account) => {
-      const box = shelf.mail(account.id) catch () => undefined
-      return box === undefined ? [] : [{ account: account.id, mailbox: try box.get() }]
-    })
-    if (sources.flat().some((source) => source.mailbox.composeVisible)) return false
-    const open = sources.flat().filter((source) => enabled(source.mailbox, { type: "startDraft", reply: false }, "MailUser"))
-    const from = open.find((source) => source.mailbox.provider === photo.origin && source.mailbox.account === photo.account) ?? open[0]
-    if (from === undefined) return false
-    const id = from.account
-    const box = shelf.mail(id) catch () => undefined
-    if (box === undefined) return false
-    const placed = place(box, { ...emptyContent, subject: "A photo" }, [photo]) catch () => false
-    if (!placed) {
-      quiet.add(id)
-      box.send({ type: "discardDraft", confirmed: true }, sentBy("MailUser")) catch () => quiet.delete(id)
-    }
-    return placed
-  }
+  const share = (photo: SavedFile) => sharePhotoOn(registry, shelf, quiet, photo)
 
   effect function save(id: number, refs: readonly string[]) {
     const owned = try ownedMailbox(id)
@@ -563,9 +572,19 @@ export const mailing = Layer.effect(Mail, effect {
   const traced = try HttpClient.TracerPropagationEnabled
   const asBuilt = <A>(work: A!!) => Effect.provideService(work, HttpClient.TracerPropagationEnabled, traced)
 
+  effect function retrySendSave(id: number) {
+    const owned = try ownedMailbox(id)
+    if (!owned) return
+    const { box, m } = owned
+    if (canPersistSendResult(m, m.operationId, "MailHost")) {
+      box.send({ type: "persistSendResult", operationId: m.operationId, persisted: true }, sentBy("MailHost")) catch () => undefined
+    }
+  }
+
   return {
     reply: (id) => asBuilt(reply(id)),
     confirmSend: (id, revision) => asBuilt(confirmSendOf(shelf, id, revision)),
+    retrySendSave: (id) => asBuilt(retrySendSave(id)),
     closeUndo: (id, target) => asBuilt(closeUndoOf(shelf, id, target)),
     moveDraft: (from, to) => asBuilt(moveDraft(from, to)),
     save: (id, refs) => asBuilt(save(id, refs)),
