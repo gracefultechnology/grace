@@ -1,9 +1,36 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true })
 
+const ENCLAVE_SESSION_TOKEN_PATTERN = /^eliza_session_[A-Za-z0-9_-]{43}$/
+const SESSION_COOKIE_PREFIXES = ["__Host-eliza-session=", "eliza-session="] as const
+
+function extractSingleCookieToken(cookieHeader: string, prefix: string): string | undefined {
+  const matches = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(prefix))
+  if (matches.length !== 1) return undefined
+  const value = matches[0]?.slice(prefix.length) ?? ""
+  return ENCLAVE_SESSION_TOKEN_PATTERN.test(value) ? value : undefined
+}
+
 /** @throws {never} */
 export function sessionToken(request: Request): string | undefined {
-  return /^Bearer (eliza_session_[A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "")?.[1]
+  const authorization = request.headers.get("authorization")
+  if (authorization !== null) {
+    return /^Bearer (eliza_session_[A-Za-z0-9_-]{43})$/.exec(authorization)?.[1]
+  }
+  const cookieHeader = request.headers.get("cookie")
+  if (cookieHeader === null) return undefined
+  for (const prefix of SESSION_COOKIE_PREFIXES) {
+    const present = cookieHeader
+      .split(";")
+      .some((part) => part.trim().startsWith(prefix))
+    if (present) {
+      return extractSingleCookieToken(cookieHeader, prefix)
+    }
+  }
+  return undefined
 }
 
 export type BoundedJsonResult =

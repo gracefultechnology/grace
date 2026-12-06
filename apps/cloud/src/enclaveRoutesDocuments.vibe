@@ -197,12 +197,12 @@ export effect function handleDocumentsPost(request: Request, db: EnclaveDbClient
         const next = match (transition) {
           when { action: "verify", let allowAgentContext, let allowExternalCall }:
             try vault.verify({ allowAgentContext, allowExternalCall, by: try admit(docActor, ["DocPrimaryCaregiver", "DocCaregiverEditor"]) });
-          when { action: "updateScopes", let visibilityScope, let allowAgentContext, let allowExternalCall, let highSensitivity }:
+          when { action: "updateScopes", let visibilityScope, let allowAgentContext }:
             try vault.updateScopes({
               visibility: visibilityScope,
               allowAgentContext,
-              allowExternalCall,
-              highSensitivity,
+              allowExternalCall: transition.allowExternalCall ?? existing.state.externalCallShareable,
+              highSensitivity: transition.highSensitivity ?? existing.state.highSensitivity,
               by: docActor,
             });
           when { action: "grantStepUpLease", let durationMin }:

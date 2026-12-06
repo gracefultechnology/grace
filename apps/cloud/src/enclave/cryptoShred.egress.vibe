@@ -23,10 +23,8 @@ module node {
   /** @throws {Error} */
   export async function executeShredHttp(
     request: ShredHttpRequest,
-    fetchImpl?: typeof fetch,
   ): Promise<Response> {
-    const doFetch = fetchImpl ?? globalThis.fetch
-    return doFetch(request.url, {
+    return globalThis.fetch(request.url, {
       method: request.method,
       headers: request.headers,
       ...(request.body === undefined ? {} : { body: request.body }),
@@ -79,7 +77,6 @@ function parseS3Key(raw: string | undefined): SecretS3ApiKey | undefined {
 
 export function createHttpCryptoShredPort(
   env: EnclaveEnv,
-  fetchImpl?: typeof fetch,
 ): HttpCryptoShredPort | undefined {
   const kmsUrl = parseAllowedOrigin(env.KMS_ENDPOINT_URL)
   const s3Url = parseAllowedOrigin(env.S3_ENDPOINT_URL)
@@ -90,37 +87,31 @@ export function createHttpCryptoShredPort(
 
   return {
     async shredHousehold({ householdId, kmsKeyArn }) {
-      const kmsRes = await executeShredHttp(
-        {
-          method: "POST",
-          url: new URL("/", kmsUrl),
-          headers: kmsKey === undefined
-            ? KMS_BASE_HEADERS
-            : { ...KMS_BASE_HEADERS, authorization: `Bearer ${declassifyToKmsBearerHeader(kmsKey)}` },
-          body: JSON.stringify({
-            KeyId: kmsKeyArn,
-            PendingWindowInDays: 7,
-            householdId,
-          }),
-          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
-        },
-        fetchImpl,
-      )
+      const kmsRes = await executeShredHttp({
+        method: "POST",
+        url: new URL("/", kmsUrl),
+        headers: kmsKey === undefined
+          ? KMS_BASE_HEADERS
+          : { ...KMS_BASE_HEADERS, authorization: `Bearer ${declassifyToKmsBearerHeader(kmsKey)}` },
+        body: JSON.stringify({
+          KeyId: kmsKeyArn,
+          PendingWindowInDays: 7,
+          householdId,
+        }),
+        timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+      })
       if (!kmsRes.ok) {
         await kmsRes.body?.cancel().catch(() => undefined)
         throw new Error(`KMS ScheduleKeyDeletion failed with HTTP ${String(kmsRes.status)}`)
       }
       await kmsRes.body?.cancel().catch(() => undefined)
 
-      const s3Res = await executeShredHttp(
-        {
-          method: "DELETE",
-          url: new URL(`/${encodeURIComponent(bucket)}/households/${encodeURIComponent(householdId)}`, s3Url),
-          headers: s3Key === undefined ? {} : { authorization: `Bearer ${declassifyToS3BearerHeader(s3Key)}` },
-          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
-        },
-        fetchImpl,
-      )
+      const s3Res = await executeShredHttp({
+        method: "DELETE",
+        url: new URL(`/${encodeURIComponent(bucket)}/households/${encodeURIComponent(householdId)}`, s3Url),
+        headers: s3Key === undefined ? {} : { authorization: `Bearer ${declassifyToS3BearerHeader(s3Key)}` },
+        timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+      })
       if (!s3Res.ok) {
         await s3Res.body?.cancel().catch(() => undefined)
         throw new Error(`S3 household purge failed with HTTP ${String(s3Res.status)}`)
