@@ -2249,7 +2249,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "1a481c2e9ff15594341b981c635ed6bea58f8e27d1b70d028eb5f60996a83599" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "5edd3ecfd782d094e39fbfbe371da1cc41da7fdccec3758d8b9104816f3c4edb" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
@@ -3797,7 +3797,7 @@ pure val amountValues = Set(0, 1)`;
     fs.writeFileSync(path.join(installed, "bin/spec.js"), "process.exit(1);\n");
     assert.deepEqual([link(), read(".git/vibestack-hook", repo)], ["", own], "an installed Vibestack from before the hook is never named");
     fs.writeFileSync(launcher, working);
-    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run `pnpm exec vibestack link`/);
+    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook or the tool guard: upgrade or rebuild it in the main worktree and run `pnpm exec vibestack link`/);
 
     assert.match(vibestack(repo, ["worktrees", "hook", "uninstall"]), /removed: .*vibestack-hook, vibestack\.worktreeHook=false/);
     assert.deepEqual([hookFiles(), fs.existsSync(launcher)], [["post-checkout"], false]);
