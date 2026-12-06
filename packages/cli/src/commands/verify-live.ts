@@ -24,6 +24,12 @@ function hasOkStatus(payload: unknown): boolean {
   return Boolean(payload && typeof payload === "object" && (payload as Record<string, unknown>).status === "ok");
 }
 
+function hasAuthProviderBooleans(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const rec = payload as Record<string, unknown>;
+  return typeof rec.google === "boolean" && typeof rec.email === "boolean" && typeof rec.sms === "boolean";
+}
+
 function listsGraceAndroidApp(payload: unknown): boolean {
   if (!Array.isArray(payload)) return false;
   return payload.some((item: unknown) => {
@@ -62,6 +68,7 @@ export const verifyLiveCommand = defineCommand({
       apiOrigin,
       [
         { path: "/api/health", expectedStatus: 200, expectJson: hasOkStatus },
+        { path: "/api/auth/providers", expectedStatus: 200, expectJson: hasAuthProviderBooleans },
         { path: "/checkout-outcome.paid.html", expectedStatus: 404 },
       ],
       { throwOnFailure: false },
@@ -71,6 +78,7 @@ export const verifyLiveCommand = defineCommand({
       webOrigin,
       [
         { path: "/.well-known/assetlinks.json", expectedStatus: 200, expectJson: listsGraceAndroidApp },
+        { path: "/android/passwords/approve", expectedStatus: 200 },
         { path: "/return-to-app.html", expectedStatus: 404 },
         { path: "/%72eturn-to-app.html", expectedStatus: 404 },
       ],

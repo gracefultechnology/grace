@@ -373,6 +373,9 @@ export async function installEmulatedNetworkBoundaryRoutes(args: {
   await args.page.route("https://checkout.stripe.com/**", (route) =>
     forwardBoundaryRoute(route, args.stripeOrigin),
   );
+  await args.page.route("https://billing.stripe.com/**", (route) =>
+    forwardBoundaryRoute(route, args.stripeOrigin),
+  );
 }
 
 const hopByHopHeaders = new Set(["connection", "keep-alive", "proxy-connection"]);
