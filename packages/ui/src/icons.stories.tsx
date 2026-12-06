@@ -7,12 +7,12 @@ export default { title: "Foundations/Icons", parameters: { layout: "fullscreen" 
 type Icon = ComponentType<SVGProps<SVGSVGElement> & { size?: number }>;
 
 const lucide = Object.fromEntries(
-  `ArrowDown ArrowLeft ArrowRight ArrowUp Calendar CalendarCheck Camera Check ChevronDown ChevronLeft
-   ChevronRight CircleAlert CircleCheck CircleHelp CircleSlash CircleUserRound CircleX Clock Download
-   ExternalLink Eye FilePen FileText FileUp FolderOpen Forward Globe Image Inbox Info Keyboard ListChecks Lock
-   LogIn LogOut Mail MapPin Maximize2 MessageSquare MessageSquarePlus MessageSquareText Mic Minimize2 Minus Pause
+  `AlarmClockPlus ArrowDown ArrowLeft ArrowRight ArrowUp Calendar CalendarCheck CalendarDays Camera Check
+   ChevronDown ChevronLeft ChevronRight CircleAlert CircleCheck CircleHelp CircleUserRound CircleX Clock
+   Download ExternalLink Eye FileText FileUp FolderOpen Forward Globe Image Inbox Info Keyboard Lock LogIn
+   LogOut Mail MapPin Maximize2 MessageSquare MessageSquarePlus MessageSquareText Mic Minimize2 Minus Pause
    Phone Plus ReceiptText RefreshCw Reply RotateCcw RotateCw Search Shield ShieldAlert ShieldCheck ShoppingBag
-   SwitchCamera TriangleAlert Undo2 Wifi X Zap ZapOff`
+   Sparkle TriangleAlert Undo2 Users Wifi X`
     .split(/\s+/)
     .map((name) => [name, (lucideIcons as unknown as Record<string, Icon>)[name]]),
 );

@@ -1,4 +1,4 @@
-import { ImageIcon } from "lucide-react";
+import { Image } from "lucide-react";
 import { FileIcon } from "../icons.tsx";
 import { cn, withKeys } from "../lib/cn.ts";
 import { LauncherCard, type LauncherCardProps } from "./LauncherCard.tsx";
@@ -48,7 +48,7 @@ export function FilesCard({ title = "Files", photos, document, hint, compact = f
         ) : (
           <>
             <span className={cn("col-span-2 flex flex-col items-center justify-center gap-3.5 rounded-photo px-10 text-center text-pale", frame)}>
-              <ImageIcon aria-hidden size={compact ? 36 : 44} strokeWidth={1.6} className="flex-none" />
+              <Image aria-hidden size={compact ? 36 : 44} strokeWidth={1.6} className="flex-none" />
               {hint && !document && <span className="text-body-lg leading-7 font-medium text-muted-foreground">{hint}</span>}
             </span>
             <span className={cn("rounded-xl", frame)} />
