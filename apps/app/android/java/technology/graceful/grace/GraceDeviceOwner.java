@@ -22,8 +22,6 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
  private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.RECORD_AUDIO };
  private static final String[] RESTRICTIONS = {
   UserManager.DISALLOW_CONFIG_LOCATION,
-  UserManager.DISALLOW_DEBUGGING_FEATURES,
-  UserManager.DISALLOW_USB_FILE_TRANSFER,
   UserManager.DISALLOW_SAFE_BOOT,
   UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY
  };

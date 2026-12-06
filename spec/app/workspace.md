@@ -191,7 +191,7 @@ type Workspace = {
   execution: X::Execution, commitment: CM::Commitment, otherCommitments: List[CM::Commitment],
   preferences: R::Preferences, wake: W::Wake,
   plan: GuidedPlan, review: GuidedReview, commitmentTask: str, observedDevice: int, observedBrowser: int,
-  website: WR::WebsiteRequests, lastWebsiteAnswer: WebsiteAnswer, taskReading: str
+  website: WR::WebsiteRequests, lastWebsiteAnswer: WebsiteAnswer, taskReading: str, microphoneReports: int
 }
 type WebsiteAnswer = NoWebsiteAnswer | WebsiteAnswered({ task: str, workVersion: int, observation: int })
 type WorkspaceEffect = Execute({ deviceVersion: int, browserRevision: int, effect: X::WebsiteEffect })
@@ -247,7 +247,7 @@ pure val initial: Workspace = {
   execution: X::initial, commitment: CM::initial, otherCommitments: List(),
   preferences: R::initial, wake: W::initial,
   plan: emptyPlan, review: emptyReview(0), commitmentTask: "", observedDevice: 0, observedBrowser: 0,
-  website: WR::initial, lastWebsiteAnswer: NoWebsiteAnswer, taskReading: ""
+  website: WR::initial, lastWebsiteAnswer: NoWebsiteAnswer, taskReading: "", microphoneReports: 0
 }
 pure def privateFieldActive(w: Workspace): bool =
   w.device.surface == S::Browser and B::privateFieldFocused(w.browser)
@@ -392,7 +392,8 @@ pure def restartedAssistant(a: A::Assistant): A::Assistant = {
   ...A::initial, workVersion: a.workVersion + 1,
   guidance: { ...A::noGuidance, revision: a.guidance.revision + 1 },
   conversation: { ...C::initial, generation: a.conversation.generation + 1,
-    draftRevision: a.conversation.draftRevision + 1 }
+    draftRevision: a.conversation.draftRevision + 1,
+    exchange: a.conversation.exchange + 1, subject: a.conversation.subject + 1 }
 }
 pure def pausedLifecycle(device: S::Shell, closeAfterPause: bool, w: Workspace): Workspace =
   val stopped = interrupted(device, w.browser, w)
@@ -472,7 +473,11 @@ pure def setAvailability(w: Workspace, availability: Availability, by: Workspace
   val connected = S::setConnectivity(w.device, availability.connection)
   val reasoning = S::setReasoningAvailability(connected, availability.reasoning)
   val microphone = S::setMicrophonePermission(reasoning, availability.microphone)
-  interrupted(S::setObservationPermission(microphone, availability.observation), w.browser, w)
+  val device = S::setObservationPermission(microphone, availability.observation)
+  val microphoneOnly = availability.connection == w.device.connectivity and
+    availability.reasoning == w.device.reasoningAvailable and availability.observation == w.device.observationAllowed
+  { ...interrupted(device, w.browser, w), microphoneReports:
+    if (microphoneOnly) w.microphoneReports + device.contextVersion - w.device.contextVersion else w.microphoneReports }
 ```
 
 ### Her question about the page lets Grace read it until she leaves the browser or closes Grace
@@ -593,9 +598,13 @@ pure def openGrace(w: Workspace, by: WorkspaceActor): Workspace =
   afterInteraction(A::open(w.assistant, C::ConversationUser), w.browser.editingAddress, false, w)
 pure def canCloseGrace(w: Workspace, by: WorkspaceActor): bool =
   by == Person and A::canClose(w.assistant, C::ConversationUser)
+pure def closedByHer(a: A::Assistant): A::Assistant =
+  val closed = A::close(a, C::ConversationUser)
+  { ...closed, conversation: { ...closed.conversation,
+    exchange: closed.conversation.exchange + 1, subject: closed.conversation.subject + 1 } }
 pure def closeGrace(w: Workspace, by: WorkspaceActor): Workspace = {
   ...w, device: withoutPageReading(w.device),
-  assistant: A::close(w.assistant, C::ConversationUser), review: emptyReview(w.review.revision + 1), execution: quietExecution(w.execution),
+  assistant: closedByHer(w.assistant), review: emptyReview(w.review.revision + 1), execution: quietExecution(w.execution),
   commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeUser), taskReading: ""
 }
 pure def canStop(w: Workspace, by: WorkspaceActor): bool = by == Person and A::unfinished(w.assistant)
@@ -644,6 +653,87 @@ pure def purgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: b
   ...w, assistant: A::purgePrivate(w.assistant, token, messageIndex, purgeDraft, C::ConversationRuntime),
   execution: quietExecution(w.execution), commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeHost)
 }
+```
+
+### A turn whose words hold a secret is answered in the step that removes it
+
+The host recognizes a secret in her words before they are submitted and passes
+only which input they came from, never the words. The turn enters the
+transcript as the private notice, under a new generation, and is answered in
+the same step with the host's written reply, spoken when her voice output is
+on. It is never Thinking, so neither turn path sends it to a model and no
+earlier callback can change it. The answer keeps the microphone as it was and
+belongs to the turn like any reply. If a secret is found in a turn that is
+already Thinking, its words are replaced and the turn answered in one step in
+the same way, so a secret is never removed in silence.
+
+```quint
+type PrivateTurn = WithheldDraft({ revision: int }) | WithheldSpeech({ token: int })
+pure val privateTurnValues = Set(WithheldDraft({ revision: 1 }), WithheldDraft({ revision: 0 }),
+  WithheldSpeech({ token: 1 }), WithheldSpeech({ token: 0 }))
+pure val privateReplyValues = Set("Please say it again without it. In an emergency call 911.", "")
+pure def privateAnswer(privateReply: str, w: Workspace): I::Interaction =
+  I::Respond({ token: w.assistant.conversation.generation, text: privateReply, isQuestion: false, answers: List(),
+    audible: R::audible(w.preferences.session) })
+pure def privateInput(privateTurn: PrivateTurn): I::Interaction = match privateTurn {
+  | WithheldDraft(held) => I::SendDraft({ revision: held.revision })
+  | WithheldSpeech(held) => I::Hear({ token: held.token, text: C::privateNotice, owner: C::HumanAudio })
+}
+pure def withDraftWithheld(privateTurn: PrivateTurn, w: Workspace): Workspace = match privateTurn {
+  | WithheldDraft(_) => { ...w, assistant: { ...w.assistant, conversation: { ...w.assistant.conversation, draft: C::privateNotice } } }
+  | WithheldSpeech(_) => w
+}
+pure def submittedPrivately(privateTurn: PrivateTurn, by: WorkspaceActor, w: Workspace): Workspace =
+  interact(withDraftWithheld(privateTurn, w), privateInput(privateTurn), by)
+pure def canSubmitPrivate(w: Workspace, privateTurn: PrivateTurn, privateReply: str, by: WorkspaceActor): bool =
+  privateReply != "" and canInteract(w, privateInput(privateTurn), by) and
+  canInteract(submittedPrivately(privateTurn, by, w), privateAnswer(privateReply, submittedPrivately(privateTurn, by, w)), Host)
+pure def submitPrivate(w: Workspace, privateTurn: PrivateTurn, privateReply: str, by: WorkspaceActor): Workspace =
+  val sent = submittedPrivately(privateTurn, by, w)
+  interact(sent, privateAnswer(privateReply, sent), Host)
+pure def lawAPrivateTurnIsAnsweredAtOnce(w: Workspace, privateTurn: PrivateTurn, privateReply: str, by: WorkspaceActor): bool =
+  val before = w.assistant.conversation
+  val after = submitPrivate(w, privateTurn, privateReply, by).assistant.conversation
+  canSubmitPrivate(w, privateTurn, privateReply, by) implies
+    after.messages == before.messages.append({ author: C::HumanMessage, text: C::privateNotice })
+      .append({ author: C::GraceMessage, text: privateReply }) and
+    after.turn != C::Thinking and after.voice == before.voice and
+    after.generation == before.generation + 1 and after.subject == before.subject
+
+pure def wordsWithheld(text: str, w: Workspace): Workspace =
+  { ...w, assistant: { ...w.assistant, conversation: { ...w.assistant.conversation,
+    messages: w.assistant.conversation.messages.listMap(m => if (m.text == text) { author: m.author, text: C::privateNotice } else m) } } }
+pure def lastWords(w: Workspace): str =
+  w.assistant.conversation.messages.nthOr(w.assistant.conversation.messages.length() - 1, C::emptyHumanMessage).text
+pure def canAnswerPrivate(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): bool =
+  by == Host and token == w.assistant.conversation.generation and lastWords(w) != "" and
+  canInteract(w, privateAnswer(privateReply, w), Host)
+pure def answerPrivate(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): Workspace =
+  interact(wordsWithheld(lastWords(w), w), privateAnswer(privateReply, w), Host)
+pure def lawASecretIsNeverRemovedInSilence(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): bool =
+  val after = answerPrivate(w, token, privateReply, by).assistant.conversation
+  canAnswerPrivate(w, token, privateReply, by) implies
+    after.turn != C::Thinking and C::latestGraceText(after) == privateReply and
+    after.messages.length() == w.assistant.conversation.messages.length() + 1 and
+    (lastWords(w) != C::privateNotice and lastWords(w) != privateReply implies after.messages.every(m => m.text != lastWords(w)))
+
+pure val eval_witness_canSubmitPrivate = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::TypeIntoChat, Person),
+  ("interact", I::EditDraft({ text: "Hello" }), Person),
+  ("submitPrivate", WithheldDraft({ revision: 1 }), "Please say it again without it. In an emergency call 911.", Person)
+)
+pure val eval_witness_canAnswerPrivate = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::TypeIntoChat, Person),
+  ("interact", I::EditDraft({ text: "Hello" }), Person),
+  ("interact", I::SendDraft({ revision: 1 }), Person),
+  ("answerPrivate", 2, "Please say it again without it. In an emergency call 911.", Host)
+)
 ```
 
 ### A released email link opens Browser and its fresh tab together
@@ -726,6 +816,10 @@ pure def lawGeometryDoesNotAnswerForThePerson(w: Workspace, input: I::Interactio
   w.assistant.activity == A::UserWait and canInteract(w, input, by) and
   I::changesGeometry(input) and not(I::submitsContent(input))
   implies interact(w, input, by).assistant.activity == A::UserWait
+pure def canMoveOn(w: Workspace, token: int, by: WorkspaceActor): bool =
+  by == Host and C::canMoveOn(w.assistant.conversation, token, C::ConversationRuntime)
+pure def moveOn(w: Workspace, token: int, by: WorkspaceActor): Workspace =
+  { ...w, assistant: { ...w.assistant, conversation: C::moveOn(w.assistant.conversation, token, C::ConversationRuntime) } }
 pure def canNewConversation(w: Workspace, by: WorkspaceActor): bool =
   by == Person and w.device.readiness == S::Ready and w.execution.phase == X::Idle and
   A::canNewConversation(w.assistant, C::ConversationUser)
@@ -768,6 +862,16 @@ pure def sometimesTypedRequestIsPending(w: Workspace): bool =
   not(w.assistant.conversation.voice) and w.assistant.conversation.turn == C::Thinking
 pure def sometimesReplacementIsPending(w: Workspace): bool = w.assistant.replacementId != ""
 
+pure val eval_witness_canMoveOn = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::TypeIntoChat, Person),
+  ("interact", I::EditDraft({ text: "Hello" }), Person),
+  ("interact", I::SendDraft({ revision: 1 }), Person),
+  ("interact", I::Respond({ token: 2, text: "Here is the explanation.", isQuestion: false, answers: List(), audible: true }), Host),
+  ("moveOn", 2, Host)
+)
 pure val eval_witness_canContinueTask = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
   ("changeLifecycle", StartupSucceeded, Host),
@@ -3374,13 +3478,23 @@ pure val lifecycleValues = Set(StartupSucceeded, StartupFailed, RetryStartup, Sl
 
 ### A reply offers controls for its current turn and visible context
 
-An offer identifies its exact turn, device surface, browser revision and
-preference revision. It is current only while the tablet is ready, Grace's
-window is open and she is not thinking. A newer turn, a closed Grace window,
-or a changed device surface, browser revision or preference revision retires
-the offer. A prepared offer becomes visible only once its exact response is
-the latest turn in the written transcript, and never while a private surface
-is in front.
+What authorizes an action identifies its exact turn, device surface, browser
+revision and preference revision. It is current only while the tablet is
+ready, Grace's window is open and she is not thinking, and a newer generation
+ends it.
+
+A control offered with a reply lasts longer than that, because audio and
+service callbacks are not hers. It is bound to the exchange of its reply, not
+to the generation that fences late callbacks, so silence, a notice, finished
+speech, Stop and a speech or response failure never retire it. Her next turn,
+or closing Grace, does. A control that acts on what is on screen also ends
+when the device surface, browser revision or preference revision changes, and
+is hidden while Grace is thinking; a microphone report changes none of these.
+A control for emergency help depends on nothing on screen, so it stays until
+she moves on ([conversation](./conversation.md)). Every control waits for its
+exact response in the written transcript, shows only while the tablet is ready
+and Grace's window is open, and never while a private surface is in front. A
+hidden control does nothing. No control acts until she taps it.
 
 A control the offer opens is the same event its visible control sends, so it
 passes that control's own guard: navigation passes Home's
@@ -3428,15 +3542,52 @@ pure def lawReplyControlStalePreferences(w: Workspace, reply: ReplyControlContex
   reply.preferences != w.preferences.revision implies not(replyControlsCurrent(w, reply))
 pure def lawReplyControlClosedWindow(w: Workspace, reply: ReplyControlContext): bool =
   w.assistant.presentation == A::Closed implies not(replyControlsCurrent(w, reply))
-pure def replyOfferVisible(w: Workspace, reply: ReplyControlContext, messageIndex: int, messageText: str): bool =
-  val message = w.assistant.conversation.messages.nthOr(messageIndex, C::emptyHumanMessage)
-  not(privateSurfaceActive(w)) and replyControlsCurrent(w, reply) and
-  messageIndex >= 0 and w.assistant.conversation.messages.length() == messageIndex + 1 and
-  message.author == C::GraceMessage and message.text == messageText
-pure def lawReplyOfferWaitsForItsResponse(w: Workspace, reply: ReplyControlContext, messageIndex: int, messageText: str): bool =
-  replyOfferVisible(w, reply, messageIndex, messageText) implies
-    w.assistant.conversation.messages.length() == messageIndex + 1 and
+
+type ReplyScope = ForThisExchange | UntilSheMovesOn
+type ReplyOffer = { exchange: int, subject: int, device: int, browser: int, preferences: int }
+pure val scopeValues = Set(ForThisExchange, UntilSheMovesOn)
+pure val boundOfferValues = Set(
+  { exchange: 0, subject: 0, device: 0, browser: 0, preferences: 0 },
+  { exchange: 1, subject: 0, device: 2, browser: 0, preferences: 0 },
+  { exchange: 1, subject: 0, device: 5, browser: 2, preferences: 0 })
+pure val messageIndexValues = Set(-1, 0, 1)
+pure val messageTextValues = Set("", "How can I help?", "Here is the explanation.")
+
+pure def replyOffer(w: Workspace): ReplyOffer =
+  { exchange: w.assistant.conversation.exchange, subject: w.assistant.conversation.subject,
+    device: w.device.contextVersion - w.microphoneReports, browser: w.browser.revision, preferences: w.preferences.revision }
+pure def replyOfferHeld(w: Workspace, boundOffer: ReplyOffer, scope: ReplyScope, messageIndex: int, messageText: str): bool =
+  val now = replyOffer(w)
+  messageIndex >= 0 and boundOffer.subject == now.subject and
+  w.assistant.conversation.messages.nthOr(messageIndex, C::emptyHumanMessage) == { author: C::GraceMessage, text: messageText } and
+  (scope == UntilSheMovesOn or boundOffer == now)
+pure def replyOfferVisible(w: Workspace, boundOffer: ReplyOffer, scope: ReplyScope, messageIndex: int, messageText: str): bool =
+  replyOfferHeld(w, boundOffer, scope, messageIndex, messageText) and not(privateSurfaceActive(w)) and
+  w.device.readiness == S::Ready and w.assistant.presentation != A::Closed and
+  (scope == UntilSheMovesOn or w.assistant.conversation.turn != C::Thinking)
+pure def lawReplyOfferWaitsForItsResponse(w: Workspace, boundOffer: ReplyOffer, scope: ReplyScope, messageIndex: int, messageText: str): bool =
+  replyOfferVisible(w, boundOffer, scope, messageIndex, messageText) implies messageIndex >= 0 and
     w.assistant.conversation.messages.nthOr(messageIndex, C::emptyHumanMessage) == { author: C::GraceMessage, text: messageText }
+pure def lawOfferEndsWhenSheMovesOn(w: Workspace, boundOffer: ReplyOffer, scope: ReplyScope, messageIndex: int, messageText: str): bool =
+  boundOffer.subject != w.assistant.conversation.subject implies not(replyOfferHeld(w, boundOffer, scope, messageIndex, messageText))
+pure def lawPageOfferEndsWithHerTurn(w: Workspace, boundOffer: ReplyOffer, messageIndex: int, messageText: str): bool =
+  boundOffer.exchange != w.assistant.conversation.exchange implies not(replyOfferHeld(w, boundOffer, ForThisExchange, messageIndex, messageText))
+pure def lawPageOfferNeedsItsPage(w: Workspace, boundOffer: ReplyOffer, messageIndex: int, messageText: str): bool =
+  (boundOffer.device != replyOffer(w).device or boundOffer.browser != w.browser.revision or boundOffer.preferences != w.preferences.revision) implies
+    not(replyOfferHeld(w, boundOffer, ForThisExchange, messageIndex, messageText))
+pure def lawOfferIsHidden(w: Workspace, boundOffer: ReplyOffer, scope: ReplyScope, messageIndex: int, messageText: str): bool =
+  (privateSurfaceActive(w) or w.device.readiness != S::Ready or w.assistant.presentation == A::Closed or
+    (scope == ForThisExchange and w.assistant.conversation.turn == C::Thinking)) implies
+    not(replyOfferVisible(w, boundOffer, scope, messageIndex, messageText))
+pure def lawVoiceEndingsKeepAnOffer(w: Workspace, boundOffer: ReplyOffer, scope: ReplyScope, messageIndex: int, messageText: str, input: I::Interaction, by: WorkspaceActor): bool =
+  I::isVoiceEnding(input) and canInteract(w, input, by) and replyOfferHeld(w, boundOffer, scope, messageIndex, messageText) implies
+    replyOfferHeld(interact(w, input, by), boundOffer, scope, messageIndex, messageText)
+pure def lawAMicrophoneReportKeepsAnOffer(w: Workspace, boundOffer: ReplyOffer, scope: ReplyScope, messageIndex: int, messageText: str, microphone: bool): bool =
+  val availability = { connection: w.device.connectivity, reasoning: w.device.reasoningAvailable, microphone: microphone, observation: w.device.observationAllowed }
+  replyOfferHeld(w, boundOffer, scope, messageIndex, messageText) implies
+    replyOfferHeld(setAvailability(w, availability, Host), boundOffer, scope, messageIndex, messageText)
+pure def lawClosingGraceEndsAnOffer(w: Workspace, scope: ReplyScope, messageIndex: int, messageText: str): bool =
+  not(replyOfferHeld(closeGrace(w, Person), replyOffer(w), scope, messageIndex, messageText))
 ```
 
 ### Workspace reply actions drive person-admitted workspace steps

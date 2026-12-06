@@ -168,25 +168,21 @@ function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 }
 
 function discoverExpectedWorkspacePackages(rootDir: string): readonly string[] {
-  const names: string[] = [];
+  const dirs: string[] = [];
   for (const container of ["apps", "packages"] as const) {
     const dir = path.join(rootDir, container);
     if (!fs.existsSync(dir)) continue;
-    const entries = fs
-      .readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const manifestPath = path.join(dir, entry.name, "package.json");
-      if (!fs.existsSync(manifestPath)) continue;
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { readonly name?: string };
-      names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : `${container}/${entry.name}`);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.push(`${container}/${entry.name}`);
     }
   }
-  const studioManifest = path.join(rootDir, "vibestack/studio/package.json");
-  if (fs.existsSync(studioManifest)) {
-    const manifest = JSON.parse(fs.readFileSync(studioManifest, "utf8")) as { readonly name?: string };
-    names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : "vibestack/studio");
+  if (fs.existsSync(path.join(rootDir, "vibestack/studio/package.json"))) dirs.push("vibestack/studio");
+  const names: string[] = [];
+  for (const rel of dirs.sort((a, b) => a.localeCompare(b))) {
+    const manifestPath = path.join(rootDir, rel, "package.json");
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { readonly name?: string };
+    names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : rel);
   }
   return names;
 }

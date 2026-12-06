@@ -117,7 +117,8 @@ pure def lawInteractionPreservesAssistant(a: A::Assistant, input: Interaction, b
 Submitting human content supersedes prior conversational intent. Layout and
 keyboard ownership alter the observed browser geometry. Draft editing and
 reading alone do not submit a new request. A turn the host starts submits
-nothing but, like a request, needs Grace's reasoning. Type must preserve an already
+nothing but, like a request, needs Grace's reasoning. A voice ending stops or repeats Grace's
+speech, or ends listening, without a turn of hers. Type must preserve an already
 submitted response while muting it; stopping voice is distinct from stopping
 the entire website task. Whether a reply is spoken follows the person's voice
 output setting, never the host's word: `withAudible` puts that setting into a
@@ -142,6 +143,19 @@ pure def changesGeometry(input: Interaction): bool = match input {
   | ShowChat => true
   | DismissKeyboard => true
   | FocusWebsite => true
+  | _ => false
+}
+pure def isVoiceEnding(input: Interaction): bool = match input {
+  | StopVoice => true
+  | PauseSpeech => true
+  | ResumeSpeech => true
+  | RepeatReply(data) => true
+  | BargeIn(data) => true
+  | FinishSpeech(data) => true
+  | ServiceFailure(data) => true
+  | SpeechFailure(data) => true
+  | Silence(data) => true
+  | UnusableSpeech(data) => true
   | _ => false
 }
 pure def needsReasoning(input: Interaction): bool = match input {

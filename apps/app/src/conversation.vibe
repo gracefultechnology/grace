@@ -15,13 +15,14 @@ import { openSource, showsMail, told as mailTold } from "../gen/app__mailboxes.e
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { fromPerson, type Origin } from "../gen/app__request.effect.vibe"
 import { Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
-import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep } from "../gen/app__workspace.effect.vibe"
+import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep, type PrivateTurn } from "../gen/app__workspace.effect.vibe"
 import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
 import { accountFetch, browserSessionScope, nativeBrowserGuideLease, resolveApiOrigin } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
 import { confidentialMail, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
+import { HealthGuard, carriesSecret, healthBoundary } from "./healthGuard.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
 import { Reply, tapOnlyCareActions, unreadable } from "./reply.schema.ts"
@@ -735,12 +736,21 @@ function withLiveBrowserScreen(
   ]
 }
 
+effect function privately(workspace: Workspaces.Shape, input: PersonTurn | SpokenTurn | typeof askedForHelp | typeof pageLoaded): ({ words: string; privateTurn: PrivateTurn } | undefined)!! {
+  switch (input.tag) {
+    case "SendDraft": return { words: (try workspace.get()).assistant.conversation.draft, privateTurn: { tag: "WithheldDraft", revision: input.revision } }
+    case "Hear": return { words: input.text, privateTurn: { tag: "WithheldSpeech", token: input.token } }
+    default: return undefined
+  }
+}
+
 export const conversation = (link: CloudLink | "browser" | undefined) => Layer.effect(Conversation, effect {
   const website = try WebsiteTask
   const workspace = try Workspaces
   const agent = try Agent
   const native = try NativePage
   const guide = try BrowserGuide
+  const health = try HealthGuard
   const managed = try ManagedReads
   const accepting = try Semaphore.make(1)
   const helping = try Ref.make(false)
@@ -784,13 +794,14 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   }
 
   effect function answer(access: ChatAccess, token: number) {
+    if (try health.answersQuestion(token)) return
     const scene = try look()
     const w = scene.workspace
     if (privateSurfaceActive(w)) return
-    const outgoing = try Effect.orDie(Effect.try(() => sendable(w.assistant.conversation)))
+    const outgoing = Effect.try(() => sendable(w.assistant.conversation)) catch () => undefined
     if (outgoing === undefined) {
-      try purgePrivateMessages(workspace, token)
-      return
+      if (try purgePrivateMessages(workspace, token)) return
+      return try health.answersPrivately(token, w.assistant.conversation.messages.findLast((said) => !toldByTablet(said.text))?.text ?? "")
     }
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
     const source = try turnSource(token)
@@ -800,9 +811,10 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const news = snapshot.items.map((item) => item.text)
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""
     const rendered = render(scene, try Clock.currentTimeMillis, try Ref.get(last), news, try managed.guidedSelection()).text
-    const system = { role: "system", content: `${character.system}\n\n${noControls}\n\n${vocabulary}\n\n${rendered}${help}` }
+    const system = { role: "system", content: `${character.system}\n\n${healthBoundary}\n\n${noControls}\n\n${vocabulary}\n\n${rendered}${help}` }
     const { origin } = w.assistant.conversation
     const started = origin === "HerRequest" ? [] : [{ role: "user", content: origin === "AskedForHelp" ? helpAsked : hostStarted }]
+    const words = lastWords?.author === "HumanMessage" ? lastWords.text : ""
     const messagesToSend = withLiveBrowserScreen([...outgoing, ...started], scene, rendered)
     if (privateSurfaceActive(try workspace.get())) return
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
@@ -810,11 +822,12 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
     const reply = try decoded(said)
     if (said === undefined || reply === undefined) return try fail(token, w.assistant.workVersion)
+    if (try health.replacesReply(token, reply)) return
     const unread = try Effect.orDie(Effect.try(() => unreadable(said)))
-    try Effect.uninterruptible(respond(token, w.assistant.workVersion, reply, unread, snapshot.next, authority))
+    try Effect.uninterruptible(respond(token, w.assistant.workVersion, origin === "AskedForHelp" ? undefined : words, reply, unread, snapshot.next, authority))
   }
 
-  effect function respond(token: number, workVersion: number, reply: typeof Reply.Type, unread: readonly string[], seen: number, authority: GuidedAuthority) {
+  effect function respond(token: number, workVersion: number, words: string | undefined, reply: typeof Reply.Type, unread: readonly string[], seen: number, authority: GuidedAuthority) {
     const { text, answers, actions } = try Effect.orDie(Effect.try(() => screened(reply.text, reply.answers, reply.actions)))
     const { isQuestion } = reply
     const before = try workspace.get()
@@ -842,6 +855,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const response = conversationResponse(unavailableSave, offeredRead, offered, hasWalkthrough, text, isQuestion, answers)
     const responded = workspace.send({ type: "interact", input: { tag: "Respond", token, ...response, audible: offeredRead || unavailableSave || stagesCommitment ? false : audible(current.preferences.session) } }, sentBy("Host")) catch () => undefined
     if (responded === undefined) return
+    try health.settled(token, words, responded.state)
     try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
     if (unavailableSave) return
     const applied = planned ?? (try agent.apply(resolvedActions, requested))
@@ -851,6 +865,8 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
 
   function take(input: PersonTurn | SpokenTurn | typeof askedForHelp | typeof pageLoaded, source: TurnSource, by: "Person" | "Host" = "Person") {
     return accepting.withPermit(Effect.uninterruptible(effect {
+      const spoken = try privately(workspace, input)
+      if (spoken !== undefined && (try carriesSecret(spoken.words))) return try health.submitsPrivately(spoken.privateTurn, spoken.words, by)
       const taken = workspace.send({ type: "interact", input }, sentBy(by)) catch () => undefined
       if (taken === undefined) return false
       try Ref.set(asked, { generation: taken.state.assistant.conversation.generation, source })

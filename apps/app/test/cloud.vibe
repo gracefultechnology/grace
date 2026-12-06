@@ -2,6 +2,8 @@
 
 import { Base64Url } from "effect/encoding"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import type { DraftSnapshot } from "../gen/app__email.effect.vibe"
+import type { Attached, MailConnection, NeedsSignIn, SendOutcome } from "../src/connector.vibe"
 import policy from "../agent/policy.json" with { type: "json" }
 import type { CloudControlHooks, CloudControlPlane } from "./emulators/cloud.ts"
 
@@ -147,7 +149,7 @@ schema Reminders { useDefault: boolean; overrides?: Reminder[] }
 schema NewAppointment { side?: "owner" | "agent"; grantId?: Filled; calendarId?: Filled; title: Filled; description?: string; location?: string; startAt: Instant; endAt: Instant; timeZone: Filled; attendees?: Attendee[]; recurrence?: Filled[]; reminders?: Reminders }
 schema AppointmentChange { side?: "owner" | "agent"; grantId?: Filled; calendarId?: Filled; title?: Filled; description?: string; location?: string; startAt?: Instant; endAt?: Instant; timeZone?: Filled; attendees?: Attendee[] }
 schema Selected { grantId: Uuid }
-schema FeedQuery { timeMin: Instant; timeMax: Instant; grantId?: string; calendarId?: string; timeZone?: string }
+schema FeedQuery { pageToken?: string; timeMin: Instant; timeMax: Instant; grantId?: string; calendarId?: string; timeZone?: string }
 schema MessageQuery { messageId: string; grantId?: string }
 schema AttachmentQuery { grantId?: string; messageId: string; partId: string; historyId: string; opaque?: "1" }
 schema DraftQuery { grantId?: string; draftId: string; content?: "1" }
@@ -165,7 +167,7 @@ schema PageChoice { address: string; choice: "allow" | "cancel" | "unfinished" }
 schema OtherConnect { name?: string; address: string; password: string; incoming?: string; outgoing?: string }
 schema IncomingMail { to: Mailbox; from: Filled; fromEmail: Mailbox; subject: string; body: string }
 schema Expiry { address: string }
-schema Outage { down: boolean; mailFault?: "dispatch" | "lookupMissing" | "deleteDraft" | "sendResponse"; calendarFault?: "createResponse" | "beforeCreate" | "refuseCreate" | "reauthCreate" | "conflictCreate" }
+schema Outage { down: boolean; mailFault?: "dispatch" | "lookupMissing" | "deleteDraft" | "sendResponse" | "garbledSend" | "changeResponse" | "itemChanged"; calendarFault?: "pagedFeed" | "cutFeed" | "repeatedFeed" | "createResponse" | "beforeCreate" | "refuseCreate" | "reauthCreate" | "conflictCreate" }
 schema ChatContext { includes: string[]; excludes: string[] }
 schema Scripted { said?: string; context?: ChatContext; responseFormat?: "json_object"; answer: string }
 schema ScriptedDecision { goalIncludes: Filled; labels: Filled[] }
@@ -224,6 +226,7 @@ error Reconnect
 error ProofInvalid
 error SessionClosed
 error Expired
+error ItemChanged
 error Unavailable
 error Unsupported
 
@@ -248,7 +251,8 @@ const refusals: Record<string, { status: number; body: object }> = {
   Reconnect: { status: 409, body: { error: "Reconnect Google to keep using Gmail.", code: "reauth_required" } },
   ProofInvalid: { status: 401, body: { success: false, error: "credential_proof_invalid", errorDescription: "Mobile credential proof is invalid", retryable: false } },
   SessionClosed: { status: 410, body: { error: "session_closed" } },
-  Expired: { status: 409, body: { error: "Google connection is not active. Reconnect the selected account." } },
+  Expired: { status: 409, body: { error: "google_reconnect_required" } },
+  ItemChanged: { status: 409, body: { error: "google_item_changed" } },
   Unavailable: { status: 503, body: { error: "unavailable" } },
   Unsupported: { status: 413, body: { error: "Supported PDF, image or TXT attachments must be at most 5 MiB" } }
 }
@@ -774,7 +778,8 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
 
   effect function readMail(fixed?: Slug) {
     const { messageId, grantId } = try HttpServerRequest.schemaSearchParams(MessageQuery)
-    const { box } = try connection(fixed, grantId)
+    const { box, account } = try connection(fixed, grantId)
+    if (account.mailFault === "itemChanged") throw new ItemChanged()
     const found = box.mail.find((m) => m.externalId === messageId.trim())
     if (!found) throw new ProviderFailed()
     const token = (try Ref.get(googleLinks)).get(box.grantId)
@@ -917,7 +922,8 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     const at = try now()
     const receipt: Receipt = { ...prepared.receipt, state: "succeeded", dispatchedAt: at, finishedAt: at, providerResult }
     try change(key, (a) => ({ ...a, changes: a.changes.map((c) => c.receipt.requestId === requestId && c.grantId === grantId ? { ...c, receipt } : c) }))
-    if (proposal.kind === "send" && account.mailFault === "sendResponse") throw new Unavailable()
+    if (account.mailFault === (proposal.kind === "send" ? "sendResponse" : "changeResponse")) throw new Unavailable()
+    if (proposal.kind === "send" && account.mailFault === "garbledSend") return try HttpServerResponse.json({})
     return try HttpServerResponse.json({ version: 1, receipt, providerExactlyOnce: false })
   }
 
@@ -926,6 +932,7 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     const { grantId } = try HttpServerRequest.schemaSearchParams(Selected)
     const { account } = try connection(fixed, grantId, true)
     const known = account.changes.find((c) => c.receipt.requestId === requestId && c.grantId === grantId)
+    if (known?.receipt.kind === "send" && account.mailFault === "garbledSend") throw new Expired()
     const missing = account.mailFault === "lookupMissing" || account.mailFault === "sendResponse"
     if (known?.receipt.kind === "send" && (account.mailFault === "dispatch" || missing))
       try change(account.key, (a) => ({ ...a, sendLookups: [...a.sendLookups, missing ? "missing" : known.receipt.state] }))
@@ -968,15 +975,20 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
   }
 
   effect function calendarFeed(fixed?: Slug) {
-    const { timeMin, timeMax, grantId, calendarId, timeZone } = try HttpServerRequest.schemaSearchParams(FeedQuery)
-    const { box: found } = try connection(fixed, grantId)
+    const { timeMin, timeMax, grantId, calendarId, timeZone, pageToken } = try HttpServerRequest.schemaSearchParams(FeedQuery)
+    const { box: found, account } = try connection(fixed, grantId)
     const calendar = calendarId?.trim() || "primary"
     const zone = timeZone?.trim() || "UTC"
     const token = (try Ref.get(googleLinks)).get(found.grantId)
     const raw = token === undefined ? undefined : try Schema.decodeUnknownEffect(GoogleEventReferences)(try googleRequest("GET", `${googleCalendar}/${encodeURIComponent(calendar)}/events?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}`, token))
     const events = found.calendar.filter((e) => raw === undefined || raw.items.some(({ id }) => id === e.externalId))
       .flatMap((e) => instancesOf(e, timeMin, timeMax)).map((e) => shown(e, zone)).filter((e) => e.calendarId === calendar && during(e, timeMin, timeMax))
-    return try HttpServerResponse.json({ calendarId: calendar, events, syncedAt: try now() })
+    const from = Number(pageToken ?? 0)
+    const cut = account.calendarFault === "cutFeed"
+    const repeated = account.calendarFault === "repeatedFeed"
+    if (cut && from > 0) throw new Unavailable()
+    const until = account.calendarFault === "pagedFeed" || cut || repeated ? from + 1 : events.length
+    return try HttpServerResponse.json({ calendarId: calendar, events: events.slice(from, until), syncedAt: try now(), nextPageToken: repeated ? "0" : until < events.length ? String(until) : null })
   }
 
   effect function addAppointment(fixed?: Slug) {
@@ -1563,7 +1575,13 @@ export effect function expire(cloud: string, key: string, address: string) {
 }
 
 export effect function outage(cloud: string, key: string, down: boolean, fault?: Outage["mailFault"] | Outage["calendarFault"]) {
-  try post(cloud, "/fake/outage", fault === "dispatch" || fault === "lookupMissing" || fault === "deleteDraft" || fault === "sendResponse" ? { down, mailFault: fault } : { down, calendarFault: fault }, key)
+  try post(cloud, "/fake/outage", fault === "dispatch" || fault === "lookupMissing" || fault === "deleteDraft" || fault === "sendResponse" || fault === "garbledSend" || fault === "changeResponse" || fault === "itemChanged" ? { down, mailFault: fault } : { down, calendarFault: fault }, key)
+}
+
+export effect function sendBy(mail: MailConnection, operationId: string, snapshot: DraftSnapshot, held: ReadonlyMap<string, Attached>): SendOutcome!NeedsSignIn {
+  const ready = try mail.prepare(operationId, snapshot, held)
+  if (ready === undefined) return try Effect.die(new Error("The email was not handed to its company"))
+  return try ready.send
 }
 
 export effect function sentMail(cloud: string, key: string) {

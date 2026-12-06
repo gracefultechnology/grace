@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { defineCommand } from "../runner.ts";
+import { readJsonRecord } from "../workspace.ts";
 import { statusMeta } from "./descriptors.ts";
 import { isPlainRecord } from "./parse.ts";
-import { readJsonRecord } from "../workspace.ts";
 
 interface PackageSummary {
   readonly name: string;
