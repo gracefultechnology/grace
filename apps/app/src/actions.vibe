@@ -546,9 +546,6 @@ effect function performDirectAction(deps: {
     }
     return undefined
   }
-  if (action.kind === "privateSignIn") {
-    return { outcome: "OwnerRefused", showsEmail: false }
-  }
   if (action.kind === "browse") {
     if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
     if (s.workspace.device.surface !== "Browser") return { outcome: "OwnerRefused", showsEmail: false }

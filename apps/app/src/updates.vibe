@@ -84,7 +84,7 @@ function isWorkspaceBusy(w: Workspace): boolean {
   const voiceActive = turn === "Listening" || turn === "Thinking" || turn === "Speaking"
   const wakeActive = w.wake.phase !== "Dormant"
   const stage = w.commitment.stage
-  const commitmentActive = stage === "Reviewed" || stage === "Guarded" || stage === "Authorized" || stage === "Checking"
+  const commitmentActive = stage === "Reviewed" || stage === "Guarded" || stage === "Checking"
   return voiceActive || wakeActive || commitmentActive
 }
 

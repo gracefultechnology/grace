@@ -11,7 +11,7 @@ import { Machine as Accounts, type Accounts as Registry } from "../gen/app__acco
 import { homeSignIn, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { homeCalendarSignIn, type CalendarSource } from "../gen/app__calendars.effect.vibe"
 import { Instances } from "./instances.vibe"
-import { managedMailMissing, surfaceOwner } from "./managedReads.vibe"
+import { surfaceOwner } from "./managedReads.vibe"
 import { graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
@@ -80,7 +80,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     const place: Place = (try sync(webView.hidden)) ? "Background" : device.readiness === "Sleeping" ? "Asleep" : device.surface === "Home" ? "Home" : "OtherScreen"
     const expanded = assistant.presentation === "Expanded"
     const question = try proposals.get()
-    const commitmentReviewing = commitment.stage === "Guarded" || commitment.stage === "Authorized"
+    const commitmentReviewing = commitment.stage === "Guarded"
     const blocked = presented(try requests.get()).id !== 0 || (asking(question) && question.agreed === 0) || commitmentReviewing || (try mailReviewing())
     if (place !== n.place) try Effect.orDie(notices.send({ type: "move", place }, sentBy("Host")))
     if ((place === "Background" || place === "Asleep") && (n.place === "Home" || n.place === "OtherScreen")) try report(queued(n))

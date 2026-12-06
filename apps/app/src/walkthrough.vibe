@@ -225,7 +225,7 @@ const PersistedCommitment = Schema.Struct({
   }),
   revision: Schema.Int,
   attempt: Schema.Int,
-  stage: Schema.Literals(["Empty", "Draft", "Reviewed", "Guarded", "Authorized", "Checking", "Resolved"]),
+  stage: Schema.Literals(["Empty", "Draft", "Reviewed", "Guarded", "Checking", "Resolved"]),
   result: Schema.Literals(["NotSubmitted", "Unknown", "Pending", "Scheduled", "Accepted", "Completed", "VerifiedFailure", "Returned"]),
   evidence: Schema.String,
   reference: Schema.String,
@@ -1673,7 +1673,7 @@ effect function approveTaskCommitment(deps: WalkthroughDeps): boolean!! {
         approveCommitmentAction,
         { type: approveCommitmentAction.instance.does, commitmentTokens: tokens, hasCorrection: false },
         sentBy(approveCommitmentAction.instance.as),
-        (event, by) => deps.workspace.receive(event, by),
+        (event, by) => deps.workspace.send(event, by),
       ) catch () => undefined)
     : undefined
   if (confirmed !== undefined) try recordWorkspaceReceipt("submit-commitment", confirmed)

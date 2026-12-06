@@ -121,33 +121,41 @@ export async function holdingAll(memory: Memory, specs: Spec[], held: Held[]): P
     .filter(({ of }) => of.length);
   const found = new Map<string, string[]>();
   if (!rules.length) return found;
-  const holders = [...new Set(rules.flatMap(({ of }) => of.map((e) => e.spec)))];
-  const kindsUsed = [...new Set(rules.map(({ kind }) => kind))];
-  const inputs = [...holders, ...kindsUsed.map((kind) => kind.spec), ...holders.flatMap((spec) => spec.kinds.map((use) => specs.find((s) => s.name === use.module)!)),
-    ...specs.filter((s) => s.name === "machine" && s.file.startsWith("std/"))].reduce((into, s) => modules(s, specs, into), {} as Record<string, Input>);
-  for (const h of held) inputs[reflectFile(h.spec.name)] = { text: h.reflect, key: codeOf(h.reflect) };
-  /** Each rule asked of every declaration in `asks`, including instances with the same value. */
-  const ask = async (asks: { kind: Kind; rule: KindRule; of: Evaluated[] }[]) => {
-    const text = [
-      `module ${ACROSS} {`,
-      ...holders.map((spec, at) => `import ${reflectModule(spec.name)} as I${at} from "./${reflectFile(spec.name).replace(/\.qnt$/, "")}"`),
-      ...kindsUsed.map((kind, at) => `import ${kind.spec.name} as K${at} from "./${kind.spec.name}"`),
-      ...asks.map(({ kind, rule, of }, at) => `pure val ${askedAs(at)} = K${kindsUsed.indexOf(kind)}::${rule.name}(List(${of.map((e) => `I${holders.indexOf(e.spec)}::${e.instance.name}`).join(", ")}))`),
-      `}`,
-      ``,
-    ].join("\n");
-    const { values, carrying } = await evaluated(memory, `${ACROSS}.qnt`, ACROSS, text, inputs, (source, line) => `${specs.find((s) => `${s.name}.qnt` === source)?.file ?? source}:${line + 1}`,
-      (name) => { const { kind, rule } = asks[Number(name.slice(askedAs(0).length - 1))]; return `${rule.name} (${kind.spec.file}:${rule.line}) could not be evaluated on the project's ${rule.of}s`; });
-    return asks.map((_, at) => problems(plain(values[askedAs(at)], carrying)));
-  };
-  const first = await ask(rules);
-  const broke = rules.flatMap((r, at) => (first[at].length ? [{ ...r, problems: first[at] }] : []));
-  if (!broke.length) return found;
-  const without = broke.flatMap((r) => r.of.map((e) => ({ ...r, left: e, of: r.of.filter((other) => other !== e) })));
-  const again = await ask(without);
-  for (const r of broke) for (const problem of r.problems) {
-    const blamed = without.filter((w, at) => w.rule === r.rule && w.kind === r.kind && !again[at].includes(problem)).map((w) => w.left);
-    for (const e of blamed.length ? blamed : r.of) found.set(e.spec.name, [...found.get(e.spec.name) ?? [], broken(e, r.rule, problem, ` beside the project's other ${r.rule.of}s`)]);
+  const byKind = new Map<Kind, typeof rules>();
+  for (const r of rules) byKind.set(r.kind, [...byKind.get(r.kind) ?? [], r]);
+  const stdMachine = specs.filter((s) => s.name === "machine" && s.file.startsWith("std/"));
+  const heldByName = new Map(held.map((h) => [h.spec.name, h]));
+  for (const [kind, kindRules] of byKind) {
+    const holders = [...new Set(kindRules.flatMap(({ of }) => of.map((e) => e.spec)))];
+    const inputs = [...holders, kind.spec, ...holders.flatMap((spec) => spec.kinds.map((use) => specs.find((s) => s.name === use.module)!)),
+      ...stdMachine].reduce((into, s) => modules(s, specs, into), {} as Record<string, Input>);
+    for (const spec of holders) {
+      const h = heldByName.get(spec.name);
+      if (h) inputs[reflectFile(h.spec.name)] = { text: h.reflect, key: codeOf(h.reflect) };
+    }
+    /** Each rule asked of every declaration in `asks`, including instances with the same value. */
+    const ask = async (asks: { kind: Kind; rule: KindRule; of: Evaluated[] }[]) => {
+      const text = [
+        `module ${ACROSS} {`,
+        ...holders.map((spec, at) => `import ${reflectModule(spec.name)} as I${at} from "./${reflectFile(spec.name).replace(/\.qnt$/, "")}"`),
+        `import ${kind.spec.name} as K0 from "./${kind.spec.name}"`,
+        ...asks.map(({ rule, of }, at) => `pure val ${askedAs(at)} = K0::${rule.name}(List(${of.map((e) => `I${holders.indexOf(e.spec)}::${e.instance.name}`).join(", ")}))`),
+        `}`,
+        ``,
+      ].join("\n");
+      const { values, carrying } = await evaluated(memory, `${ACROSS}.qnt`, ACROSS, text, inputs, (source, line) => `${specs.find((s) => `${s.name}.qnt` === source)?.file ?? source}:${line + 1}`,
+        (name) => { const { kind: k, rule } = asks[Number(name.slice(askedAs(0).length - 1))]; return `${rule.name} (${k.spec.file}:${rule.line}) could not be evaluated on the project's ${rule.of}s`; });
+      return asks.map((_, at) => problems(plain(values[askedAs(at)], carrying)));
+    };
+    const first = await ask(kindRules);
+    const broke = kindRules.flatMap((r, at) => (first[at].length ? [{ ...r, problems: first[at] }] : []));
+    if (!broke.length) continue;
+    const without = broke.flatMap((r) => r.of.map((e) => ({ ...r, left: e, of: r.of.filter((other) => other !== e) })));
+    const again = await ask(without);
+    for (const r of broke) for (const problem of r.problems) {
+      const blamed = without.filter((w, at) => w.rule === r.rule && w.kind === r.kind && !again[at].includes(problem)).map((w) => w.left);
+      for (const e of blamed.length ? blamed : r.of) found.set(e.spec.name, [...found.get(e.spec.name) ?? [], broken(e, r.rule, problem, ` beside the project's other ${r.rule.of}s`)]);
+    }
   }
   return found;
 }
