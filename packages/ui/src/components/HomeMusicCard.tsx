@@ -61,17 +61,21 @@ export function HomeMusicCard({
         onClick={onClick}
         className={cn(
           focusRing,
-          "relative block size-full cursor-pointer rounded-card p-0 text-left",
+          "relative flex size-full cursor-pointer flex-col justify-between gap-2 overflow-hidden rounded-card text-left",
+          compact ? "px-5 py-4" : "px-[26px] py-[22px]",
         )}
       >
-        <span className="absolute top-[22px] right-[120px] left-[26px]">
-          <span className="block text-title-sm leading-8 font-bold">{title}</span>
+        <span className={cn("block min-w-0", onTogglePlay ? "pr-[140px]" : "pr-0")}>
+          <span className={cn("block font-bold", compact ? "text-lead leading-7" : "text-title-sm leading-8")}>{title}</span>
           <span className="mt-0.5 block truncate text-body leading-[26px] font-medium text-muted-foreground">{status}</span>
         </span>
         {detail ? (
           <span
             id={detailId}
-            className="absolute right-[22px] bottom-[22px] left-[22px] flex items-center gap-3 rounded-row bg-card/85 px-4 py-3 shadow-tile"
+            className={cn(
+              "mt-auto flex min-w-0 items-center gap-3 rounded-row bg-card/85 shadow-tile",
+              compact ? "px-3.5 py-2.5" : "px-4 py-3",
+            )}
           >
             <Radio aria-hidden size={22} strokeWidth={2} className="shrink-0 text-primary" />
             <span className="truncate text-control leading-6 font-semibold text-foreground">{detail}</span>

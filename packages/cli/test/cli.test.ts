@@ -2965,6 +2965,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(generatedCss).toContain(darkMediaSlice);
       const afterDarkMedia = generatedCss.slice(generatedCss.indexOf(darkMediaSlice) + darkMediaSlice.length);
       expect(afterDarkMedia).toContain(".light {");
+      expect(afterDarkMedia).toContain(".dark {");
       expect(afterDarkMedia).toContain("--shadow-field-focus:");
       expect(afterDarkMedia).toContain("--shadow-field-error:");
       expect(afterDarkMedia).toContain("--shadow-guide-ok:");
@@ -3042,6 +3043,21 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       );
       writeFileSync(path.join(scratch, "prototype/grace.css"), "body { font-family: var(--font-sans); }\n", "utf8");
       writeFileSync(path.join(scratch, "prototype/grace.js"), "const state = { view: 'home' };\n", "utf8");
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree"><script>localStorage.getItem("k")</script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Redesign Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree"><script>localStorage.getItem("k")</script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Full Platform Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree">\n',
+        "utf8",
+      );
 
       const cleanCheck = createRecorder();
       expect(

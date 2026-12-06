@@ -104,7 +104,7 @@ const viewLabels: MailMessageViewLabels = {
   toYou: "To you",
   scam: "Grace thinks this email is a scam. Don’t tap its links.",
   photos: (n) => `${n} photo${n === 1 ? "" : "s"}`,
-  saveAll: "Save all to Files",
+  saveAll: "Save all to Photos",
   failed: "This message couldn’t be opened. Try again.",
   retry: "Try again",
   loading: "Opening the email",
@@ -140,7 +140,7 @@ export type MailMessageViewProps = Omit<AppWindowProps, "title" | "icon" | "nav"
   onDeleteForever?: () => void;
   /** Called with the index of the photo tapped; without it the photos are only shown. */
   onOpenPhoto?: (index: number) => void;
-  /** Saves every photo to Files; without it Save all to Files is not offered. */
+  /** Saves every photo to Photos; without it Save all to Photos is not offered. */
   onSaveAll?: () => void;
   /** Called with the index of the file to open; without it the files offer no Open. */
   onOpenFile?: (index: number) => void;
@@ -150,7 +150,7 @@ export type MailMessageViewProps = Omit<AppWindowProps, "title" | "icon" | "nav"
   onRetry?: () => void;
   /** What a failure says, in place of "This message couldn’t be opened. Try again.". */
   errorLabel?: ReactNode;
-  /** What saving every photo to Files actually did. */
+  /** What saving every photo to Photos actually did. */
   saveAllStatus?: MailSaveStatus;
   /** Tries saving the photos again. */
   onRetrySaveAll?: () => void;
