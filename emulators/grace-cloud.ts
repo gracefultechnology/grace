@@ -472,7 +472,11 @@ function handleSessionAndDeviceAuthRoutes(
   if (req.method === "GET" && req.pathname === "/api/v1/user") {
     const session = resolveSession(req, state);
     if (!session) {
-      jsonReply(req, res, 401, { error: "authentication_required" });
+      jsonReply(req, res, 401, {
+        error: "authentication_required",
+        errorDescription: "Sign in required.",
+        retryable: false,
+      });
       return true;
     }
     jsonReply(req, res, 200, {
