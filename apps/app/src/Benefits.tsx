@@ -11,7 +11,7 @@ import {
 import { Alert, AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Check, ExternalLink, FileCheck2, HelpCircle, ShieldCheck } from "lucide-react";
 import { type ComponentProps, useState } from "react";
-import { useCarePlatform, useCarePlatformActions } from "./useApp.ts";
+import { useCarePlatform, useCarePlatformActions, useWorkspaceActions } from "./useApp.ts";
 
 type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
 
@@ -149,6 +149,7 @@ function ProgramDetailView({
   onClose: () => void;
 }) {
   const { run } = useCarePlatformActions();
+  const { send } = useWorkspaceActions();
   const screening = screenBenefitOf(benefits, program.id);
   const badge = screeningLabel(screening);
   const existingCase = benefits.cases.find((c) => c.program === program.id && c.phase !== "Withdrawn");
@@ -174,7 +175,18 @@ function ProgramDetailView({
             </PageText>
             <div className="flex flex-wrap gap-3">
               {existingCase.phase === "Ready" && program.channel === "Online" ? (
-                <Button variant="prominent" size="pill" onClick={() => void run((care) => care.openBenefitAgencySite(existingCase.caseId))}>
+                <Button
+                  variant="prominent"
+                  size="pill"
+                  onClick={() => {
+                    void run((care) => care.openBenefitAgencySite(existingCase.caseId));
+                    if (program.origin) {
+                      void send({ type: "visit", destination: "Browser" }).then(() =>
+                        send({ type: "changePage", browserInput: { tag: "Navigate", url: program.origin } }),
+                      );
+                    }
+                  }}
+                >
                   <ExternalLink size={22} aria-hidden />
                   Go to {hostLabel}
                 </Button>

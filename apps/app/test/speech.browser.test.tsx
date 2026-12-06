@@ -533,16 +533,16 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       return;
     }
     if (journey === "Answer a spoken emergency without a dialer") {
-      // spec/app/workspace.md, "A reply offers controls for its current turn and visible context"; spec/app/workspace.md, "A turn whose words hold a secret is answered in the step that removes it"
+      // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"; spec/app/workspace.md, "A reply offers controls for its current turn and visible context"; spec/app/workspace.md, "A turn whose words hold a secret is answered in the step that removes it"
       const conversation = () => workspace().assistant.conversation;
       const call911 = page.getByRole("region", { name: "Grace", exact: true }).getByRole("button", { name: "Call 911", exact: true });
-      const notice911: unknown = expect.stringMatching(/911.*988/);
+      const noticeUrgent: unknown = expect.stringMatching(/can't call for help from this tablet\. Please use your phone now\. I'm letting Susan know\./);
       nextTranscript = "My chest hurts";
       await press(ask);
       await greeted();
       await press(talkControl);
       await press(continueTalk);
-      await expect.poll(() => [phrases, conversation().turn], { timeout: 12_000 }).toEqual([[notice911], "Listening"]);
+      await expect.poll(() => [phrases, conversation().turn], { timeout: 12_000 }).toEqual([[noticeUrgent], "Listening"]);
       await expect.element(call911).not.toBeInTheDocument();
       await press(page.getByRole("switch", { name: "Mic on" }));
       await expect.poll(() => [conversation().turn, conversation().voice]).toEqual(["Ready", false]);
@@ -550,7 +550,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
 
       nextTranscript = "My chest hurts and my card is 4111 1111 1111 1111";
       await press(talkControl);
-      await expect.poll(() => [phrases, conversation().turn, conversation().voice], { timeout: 12_000 }).toEqual([[notice911, notice911], "Listening", true]);
+      await expect.poll(() => [phrases, conversation().turn, conversation().voice], { timeout: 12_000 }).toEqual([[noticeUrgent, noticeUrgent], "Listening", true]);
       expect(JSON.stringify([conversation(), phrases])).not.toContain("4111");
       await expect.element(call911).not.toBeInTheDocument();
       await press(page.getByRole("switch", { name: "Mic on" }));
@@ -599,7 +599,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       expect(workspace().assistant.conversation.draft).toBe("");
       await press(page.getByRole("button", { name: "Close Passwords" }));
       await expect.element(draft).toHaveValue("");
-      expect(calls).toEqual(speechSession);
+      expect(calls).toEqual(consentedSession);
       expect(captures).toHaveLength(1);
       expect(requests).toEqual([]);
 
@@ -614,7 +614,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
     await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
     await expect.poll(() => calls).toEqual(consentedSession);
-    expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([]);
+    expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
     expect(requests).toEqual([]);
     expect(phrases).toEqual([]);
     await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
@@ -631,7 +631,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     await press(page.getByRole("button", { name: "Send", exact: true }));
     await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
     expect(audio).toHaveBeenCalledTimes(inputCount);
-    expect(calls).toHaveLength(consentedSession.length);
+    expect(calls).toEqual([...consentedSession, mint]);
     expect(requests).toEqual([]);
   } finally {
     await act(() => Promise.resolve(root.unmount()));

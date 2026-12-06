@@ -174,9 +174,6 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
               <PageText tone="secondary">Your camera will turn on as soon as they answer.</PageText>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
-              <Button variant="prominent" size="pill" onClick={() => void run((care) => care.connectCurrentCall())}>
-                Answer preview
-              </Button>
               <Button variant="destructive" size="pill" onClick={() => void run((care) => care.cancelCall())}>
                 <PhoneOff size={22} aria-hidden />
                 Cancel call

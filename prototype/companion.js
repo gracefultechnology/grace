@@ -59,12 +59,11 @@
   ];
 
   const ROUTE_CHIPS = [
-    { hash: "today", label: "#today" },
+    { hash: "home", label: "#home" },
     { hash: "calendar", label: "#calendar" },
-    { hash: "services", label: "#services" },
+    { hash: "people", label: "#people" },
     { hash: "approvals", label: "#approvals" },
     { hash: "benefits", label: "#benefits" },
-    { hash: "help", label: "#help" },
     { hash: "mirror", label: "#mirror" },
     { hash: "vault", label: "#vault" },
     { hash: "dark", label: "#dark" },
@@ -73,10 +72,11 @@
   function createInitialState() {
     return {
       dark: false,
-      tab: "today",
+      tab: "home",
+      homeSub: "today",
       servicesSub: "approvals",
       benefitsSub: "programs",
-      vaultSub: "passwords",
+      vaultSub: "circle",
       seniorName: "Margaret",
       careMode: "SharedCare",
       quietHours: false,
@@ -359,26 +359,36 @@
         S.dark = true;
       } else if (part === "light") {
         S.dark = false;
-      } else if (part === "today") {
-        S.tab = "today";
+      } else if (part === "home" || part === "today") {
+        S.tab = "home";
+        S.homeSub = "today";
       } else if (part === "calendar") {
         S.tab = "calendar";
       } else if (part === "services") {
-        S.tab = "services";
+        S.tab = "home";
+        S.homeSub = "services";
       } else if (part === "approvals") {
-        S.tab = "services";
+        S.tab = "home";
+        S.homeSub = "services";
         S.servicesSub = "approvals";
       } else if (part === "benefits") {
-        S.tab = "services";
+        S.tab = "home";
+        S.homeSub = "services";
         S.servicesSub = "benefits";
       } else if (part === "help") {
-        S.tab = "help";
+        S.tab = "home";
+        S.homeSub = "help";
       } else if (part === "mirror") {
-        S.tab = "help";
+        S.tab = "home";
+        S.homeSub = "help";
         S.remote.active = true;
         S.remote.biometricVerified = true;
+      } else if (part === "people") {
+        S.tab = "people";
+        S.vaultSub = "circle";
       } else if (part === "vault") {
-        S.tab = "vault";
+        S.tab = "people";
+        S.vaultSub = "passwords";
       }
     }
   }
@@ -396,13 +406,27 @@
   }
 
   function tabBadges() {
+    const pendingApprovals = S.approvals.filter((a) => a.status === "pending").length;
     return {
-      today: S.tablet.stuckTask ? 1 : 0,
+      home: (S.tablet.stuckTask ? 1 : 0) + pendingApprovals + (S.remote.active ? 1 : 0),
       calendar: 0,
-      services: S.approvals.filter((a) => a.status === "pending").length,
-      help: S.remote.active ? 1 : 0,
-      vault: S.passwords.filter((p) => p.needsRotation).length + S.documents.filter((d) => d.quarantined).length,
+      people: S.passwords.filter((p) => p.needsRotation).length + S.documents.filter((d) => d.quarantined).length,
     };
+  }
+
+  function renderHomeTab() {
+    const pendingCount = S.approvals.filter((a) => a.status === "pending").length;
+    return `
+      <div data-proto-id="tab-home" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="p-seg" role="group" aria-label="Home sections" data-proto-id="home-subtabs">
+          <button type="button" class="p-seg-btn ${S.homeSub === "today" ? "active" : ""}" aria-pressed="${S.homeSub === "today"}" data-act="home-sub" data-sub="today" data-proto-id="sub-today">Today</button>
+          <button type="button" class="p-seg-btn ${S.homeSub === "services" ? "active" : ""}" aria-pressed="${S.homeSub === "services"}" data-act="home-sub" data-sub="services" data-proto-id="sub-services">Services (${pendingCount})</button>
+          <button type="button" class="p-seg-btn ${S.homeSub === "help" ? "active" : ""}" aria-pressed="${S.homeSub === "help"}" data-act="home-sub" data-sub="help" data-proto-id="sub-help">Help${S.remote.active ? " · Live" : ""}</button>
+        </div>
+
+        ${S.homeSub === "today" ? renderTodayTab() : S.homeSub === "services" ? renderServicesTab() : renderHelpTab()}
+      </div>
+    `;
   }
 
   function renderTodayTab() {
@@ -1086,11 +1110,9 @@
   function renderTabBar() {
     const badges = tabBadges();
     const tabs = [
-      { id: "today", label: "Today", icon: "sun" },
+      { id: "home", label: "Home", icon: "sun" },
       { id: "calendar", label: "Calendar", icon: "calendar" },
-      { id: "services", label: "Services", icon: "bag" },
-      { id: "help", label: "Help", icon: "monitor" },
-      { id: "vault", label: "Vault", icon: "shield" },
+      { id: "people", label: "People", icon: "users" },
     ];
     return `
       <div class="c-tabbar-wrap">
@@ -1119,10 +1141,11 @@
     bar.innerHTML = ROUTE_CHIPS.map((c) => {
       const isActive =
         (c.hash === "dark" && S.dark) ||
-        (c.hash === "mirror" && S.tab === "help" && S.remote.active) ||
-        (c.hash === "approvals" && S.tab === "services" && S.servicesSub === "approvals") ||
-        (c.hash === "benefits" && S.tab === "services" && S.servicesSub === "benefits") ||
-        (c.hash === S.tab && !["mirror", "approvals", "benefits", "dark"].includes(c.hash));
+        (c.hash === "mirror" && S.tab === "home" && S.homeSub === "help" && S.remote.active) ||
+        (c.hash === "approvals" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "approvals") ||
+        (c.hash === "benefits" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "benefits") ||
+        (c.hash === "vault" && S.tab === "people" && S.vaultSub === "passwords") ||
+        (c.hash === S.tab && !["mirror", "approvals", "benefits", "vault", "dark"].includes(c.hash));
       return `<button type="button" class="c-route-chip ${isActive ? "active" : ""}" data-act="jump-route" data-route="${c.hash}" data-proto-id="route-${c.hash}">${c.label}</button>`;
     }).join("");
   }
@@ -1146,10 +1169,8 @@
     screen.classList.toggle("light", !S.dark);
 
     const content =
-      S.tab === "today" ? renderTodayTab()
+      S.tab === "home" ? renderHomeTab()
       : S.tab === "calendar" ? renderCalendarTab()
-      : S.tab === "services" ? renderServicesTab()
-      : S.tab === "help" ? renderHelpTab()
       : renderVaultTab();
 
     screen.innerHTML = `
@@ -1215,8 +1236,15 @@
       return;
     }
 
+    if (act === "home-sub") {
+      S.homeSub = target.dataset.sub;
+      render();
+      return;
+    }
+
     if (act === "open-mirror-now") {
-      S.tab = "help";
+      S.tab = "home";
+      S.homeSub = "help";
       S.remote.active = true;
       S.remote.biometricVerified = true;
       appendAudit("Anna", "RemoteControl", "Launched Co-Pilot screen help from stuck-task nudge");

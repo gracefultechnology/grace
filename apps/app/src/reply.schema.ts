@@ -30,17 +30,39 @@ const careActions = [
   action("morningCheckIn", { mood: Schema.Literals(["Feeling Well", "A Little Tired", "Need Check-In"]) }),
   action("approveRemoteHelp", {}),
   action("stopRemoteSharing", {}),
+  action("playMusic", { station: Words }),
+  action("placeCall", { callee: Words }),
+  action("reportHomeHazard", { hazard: Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"]) }),
+  action("askSusanForHelp", {}),
+  action("addReminder", {
+    title: Words,
+    category: Schema.optionalKey(Schema.Literals(["Medicine", "Water", "Meal", "Walk", "Custom"])),
+    timeLabel: Schema.optionalKey(Words),
+    recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
+    tellFamily: Schema.optionalKey(Schema.Boolean),
+  }),
 ] as const
 
 export type CareAction = (typeof careActions)[number]["Type"]
 
 export const tapOnlyCareActions = [
   "approveRemoteHelp",
+  "placeCall",
 ] as const satisfies readonly CareAction["kind"][]
 
 export const Action = Schema.Union([
-  action("open", { surface: of<Surface>()(["Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings"]) }),
-  action("showSetting", { page: of<SettingsPage>()(["TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings", "EmailCalendarSettings", "AboutSettings"]) }),
+  action("open", {
+    surface: of<Surface>()([
+      "Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings",
+      "VideoCalling", "Reminders", "Music", "Videos", "Benefits", "Rides", "Delivery", "Services", "Passwords",
+    ]),
+  }),
+  action("showSetting", {
+    page: of<SettingsPage>()([
+      "TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings",
+      "EmailCalendarSettings", "PeopleWhoHelpSettings", "RememberedSettings", "AboutSettings",
+    ]),
+  }),
   action("setTextSize", { size: of<TextSize>()(["Smaller", "StandardText", "Larger", "Largest"]) }),
   action("setPace", { pace: of<Pace>()(["Slower", "Normal", "Faster"]) }),
   action("setVolume", { volume: Schema.Int }),

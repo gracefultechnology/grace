@@ -744,7 +744,11 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
 
   const breachAudited = try Deferred.make<string>()
   const enclave = createEnclaveClient("https://enclave.grace.test", async (_input, init) => {
-    const sent = typeof init?.body === "string" ? init.body : ""
+    const sent = typeof init?.body === "string"
+      ? init.body
+      : init?.body instanceof Uint8Array
+        ? new TextDecoder().decode(init.body)
+        : ""
     if (sent.includes("tablet_remote_kill_sla_breach_HardwareVolumeChord1s")) Deferred.doneUnsafe(breachAudited, Effect.succeed(sent))
     return accountReadResponse(200, JSON.stringify({ ok: true }))
   })

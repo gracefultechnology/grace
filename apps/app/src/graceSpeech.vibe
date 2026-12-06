@@ -9,7 +9,7 @@ import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPassword
 import { Conversation, noInternetText, tellNoInternet } from "./conversation.vibe"
 import { resolveApiOrigin } from "./graceAccount.vibe"
 import { echoes, spokenAnswer } from "./heard.ts"
-import { gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
+import { cancelBrowserSpeech, gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speakBrowserText, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
 import { Passwords } from "./passwords.vibe"
 import { CarePlatform, isRemoteSessionStoppable } from "./carePlatform.vibe"
 import { withhold } from "./private.ts"
@@ -93,6 +93,8 @@ export service SpeechActions {
   readonly heard: SubscriptionRef.SubscriptionRef<Heard>
   readonly spoken: SubscriptionRef.SubscriptionRef<Spoken>
   setUpWake(acknowledged?: VoiceNotice): (VoiceNotice | undefined)!!
+  readAloud(text: string): boolean!!
+  stopReadAloud(): void!!
 }
 
 // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
@@ -789,6 +791,23 @@ function wakeUpdates(wake: WakePort, workspace: Workspaces.Shape, care: CarePlat
   ], { concurrency: "unbounded" })
 }
 
+function createReadAloudControls(workspace: Workspaces.Shape) {
+  effect function stopReadAloud() {
+    Effect.try(cancelBrowserSpeech) catch () => undefined
+  }
+  effect function readAloud(text: string) {
+    const trimmed = text.trim()
+    if (!trimmed) return false
+    const prefs = (try workspace.get()).preferences.session
+    const volume = outputVolume(prefs)
+    if (volume <= 0) return false
+    try stopReadAloud()
+    const rate = prefs.pace === "Slower" ? 0.85 : prefs.pace === "Faster" ? 1.15 : 1
+    return Effect.try(() => speakBrowserText(trimmed, volume, rate)) catch () => false
+  }
+  return { readAloud, stopReadAloud }
+}
+
 export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(SpeechActions, effect {
   const workspace = try Workspaces
   const setup = try Setup
@@ -1025,9 +1044,13 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   try fork.scoped watchConnection(workspace, said, cutOff, micLost)
   try fork.scoped watchReturn(workspace, replies, cutOff, micLost, listen())
   if (native) try fork.scoped keepSpeechReady(workspace)
+  const { readAloud, stopReadAloud } = createReadAloudControls(workspace)
+  try addFinalizer(() => stopReadAloud())
   return {
     wakeStatus, heard, spoken,
     talk: (acknowledged) => listen(acknowledged),
     setUpWake: (acknowledged) => setUpWakeWithNotice(wake, wakeStatus, opening, updateWakeStatus, syncWake, acknowledged),
+    readAloud,
+    stopReadAloud,
   }
 })

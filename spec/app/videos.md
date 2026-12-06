@@ -200,3 +200,10 @@ pure val idValues = Set("clip", "clip2", "show", "missing")
 pure val playingValues = Set(true, false)
 pure val showValues = Set({ id: "show", title: "Lawrence Welk", addedBy: "Susan" }, { id: "show2", title: "Nature", addedBy: "" })
 ```
+
+### Grace's video action binds only the viewer-admitted play step
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val playVideoAction: AgentAction = { name: "playVideo", machine: reflected, does: "playVideo", as: senderName(Viewer), irreversible: false }
+```

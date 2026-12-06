@@ -492,7 +492,7 @@ effect function performDirectAction(deps: {
   readonly nativePage: Option.Option<NativePage.Shape>
   readonly sent: <A, E>(action: A!E) => Outcome!!
 }): (Done | undefined)!! {
-  const { action, s, request, stamp, workspace, shelf, files, nativePage, sent } = deps
+  const { action, s, request, stamp, workspace, shelf, files, sent } = deps
   if (action.kind === "findFile") {
     if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
     if (Option.isNone(files)) return { outcome: "NotYetAvailable", showsEmail: false }
@@ -680,9 +680,8 @@ export const agent = Layer.effect(Agent, effect {
     const planned = careStep(action, try care.snapshot())
     if (!planned.available) return "OwnerRefused"
     if (planned.openSurface) {
-      const visited = try run(visitSteps("Home", s.workspace))
+      const visited = try run(visitSteps(planned.surface, s.workspace))
       if (visited !== "Applied") return visited
-      try care.openServiceSurface(planned.surface)
     }
     const after = try planned.run(care)
     return after.lastNotice === null ? "Applied" : "OwnerRefused"

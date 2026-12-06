@@ -53,6 +53,7 @@ import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { IncomingCallOverlay } from "./VideoCalling.tsx";
+import { RadioAudioPlayer } from "./Music.tsx";
 import { homePhotosHint, homePhotosStatus, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   NoticeLayerContext,
@@ -102,7 +103,6 @@ import {
 import type { GraceHand } from "./walkthrough.vibe";
 import { site } from "./origin.ts";
 
-const LazyCareSurfaceOverlay = lazy(() => import("./CareSurfaces.tsx").then((module) => ({ default: module.CareSurfaceOverlay })));
 const LazyVideoCalling = lazy(() => import("./VideoCalling.tsx").then((module) => ({ default: module.VideoCalling })));
 const LazyReminders = lazy(() => import("./Reminders.tsx").then((module) => ({ default: module.Reminders })));
 const LazyMusic = lazy(() => import("./Music.tsx").then((module) => ({ default: module.Music })));
@@ -311,7 +311,6 @@ const selectCanMuteToggle = (w: Workspace | undefined) =>
 const selectCanVisitHome = (w: Workspace | undefined) =>
   w !== undefined && enabled(w, visitHome, "Person");
 
-const selectCareSurfaceOpen = (snapshot: CarePlatformSnapshot) => snapshot.activeSurface !== null;
 const selectRailCallLive = (snapshot: CarePlatformSnapshot) =>
   snapshot.remote.phase === "Live" ? activeCallNameOf(snapshot) : null;
 
@@ -393,7 +392,6 @@ function railWifi(connectivity: Connectivity, bars: number | undefined): { icon:
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"
 function RailSection({ onGoHome }: { onGoHome: () => void }) {
   const slice = useWorkspaceSelector(selectRailSlice, sameOptionalSlice);
-  const careSurfaceOpen = useCarePlatformSelector(selectCareSurfaceOpen);
   const liveCallName = useCarePlatformSelector(selectRailCallLive);
   const now = useMinute();
   const battery = useBattery();
@@ -444,7 +442,7 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
             if (slice.canOpenGrace) void send(openGraceEvent);
             else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
           }} />}>
-        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home" && !careSurfaceOpen} disabled={!slice.canHome} onClick={onGoHome} />
+        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} onClick={onGoHome} />
         <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
       {popoverOpen && (
@@ -984,8 +982,6 @@ function RemoteApprovalOverlay() {
   );
 }
 
-const selectActiveSurfaceCare = (snapshot: CarePlatformSnapshot) => snapshot.activeSurface;
-
 const surfaceFallback = (
   <div role="status" className="flex h-full w-full items-center justify-center rounded-window bg-card">
     <Spinner size="lg" label="Opening" />
@@ -994,20 +990,10 @@ const surfaceFallback = (
 
 function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleeping }: { surface: Surface; top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean }) {
   const owner = useSetupSelector(selectOwner);
-  const activeSurface = useCarePlatformSelector(selectActiveSurfaceCare);
   if (sleeping && surface !== "Browser") return null;
   const ours = owner === "Ours";
   const boxStyle = { top, bottom, contain: "layout style" } as const;
   if (surface === "Home") {
-    if (activeSurface !== null) {
-      return (
-        <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}>
-          <Suspense fallback={surfaceFallback}>
-            <LazyCareSurfaceOverlay surface={activeSurface} covered={covered} />
-          </Suspense>
-        </OverPage>
-      );
-    }
     return <HomeSurface top={top} bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} />;
   }
   return (
@@ -1105,8 +1091,6 @@ function Screen() {
   }, []);
   const goHome = useCallback(() => {
     const actions = workspaceActionsFor(runtime);
-    const care = carePlatformActionsFor(runtime);
-    if (care.current().activeSurface !== null) void care.run((service) => service.closeServiceSurface());
     if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
   }, [runtime]);
   const bindKeys = useCallback((element: HTMLDivElement | null) => {
@@ -1150,11 +1134,6 @@ function Screen() {
         void actions.send(backEvents[action]);
         return;
       }
-      if (now.device.surface === "Home" && care.current().activeSurface !== null) {
-        event.preventDefault();
-        void care.run((service) => service.closeServiceSurface());
-        return;
-      }
       if (action === "Unconsumed") return;
       event.preventDefault();
       void actions.send(backEvents[action]);
@@ -1190,6 +1169,7 @@ function Screen() {
         <div className="contents" {...under(remoteApprovalOpen)}>
           {slice.sleeping && <SleepOverlay />}
         </div>
+        <RadioAudioPlayer />
         <IncomingCallOverlay />
         <ActiveHazardSheet />
         <RemoteApprovalOverlay />
