@@ -1,4 +1,5 @@
 // spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 11 registered Capacitor plugins"; spec/kinds/nativeBridge.md, "A native call's sender is admitted by its step's guard, or empty where it drives no step or its machine names no sender"
+import { Capacitor } from "@capacitor/core"
 import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
 import { instances as calendarViewInstances } from "../../gen/app__calendarView.effect.vibe"
 import { instances as conversationInstances } from "../../gen/app__conversation.effect.vibe"
@@ -9,8 +10,9 @@ import { instances as setupInstances } from "../../gen/app__setup.effect.vibe"
 import { instances as shellInstances } from "../../gen/app__shell.effect.vibe"
 import { instances as surfaceInstances } from "../../gen/app__surface.effect.vibe"
 import { instances as wakeInstances } from "../../gen/app__wake.effect.vibe"
+import { hasDesktopHost } from "../accountPlugin.ts"
 
-type NativePlatform = "Ios" | "Android" | "Desktop" | "Web"
+export type NativePlatform = "Ios" | "Android" | "Desktop" | "Web"
 type NativePermission = "Camera" | "Location" | "Biometrics" | "Push" | "Filesystem" | "Keychain" | "Network" | "None"
 
 interface NativeCallInstance {
@@ -25,20 +27,28 @@ interface NativeCallInstance {
 
 type Sends<I extends NativeCallInstance, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
 
+export function nativePlatformFor(callSpec: NativeCallInstance): NativePlatform {
+  if (Capacitor.isNativePlatform()) return Capacitor.getPlatform() === "ios" ? "Ios" : "Android"
+  if (hasDesktopHost()) return "Desktop"
+  return callSpec.platforms[0] ?? "Web"
+}
+
 export effect function invokeNativeCall<
   I extends NativeCallInstance,
   Ev extends { readonly type: string },
   Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>,
   Out,
-  Failure,
-  Needs,
+  CallFailure,
+  SendFailure,
+  CallNeeds,
+  SendNeeds,
 >(
   bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
-  call: () => Out!Failure!Needs,
+  call: () => Out!CallFailure!CallNeeds,
   toEvent: (result: Out, type: I["does"]) => Sends<I, Ev>,
   by: Sender<I["as"]>,
-  send: (event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Failure!Needs,
-): { readonly result: Out; readonly proof: Proof }!Failure!Needs {
+  send: (event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!SendFailure!SendNeeds,
+): { readonly result: Out; readonly proof: Proof }!(CallFailure | SendFailure)!(CallNeeds | SendNeeds) {
   const result = try call()
   const event = toEvent(result, bound.instance.does)
   const proof = try send(event, by)
@@ -46,8 +56,8 @@ export effect function invokeNativeCall<
   return { result, proof }
 }
 
-export effect function queryNativeCall<
-  I extends NativeCallInstance & { readonly does: "" },
+export effect function runNativeCall<
+  I extends NativeCallInstance,
   Out,
   Failure,
   Needs,
@@ -59,6 +69,17 @@ export effect function queryNativeCall<
   if (!callSpec.platforms.includes(platform)) return undefined
   return try invoke()
 }
+
+export const queryNativeCall = <
+  I extends NativeCallInstance & { readonly does: "" },
+  Out,
+  Failure,
+  Needs,
+>(
+  callSpec: I,
+  platform: NativePlatform,
+  invoke: () => Out!Failure!Needs,
+): (Out | undefined)!Failure!Needs => runNativeCall(callSpec, platform, invoke)
 
 export const nativeBridgeCalls: readonly NativeCallInstance[] = [
   ...setupInstances.NativeCall,

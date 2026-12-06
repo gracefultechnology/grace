@@ -11,6 +11,18 @@ interface AgentActionInstance {
 
 type Sends<I extends AgentActionInstance, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
 
+effect function fileActionReceipt<
+  I extends AgentActionInstance,
+  Ev extends { readonly type: string },
+  Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>,
+>(
+  bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
+  proof: Proof,
+): Proof!! {
+  try Effect.orDie(Effect.try({ try: () => bound.receipt(bound.instance.name, proof), catch: (e) => e }))
+  return proof
+}
+
 export effect function dispatchAgentAction<
   I extends AgentActionInstance,
   Ev extends { readonly type: string },
@@ -23,10 +35,16 @@ export effect function dispatchAgentAction<
   by: Sender<I["as"]>,
   send: (event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Failure!Needs,
 ): Proof!Failure!Needs {
-  const proof = try send(event, by)
-  try Effect.orDie(Effect.try({ try: () => bound.receipt(bound.instance.name, proof), catch: (e) => e }))
-  return proof
+  return try fileActionReceipt(bound, try send(event, by))
 }
+
+type UnownedAction = AgentActionInstance & { readonly as: "" }
+
+export const dispatchUnownedAgentAction = <I extends UnownedAction, Ev extends { readonly type: string }, Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>, Failure, Needs>(
+  bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
+  event: Sends<I, Ev>,
+  send: (event: Sends<I, Ev>) => Proof!Failure!Needs,
+): Proof!Failure!Needs => Effect.flatMap(send(event), (proof) => fileActionReceipt(bound, proof))
 
 export function workspaceStep<
   I extends AgentActionInstance,

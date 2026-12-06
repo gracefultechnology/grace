@@ -31,7 +31,7 @@ const tones = [1, 2, 3, 4, 5, 6] as const;
 const toneOf = (key: string) => tones[[...key.trim().toLowerCase()].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 0) % tones.length];
 
 function statusOf(m: Mailbox): MailSendStatus {
-  if (m.sendStatus === "Sent" && !m.sendResultSaved) return "saveFailed";
+  if ((m.sendStatus === "Sent" || m.sendStatus === "SendFailed") && !m.sendResultSaved) return "saveFailed";
   return m.sendStatus === "Reviewing" && m.approvedRevision === m.revision ? "sending" : sending[m.sendStatus];
 }
 

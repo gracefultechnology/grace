@@ -8,8 +8,11 @@ import {
   validDeviceCallbackCode,
 } from "./accountAuth.egress.vibe"
 import {
+  graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
   type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
+import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
+import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { checkoutFromResponse, snapshotFromResponse, type BillingSnapshot } from "@elizaos/cloud"
 import { accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
@@ -327,9 +330,13 @@ effect function tabletDetails(plugin: AccountBridge, lease: MailLeaseUpgradePhas
   } catch () => ({ tag: "TabletAccountUnavailable" })
 }
 
-effect function readDevice(plugin: AccountBridge | undefined): GraceAccount!unknown {
+effect function readDeviceAccount(plugin: AccountBridge | undefined): GraceAccount!unknown {
   if (plugin === undefined) throw new AccountRequestFailed()
-  const status: unknown = try timeout(tryPromise(() => plugin.status()), "5 seconds")
+  const status: unknown = try runNativeCall(
+    graceAccountStatusCall.instance,
+    nativePlatformFor(graceAccountStatusCall.instance),
+    () => timeout(tryPromise(() => plugin.status()), "5 seconds"),
+  )
   const result = try Schema.decodeUnknownEffect(DeviceAccountStatus)(status)
   if (result.mailLease !== undefined) {
     if (result.kind !== "signedIn" || result.legacySignInNeedsCleanup === true || result.mailLeaseUpgrade !== undefined) throw new AccountRequestFailed()
@@ -356,6 +363,20 @@ effect function readDevice(plugin: AccountBridge | undefined): GraceAccount!unkn
   return tabletAccount({ tag: "LeaseUpgradeNotRequired" }, try tabletDetails(plugin, { tag: "LeaseUpgradeNotRequired" }))
 }
 
+effect function readTabletGoogleFor(native: boolean, plugin: AccountBridge | undefined, owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>) {
+  const read = native ? plugin?.readGoogle?.bind(plugin) : undefined
+  if (read === undefined) throw new AccountRequestFailed()
+  const raw = try queryNativeCall(
+    graceAccountReadGoogleCall.instance,
+    nativePlatformFor(graceAccountReadGoogleCall.instance),
+    () => tryPromise(() => read({ ...owner, route, query })),
+  )
+  if (raw === undefined) throw new AccountRequestFailed()
+  const { status, body } = try Schema.decodeUnknownEffect(DeviceResponse)(raw)
+  return try Effect.try(() => accountReadResponse(status, body))
+}
+
+
 export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin: AccountBridge | undefined = activeAccountPlugin()) => Layer.effect(AccountActions, effect {
   const setup = try Setup
   const workspace = try Workspaces
@@ -371,16 +392,12 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     setup.send({ type: "reportTabletSignIn", waiting: false }) catch () => undefined
   }
 
-  effect function readTabletGoogle(owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>) {
-    const read = native ? plugin?.readGoogle?.bind(plugin) : undefined
-    if (read === undefined) throw new AccountRequestFailed()
-    const { status, body } = try Schema.decodeUnknownEffect(DeviceResponse)(try tryPromise(() => read({ ...owner, route, query })))
-    return try Effect.try(() => accountReadResponse(status, body))
-  }
+  const readTabletGoogle = (owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>) =>
+    readTabletGoogleFor(native, plugin, owner, route, query)
 
   effect function refresh(confirmedLogout = false) {
     const account: GraceAccount = native
-      ? (readDevice(plugin) catch () => ({ tag: "AccountUnavailable" } as const))
+      ? (readDeviceAccount(plugin) catch () => ({ tag: "AccountUnavailable" } as const))
       : skipUnconfiguredPreviewSession
         ? ({ tag: "AccountUnavailable" } as const)
         : (readAccount(setup, confirmedLogout) catch () => ({ tag: "AccountUnavailable" } as const))
@@ -404,7 +421,11 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     if (operation.kind === "refresh") return (try refresh()).tag !== "AccountUnavailable"
     if (operation.kind === "cleanupLegacySignIn") {
       if (!native || plugin === undefined || !mayCleanupLegacySignIn(try refresh())) return false
-      try tryPromise(() => plugin.cleanupLegacySignIn())
+      try runNativeCall(
+        graceAccountCleanupLegacyCall.instance,
+        nativePlatformFor(graceAccountCleanupLegacyCall.instance),
+        () => tryPromise(() => plugin.cleanupLegacySignIn()),
+      )
       return (try refresh()).tag === "GraceDeviceSignedOut"
     }
     if (native) {
@@ -416,7 +437,11 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
         return true
       }
       const current = try refresh()
-      if (operation.kind === "signIn" && mayStartGoogleSignIn("TabletGoogleEntry", "AndroidGooglePicker", current)) return Effect.as(tryPromise(() => plugin.beginSignIn()), true) catch effect () => {
+      if (operation.kind === "signIn" && mayStartGoogleSignIn("TabletGoogleEntry", "AndroidGooglePicker", current)) return Effect.as(queryNativeCall(
+        graceAccountBeginSignInCall.instance,
+        nativePlatformFor(graceAccountBeginSignInCall.instance),
+        () => tryPromise(() => plugin.beginSignIn()),
+      ), true) catch effect () => {
         try refresh()
         return false
       }
@@ -425,7 +450,12 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
         if (operation.kind === "sendCode") {
           const send = plugin.sendSignInCode?.bind(plugin)
           if (send === undefined) return false
-          try Schema.decodeUnknownEffect(TabletCodeSent)(try tryPromise(() => send({ address: operation.address })))
+          const sent = try queryNativeCall(
+            graceAccountSendSignInCodeCall.instance,
+            nativePlatformFor(graceAccountSendSignInCodeCall.instance),
+            () => tryPromise(() => send({ address: operation.address })),
+          )
+          try Schema.decodeUnknownEffect(TabletCodeSent)(sent)
           return true
         }
         const reply = try sendTabletCodeVerify(plugin, operation.address, operation.code)
@@ -442,13 +472,21 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
         if (operation.kind === "connectGoogle") {
           const connect = plugin.connectGoogle?.bind(plugin)
           if (connect === undefined) return false
-          const reply = try tryPromise(() => connect({ accountId, ...googlePermissions }))
+          const reply = try runNativeCall(
+            graceAccountConnectGoogleCall.instance,
+            nativePlatformFor(graceAccountConnectGoogleCall.instance),
+            () => tryPromise(() => connect({ accountId, ...googlePermissions })),
+          )
           const consent = try Schema.decodeUnknownEffect(TabletConsent)(reply)
           if (consent.kind === "cancelled") return true
         } else {
           const disconnect = plugin.disconnectGoogle?.bind(plugin)
           if (disconnect === undefined || link.tag !== "GoogleLinkConnected") return false
-          try tryPromise(() => disconnect({ accountId }))
+          try runNativeCall(
+            graceAccountDisconnectGoogleCall.instance,
+            nativePlatformFor(graceAccountDisconnectGoogleCall.instance),
+            () => tryPromise(() => disconnect({ accountId })),
+          )
         }
         const refreshed = accountDetails(try refresh())
         if (refreshed.tag !== "TabletAccountKnown" || refreshed.accountId !== accountId) return false
@@ -465,7 +503,11 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
         return details.tag === "TabletAccountKnown" && details.accountId === accountId && hasActiveSubscription(refreshed)
       }
       if (operation.kind === "signOut") {
-        try tryPromise(() => plugin.signOut())
+        try runNativeCall(
+          graceAccountSignOutCall.instance,
+          nativePlatformFor(graceAccountSignOutCall.instance),
+          () => tryPromise(() => plugin.signOut()),
+        )
         return (try refresh()).tag === "GraceDeviceSignedOut"
       }
       return false
@@ -548,7 +590,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
   const privacy = activePrivateView()
   if (privacy !== undefined) {
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, (w) => accountDetailsShown(w.device))),
-      effect (active: boolean) => { tryPromise(() => privacy.protect({ view: "account", active })) catch effect (cause) => try logWarning(active ? "Account page shown with captures allowed" : "Captures still blocked after leaving the Account page", cause) })
+      effect (active: boolean) => { queryNativeCall(gracePrivateViewProtectCall.instance, nativePlatformFor(gracePrivateViewProtectCall.instance), () => tryPromise(() => privacy.protect({ view: "account", active }))) catch effect (cause) => try logWarning(active ? "Account page shown with captures allowed" : "Captures still blocked after leaving the Account page", cause) })
   }
   if (webView.window.location.hash === "#account") {
     try fork.scoped effect {

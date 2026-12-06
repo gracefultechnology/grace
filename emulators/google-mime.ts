@@ -9,10 +9,7 @@ export interface GoogleMessageAttachment {
   readonly dataBase64Url: string;
 }
 
-export interface GoogleMessageSuspicion {
-  readonly level: "low" | "medium" | "high";
-  readonly reasons: readonly string[];
-}
+export type GoogleMessageSuspicion = string;
 
 export interface GoogleEmailMessage {
   readonly id: string;

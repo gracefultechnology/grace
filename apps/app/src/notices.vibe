@@ -15,6 +15,9 @@ import { homeCalendarSignIn, type CalendarSource } from "../gen/app__calendars.e
 import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe"
 import { Instances } from "./instances.vibe"
 import { surfaceOwner } from "./managedReads.vibe"
+import { graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
+import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
+import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
 
 export data Reply {
@@ -311,7 +314,8 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       })
       if (!active) return
       const received = timeout(effect {
-        return try Schema.decodeUnknownEffect(DueReminders)(try tryPromise(() => port.managedDue()))
+        const raw = try queryNativeCall(graceRemindersDueCall.instance, nativePlatformFor(graceRemindersDueCall.instance), () => tryPromise(() => port.managedDue()))
+        return try Schema.decodeUnknownEffect(DueReminders)(raw)
       }, reminderTimeout) catch () => undefined
       if (!received) return
       try serial(effect {
@@ -350,10 +354,11 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       })
       if (id === undefined) return
       if (reply._tag === "SeeDetails") {
-        try timeout(tryPromise(() => port.openManagedDue({ id })), reminderTimeout)
+        try timeout(runNativeCall(graceRemindersOpenCall.instance, nativePlatformFor(graceRemindersOpenCall.instance), () => tryPromise(() => port.openManagedDue({ id }))), reminderTimeout)
       } else {
         const receipt = try timeout(effect {
-          return try Schema.decodeUnknownEffect(DismissedReminder)(try tryPromise(() => port.dismissManagedDue({ id })))
+          const raw = try queryNativeCall(graceRemindersDismissCall.instance, nativePlatformFor(graceRemindersDismissCall.instance), () => tryPromise(() => port.dismissManagedDue({ id })))
+          return try Schema.decodeUnknownEffect(DismissedReminder)(raw)
         }, reminderTimeout)
         if (receipt.id === id) {
           try serial(effect {
@@ -412,7 +417,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
 
 effect function connected(wifi: WiFiPlugin | undefined): boolean!! {
   if (wifi === undefined) return try webView.online
-  const c = tryPromise(() => wifi.getConnectivity()) catch () => undefined
+  const c = runNativeCall(elizaWifiStateCall.instance, nativePlatformFor(elizaWifiStateCall.instance), () => tryPromise(() => wifi.getConnectivity())) catch () => undefined
   return c === undefined ? try webView.online : c.validated && !c.captivePortal
 }
 

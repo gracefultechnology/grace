@@ -4,6 +4,11 @@ import { brightnessChoice, muteChoice, volumeChoice } from "../gen/app__preferen
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
 import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, replyOffer, replyOfferHeld, replyOfferVisible, type Event, type ReplyControlContext, type ReplyOffer as Binding, type ReplyScope, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Machine as Setup, type GraceAccount, maySendManagedMail, mayChangeManaged } from "../gen/app__setup.effect.vibe"
+import { Machine as Notices } from "../gen/app__notices.effect.vibe"
+import { NoticeHost, Reply } from "./notices.vibe"
+import { Machine as Proposals, agreeProposalAction, asking, proposalOf } from "../gen/app__proposal.effect.vibe"
+import { consent } from "../gen/app__request.effect.vibe"
+import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
 import { websiteAddress } from "./origin.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
@@ -20,6 +25,8 @@ type Control =
   | { kind: "workspace"; title: string; event: Event }
   | { kind: "website"; title: string; url: string }
   | { kind: "cancelReview"; title: string; number: number }
+  | { kind: "confirmProposal"; title: string }
+  | { kind: "dismissReminder"; title: string; entry: string }
   | { kind: "managed"; title: string; proposed: ProposedWork }
   | { kind: "read"; title: string; accountId: string; grant: string; id: string }
   | { kind: "care"; title: string; action: CareAction }
@@ -33,6 +40,8 @@ export type ReplyOffer = { id: number; labels: string[]; bounds: readonly Bound[
 type RequestScene = {
   context: ReplyControlContext; managed: ManagedSnapshot; care: CarePlatformSnapshot
   fileSearch?: { query: string; owner: string }
+  hasProposal: boolean
+  reminders: readonly string[]
 }
 type Offered = { control: Control; bound: Bound }
 type Offer = { id: number; offered: readonly Offered[]; blocked?: Bound }
@@ -146,7 +155,7 @@ function safeText(text: string, max: number) {
   return text.length <= max && withhold({ text, passwords: [] }) === text
 }
 
-function plan(action: Suggested, w: Workspace, { managed, fileSearch, care }: RequestScene): Control | undefined {
+function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasProposal, reminders }: RequestScene): Control | undefined {
   if (isCareAction(action)) {
     const planned = careStep(action, care)
     return planned.available ? { kind: "care", title: planned.title, action } : undefined
@@ -237,7 +246,13 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care }: Re
         ? { kind: "cancelReview", title: "Cancel appointment review", number: managed.proposed.number } : undefined
     case "confirmProposal":
     case "confirmAppointment":
-    case "dismissReminder": return undefined
+      return hasProposal ? { kind: "confirmProposal", title: "Confirm appointment" } : undefined
+    case "dismissReminder": {
+      if (!safeText(action.entry, 160)) return undefined
+      const needle = action.entry.trim().toLowerCase()
+      const matched = reminders.find((subject) => subject.toLowerCase() === needle || subject.toLowerCase().includes(needle))
+      return matched !== undefined ? { kind: "dismissReminder", title: "Dismiss reminder", entry: matched } : undefined
+    }
     case "beginTask": {
       const goal = (action.goal ?? action.task).trim()
       const site = action.site === undefined ? undefined : websiteAddress(action.site)
@@ -307,6 +322,9 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   const setup = try Setup
   const files = try FileLibrary
   const care = try CarePlatform
+  const proposals = try Effect.serviceOption(Proposals)
+  const notices = try Effect.serviceOption(NoticeHost)
+  const noticeState = try Effect.serviceOption(Notices)
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const active = try SubscriptionRef.make<Offer | undefined>(undefined)
   const serial = try Ref.make(0)
@@ -373,6 +391,26 @@ export const replyControls = Layer.effect(ReplyControls, effect {
       case "cancelReview": {
         const shown = try managed.get()
         return shown.kind === "calendar" && shown.proposed?.number === choice.number && (try managed.send({ kind: "dismissProposal" }))
+      }
+      case "confirmProposal": {
+        if (Option.isNone(proposals)) return false
+        const current = try proposals.value.get()
+        if (!asking(current)) return false
+        const w = try desk.get()
+        const now = { generation: w.assistant.conversation.generation, workVersion: w.assistant.workVersion }
+        const given = consent({ origin: "Tapped", ...now }, current.spent + 1, proposalOf(current))
+        const agreed = dispatchAgentAction(
+          agreeProposalAction,
+          { type: agreeProposalAction.instance.does, given, now },
+          sentBy(agreeProposalAction.instance.as),
+          (event, by) => proposals.value.send(event, by),
+        ) catch () => undefined
+        return agreed !== undefined
+      }
+      case "dismissReminder": {
+        if (Option.isNone(notices)) return false
+        try notices.value.reply(Reply.Dismiss({ reminder: choice.entry }))
+        return true
       }
       case "read": {
         const shown = try managed.get()
@@ -446,8 +484,10 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         /^(?:please\s+)?(?:find|open|locate|look for) (?:my |the |a )?(?:saved )?(?:file|document) (?:called |named )?(?:"([^"\r\n]+)"|“([^”\r\n]+)”|([^"“”\r\n.!?]+))\s*[.!?]?$/iu.exec(person.text.trim()) : null
       const query = (request?.[1] ?? request?.[2] ?? request?.[3])?.trim()
       const owner = query && safeText(query, 120) ? try files.findOwner() : undefined
+      const hasProposal = Option.isSome(proposals) && asking(try proposals.value.get())
+      const reminders = Option.isSome(noticeState) ? (try noticeState.value.get()).reminders : []
       return { context: replyControlContext(w), managed: try managed.get(), care: try care.snapshot(),
-        fileSearch: query && owner ? { query, owner } : undefined }
+        fileSearch: query && owner ? { query, owner } : undefined, hasProposal, reminders }
     },
     offer: (scene, response, actions) => gate.withPermit(offer(scene, response, actions)),
     choose: effect (id, index) => gate.withPermit(choose(id, index)) catch () => false

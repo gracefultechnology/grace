@@ -2,7 +2,8 @@
 import { sentBy } from "./actors.auth.vibe"
 import { type Setup as SetupState, Machine as Setup, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, showsMailLeaseUpgrade } from "../gen/app__setup.effect.vibe"
 import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
-import { initial as initialCalendarView, type Navigation, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { graceRemindersEnableCall, initial as initialCalendarView, type Navigation, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
 import { dayOf, midnight, navigation } from "./calendarWindow.vibe"
 import type { Recurrence } from "../gen/app__calendar.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
@@ -911,7 +912,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
     if (command.kind === "enableReminders") {
       const host = reminderPlugin
       if (!native || scope.view !== "Calendar" || host === undefined) return false
-      try tryPromise(() => host.enableManagedReminders())
+      try queryNativeCall(graceRemindersEnableCall.instance, nativePlatformFor(graceRemindersEnableCall.instance), () => tryPromise(() => host.enableManagedReminders()))
       return true
     }
     if (command.kind === "account") {

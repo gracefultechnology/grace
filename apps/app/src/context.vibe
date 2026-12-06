@@ -181,10 +181,18 @@ export const divertedWords = "[A message Grace answered with a safety notice]"
 
 export function sendable(c: Conversation) {
   if (privateMessageIndex(c) >= 0) return undefined
-  return sentHistory(c).map(({ author, text }) => ({
-    role: author === "HumanMessage" ? "user" : "assistant",
-    content: author === "HumanMessage" && classifyHealthQuery(text).target !== "NoEscalation" ? divertedWords : withhold({ text, passwords: [] }),
-  }))
+  const history = sentHistory(c)
+  const offset = c.messages.length - history.length
+  return history.map(({ author, text }, index) => {
+    const clean = author === "HumanMessage" && classifyHealthQuery(text).target !== "NoEscalation"
+      ? divertedWords
+      : withhold({ text, passwords: [] })
+    const cut = author === "GraceMessage" ? c.interrupted.findLast((item) => item.message === offset + index) : undefined
+    const content = cut !== undefined && cut.spoken < clean.length
+      ? `${clean.slice(0, cut.spoken)} [interrupted before finishing; the person did not hear: ${clean.slice(cut.spoken)}]`
+      : clean
+    return { role: author === "HumanMessage" ? "user" : "assistant", content }
+  })
 }
 
 const whenFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })

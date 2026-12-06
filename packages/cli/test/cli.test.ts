@@ -1734,6 +1734,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(await runCli({ argv: ["deploy", "--url", "", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyUrl.io })).toBe(2);
     expect(parseJson(emptyUrl.out())).toMatchObject({ ok: false, command: "deploy", error: "Flag --url requires a non-empty URL." });
 
+    let includeApproveHeaders = true;
     const server = http.createServer((req, res) => {
       if (req.url === "/api/health") {
         res.writeHead(200, { "content-type": "application/json" });
@@ -1746,7 +1747,16 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
         return;
       }
       if (req.url === "/android/passwords/approve") {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          ...(includeApproveHeaders
+            ? {
+                "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+                "referrer-policy": "no-referrer",
+                "cache-control": "no-store, no-transform",
+              }
+            : {}),
+        });
         res.end("<!doctype html><html><body>Approve</body></html>");
         return;
       }
@@ -1785,6 +1795,16 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
           web: { ok: true },
         },
       });
+      includeApproveHeaders = false;
+      const missingHeaders = createRecorder();
+      expect(await runCli({
+        argv: ["verify-live", "--stage", "staging", "--api-url", base, "--web-url", base, "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: missingHeaders.io,
+      })).toBe(1);
+      expect(parseJson(missingHeaders.out())).toMatchObject({ ok: false, command: "verify-live" });
     } finally {
       await new Promise<void>((resolve) => {
         server.close(() => {
@@ -4061,27 +4081,56 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(served.data.env.VITE_DNS_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.seedInfo.auth.defaultEmailOtpCode).toBe("482910");
     expect(served.data.seedInfo.auth.defaultSmsOtpCode).toBe("739104");
-    expect(served.data.seedInfo.billing.promoCodes).toContain("GRACE-FREE-30");
+    expect(served.data.seedInfo.billing.promoCodes).toContain("1234-5678-90AB-CDEF");
+    expect(served.data.seedInfo.billing.promoCodes).toContain("ABCD-EF12-3456-7890");
 
     const prevBase = process.env.CLOUDFLARE_API_BASE_URL;
+    const prevToken = process.env.CLOUDFLARE_API_TOKEN;
+    const prevCfToken = process.env.CF_API_TOKEN;
     try {
       process.env.CLOUDFLARE_API_BASE_URL = "http://127.0.0.1:4444/client/v4";
+      delete process.env.CLOUDFLARE_API_TOKEN;
+      delete process.env.CF_API_TOKEN;
       expect(resolveLlmConfig({ provider: "cloudflare-clef" }).baseUrl).toBe("http://127.0.0.1:4444/client/v4");
       expect(resolveLlmConfig({ provider: "cloudflare-qwen" }).baseUrl).toBe("http://127.0.0.1:4444/client/v4");
       let seenUrl = "";
       const cf = createCloudflareClient({
-        accountId: "cf-emu-account-001",
-        apiToken: "emu-token",
+        wranglerConfigPath: path.join(templateRoot, "missing-wrangler.toml"),
         fetchImpl: (input) => {
           seenUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
           return Promise.resolve(new Response(JSON.stringify({ success: true, result: { answers: {} } }), { status: 200 }));
         },
       });
       await cf.runModel("@cf/cloudflare/clairic-flash", { state: "ok", fields: {} });
-      expect(seenUrl).toBe("http://127.0.0.1:4444/client/v4/accounts/cf-emu-account-001/ai/run/@cf/cloudflare/clairic-flash");
+      expect(seenUrl).toBe("http://127.0.0.1:4444/client/v4/accounts/cf-emulator-account/ai/run/@cf/cloudflare/clairic-flash");
     } finally {
       if (prevBase === undefined) delete process.env.CLOUDFLARE_API_BASE_URL;
       else process.env.CLOUDFLARE_API_BASE_URL = prevBase;
+      if (prevToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN;
+      else process.env.CLOUDFLARE_API_TOKEN = prevToken;
+      if (prevCfToken === undefined) delete process.env.CF_API_TOKEN;
+      else process.env.CF_API_TOKEN = prevCfToken;
+    }
+
+    const liveEmus = await import(pathToFileURL(path.join(templateRoot, "emulators/index.ts")).href) as {
+      readonly startDevelopEmulators: () => Promise<{ readonly graceCloud: { readonly origin: string }; readonly stopAll: () => Promise<void> }>;
+    };
+    const startedLive = await liveEmus.startDevelopEmulators();
+    try {
+      const liveRec = createRecorder();
+      expect(
+        await runCli({
+          argv: ["verify-live", "--api-url", startedLive.graceCloud.origin, "--web-url", startedLive.graceCloud.origin, "--json"],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: liveRec.io,
+        }),
+      ).toBe(0);
+      const liveOut = parseJson(liveRec.out()) as { readonly ok: boolean };
+      expect(liveOut.ok).toBe(true);
+    } finally {
+      await startedLive.stopAll();
     }
   });
 });

@@ -7,22 +7,24 @@ import { filterInboxAction, Machine as Accounts } from "../gen/app__accounts.eff
 import { type AgentAction, type Route, route, type World } from "../gen/app__agentActions.effect.vibe"
 import { withhold } from "./private.ts"
 import { quotedAt } from "./words.ts"
-import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { type EntryDetails, noReminder, type Recurrence, withStart } from "../gen/app__calendar.effect.vibe"
-import { entryAt, type EntrySeed } from "../gen/app__calendarView.effect.vibe"
+import { activeTab, apply as applyBrowser, browseAction, navigateAction, tabUrl } from "../gen/app__browser.effect.vibe"
+import { apply as applyCalendar, dismissReminderAction, type EntryDetails, noReminder, type Recurrence, withStart } from "../gen/app__calendar.effect.vibe"
+import { cancelAppointmentAction, deleteAppointmentAction, entryAt, type EntrySeed } from "../gen/app__calendarView.effect.vibe"
 import { calendarContext, sourceAt, targetCalendar } from "../gen/app__calendars.effect.vibe"
 import { assistMailAction, chooseFolderAction, emptyContent, type Mailbox, messageRecord, type Recipient } from "../gen/app__email.effect.vibe"
 import { mailContext, openSource, showsMail, startFrom, undoable, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { agreeProposalAction, proposeAction, turnDrops, withdrawProposalAction, Machine as Proposal } from "../gen/app__proposal.effect.vibe"
 import { mayAct, type Moment, type Request } from "../gen/app__request.effect.vibe"
 import { Machine as Workspaces, offerReadReviewAction, publishGuidanceAction, type GuidedStep } from "../gen/app__workspace.effect.vibe"
-import { dispatchAgentAction } from "./kinds/agentAction.vibe"
+import { dispatchAgentAction, dispatchUnownedAgentAction } from "./kinds/agentAction.vibe"
 import { Agent, type Applied, type GraceAction, type Outcome, type Step, settingSteps, visitSteps, workspaceSteps } from "./agent.vibe"
 import type { Contact } from "./connector.vibe"
 import { looker, type Scene, screen } from "./context.vibe"
 import { dayOf, hour, day as dayLength, instant } from "./calendar.vibe"
+import { FileLibrary } from "./fileLibrary.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import { Mail } from "./mail.vibe"
+import { websiteAddress } from "./origin.ts"
 import { type CareAction, type Remind, tapOnlyCareActions } from "./reply.schema.ts"
 import { CarePlatform } from "./carePlatform.vibe"
 import { careStep, isCareAction } from "./replyControls.vibe"
@@ -174,6 +176,7 @@ effect function plan(action: GraceAction, s: Scene, request: Request, stamp: num
       ], true)
     }
     case "chooseFolder": return plain([{ tag: "ChooseFolder", folder: action.folder }], true)
+    case "draftMessage":
     case "newEmail": {
       const to = try recipient(action.to)
       return to === undefined ? "NotFound" : plain([mail(startFrom(s.registry, s.mail, to.address), { tag: "AssistNewEmail", recipient: to, subject: action.subject ?? "", body: action.body ?? "" })], true)
@@ -199,19 +202,35 @@ effect function plan(action: GraceAction, s: Scene, request: Request, stamp: num
     case "markUnread": return plain(open === undefined ? [] : [mail(open.account, { tag: "AssistMarkUnread", target: selected(open.mailbox) })])
     case "undoTrash": return plain(shown.flatMap((m) => undoable(m.mailbox).slice(0, 1).map((r) => mail(m.account, { tag: "AssistUndoTrash", target: { ref: r.identity.ref, revision: r.undoRevision } }))))
     case "proposeAppointment": {
-      if (action.entry !== undefined) return "NotYetAvailable"
+      if (action.entry !== undefined) {
+        return changed(s, {
+          kind: "proposeChange",
+          entry: action.entry,
+          title: action.title,
+          day: action.day,
+          time: action.time,
+          until: action.until,
+          place: action.place,
+          repeat: action.repeat,
+          remind: action.remind,
+          important: action.important,
+        }, stamp)
+      }
       const id = `grace-${fresh}`
       const timezone = sourceAt(s.calendars, tablet).view.timezone || zone()
       return plain([{ tag: "ProposeAppointment", key: tablet, seed: seed(s, tablet, id, undefined, details(action, action.repeat, action.repeat === "Once" ? "" : id, timezone, "")) }])
     }
     case "proposeFromMessage": return fromMessage(s, action, fresh)
     case "proposeChange": return changed(s, action, stamp)
-    case "proposeDeletion": {
+    case "proposeDeletion":
+    case "deleteAppointment": {
       const found = appointmentNamed(s, action.entry, stamp)
       return found === undefined ? "NotFound" : plain([{ tag: "ProposeDeletion", key: found.key, id: found.id, scope: action.scope }])
     }
-    case "confirmProposal": return plain([{ tag: "ConfirmProposal" }])
-    case "cancelProposal": return plain([{ tag: "CancelProposal" }])
+    case "confirmProposal":
+    case "confirmAppointment": return plain([{ tag: "ConfirmProposal" }])
+    case "cancelProposal":
+    case "cancelAppointment": return plain([{ tag: "CancelProposal" }])
     case "showSetting": return plain([{ tag: "ShowSetting", page: action.page }])
     case "guide": return plain([{ tag: "Guide", target: action.target, kind: emphases[action.emphasis], title: action.emphasis === "point" ? "" : action.title }])
     default: return undefined
@@ -461,6 +480,87 @@ effect function readPlan(
   ))
 }
 
+effect function performDirectAction(deps: {
+  readonly action: GraceAction
+  readonly s: Scene
+  readonly request: Request
+  readonly stamp: number
+  readonly workspace: Workspaces.Shape
+  readonly shelf: Instances.Shape
+  readonly files: Option.Option<FileLibrary.Shape>
+  readonly sent: <A, E>(action: A!E) => Outcome!!
+}): (Done | undefined)!! {
+  const { action, s, request, stamp, workspace, shelf, files, sent } = deps
+  if (action.kind === "findFile") {
+    if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
+    if (Option.isNone(files)) return { outcome: "NotYetAvailable", showsEmail: false }
+    const owner = try files.value.findOwner()
+    if (owner === undefined) return { outcome: "OwnerRefused", showsEmail: false }
+    const ok = try files.value.findFromReply(action.query, owner)
+    return { outcome: ok ? "Applied" : "OwnerRefused", showsEmail: false }
+  }
+  if (action.kind === "dismissReminder") {
+    if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
+    const found = appointmentNamed(s, action.entry, stamp)
+    if (found === undefined) return { outcome: "NotFound", showsEmail: false }
+    const entry = entryAt(sourceAt(s.calendars, found.key).view, found.id)
+    const dismissed = dispatchAgentAction(
+      dismissReminderAction,
+      { type: dismissReminderAction.instance.does },
+      sentBy(dismissReminderAction.instance.as),
+      (event, by) => applyCalendar(entry, event, by),
+    ) catch () => undefined
+    if (dismissed === undefined) return { outcome: "OwnerRefused", showsEmail: false }
+    const outcome = try sent(Effect.flatMap(shelf.calendar(found.key), (box) => box.send({ type: "changeOccurrence", id: found.id, command: { tag: "DismissReminder" } }, sentBy("ViewUser"))))
+    return { outcome, showsEmail: false }
+  }
+  if (action.kind === "deleteAppointment") {
+    if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
+    const found = appointmentNamed(s, action.entry, stamp)
+    if (found === undefined) return { outcome: "NotFound", showsEmail: false }
+    const view = sourceAt(s.calendars, found.key).view
+    if (view.opened && view.selectedId === found.id && (view.deletion === "DeletionQuestion" || view.deletion === "DeletionFailed")) {
+      const outcome = try sent(dispatchAgentAction(
+        deleteAppointmentAction,
+        { type: deleteAppointmentAction.instance.does, scope: action.scope },
+        sentBy(deleteAppointmentAction.instance.as),
+        (event, by) => Effect.flatMap(shelf.calendar(found.key), (box) => box.send(event, by)),
+      ))
+      return { outcome, showsEmail: false }
+    }
+    return undefined
+  }
+  if (action.kind === "cancelAppointment") {
+    if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
+    const pendingDelete = s.calendars.find((c) => c.view.opened && (c.view.deletion === "DeletionQuestion" || c.view.deletion === "DeletionFailed"))
+    if (pendingDelete !== undefined) {
+      const outcome = try sent(dispatchAgentAction(
+        cancelAppointmentAction,
+        { type: cancelAppointmentAction.instance.does },
+        sentBy(cancelAppointmentAction.instance.as),
+        (event, by) => Effect.flatMap(shelf.calendar(pendingDelete.key), (box) => box.send(event, by)),
+      ))
+      return { outcome, showsEmail: false }
+    }
+    return undefined
+  }
+  if (action.kind === "browse") {
+    if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
+    if (s.workspace.device.surface !== "Browser") return { outcome: "OwnerRefused", showsEmail: false }
+    if (action.control === "Back") {
+      const checked = dispatchUnownedAgentAction(
+        browseAction,
+        { type: browseAction.instance.does },
+        (event) => applyBrowser(s.workspace.browser, event),
+      ) catch () => undefined
+      if (checked === undefined) return { outcome: "OwnerRefused", showsEmail: false }
+    }
+    const outcome = try sent(workspace.send({ type: "changePage", browserInput: { tag: action.control } }, sentBy("Person")))
+    return { outcome, showsEmail: false }
+  }
+  return undefined
+}
+
 export const agent = Layer.effect(Agent, effect {
   const workspace = try Workspaces
   const setup = try Setup
@@ -469,6 +569,7 @@ export const agent = Layer.effect(Agent, effect {
   const shelf = try Instances
   const helper = try Effect.serviceOption(Mail)
   const care = try CarePlatform
+  const files = try Effect.serviceOption(FileLibrary)
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const look = try looker()
 
@@ -593,17 +694,32 @@ export const agent = Layer.effect(Agent, effect {
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(setup, workspace, action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
     const walked = try performWalkthroughAction(workspace, setup, walkthrough, action, s, request, hasExplicitStage, beginOnly)
     if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }
+    const direct = try performDirectAction({ action, s, request, stamp, workspace, shelf, files, sent })
+    if (direct !== undefined) return direct
     const refusedGuide = refuseRoutineWalkthroughGuide(action, s, request)
     if (refusedGuide !== undefined) return refusedGuide
     const planned = try plan(action, s, request, stamp, helper)
     if (planned === "NotFound" || planned === "NotYetAvailable") return { outcome: planned, showsEmail: false }
     if (planned === undefined) {
-      if (action.kind === "navigate" && isBlockedLoopbackNavigation(action.url, s.workspace)) {
-        return {
-          outcome: mayAct(request, momentOf(s)) ? "OwnerRefused" : "NotHerTurn",
-          showsEmail: false,
-          detail: "Stay on the already-open website and use Visible controls instead of navigating to another address.",
+      if (action.kind === "navigate") {
+        if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
+        if (isBlockedLoopbackNavigation(action.url, s.workspace)) {
+          return {
+            outcome: "OwnerRefused",
+            showsEmail: false,
+            detail: "Stay on the already-open website and use Visible controls instead of navigating to another address.",
+          }
         }
+        const site = websiteAddress(action.url)
+        if (site === undefined) return { outcome: "OwnerRefused", showsEmail: false }
+        const checked = dispatchUnownedAgentAction(
+          navigateAction,
+          { type: navigateAction.instance.does, url: site.href },
+          (event) => applyBrowser(s.workspace.browser, event),
+        ) catch () => undefined
+        if (checked === undefined) return { outcome: "OwnerRefused", showsEmail: false }
+        const steps = workspaceSteps(action, s.workspace)
+        return { outcome: steps === undefined ? "OwnerRefused" : try run(steps), showsEmail: false }
       }
       const steps = workspaceSteps(action, s.workspace)
       return { outcome: !mayAct(request, momentOf(s)) ? "NotHerTurn" : steps === undefined ? "NotYetAvailable" : try run(steps), showsEmail: false }
@@ -618,7 +734,7 @@ export const agent = Layer.effect(Agent, effect {
   effect function voidStaleAsk(actions: readonly GraceAction[], request: Request) {
     const s = try look(false)
     const p = s.pending
-    const answered = actions.some((a) => a.kind === "confirmProposal" || a.kind === "cancelProposal")
+    const answered = actions.some((a) => a.kind === "confirmProposal" || a.kind === "confirmAppointment" || a.kind === "cancelProposal" || a.kind === "cancelAppointment")
     if (!answered && p.generation < request.generation && turnDrops(p, "Correction", request, momentOf(s), "Grace"))
       dispatchAgentAction(
         withdrawProposalAction,

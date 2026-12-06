@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import * as quintHelpers from "@informalsystems/quint/dist/src/cliHelpers.js";
@@ -25,7 +26,11 @@ const {
 let cachedTargetDir: string | undefined;
 
 function cargoTargetDir(): string {
-  return (cachedTargetDir ??= makeTempDir("vs-wire-cargo-target-"));
+  if (!cachedTargetDir) {
+    cachedTargetDir = process.env.CARGO_TARGET_DIR || path.join(os.tmpdir(), "vibestack-rust-test-target");
+    fs.mkdirSync(cachedTargetDir, { recursive: true });
+  }
+  return cachedTargetDir;
 }
 
 afterAll(() => temps.cleanup());

@@ -24,7 +24,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useDraft, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useDraft, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
 
@@ -361,6 +361,7 @@ type CommitmentSectionProps = {
   compact: boolean;
   onApprove: () => void;
   onDecline: () => void;
+  onObserveTap: () => void;
   onCheckOutcome: () => void;
   onRetrySave: () => void;
 };
@@ -380,7 +381,7 @@ function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuper
   return undefined;
 }
 
-function CommitmentSection({ workspace, compact, onApprove, onDecline, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
+function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserveTap, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
   const host = siteHost(commitment.key.origin);
@@ -409,6 +410,9 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onCheckOu
         />
         <AnswerChips>
           <AnswerChip disabled={!approvable} onClick={onApprove}>Yes, that's right</AnswerChip>
+          {commitment.stage === "Guarded" && !commitment.dispatched && (
+            <AnswerChip onClick={onObserveTap}>I already tapped submit</AnswerChip>
+          )}
           <AnswerChip onClick={onDecline}>Cancel</AnswerChip>
         </AnswerChips>
       </>
@@ -561,12 +565,55 @@ function useCompactCommitmentLayout(workspace: Workspace | undefined, onHeightCh
   return { resolvedAt, resolvedSuperseded, compactHeight, reportCompactHeight };
 }
 
+function WalkthroughPrepControls({
+  hasPlan,
+  prep,
+  workspace,
+  onConfirmFacts,
+  onDisputeFacts,
+  onDecideFill,
+  onComplete,
+}: {
+  hasPlan: boolean;
+  prep: ReturnType<typeof useWalkthroughPrep>;
+  workspace: Workspace;
+  onConfirmFacts: () => void;
+  onDisputeFacts: () => void;
+  onDecideFill: (choice: "GraceFills" | "PersonFills") => void;
+  onComplete: (summary: string) => void;
+}) {
+  if (hasPlan) return null;
+  return (
+    <>
+      {prep.phase === "Choosing" && !prep.factsConfirmed && (
+        <AnswerChips>
+          <AnswerChip onClick={onConfirmFacts}>Confirm details</AnswerChip>
+          <AnswerChip onClick={onDisputeFacts}>Something looks wrong</AnswerChip>
+        </AnswerChips>
+      )}
+      {prep.phase === "Preparing" && prep.fillBy === "NotAsked" && (
+        <AnswerChips>
+          <AnswerChip onClick={() => onDecideFill("GraceFills")}>Let Grace fill the form</AnswerChip>
+          <AnswerChip onClick={() => onDecideFill("PersonFills")}>I’ll fill it myself</AnswerChip>
+        </AnswerChips>
+      )}
+      {workspace.execution.phase === "Observed" && workspace.commitment.stage === "Empty" && workspace.assistant.goal !== "" && (
+        <AnswerChips>
+          <AnswerChip onClick={() => onComplete(workspace.assistant.goal)}>Mark task done</AnswerChip>
+        </AnswerChips>
+      )}
+    </>
+  );
+}
+
 function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
-    continueWalkthrough, approveWalkthroughCommitment, declineWalkthroughCommitment, checkCommitmentOutcome, retryCommitmentSave,
+    continueWalkthrough, approveWalkthroughCommitment, declineWalkthroughCommitment, observeCommitmentTap, completeWalkthrough,
+    confirmPrepFacts, disputePrepFacts, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave,
   } = useWorkspace();
   const guide = usePasswordGuide();
+  const prep = useWalkthroughPrep();
   const runtime = useRuntime();
   const [voiceNotice, setVoiceNotice] = useState<VoiceNotice>();
   const authority = useSetupSelector(selectAuthority);
@@ -719,7 +766,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const busy = conversation.turn === "Thinking" || assistant.activity === "DoingWork";
   const commitmentCard = (
     <CommitmentSection workspace={workspace} compact={!expanded} onApprove={() => void approveWalkthroughCommitment()} onDecline={() => void declineWalkthroughCommitment()}
-      onCheckOutcome={() => void checkCommitmentOutcome()} onRetrySave={() => void retryCommitmentSave()} />
+      onObserveTap={() => void observeCommitmentTap()} onCheckOutcome={() => void checkCommitmentOutcome()} onRetrySave={() => void retryCommitmentSave()} />
   );
   const resolvedInserted = resolvedSuperseded && resolvedAt !== undefined && resolvedAt.messages > 0
     ? { afterIndex: resolvedAt.messages - 1, node: commitmentCard }
@@ -782,6 +829,15 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             {guideKey && <AnswerChip disabled={checking || (feedback !== undefined && (feedback.result === undefined || feedback.result.kind === "Menu"))} onClick={showLink}>{feedback?.result?.kind === "Unavailable" && feedback.result.tryAnotherMenu ? "Try another menu" : "Show me the link"}</AnswerChip>}
             <AnswerChip disabled={checking} onClick={check}>{label}</AnswerChip>
           </AnswerChips>}
+          <WalkthroughPrepControls
+            hasPlan={hasPlan}
+            prep={prep}
+            workspace={workspace}
+            onConfirmFacts={() => void confirmPrepFacts()}
+            onDisputeFacts={() => void disputePrepFacts()}
+            onDecideFill={(choice) => void decidePrepFill(choice)}
+            onComplete={(goal) => void completeWalkthrough(goal)}
+          />
           {!hasPlan && <WalkthroughSection workspace={workspace} canAbandon={can(abandon)} onContinue={() => void continueWalkthrough()} onAbandon={endTask} />}
           {!resolvedSuperseded && commitmentCard}
           <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />

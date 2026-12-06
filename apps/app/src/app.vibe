@@ -44,13 +44,16 @@ import { updaterPlugin, type GraceUpdaterPlugin } from "./updaterPlugin.ts"
 import { updates } from "./updates.vibe"
 import { notices } from "./notices.vibe"
 import { savedDetails } from "./savedDetails.vibe"
-import { setupOnboarding } from "./setupOnboarding.vibe"
+import { setupOnboarding, SetupOnboarding } from "./setupOnboarding.vibe"
 import { handoffs } from "./handoffs.vibe"
+import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
+import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { sentBy } from "./actors.auth.vibe"
 
 // spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure": the interface is up.
-const started = Layer.effectDiscard(effect {
+const started = (onboarding: boolean) => Layer.effectDiscard(effect {
   try Effect.orDie((try Workspaces).send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host")))
+  if (onboarding) try (try SetupOnboarding).start()
 })
 
 /** The OS keyboard over the interface: its height in CSS pixels, 0 while it is closed, starting with the current one. */
@@ -60,7 +63,7 @@ export service Keyboard { readonly height: Stream.Stream<number> }
 effect function readConnectivity(wifi: WiFiPlugin | undefined): Connectivity!! {
   const browser: Connectivity = (try webView.online) ? "Online" : "Offline"
   if (wifi === undefined) return browser
-  const c = tryPromise(() => wifi.getConnectivity()) catch () => undefined
+  const c = runNativeCall(elizaWifiStateCall.instance, nativePlatformFor(elizaWifiStateCall.instance), () => tryPromise(() => wifi.getConnectivity())) catch () => undefined
   return c === undefined ? browser : c.captivePortal ? "CaptivePortal" : c.validated ? "Online" : c.online ? "WifiOnly" : "Offline"
 }
 
@@ -128,7 +131,7 @@ const services = (cloud: CloudLink | undefined) => cloud === undefined
   ? Layer.mergeAll(signIns, calendars(false))
   : Layer.provide(Layer.mergeAll(reading(() => webView.hidden()), signIns, mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
 
-type TabletPlatform = { native: boolean; cloud?: CloudLink; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
+type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
 
 export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin, host: (TabletPlatform | CloudLink) & { guideDecision?: GuideDecision; guidedTasks?: GuidedTaskRecords } = { native: false }, vault?: PasswordVault, backup?: PasswordBackupPlugin) {
   const platform = "native" in host ? host : { native: false }
@@ -146,7 +149,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const cared = Layer.provideMerge(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders), walked)
   const noticed = Layer.provideMerge(notices(wifi, activeReminders), cared)
   const deviceAccount = platform.native || platform.account !== undefined
-  const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started, persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
+  const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? activeAccountPlugin())), shell)
   const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, managed)))
   return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), controlled)

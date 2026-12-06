@@ -2,6 +2,20 @@
   "version": 1,
   "entries": [
     {
+      "service": "amazonaws",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "S3_ENDPOINT_URL",
+      "docsUrl": "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html",
+      "files": [
+        "emulators/aws-kms-s3.ts",
+        "emulators/index.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "7b584d8b901a688dd724d7ff298f7d6359aecd2b775e25cc472ba9eae4cd39a5",
+      "notes": "AWS S3 XML namespace alias covered by the AWS S3 PHI bucket emulator."
+    },
+    {
       "service": "apns",
       "kind": "http",
       "provider": "vibestack-custom",
@@ -27,7 +41,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "3e692f127b644bd33eb61a3337a2189f230dc99159c0b7342abf550187bebcd6",
+      "contractHash": "610f8d3309d77f3e69358afcf979e8eb9861f5f6b16aa9e75d9aa3ad0b3a0561",
       "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator with seeded consumer ISP and SRV-only domains."
     },
     {
@@ -55,7 +69,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "bb5563b67787051716aa20c1dabccb164065bee3d5c2bf05c19132839abb1e2b",
+      "contractHash": "9c0267ce8524b7d77f0e9cf439c1902e568eebd6c1e7c39e6479bb1ab5118ce2",
       "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript."
     },
     {
@@ -70,8 +84,8 @@
         "emulators/shared.ts"
       ],
       "status": "verified",
-      "contractHash": "5062343b646efdbe7292a326771a52261378ad62858070ee42b5b5af073d93da",
-      "verifiedAt": "2026-12-06T15:24:05.647Z",
+      "contractHash": "1e0c673bad6df694636b1a4e2e32f936f159a0bf72c44521b15ca4dd3113aaae",
+      "verifiedAt": "2026-12-06T16:06:04.533Z",
       "verifiedEndpoints": [
         "GET /v1/models",
         "POST /v1/chat/completions"
@@ -105,7 +119,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "465fcb45945ea53d477ba2fee7971b6e6e8b58795018d1a7043ee1795903bb13",
+      "contractHash": "9e6a2ef1f19d7cfefbebb6a2cb517484421f96faa0bdb99bc9532fc0568db004",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clairic extraction, Clef decisions, and Qwen chat completions)."
     },
     {
@@ -120,7 +134,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "d8a59b01d9ed6961affafbbb6b7b294166b935b0a66ef85ff99954addd209fcf",
+      "contractHash": "1722f5596ba38ab8bef53a51b44452b765386e64eb5d9b8752bd5bd5a7ec4107",
       "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator with portal reset on mode changes."
     },
     {
@@ -177,7 +191,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "3e692f127b644bd33eb61a3337a2189f230dc99159c0b7342abf550187bebcd6",
+      "contractHash": "610f8d3309d77f3e69358afcf979e8eb9861f5f6b16aa9e75d9aa3ad0b3a0561",
       "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
     },
     {
@@ -221,7 +235,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "42b9b7414c7b63a81c34b015b1181092fb6456ccfea335b7b865acf6e74323d1",
+      "contractHash": "9918a7771321b45c2c890a51dff07827c2feb90c99db68a4d0e81d53dc592c5a",
       "notes": "Stateful Google OAuth2/OIDC (PKCE, /v1/userinfo), full Gmail v1 (profile, history, labels, threads, messages, suspicion, attachments, drafts, /__control/inject), and Calendar v3 (If-Match/etag, RRULE) emulator."
     },
     {
@@ -267,7 +281,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "773e31682992c67d63be4946ece8505cbb77d621ca1d520e53690f66c7095404",
+      "contractHash": "ab043b21596bbf9c66a6c6962570f874d08afd67eb6acce78ce05e2585db7621",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets."
     },
     {
@@ -354,7 +368,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "65a16aaa08597712b22978f3afc5e7dac42e0907f0df214dffa741d164589982",
+      "contractHash": "e413df406570d7e17f92cc7597a773adb8f30358edfdf7391977474c5f61584f",
       "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator with OAuth consent pages, drafts, calendar CRUD, and 2FA/app-password fixtures."
     },
     {
@@ -383,7 +397,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "8f18a297f6689785e8af91c7c55733835c20f972ea1d8699660e336ee509a583",
+      "contractHash": "23c4a2449b810f4eb962174e56bc871a402a5cf33dc8ee5861847d7fd51a2f10",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -398,7 +412,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "8f18a297f6689785e8af91c7c55733835c20f972ea1d8699660e336ee509a583",
+      "contractHash": "23c4a2449b810f4eb962174e56bc871a402a5cf33dc8ee5861847d7fd51a2f10",
       "notes": "Stateful OpenAI chat completions (JSON + json_object + SSE), responses, embeddings, and models emulator."
     },
     {
@@ -440,7 +454,7 @@
         "emulators/redis-rest.ts"
       ],
       "status": "unverified",
-      "contractHash": "eeeed0f5818c06454d1d4b33ecc060567ef476776fb9cc32c3fba7941ba7721d",
+      "contractHash": "3a0e0a7ce1cf3e1eb6c9bba6ae6de62e9db06fc2248611f55538936fbf96e92c",
       "notes": "Stateful Upstash/Redis REST emulator supporting strings, hashes, MGET, SET NX, EVAL/EVAL_RO, pipeline, custom execute delegates, and /__control/command-fault."
     },
     {
@@ -484,7 +498,7 @@
         "emulators/stripe.ts"
       ],
       "status": "unverified",
-      "contractHash": "8255522686d561b74e18f6489f67e5837c7e8d80171a932dd4d937f54b4af3ec",
+      "contractHash": "11f9f025dcde940e6e767cabc0a05c0557979ea27187dc6dac177c7669be2fdd",
       "notes": "Stateful Stripe customers, prices, checkout (/c/pay and /checkout/pay), billing portal (/p/session and /billing/portal), seeded subscriptions, and signed webhook delivery via /__control/webhook."
     },
     {

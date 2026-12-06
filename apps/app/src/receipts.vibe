@@ -2,10 +2,12 @@
 import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
 import { decodeEvent as decodeVaultEvent, machine as vaultMachine, Machine as VaultMachine, type Event as VaultEvent, type VaultActor } from "../gen/app.effect.vibe"
 import { decodeEvent as decodeAccountsEvent, machine as accountsMachine, Machine as AccountsMachine, type AccountActor, type Event as AccountsEvent } from "../gen/app__accounts.effect.vibe"
+import { browseAction, decodeEvent as decodeBrowserEvent, machine as browserMachine, Machine as BrowserMachine, navigateAction } from "../gen/app__browser.effect.vibe"
+import { decodeEvent as decodeCalendarEntryEvent, dismissReminderAction, machine as calendarEntryMachine, Machine as CalendarEntryMachine, type CalendarActor } from "../gen/app__calendar.effect.vibe"
 import { decodeEvent as decodeCalendarEvent, machine as calendarMachine, Machine as CalendarMachine, type CalendarView, type Event as CalendarEvent, type NotAnEvent as CalendarNotAnEvent, type Rejected as CalendarRejected, type ViewActor } from "../gen/app__calendarView.effect.vibe"
 import { decodeEvent as decodeConversationEvent, machine as conversationMachine, Machine as ConversationMachine, type ConversationActor, type Event as ConversationEvent } from "../gen/app__conversation.effect.vibe"
 import { decodeEvent as decodeMailEvent, machine as mailMachine, Machine as MailMachine, type Event as MailEvent, type MailActor, type Mailbox, type NotAnEvent as MailNotAnEvent, type Rejected as MailRejected } from "../gen/app__email.effect.vibe"
-import { decodeEvent as decodeFilesEvent, machine as filesMachine, Machine as FilesMachine, type Event as FileEvent, type FileActor } from "../gen/app__files.effect.vibe"
+import { decodeEvent as decodeFilesEvent, findFileAction, machine as filesMachine, Machine as FilesMachine, type Event as FileEvent, type FileActor } from "../gen/app__files.effect.vibe"
 import { decodeEvent as decodeMailChoicesEvent, machine as mailChoicesMachine, Machine as MailChoicesMachine, type Event as MailChoicesEvent } from "../gen/app__mailboxes.effect.vibe"
 import type { MemoryActor } from "../gen/app__memory.effect.vibe"
 import { decodeEvent as decodeMusicEvent, machine as musicMachine, Machine as MusicMachine, type Event as MusicEvent, type MusicActor } from "../gen/app__music.effect.vibe"
@@ -22,6 +24,7 @@ import { decodeEvent as decodeVideosEvent, machine as videosMachine, Machine as 
 import { decodeEvent as decodeWebsiteEvent, machine as websiteMachine, Machine as WebsiteMachine, type Event as WebsiteEvent, type WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
 import { decodeEvent as decodeWorkspaceEvent, machine as workspaceMachine, Machine as WorkspaceMachine, type Event as WorkspaceEvent, type WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
+import { dispatchAgentAction, dispatchUnownedAgentAction } from "./kinds/agentAction.vibe"
 
 type PrepActor = (typeof prepAdmits)[PrepEvent["type"]][number]
 
@@ -146,8 +149,7 @@ export const calendarDriver = Layer.effect(CalendarDriver, effect {
       const view = try viewFor(key)
       const event = try decodeCalendarEvent(raw)
       const proven = try view.receive(event, sentBy(actor))
-      const isStoreChange = event.type === "changeOccurrence" && (event.command.tag === "EntryStored" || event.command.tag === "EntryOutdated")
-      const receipts: readonly CalendarReceipt[] = event.type === "storeCreated" || event.type === "storeCreatedSeries" || event.type === "saveSeries" || isStoreChange
+      const receipts: readonly CalendarReceipt[] = event.type === "storeCreated" || event.type === "storeCreatedSeries" || event.type === "saveSeries" || event.type === "changeOccurrence"
         ? [try recordCalendarReceipt("calendar-store", proven)]
         : event.type === "deletionResult"
           ? [try recordCalendarReceipt("calendar-delete", proven)]
@@ -166,6 +168,11 @@ export effect function readFiles() {
 export effect function receiveFiles(raw: unknown, actor: FileActor) {
   const files = try FilesMachine
   const event = try decodeFilesEvent(raw)
+  if (event.type === "findFiles" && actor === findFileAction.instance.as) {
+    const proven = try dispatchAgentAction(findFileAction, event, sentBy(findFileAction.instance.as), (ev, by) => files.send(ev, by))
+    const receipts: readonly FilesReceipt[] = [try recordFilesReceipt("findFile", proven)]
+    return { state: proven.state, out: proven.out, receipts }
+  }
   const proven = try files.receive(event, sentBy(actor))
   const receipts: readonly FilesReceipt[] = event.type === "saveFiles"
     ? [try recordFilesReceipt("save-files", proven)]
@@ -178,6 +185,7 @@ export effect function receiveFiles(raw: unknown, actor: FileActor) {
           : []
   return { state: proven.state, out: proven.out, receipts }
 }
+
 
 export const preferencesMachineLayer = preferencesMachine()
 
@@ -257,7 +265,7 @@ export effect function receiveNetwork(raw: unknown, actor: NetworkActor) {
   const network = try NetworkMachine
   const event = try decodeNetworkEvent(raw)
   const proven = try network.receive(event, sentBy(actor))
-  const receipts: readonly NetworkReceipt[] = event.type === "join" || event.type === "retry" || (event.type === "choose" && proven.phase === "Joining")
+  const receipts: readonly NetworkReceipt[] = event.type === "join" || event.type === "retry" || event.type === "choose"
     ? [try recordNetworkReceipt("join-wifi", proven)]
     : event.type === "forget"
       ? [try recordNetworkReceipt("forget-wifi", proven)]
@@ -431,6 +439,38 @@ export effect function receiveSurface(raw: unknown) {
   const proven = try surface.receive(event)
   const receipts: readonly Receipt<"app__surface", never, SurfaceEvent["type"]>[] = []
   return { state: proven, receipts }
+}
+
+export const browserMachineLayer = browserMachine()
+
+export const readBrowser = () => Effect.flatMap(BrowserMachine, (m) => m.get())
+
+export effect function receiveBrowser(raw: unknown) {
+  const browser = try BrowserMachine
+  const event = try decodeBrowserEvent(raw)
+  if (event.type === "navigate") {
+    const proven = try dispatchUnownedAgentAction(navigateAction, event, (ev) => browser.send(ev))
+    return { state: proven, receipts: [] as const }
+  }
+  if (event.type === "goBack") {
+    const proven = try dispatchUnownedAgentAction(browseAction, event, (ev) => browser.send(ev))
+    return { state: proven, receipts: [] as const }
+  }
+  return { state: try browser.receive(event), receipts: [] as const }
+}
+
+export const calendarEntryMachineLayer = calendarEntryMachine()
+
+export const readCalendarEntry = () => Effect.flatMap(CalendarEntryMachine, (m) => m.get())
+
+export effect function receiveCalendarEntry(raw: unknown, actor: CalendarActor) {
+  const entry = try CalendarEntryMachine
+  const event = try decodeCalendarEntryEvent(raw)
+  if (event.type === "dismissReminder" && actor === dismissReminderAction.instance.as) {
+    const proven = try dispatchAgentAction(dismissReminderAction, event, sentBy(dismissReminderAction.instance.as), (ev, by) => entry.send(ev, by))
+    return { state: proven, receipts: [] as const }
+  }
+  return { state: try entry.receive(event, sentBy(actor)), receipts: [] as const }
 }
 
 export const updatesMachineLayer = updatesMachine()

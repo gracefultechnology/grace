@@ -26,5 +26,5 @@ export function createAppRuntime(native: boolean): Runtime {
       privateView,
     }));
   }
-  return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, agent: agentPlugin, vault: passwordClient }));
+  return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, onboarding: native, agent: agentPlugin, vault: passwordClient }));
 }

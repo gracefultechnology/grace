@@ -48,7 +48,9 @@ import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { PageHost } from "./page.vibe";
-import { type GraceHand, Walkthrough } from "./walkthrough.vibe";
+import type { PriorReport } from "../gen/app__commitment.ts";
+import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
+import { type GraceHand, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
@@ -264,6 +266,7 @@ const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => 
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
+const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
@@ -286,6 +289,7 @@ const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
+const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
@@ -360,6 +364,10 @@ function managedHomeStoreFor(runtime: Runtime) {
 
 function graceHandStoreFor(runtime: Runtime) {
   return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
+}
+
+function walkthroughPrepStoreFor(runtime: Runtime) {
+  return createReadStreamStore(walkthroughPrepStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.prepState())), walkthroughPrepChanges);
 }
 
 function replyOfferStoreFor(runtime: Runtime) {
@@ -620,6 +628,14 @@ type WorkspaceActions = {
   readonly continueWalkthrough: () => Promise<boolean>;
   readonly approveWalkthroughCommitment: () => Promise<boolean>;
   readonly declineWalkthroughCommitment: () => Promise<boolean>;
+  readonly observeCommitmentTap: () => Promise<boolean>;
+  readonly reconcilePriorCommitment: (prior: PriorReport) => Promise<boolean>;
+  readonly completeWalkthrough: (evidence: string) => Promise<boolean>;
+  readonly confirmPrepFacts: () => Promise<boolean>;
+  readonly disputePrepFacts: () => Promise<boolean>;
+  readonly choosePrepTerms: (terms: ValidatedTerms, clashConsent?: ClashConsent) => Promise<boolean>;
+  readonly decidePrepFill: (fillBy: FillBy) => Promise<boolean>;
+  readonly adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => Promise<boolean>;
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
   readonly opensWebsites: boolean;
@@ -661,6 +677,14 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
     approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.approveCommitment())),
     declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.declineCommitment())),
+    observeCommitmentTap: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.observeCommitmentTap())),
+    reconcilePriorCommitment: (prior: PriorReport) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.reconcilePriorCommitment(prior))),
+    completeWalkthrough: (evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.complete(evidence))),
+    confirmPrepFacts: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.confirmPrepFacts())),
+    disputePrepFacts: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.disputePrepFacts())),
+    choosePrepTerms: (terms: ValidatedTerms, clashConsent?: ClashConsent) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.choosePrepTerms(terms, clashConsent))),
+    decidePrepFill: (fillBy: FillBy) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.decidePrepFill(fillBy))),
+    adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.adoptPrepFormChoice(proposal, evidence))),
     checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
     opensWebsites: pageHostFor(runtime).opensWebsites,
@@ -699,6 +723,14 @@ export function useWorkspace() {
       continueWalkthrough: actions.continueWalkthrough,
       approveWalkthroughCommitment: actions.approveWalkthroughCommitment,
       declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
+      observeCommitmentTap: actions.observeCommitmentTap,
+      reconcilePriorCommitment: actions.reconcilePriorCommitment,
+      completeWalkthrough: actions.completeWalkthrough,
+      confirmPrepFacts: actions.confirmPrepFacts,
+      disputePrepFacts: actions.disputePrepFacts,
+      choosePrepTerms: actions.choosePrepTerms,
+      decidePrepFill: actions.decidePrepFill,
+      adoptPrepFormChoice: actions.adoptPrepFormChoice,
       checkCommitmentOutcome: actions.checkCommitmentOutcome,
       retryCommitmentSave: actions.retryCommitmentSave,
       opensWebsites: actions.opensWebsites,
@@ -891,6 +923,11 @@ export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
 
 export function useGraceHand(): GraceHand | undefined {
   const store = graceHandStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useWalkthroughPrep(): Prep {
+  const store = walkthroughPrepStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

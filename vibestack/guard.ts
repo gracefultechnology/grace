@@ -17,7 +17,7 @@ const ALLOW: Verdict = { kind: "allow" };
 
 /** The directories and files the tools own: an edit there is undone by the next run, or makes a check pass that should not. */
 const OWNED = [
-  { test: (parts: string[], at: (i: number) => string) => parts.some((part, i) => part === "gen" && fs.existsSync(path.join(at(i), "package.json"))), what: "gen/ is generated from the spec: change the spec or src/ and run pnpm gen" },
+  { test: (parts: string[], at: (i: number) => string) => parts.some((part, i) => part === "gen" && !parts.slice(0, i).includes("fixtures") && fs.existsSync(path.join(at(i), "package.json"))), what: "gen/ is generated from the spec: change the spec or src/ and run pnpm gen" },
   { test: (parts: string[]) => parts.includes(".spec-cache"), what: ".spec-cache/ is the tools' cache" },
   { test: (parts: string[]) => parts.includes(".studio"), what: ".studio/ is Studio's state" },
   { test: (parts: string[]) => parts.at(-1) === "lock.json" && parts.at(-2) === "spec", what: "spec/lock.json is written by pnpm check and pnpm accept" },
@@ -56,16 +56,113 @@ export function isNewDocument(file: string): boolean {
   return parts[0] !== ".." && !parts.slice(0, -1).some((part) => MARKDOWN_HOMES.has(part) || part.startsWith("."));
 }
 
+/** Where the single-quoted string opening at `i` closes. */
+const endOfSingle = (s: string, i: number) => { const close = s.indexOf("'", i + 1); return close === -1 ? s.length : close; };
+
+/** Where the backticks opening at `i` close, past escaped characters. */
+function endOfBackticks(s: string, i: number): number {
+  for (let j = i + 1; j < s.length; j++) { if (s[j] === "\\") j++; else if (s[j] === "`") return j; }
+  return s.length;
+}
+
+/** Where the double-quoted string opening at `i` closes, past escaped characters, `$(…)` and backticks. */
+function endOfDouble(s: string, i: number): number {
+  for (let j = i + 1; j < s.length; j++) {
+    if (s[j] === "\\") j++;
+    else if (s[j] === '"') return j;
+    else if (s[j] === "$" && s[j + 1] === "(") j = endOfSubstitution(s, j + 1);
+    else if (s[j] === "`") j = endOfBackticks(s, j);
+  }
+  return s.length;
+}
+
+/** Where the line after `at` that holds only `tag` ends: the end of a heredoc's body. */
+function endOfHeredoc(s: string, at: number, tag: string): number {
+  for (;;) {
+    const eol = s.indexOf("\n", at);
+    const line = s.slice(at, eol === -1 ? s.length : eol);
+    if (line.replace(/^\t+/, "") === tag || eol === -1) return eol === -1 ? s.length : eol;
+    at = eol + 1;
+  }
+}
+
+/** Where the `$(…)` whose parenthesis opens at `i` closes, past quotes, nested parentheses and heredoc bodies. */
+function endOfSubstitution(s: string, i: number): number {
+  let depth = 0;
+  const heredocs: string[] = [];
+  for (let j = i; j < s.length; j++) {
+    const c = s[j];
+    if (c === "\\") j++;
+    else if (c === "'") j = endOfSingle(s, j);
+    else if (c === '"') j = endOfDouble(s, j);
+    else if (c === "`") j = endOfBackticks(s, j);
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return j;
+    else if (c === "<" && s[j + 1] === "<" && s[j + 2] !== "<") {
+      const tag = /^<<-?\s*(['"]?)([\w.-]+)\1/.exec(s.slice(j));
+      if (tag) { heredocs.push(tag[2]!); j += tag[0].length - 1; }
+    } else if (c === "\n" && heredocs.length) {
+      for (const tag of heredocs.splice(0)) j = endOfHeredoc(s, j + 1, tag);
+    }
+  }
+  return s.length;
+}
+
+/**
+ * Words that run the command after them: each wrapper's options that take the next word as their value, and whether it
+ * takes options at all. Keywords such as `then` take none; `--` ends any wrapper's options.
+ */
+const WRAPPERS: Record<string, { options: boolean; values: Set<string>; letters: string }> = {
+  env: { options: true, values: new Set(["--unset", "--chdir", "--split-string"]), letters: "uCS" },
+  sudo: { options: true, values: new Set(["--user", "--group", "--prompt", "--host", "--chdir", "--other-user", "--role", "--type"]), letters: "ugphCUrtD" },
+  nice: { options: true, values: new Set(["--adjustment"]), letters: "n" },
+  exec: { options: true, values: new Set(), letters: "a" },
+  ...Object.fromEntries(["command", "time", "nohup"].map((name) => [name, { options: true, values: new Set<string>(), letters: "" }])),
+  ...Object.fromEntries(["!", "then", "do", "else", "elif", "if", "while", "until", "{"].map((name) => [name, { options: false, values: new Set<string>(), letters: "" }])),
+};
+
+/**
+ * Whether a wrapper's option takes the next word as its value, read as getopt reads it: a long option it names, or a
+ * cluster of short ones whose first letter that takes a value is its last, since one before that takes the rest of the
+ * cluster (`-uroot`).
+ */
+const takesValue = (option: string, { values, letters }: { values: Set<string>; letters: string }) => {
+  if (option.startsWith("--")) return values.has(option);
+  const first = [...option.slice(1)].findIndex((letter) => letters.includes(letter));
+  return first !== -1 && first === option.length - 2;
+};
+
+/** A simple command as it runs: leading assignments, wrappers such as `sudo`, `/usr/bin/env` and `time -p`, and keywords such as `then` taken off, and a path verb (`/bin/rm`) by its name. */
+export function simple(words: string[]): string[] {
+  let at = 0;
+  for (;;) {
+    if (/^[A-Za-z_]\w*=/.test(words[at] ?? "")) { at++; continue; }
+    const wrapper = Object.hasOwn(WRAPPERS, path.basename(words[at] ?? "")) ? WRAPPERS[path.basename(words[at]!)]! : undefined;
+    if (!wrapper) break;
+    for (at++; at < words.length; at++) {
+      const word = words[at]!;
+      if (/^[A-Za-z_]\w*=/.test(word)) continue;
+      if (!wrapper.options || !word.startsWith("-")) break;
+      if (word === "--") { at++; break; }
+      if (takesValue(word, wrapper)) at++;
+    }
+  }
+  const rest = words.slice(at);
+  if (rest[0]?.includes("/")) rest[0] = path.basename(rest[0]);
+  return rest;
+}
+
 /** One simple command of a shell line: its words with quotes taken off, where it runs, and the files its redirections write. */
 export interface Segment { words: string[]; dir: string; writes: string[] }
 
 /**
  * The simple commands of a shell line, split only on operators outside quotes, with heredoc bodies left out, `$(…)`
- * and backticks kept inside their word, and each command's directory after the `cd`s before it.
+ * and backticks kept inside their word, and each command's directory after the `cd`s before it, a subshell's `cd` kept inside it.
  */
 export function segments(command: string, cwd: string): Segment[] {
   const out: Segment[] = [];
   let dir: string = cwd, words: string[] = [], writes: string[] = [], word = "", quoted = false, redirect = false, heredocs: string[] = [];
+  const subshells: string[] = [];
   const endWord = () => {
     if (word !== "" || quoted) {
       if (redirect) { writes.push(word); redirect = false; } else words.push(word);
@@ -74,7 +171,7 @@ export function segments(command: string, cwd: string): Segment[] {
   };
   const endSegment = () => {
     endWord();
-    if (words[0]?.startsWith("(")) words[0] = words[0].slice(1);
+    words = simple(words);
     if (words.length || writes.length) out.push({ words, dir, writes });
     if (words[0] === "cd") {
       const target = words[1] === undefined ? os.homedir() : words[1].replace(/^~(?=$|\/)/, os.homedir());
@@ -86,19 +183,17 @@ export function segments(command: string, cwd: string): Segment[] {
     const c = command[i]!;
     if (c === "\\" && i + 1 < command.length) { word += command[++i]; continue; }
     if (c === "'" || c === '"') {
-      const close = command.indexOf(c, i + 1);
-      const body = command.slice(i + 1, close === -1 ? command.length : close);
+      const close = c === "'" ? endOfSingle(command, i) : endOfDouble(command, i);
+      const body = command.slice(i + 1, close);
       word += c === '"' ? body.replace(/\\(["\\$`])/g, "$1") : body;
       quoted = true;
-      i = close === -1 ? command.length : close;
+      i = close;
       continue;
     }
     if (c === "`" || (c === "$" && command[i + 1] === "(")) {
-      let depth = 0, j = i;
-      if (c === "`") j = command.indexOf("`", i + 1);
-      else for (; j < command.length; j++) { if (command[j] === "(") depth++; else if (command[j] === ")" && --depth === 0) break; }
-      word += command.slice(i, (j === -1 ? command.length : j) + 1);
-      i = j === -1 ? command.length : j;
+      const close = c === "`" ? endOfBackticks(command, i) : endOfSubstitution(command, i + 1);
+      word += command.slice(i, close + 1);
+      i = close;
       continue;
     }
     if (c === "<" && command[i + 1] === "<" && command[i + 2] !== "<") {
@@ -120,20 +215,13 @@ export function segments(command: string, cwd: string): Segment[] {
       if (c === "&" && command[i + 1] === "&") i++;
       if (c === "|" && (command[i + 1] === "|" || command[i + 1] === "&")) i++;
       if (c === "\n" && heredocs.length) {
-        let at = i + 1;
-        for (const tag of heredocs) {
-          for (;;) {
-            const eol = command.indexOf("\n", at);
-            const line = command.slice(at, eol === -1 ? command.length : eol);
-            at = eol === -1 ? command.length : eol + 1;
-            if (line.replace(/^\t+/, "") === tag || eol === -1) break;
-          }
-        }
+        for (const tag of heredocs) i = endOfHeredoc(command, i + 1, tag);
         heredocs = [];
-        i = at - 1;
       }
       continue;
     }
+    if (c === "(" && word === "" && !quoted) { endSegment(); subshells.push(dir); continue; }
+    if (c === ")" && subshells.length) { endSegment(); dir = subshells.pop()!; continue; }
     if (c === " " || c === "\t") { endWord(); continue; }
     word += c;
   }
@@ -141,12 +229,22 @@ export function segments(command: string, cwd: string): Segment[] {
   return out;
 }
 
-/** A segment's command with a package runner taken off its front: `pnpm exec vibestack accept` is `vibestack accept`. */
+/** A package runner's options that take the next word as their value. */
+const RUNNER_VALUES = new Set(["--filter", "-F", "--filter-prod", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
+
+/**
+ * A segment's command with a package runner taken off its front: `pnpm exec vibestack accept` and
+ * `pnpm --filter app accept` (the project's `accept` script runs `spec accept`) are `vibestack accept` and `spec accept`.
+ */
 const command = (words: string[]) => {
   let at = 0;
-  if (/^(?:pnpm|npx|pnpx|yarn|bunx)$/.test(words[at] ?? "")) at++;
-  if (/^(?:exec|dlx)$/.test(words[at] ?? "")) at++;
+  if (/^(?:pnpm|npx|pnpx|npm|yarn|bun|bunx)$/.test(words[at] ?? "")) {
+    for (at++; words[at]?.startsWith("-"); at++) if (RUNNER_VALUES.has(words[at]!)) at++;
+    if (/^(?:exec|dlx|run|run-script|x)$/.test(words[at] ?? "")) at++;
+    if (words[at] === "accept") return ["spec", ...words.slice(at)];
+  }
   if (words[at] === "node" && /(?:^|\/)spec\.[jt]s$/.test(words[at + 1] ?? "")) return ["spec", ...words.slice(at + 2)];
+  if (/^spec\.[jt]s$/.test(words[at] ?? "")) return ["spec", ...words.slice(at + 1)];
   return words.slice(at);
 };
 
@@ -207,7 +305,7 @@ function worktreeTarget(words: string[], dir: string): { target: string; base: s
 function decideCommand(line: string, cwd: string): Verdict {
   for (const { words, dir } of segments(line, cwd)) {
     const [tool, ...args] = command(words);
-    if ((tool === "vibestack" || tool === "spec") && args[0] === "accept" && args.includes("unproved")) return { kind: "ask", reason: UNPROVED_REASON };
+    if ((tool === "vibestack" || tool === "spec") && args[0] === "accept" && args.some((arg) => /^(?:--)?unproved$/.test(arg))) return { kind: "ask", reason: UNPROVED_REASON };
     if ((tool === "vibestack-remote" && (/^(?:destroy|setup|add|enable|disable)$/.test(args[0] ?? "") || (args[0] === "gc" && args.includes("--yes"))))
       || (tool === "vibestack" && args[0] === "remote" && args[1] === "setup")) return { kind: "ask", reason: REMOTE_REASON };
     const worktree = worktreeTarget(words, dir);
