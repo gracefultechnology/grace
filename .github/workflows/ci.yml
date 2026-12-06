@@ -1943,7 +1943,7 @@ jobs:
   verification:
     name: verify
     needs: [changes, build-and-typecheck, test-unit, test-browser, lint-and-analyze, verify, vibestack-tools, vibestack-fixture-selftests, deploy-verify, cross-app]
-    if: always() && (needs.build-and-typecheck.result != 'skipped' || needs.cross-app.result != 'skipped')
+    if: ${{ always() && !cancelled() && (needs.build-and-typecheck.result != 'skipped' || needs.cross-app.result != 'skipped') }}
     runs-on: ${{ inputs.cross_app_only && vars.GRACE_CROSS_APP_RUNNER || 'ubuntu-24.04' }}
     steps:
       - name: Require every selected verification job to pass
