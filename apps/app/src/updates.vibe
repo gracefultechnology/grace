@@ -1,0 +1,282 @@
+// spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
+import { sentBy } from "./actors.auth.vibe"
+import {
+  Machine as UpdatesMachine,
+  type OsUpdateStatus,
+  type UpdateAuthority,
+  type UpdateState,
+} from "../gen/app__updates.effect.vibe"
+import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
+import type { GraceUpdaterPlugin } from "./updaterPlugin.ts"
+
+schema UpdaterSnapshot {
+  authority: "os-privileged" | "managed-device-owner" | "standard-apk"
+  osImage: boolean
+  installPermissionGranted: boolean
+  installedVersionCode: number
+  installedVersionName: string
+  expectedSignerSha256: string
+  status: "up-to-date" | "checking" | "available" | "downloading" | "ready-to-install" | "installing" | "permission-needed" | "failed"
+  candidateVersionCode?: number
+  candidateVersionName?: string
+  candidateSignerSha256?: string
+  downloadProgressPercent?: number
+  errorMessage?: string
+  osStatus: "unavailable" | "up-to-date" | "checking" | "available" | "downloading" | "ready-to-reboot" | "failed"
+  osCurrentVersion?: string
+  osTargetVersion?: string
+  osErrorMessage?: string
+}
+
+export interface UpdateMeta {
+  readonly installedVersionName: string
+  readonly candidateVersionName: string | undefined
+  readonly downloadProgressPercent: number | undefined
+  readonly errorMessage: string | undefined
+  readonly osCurrentVersion: string | undefined
+  readonly osTargetVersion: string | undefined
+  readonly osErrorMessage: string | undefined
+  readonly nativeAvailable: boolean
+}
+
+export interface UpdateView {
+  readonly machine: UpdateState
+  readonly meta: UpdateMeta
+}
+
+export service Updates {
+  readonly view: SubscriptionRef.SubscriptionRef<UpdateView>
+  checkForUpdate(): void!!
+  installUpdate(): void!!
+  openInstallPermission(): void!!
+  checkOsUpdate(): void!!
+}
+
+const defaultMeta = (nativeAvailable: boolean): UpdateMeta => ({
+  installedVersionName: "0.1.0",
+  candidateVersionName: undefined,
+  downloadProgressPercent: undefined,
+  errorMessage: undefined,
+  osCurrentVersion: undefined,
+  osTargetVersion: undefined,
+  osErrorMessage: undefined,
+  nativeAvailable,
+})
+
+function mapAuthority(value: UpdaterSnapshot["authority"], osImage: boolean): UpdateAuthority {
+  if (value === "os-privileged" && osImage) return "OsPrivileged"
+  if (value === "managed-device-owner") return "ManagedDeviceOwner"
+  return "StandardApk"
+}
+
+function mapOsStatus(value: UpdaterSnapshot["osStatus"], osImage: boolean): OsUpdateStatus {
+  if (!osImage) return "OsUpdateUnavailable"
+  if (value === "checking") return "OsChecking"
+  if (value === "available") return "OsUpdateAvailable"
+  if (value === "downloading") return "OsDownloading"
+  if (value === "ready-to-reboot") return "OsReadyToReboot"
+  if (value === "failed") return "OsUpdateFailed"
+  return "OsUpToDate"
+}
+
+function isWorkspaceBusy(w: Workspace): boolean {
+  const turn = w.assistant.conversation.turn
+  const voiceActive = turn === "Listening" || turn === "Thinking" || turn === "Speaking"
+  const wakeActive = w.wake.phase !== "Dormant"
+  const stage = w.commitment.stage
+  const commitmentActive = stage === "Reviewed" || stage === "Guarded" || stage === "Authorized" || stage === "Checking"
+  return voiceActive || wakeActive || commitmentActive
+}
+
+effect function sendHost(machine: UpdatesMachine.Shape, event: Parameters<UpdatesMachine.Shape["send"]>[0]) {
+  machine.send(event, sentBy("UpdateHost")) catch () => undefined
+}
+
+effect function sendPerson(machine: UpdatesMachine.Shape, event: Parameters<UpdatesMachine.Shape["send"]>[0]) {
+  machine.send(event, sentBy("UpdatePerson")) catch () => undefined
+}
+
+effect function applySnapshot(
+  machine: UpdatesMachine.Shape,
+  metaRef: Ref.Ref<UpdateMeta>,
+  viewRef: SubscriptionRef.SubscriptionRef<UpdateView>,
+  raw: unknown,
+  nativeAvailable: boolean,
+) {
+  const parsed = Schema.decodeUnknownEffect(UpdaterSnapshot)(raw) catch () => undefined
+  if (parsed === undefined) return
+  const authority = mapAuthority(parsed.authority, parsed.osImage)
+  const installedVersion = Number.isInteger(parsed.installedVersionCode) && parsed.installedVersionCode > 0 ? parsed.installedVersionCode : 1000
+  const expectedSigner = parsed.expectedSignerSha256.trim() || "grace-release-pin"
+  const previous = try machine.get()
+  if (previous.status === "Installing" && parsed.status === "up-to-date" && installedVersion > previous.installedVersion) {
+    try sendHost(machine, { type: "completeInstall", generation: previous.generation, succeeded: true })
+  } else if (previous.status === "Installing" && parsed.status !== "installing") {
+    try sendHost(machine, { type: "completeInstall", generation: previous.generation, succeeded: false })
+  }
+  try sendHost(machine, {
+    type: "syncEnvironment",
+    authority,
+    osImage: parsed.osImage,
+    installPermissionGranted: parsed.installPermissionGranted,
+    installedVersion,
+    expectedSignerSha256: expectedSigner,
+  })
+  const candidate = {
+    versionCode: Number.isInteger(parsed.candidateVersionCode) ? (parsed.candidateVersionCode ?? 0) : 0,
+    signerSha256: parsed.candidateSignerSha256 ?? "",
+  }
+  if (parsed.status === "checking") {
+    if ((try machine.get()).status !== "Checking") try sendHost(machine, { type: "checkForUpdate" })
+  } else if (parsed.status === "up-to-date") {
+    const cur = try machine.get()
+    if (cur.status === "Checking") {
+      try sendHost(machine, { type: "reportCheckResult", generation: cur.generation, hasCandidate: false, candidate })
+    }
+  } else if (parsed.status === "available" || parsed.status === "downloading" || parsed.status === "ready-to-install" || parsed.status === "installing" || parsed.status === "permission-needed") {
+    let cur = try machine.get()
+    if (cur.status !== "Checking" && cur.candidateVersion !== candidate.versionCode) {
+      try sendHost(machine, { type: "checkForUpdate" })
+      cur = try machine.get()
+    }
+    if (cur.status === "Checking") {
+      try sendHost(machine, { type: "reportCheckResult", generation: cur.generation, hasCandidate: true, candidate })
+      cur = try machine.get()
+    }
+    if ((parsed.status === "downloading" || parsed.status === "ready-to-install" || parsed.status === "installing" || parsed.status === "permission-needed") && (cur.status === "Available" || cur.status === "Downloading")) {
+      try sendHost(machine, { type: "reportDownload", generation: cur.generation, ready: parsed.status !== "downloading" })
+      cur = try machine.get()
+    }
+    if ((parsed.status === "installing" || parsed.status === "permission-needed") && cur.status === "ReadyToInstall") {
+      try sendHost(machine, { type: "requestInstall" })
+    }
+  } else if (parsed.status === "failed") {
+    const cur = try machine.get()
+    if (cur.status === "Checking" || cur.status === "Available" || cur.status === "Downloading" || cur.status === "ReadyToInstall") {
+      try sendHost(machine, { type: "reportUpdateFailed", generation: cur.generation })
+    }
+  }
+  if (parsed.osImage) {
+    const mappedOs = mapOsStatus(parsed.osStatus, parsed.osImage)
+    if (mappedOs !== "OsUpdateUnavailable") {
+      try sendHost(machine, { type: "reportOsUpdate", osStatus: mappedOs })
+    }
+  }
+  const nextMeta: UpdateMeta = {
+    installedVersionName: parsed.installedVersionName.trim() || "0.1.0",
+    candidateVersionName: parsed.candidateVersionName,
+    downloadProgressPercent: parsed.downloadProgressPercent,
+    errorMessage: parsed.errorMessage,
+    osCurrentVersion: parsed.osCurrentVersion,
+    osTargetVersion: parsed.osTargetVersion,
+    osErrorMessage: parsed.osErrorMessage,
+    nativeAvailable,
+  }
+  try Ref.set(metaRef, nextMeta)
+  try SubscriptionRef.set(viewRef, { machine: try machine.get(), meta: nextMeta })
+}
+
+export function updates(plugin: GraceUpdaterPlugin | undefined) {
+  return Layer.effect(Updates, effect {
+    const machine = try UpdatesMachine
+    const workspace = try Workspaces
+    const nativeAvailable = plugin !== undefined
+    const metaRef = try Ref.make(defaultMeta(nativeAvailable))
+    const view = try SubscriptionRef.make<UpdateView>({ machine: try machine.get(), meta: try Ref.get(metaRef) })
+
+    const publish = effect {
+      try SubscriptionRef.set(view, { machine: try machine.get(), meta: try Ref.get(metaRef) })
+    }
+
+    const syncBusy = (w: Workspace) => effect {
+      const busy = isWorkspaceBusy(w)
+      if ((try machine.get()).busy !== busy) {
+        try sendHost(machine, { type: "setBusy", busy })
+        try publish
+        if (plugin?.setBusy !== undefined) {
+          tryPromise(() => plugin.setBusy!({ busy })) catch () => undefined
+        }
+      }
+    }
+
+    try syncBusy(try workspace.get())
+    try fork.scoped Stream.runForEach(workspace.changes, syncBusy)
+
+    if (plugin !== undefined) {
+      const initialRaw = tryPromise(() => plugin.getStatus()) catch () => undefined
+      if (initialRaw !== undefined) {
+        try applySnapshot(machine, metaRef, view, initialRaw, true)
+      }
+      try fork.scoped Stream.runForEach(
+        Stream.callback<unknown>((queue) => acquireRelease(
+          Effect.orDie(tryPromise(() => plugin.addListener("statusChanged", (snapshot) => { Queue.offerUnsafe(queue, snapshot) }))),
+          (handle) => promise(() => handle.remove()),
+        )),
+        (snapshot) => applySnapshot(machine, metaRef, view, snapshot, true),
+      )
+    }
+
+    return {
+      view,
+      checkForUpdate: () => effect {
+        try sendPerson(machine, { type: "checkForUpdate" })
+        try publish
+        if (plugin === undefined) {
+          const cur = try machine.get()
+          try sendHost(machine, {
+            type: "reportCheckResult",
+            generation: cur.generation,
+            hasCandidate: false,
+            candidate: { versionCode: 0, signerSha256: "" },
+          })
+          try publish
+          return
+        }
+        const reply = tryPromise(() => plugin.checkNow()) catch () => undefined
+        if (reply === undefined) {
+          const cur = try machine.get()
+          try sendHost(machine, { type: "reportUpdateFailed", generation: cur.generation })
+          try publish
+          return
+        }
+        try applySnapshot(machine, metaRef, view, reply, true)
+      },
+      installUpdate: () => effect {
+        const before = try machine.get()
+        if (before.status === "PermissionNeeded") {
+          try sendPerson(machine, { type: "resumeAfterPermission" })
+        } else {
+          try sendPerson(machine, { type: "requestInstall" })
+        }
+        const after = try machine.get()
+        try publish
+        if (plugin === undefined || after.status !== "Installing") return
+        const reply = tryPromise(() => plugin.installNow()) catch () => undefined
+        if (reply === undefined) {
+          try sendHost(machine, { type: "completeInstall", generation: after.generation, succeeded: false })
+          try publish
+          return
+        }
+        try applySnapshot(machine, metaRef, view, reply, true)
+      },
+      openInstallPermission: () => effect {
+        if (plugin === undefined) return
+        tryPromise(() => plugin.openInstallPermissionSettings()) catch () => undefined
+        const refreshed = tryPromise(() => plugin.getStatus()) catch () => undefined
+        if (refreshed !== undefined) try applySnapshot(machine, metaRef, view, refreshed, true)
+      },
+      checkOsUpdate: () => effect {
+        try sendPerson(machine, { type: "checkOsUpdate" })
+        try publish
+        if (plugin === undefined) return
+        const reply = tryPromise(() => plugin.checkOsUpdate()) catch () => undefined
+        if (reply === undefined) {
+          try sendHost(machine, { type: "reportOsUpdate", osStatus: "OsUpdateFailed" })
+          try publish
+          return
+        }
+        try applySnapshot(machine, metaRef, view, reply, true)
+      },
+    }
+  })
+}

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "target": "pixel_tablet",
+  "sourceProfile": "pixel_tablet",
+  "vendorDirectory": "grace",
+  "productName": "grace_tangorpro_tablet",
+  "model": "Grace Pixel Tablet",
+  "brand": "Grace",
+  "manufacturer": "Grace",
+  "releaseConfig": "cp3a",
+  "characteristics": "tablet",
+  "productProperties": [
+    "persist.sys.timezone=America/New_York"
+  ],
+  "launcher": {
+    "moduleName": "Grace",
+    "packageName": "technology.graceful.grace"
+  },
+  "systemUpdater": true,
+  "firstRun": false,
+  "pixelConfig": {
+    "moduleName": "GracePixelConfig",
+    "packageName": "technology.graceful.grace.pixelconfig",
+    "mimeType": "vnd.android.cursor.dir/vnd.grace.pixel-flags"
+  },
+  "description": "Grace OS Pixel Tablet (tangorpro) product descriptor with privileged launcher, auto-permissions, verified boot, and system updater"
+}

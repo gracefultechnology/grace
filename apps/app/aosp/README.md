@@ -1,20 +1,22 @@
-# Grace on AOSP Cuttlefish
+# Grace on AOSP (Cuttlefish, Pixel Tablet, Pixel 10, and Pixel 10a)
 
 User QA runs the launcher APK on the tablet's stock Android (`apps/app/README.md`, "On the
-tablet"). This image is the later route, and it is staged, not built: no one has yet built it or
-booted it, which needs an x86_64 Linux host set up for Cuttlefish
-([source.android.com/docs/devices/cuttlefish](https://source.android.com/docs/devices/cuttlefish/get-started)).
+tablet") with `GraceDeviceOwner` auto-granting location, microphone, camera, and notifications.
+Grace OS stages a privileged AOSP product overlay for Cuttlefish (`cuttlefish_x86_64`,
+`cuttlefish_arm64`), Pixel Tablet (`pixel_tablet` / `tangorpro`), Pixel 10 (`pixel10` /
+`frankel`), and Pixel 10a (`pixel10a` / `stallion`).
 
-`scripts/aosp.ts` stages `vendor/grace` with the Eliza OS launcher stager and Grace’s pinned browser, into `artifacts/aosp/grace-<sha>` (an earlier staging is
-removed; nothing is left behind when a check fails):
+`scripts/aosp.ts` stages `vendor/grace` with `@elizaos/os` launcher/provisioning/verified-boot
+composition into `artifacts/aosp/grace-<target>-<sha>` (nothing is left behind when a check fails):
 
 | Staged | Is |
 |---|---|
-| `Launcher.apk`, `product.mk`, `provisioning/` | Grace in `/product/app/Grace`, Grace the default HOME, no permission granted on first boot: Grace asks for each when she needs it |
-| `native-x86_64/`, `Android.bp`, `config.fs`, `native-libraries.json` | the APK's own `lib/x86_64` libraries, `libeliza_node.so` among them, installed in `/product/app/Grace/lib/x86_64` (Android never extracts a bundled app's libraries) by one `prebuilt_app_native` module each, the agent's Node executable with mode 0755; `native-libraries.json` lists each with its SHA-256 and names the `build/soong` patch the rule needs |
-| `browser/` | upstream's pinned Chromium, `org.chromium.chrome` 156.0.8072.0 for x86_64, a product app, so a website's own sign-in and the browser sign-in route have a browser to open |
-| `grace_cf_x86_64_tablet.mk`, `AndroidProducts.mk` | the product: the Cuttlefish x86_64 device, `tablet` characteristics, time zone `America/New_York` |
-| `overlay/` | Android's first-boot settings: no lock screen, a 30-minute screen timeout, automatic time zone off |
+| `Launcher.apk`, `product.mk`, `default-permissions.xml`, `privapp-permissions.xml`, `provisioning/` | Grace in `/product/priv-app/Grace`, default HOME and Autofill, first-boot runtime grants (`POST_NOTIFICATIONS`, `RECORD_AUDIO`, `CAMERA`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, revocable with `fixed="false"`), and privileged `INSTALL_SELF_UPDATES` allow-list |
+| `launcher-access/`, `image-capability/`, `image-capabilities/`, `location-defaults/` | Power-save exemption (`allow-in-power-save`), `technology.graceful.grace.aosp_image` feature XML, production static RRO (`GraceImageProvisioningOverlay` setting `grace_aosp_image_capability=true`), and `def_location_mode=3` |
+| `native-<arch>/`, `Android.bp`, `config.fs`, `native-libraries.json` | the APK's own `lib/<abi>` libraries (`libeliza_node.so` mode `0755`) installed in `/product/priv-app/Grace/lib/<arch>` via `prebuilt_priv_app_native` (`soong-app-native.patch`) |
+| `browser/` | optional pinned Chromium (`org.chromium.chrome` 156.0.8072.0 for x86_64 Cuttlefish) |
+| `<product>.mk`, `AndroidProducts.mk`, `<codename>/`, `verified-boot/`, `system-updater/` | Target product makefiles (`tablet,nosdcard` for Cuttlefish & Pixel Tablet; `nosdcard` for Pixel 10/10a), `persist.sys.timezone=America/New_York`, Pixel verified-boot AVB templates, `ai.eliza.systemupdater`, and optional OTA channel enrollment (`system-update-enrollment/`) |
+| `overlay/` | Android's first-boot settings: no lock screen, 30-minute screen timeout, automatic time zone off, and `def_location_mode=3` |
 
 The Chromium APK is never downloaded by the script. Download [Chromium snapshot 1703955](https://storage.googleapis.com/chromium-browser-snapshots/AndroidDesktop_x64/1703955/chrome-android-desktop.zip), unzip it, and pass the APK whose SHA-256 is the pinned one; a different file, signer,
 package or version is refused. It is a development snapshot, so only a `userdebug` image takes it.
@@ -30,14 +32,27 @@ Grace or to the stock launcher if Grace cannot start.
 
 ```sh
 # 1. Stage (in apps/app). --development admits a debug-signed APK; without it the release APK
-#    (README.md, "Android") must be signed by the certificate in android/release-signer.json, the
-#    one the production App Links document publishes
+#    must be signed by the certificate in android/release-signer.json.
+#    --target defaults to cuttlefish_x86_64 (also: cuttlefish_arm64, pixel10a, pixel10, pixel_tablet).
 pnpm android --abi x86_64
-pnpm aosp --apk artifacts/launcher-debug.apk --development --browser <Chromium APK>
+pnpm aosp --target cuttlefish_x86_64 --apk artifacts/launcher-debug.apk --development --browser <Chromium APK>
+
+# Pixel Tablet (tangorpro) / Pixel 10 (frankel) / Pixel 10a (stallion) arm64 staging:
+pnpm android --abi arm64-v8a
+pnpm aosp --target pixel_tablet --apk artifacts/launcher-debug.apk --development
+# Add --ota-enabled --ota-cert <releasekey.x509.pem> [--ota-manifest <url>] [--ota-hosts <h1,h2>]
+# and --aosp-source <AOSP_ROOT> to enroll ai.eliza.systemupdater and rewrite verified-boot fstabs.
+
+# APK & OS OTA manifest generation, channel verification, doctor, and local demo server:
+pnpm ota build-apk-manifest --apk artifacts/launcher-release.apk --apk-url https://updates.graceforseniors.com/apk/grace.apk --version-code 1001 --version-name 0.1.1
+pnpm ota build-os-manifest --target pixel_tablet --ota out/grace-ota.zip --url https://updates.graceforseniors.com/os/tangorpro/ota.zip --fingerprint <fp> --timestamp <epoch>
+pnpm ota verify-channel --kind apk --manifest-url <url> --verify-artifact --check-range
+pnpm ota doctor --kind apk --manifest-url <url>
+pnpm ota demo-server --apk artifacts/launcher-debug.apk --version-code 2000 --version-name 0.2.0 --self-check
 
 # 2. Copy into an Android 17 tree
 #    (repo init -u https://android.googlesource.com/platform/manifest -b android-17.0.0_r1 && repo sync)
-rm -rf "$AOSP/vendor/grace" && cp -R artifacts/aosp/grace-<sha> "$AOSP/vendor/grace"
+rm -rf "$AOSP/vendor/grace" && cp -R artifacts/aosp/grace-<target>-<sha> "$AOSP/vendor/grace"
 
 # 3. Android 17 Cuttlefish ignores Android.mk, so the native libraries need build/soong's
 #    prebuilt_app_native rule: check that the tree is the one aosp.lock.json pins (the cuttlefish
@@ -65,11 +80,11 @@ adb wait-for-device && adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]
 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
 #   last line: technology.graceful.grace/.MainActivity
 adb shell dumpsys package technology.graceful.grace | awk '/runtime permissions:/ { block = 1; next } !/granted=/ { block = 0 } block && /granted=true/'
-#   nothing: no runtime permission is granted before Grace asks
-adb shell ls -l /product/app/Grace/lib/x86_64/libeliza_node.so
+#   POST_NOTIFICATIONS, RECORD_AUDIO, CAMERA, ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION granted on first boot
+adb shell ls -l /product/priv-app/Grace/lib/x86_64/libeliza_node.so
 #   -rwxr-xr-x root root, the agent's Node executable
 adb shell pm path technology.graceful.grace
-#   package:/product/app/Grace/Grace.apk
+#   package:/product/priv-app/Grace/Grace.apk
 adb shell pm path org.chromium.chrome
 #   package:/product/app/GraceChromium/GraceChromium.apk
 adb shell dumpsys webviewupdate | grep 'Current WebView package'
@@ -81,11 +96,11 @@ adb shell cmd lock_settings get-disabled
 adb shell 'settings get system screen_off_timeout; settings get global auto_time_zone; getprop persist.sys.timezone'
 #   1800000, 0, America/New_York
 adb shell settings get secure location_mode
-#   the image does not set it; 0 is off, and Grace's Wi-Fi scan needs it on (Android's Settings, Location)
+#   3 (high-accuracy location enabled on first boot via SettingsProvider overlay)
 pnpm android --abi x86_64 --install 0.0.0.0:6520
 #   on a --development image: the walk of README.md, "Android", on Cuttlefish instead of an emulator
 #   it installs a fresh APK over the system app, which then runs from /data with its own libraries,
-#   so the ls check above is what covers /product/app/Grace/lib/x86_64; a signer mismatch cannot be
+#   so the ls check above is what covers /product/priv-app/Grace/lib/x86_64; a signer mismatch cannot be
 #   fixed by uninstalling a system app, so build the APK with the key the image was staged with
 ```
 

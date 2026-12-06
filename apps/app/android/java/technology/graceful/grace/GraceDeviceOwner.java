@@ -19,10 +19,16 @@ import java.util.TreeSet;
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
  static final String LOCK_TASK_CHANGED = "technology.graceful.grace.action.LOCK_TASK_CHANGED";
  private static volatile boolean heldForSupport;
- private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.RECORD_AUDIO };
+ private static final String[] HELD = {
+  Manifest.permission.ACCESS_FINE_LOCATION,
+  Manifest.permission.ACCESS_COARSE_LOCATION,
+  Manifest.permission.RECORD_AUDIO,
+  Manifest.permission.CAMERA
+ };
 
  static boolean manages(Context context) {
-  return context.getSystemService(DevicePolicyManager.class).isDeviceOwnerApp(context.getPackageName());
+  DevicePolicyManager policy = context.getSystemService(DevicePolicyManager.class);
+  return policy != null && policy.isDeviceOwnerApp(context.getPackageName());
  }
 
  static void apply(Context context) {
@@ -31,6 +37,9 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   ComponentName admin = new ComponentName(context, GraceDeviceOwner.class);
   for (String permission : HELD) {
    policy.setPermissionGrantState(admin, context.getPackageName(), permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+  }
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+   policy.setPermissionGrantState(admin, context.getPackageName(), Manifest.permission.POST_NOTIFICATIONS, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
   }
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) policy.setLocationEnabled(admin, true);
   policy.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_LOCATION);

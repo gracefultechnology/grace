@@ -809,3 +809,34 @@ unanswered wake timeout. Measure actual capture/render timing; the formal model
 does not establish wall-clock latency. Agree representative conditions and
 preparation/payment success-rate floors in user QA before any independent-use claim;
 the historical three-pass smoke check is not that floor.
+
+## Grace OS, auto-permissions, OTA updates, and tablet flashing targets
+
+Grace's Android host, AOSP image staging, and OTA release pipeline now share upstream
+`@elizaos/os` modules (`eliza-launcher-update`, `eliza-system`, multi-target AOSP
+product/verified-boot composition, and OTA manifest/channel tooling):
+
+- **Auto-permissions**: On managed Lenovo tablets (`GraceDeviceOwner`), Grace
+  auto-grants `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `RECORD_AUDIO`,
+  `CAMERA`, and (API 33+) `POST_NOTIFICATIONS` alongside lock-task and restriction
+  policies. On Grace OS images, Grace stages into `/product/priv-app/Grace` with
+  first-boot `default-permissions.xml` for all five runtime permissions,
+  `privapp-permissions.xml` for `INSTALL_SELF_UPDATES`, `allow-in-power-save`,
+  `def_location_mode=3`, and the fail-closed `grace_aosp_image_capability` RRO +
+  `technology.graceful.grace.aosp_image` system feature.
+- **Launcher APK & OS OTA (`spec/app/updates.md`, `GraceUpdater`)**:
+  `GraceUpdaterPlugin` bridges `ai.eliza.os.launcherupdate.LauncherUpdateCoordinator`
+  and `LauncherUpdateScheduler` into `Settings › About this tablet`, enforcing
+  monotonic `versionCode`, pinned signer SHA-256, busy-activity deferral, and
+  three install authorities (`os-privileged`, `managed-device-owner`, `standard-apk`).
+  System OS updates (`ai.eliza.systemupdater`) are gated behind `GraceImageCapability`
+  and stay hidden outside Grace OS. `pnpm --filter @repo/app ota` exposes
+  `build-apk-manifest`, `build-os-manifest`, `verify-channel`, `doctor`, and
+  `demo-server`.
+- **Flashing & staging targets (`apps/app/scripts/aosp.ts`, `apps/app/aosp/`)**:
+  `cuttlefish_x86_64`, `cuttlefish_arm64`, `pixel_tablet` (`tangorpro`, tablet
+  characteristics, Wi-Fi only), `pixel10` (`frankel`), and `pixel10a` (`stallion`),
+  with verified-boot AVB templates, product descriptors, OTA channel config
+  (`ota-channels.json`), and consumer key manifest (`signing/grace-key-manifest.json`).
+  Physical flashing and first-boot hardware qualification require unlocked Pixel
+  hardware on a Linux AOSP build host and are tracked separately from staging checks.
