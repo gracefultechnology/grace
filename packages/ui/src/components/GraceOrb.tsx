@@ -83,7 +83,7 @@ const markVariants = cva("flex shrink-0 items-center justify-center rounded-full
   variants: { size: { md: "size-[76px]", sm: "size-14" }, halo: { true: "shadow-elevation-halo" } },
   defaultVariants: { size: "md" },
 });
-const discVariants = { md: "size-16 text-4xl", sm: "size-[46px] text-lead" } as const;
+const discVariants = { md: "size-16 text-display-sm", sm: "size-[46px] text-lead" } as const;
 
 export type GraceMarkProps = ComponentProps<"span"> & {
   /** `md` is the 76px mark; `sm` the 56px one on Grace's pointer. */
