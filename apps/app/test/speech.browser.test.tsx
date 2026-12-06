@@ -88,6 +88,10 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       warming.set(pathname, remaining - 1);
       return new Response(null, { status: 503, headers: { "x-eliza-admission": "warming", "Retry-After": "1" } });
     }
+    if (pathname.endsWith("/consent")) {
+      expect(options?.body).toBe(JSON.stringify({ consent: true }));
+      return Response.json({ consented: true });
+    }
     if (pathname.endsWith("/session")) {
       expect(options?.body).toBe(JSON.stringify({ consent: true }));
       if (speechLeaseUnavailable) return new Response(null, { status: 503 });
@@ -208,9 +212,11 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const continueTalk = notice.getByRole("button", { name: "Continue to Talk" });
     const talkControl = page.getByRole("button", { name: "Allow mic" }).or(page.getByRole("switch", { name: "Mic off" }));
     const ask = page.getByRole("button", { name: "Ask Grace" });
+    const consent = speechPath + "/consent";
     const mint = speechPath + "/session";
     const revoke = mint + "/" + sessionId + "/revoke";
     const speechSession = [mint, revoke];
+    const consentedSession = [consent, ...speechSession];
     const choosePage = (page: "MainCards" | "DeliveryAndPasswords") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "chooseHomePage", page }, sentBy("Person"))));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
@@ -350,7 +356,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
         await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["live"]]);
       });
       await stopMic(1);
-      await expect.poll(() => calls).toEqual(speechSession);
+      await expect.poll(() => calls).toEqual(consentedSession);
 
       if (journey === "Talk and hear a reply") {
         replies.push(JSON.stringify({ text: "Review the plan.", isQuestion: false, answers: [], actions: [{ kind: "proposeReadPlan", steps: ["ReadBrowser"] }] }));
@@ -363,7 +369,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
           .toEqual([[{ tag: "ReadBrowser" }], "Review the selected-item checks before starting."]);
         await expect.poll(() => [workspace().assistant.conversation.turn, captures.map((track) => track.readyState)]).toEqual(["Listening", ["ended", "live"]]);
         await stopMic(2);
-        await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
+        await expect.poll(() => calls).toEqual([...consentedSession, ...speechSession]);
         speechLeaseUnavailable = true;
         await press(talkControl);
         await expect.element(page.getByText(speechFailureText("ServiceBusy"), { exact: true })).toBeVisible();
@@ -447,7 +453,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
       await stopMic(2);
       expect(conversation().voice).toBe(false);
-      await expect.poll(() => calls).toEqual([...speechSession, ...speechSession]);
+      await expect.poll(() => calls).toEqual([...consentedSession, ...speechSession]);
 
       replies.push(asked);
       nextTranscript = said[2];
@@ -494,7 +500,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
         if (cause === "mute") await preference(false);
       }
       holdComplete = false;
-      const sessions = Array.from({ length: 7 }).flatMap(() => speechSession);
+      const sessions = [consent, ...Array.from({ length: 7 }).flatMap(() => speechSession)];
       await expect.poll(() => calls).toEqual(sessions);
       const welcome = "Welcome back. What else can I help with?";
       const transcript = [...texts(), welcome];
@@ -573,7 +579,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       const visitPasswords = () => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
         machine.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))));
       await act(() => visitPasswords().then(() => undefined));
-      await expect.poll(() => calls).toEqual(speechSession);
+      await expect.poll(() => calls).toEqual(consentedSession);
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
       await act(() => Promise.resolve(sockets.at(-1)?.receive({ t: "stt", event: { type: "end-of-turn", transcript: "fixture stale utterance" } })));
       await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
@@ -593,7 +599,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       expect(workspace().assistant.conversation.draft).toBe("");
       await press(page.getByRole("button", { name: "Close Passwords" }));
       await expect.element(draft).toHaveValue("");
-      expect(calls).toEqual(speechSession);
+      expect(calls).toEqual(consentedSession);
       expect(captures).toHaveLength(1);
       expect(requests).toEqual([]);
 
@@ -607,7 +613,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     await press(continueTalk);
     await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
     await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
-    await expect.poll(() => calls).toEqual(speechSession);
+    await expect.poll(() => calls).toEqual(consentedSession);
     expect(workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting]);
     expect(requests).toEqual([]);
     expect(phrases).toEqual([]);

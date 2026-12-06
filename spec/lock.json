@@ -28,9 +28,9 @@
         "d6da5fb5f273",
         "2becabe0999d"
       ],
-      "An agent action / Irreversible agent actions never run as an assistant-only sender": [
+      "An agent action / Irreversible agent actions run only as a person or explicit consent sender": [
         "e3b0c44298fc",
-        "a20829e38e48",
+        "f891c0f17e52",
         "2becabe0999d"
       ],
       "An agent action / No two agent actions in the project share a name": [
@@ -41,7 +41,7 @@
     },
     "spec/app/accounts.md": {
       "@document": [
-        "dc33d9cab45c"
+        "054ebcb02bce"
       ],
       "## Story: Connect the email I already use": [
         "8942c7a7972a"
@@ -126,7 +126,7 @@
       "Story: Choose what each email brings and take it off the tablet / Grace's routed inbox filter action binds an admitted accounts step": [
         "e3b0c44298fc",
         "f54e64aef61e",
-        "cd0ab51a4c6f"
+        "8e7c879a28cf"
       ]
     },
     "spec/concierge/ridePlanning.md": {
@@ -648,6 +648,49 @@
         "1a07e139a4e1"
       ]
     },
+    "spec/kinds/nativeBridge.md": {
+      "@document": [
+        "59af33da9586"
+      ],
+      "## A native call": [
+        "e3b0c44298fc"
+      ],
+      "A native call / A native call names a registered plugin method, the step and sender it drives, and its platforms and permissions": [
+        "8a1ebf6ae307",
+        "33884be0e6dc",
+        "d7b24eda66f2"
+      ],
+      "A native call / Every native call targets one of Grace's 11 registered Capacitor plugins": [
+        "e3b0c44298fc",
+        "078ef0ffb1dd",
+        "24d028f349c2"
+      ],
+      "A native call / Every native call has a non-empty method name": [
+        "e3b0c44298fc",
+        "940c2ab71d3b",
+        "24d028f349c2"
+      ],
+      "A native call / A native call with a non-empty step drives a step of its machine": [
+        "e3b0c44298fc",
+        "459f82f52fdc",
+        "24d028f349c2"
+      ],
+      "A native call / A native call's sender is admitted by its step's guard, or empty where it drives no step or its machine names no sender": [
+        "e3b0c44298fc",
+        "5065f2dce07c",
+        "24d028f349c2"
+      ],
+      "A native call / Every native call targets at least one platform": [
+        "e3b0c44298fc",
+        "a41e86819e99",
+        "24d028f349c2"
+      ],
+      "A native call / No two native calls of the project share a plugin and a method": [
+        "e3b0c44298fc",
+        "39233ef2290e",
+        "24d028f349c2"
+      ]
+    },
     "spec/app/shell.md": {
       "@document": [
         "36142fee2477"
@@ -758,11 +801,16 @@
         "32b4b35646cf",
         "ed42c3e336bf",
         "e12c44bec007"
+      ],
+      "Story: Keep the tablet to Grace / Private view native bridge calls use only GracePrivateView": [
+        "e3b0c44298fc",
+        "8d257737b8db",
+        "1512cbc4810e"
       ]
     },
     "spec/app/browser.md": {
       "@document": [
-        "bf66fd954fbd"
+        "528a9f7c8cb9"
       ],
       "## Story: Browse and return to the page I left": [
         "c2bffd780a6f"
@@ -861,7 +909,7 @@
         "c6e286000a0c"
       ],
       "Story: Enter a website and understand loading or failure / The padlock shows only on a page that loaded over a secure connection": [
-        "7d1296ff5b65",
+        "9a357b20b2fb",
         "5f5819b549c7",
         "c6e286000a0c"
       ],
@@ -877,6 +925,11 @@
         "6460e38dd323",
         "b30e51c93872",
         "c6e286000a0c"
+      ],
+      "Story: Adjust the page without stale assistance / Grace's browser reply actions bind only declared browser steps": [
+        "e3b0c44298fc",
+        "f76ecfc557d7",
+        "e964da75a072"
       ]
     },
     "spec/app/conversation.md": {
@@ -1077,6 +1130,11 @@
         "e4684076fc2a",
         "5697a4f70515",
         "9057f97aa037"
+      ],
+      "Story: Talk with Grace through her cloud voice / Embedded agent native bridge calls drive only runtime-admitted conversation responses": [
+        "e3b0c44298fc",
+        "ea1d9b344433",
+        "d9c411d5abef"
       ]
     },
     "spec/app/assistant.md": {
@@ -1473,6 +1531,11 @@
         "da53fb766457",
         "f0f7f5e3b3b6",
         "63b41d1cef13"
+      ],
+      "Story: Adjust Grace without losing my choices / Preference and display native bridge calls use only GraceRecords and GraceDevice with admitted steps": [
+        "e3b0c44298fc",
+        "c027fa9d9bdb",
+        "8094a6232a2b"
       ]
     },
     "spec/app/wake.md": {
@@ -1509,6 +1572,11 @@
         "e3b0c44298fc",
         "622c8d9397bb",
         "26ed2490a683"
+      ],
+      "Story: Call Grace from any app or while the screen sleeps / Wake native bridge calls use only GraceWake and admitted wake steps": [
+        "e3b0c44298fc",
+        "b9116747784e",
+        "74b59a638826"
       ]
     },
     "spec/app/interaction.md": {
@@ -1670,11 +1738,21 @@
         "e3b0c44298fc",
         "e5ee2d134070",
         "4eace79f4eca"
+      ],
+      "Story: Save, share and remove the chosen file / Grace's file search reply action binds only the person-admitted search step": [
+        "e3b0c44298fc",
+        "5d8e67b1b65e",
+        "58509de1c165"
+      ],
+      "Story: Save, share and remove the chosen file / Saved files native bridge calls use only GraceFiles and admitted file steps": [
+        "e3b0c44298fc",
+        "3fc4276e1352",
+        "4f3783cf7f97"
       ]
     },
     "spec/app/emailItem.md": {
       "@document": [
-        "4570396da56e"
+        "8be5e330acc1"
       ],
       "## Story: Find and open the email I intend": [
         "6c27ca5f917b"
@@ -1709,7 +1787,7 @@
     },
     "spec/app/email.md": {
       "@document": [
-        "fbb7156737cf"
+        "1dde44ef74bb"
       ],
       "## Story: Connect the mailbox I choose": [
         "e2f22032900e"
@@ -1728,12 +1806,12 @@
         "dd02d220cf29"
       ],
       "Story: Read an email and its original attachment / Each search or content read needs current access and the user's choice": [
-        "6acf3fec4c73",
+        "4e1cea3229d3",
         "c13f06d11cd5",
         "e73b17d146a3"
       ],
       "Story: Read an email and its original attachment / Grace's mail actions run the person's own guards and never approve, send, delete for good or open a link": [
-        "0af4ce43b62a",
+        "eba1f39964a7",
         "cc6b03b943d8",
         "a4c78b4349d4"
       ],
@@ -1743,12 +1821,12 @@
         "17851602c143"
       ],
       "Story: Read an email and its original attachment / Drafts shows the provider's count of saved drafts, whichever folder is open": [
-        "fdb2ad7c8718",
+        "2c73e2d62706",
         "734a59cd6e00",
         "ef38a1683a00"
       ],
       "Story: Read an email and its original attachment / Selected-message changes update the same canonical record and invalidate stale actions": [
-        "bd32b359ab03",
+        "b563c8607ad6",
         "1bdca33b2952",
         "b8a925d72d9b"
       ],
@@ -1758,7 +1836,7 @@
         "4978d450b319"
       ],
       "Story: Read an email and its original attachment / A scam warning needs current evidence and holds that message's links": [
-        "2326ba3a470e",
+        "34e593f8e01e",
         "23e8ec808a6b",
         "4978d450b319"
       ],
@@ -1771,22 +1849,22 @@
         "485d3746bd30"
       ],
       "Story: Write or reply and confirm before sending / A draft is editable and a reply stays attached to its source message": [
-        "5be8a982ffe5",
+        "35dc59bd9973",
         "2bc26485ccec",
         "eb29e06f994d"
       ],
       "Story: Write or reply and confirm before sending / The composer remembers who she is choosing for, Cc and Bcc, and where she attaches from": [
-        "7570e42349fe",
+        "b0ae7d51aeb9",
         "79b7f2adb112",
         "9fea46cffb26"
       ],
       "Story: Write or reply and confirm before sending / A reply is addressed to the selected message's verified reply-to": [
-        "32846409d6a5",
+        "0035b560ee85",
         "f617b83e2c34",
         "34a5e0841810"
       ],
       "Story: Write or reply and confirm before sending / Grace's reply is a draft that only the person can approve and send": [
-        "2a59b30dfb9c",
+        "11da3bdc7c6a",
         "932aae4e8aca",
         "a29556ba4162"
       ],
@@ -1796,7 +1874,7 @@
         "29489a5adf26"
       ],
       "Story: Write or reply and confirm before sending / An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online": [
-        "3f566d3eb426",
+        "f86aa6436aa7",
         "331cf19e3f9a",
         "55234114bb57"
       ],
@@ -1806,12 +1884,12 @@
         "34a5e0841810"
       ],
       "Story: Write or reply and confirm before sending / Back preserves the exact draft and storage failure leaves it recoverable": [
-        "8d6ef863d1ce",
+        "b7f05314cf2e",
         "d85c87a6f943",
         "92908af3e32a"
       ],
       "Story: Write or reply and confirm before sending / Back and Close keep a composer worth keeping and close an empty one": [
-        "5a22a107abbe",
+        "ce920c320256",
         "4193dc86b0db",
         "34a5e0841810"
       ],
@@ -1821,7 +1899,7 @@
         "fad25f89d1c0"
       ],
       "Story: Write or reply and confirm before sending / Sending a saved draft takes it out of Drafts": [
-        "23fad0291cc8",
+        "9f2168b0eb30",
         "4178b3d2e096",
         "4978d450b319"
       ],
@@ -1848,7 +1926,7 @@
       "Story: Write or reply and confirm before sending / Grace's routed mail actions bind only admitted mailbox steps": [
         "e3b0c44298fc",
         "246f11172b69",
-        "483fdb0b43db"
+        "8d5c235d7307"
       ]
     },
     "spec/app/calendar.md": {
@@ -1982,6 +2060,11 @@
         "e3b0c44298fc",
         "c7349443a353",
         "328e5c2d5da7"
+      ],
+      "Story: Browse my calendar and select the right occurrence / Grace's reminder dismissal reply action binds only the person-admitted dismiss step": [
+        "e3b0c44298fc",
+        "2e3f2fbf77fb",
+        "da7747269021"
       ]
     },
     "spec/app/calendarView.md": {
@@ -2051,7 +2134,7 @@
       ],
       "Story: Edit the selected occurrence and receive its reminders / An exact confirmed appointment enters the calendar without opening it": [
         "53fbd984aed5",
-        "73af919bce97",
+        "4083c91d0a81",
         "7f1e409db5da"
       ],
       "Story: Edit the selected occurrence and receive its reminders / Grace's change takes effect only for the exact change the person agreed to": [
@@ -2079,7 +2162,7 @@
       ],
       "Story: See a due reminder and open its event / A shown reminder appears on Home or as a notice and See details opens its event": [
         "82a29e607340",
-        "22561d63acbd",
+        "07ea45424994",
         "bccb9a63f813"
       ],
       "## Story: Open the bill behind a calendar entry": [
@@ -2107,6 +2190,16 @@
         "e3b0c44298fc",
         "aeb6eb4c9810",
         "54d2f7afed07"
+      ],
+      "Story: Delete this occurrence or the whole repeating event / Grace's calendar reply actions bind only admitted calendar steps": [
+        "e3b0c44298fc",
+        "4ed4fdd24a47",
+        "30cb23c865bd"
+      ],
+      "Story: Delete this occurrence or the whole repeating event / Reminder native bridge calls use only GraceReminders and admitted calendar steps": [
+        "e3b0c44298fc",
+        "ab42e6996a3c",
+        "eef407ca5d2e"
       ]
     },
     "spec/app/handoffs.md": {
@@ -2200,7 +2293,7 @@
         "2b25b360349a"
       ],
       "Story: Open an event from Home / A Home event row opens its own occurrence in Calendar, and a stale row opens nothing": [
-        "878053f40ffe",
+        "67b4f0dff1f1",
         "99d9577a3009",
         "8c485d703804"
       ],
@@ -2520,7 +2613,7 @@
       "Story: Open an available control from Grace's reply / Workspace reply actions drive person-admitted workspace steps": [
         "326f4f28574b",
         "b11a758ebbd8",
-        "b777d05b5b8b"
+        "98d5222a2a78"
       ],
       "## Story: Wait for my answer to a website": [
         "ca38fb613fc4"
@@ -2532,8 +2625,8 @@
       ],
       "Story: Wait for my answer to a website / Grace's routed workspace actions bind only admitted host steps": [
         "e3b0c44298fc",
-        "d02431d89c12",
-        "b777d05b5b8b"
+        "8f9b901b08e3",
+        "98d5222a2a78"
       ]
     },
     "spec/app/actuation.md": {
@@ -2590,7 +2683,7 @@
     },
     "spec/app/mailboxes.md": {
       "@document": [
-        "4305f3f0023b"
+        "66076888a631"
       ],
       "## Story: See all my email in one place": [
         "9724200eb9f6"
@@ -2601,12 +2694,12 @@
         "776ef72a68ef"
       ],
       "Story: See all my email in one place / With no account’s Email on, Email offers only Connect your email and Ask Grace": [
-        "a47bf4c1fa12",
+        "77475e09ffdb",
         "aa88997d7d48",
         "d38860243435"
       ],
       "Story: See all my email in one place / The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new": [
-        "027851aa74f1",
+        "1f3b4ac6918c",
         "8da5137e0ae4",
         "b3c31c47a70e"
       ],
@@ -2689,37 +2782,37 @@
       "Story: Say yes to exactly what Grace proposes for my calendar / A proposal comes only from her current turn": [
         "fd54039728d1",
         "94c2bc55b06f",
-        "89d98237f4a6"
+        "a14220803170"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / Her yes counts once, for the revision she was shown": [
         "9db674f21a50",
         "1b5a4446bba2",
-        "02329131a40e"
+        "af6dd7efd5e1"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / An agreed question stays exactly as agreed until the calendar answers": [
         "972dfc39e8b6",
         "103118c78a73",
-        "02329131a40e"
+        "af6dd7efd5e1"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / A correction, a No or a new conversation drops a question she has not agreed to": [
         "40575048af38",
         "e288ab1ae72c",
-        "02329131a40e"
+        "af6dd7efd5e1"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / Samples ask for each kind of calendar question and answer from each kind of turn": [
         "e3b0c44298fc",
         "e4ff8f19e67d",
-        "02329131a40e"
+        "af6dd7efd5e1"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / Grace's routed proposal actions bind only admitted proposal steps": [
         "e3b0c44298fc",
         "3f069a4f1149",
-        "250cf96b6db5"
+        "0fe3e48c923b"
       ]
     },
     "spec/app/calendars.md": {
       "@document": [
-        "2bd71cee47b1"
+        "873137bc0705"
       ],
       "## Story: See every calendar together and know where each appointment lives": [
         "810b21c85f9a"
@@ -2732,7 +2825,7 @@
       "Story: See every calendar together and know where each appointment lives / Week and Month follow the tablet’s calendar, and every shown calendar fills the chosen days": [
         "556e7b7a95bb",
         "f9a3cb885c3c",
-        "f55f4340ae13"
+        "df89323aab68"
       ],
       "Story: See every calendar together and know where each appointment lives / Tags show only when an email’s calendar is on": [
         "a883b125e156",
@@ -2747,22 +2840,22 @@
       "Story: See every calendar together and know where each appointment lives / Home and the sleep screen show the next saved appointments": [
         "c7e829fcbd82",
         "fd59ce9c4652",
-        "dac1888e388c"
+        "e8cf14f815fc"
       ],
       "Story: See every calendar together and know where each appointment lives / Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned": [
         "b99b0aa8e251",
         "6f778b296c42",
-        "4dce3892527d"
+        "994e7d92e69d"
       ],
       "Story: See every calendar together and know where each appointment lives / A signed-in tablet’s Home calendar card says what is planned from its Google calendar": [
         "af8e6dd64662",
         "19dae5b7acc4",
-        "658d098b621d"
+        "04d4799a0995"
       ],
       "Story: See every calendar together and know where each appointment lives / A switched-off account’s appointments and reminders show nowhere, to her or to Grace": [
         "d6ad73a498f5",
         "6eeabd4cc92b",
-        "9c93e0f890ad"
+        "64f42799e0b5"
       ],
       "Story: See every calendar together and know where each appointment lives / Grace is told what changed in a calendar, and being told authorizes nothing": [
         "97ce5b5e0d13",
@@ -2775,22 +2868,22 @@
       "Story: See today's reminders at a glance on Home / The Reminders card shows one state of today's reminders, and never one that is not so": [
         "20582a53881a",
         "e03f2629a4d8",
-        "dac1888e388c"
+        "e8cf14f815fc"
       ],
       "Story: See today's reminders at a glance on Home / The selected day sums up its reminders in one row, and Grace sees them on a line of their own": [
         "63dac888097f",
         "d6f5dcb08e8b",
-        "1c1a770593ca"
+        "97c2e865cc46"
       ],
       "Story: See today's reminders at a glance on Home / The sleep screen's one line is a reminder waiting on her, else her ride today, else her next appointment": [
         "74b5c486f2fa",
         "3d0c498678a6",
-        "e6da22e6856f"
+        "a6b090c47425"
       ],
       "Story: See today's reminders at a glance on Home / A reminder Grace is asking about shows in Today as not added yet, and counts for nothing until it is saved": [
         "1dd1484a2e0b",
         "fc217e9ffb59",
-        "1c1a770593ca"
+        "97c2e865cc46"
       ],
       "## Story: Ask Grace to put an email’s appointment in my calendar": [
         "342b24fffc67"
@@ -2803,32 +2896,32 @@
       "Story: Ask Grace to put an email’s appointment in my calendar / An appointment from an email names that email, goes to its account’s calendar, and is asked once": [
         "108316f782c8",
         "1209a37b09d9",
-        "e87b8ee214bc"
+        "37a6bc85dc9d"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / Under an email about an appointment, one row says it is in her calendar or offers Add to calendar, which only starts Grace's question": [
         "f80813b29bbe",
         "953b0cdfd4d4",
-        "fab0b38047fb"
+        "d66667b054f0"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / While Grace asks, the appointment shows on its day as not added yet": [
         "89d46e398642",
         "1f1460cf068c",
-        "2e35855b7b88"
+        "4f6348efe793"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / Calendar turns to the day of Grace’s question and of what was just added, but never past an edit": [
         "88a841737e87",
         "c61430ce76ea",
-        "1dc039080495"
+        "ea63e43fcabf"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / Her yes is applied as the exact question she was asked": [
         "493823cf414f",
         "23e5ba5c5822",
-        "02329131a40e"
+        "af6dd7efd5e1"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / Samples are real calendars, mailboxes and questions": [
         "b3ae421c8c85",
         "d75333020437",
-        "f44794ba4031"
+        "41809f95d3c0"
       ]
     },
     "spec/app/agentActions.md": {
@@ -2841,22 +2934,22 @@
       "Story: Ask Grace to help with my email / Only Margaret's own current turn makes Grace act, on any screen": [
         "fd3699ef2f02",
         "e4b4748b87d1",
-        "8129fc07bd93"
+        "15cba01edff3"
       ],
       "Story: Ask Grace to help with my email / Grace's email actions go to that account's mailbox and pass its own guard": [
         "b089ca800a48",
         "e8ab7666dd49",
-        "2985fcea0be9"
+        "f657dcc29f35"
       ],
       "Story: Ask Grace to help with my email / Grace changes the folder or the inbox only to one Margaret can see": [
         "84a3e3f50a95",
         "8d1a285196e7",
-        "0d24221860c5"
+        "44eaaba8ef9a"
       ],
       "Story: Ask Grace to help with my email / Grace opens a setting, and points only at what is on the screen": [
         "e194d860e717",
         "254802b09b11",
-        "fac264635321"
+        "1621a6a65822"
       ],
       "## Story: Ask Grace about my calendar": [
         "8f243fc97a87"
@@ -2864,22 +2957,22 @@
       "Story: Ask Grace about my calendar / Grace only asks about a calendar that shows, with a question that calendar would take": [
         "d846e9606453",
         "9ac842dd906d",
-        "29fa64df4794"
+        "6d6d6c4c50db"
       ],
       "Story: Ask Grace about my calendar / An appointment from an email is asked only as the calendar rules allow": [
         "51b0db00f5e5",
         "74fd5f7e8707",
-        "406a378f4b24"
+        "ad5756cba2b1"
       ],
       "Story: Ask Grace about my calendar / Her yes is taken only for a question waiting on her, and her No drops it": [
         "295119a041c8",
         "262df57ec953",
-        "d262ef1e31a9"
+        "806c8b277b2a"
       ],
       "Story: Ask Grace about my calendar / Samples are the tablet as Margaret reads, asks, agrees and switches a calendar off": [
         "ad45b0f8a41b",
         "501d08406611",
-        "a27a42182087"
+        "9d8d732e2659"
       ]
     },
     "spec/app/billKind.md": {
@@ -3039,6 +3132,11 @@
         "7e12d3799eac",
         "d4ea9c393ce3",
         "f083df0bc644"
+      ],
+      "Story: Watch a website's video fullscreen / Surface native bridge calls use only ElizaSurfaceManager and admitted page-layer steps": [
+        "e3b0c44298fc",
+        "a4894e2766de",
+        "1512cbc4810e"
       ]
     },
     "spec/app/notices.md": {
@@ -3177,7 +3275,7 @@
     },
     "spec/app/index.md": {
       "@document": [
-        "6d8216d9f56e"
+        "9e2cd05158b4"
       ],
       "## Story: Manage my saved passwords privately": [
         "984790825cad"
@@ -3424,7 +3522,7 @@
       ],
       "Story: Join the network I choose / Only the current OS result can complete or challenge the join": [
         "006a558c1fa5",
-        "429d041528a5",
+        "6fc301b069d4",
         "f93171b6f7b0"
       ],
       "Story: Join the network I choose / Wi-Fi sign-in opens in Grace's browser": [
@@ -3435,7 +3533,7 @@
       "Story: Join the network I choose / Cancel closes private password entry": [
         "34e595e11241",
         "0088727db9e4",
-        "9d621c402b0d"
+        "09d77458e43f"
       ],
       "Story: Join the network I choose / Forgetting the network takes the person's confirmation": [
         "fe00af008e12",
@@ -3448,7 +3546,12 @@
       "Story: See why no networks are listed / An empty list always says why and offers one action": [
         "9abe0c774ed9",
         "f3e4c6a50a14",
-        "574f4019b7d6"
+        "c7ff0d2b343a"
+      ],
+      "Story: See why no networks are listed / Wi-Fi native bridge calls use only GraceDevice and ElizaWiFi with admitted steps": [
+        "e3b0c44298fc",
+        "7c5907d8deed",
+        "25b17e335aa8"
       ]
     },
     "spec/app/taskKinds.md": {
@@ -3677,6 +3780,10 @@
         "823063ae248f",
         "e7532527d5c5"
       ],
+      "Story: Sign in to Grace and manage my subscription / Membership redemption codes and device authorization codes are secret": [
+        "abe07e3fac3b",
+        "444302172ab7"
+      ],
       "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
         "a5d3aea7fccf",
         "0bbc11bf15c1",
@@ -3773,6 +3880,11 @@
         "613db0f0ec23",
         "88e2934c5933",
         "1ab1433588e8"
+      ],
+      "Story: Back up and recover my saved passwords / Account and password native bridge calls use only registered plugins and admitted steps": [
+        "e3b0c44298fc",
+        "e2e51ae8ee04",
+        "1512cbc4810e"
       ]
     },
     "spec/app/taskBridge.md": {
@@ -3830,6 +3942,37 @@
         "30a315f68f11",
         "55601ef7f4d6",
         "729a64c9a345"
+      ]
+    },
+    "spec/app/updates.md": {
+      "@document": [
+        "9f8dd2bed4c4"
+      ],
+      "## Story: Keep Grace and Grace OS up to date safely": [
+        "cf2ab7025301"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Only a newer candidate signed by the pinned certificate is admitted": [
+        "1574dd64ba3a",
+        "4c61a0f7f0bb"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Silent install requires Grace OS, managed device-owner or granted install permission": [
+        "8bc9a7c42ded",
+        "429ecbfb3d90",
+        "a44d0e651a42"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Busy activity defers installation and system updates appear only on Grace OS": [
+        "0d1a83f8017a",
+        "ad471cba63db",
+        "a44d0e651a42"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Update lifecycle enforces verification, authority, busy deferral and OS isolation": [
+        "24ac50f8abd5",
+        "7e100a0f39fb",
+        "c722ec9f6105"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Examples cover Grace OS, managed device owner, standalone APK, downgrades and bad signers": [
+        "e3b0c44298fc",
+        "0c2d93e30386"
       ]
     },
     "spec/app/videos.md": {
@@ -4001,74 +4144,78 @@
     },
     "spec/cloud/index.md": {
       "@document": [
-        "6f319ce5d511"
+        "1710d7254b76"
       ],
       "## Domain": [
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "05d29d7c8998",
-        "8120d7095eca"
+        "a2903df8d789",
+        "d6980b018e3e"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
         "e3b0c44298fc",
-        "7aa64f049e4d",
-        "6869f8a74300"
+        "b22bb19c9534",
+        "b18d817b14c6"
+      ],
+      "Domain / Session cookies, refresh cookies, and route parameters pass checked validation before admission": [
+        "ffbc37640072",
+        "8bd244b3b23f"
       ],
       "## Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud": [
         "cc23e7ccced6"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, cloud speech, session management, Google actions, and decisions": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Signed-in browser mutations drive chat, billing, cloud speech, session management, Google actions, provider connections, and decisions": [
         "e3b0c44298fc",
-        "dc178d36fd92",
-        "6869f8a74300"
+        "e358ad500129",
+        "b18d817b14c6"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Public callers request and verify email and SMS sign-in codes": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Public callers request and verify email, SMS, and mobile sign-in challenges": [
         "e3b0c44298fc",
-        "15a8c8123608",
-        "6869f8a74300"
+        "9e497ef85232",
+        "b18d817b14c6"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Stripe delivers billing webhooks at its registered route": [
         "e3b0c44298fc",
         "fdb415186f4a",
-        "6869f8a74300"
+        "b18d817b14c6"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Chat turns, webhooks, and decisions only advance through their own routes": [
         "e3b0c44298fc",
         "e1ea2368a43f",
-        "6869f8a74300"
+        "b18d817b14c6"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, webhooks, auth challenges, session actions, Google actions, and decisions are all reachable": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Speech sessions, chat, billing, webhooks, auth challenges, session actions, Google actions, provider actions, and decisions are all reachable": [
         "e3b0c44298fc",
-        "1fb64776f708",
-        "6869f8a74300"
+        "1cd0f0960829",
+        "b18d817b14c6"
       ],
-      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve asset links, callbacks, approval pages, auth metadata, billing, file scopes, and Google reads": [
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve health, asset links, callbacks, approval pages, auth metadata, user profile, billing, file scopes, speech WebSockets, Google reads, and provider reads": [
         "e3b0c44298fc",
-        "a74c88e3122a",
+        "44e40ff1494f",
         "e5a159acca1d"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [
         "e3b0c44298fc",
-        "8dfca4db0cd0",
-        "cb94ebd993ca"
+        "a26186d604ae",
+        "9bb504a61029"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Public sign-in challenge routes accept public callers": [
         "e3b0c44298fc",
-        "1be3235af24d",
-        "cb94ebd993ca"
+        "4e65ade1b82e",
+        "9bb504a61029"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Billing webhook delivery requires the Stripe webhook sender": [
         "e3b0c44298fc",
         "97ea97b3eaee",
-        "cb94ebd993ca"
+        "9bb504a61029"
       ],
       "## Story: Keep browser session tokens secret at the cloud gateway": [
-        "1a560bbcc410"
+        "01a2af704111"
       ],
-      "Story: Keep browser session tokens secret at the cloud gateway / Browser session tokens are secret and only leave through named egress sinks": [
+      "Story: Keep browser session tokens secret at the cloud gateway / Browser session and refresh tokens are secret and only leave through named egress sinks": [
         "e3b0c44298fc",
-        "3b0d0cc11834"
+        "09b21f88e2f5"
       ],
       "## Story: Keep inference cache credentials secret at the cloud gateway": [
         "c0a25f37ceb8"
@@ -4076,6 +4223,13 @@
       "Story: Keep inference cache credentials secret at the cloud gateway / Inference cache tokens are secret and only leave into cache bindings": [
         "e3b0c44298fc",
         "2605337e4d4c"
+      ],
+      "## Story: Keep database connection credentials secret at the cloud gateway": [
+        "1de6b0e58430"
+      ],
+      "Story: Keep database connection credentials secret at the cloud gateway / Database connection URLs are secret and only leave into the database store layer": [
+        "e3b0c44298fc",
+        "935a8bb97499"
       ]
     },
     "spec/companion/index.md": {
@@ -4639,7 +4793,7 @@
     },
     "spec/index.md": {
       "@document": [
-        "d7834d58b695"
+        "2cb75c57de2e"
       ]
     },
     "spec/kinds/zoneTwoRule.md": {

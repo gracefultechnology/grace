@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-06",
+  "keys": [
+    {
+      "name": "releasekey",
+      "kind": "x509-pk8",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS Release Key/O=Graceful Technology"
+    },
+    {
+      "name": "platform",
+      "kind": "x509-pk8",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS Platform Key/O=Graceful Technology"
+    },
+    {
+      "name": "shared",
+      "kind": "x509-pk8",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS Shared Key/O=Graceful Technology"
+    },
+    {
+      "name": "media",
+      "kind": "x509-pk8",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS Media Key/O=Graceful Technology"
+    },
+    {
+      "name": "networkstack",
+      "kind": "x509-pk8",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS NetworkStack Key/O=Graceful Technology"
+    },
+    {
+      "name": "sdk_sandbox",
+      "kind": "x509-pk8",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS SDK Sandbox Key/O=Graceful Technology"
+    },
+    {
+      "name": "bluetooth",
+      "kind": "x509-pk8",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS Bluetooth Key/O=Graceful Technology"
+    },
+    {
+      "name": "avb",
+      "kind": "avb-rsa",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS AVB Root Key/O=Graceful Technology"
+    },
+    {
+      "name": "avb_system",
+      "kind": "avb-rsa",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS AVB System Key/O=Graceful Technology"
+    },
+    {
+      "name": "avb_vendor",
+      "kind": "avb-rsa",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace OS AVB Vendor Key/O=Graceful Technology"
+    },
+    {
+      "name": "grace_launcher",
+      "kind": "x509-pk8",
+      "bits": 4096,
+      "consumer": "grace",
+      "storage": "offline-encrypted",
+      "rotatable": false,
+      "subject": "/CN=Grace Launcher Release Key/O=Graceful Technology",
+      "certificateSha256": "b89e0e36e36e753e9e951ceaa63bae853fab76935df7a4153bcfc2ccebc7d3d7"
+    }
+  ]
+}

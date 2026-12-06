@@ -75,6 +75,8 @@ public class GraceDevicePlugin extends Plugin {
     .put("volume", volume())
     .put("brightness", brightness(activity))
     .put("lockTaskActive", GraceDeviceOwner.pinned(activity))
+    .put("osImage", GraceImageCapability.isActive(activity))
+    .put("managed", GraceDeviceOwner.manages(activity))
     .put("battery", battery())
     .put("screenOn", getContext().getSystemService(PowerManager.class).isInteractive()));
   });

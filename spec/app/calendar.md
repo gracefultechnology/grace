@@ -962,3 +962,10 @@ pure val entriesValues = Set(List(initial),
 pure val ownerValues = Set("", "ownerA", "ownerB")
 pure val calendarIdValues = Set("", "calendarA", "calendarB")
 ```
+
+### Grace's reminder dismissal reply action binds only the person-admitted dismiss step
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val dismissReminderAction: AgentAction = { name: "dismissReminder", machine: reflected, does: "dismissReminder", as: senderName(CalendarUser), irreversible: false }
+```

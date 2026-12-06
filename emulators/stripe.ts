@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import {
   asNumber,
+  asRecord,
   asString,
   bearerToken,
   createEmulatorServer,
@@ -8,21 +9,16 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { readFormOrJson } from "./shared.ts";
+import {
+  createSeedStripeCustomers,
+  createSeedStripeSubscriptions,
+  type SeedStripeCustomer,
+  type SeedStripeSubscription,
+} from "./seed-data.ts";
+import { readFormOrJson, requestOrigin } from "./shared.ts";
 
-export interface StripeCustomer {
-  readonly id: string;
-  readonly email: string;
-  readonly name: string;
-}
-
-export interface StripeSubscription {
-  readonly id: string;
-  readonly customer: string;
-  readonly status: "active" | "canceled" | "trialing";
-  readonly priceId: string;
-  readonly cancel_at_period_end: boolean;
-}
+export type StripeCustomer = SeedStripeCustomer;
+export type StripeSubscription = SeedStripeSubscription;
 
 export interface StripeCheckoutSession {
   readonly id: string;
@@ -44,6 +40,8 @@ export interface StripeEmulatorOptions extends EmulatorOptions {
   readonly requireAuth?: boolean;
   readonly priceId?: string;
   readonly productId?: string;
+  readonly webhookSecret?: string;
+  readonly fetchImpl?: typeof fetch;
 }
 
 export function computeStripeSignatureHeader(payload: string, secret: string, timestamp = 1764000000): string {
@@ -56,17 +54,66 @@ export async function createStripeEmulator(
 ): Promise<RunningEmulator<StripeEmulatorState>> {
   const defaultPriceId = options.priceId ?? "price_grace_plus_monthly";
   const defaultProductId = options.productId ?? "prod_grace_plus";
+  const defaultWebhookSecret = options.webhookSecret ?? "whsec_emu_test_secret";
 
   return createEmulatorServer<StripeEmulatorState>({
     options,
     createInitial: () => ({
-      seq: 1,
-      customers: {
-        cus_emu_1: { id: "cus_emu_1", email: "margaret@example.invalid", name: "Margaret Hill" },
-      },
-      subscriptions: {},
+      seq: 10,
+      customers: createSeedStripeCustomers(),
+      subscriptions: createSeedStripeSubscriptions(defaultPriceId),
       checkoutSessions: {},
     }),
+    onControl: async (req, res, ctx) => {
+      if (req.method === "POST" && req.pathname === "/__control/webhook") {
+        const body = asRecord(req.body);
+        const targetUrl = asString(body?.targetUrl);
+        if (!targetUrl) {
+          sendJson(res, 400, { ok: false, error: "targetUrl is required" });
+          return true;
+        }
+        const state = ctx.getState();
+        state.seq += 1;
+        const eventType = asString(body?.type) ?? "checkout.session.completed";
+        const secret = asString(body?.secret) ?? defaultWebhookSecret;
+        const payloadObj = {
+          id: `evt_emu_${String(state.seq)}`,
+          object: "event",
+          type: eventType,
+          created: Math.floor(Date.now() / 1000),
+          data: {
+            object: asRecord(body?.object) ?? {
+              id: `sub_emu_${String(state.seq)}`,
+              customer: "cus_emu_1",
+              status: eventType === "customer.subscription.deleted" ? "canceled" : "active",
+            },
+          },
+        };
+        const rawPayload = JSON.stringify(payloadObj);
+        const signature = computeStripeSignatureHeader(rawPayload, secret);
+        const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          "stripe-signature": signature,
+        };
+        if (req.explicitNamespace) headers["x-vibestack-namespace"] = req.explicitNamespace;
+        const delivered = await fetchImpl(targetUrl, {
+          method: "POST",
+          headers,
+          body: rawPayload,
+        });
+        const responseText = await delivered.text();
+        sendJson(res, 200, {
+          ok: delivered.ok,
+          status: delivered.status,
+          signature,
+          event: payloadObj,
+          responseBody: responseText,
+        });
+        return true;
+      }
+      return false;
+    },
     onRequest: (req, res, ctx) => {
       if (options.requireAuth && !bearerToken(req.headers)) {
         sendJson(res, 401, { error: { message: "Invalid API Key provided", type: "invalid_request_error" } });
@@ -119,7 +166,7 @@ export async function createStripeEmulator(
         return;
       }
 
-      const origin = req.headers.host ? `http://${req.headers.host}` : req.url.origin;
+      const origin = requestOrigin(req);
       if (req.method === "POST" && req.pathname === "/v1/checkout/sessions") {
         state.seq += 1;
         const id = `cs_test_${String(state.seq)}`;
@@ -128,7 +175,7 @@ export async function createStripeEmulator(
         const mode = params.mode ?? "subscription";
         const session: StripeCheckoutSession = {
           id,
-          url: `${origin}/checkout/pay/${id}`,
+          url: `${origin}/c/pay/${id}`,
           customer,
           mode,
           status: "open",
@@ -164,7 +211,7 @@ export async function createStripeEmulator(
           id,
           object: "billing_portal.session",
           customer: params.customer ?? "cus_emu_1",
-          url: `${origin}/billing/portal/${id}`,
+          url: `${origin}/p/session/${id}`,
           return_url: params.return_url ?? origin,
         });
         return;
@@ -206,7 +253,7 @@ export async function createStripeEmulator(
         }
       }
 
-      const checkoutComplete = /^\/checkout\/pay\/([^/]+)$/.exec(req.pathname);
+      const checkoutComplete = /^\/(?:checkout\/pay|c\/pay)\/([^/]+)$/.exec(req.pathname);
       if (req.method === "GET" && checkoutComplete) {
         const id = checkoutComplete[1] ?? "";
         const existing = state.checkoutSessions[id];
@@ -217,7 +264,7 @@ export async function createStripeEmulator(
         return;
       }
 
-      const portalPage = /^\/billing\/portal\/([^/]+)$/.exec(req.pathname);
+      const portalPage = /^\/(?:billing\/portal|p\/session)\/([^/]+)$/.exec(req.pathname);
       if (req.method === "GET" && portalPage) {
         sendJson(res, 200, { ok: true, portal: asString(portalPage[1]) ?? "" });
         return;

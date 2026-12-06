@@ -13,6 +13,8 @@ export const options: Options = {
   receipts: {
     saveFiles: ["save-files"],
     deleteFile: ["delete-photo"],
+    sharePhoto: ["share-photo"],
+    findFiles: ["findFile"],
   },
 };
 

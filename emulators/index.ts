@@ -26,6 +26,7 @@ import { createOpenAiEmulator, type OpenAiEmulatorState } from "./openai.ts";
 import { createPushEmulator, type PushEmulatorState } from "./push.ts";
 import { createRedisRestEmulator, type RedisRestEmulatorState } from "./redis-rest.ts";
 import { createRxNormOpenFdaEmulator, type RxNormOpenFdaEmulatorState } from "./rxnorm-openfda.ts";
+import { buildSeedGuide, type EmulatorSeedGuide } from "./seed-data.ts";
 import { createStripeEmulator, type StripeEmulatorState } from "./stripe.ts";
 import { createTelnyxEmulator, type TelnyxEmulatorState } from "./telnyx.ts";
 import { createUberHealthEmulator, type UberHealthEmulatorState } from "./uber-health.ts";
@@ -71,6 +72,7 @@ export {
   type GoogleInjectEmailInput,
   type GoogleInjectEmailResult,
   type GoogleMessageAttachment,
+  type GoogleMessageSuspicion,
   type GoogleTokenRecord,
 } from "./google.ts";
 export {
@@ -112,6 +114,7 @@ export {
   type MailProviderSlug,
   type MailProvidersEmulatorState,
   type ProviderAccount,
+  type ProviderDraft,
   type ProviderEvent,
   type ProviderMessage,
 } from "./mail-providers.ts";
@@ -123,7 +126,15 @@ export {
   type PushEmulatorOptions,
   type PushEmulatorState,
 } from "./push.ts";
-export { createRedisRestEmulator, type RedisEntry, type RedisRestEmulatorOptions, type RedisRestEmulatorState } from "./redis-rest.ts";
+export {
+  armRedisCommandFault,
+  createRedisRestEmulator,
+  type RedisCommandFault,
+  type RedisEntry,
+  type RedisRestEmulatorOptions,
+  type RedisRestEmulatorState,
+} from "./redis-rest.ts";
+export * from "./seed-data.ts";
 export {
   createRxNormOpenFdaEmulator,
   type DrugCatalogEntry,
@@ -180,6 +191,7 @@ export interface DevelopEmulators {
   readonly defaultSessionToken: string;
   readonly defaultAccountId: string;
   readonly defaultGoogleGrantId: string;
+  readonly seedInfo: EmulatorSeedGuide;
   readonly env: Readonly<Record<string, string>>;
   readonly origins: readonly string[];
   resetAll(namespace?: string): void;
@@ -267,22 +279,38 @@ export async function startDevelopEmulators(
     openai,
   ];
 
+  const webOrigin = options.webOrigin ?? graceCloud.origin;
   const env: Readonly<Record<string, string>> = {
     GRACE_CLOUD_API_ORIGIN: graceCloud.origin,
     VITE_GRACE_CLOUD_API_ORIGIN: graceCloud.origin,
+    VITE_GRACE_CLOUD_WEB_ORIGIN: webOrigin,
     CEREBRAS_BASE_URL: `${cerebras.origin}/v1`,
     CARTESIA_BASE_URL: cartesia.origin,
     GOOGLE_API_BASE_URL: google.origin,
     MAIL_PROVIDERS_BASE_URL: mailProviders.origin,
     STRIPE_API_BASE_URL: stripe.origin,
     DNS_BASE_URL: dnsAutoconfig.origin,
+    VITE_DNS_BASE_URL: dnsAutoconfig.origin,
     AUTOCONFIG_BASE_URL: dnsAutoconfig.origin,
+    VITE_AUTOCONFIG_BASE_URL: dnsAutoconfig.origin,
     CONNECTIVITY_CHECK_BASE_URL: connectivity.origin,
+    VITE_CONNECTIVITY_CHECK_BASE_URL: connectivity.origin,
     INFERENCE_CACHE_REST_URL: redisRest.origin,
     CLOUDFLARE_API_BASE_URL: `${cloudflareAi.origin}/client/v4`,
     OPENAI_BASE_URL: `${openai.origin}/v1`,
     OLLAMA_BASE_URL: `${openai.origin}/v1`,
   };
+
+  const seedInfo = buildSeedGuide({
+    graceCloudOrigin: graceCloud.origin,
+    googleOrigin: google.origin,
+    stripeOrigin: stripe.origin,
+    cartesiaOrigin: cartesia.origin,
+    connectivityOrigin: connectivity.origin,
+    dnsAutoconfigOrigin: dnsAutoconfig.origin,
+    mailProvidersOrigin: mailProviders.origin,
+    defaultSessionToken,
+  });
 
   return {
     graceCloud,
@@ -299,6 +327,7 @@ export async function startDevelopEmulators(
     defaultSessionToken,
     defaultAccountId: DEFAULT_ACCOUNT_ID,
     defaultGoogleGrantId: DEFAULT_GOOGLE_GRANT_ID,
+    seedInfo,
     env,
     origins: all.map((item) => item.origin),
     resetAll: (namespace?: string) => {

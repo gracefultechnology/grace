@@ -6,12 +6,6 @@ import { createInferenceDecisionsClient } from "./inference.egress.vibe";
 import { desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
 import type { Runtime } from "./useApp.ts";
 
-function authorizedFetch(input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1], authorization: string) {
-  const headers = new Headers(init?.headers);
-  headers.set("Authorization", authorization);
-  return fetch(input, { ...init, headers });
-}
-
 export function createAppRuntime(native: boolean): Runtime {
   const desktop = native ? undefined : desktopHost();
   if (desktop !== undefined) {
@@ -19,7 +13,6 @@ export function createAppRuntime(native: boolean): Runtime {
     const guideDecision = desktop.guideDecision ?? createInferenceDecisionsClient(
       desktop.cloud.url,
       inferenceKey,
-      authorizedFetch,
     );
     const privateView = desktop.privateView;
     return ManagedRuntime.make(application(desktop.surface, wifiPlugin, {

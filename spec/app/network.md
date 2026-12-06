@@ -169,9 +169,9 @@ pure def receive(n: NetworkJoin, report: JoinReport, by: NetworkActor): NetworkJ
   explanation: report.explanation, entryReady: false, privateVisible: false
   }
 }
+pure def hasDiscovery(d: Discovery): bool = match d { | NetworksFound(_) => true | NoNetworks => true | _ => false }
 pure def canConfirmConnection(n: NetworkJoin, networkId: str, version: int, by: NetworkActor): bool =
-  val discovery = n.discovery
-  by == OperatingSystem and (match discovery { | NetworksFound(_) => true | NoNetworks => true | _ => false }) and
+  by == OperatingSystem and hasDiscovery(n.discovery) and
   (n.phase == JoinFailed or n.phase == JoinUnconfirmed or n.phase == PortalEntry) and
   networkId != "" and networkId == n.selected.id and version == n.version
 pure def confirmConnection(n: NetworkJoin, networkId: str, version: int, by: NetworkActor): NetworkJoin =
@@ -340,4 +340,16 @@ pure val foundValues: Set[ScanResult] = Set(RadioOff, NoLocationAccess, Location
 pure def sometimesWifiOff(n: NetworkJoin): bool = n.discovery == WifiOff
 pure def sometimesUnmanaged(n: NetworkJoin): bool = n.discovery == Unmanaged
 pure def sometimesNoNetworksNearby(n: NetworkJoin): bool = n.discovery == NoNetworks
+```
+
+### Wi-Fi native bridge calls use only GraceDevice and ElizaWiFi with admitted steps
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+pure val graceDeviceWifiSignInCall: NB::NativeCall = { plugin: "GraceDevice", method: "getWifiSignIn", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Network), machine: reflected }
+pure val graceDeviceJoinWifiCall: NB::NativeCall = { plugin: "GraceDevice", method: "joinWifi", does: "receive", as: senderName(OperatingSystem), platforms: Set(NB::Android), permissions: Set(NB::Network), machine: reflected }
+pure val graceDeviceTurnOnWifiCall: NB::NativeCall = { plugin: "GraceDevice", method: "turnOnWifi", does: "turnOn", as: senderName(Person), platforms: Set(NB::Android), permissions: Set(NB::Network), machine: reflected }
+pure val graceDeviceForgetWifiCall: NB::NativeCall = { plugin: "GraceDevice", method: "forgetWifi", does: "forget", as: senderName(Person), platforms: Set(NB::Android), permissions: Set(NB::Network), machine: reflected }
+pure val elizaWifiScanCall: NB::NativeCall = { plugin: "ElizaWiFi", method: "scan", does: "reportScan", as: senderName(OperatingSystem), platforms: Set(NB::Android), permissions: Set(NB::Location, NB::Network), machine: reflected }
+pure val elizaWifiStateCall: NB::NativeCall = { plugin: "ElizaWiFi", method: "getState", does: "confirmConnection", as: senderName(OperatingSystem), platforms: Set(NB::Android), permissions: Set(NB::Network), machine: reflected }
 ```

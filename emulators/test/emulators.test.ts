@@ -10,7 +10,9 @@ import {
   type ChainedAuditRecord,
 } from "../grace-enclave-schemas.ts";
 import {
+  armRedisCommandFault,
   computeStripeSignatureHeader,
+  SEED_AUTH,
   startAllGraceEmulators,
   startDevelopEmulators,
   type AllGraceEmulators,
@@ -332,7 +334,7 @@ describe("develop external service and Grace Cloud emulators", () => {
       readonly email: boolean;
       readonly sms: boolean;
     };
-    expect(providers).toEqual({ google: true, email: true, sms: false });
+    expect(providers).toEqual({ google: true, email: true, sms: true });
 
     const signedOut = (await (await fetch(`${base}/api/auth/session`, { headers: ns })).json()) as {
       readonly account: unknown;
@@ -390,6 +392,21 @@ describe("develop external service and Grace Cloud emulators", () => {
     ).json()) as { readonly status: string; readonly checkoutUrl: string };
     expect(checkout.status).toBe("open");
     expect(new URL(checkout.checkoutUrl).origin).toBe("https://checkout.stripe.com");
+
+    const beforeWebhook = (await (await fetch(`${base}/api/v1/billing/limits`, { headers: authHeaders })).json()) as {
+      readonly plan: string;
+    };
+    expect(beforeWebhook.plan).toBe("free");
+
+    const webhookDelivery = await fetch(`${emulators.stripe.origin}/__control/webhook`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({
+        targetUrl: `${base}/api/v1/billing/webhooks/stripe`,
+        type: "checkout.session.completed",
+      }),
+    });
+    expect(webhookDelivery.status).toBe(200);
 
     const limits = (await (await fetch(`${base}/api/v1/billing/limits`, { headers: authHeaders })).json()) as {
       readonly plan: string;
@@ -906,6 +923,492 @@ describe("develop external service and Grace Cloud emulators", () => {
       ws.addEventListener("error", () => reject(new Error("STT websocket error")));
     });
     expect(sttResult).toMatchObject({ t: "stt", event: { type: "end-of-turn", transcript: "Pay my water bill" } });
+  });
+
+  test("credentialed CORS, login email OTP + Gmail delivery, 2FA SMS OTP, refresh/logout cookies, password backup, and web routes work end-to-end", async () => {
+    const base = emulators.graceCloud.origin;
+    const ns = { [NAMESPACE_HEADER]: "auth-2fa-cors-journey" };
+    const browserOrigin = "https://app.graceforseniors.com";
+
+    const preflight = await fetch(`${base}/api/auth/session`, {
+      method: "OPTIONS",
+      headers: {
+        origin: browserOrigin,
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "content-type, if-match, x-eliza-account-id",
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(browserOrigin);
+    expect(preflight.headers.get("access-control-allow-credentials")).toBe("true");
+    expect(preflight.headers.get("vary")).toBe("Origin");
+    expect(preflight.headers.get("access-control-expose-headers")).toContain("ETag");
+    expect(preflight.headers.get("access-control-expose-headers")).toContain("X-Eliza-Admission");
+
+    const health = (await (await fetch(`${base}/api/health`, { headers: ns })).json()) as { readonly ok: boolean; readonly status: string };
+    expect(health).toMatchObject({ ok: true, status: "ok" });
+
+    const assetlinks = (await (await fetch(`${base}/.well-known/assetlinks.json`, { headers: ns })).json()) as readonly {
+      readonly target: { readonly package_name: string; readonly sha256_cert_fingerprints: readonly string[] };
+    }[];
+    expect(assetlinks[0]?.target.package_name).toBe("technology.graceful.grace");
+    expect(assetlinks[0]?.target.sha256_cert_fingerprints.length).toBeGreaterThan(0);
+
+    expect((await fetch(`${base}/return-to-app.html`, { headers: ns })).status).toBe(404);
+    expect((await fetch(`${base}/%72eturn-to-app.html`, { headers: ns })).status).toBe(404);
+    expect((await fetch(`${base}/checkout-outcome.paid.html`, { headers: ns })).status).toBe(404);
+    expect((await fetch(`${base}/android/auth/callback`, { headers: ns })).status).toBe(200);
+
+    const approvePage = await fetch(`${base}/android/passwords/approve`, { headers: ns });
+    expect(approvePage.status).toBe(200);
+    expect(approvePage.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(approvePage.headers.get("referrer-policy")).toBe("no-referrer");
+
+    const sendEmail = await fetch(`${base}/api/auth/email/send`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ email: SEED_AUTH.defaultEmail }),
+    });
+    expect(sendEmail.status).toBe(200);
+    const emailInbox = (await (await fetch(`${base}/api/test/inbox/${encodeURIComponent(SEED_AUTH.defaultEmail)}`, { headers: ns })).json()) as {
+      readonly codes: readonly string[];
+      readonly messages: readonly { readonly from: string; readonly subject: string; readonly html: string; readonly code: string; readonly consumed: boolean }[];
+    };
+    const latestOtp = emailInbox.messages.at(-1);
+    expect(latestOtp?.from).toContain("signin@auth.graceforseniors.com");
+    expect(latestOtp?.html).toContain(latestOtp?.code ?? "");
+
+    const gmailSearch = (await (
+      await fetch(`${base}/api/v1/eliza/google/gmail/search?q=sign-in`, {
+        headers: { ...ns, authorization: `Bearer ${emulators.defaultSessionToken}` },
+      })
+    ).json()) as { readonly messages: readonly { readonly subject: string }[] };
+    expect(gmailSearch.messages.some((m) => m.subject.includes(latestOtp?.code ?? ""))).toBe(true);
+
+    const verifyEmailOtp = (code: string | undefined) =>
+      fetch(`${base}/api/auth/email/verify`, {
+        method: "POST",
+        headers: { ...ns, "content-type": "application/json" },
+        body: JSON.stringify({ email: SEED_AUTH.defaultEmail, code }),
+      });
+    const verifyOk = await verifyEmailOtp(latestOtp?.code);
+    expect(verifyOk.status).toBe(200);
+    const setCookies = verifyOk.headers.getSetCookie();
+    expect(setCookies.some((c) => c.startsWith("eliza-session="))).toBe(true);
+    expect(setCookies.some((c) => c.startsWith("eliza-refresh="))).toBe(true);
+    const verifiedBody = (await verifyOk.json()) as { readonly token: string; readonly accountId: string };
+
+    const replayOtp = await verifyEmailOtp(latestOtp?.code);
+    expect(replayOtp.status).toBe(401);
+    expect(await replayOtp.json()).toMatchObject({ error: "code_already_used" });
+
+    const refreshCookiePair = setCookies.find((c) => c.startsWith("eliza-refresh="))?.split(";")[0] ?? "";
+    const refreshed = await fetch(`${base}/api/auth/refresh`, {
+      method: "POST",
+      headers: { ...ns, cookie: refreshCookiePair },
+    });
+    expect(refreshed.status).toBe(200);
+    const refreshedJson = (await refreshed.json()) as { readonly token: string; readonly accountId: string };
+    expect(refreshedJson.accountId).toBe(verifiedBody.accountId);
+    expect(refreshedJson.token).not.toBe(verifiedBody.token);
+
+    const oldRefreshReuse = await fetch(`${base}/api/auth/refresh`, {
+      method: "POST",
+      headers: { ...ns, cookie: refreshCookiePair },
+    });
+    expect(oldRefreshReuse.status).toBe(401);
+
+    const deviceMismatch = await fetch(`${base}/api/auth/device/authorize`, {
+      method: "POST",
+      headers: { ...ns, authorization: `Bearer ${refreshedJson.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ challenge: "c".repeat(43), state: "s".repeat(43), expectedAccountId: "acct-wrong" }),
+    });
+    expect(deviceMismatch.status).toBe(409);
+
+    const pbackupUnauth = await fetch(`${base}/api/v1/app-auth/mobile/password-backup`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ approval: { state: "st-1", redirectUri: "grace://backup" } }),
+    });
+    expect(pbackupUnauth.status).toBe(401);
+
+    const pbackupMismatch = await fetch(`${base}/api/v1/app-auth/mobile/password-backup`, {
+      method: "POST",
+      headers: { ...ns, authorization: `Bearer ${refreshedJson.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ expectedOwnerId: "acct-other", approval: { state: "st-1", redirectUri: "grace://backup" } }),
+    });
+    expect(pbackupMismatch.status).toBe(409);
+
+    const pbackupOk = (await (
+      await fetch(`${base}/api/v1/app-auth/mobile/password-backup`, {
+        method: "POST",
+        headers: { ...ns, authorization: `Bearer ${refreshedJson.token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          expectedOwnerId: refreshedJson.accountId,
+          approval: { state: "st-backup-1", redirectUri: "https://app.graceforseniors.com/android/auth/callback" },
+        }),
+      })
+    ).json()) as { readonly redirectUrl: string };
+    const pbackupUrl = new URL(pbackupOk.redirectUrl);
+    expect(pbackupUrl.searchParams.get("state")).toBe("st-backup-1");
+    expect(pbackupUrl.searchParams.get("code")).toMatch(/^pbackup_[A-Za-z0-9_-]{43}$/);
+
+    const googleStart = await fetch(`${base}/api/auth/google/start?password_backup=1`, { headers: ns, redirect: "manual" });
+    expect(googleStart.status).toBe(302);
+    const startLoc = googleStart.headers.get("location") ?? "";
+    expect(startLoc.startsWith(emulators.google.origin)).toBe(true);
+    const googleConsent = await fetch(startLoc, { headers: ns, redirect: "manual" });
+    expect(googleConsent.status).toBe(302);
+    const cbRes = await fetch(googleConsent.headers.get("location") ?? "", { headers: ns, redirect: "manual" });
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get("location")).toContain("/android/passwords/approve?resume=google");
+
+    const smsSend = await fetch(`${base}/api/auth/sms/send`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ phone: "+15550109999" }),
+    });
+    expect(smsSend.status).toBe(200);
+    const smsInbox = (await (await fetch(`${base}/api/test/sms/%2B15550109999`, { headers: ns })).json()) as {
+      readonly codes: readonly string[];
+      readonly messages: readonly { readonly code: string; readonly text: string }[];
+    };
+    expect(smsInbox.codes.length).toBe(1);
+    expect(smsInbox.messages[0]?.text).toContain(smsInbox.codes[0] ?? "");
+
+    const smsVerify = await fetch(`${base}/api/auth/sms/verify`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ phone: "+15550109999", code: smsInbox.codes[0] }),
+    });
+    expect(smsVerify.status).toBe(200);
+
+    await fetch(`${base}/__control/otp-policy`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ maxAttempts: 2 }),
+    });
+    await fetch(`${base}/api/auth/email/send`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ email: "lockout@example.invalid" }),
+    });
+    expect(
+      (
+        await fetch(`${base}/api/auth/email/verify`, {
+          method: "POST",
+          headers: { ...ns, "content-type": "application/json" },
+          body: JSON.stringify({ email: "lockout@example.invalid", code: "000000" }),
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await fetch(`${base}/api/auth/email/verify`, {
+          method: "POST",
+          headers: { ...ns, "content-type": "application/json" },
+          body: JSON.stringify({ email: "lockout@example.invalid", code: "000001" }),
+        })
+      ).status,
+    ).toBe(429);
+
+    const logoutRes = await fetch(`${base}/api/auth/logout`, {
+      method: "POST",
+      headers: { ...ns, authorization: `Bearer ${refreshedJson.token}` },
+    });
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.headers.getSetCookie().length).toBeGreaterThanOrEqual(4);
+  });
+
+  test("seeded rich fixtures, PDF pages, phishing links/suspicion, RRULE calendar, non-Google CRUD, speech buffering, LLM/CF/Redis fidelity work end-to-end", async () => {
+    const base = emulators.graceCloud.origin;
+    const ns = { [NAMESPACE_HEADER]: "rich-fidelity-journey" };
+    const authHeaders = {
+      ...ns,
+      authorization: `Bearer ${emulators.defaultSessionToken}`,
+      "content-type": "application/json",
+    };
+
+    const msg1 = (await (await fetch(`${base}/api/v1/eliza/google/gmail/read?messageId=msg-1`, { headers: authHeaders })).json()) as {
+      readonly attachments: readonly { readonly pages?: number }[];
+    };
+    expect(msg1.attachments[0]?.pages).toBe(2);
+
+    const phish = (await (await fetch(`${base}/api/v1/eliza/google/gmail/read?messageId=msg-5`, { headers: authHeaders })).json()) as {
+      readonly links: readonly { readonly url: string }[];
+      readonly suspicion: { readonly level: string } | null;
+    };
+    expect(phish.links.some((l) => l.url.includes("paypa1-verify.invalid"))).toBe(true);
+    expect(phish.suspicion?.level).toBe("high");
+
+    const draftOpPrep = (await (
+      await fetch(`${base}/api/v1/eliza/google/gmail/inbox-v1/operations`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          grantId: emulators.defaultGoogleGrantId,
+          requestId: "req-draft-create-1",
+          proposal: { kind: "draft-create", to: ["susan@family.test"], subject: "Tea", bodyText: "Tea at 4?" },
+        }),
+      })
+    ).json()) as { readonly receipt: { readonly reviewDigest: string } };
+    const draftOpDisp = (await (
+      await fetch(`${base}/api/v1/eliza/google/gmail/inbox-v1/operations/req-draft-create-1/dispatch`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          grantId: emulators.defaultGoogleGrantId,
+          reviewDigest: draftOpPrep.receipt.reviewDigest,
+          proposal: { kind: "draft-create", to: ["susan@family.test"], subject: "Tea", bodyText: "Tea at 4?" },
+        }),
+      })
+    ).json()) as { readonly receipt: { readonly state: string; readonly providerResult: { readonly draftId: string; readonly mimeDigest: string } } };
+    expect(draftOpDisp.receipt.state).toBe("succeeded");
+    expect(draftOpDisp.receipt.providerResult.draftId).not.toBe("");
+    expect(draftOpDisp.receipt.providerResult.mimeDigest.length).toBe(64);
+
+    const contacts = (await (await fetch(`${base}/api/v1/eliza/google/gmail/contacts?query=Pacific`, { headers: authHeaders })).json()) as {
+      readonly contacts: readonly { readonly email: string }[];
+    };
+    expect(contacts.contacts[0]?.email).toBe("billing@pacificpower.example");
+
+    const calFeed = (await (
+      await fetch(`${base}/api/v1/eliza/google/calendar/feed?timeZone=America/New_York`, { headers: authHeaders })
+    ).json()) as {
+      readonly defaultReminders: readonly unknown[];
+      readonly events: readonly { readonly externalId: string; readonly seriesId: string | null; readonly isAllDay: boolean; readonly timezone: string; readonly etag: string }[];
+    };
+    expect(calFeed.defaultReminders.length).toBeGreaterThan(0);
+    const seriesOccurrences = calFeed.events.filter((e) => e.seriesId === "evt-2");
+    expect(seriesOccurrences.length).toBe(6);
+    const allDay = calFeed.events.find((e) => e.externalId === "evt-3");
+    expect(allDay?.isAllDay).toBe(true);
+    expect(allDay?.timezone).toBe("America/New_York");
+
+    const firstOccurrence = seriesOccurrences[0];
+    expect(firstOccurrence).toBeDefined();
+    const cancelOcc = await fetch(`${base}/api/v1/eliza/google/calendar/events/${encodeURIComponent(firstOccurrence.externalId)}`, {
+      method: "DELETE",
+      headers: { ...authHeaders, "if-match": firstOccurrence.etag },
+    });
+    expect(cancelOcc.status).toBe(200);
+    const calFeedAfterCancel = (await (await fetch(`${base}/api/v1/eliza/google/calendar/feed`, { headers: authHeaders })).json()) as {
+      readonly events: readonly { readonly seriesId: string | null }[];
+    };
+    expect(calFeedAfterCancel.events.filter((e) => e.seriesId === "evt-2").length).toBe(5);
+
+    const postCalEvent = (payload: Record<string, unknown>) =>
+      fetch(`${base}/api/v1/eliza/google/calendar/events`, {
+        method: "POST",
+        headers: { ...authHeaders, "idempotency-key": "cal-idem-1" },
+        body: JSON.stringify(payload),
+      });
+    const idemPayload = { title: "Library visit", startAt: "2026-12-20T10:00:00Z", endAt: "2026-12-20T11:00:00Z" };
+    const idemCreate1 = await postCalEvent(idemPayload);
+    expect(idemCreate1.status).toBe(201);
+    const idemEvent1 = (await idemCreate1.json()) as { readonly event: { readonly externalId: string } };
+    const idemCreate2 = await postCalEvent(idemPayload);
+    expect(((await idemCreate2.json()) as { readonly event: { readonly externalId: string } }).event.externalId).toBe(idemEvent1.event.externalId);
+    const idemConflict = await postCalEvent({ title: "Different title" });
+    expect(idemConflict.status).toBe(409);
+
+    const badRem = await fetch(`${base}/api/v1/eliza/google/calendar/reminder`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ occurrenceId: "evt-1", minutes: 15, version: '"stale"' }),
+    });
+    expect(badRem.status).toBe(409);
+
+    const redeemOk = await fetch(`${base}/api/v1/subscription/redeem`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ code: "GRACE-FREE-30" }),
+    });
+    expect(redeemOk.status).toBe(200);
+    const redeemDup = await fetch(`${base}/api/v1/subscription/redeem`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ code: "GRACE-FREE-30" }),
+    });
+    expect(redeemDup.status).toBe(409);
+    const redeemBad = await fetch(`${base}/api/v1/subscription/redeem`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ code: "NO-SUCH-CODE" }),
+    });
+    expect(redeemBad.status).toBe(404);
+
+    expect((await fetch(`${emulators.stripe.origin}/c/pay/cs_test_1`)).status).toBe(200);
+    expect((await fetch(`${emulators.stripe.origin}/p/session/bps_emu_1`)).status).toBe(200);
+
+    const needsServers = (await (
+      await fetch(`${base}/api/v1/eliza/connections/other`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ address: "alice@manual.example", password: "ok" }),
+      })
+    ).json()) as { readonly outcome: string };
+    expect(needsServers.outcome).toBe("needsServers");
+
+    const needs2fa = (await (
+      await fetch(`${base}/api/v1/eliza/connections/other`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ address: "alice@riverview.net", password: SEED_AUTH.passwordTriggers.twoFactorRequired }),
+      })
+    ).json()) as { readonly outcome: string };
+    expect(needs2fa.outcome).toBe("twoFactorRequired");
+
+    const oauthHtml = await fetch(`${emulators.mailProviders.origin}/oauth/yahoo?session=s1`);
+    expect(oauthHtml.status).toBe(200);
+    expect(await oauthHtml.text()).toContain("Sign in with yahoo");
+
+    const yahooCalCreate = await fetch(`${base}/api/v1/eliza/calendar/yahoo/events`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ title: "Rose pruning", startAt: "2026-12-21T10:00:00Z", endAt: "2026-12-21T11:00:00Z" }),
+    });
+    expect(yahooCalCreate.status).toBe(201);
+    const yahooEvt = ((await yahooCalCreate.json()) as { readonly event: { readonly externalId: string; readonly etag: string } }).event;
+    const yahooStale = await fetch(`${base}/api/v1/eliza/calendar/yahoo/events/${encodeURIComponent(yahooEvt.externalId)}`, {
+      method: "PATCH",
+      headers: { ...authHeaders, "if-match": '"wrong"' },
+      body: JSON.stringify({ title: "Conflict" }),
+    });
+    expect(yahooStale.status).toBe(412);
+
+    await fetch(`${base}/__control/speech-mode`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ consentGranted: false, mode: "normal" }),
+    });
+    const noConsent = await fetch(`${base}/api/v1/voice/speech/session`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ consent: false }),
+    });
+    expect(noConsent.status).toBe(403);
+
+    await fetch(`${emulators.cartesia.origin}/__control/transcript`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ transcript: "Buffered speech before silence" }),
+    });
+    const speechSess = (await (
+      await fetch(`${base}/api/v1/voice/speech/session`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ consent: true }),
+      })
+    ).json()) as { readonly token: string; readonly wsUrl: string };
+    const bufferedStt = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const ws = new WebSocket(speechSess.wsUrl);
+      ws.addEventListener("open", () => {
+        ws.send(JSON.stringify({ t: "hello", token: speechSess.token }));
+      });
+      ws.addEventListener("message", (event) => {
+        const parsed = JSON.parse(String(event.data)) as Record<string, unknown>;
+        if (parsed.t === "ready") {
+          ws.send(new Uint8Array([10, 20, 30, 40]));
+          ws.send(new Uint8Array([0, 0, 0, 0]));
+          return;
+        }
+        if (parsed.t === "stt" && (parsed.event as { readonly type?: string }).type === "end-of-turn") {
+          ws.close();
+          resolve(parsed);
+        }
+      });
+      ws.addEventListener("error", () => reject(new Error("Buffered STT WS failed")));
+    });
+    expect(bufferedStt).toMatchObject({ t: "stt", event: { type: "end-of-turn", transcript: "Buffered speech before silence" } });
+
+    await fetch(`${base}/__control/llm-mode`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "warming" }),
+    });
+    const warmingRes = await fetch(`${base}/api/v1/chat/completions`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ messages: [{ role: "user", content: "Hi" }] }),
+    });
+    expect(warmingRes.status).toBe(503);
+    expect(warmingRes.headers.get("x-eliza-admission")).toBe("warming");
+
+    await fetch(`${base}/__control/llm-mode`, {
+      method: "POST",
+      headers: { ...ns, "content-type": "application/json" },
+      body: JSON.stringify({ mode: "normal" }),
+    });
+    const wrongAcctLlm = await fetch(`${base}/api/v1/chat/completions`, {
+      method: "POST",
+      headers: { ...authHeaders, "x-eliza-account-id": "acct-other" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "Hi" }] }),
+    });
+    expect(wrongAcctLlm.status).toBe(409);
+
+    const clairic = (await (
+      await fetch(`${emulators.cloudflareAi.origin}/client/v4/accounts/cf-emu-account-001/ai/run/@cf/cloudflare/clairic-flash`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "clairic-flash",
+          state: "Confirmation CHS-2026-9901\nAmount paid $84.32\nDate 2026-12-18\nFile receipt.pdf",
+          fields: {
+            verbatim_fact_1: { type: "text" },
+            confirmation: { type: "text" },
+            statementFilename: { type: "text" },
+            paidDollars: { type: "number" },
+            billingDate: { type: "date" },
+          },
+        }),
+      })
+    ).json()) as {
+      readonly success: boolean;
+      readonly result: { readonly answers: Record<string, { readonly value: unknown }> };
+    };
+    expect(clairic.success).toBe(true);
+    expect(clairic.result.answers.confirmation?.value).toBe("CHS-2026-9901");
+    expect(clairic.result.answers.statementFilename?.value).toBe("receipt.pdf");
+    expect(clairic.result.answers.paidDollars?.value).toBe(84.32);
+    expect(clairic.result.answers.billingDate?.value).toBe("2026-12-18");
+
+    const srvOnlyXml = await fetch(`${emulators.dnsAutoconfig.origin}/v1.1/srvonly.example`);
+    expect(srvOnlyXml.status).toBe(404);
+    const srvOnlyDoh = (await (await fetch(`${emulators.dnsAutoconfig.origin}/resolve?name=_imaps._tcp.srvonly.example&type=SRV`)).json()) as {
+      readonly Status: number;
+    };
+    expect(srvOnlyDoh.Status).toBe(0);
+
+    await fetch(`${emulators.connectivity.origin}/portal/accept`, { method: "POST" });
+    await fetch(`${emulators.connectivity.origin}/__control/mode`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "offline" }),
+    });
+    expect((await fetch(`${emulators.connectivity.origin}/generate_204`)).status).toBe(503);
+
+    await fetch(`${emulators.redisRest.origin}/`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(["HSET", "replay:h", "f1", "chargeable"]),
+    });
+    const hmget = (await (
+      await fetch(`${emulators.redisRest.origin}/`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(["HMGET", "replay:h", "f1", "missing"]),
+      })
+    ).json()) as { readonly result: readonly (string | null)[] };
+    expect(hmget.result).toEqual(["chargeable", null]);
+
+    await armRedisCommandFault(emulators.redisRest.origin, { command: "EVAL", status: 503, remaining: 1 });
+    const evalFault = await fetch(`${emulators.redisRest.origin}/`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(["EVAL", "return 1", 0]),
+    });
+    expect(evalFault.status).toBe(503);
   });
 });
 

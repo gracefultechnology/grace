@@ -14,6 +14,7 @@ submits a payment, booking, order, hire or application: Grace drafts, reads
 back and points at the site's own button.
 
 - [Device readiness, Home and native settings](./shell.md)
+- [Grace updates on Grace OS and tablets](./updates.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
 - [Wi-Fi selection, private password entry and connection recovery](./network.md)
 - [Browser tabs, navigation and current-page state](./browser.md)

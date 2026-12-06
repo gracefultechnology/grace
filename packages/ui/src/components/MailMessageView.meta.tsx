@@ -7,6 +7,7 @@ import { PaymentStatusBadge } from "./PaymentStatusBadge.tsx";
 
 const photo = fn();
 const reply = fn();
+const markUnread = fn();
 const retry = fn();
 const confirmBill = fn();
 
@@ -61,6 +62,7 @@ export const meta: ComponentMeta<MailMessageViewProps> = {
     onClose: fn(),
     onReply: reply,
     onForward: fn(),
+    onMarkUnread: markUnread,
     onDelete: fn(),
     onOpenPhoto: photo,
     onSaveAll: fn(),
@@ -94,6 +96,8 @@ export const meta: ComponentMeta<MailMessageViewProps> = {
       await expect(photo).toHaveBeenCalledWith(1);
       await userEvent.click(canvas.getByRole("button", { name: "Reply" }));
       await expect(reply).toHaveBeenCalled();
+      await userEvent.click(canvas.getByRole("button", { name: "Mark unread" }));
+      await expect(markUnread).toHaveBeenCalled();
       unfocus();
     },
     Loading: async ({ canvasElement }: { canvasElement: HTMLElement }) => {

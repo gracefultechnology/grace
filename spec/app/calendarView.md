@@ -686,14 +686,16 @@ type AppointmentReview = {
   entry: EntrySeed, calendarGeneration: int, displayTimezone: str
 }
 type ConfirmedAppointment = { entry: EntrySeed, review: AppointmentReview }
-pure def canConfirmAppointment(v: CalendarView, request: ConfirmedAppointment, by: ViewActor): bool =
+pure def confirmAppointmentAllowed(v: CalendarView, request: ConfirmedAppointment): bool =
   val bound = { ...v, owner: request.entry.identity.owner, calendarId: request.entry.identity.calendarId,
     timezone: request.review.displayTimezone }
-  by == ViewConsent and request.entry == request.review.entry and
+  request.entry == request.review.entry and
   request.review.calendarGeneration == v.generation and request.review.displayTimezone != "" and
   request.entry.identity.kind == C::Appointment and C::validDetails(request.entry.details) and
   (v.owner == "" or (v.owner == bound.owner and v.calendarId == bound.calendarId and v.timezone == bound.timezone)) and
   freshEntryAllowed(bound, request.entry)
+pure def canConfirmAppointment(v: CalendarView, request: ConfirmedAppointment, by: ViewActor): bool =
+  by == ViewConsent and confirmAppointmentAllowed(v, request)
 pure def confirmAppointment(v: CalendarView, request: ConfirmedAppointment, by: ViewActor): CalendarView =
   val created = C::create(C::initial, request.entry.identity, request.entry.details, C::CalendarUser)
   val approved = C::approveSave(created, created.revision, C::CalendarUser)
@@ -1002,8 +1004,8 @@ ordinary one, so Back returns to the calendar.
 ```quint
 pure def shownReminders(v: CalendarView): List[C::Calendar] = v.entries.select(c => c.reminder == C::ReminderShown)
 pure def canOpenReminder(v: CalendarView, id: str, owner: str, calendarId: str, timezone: str, by: ViewActor): bool =
-  canOpenCalendar(v, owner, calendarId, timezone, by) and not(hasEditing(v)) and v.deletion != DeletionPending and
-  entryAt(v, id).reminder == C::ReminderShown and canOpenOccurrence(openCalendar(v, owner, calendarId, timezone, by), id, by)
+  by == ViewUser and canOpenCalendar(v, owner, calendarId, timezone, ViewUser) and not(hasEditing(v)) and v.deletion != DeletionPending and
+  entryAt(v, id).reminder == C::ReminderShown and canOpenOccurrence(openCalendar(v, owner, calendarId, timezone, ViewUser), id, ViewUser)
 pure def openReminder(v: CalendarView, id: str, owner: str, calendarId: str, timezone: str, by: ViewActor): CalendarView =
   openOccurrence(openCalendar(v, owner, calendarId, timezone, by), id, by)
 pure def lawSeeDetailsKeepsReminder(v: CalendarView, id: str, owner: str, calendarId: str, timezone: str, by: ViewActor): bool =
@@ -1248,4 +1250,23 @@ pure val weight_keepOccurrence = 5
 pure val weight_approveDeletion = 5
 pure val weight_changeOccurrence = 8
 pure val weight_saveSeries = 6
+```
+
+### Grace's calendar reply actions bind only admitted calendar steps
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val deleteAppointmentAction: AgentAction = { name: "deleteAppointment", machine: reflected, does: "approveDeletion", as: senderName(ViewUser), irreversible: true }
+pure val confirmAppointmentAction: AgentAction = { name: "confirmAppointment", machine: reflected, does: "confirmAppointment", as: senderName(ViewConsent), irreversible: true }
+pure val cancelAppointmentAction: AgentAction = { name: "cancelAppointment", machine: reflected, does: "keepOccurrence", as: senderName(ViewUser), irreversible: false }
+```
+
+### Reminder native bridge calls use only GraceReminders and admitted calendar steps
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+pure val graceRemindersEnableCall: NB::NativeCall = { plugin: "GraceReminders", method: "enableManagedReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersDueCall: NB::NativeCall = { plugin: "GraceReminders", method: "managedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersDismissCall: NB::NativeCall = { plugin: "GraceReminders", method: "dismissManagedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersOpenCall: NB::NativeCall = { plugin: "GraceReminders", method: "openManagedDue", does: "openReminder", as: senderName(ViewUser), platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 ```

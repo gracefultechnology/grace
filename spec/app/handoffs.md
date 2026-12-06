@@ -655,7 +655,7 @@ pure val linkValues = Set(emailLink, "https://elsewhere.example", "")
 
 ### A Home event row opens its own occurrence in Calendar, and a stale row opens nothing
 
-The prototype's Home (`prototype/Grace Prototype.html`, line 2420) opens
+The prototype's Home (`prototype/index.html`, line 2420) opens
 Calendar on the tapped event's detail. A Home event row names the calendar's
 owner, the calendar, the occurrence, its
 revision and the calendar generation it was drawn from. Tapping it while the

@@ -61,6 +61,7 @@ function secureOrigin(address: string): string {
   return parsed?.protocol === "https:" && !parsed.username && !parsed.password ? parsed.origin : "";
 }
 
+
 /** @model spec/app/browserControls.md */
 export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert" | "aria-hidden">) {
   const strip = useWatch(tabStrip);
@@ -171,10 +172,16 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       )}
       {view === "FailureView" && failure !== undefined && (
         <OverPage className="absolute inset-0 overflow-hidden rounded-b-window">
-          <BrowserPageState kind="failed"
-            labels={{ failed: () => failure }}
-            message={!opensWebsites && active.load === "LoadFailed" ? "Websites open in Grace on the tablet. Here Grace opens only pages served from this computer." : undefined}
-            onRetry={() => edit({ tag: "Reload" })} />
+          {active.load === "SecurityBlocked" ? (
+            <BrowserPageState kind="blocked"
+              labels={{ blocked: failure }}
+              onBack={offered({ tag: "Back" }) ? () => edit({ tag: "Back" }) : undefined} />
+          ) : (
+            <BrowserPageState kind="failed"
+              labels={{ failed: () => failure }}
+              message={!opensWebsites && active.load === "LoadFailed" ? "Websites open in Grace on the tablet. Here Grace opens only pages served from this computer." : undefined}
+              onRetry={() => edit({ tag: "Reload" })} />
+          )}
         </OverPage>
       )}
       <WebsiteRequests />

@@ -430,6 +430,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const care = useCarePlatform();
   const account = useSetupSelector(selectFilesAccount);
   const [query, setQuery] = useState("");
+  const [syncedQuery, setSyncedQuery] = useState("");
   const [failed, setFailed] = useState(false);
   const [unshared, setUnshared] = useState<string>();
   const [seenDocs, setSeenDocs] = useState<ReadonlySet<string>>(() => new Set());
@@ -446,6 +447,11 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
       : <Folder size={26} strokeWidth={2} aria-hidden />;
 
   const readySnapshot = snapshot.kind === "ready" && snapshot.owner === account ? snapshot : undefined;
+  const remoteQuery = readySnapshot?.model.query ?? "";
+  if (remoteQuery !== syncedQuery) {
+    setSyncedQuery(remoteQuery);
+    setQuery(remoteQuery);
+  }
   const effectiveTab = mode === "photos" ? "Photos" : mode === "documents" ? "Documents" : readySnapshot?.model.tab;
   const entries = readySnapshot?.model.entries;
   const listedAt = readySnapshot?.listedAt;
