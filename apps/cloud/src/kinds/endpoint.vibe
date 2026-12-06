@@ -18,13 +18,26 @@ export interface Route<I extends Endpoint, Proof, Failure, Needs> {
   readonly answer: (by: Sender<string>) => { readonly proof: Proof; readonly receipt: Receipt<I["machine"]["spec"], I["path"], I["does"]> }!(Failure | NotThisSender)!Needs
 }
 
-export function matchesEndpoint(endpoint: Endpoint, method: string, pathname: string, idPattern?: RegExp): boolean {
+export type ParamValidator = (name: string, value: string, endpoint: Endpoint) => boolean
+
+export function matchesEndpoint(endpoint: Endpoint, method: string, pathname: string, validateParam?: ParamValidator): boolean {
   if (endpoint.method.toUpperCase() !== method.toUpperCase()) return false
-  if (!endpoint.path.includes(":id")) return pathname === endpoint.path
-  const [before = "", after = ""] = endpoint.path.split(":id")
-  if (!pathname.startsWith(before) || !pathname.endsWith(after)) return false
-  const id = pathname.slice(before.length, pathname.length - after.length)
-  return id !== "" && !id.includes("/") && (idPattern === undefined || idPattern.test(id))
+  if (!endpoint.path.includes(":")) return pathname === endpoint.path
+  const patternParts = endpoint.path.split("/")
+  const actualParts = pathname.split("/")
+  if (patternParts.length !== actualParts.length) return false
+  for (let i = 0; i < patternParts.length; i++) {
+    const expected = patternParts[i] ?? ""
+    const actual = actualParts[i] ?? ""
+    if (expected.startsWith(":")) {
+      const name = expected.slice(1)
+      if (actual === "" || actual.includes("/")) return false
+      if (validateParam !== undefined && !validateParam(name, actual, endpoint)) return false
+    } else if (expected !== actual) {
+      return false
+    }
+  }
+  return true
 }
 
 export function route<I extends Endpoint, In, Ev extends { readonly type: string }, Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>, Undecoded, Refused, Needs>(
