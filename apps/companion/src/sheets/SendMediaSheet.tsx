@@ -33,9 +33,10 @@ export function SendMediaSheet({
 }) {
   const media = useMediaState();
   const seniorLabel = useSeniorLabel();
-  const { error, run } = useActionFeedback();
+  const { error, busy, run } = useActionFeedback();
   const [kind, setKind] = useState<MediaKind>("PhotoClip");
   const [photoTitle, setPhotoTitle] = useState("");
+  const [selectedFileName, setSelectedFileName] = useState("");
   const [durationSec, setDurationSec] = useState("15");
   const [stationName, setStationName] = useState("");
   const [streamUrl, setStreamUrl] = useState("");
@@ -73,6 +74,26 @@ export function SendMediaSheet({
         {kind === "PhotoClip" ? (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
+              <Label htmlFor="media-photo-file">Choose photo or video</Label>
+              <Input
+                id="media-photo-file"
+                type="file"
+                accept="image/*,video/*"
+                className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (!file) return;
+                  setSelectedFileName(file.name);
+                  if (photoTitle.trim() === "") {
+                    setPhotoTitle(file.name.replace(/\.[^.]+$/, ""));
+                  }
+                }}
+              />
+              {selectedFileName ? (
+                <span className="text-detail text-muted-foreground">Selected: {selectedFileName}</span>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-1.5">
               <Label htmlFor="media-photo-title">Photo or clip caption</Label>
               <Input
                 id="media-photo-title"
@@ -95,13 +116,17 @@ export function SendMediaSheet({
             <Button
               variant="prominent"
               size="md"
-              disabled={!clipValid}
+              loading={busy}
+              disabled={busy || !clipValid}
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
                 void run((shell) =>
                   shell.sendPhotoOrClip({ title: photoTitle, durationSec: Math.trunc(parsedDuration) }),
                 ).then((exit) => {
-                  if (Exit.isSuccess(exit)) setPhotoTitle("");
+                  if (Exit.isSuccess(exit)) {
+                    setPhotoTitle("");
+                    setSelectedFileName("");
+                  }
                 });
               }}
             >
@@ -114,7 +139,7 @@ export function SendMediaSheet({
         {kind === "RadioStation" ? (
           <div className="flex flex-col gap-3">
             <p className="m-0 text-detail text-muted-foreground">
-              {media.stations.length} of {maxStations} favourite stations
+              {media.stations.length} of {maxStations} favorite stations
             </p>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="media-station-name">Station name</Label>
@@ -139,7 +164,8 @@ export function SendMediaSheet({
             <Button
               variant="prominent"
               size="md"
-              disabled={!stationValid}
+              loading={busy}
+              disabled={busy || !stationValid}
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
                 void run((shell) => shell.addRadioStation({ name: stationName, streamUrl })).then((exit) => {
@@ -169,10 +195,11 @@ export function SendMediaSheet({
                         variant="outline"
                         size="sm"
                         aria-label={`Remove ${station.name}`}
-                        className="min-h-11 rounded-full"
+                        disabled={busy}
+                        className="min-h-11 min-w-11 rounded-full"
                         onClick={() => void run((shell) => shell.removeRadioStation(station.id))}
                       >
-                        <Trash2 aria-hidden size={15} />
+                        <Trash2 aria-hidden size={16} />
                       </Button>
                     </div>
                   </li>
@@ -207,7 +234,8 @@ export function SendMediaSheet({
             <Button
               variant="prominent"
               size="md"
-              disabled={!showValid}
+              loading={busy}
+              disabled={busy || !showValid}
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
                 void run((shell) => shell.sendVideoShow({ title: showTitle, youtubeUrl })).then((exit) => {

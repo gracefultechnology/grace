@@ -43,6 +43,7 @@ import {
   companionApplication,
 } from "../src/companion.vibe"
 import { NOT_CONNECTED } from "../src/companionTypes.ts"
+import { CompanionSession } from "../src/domains/session.vibe"
 import {
   COMPANION_ENCLAVE_ENDPOINTS,
   EnclaveClient,
@@ -58,45 +59,91 @@ const ORIGIN = "https://enclave.grace.example/api/product/enclave"
 interface EnclaveFixture {
   status: number
   readonly requests: string[]
+  readonly authHeaders: (string | undefined)[]
   readonly bodies: unknown[]
 }
 
 function enclaveFixture(): EnclaveFixture {
-  return { status: 200, requests: [], bodies: [] }
+  return { status: 200, requests: [], authHeaders: [], bodies: [] }
 }
 
 function mockEnclavePayload(method: string, url: string): unknown {
-  if (url.endsWith("/audit/chain")) return { records: [] }
-  if (url.endsWith("/companion/pairing")) {
+  if (url.endsWith("/audit/chain")) {
     return {
+      householdId: "household-1",
+      retentionMinDays: 2190,
+      verification: { ok: true, count: 0, headHashHex: "" },
+      records: [],
+    }
+  }
+  if (url.includes("/companion/pairing/invite")) {
+    return {
+      inviteId: "inv-42",
+      householdId: "household-1",
+      seniorName: "Margaret",
+      status: "InvitedMember",
+      expiresAt: "2027-01-01T00:00:00Z",
       code: "JOIN42",
+      inviteToken: "tok-join42",
       invitedBy: "Susan",
-      firstName: "Margaret",
       grants: { call: true, screen: true, help: true, calendar: true, alerts: true },
     }
+  }
+  if (url.endsWith("/companion/pairing")) {
+    return { householdId: "household-1", area: "pairing", revision: 1, data: {} }
   }
   if (method === "GET" && url.endsWith("/circle")) {
     return { householdId: "household-1", carePlan: "Independent", members: [] }
   }
   if (url.endsWith("/companion/digest")) {
-    return { seniorName: "Margaret", online: true, batteryPct: 88 }
+    return {
+      householdId: "household-1",
+      area: "digest",
+      revision: 1,
+      data: { seniorName: "Margaret", online: true, batteryPct: 88 },
+    }
+  }
+  if (url.endsWith("/companion/calendar")) {
+    return { householdId: "household-1", area: "calendar", revision: 1, data: {} }
   }
   if (url.endsWith("/benefits")) {
-    return { connected: true, activeCases: 1 }
+    return {
+      householdId: "household-1",
+      glance: "BenefitsReady",
+      nextQuestion: { prompt: "Does Margaret pay heating bills?" },
+      state: { cases: [{ caseId: "case-1", programId: "liheap", phase: "Preparing" }], catalog: [] },
+    }
+  }
+  if (url.endsWith("/calling")) {
+    return {
+      householdId: "household-1",
+      glance: "CallableFaces",
+      state: {},
+      livekit: { url: "wss://livekit.grace.example", roomName: "room-hh1", token: "lk-token-1" },
+    }
+  }
+  if (url.endsWith("/documents") && method === "GET") {
+    return { householdId: "household-1", documents: [] }
   }
   if (url.endsWith("/companion/media")) {
-    return { id: "media-1", tabletReported: false }
+    return {
+      householdId: "household-1",
+      area: "media",
+      revision: 1,
+      data: { id: "media-1", tabletReported: false },
+    }
   }
   return { ok: true }
 }
 
-function respondingEnclave(fixture: EnclaveFixture) {
+function respondingEnclave(fixture: EnclaveFixture, token = "eliza_session_test_token_12345") {
   return Layer.provide(
-    enclaveClientFromHttp("https://enclave.grace.example"),
+    enclaveClientFromHttp("https://enclave.grace.example", () => token),
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((req) => {
         fixture.requests.push(`${req.method} ${req.url}`)
+        fixture.authHeaders.push(req.headers.authorization)
         if (req.body._tag === "Uint8Array") {
           const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(
             new TextDecoder().decode(req.body.body),
@@ -191,6 +238,7 @@ it.effect(
           assert.strictEqual(shownWord(offline, offline.entries[1]!), "NotKnownOffline")
           assert.strictEqual(shownWord(offline, offline.entries[0]!), "NotMarkedDone")
           assert.deepStrictEqual(fixture.bodies, [{ action: "changeCarePlan", targetPlan: "Independent" }])
+          assert.strictEqual(fixture.authHeaders[0], "Bearer eliza_session_test_token_12345")
           assert.strictEqual(afterIndependent.seniorName, "Margaret")
           assert.strictEqual(afterIndependent.entries.length, 0)
           assert.strictEqual(afterPause.sharingEnabled, false)
@@ -294,7 +342,16 @@ it.effect(
           assert.deepStrictEqual(records, [])
           assert.strictEqual(afterLog.auditLogOpen, true)
           assert.strictEqual(fixture.requests.includes(`GET ${ORIGIN}/audit/chain`), true)
-          assert.deepStrictEqual(fixture.bodies, [])
+          assert.deepStrictEqual(fixture.bodies, [
+            {
+              action: "updateScopes",
+              documentId: "insurance-card",
+              visibilityScope: "SeniorAndCaregiver",
+              allowAgentContext: true,
+              allowExternalCall: true,
+              highSensitivity: false,
+            },
+          ])
           assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), [])
         })
       }
@@ -413,9 +470,9 @@ it.effect(
           refusal(unconfigured.fetchBenefits()),
           refusal(unconfigured.lookupInvite("JOIN42")),
           refusal(unconfigured.syncRide({ action: "bookRide", id: "ride-1" })),
-          refusal(unconfigured.syncDelivery({ action: "approveGroceryCart", id: "order-1" })),
-          refusal(unconfigured.syncHomeService({ action: "releaseAddressAndDispatch", id: "job-1" })),
-          refusal(unconfigured.syncBillDecision({ action: "approveBill", id: "bill-1" })),
+          refusal(unconfigured.syncDelivery({ action: "approveGroceryCart", id: "order-1", rev: 1 })),
+          refusal(unconfigured.syncHomeService({ action: "releaseAddressAndDispatch", jobId: "job-1", proId: "pro-1" })),
+          refusal(unconfigured.syncBillDecision({ action: "caregiverCoSignBill" })),
         ])
         try Effect.try(() => assert.deepStrictEqual([...new Set(outcomes)], [NOT_CONNECTED]))
       }
@@ -487,15 +544,20 @@ it.effect(
 )
 
 it.effect(
-  `Pairing joins Margaret's circle after her tablet's yes, asks again at most once, sets callsHer and removes this phone (spec/companion/index.md, "Story: Join Margaret's circle")`,
+  `Pairing transitions NotConnected to Connected, asks again at most once, preserves invite token, sets callsHer and removes this phone (spec/companion/index.md, "Story: Join Margaret's circle")`,
   () =>
     effect {
       const fixture = enclaveFixture()
-      provide connected(fixture) {
+      provide companionApplication({
+        bridge: permissiveNativeBridge(),
+        enclaveLayer: respondingEnclave(fixture),
+      }) {
         const shell = try CompanionShell
+        const sessionStore = (try CompanionSession).store
         const pairing = try PairingMachine
         const circle = try CareCircleMachine
 
+        const beforeSession = sessionStore.get()
         try shell.openInvite("JOIN42")
         try shell.joinCircle()
         try shell.skipPairingPhoto()
@@ -503,15 +565,23 @@ it.effect(
         try shell.askAgainToJoin()
         const secondAskRefused = try exit(shell.askAgainToJoin())
         try pairing.send({ type: "seniorAnswerJoin", yes: true }, sentBy("SeniorTablet"))
-        try shell.finishPairingNotifications(true, "Mom")
+        try shell.finishPairingNotifications(true, "Mom", "apns-token-1", "ios")
         const pairedState = try pairing.get()
+        const connectedSession = sessionStore.get()
         const circleAfter = try circle.get()
         try pairing.send({ type: "callEndedWithoutPhoto" }, sentBy("EnclaveRelay"))
         const afterNudge = try pairing.get()
         try shell.removeThisPhone()
         const removedState = try pairing.get()
+        const disconnectedSession = sessionStore.get()
 
         try Effect.try(() => {
+          assert.strictEqual(beforeSession.kind, "NotConnected")
+          assert.strictEqual(connectedSession.kind, "Connected")
+          assert.strictEqual(disconnectedSession.kind, "NotConnected")
+          assert.strictEqual(fixture.requests[0], `GET ${ORIGIN}/companion/pairing/invite?code=JOIN42`)
+          assert.strictEqual(fixture.authHeaders[0], undefined)
+          assert.strictEqual(fixture.requests.includes(`POST ${ORIGIN}/companion/push-token`), true)
           assert.strictEqual(Exit.isFailure(secondAskRefused), true)
           assert.strictEqual(pairedState.stage, "Paired")
           assert.strictEqual(pairedState.notificationsOn, true)
@@ -524,7 +594,7 @@ it.effect(
 )
 
 it.effect(
-  `Video call and screen help enforce Face ID takeover, pointer vs tap, private screen redaction and Stop sharing (spec/companion/index.md, "Story: Be in a call with Margaret from my phone")`,
+  `Video call and screen help enforce Face ID takeover, pointer vs tap with coordinates, private screen redaction and Stop sharing (spec/companion/index.md, "Story: Be in a call with Margaret from my phone")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -541,10 +611,10 @@ it.effect(
         try shell.askToSeeScreen()
         try calling.send({ type: "startSharing", viewerIds: ["susan"] }, sentBy("Tablet"))
         const sharingState = try calling.get()
-        const pointStatus = try shell.sendScreenCommand({ kind: "Point" })
+        const pointStatus = try shell.sendScreenCommand({ kind: "Point", x: 42, y: 68 })
         try shell.takeScreenControl()
         const controlling = try calling.get()
-        const tapStatus = try shell.sendScreenCommand({ kind: "Tap" })
+        const tapStatus = try shell.sendScreenCommand({ kind: "Tap", x: 75, y: 20 })
         try calling.send({ type: "showScreen", kind: "PasswordsScreen" }, sentBy("Tablet"))
         const privateState = try calling.get()
         try calling.send({ type: "showScreen", kind: "OrdinaryScreen" }, sentBy("Tablet"))
@@ -587,7 +657,14 @@ it.effect(
         try shell.addGroceryStaple("Milk", 7)
         try shell.setupHomeServices("120 Oak St")
         try shell.addTrustedPro("mikes-plumbing")
-        try shell.updateSpendingLimits({ ridesCents: 4000, deliveryCents: 10000, servicesCents: 12000, askEveryTime: false })
+        try shell.updateSpendingLimits({
+          ridesCents: 4000,
+          deliveryCents: 10000,
+          servicesCents: 12000,
+          askEveryTime: false,
+          billLimitCents: 20000,
+          askNewPayee: true,
+        })
 
         try shell.createCalendarEvent({
           kind: "Appointment",
@@ -679,6 +756,7 @@ it.effect(
           assert.strictEqual(sheetShowsAddress(jobAfter.phase, jobAfter.addressReleased), true)
           assert.strictEqual(hireSheetOf(jobAfter), "Sending")
           assert.strictEqual(billStore.get().bills[0]?.status, "Approved")
+          assert.strictEqual(billStore.get().billLimitCents, 20000)
           assert.strictEqual(limits.ridesCents, 4000)
           assert.strictEqual(limits.deliveryCents, 10000)
           assert.strictEqual(limits.servicesCents, 12000)
@@ -757,7 +835,7 @@ it.effect(
 )
 
 it.effect(
-  `External calendar sync keeps caregiver personal events private and enclave client enforces ValidGrants (spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"; spec/companion/index.md, "Story: Join Margaret's circle")`,
+  `External calendar sync keeps caregiver personal events private and enclave client enforces ValidGrants and cloud enclave route parity (spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"; spec/companion/index.md, "Story: Join Margaret's circle")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -839,11 +917,347 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 16)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 26)
             assert.strictEqual(declaredRoutes.size, 49)
             assert.deepStrictEqual(missingRoutes, [])
           })
         }
+      }
+    },
+)
+
+const ParityNonBlankText = Schema.NonEmptyString.check(Schema.isPattern(/\S/))
+const ParityNonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const ParityPositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
+const ParitySyncBodySchema = Schema.Struct({
+  action: Schema.optionalKey(ParityNonBlankText),
+  data: Schema.Record(Schema.String, Schema.Unknown),
+})
+
+const ParityCallingBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("syncCircle") }),
+  Schema.Struct({ action: Schema.Literal("sfuJoined"), who: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("tickRing"), elapsedSec: ParityPositiveInt }),
+  Schema.Struct({ action: Schema.Literal("confirmMissedPush") }),
+  Schema.Struct({ event: Schema.Unknown }),
+])
+
+const ParityDocumentActionBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("updateScopes"),
+    documentId: ParityNonBlankText,
+    visibilityScope: Schema.Literals(["SeniorAndCaregiver", "CaregiverOnly"]),
+    allowAgentContext: Schema.Boolean,
+    allowExternalCall: Schema.Boolean,
+    highSensitivity: Schema.Boolean,
+  }),
+])
+
+const ParityRidesBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("setUpRideVendor"), provider: Schema.Literals(["UberHealth", "LyftConcierge"]) }),
+  Schema.Struct({
+    action: Schema.Literal("configureRides"),
+    fareCapCents: ParityNonNegativeInt,
+    askEveryTime: Schema.Boolean,
+    mobility: Schema.Literals(["Standard", "WheelchairAccessible", "DoorThroughDoor"]),
+    riderPhone: Schema.Literals(["NoRiderPhone", "Landline", "MobilePhone"]),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("prepareRide"),
+    id: ParityNonBlankText,
+    purpose: Schema.Literals(["MedicalAppointment", "Errand"]),
+    destination: ParityNonBlankText,
+    calendarRef: Schema.String,
+    whenMode: Schema.Literals(["Now", "PickupAt", "ArriveBy"]),
+    whenMin: ParityNonNegativeInt,
+    travelMin: ParityNonNegativeInt,
+    returnMode: Schema.Literals(["NoReturn", "ReturnAt", "ReturnWhenReady"]),
+    returnAtMin: ParityNonNegativeInt,
+    driverNote: ParityNonBlankText,
+  }),
+  Schema.Struct({ action: Schema.Literal("bookRide"), id: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("declineRide"), id: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("cancelRide"), id: ParityNonBlankText }),
+])
+
+const ParityGroceryBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("setUpStore"), kind: Schema.Literals(["Groceries", "Meals"]) }),
+  Schema.Struct({
+    action: Schema.Literal("configureGroceryPolicy"),
+    spendCapCents: ParityNonNegativeInt,
+    askEveryTime: Schema.Boolean,
+    policy: Schema.Literals(["PickSimilar", "AskCaregiver", "SkipAndRefund"]),
+  }),
+  Schema.Struct({ action: Schema.Literal("setStaple"), stapleName: ParityNonBlankText, everyDays: ParityPositiveInt }),
+  Schema.Struct({ action: Schema.Literal("approveGroceryCart"), id: ParityNonBlankText, rev: ParityPositiveInt }),
+  Schema.Struct({ action: Schema.Literal("declineGroceryCart"), id: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("cancelGroceryOrder"), id: ParityNonBlankText }),
+])
+
+const ParityHomeServicesBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("setUpServices"), homeAddress: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("setServiceCap"), serviceCapCents: ParityNonNegativeInt, askEveryTime: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("addTrustedPro"), proId: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("approveVendorQuote"), jobId: ParityNonBlankText, proId: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("declineVendorQuote"), jobId: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("releaseAddressAndDispatch"), jobId: ParityNonBlankText, proId: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("markArrived"), jobId: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("completeService"), jobId: ParityNonBlankText, invoiceRef: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("cancelService"), jobId: ParityNonBlankText }),
+])
+
+const ParityBillPayBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("configureBillPolicy"),
+    autoLimitCents: ParityNonNegativeInt,
+    askEveryTime: Schema.Boolean,
+    carePlan: Schema.Literals(["Independent", "Collaborative", "ManagedMemorySupport"]),
+  }),
+  Schema.Struct({ action: Schema.Literal("caregiverCoSignBill") }),
+  Schema.Struct({ action: Schema.Literal("haltBillPayment") }),
+])
+
+const ParityVoiceBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("dial"),
+    poolDid: ParityNonBlankText,
+    destinationRef: ParityNonBlankText,
+    brandedReason: ParityNonBlankText,
+  }),
+  Schema.Struct({ action: Schema.Literal("disclose") }),
+  Schema.Struct({ action: Schema.Literal("consent"), consentChoice: Schema.Literals(["ConsentPending", "ConsentGranted", "ConsentNotesRefused", "ConsentAiRefused"]) }),
+  Schema.Struct({ action: Schema.Literal("inbound"), inboundKind: Schema.Literals(["ColdUnmatchedInbound", "MatchedRedialWindow"]) }),
+  Schema.Struct({ action: Schema.Literal("end") }),
+])
+
+const ParityHumanDeskBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("verifyAgentPosture"), agentId: ParityNonBlankText, fido2Ok: Schema.Boolean, vdiOk: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("claimEscalatedTicket"), ticketId: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("grantJitTaskContext") }),
+  Schema.Struct({ action: Schema.Literal("requestPasswordVaultAccess") }),
+  Schema.Struct({ action: Schema.Literal("closeTicket") }),
+])
+
+interface ParityCapturedCall {
+  readonly method: string
+  readonly path: string
+  readonly auth: string | undefined
+  readonly body: unknown
+}
+
+it.effect(
+  `Every Companion enclaveClient and servicesHub wire request matches apps/cloud/src/enclaveSchemas.ts 1:1 (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened")`,
+  () =>
+    effect {
+      const captured: ParityCapturedCall[] = []
+      const httpLayer = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((req) => {
+          const url = new URL(req.url)
+          let body: unknown = undefined
+          if (req.body._tag === "Uint8Array") {
+            const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(
+              new TextDecoder().decode(req.body.body),
+            )
+            if (Option.isSome(parsed)) body = parsed.value
+          }
+          captured.push({ method: req.method, path: url.pathname, auth: req.headers.authorization, body })
+
+          let responsePayload: unknown = { ok: true }
+          if (url.pathname.endsWith("/companion/pairing/invite")) {
+            responsePayload = {
+              inviteId: "inv-1",
+              householdId: "hh-1",
+              seniorName: "Margaret",
+              status: "InvitedMember",
+              expiresAt: "2027-01-01T00:00:00Z",
+              invitedBy: "Susan",
+              grants: { call: true, screen: true, help: true, calendar: true, alerts: true },
+            }
+          } else if (url.pathname.includes("/companion/")) {
+            responsePayload = {
+              householdId: "hh-1",
+              area: "sync",
+              revision: 1,
+              data: { seniorName: "Margaret", online: true, batteryPct: 90, id: "m-1", tabletReported: false },
+            }
+          } else if (url.pathname.endsWith("/benefits")) {
+            responsePayload = { householdId: "hh-1", glance: "Ready", nextQuestion: "", state: { cases: [], catalog: [] } }
+          } else if (url.pathname.endsWith("/calling")) {
+            responsePayload = {
+              householdId: "hh-1",
+              glance: "Live",
+              state: {},
+              livekit: { url: "wss://lk.example", roomName: "r-1", token: "lk-tok" },
+            }
+          } else if (url.pathname.endsWith("/documents") && req.method === "GET") {
+            responsePayload = { householdId: "hh-1", documents: [] }
+          } else if (url.pathname.endsWith("/circle") && req.method === "GET") {
+            responsePayload = { householdId: "hh-1", carePlan: "Independent", members: [] }
+          } else if (url.pathname.endsWith("/audit/chain")) {
+            responsePayload = { householdId: "hh-1", retentionMinDays: 2190, verification: { ok: true }, records: [] }
+          }
+
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              req,
+              HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(responsePayload, { status: 200 })),
+            ),
+          )
+        }),
+      )
+
+      const appLayer = companionApplication({
+        bridge: permissiveNativeBridge(),
+        session: connectedAs("PrimaryCaregiver"),
+        enclaveLayer: Layer.provide(
+          enclaveClientFromHttp("https://enclave.grace.example", () => "eliza_session_parity_token"),
+          httpLayer,
+        ),
+      })
+
+      provide appLayer {
+        const shell = try CompanionShell
+        const rides = try RidesMachine
+        const deliveries = try DeliveriesMachine
+        const services = try ServicesMachine
+        const calling = try CallingMachine
+        const vault = try VaultManagerMachine
+
+        try shell.hydrateFromEnclave()
+        try shell.openInvite("JOIN42")
+        try shell.joinCircle()
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St", graceTells: true })
+        try shell.setQuietHoursWindow("21:30", "07:30")
+        try shell.sendPhotoOrClip({ title: "Roses", durationSec: 10 })
+
+        try vault.send({ type: "documentListed", docId: "doc-1", status: "ExtractedUnverified" }, sentBy("EnclaveRelay"))
+        try vault.send({ type: "documentChecked", docId: "doc-1" }, sentBy("EnclaveRelay"))
+        try shell.unlockVault()
+        try shell.setDocumentSwitches({ docId: "doc-1", familyCanSee: true, graceCanUse: true })
+
+        try shell.startVideoCall(false, "check-in")
+        try calling.send({ type: "answerCall" }, sentBy("Tablet"))
+        try calling.send({ type: "sfuJoined", who: "senior" }, sentBy("CallServer"))
+        try calling.send({ type: "sfuJoined", who: "susan" }, sentBy("CallServer"))
+        try shell.leaveOrEndCall()
+
+        try shell.setupRideService({ provider: "UberHealth", riderPhone: "MobilePhone", mobility: "Standard" })
+        try shell.setupDeliveryStore("Groceries")
+        try shell.addGroceryStaple("Milk", 7)
+        try shell.setupHomeServices("120 Oak St")
+        try shell.addTrustedPro("pro-1")
+        try shell.updateSpendingLimits({
+          ridesCents: 4500,
+          deliveryCents: 9500,
+          servicesCents: 13000,
+          askEveryTime: false,
+          billLimitCents: 18000,
+          askNewPayee: true,
+        })
+
+        const rideId = try shell.bookAppointmentRide({
+          id: "ride-parity",
+          destination: "Main St",
+          calendarRef: "Dr. Patel",
+          whenMin: 600,
+          travelMin: 15,
+          returnAtMin: 720,
+        })
+        try rides.send(
+          { type: "quoteRide", id: rideId, provider: "UberHealth", fareCents: 2500, fareMaxCents: 2800, returnFareCents: 2000, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 500 },
+          sentBy("RideOrchestrator"),
+        )
+        try rides.send({ type: "askCaregiverToBook", id: rideId }, sentBy("SeniorOwner"))
+        try shell.approveRide(rideId)
+
+        try deliveries.send(
+          {
+            type: "buildReviewableCart",
+            id: "ord-1",
+            kind: "Groceries",
+            channel: "KrogerCart",
+            itemCount: 4,
+            totalCents: 12000,
+            totalKnown: true,
+            restricted: false,
+            deliveryNote: "Porch",
+            clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)(""),
+          },
+          sentBy("GroceryAgent"),
+        )
+        try deliveries.send({ type: "requestCoSign", id: "ord-1" }, sentBy("SeniorOwner"))
+        try shell.approveOrder("ord-1")
+
+        try services.send({ type: "askForHelp", jobId: "job-1", category: "Plumber", summary: "Fix pipe" }, sentBy("SeniorOwner"))
+        try services.send({ type: "checkTrustedPros", jobId: "job-1" }, sentBy("ConciergeAgent"))
+        try services.send({ type: "placeVendorQuoteCall", jobId: "job-1", proId: "pro-1", source: "TrustedPro" }, sentBy("ConciergeAgent"))
+        try services.send({ type: "recordVendorQuote", jobId: "job-1", proId: "pro-1", priceKind: "FixedPrice", priceCents: 15000, priceHiCents: 15000, slot: 600 }, sentBy("ConciergeAgent"))
+        try services.send({ type: "requestHireCoSign", jobId: "job-1", proId: "pro-1" }, sentBy("SeniorOwner"))
+        try shell.approveHire("job-1", "pro-1")
+
+        try shell.stageBillForCoSign({
+          id: "bill-1",
+          payee: "Water Co",
+          title: "Water",
+          amountCents: 5000,
+          dueLabel: "Friday",
+          status: "NeedsYourOk",
+        })
+        try shell.approveBill("bill-1")
+
+        try shell.syncConciergeVoice({ action: "dial", poolDid: "+15135550194", destinationRef: "clinic", brandedReason: "Scheduling" })
+        try shell.syncConciergeVoice({ action: "end" })
+        try shell.syncHumanDesk({ action: "verifyAgentPosture", agentId: "nav-1", fido2Ok: true, vdiOk: true })
+        try shell.syncHumanDesk({ action: "requestPasswordVaultAccess" })
+        try shell.shredHousehold("hh-1")
+      }
+
+      provide ExperimentalNodeFileSystem.layer {
+        const fs = try FileSystem.FileSystem
+        const cloudSchemasSrc = try fs.readFileString(`${import.meta.dirname}/../../cloud/src/enclaveSchemas.ts`)
+
+        try Effect.try(() => {
+          assert.strictEqual(captured.length > 20, true)
+          for (const call of captured) {
+            if (call.path.endsWith("/companion/pairing/invite")) {
+              assert.strictEqual(call.auth, undefined)
+              continue
+            }
+            assert.strictEqual(call.auth, "Bearer eliza_session_parity_token")
+            if (call.method !== "POST") continue
+            if (
+              call.path.endsWith("/companion/pairing") ||
+              call.path.endsWith("/companion/calendar") ||
+              call.path.endsWith("/companion/notifications") ||
+              call.path.endsWith("/companion/media")
+            ) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParitySyncBodySchema)(call.body)), true)
+            } else if (call.path.endsWith("/calling")) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityCallingBodySchema)(call.body)), true)
+            } else if (call.path.endsWith("/documents")) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityDocumentActionBodySchema)(call.body)), true)
+            } else if (call.path.endsWith("/concierge/rides")) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityRidesBodySchema)(call.body)), true)
+            } else if (call.path.endsWith("/concierge/grocery")) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityGroceryBodySchema)(call.body)), true)
+            } else if (call.path.endsWith("/concierge/home-services")) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityHomeServicesBodySchema)(call.body)), true)
+            } else if (call.path.endsWith("/concierge/bill-pay")) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityBillPayBodySchema)(call.body)), true)
+            } else if (call.path.endsWith("/concierge/voice")) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityVoiceBodySchema)(call.body)), true)
+            } else if (call.path.endsWith("/concierge/human-desk")) {
+              assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityHumanDeskBodySchema)(call.body)), true)
+            }
+          }
+
+          assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("caregiverCoSignBill")'), true)
+          assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("haltBillPayment")'), true)
+          assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("setUpRideVendor")'), true)
+          assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("updateScopes")'), true)
+        })
       }
     },
 )

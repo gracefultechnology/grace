@@ -24,11 +24,12 @@ import { sentBy } from "../actors.auth.vibe"
 import {
   ALL_CAREGIVER_ROLES,
   PRIMARY_ROLES,
-  memberIdForRole,
+  resolveMemberId,
   type HouseholdSession,
 } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import { recordTodayDigestReceipt } from "../receipts.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
 import { actorFor, ensureAllowed } from "./session.vibe"
 
 interface InviteCircleMemberInput {
@@ -38,14 +39,14 @@ interface InviteCircleMemberInput {
 }
 
 export function makeCircleActions(
-  session: HouseholdSession,
+  sessionStore: ReactiveStore<HouseholdSession>,
   today: TodayDigestMachine.Shape,
   circle: CareCircleMachine.Shape,
   enclave: EnclaveClient.Shape,
 ) {
   return {
     effect changeCarePlan(nextMode: CarePlanMode) {
-      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      const by = try actorFor(sessionStore, "circle", PRIMARY_ROLES)
       try ensureAllowed((try today.get()).careMode !== nextMode, "That plan is already on.")
       try ensureAllowed(
         canChangeCarePlanMode(try today.get(), nextMode, by),
@@ -59,7 +60,7 @@ export function makeCircleActions(
       }
     },
     effect requestManagedPlan() {
-      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      const by = try actorFor(sessionStore, "circle", PRIMARY_ROLES)
       try ensureAllowed(
         canRequestManagedPlan(try circle.get(), by),
         "Managed care can be requested only while the plan is Together.",
@@ -68,7 +69,7 @@ export function makeCircleActions(
       try circle.send({ type: "requestManagedPlan" }, by)
     },
     effect inviteCircleMember(input: InviteCircleMemberInput) {
-      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      const by = try actorFor(sessionStore, "circle", PRIMARY_ROLES)
       const memberId = input.memberId.trim()
       const name = input.name.trim()
       try ensureAllowed(
@@ -79,7 +80,7 @@ export function makeCircleActions(
       try circle.send({ type: "inviteMember", memberId, name, role: input.role }, by)
     },
     effect revokeCircleMember(memberId: string) {
-      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      const by = try actorFor(sessionStore, "circle", PRIMARY_ROLES)
       try ensureAllowed(
         canRevokeMember(try circle.get(), memberId, by),
         "That member can't be removed.",
@@ -88,7 +89,7 @@ export function makeCircleActions(
       try circle.send({ type: "revokeMember", memberId }, by)
     },
     effect setMemberAccess(memberId: string, level: Access) {
-      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      const by = try actorFor(sessionStore, "circle", PRIMARY_ROLES)
       try ensureAllowed(
         canSetAccess(try circle.get(), memberId, level, by),
         "Only she can change screen access unless the plan is Managed.",
@@ -97,26 +98,28 @@ export function makeCircleActions(
       try circle.send({ type: "setAccess", memberId, level }, by)
     },
     effect chooseCallsHer(word: string) {
-      const by = try actorFor(session, "circle", ALL_CAREGIVER_ROLES)
-      const memberId = memberIdForRole(by)
+      const by = try actorFor(sessionStore, "circle", ALL_CAREGIVER_ROLES)
+      const currentCircle = try circle.get()
+      const memberId = resolveMemberId(sessionStore.get(), currentCircle)
       const trimmed = word.trim()
       try ensureAllowed(
-        canChooseCallsHer(try circle.get(), memberId, trimmed, by),
+        canChooseCallsHer(currentCircle, memberId, trimmed, by),
         "Choose a name that isn't blank or already in use.",
       )
       try enclave.syncCircleAction({ action: "chooseCallsHer", memberId, word: trimmed })
       try circle.send({ type: "chooseCallsHer", memberId, word: trimmed }, by)
     },
     effect setMyCallingPhoto(hash: string) {
-      const by = try actorFor(session, "circle", ALL_CAREGIVER_ROLES)
-      const memberId = memberIdForRole(by)
+      const by = try actorFor(sessionStore, "circle", ALL_CAREGIVER_ROLES)
+      const currentCircle = try circle.get()
+      const memberId = resolveMemberId(sessionStore.get(), currentCircle)
       const trimmed = hash.trim()
-      try ensureAllowed(canSetPhoto(try circle.get(), memberId, trimmed, by), "Choose a new photo first.")
+      try ensureAllowed(canSetPhoto(currentCircle, memberId, trimmed, by), "Choose a new photo first.")
       try enclave.syncCircleAction({ action: "setPhoto", memberId, hash: trimmed })
       try circle.send({ type: "setPhoto", memberId, hash: trimmed }, by)
     },
     effect offerSeniorPhoto(hash: string) {
-      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      const by = try actorFor(sessionStore, "circle", PRIMARY_ROLES)
       const trimmed = hash.trim()
       try ensureAllowed(
         canOfferSeniorPhoto(try circle.get(), trimmed, by),
@@ -126,7 +129,7 @@ export function makeCircleActions(
       try circle.send({ type: "offerSeniorPhoto", hash: trimmed }, by)
     },
     effect closeHomeHazard() {
-      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      const by = try actorFor(sessionStore, "circle", PRIMARY_ROLES)
       try ensureAllowed(canCloseHomeHazard(try circle.get(), by), "No open home problem to close.")
       try enclave.syncCircleAction({ action: "closeHomeHazard" })
       try circle.send({ type: "closeHomeHazard" }, by)
@@ -135,7 +138,7 @@ export function makeCircleActions(
       }
     },
     effect closeHelpAlert() {
-      const by = try actorFor(session, "circle", PRIMARY_ROLES)
+      const by = try actorFor(sessionStore, "circle", PRIMARY_ROLES)
       try ensureAllowed(canCloseHelpAlert(try circle.get(), by), "No open help request to close.")
       try enclave.syncCircleAction({ action: "closeHelpAlert" })
       try circle.send({ type: "closeHelpAlert" }, by)

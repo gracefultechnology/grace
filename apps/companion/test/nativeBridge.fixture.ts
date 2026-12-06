@@ -17,6 +17,7 @@ export function connectedAs(role: CaregiverRole): HouseholdSession {
       "media",
       "notifications",
     ],
+    sessionToken: "eliza_session_test_token_12345",
   };
 }
 
@@ -27,6 +28,7 @@ export function permissiveNativeBridge(): CompanionNativeBridge {
   return {
     voip: {
       startTrustedCall: ({ callId }) => Promise.resolve({ accepted: true, callId, channel: "LiveKitBaaSfu" }),
+      answerCall: ({ callId }) => Promise.resolve({ accepted: true, callId }),
       sendRttMessage: () => {
         rttCounter += 1;
         return Promise.resolve({ delivered: true, seq: rttCounter });
@@ -49,6 +51,12 @@ export function permissiveNativeBridge(): CompanionNativeBridge {
     },
     alerts: {
       setQuietHours: ({ active }) => Promise.resolve({ active }),
+      requestPermission: () =>
+        Promise.resolve({ granted: true, pushToken: "apns-token-test-1", platform: "ios" as const }),
+    },
+    scanner: {
+      capturePhoto: () =>
+        Promise.resolve({ photoHash: "sha256:captured-test-photo", mimeType: "image/jpeg", label: "Test photo" }),
     },
   };
 }

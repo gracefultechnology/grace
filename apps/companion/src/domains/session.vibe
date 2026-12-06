@@ -9,21 +9,29 @@ import {
 } from "../companionTypes.ts"
 import type { Sender } from "../../gen/_machine.ts"
 import { sentBy } from "../actors.auth.vibe"
-import { NativePluginUnavailable } from "../nativePlugins.ts"
+import {
+  NativePluginUnavailable,
+  loadPersistedSession,
+  persistSession,
+} from "../nativePlugins.ts"
+import type { ReactiveStore } from "./reactiveStore.ts"
 
 export error ActionRefused { reason: string }
 error CompanionBridgeError { plugin: string; reason: string }
 
+export { loadPersistedSession, persistSession }
+
 export service CompanionSession {
   static readonly key = "@repo/companion/CompanionSession"
-  readonly current: HouseholdSession
+  readonly store: ReactiveStore<HouseholdSession>
 }
 
 export effect function actorFor<R extends CaregiverRole>(
-  session: HouseholdSession,
+  sessionStore: ReactiveStore<HouseholdSession>,
   area: HouseholdArea,
   allowed: readonly R[],
 ): Sender<R>!ActionRefused {
+  const session = sessionStore.get()
   const role = roleIn(session, area, allowed)
   if (role !== undefined) return sentBy(role)
   throw new ActionRefused({
