@@ -467,3 +467,11 @@ Nothing in Grace's own screens unpins her.
 pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
   tablet.managed implies (pinned(tablet) iff not(tablet.heldForSupport))
 ```
+
+### Private view native bridge calls use only GracePrivateView
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val gracePrivateViewProtectCall: NativeCall = { plugin: "GracePrivateView", method: "protect", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val gracePrivateViewVerificationCall: NativeCall = { plugin: "GracePrivateView", method: "openVerificationApp", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+```

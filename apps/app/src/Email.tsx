@@ -301,17 +301,13 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
         onRetry={offer(opening, open)}
         onReply={replying ? () => void mail.reply(opening.id) : undefined}
         onForward={onForward}
+        onMarkUnread={ready ? markUnread : undefined}
         onDelete={change("TrashMessage")} onRestore={change("RestoreMessage")} onDeleteForever={change("PurgeMessage")}
         bill={hasBill ? { company: c?.from || site(m.bill.origin), site: site(m.bill.origin), confirmed: billConfirmed } : undefined}
         onConfirmBill={canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: true }) : undefined}
         onDismissBill={canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: false }) : undefined}
         onOpenBill={billConfirmed ? () => void runtime.runPromise(Effect.flatMap(Handoffs, (h) => h.openFromEmail(m))) : undefined}
         backLabel={backTo[m.folder]} onBack={offer(opening, { type: "showInbox" })} {...frame} />
-      {ready && markUnread && (
-        <div className="pointer-events-auto fixed right-6 bottom-6 z-20">
-          <Button variant="tinted" size="pill" onClick={markUnread}>Mark unread</Button>
-        </div>
-      )}
       {ready && m.link.status === "LinkHeld" && <BrowserDialog title="Open this link?" tone="caution" onEscape={() => follow(m.link.link, "cancel")} actions={<>
         <Button variant="prominent" size="pill" onClick={() => follow(m.link.link, "cancel")}>Stay in email</Button>
         <Button variant="tinted" size="pill" onClick={() => follow(m.link.link, "confirm")}>Open in Browser</Button>

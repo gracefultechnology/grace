@@ -481,3 +481,17 @@ pure val weight_writeResult = 4
 import agentAction.* from "../kinds/agentAction"
 pure val findFileAction: AgentAction = { name: "findFile", machine: reflected, does: "findFiles", as: senderName(FileUser), irreversible: false }
 ```
+
+### Saved files native bridge calls use only GraceFiles and admitted file steps
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+pure val graceFilesOpenCall: NB::NativeCall = { plugin: "GraceFiles", method: "open", does: "openFiles", as: senderName(FileUser), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesCloseCall: NB::NativeCall = { plugin: "GraceFiles", method: "close", does: "closeFiles", as: senderName(FileUser), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesListCall: NB::NativeCall = { plugin: "GraceFiles", method: "list", does: "loadCatalog", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesPreviewCall: NB::NativeCall = { plugin: "GraceFiles", method: "preview", does: "contentResult", as: senderName(FileHost), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesContentCall: NB::NativeCall = { plugin: "GraceFiles", method: "content", does: "contentResult", as: senderName(FileHost), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesSaveAttachmentsCall: NB::NativeCall = { plugin: "GraceFiles", method: "saveAttachments", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesRemoveCall: NB::NativeCall = { plugin: "GraceFiles", method: "remove", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesCaptureCall: NB::NativeCall = { plugin: "GraceFiles", method: "capture", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
+```

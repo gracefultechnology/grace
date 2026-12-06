@@ -7,3 +7,4 @@ One meaningful question and current instruction remain understandable through sp
 - [Grace application](./app/)
 - [Grace Cloud gateway](./cloud/)
 - [Agent action kind](./kinds/agentAction.md)
+- [Native bridge kind](./kinds/nativeBridge.md)

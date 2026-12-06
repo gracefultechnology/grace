@@ -56,7 +56,11 @@ async function runServeSubcommand(
       cloudflareAi: emulators.cloudflareAi.origin,
       openai: emulators.openai.origin,
     },
-    env: emulators.env,
+    env: {
+      ...emulators.env,
+      VITE_GOOGLE_API_BASE_URL: emulators.google.origin,
+      VITE_STRIPE_API_BASE_URL: emulators.stripe.origin,
+    },
     seedInfo: emulators.seedInfo,
     defaultAccountId: emulators.defaultAccountId,
     defaultGoogleGrantId: emulators.defaultGoogleGrantId,
@@ -70,7 +74,7 @@ async function runServeSubcommand(
       data: payload,
       lines: [
         `Grace emulators verified and stopped (--once): ${String(emulators.origins.length)} services`,
-        ...Object.entries(emulators.env).map(([k, v]) => `  ${k}=${v}`),
+        ...Object.entries(payload.env).map(([k, v]) => `  ${k}=${v}`),
       ],
     };
   }
@@ -83,7 +87,7 @@ async function runServeSubcommand(
       ctx.io.writeOut(`  ${name.padEnd(15)} ${origin}\n`);
     }
     ctx.io.writeOut("\nEnvironment variables:\n");
-    for (const [key, value] of Object.entries(emulators.env)) {
+    for (const [key, value] of Object.entries(payload.env)) {
       ctx.io.writeOut(`  export ${key}=${value}\n`);
     }
     ctx.io.writeOut("\nSeed credentials & controls:\n");

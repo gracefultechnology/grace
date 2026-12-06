@@ -12,6 +12,7 @@ import type { NoticeActor } from "../gen/app__notices.effect.vibe"
 import type { PreferenceActor } from "../gen/app__preferences.effect.vibe"
 import type { ProposalActor } from "../gen/app__proposal.effect.vibe"
 import type { TaskActor } from "../gen/app__task.effect.vibe"
+import type { WakeActor } from "../gen/app__wake.effect.vibe"
 import type { WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
 import type { WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 
@@ -29,6 +30,7 @@ type AppActor =
   | TaskActor
   | VaultActor
   | ViewActor
+  | WakeActor
   | WebsiteActor
   | WorkspaceActor
 

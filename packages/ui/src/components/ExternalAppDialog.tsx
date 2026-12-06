@@ -28,6 +28,8 @@ export type ExternalAppDialogProps = {
   onCancel: () => void;
   /** The question is showing. */
   open?: boolean;
+  /** When false, renders inline without a full-screen portal scrim so enclosing browser navigation stays reachable. */
+  modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<ExternalAppLabels>;
   className?: string;
@@ -68,12 +70,13 @@ const shown: ExternalAppKind[] = ["map", "store", "other"];
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function ExternalAppDialog({ kind, target, canOpen, onContinue, onCancel, open = true, labels: words, className }: ExternalAppDialogProps) {
+export function ExternalAppDialog({ kind, target, canOpen, onContinue, onCancel, open = true, modal = true, labels: words, className }: ExternalAppDialogProps) {
   const labels = { ...defaultLabels, ...words };
   if (!canOpen)
     return (
       <BrowserDialog
         open={open}
+        modal={modal}
         title={labels.cannotTitle}
         tone="caution"
         icon={icons[kind]}
@@ -87,6 +90,7 @@ export function ExternalAppDialog({ kind, target, canOpen, onContinue, onCancel,
   return (
     <BrowserDialog
       open={open}
+      modal={modal}
       title={labels.title(kind, target)}
       icon={icons[kind]}
       onEscape={onCancel}
