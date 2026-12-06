@@ -24,14 +24,13 @@ import {
   type WireAttachmentView,
 } from "./grace-cloud-google-http.ts";
 import {
-  DEFAULT_ORG_ID,
-  FALLBACK_SESSION_COOKIE,
   GOOGLE_SCOPES,
+  issueSessionPair,
   jsonReply,
-  makeSessionToken,
   makeUuid,
+  resolveGoogleAuthOrigin,
   resolveSession,
-  SESSION_COOKIE,
+  sessionAndRefreshCookies,
   sha256Hex,
   type GraceCloudEmulatorOptions,
   type GraceCloudEmulatorState,
@@ -194,8 +193,9 @@ async function handleGoogleConnectionRoutes(
       prompt: "consent",
       ...(expectedEmail ? { login_hint: expectedEmail } : {}),
     });
+    const googleAuthBase = resolveGoogleAuthOrigin(options);
     jsonReply(req, res, 200, {
-      authorizeUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      authorizeUrl: `${googleAuthBase}/o/oauth2/v2/auth?${params.toString()}`,
       state: oauthState,
     });
     return true;
@@ -264,27 +264,17 @@ async function handleGoogleConnectionRoutes(
       };
     }
     delete state.googleOauthStates[oauthState];
-    if (saved?.passwordBackup) {
-      state.seq += 1;
-      const token = makeSessionToken(state.seq);
-      state.sessions[token] = {
-        token,
-        credentialId: makeUuid(state.seq),
-        code: `code-${String(state.seq)}`,
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-        acknowledged: true,
+    if (saved?.passwordBackup || saved?.webSignIn) {
+      const { session, refresh } = issueSessionPair(state, state.googleEmail, {
         accountId: saved.accountId,
-        email: state.googleEmail,
-        organizationId: DEFAULT_ORG_ID,
         displayName: "Grace Member",
-      };
-      const isHttps = requestOrigin(req).startsWith("https://");
-      const cookie = isHttps
-        ? `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Secure`
-        : `${FALLBACK_SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax`;
+      });
       const webOrigin = (options.webOrigin ?? requestOrigin(req)).replace(/\/+$/, "");
-      res.setHeader("set-cookie", cookie);
-      sendRedirect(res, `${webOrigin}/android/passwords/approve?resume=google`);
+      res.setHeader("set-cookie", sessionAndRefreshCookies(req, session.token, refresh.token));
+      const destination = saved.passwordBackup
+        ? `${webOrigin}/android/passwords/approve?resume=google`
+        : `${webOrigin}/`;
+      sendRedirect(res, destination);
       return true;
     }
     if ((req.headers.accept ?? "").includes("text/html")) {
@@ -669,7 +659,10 @@ async function executeInboxProposal(
         ? await googleApiCall(req, state, options, "PUT", `/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}`, {
             message: { raw },
           })
-        : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", { message: { raw } });
+        : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", {
+            ...(draftId ? { id: draftId } : {}),
+            message: { raw },
+          });
     if (!saved.ok) {
       return { ok: false, status: saved.status === 404 ? 404 : 502, error: "Google request failed." };
     }
@@ -1121,15 +1114,42 @@ async function handleGmailDraftAndContactRoutes(
     const bcc = asStringArray(body?.bcc) ?? [];
     const subject = asString(body?.subject) ?? "";
     const bodyText = asString(body?.bodyText) ?? asString(body?.body) ?? "";
-    const raw = buildRfc822RawBase64Url({ from: state.googleEmail, to, cc, bcc, subject, bodyText });
-    const draftId = asString(body?.draftId);
+    const rawAttachments = Array.isArray(body?.attachments) ? body.attachments : [];
+    const attachments: { readonly name: string; readonly mimeType: string; readonly dataBase64: string }[] = [];
+    for (const item of rawAttachments) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const name = asString(rec.name) ?? asString(rec.filename) ?? "attachment.bin";
+      const mimeType = asString(rec.mimeType) ?? asString(rec.contentType) ?? "application/octet-stream";
+      const dataBase64 = asString(rec.dataBase64) ?? asString(rec.data) ?? "";
+      attachments.push({ name, mimeType, dataBase64 });
+    }
+    const raw = buildRfc822RawBase64Url({
+      from: state.googleEmail,
+      to,
+      cc,
+      bcc,
+      subject,
+      bodyText,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    });
+    const draftId = asString(body?.draftId)?.trim();
+    const messagePayload = {
+      raw,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    };
     const saved = draftId
-      ? await googleApiCall(req, state, options, "PUT", `/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}`, { message: { raw } })
-      : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", { message: { raw } });
+      ? await googleApiCall(req, state, options, "PUT", `/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}`, {
+          message: messagePayload,
+        })
+      : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", { message: messagePayload });
     const created =
       saved.ok
         ? saved
-        : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", { message: { raw } });
+        : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", {
+            ...(draftId ? { id: draftId } : {}),
+            message: messagePayload,
+          });
     if (!created.ok) {
       jsonReply(req, res, 502, { error: "Google request failed." });
       return true;

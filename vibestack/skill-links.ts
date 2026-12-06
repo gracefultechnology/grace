@@ -365,13 +365,17 @@ function ownEntry(): string | undefined {
   return fs.existsSync(entry) && manifest !== undefined && (JSON.parse(manifest) as { name?: unknown }).name === "vibestack" ? entry : undefined;
 }
 
-/** Whether the Vibestack at `entry` has the worktree hook: a `post-checkout` told of no checkout does nothing there, and fails in a Vibestack from before the hook, or one built before it. */
-const runsHook = (entry: string) => spawnSync(process.execPath, [entry, "worktrees", "hook", "post-checkout"], { stdio: "ignore", timeout: 60_000 }).status === 0;
+/**
+ * Whether the Vibestack at `entry` has the worktree hook and the tool guard: a `post-checkout` told of no checkout and a
+ * `pre-tool` given no call do nothing there, and fail in a Vibestack from before them, or one built before them.
+ */
+const runsHook = (entry: string) => ["post-checkout", "pre-tool"].every((hook) =>
+  spawnSync(process.execPath, [entry, "worktrees", "hook", hook], { input: "", stdio: ["pipe", "ignore", "ignore"], timeout: 60_000 }).status === 0);
 
 /**
  * The launcher's text, always for a Vibestack that is there and has the hook: the `vibestack` the main worktree has
  * installed, which outlives any linked worktree; else this package, from the main worktree or when the launcher runs
- * nothing; else nothing, which keeps a working launcher. The installed one is run to see, only when the launcher does
+ * nothing or a Vibestack without the hook or the guard; else nothing, which keeps a working launcher. The installed one is run to see, only when the launcher does
  * not name it already.
  */
 function wantedLauncher(place: HookPlace): string | undefined {
@@ -380,7 +384,8 @@ function wantedLauncher(place: HookPlace): string | undefined {
     const text = launcherText(installed);
     if (readText(place.launcher) === text || runsHook(installed)) return text;
   }
-  const own = place.inMain || !launcherEntry(place.launcher) ? ownEntry() : undefined;
+  const current = launcherEntry(place.launcher);
+  const own = place.inMain || !current || !runsHook(current) ? ownEntry() : undefined;
   return own && launcherText(own);
 }
 
@@ -467,7 +472,7 @@ export function worktreeHookStatus(project: string): { ok: boolean; detail: stri
   const entry = launcherEntry(place.launcher);
   if (!entry) return { ok: false, detail: `${place.launcher} runs a Vibestack that is not there: run \`${vibestackCommand("link")}\`` };
   const self = ownEntry();
-  if (entry !== self && !runsHook(entry)) return { ok: false, detail: `${place.launcher} runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run \`${vibestackCommand("link")}\`` };
+  if (entry !== self && !runsHook(entry)) return { ok: false, detail: `${place.launcher} runs a Vibestack without the worktree hook or the tool guard: upgrade or rebuild it in the main worktree and run \`${vibestackCommand("link")}\`` };
   if (configHooks(project)) return configHook(project) === POST_CHECKOUT_LINE ? registered : absent;
   const script = ownScript(place);
   if (script) return readText(script) === scriptText(script) ? registered : absent;

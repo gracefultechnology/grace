@@ -66,20 +66,34 @@ function loadSpecSource(specRef: string, cwd: string): { text: string; dir?: str
   throw new Error(`spec not found: ${specRef}`);
 }
 
-export function copyLocalImports(specText: string, srcDir: string | undefined, destSpecDir: string, seen = new Set<string>()): void {
+export function copyLocalImports(
+  specText: string,
+  srcDir: string | undefined,
+  destFileDir: string,
+  seen = new Set<string>(),
+  specRootBound = destFileDir,
+): void {
   if (!srcDir) return;
+  const resolvedBound = path.resolve(specRootBound);
   for (const m of specText.matchAll(/\bimport\s+[\w.*]+(?:\s+as\s+\w+)?\s+from\s+"([^"]+)"/g)) {
     const target = m[1];
     if (isStd(target) || target.startsWith("std/")) continue;
-    const rel = target.endsWith(".md") ? target : `${target}.md`;
-    const from = path.resolve(srcDir, rel);
-    if (!fs.existsSync(from) || seen.has(from)) continue;
+    const candidates = target.endsWith(".md") ? [target] : [`${target}.md`, `${target}/index.md`];
+    const matchedRel = candidates.find((rel) => {
+      const candidate = path.resolve(srcDir, rel);
+      return fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+    });
+    if (!matchedRel) continue;
+    const from = path.resolve(srcDir, matchedRel);
+    if (seen.has(from)) continue;
+    const dest = path.resolve(destFileDir, matchedRel);
+    const relFromBound = path.relative(resolvedBound, dest);
+    if (relFromBound.startsWith("..") || path.isAbsolute(relFromBound)) continue;
     seen.add(from);
-    const dest = path.resolve(destSpecDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const importedText = fs.readFileSync(from, "utf8");
     if (!fs.existsSync(dest)) fs.writeFileSync(dest, importedText);
-    copyLocalImports(importedText, path.dirname(from), destSpecDir, seen);
+    copyLocalImports(importedText, path.dirname(from), path.dirname(dest), seen, resolvedBound);
   }
 }
 

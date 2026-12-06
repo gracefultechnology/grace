@@ -21,36 +21,37 @@ import {
   ASSETLINKS_FINGERPRINT,
   ASSETLINKS_PACKAGE_NAME,
   buildBillingSnapshot,
-  DEFAULT_ORG_ID,
   defaultGraceCloudState,
   FALLBACK_REFRESH_COOKIE,
   FALLBACK_SESSION_COOKIE,
   GOOGLE_SCOPES,
+  issueSessionPair,
   jsonReply,
   makePasswordBackupCode,
-  makeRefreshToken,
-  makeSessionToken,
   makeUuid,
   REFRESH_COOKIE,
+  resolveGoogleAuthOrigin,
   resolveRefreshRecord,
   resolveSession,
+  resolveStripeCheckoutOrigin,
+  resolveStripePortalOrigin,
   SESSION_COOKIE,
+  sessionAndRefreshCookies,
   sha256Hex,
   sha256Parts,
   type GraceCloudBillingStatus,
   type GraceCloudEmulatorOptions,
   type GraceCloudEmulatorState,
   type GraceCloudLlmMode,
-  type GraceCloudRefreshRecord,
   type GraceCloudScriptedDecision,
-  type GraceCloudSession,
   type GraceCloudSpeechMode,
 } from "./grace-cloud-types.ts";
 import {
   buildRenderedOtpEmail,
   buildRenderedSmsOtp,
+  findSeedPromoCode,
+  normalizePromoCodeKey,
   SEED_AUTH,
-  SEED_PROMO_CODES,
 } from "./seed-data.ts";
 import { handleScriptControl, requestOrigin } from "./shared.ts";
 
@@ -101,62 +102,6 @@ function isReturnTemplatePath(pathname: string): boolean {
     decoded = pathname;
   }
   return RETURN_TEMPLATE_PATHS.has(decoded.toLowerCase());
-}
-
-function issueSessionPair(
-  state: GraceCloudEmulatorState,
-  email: string,
-  opts: {
-    readonly acknowledged?: boolean;
-    readonly accountId?: string;
-    readonly displayName?: string;
-  } = {},
-): { readonly session: GraceCloudSession; readonly refresh: GraceCloudRefreshRecord } {
-  state.seq += 1;
-  const token = makeSessionToken(state.seq);
-  const refreshToken = makeRefreshToken(state.seq);
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-  const accountId = opts.accountId ?? `acct-grace-${String(state.seq)}`;
-  const displayName = opts.displayName ?? "Grace Member";
-  const session: GraceCloudSession = {
-    token,
-    refreshToken,
-    credentialId: makeUuid(state.seq),
-    code: `code-${String(state.seq)}`,
-    expiresAt,
-    acknowledged: opts.acknowledged ?? true,
-    accountId,
-    email,
-    organizationId: DEFAULT_ORG_ID,
-    displayName,
-  };
-  const refresh: GraceCloudRefreshRecord = {
-    token: refreshToken,
-    sessionToken: token,
-    accountId,
-    email,
-    organizationId: DEFAULT_ORG_ID,
-    displayName,
-    expiresAt,
-    revoked: false,
-  };
-  state.sessions[token] = session;
-  state.refreshTokens[refreshToken] = refresh;
-  return { session, refresh };
-}
-
-function sessionAndRefreshCookies(req: ParsedRequest, sessionToken: string, refreshToken: string): string[] {
-  const isHttps = requestOrigin(req).startsWith("https://");
-  if (isHttps) {
-    return [
-      `${SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Secure`,
-      `${REFRESH_COOKIE}=${refreshToken}; Path=/; HttpOnly; SameSite=Lax; Secure`,
-    ];
-  }
-  return [
-    `${FALLBACK_SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; SameSite=Lax`,
-    `${FALLBACK_REFRESH_COOKIE}=${refreshToken}; Path=/; HttpOnly; SameSite=Lax`,
-  ];
 }
 
 function clearAuthCookies(): string[] {
@@ -313,6 +258,20 @@ function checkOtpRateLimit(
   return sentCount;
 }
 
+function checkAndConsumeBackupCode(
+  state: GraceCloudEmulatorState,
+  code: string,
+): { readonly matched: false } | { readonly matched: true; readonly ok: true } | { readonly matched: true; readonly ok: false; readonly status: number; readonly error: string } {
+  const normalized = code.trim().toUpperCase();
+  const known = SEED_AUTH.backupCodes.find((entry) => entry.toUpperCase() === normalized);
+  if (!known) return { matched: false };
+  if (state.usedBackupCodes.includes(known)) {
+    return { matched: true, ok: false, status: 401, error: "code_already_used" };
+  }
+  state.usedBackupCodes = [...state.usedBackupCodes, known];
+  return { matched: true, ok: true };
+}
+
 function verifyAndReplyOtpSession<T extends OtpVerifyCandidate>(
   req: ParsedRequest,
   res: ServerResponse,
@@ -323,10 +282,18 @@ function verifyAndReplyOtpSession<T extends OtpVerifyCandidate>(
   includeEmail: boolean,
 ): void {
   const code = (asString(rawCode) ?? "").trim();
-  const check = checkAndConsumeOtp(records, code, state.otpPolicy.maxAttempts);
-  if (!check.ok) {
-    jsonReply(req, res, check.status, { error: check.error });
-    return;
+  const backup = checkAndConsumeBackupCode(state, code);
+  if (backup.matched) {
+    if (!backup.ok) {
+      jsonReply(req, res, backup.status, { error: backup.error });
+      return;
+    }
+  } else {
+    const check = checkAndConsumeOtp(records, code, state.otpPolicy.maxAttempts);
+    if (!check.ok) {
+      jsonReply(req, res, check.status, { error: check.error });
+      return;
+    }
   }
   const { session, refresh } = issueSessionPair(state, email);
   jsonReply(
@@ -338,6 +305,7 @@ function verifyAndReplyOtpSession<T extends OtpVerifyCandidate>(
       token: session.token,
       accountId: session.accountId,
       ...(includeEmail ? { email: session.email } : {}),
+      ...(backup.matched ? { usedBackupCode: true } : {}),
       account: { id: session.accountId, email: session.email, name: session.displayName },
     },
     { "set-cookie": sessionAndRefreshCookies(req, session.token, refresh.token) },
@@ -414,6 +382,45 @@ async function handleOtpAuthRoutes(
   return false;
 }
 
+function requireExpectedAccountSession(
+  req: ParsedRequest,
+  res: ServerResponse,
+  state: GraceCloudEmulatorState,
+  expectedAccountId: string | undefined,
+): ReturnType<typeof resolveSession> {
+  const session = resolveSession(req, state);
+  if (!session) {
+    jsonReply(req, res, 401, { error: "authentication_required" });
+    return undefined;
+  }
+  if (expectedAccountId && expectedAccountId !== session.accountId) {
+    jsonReply(req, res, 409, { error: "account_mismatch" });
+    return undefined;
+  }
+  return session;
+}
+
+async function createStripeFormResourceId(
+  req: ParsedRequest,
+  options: GraceCloudEmulatorOptions,
+  pathname: string,
+  formBody: string,
+  fallbackId: string,
+): Promise<string> {
+  if (!options.stripeOrigin) return fallbackId;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
+  if (req.explicitNamespace) headers["x-vibestack-namespace"] = req.explicitNamespace;
+  const upstream = await fetchImpl(`${options.stripeOrigin}${pathname}`, {
+    method: "POST",
+    headers,
+    body: formBody,
+  });
+  if (!upstream.ok) return fallbackId;
+  const parsed = asRecord(await upstream.json());
+  return asString(parsed?.id) ?? fallbackId;
+}
+
 function handleSessionAndDeviceAuthRoutes(
   req: ParsedRequest,
   res: ServerResponse,
@@ -448,6 +455,7 @@ function handleSessionAndDeviceAuthRoutes(
       accountId: session?.accountId ?? "acct-grace-1",
       expectedEmail: session?.email ?? state.googleEmail,
       passwordBackup,
+      webSignIn: true,
     };
     const params = new URLSearchParams({
       response_type: "code",
@@ -456,7 +464,7 @@ function handleSessionAndDeviceAuthRoutes(
       scope: GOOGLE_SCOPES.join(" "),
       state: oauthState,
     });
-    const googleAuthBase = options.googleOrigin ? options.googleOrigin.replace(/\/+$/, "") : "https://accounts.google.com";
+    const googleAuthBase = resolveGoogleAuthOrigin(options);
     sendRedirect(res, `${googleAuthBase}/o/oauth2/v2/auth?${params.toString()}`);
     return true;
   }
@@ -547,16 +555,8 @@ function handleSessionAndDeviceAuthRoutes(
   }
 
   if (req.method === "POST" && req.pathname === "/api/auth/device/authorize") {
-    const session = resolveSession(req, state);
-    if (!session) {
-      jsonReply(req, res, 401, { error: "authentication_required" });
-      return true;
-    }
-    const expectedAccountId = asString(body?.expectedAccountId);
-    if (expectedAccountId && expectedAccountId !== session.accountId) {
-      jsonReply(req, res, 409, { error: "account_mismatch" });
-      return true;
-    }
+    const session = requireExpectedAccountSession(req, res, state, asString(body?.expectedAccountId));
+    if (!session) return true;
     const deviceState = asString(body?.state) ?? "a".repeat(43);
     const challenge = asString(body?.challenge) ?? "c".repeat(43);
     state.seq += 1;
@@ -568,7 +568,7 @@ function handleSessionAndDeviceAuthRoutes(
       challenge,
       createdAt: new Date().toISOString(),
     };
-    const webOrigin = (options.webOrigin ?? "https://app.graceforseniors.com").replace(/\/+$/, "");
+    const webOrigin = (options.webOrigin ?? requestOrigin(req)).replace(/\/+$/, "");
     const redirectUrl = `${webOrigin}/android/auth/callback?state=${encodeURIComponent(deviceState)}&code=${code}`;
     jsonReply(req, res, 200, { redirectUrl });
     return true;
@@ -723,25 +723,20 @@ async function handleBillingRoutes(
       jsonReply(req, res, 401, { error: "authentication_required" });
       return true;
     }
-    let stripeSessionId = `cs_test_${String(++state.seq)}`;
-    if (options.stripeOrigin) {
-      const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-      const upstream = await fetchImpl(`${options.stripeOrigin}/v1/checkout/sessions`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: "mode=subscription&customer=cus_emu_1",
-      });
-      if (upstream.ok) {
-        const parsed = asRecord(await upstream.json());
-        stripeSessionId = asString(parsed?.id) ?? stripeSessionId;
-      }
-    }
+    const stripeSessionId = await createStripeFormResourceId(
+      req,
+      options,
+      "/v1/checkout/sessions",
+      "mode=subscription&customer=cus_emu_1",
+      `cs_test_${String(++state.seq)}`,
+    );
     const commandId = makeUuid(++state.seq);
+    const stripeCheckoutBase = resolveStripeCheckoutOrigin(options);
     jsonReply(req, res, 200, {
       status: "open",
       commandId,
       sessionId: stripeSessionId,
-      checkoutUrl: `https://checkout.stripe.com/c/pay/${stripeSessionId}`,
+      checkoutUrl: `${stripeCheckoutBase}/c/pay/${stripeSessionId}`,
       expiresAt: Date.now() + 3_600_000,
       plan: "plus_monthly",
     });
@@ -754,50 +749,58 @@ async function handleBillingRoutes(
       jsonReply(req, res, 401, { error: "authentication_required" });
       return true;
     }
-    let portalId = `bps_emu_${String(++state.seq)}`;
-    if (options.stripeOrigin) {
-      const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-      const upstream = await fetchImpl(`${options.stripeOrigin}/v1/billing_portal/sessions`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: "customer=cus_emu_1",
-      });
-      if (upstream.ok) {
-        const parsed = asRecord(await upstream.json());
-        portalId = asString(parsed?.id) ?? portalId;
-      }
-    }
-    const url = `https://billing.stripe.com/p/session/${portalId}`;
+    const portalId = await createStripeFormResourceId(
+      req,
+      options,
+      "/v1/billing_portal/sessions",
+      "customer=cus_emu_1",
+      `bps_emu_${String(++state.seq)}`,
+    );
+    const stripePortalBase = resolveStripePortalOrigin(options);
+    const url = `${stripePortalBase}/p/session/${portalId}`;
     jsonReply(req, res, 200, { url, portalUrl: url });
     return true;
   }
 
   if (req.method === "POST" && req.pathname === "/api/v1/subscription/redeem") {
-    const session = resolveSession(req, state);
-    if (!session) {
-      jsonReply(req, res, 401, { error: "authentication_required" });
-      return true;
-    }
+    const session = requireExpectedAccountSession(req, res, state, asString(body?.expectedAccountId));
+    if (!session) return true;
     const rawCode = (asString(body?.code) ?? "").trim();
     if (!rawCode) {
       jsonReply(req, res, 400, { error: "missing_code" });
       return true;
     }
-    const normalized = rawCode.toUpperCase();
-    const promo = SEED_PROMO_CODES[normalized];
+    const canonical = normalizePromoCodeKey(rawCode);
+    const idempotencyKey = asString(body?.idempotencyKey)?.trim();
+    if (idempotencyKey) {
+      const cached = state.redeemIdempotency[idempotencyKey];
+      if (cached) {
+        if (cached.accountId !== session.accountId || cached.code !== canonical) {
+          jsonReply(req, res, 409, { error: "idempotency_conflict" });
+          return true;
+        }
+        jsonReply(req, res, 200, cached.response);
+        return true;
+      }
+    }
+    const promo = findSeedPromoCode(rawCode);
     if (!promo) {
       jsonReply(req, res, 404, { error: "invalid_code" });
       return true;
     }
     const redeemed = state.redeemedPromoCodes[session.accountId] ?? [];
-    if (redeemed.includes(normalized)) {
+    if (redeemed.includes(canonical)) {
       jsonReply(req, res, 409, { error: "already_redeemed" });
       return true;
     }
-    state.redeemedPromoCodes[session.accountId] = [...redeemed, normalized];
+    state.redeemedPromoCodes[session.accountId] = [...redeemed, canonical];
     state.subscriptionPlan = promo.plan;
     state.subscriptionStatus = "active";
-    jsonReply(req, res, 200, { ok: true, code: promo.code, plan: state.subscriptionPlan, days: promo.days });
+    const response: Record<string, unknown> = { ok: true, code: promo.code, plan: state.subscriptionPlan, days: promo.days };
+    if (idempotencyKey) {
+      state.redeemIdempotency[idempotencyKey] = { accountId: session.accountId, code: canonical, response };
+    }
+    jsonReply(req, res, 200, response);
     return true;
   }
 

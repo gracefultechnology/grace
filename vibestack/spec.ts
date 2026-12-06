@@ -29,7 +29,7 @@ const fastDir = (args: string[], allowed: readonly string[]): { root: string; fl
   }
   return { root, flags: cleaned };
 };
-const DEVICE_USAGE = "usage: vibestack device [<dir>] [--capacitor] [--ios|--android] [--target <id>] [--port <n>] [--host <h>] [--allow-exposure] [--json]";
+const DEVICE_USAGE = "usage: vibestack device [<dir>] [--capacitor|--tauri|--uniffi] [--ios|--android] [--target <id>] [--simulator <id>] [--scheme <name>] [--bundle-id <id>] [--activity <component>] [--crate-dir <dir>] [--library <name>] [--port <n>] [--host <h>] [--url <url>] [--allow-exposure] [--json]";
 
 interface ParsedDeviceArgs {
   readonly help: boolean;
@@ -37,6 +37,12 @@ interface ParsedDeviceArgs {
   readonly mode?: "capacitor" | "tauri" | "uniffi";
   readonly platform?: "ios" | "android";
   readonly target?: string;
+  readonly simulator?: string;
+  readonly scheme?: string;
+  readonly bundleId?: string;
+  readonly activity?: string;
+  readonly crateDir?: string;
+  readonly library?: string;
   readonly port?: number;
   readonly host?: string;
   readonly url?: string;
@@ -52,6 +58,12 @@ function parseDeviceArgs(argv: readonly string[]): ParsedDeviceArgs {
   let mode: "capacitor" | "tauri" | "uniffi" | undefined;
   let platform: "ios" | "android" | undefined;
   let target: string | undefined;
+  let simulator: string | undefined;
+  let scheme: string | undefined;
+  let bundleId: string | undefined;
+  let activity: string | undefined;
+  let crateDir: string | undefined;
+  let library: string | undefined;
   let port: number | undefined;
   let host: string | undefined;
   let url: string | undefined;
@@ -64,6 +76,11 @@ function parseDeviceArgs(argv: readonly string[]): ParsedDeviceArgs {
     if (next === undefined || next.startsWith("-")) return { consumed: false, error: `${flag} requires a value` };
     return { value: next, consumed: true };
   };
+
+  const valueFlags = new Set([
+    "--target", "--simulator", "--scheme", "--bundle-id", "--activity",
+    "--crate-dir", "--library", "--port", "--host", "--url", "--app",
+  ]);
 
   for (let i = 0; i < argv.length; i++) {
     const raw = argv[i];
@@ -84,7 +101,7 @@ function parseDeviceArgs(argv: readonly string[]): ParsedDeviceArgs {
     const eq = raw.indexOf("=");
     const flag = eq >= 0 ? raw.slice(0, eq) : raw;
     const inline = eq >= 0 ? raw.slice(eq + 1) : undefined;
-    if (flag === "--target" || flag === "--port" || flag === "--host" || flag === "--url" || flag === "--app") {
+    if (valueFlags.has(flag)) {
       const taken = takeValue(flag, inline, argv[i + 1]);
       if (taken.error || taken.value === undefined) return fail(taken.error ?? `${flag} requires a value`);
       if (taken.consumed) i++;
@@ -94,6 +111,18 @@ function parseDeviceArgs(argv: readonly string[]): ParsedDeviceArgs {
         port = parsed;
       } else if (flag === "--target") {
         target = taken.value;
+      } else if (flag === "--simulator") {
+        simulator = taken.value;
+      } else if (flag === "--scheme") {
+        scheme = taken.value;
+      } else if (flag === "--bundle-id") {
+        bundleId = taken.value;
+      } else if (flag === "--activity") {
+        activity = taken.value;
+      } else if (flag === "--crate-dir") {
+        crateDir = taken.value;
+      } else if (flag === "--library") {
+        library = taken.value;
       } else if (flag === "--host") {
         host = taken.value;
       } else if (flag === "--url") {
@@ -108,7 +137,11 @@ function parseDeviceArgs(argv: readonly string[]): ParsedDeviceArgs {
     appDir = raw;
   }
 
-  return { help, json, mode, platform, target, port, host, url, appDir, allowExposure };
+  if (target && simulator && target !== simulator) {
+    return fail("pass either --target or --simulator, not conflicting values");
+  }
+
+  return { help, json, mode, platform, target, simulator, scheme, bundleId, activity, crateDir, library, port, host, url, appDir, allowExposure };
 }
 
 function findLocalCapBin(startDir: string): string | undefined {
@@ -149,13 +182,67 @@ async function runDeviceCommand(argv: readonly string[], cwd: string): Promise<n
   const capBin = mode === "capacitor" ? (findLocalCapBin(appDir) ?? findLocalCapBin(cwd)) : undefined;
 
   try {
+    const resolvedTarget = parsed.target ?? parsed.simulator;
+    if (mode === "web") {
+      const web = await import("./device-web.ts");
+      const webResult = await web.runWebDevice({
+        appDir,
+        ...(parsed.platform ? { platform: parsed.platform } : {}),
+        ...(parsed.host ? { host: parsed.host } : {}),
+        ...(parsed.port !== undefined ? { port: parsed.port } : {}),
+        ...(resolvedTarget ? { target: resolvedTarget } : {}),
+        ...(parsed.url ? { serverUrl: parsed.url } : {}),
+      });
+      if (parsed.json) {
+        console.log(JSON.stringify({
+          ok: true,
+          mode: webResult.mode,
+          platform: webResult.platform,
+          appDir: webResult.appDir,
+          localUrl: webResult.localUrl,
+          networkUrls: webResult.networkUrls,
+          port: webResult.port,
+          reused: webResult.reused,
+          ...(webResult.warning ? { warning: webResult.warning } : {}),
+          steps: webResult.steps.map((r) => ({ label: r.step.label, command: r.step.command, args: r.step.args, exitCode: r.exitCode })),
+        }));
+        webResult.child?.kill("SIGTERM");
+      } else {
+        if (webResult.warning) console.warn(webResult.warning);
+        console.log(`Local:   ${webResult.localUrl}`);
+        for (const netUrl of webResult.networkUrls) console.log(`Network: ${netUrl}`);
+        if (webResult.qr) console.log(`\n${webResult.qr}\n`);
+        for (const stepResult of webResult.steps) {
+          console.log(`✓ ${stepResult.step.label}`);
+          if (stepResult.stdout.trim()) console.log(stepResult.stdout.trimEnd());
+        }
+        if (webResult.child && !parsed.platform) {
+          await new Promise<void>((resolve) => {
+            const stop = () => {
+              webResult.child?.kill("SIGTERM");
+              resolve();
+            };
+            process.once("SIGINT", stop);
+            process.once("SIGTERM", stop);
+            webResult.child?.once("exit", () => resolve());
+          });
+        }
+      }
+      return 0;
+    }
+
     const result = await native.runNativeDevice({
       appDir,
       mode,
       ...(parsed.platform ? { platform: parsed.platform } : {}),
       ...(serverUrl ? { serverUrl } : {}),
       ...(parsed.host ? { host: parsed.host } : {}),
-      ...(parsed.target ? { target: parsed.target } : {}),
+      ...(resolvedTarget ? { target: resolvedTarget } : {}),
+      ...(parsed.scheme ? { scheme: parsed.scheme } : {}),
+      ...(parsed.bundleId ? { bundleId: parsed.bundleId } : {}),
+      ...(parsed.activity ? { androidActivity: parsed.activity } : {}),
+      ...(parsed.crateDir ? { crateDir: parsed.crateDir } : {}),
+      ...(parsed.library ? { libraryName: parsed.library } : {}),
       ...(parsed.port !== undefined ? { ports: [parsed.port] } : {}),
       ...(parsed.allowExposure ? { allowExposure: true } : {}),
       ...(capBin ? { capBin } : {}),
@@ -186,7 +273,139 @@ async function runDeviceCommand(argv: readonly string[], cwd: string): Promise<n
   }
 }
 
-if (command === "stories" || command === "tokens") {
+const stripDoubleDash = (args: readonly string[]): string[] => {
+  const out = args.slice();
+  const sep = out.indexOf("--");
+  if (sep >= 0) out.splice(sep, 1);
+  return out;
+};
+const extractSingleDir = (args: string[], allowedFlags: readonly string[]): string | undefined => {
+  const dirs = args.filter((arg) => !allowedFlags.includes(arg));
+  if (dirs.length === 1 && !dirs[0].startsWith("-")) {
+    const dir = dirs[0];
+    args.splice(args.indexOf(dir), 1);
+    return dir;
+  }
+  return undefined;
+};
+const fitsPattern = (given: readonly string[], allowed: readonly (readonly string[])[]): boolean =>
+  allowed.some((pattern) => pattern.length === given.length && pattern.every((x, i) => x === "*" || x === given[i]));
+const printUsageError = async () => {
+  console.error((await import("./commands.ts")).USAGE);
+  process.exitCode = 2;
+};
+
+if (!command) {
+  await printUsageError();
+} else if (command === "--help" || command === "-h") {
+  if (stripDoubleDash(rest).length === 0) console.log((await import("./commands.ts")).USAGE);
+  else await printUsageError();
+} else if (command === "doctor") {
+  if (!needsNode26()) {
+    try {
+      const args = stripDoubleDash(rest);
+      const allowed = ["--install-dafny", "--install", "--json"] as const;
+      const dir = extractSingleDir(args, allowed);
+      if (args.every((arg) => (allowed as readonly string[]).includes(arg)) && !(args.includes("--install") && args.includes("--install-dafny"))) {
+        const targetRoot = dir ? (await import("./util.ts")).projectRoot(dir) : process.cwd();
+        const { doctor, formatDoctorReport } = await import("./doctor.ts");
+        const report = await doctor(targetRoot, {
+          install: args.includes("--install") ? "all" : args.includes("--install-dafny") ? "dafny" : "none",
+        });
+        console.log(args.includes("--json") ? JSON.stringify(report) : formatDoctorReport(report));
+        process.exitCode = report.ok ? 0 : 1;
+      } else {
+        await printUsageError();
+      }
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exitCode = 1;
+    }
+  }
+} else if (command === "init") {
+  if (!needsNode26()) {
+    try {
+      const args = stripDoubleDash(rest);
+      const { parseInitArgs } = await import("./commands.ts");
+      const { dir, options: initOpts } = parseInitArgs(args);
+      const targetRoot = dir ? (await import("./util.ts")).projectRoot(dir) : process.cwd();
+      const { initProject } = await import("./upgrade.ts");
+      const done = initProject(targetRoot, initOpts);
+      console.log(done.length ? `added: ${done.join(", ")}` : "nothing to add: everything is already there");
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exitCode = 1;
+    }
+  }
+} else if (command === "upgrade") {
+  if (!needsNode26()) {
+    try {
+      const args = stripDoubleDash(rest);
+      const [{ parseUpgradeArgs }, { upgradeProject, formatUpgradeResult }] = await Promise.all([
+        import("./commands.ts"),
+        import("./upgrade.ts"),
+      ]);
+      const summary = await upgradeProject(process.cwd(), parseUpgradeArgs(args));
+      console.log(formatUpgradeResult(summary));
+      if (summary.doctor && !summary.doctor.ok) process.exitCode = 1;
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exitCode = 1;
+    }
+  }
+} else if (command === "studio") {
+  if (!needsNode26()) {
+    const args = stripDoubleDash(rest);
+    if (fitsPattern(args.filter((arg) => arg !== "--open"), [[], ["*"], ["--port", "*"], ["*", "--port", "*"]])) {
+      (await import("./commands.ts")).launchStudio(process.cwd(), args);
+    } else {
+      await printUsageError();
+    }
+  }
+} else if (command === "create") {
+  if (!needsNode26()) {
+    (await import("./commands.ts")).launchCreate(process.cwd(), rest);
+  }
+} else if (command === "cache") {
+  if (!needsNode26()) {
+    try {
+      const args = stripDoubleDash(rest);
+      const dir = extractSingleDir(args, ["why", "--json"]);
+      if (args[0] === "why" && args.slice(1).every((arg) => arg === "--json")) {
+        const targetRoot = dir ? (await import("./util.ts")).projectRoot(dir) : process.cwd();
+        const [{ explainMisses }, { showMisses }] = await Promise.all([
+          import("./cache.ts"),
+          import("./commands.ts"),
+        ]);
+        const explained = explainMisses(targetRoot);
+        console.log(args.includes("--json") ? JSON.stringify(explained) : showMisses(explained));
+      } else {
+        await printUsageError();
+      }
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exitCode = 1;
+    }
+  }
+} else if (command === "new") {
+  if (!needsNode26()) {
+    try {
+      const args = stripDoubleDash(rest);
+      if (args.length <= 1) {
+        const [{ createNewSpec }, { badSpecName, specFiles, specName }] = await Promise.all([
+          import("./commands.ts"),
+          import("./parse.ts"),
+        ]);
+        console.log(`wrote ${createNewSpec(process.cwd(), args[0] ?? "", { badSpecName, specFiles, specName })}; run \`pnpm check\``);
+      } else {
+        await printUsageError();
+      }
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exitCode = 1;
+    }
+  }
+} else if (command === "stories" || command === "tokens") {
   process.argv.splice(2, 1);
   await (command === "stories" ? import("./stories/cli.ts") : import("./design/cli.ts"));
 } else if (command === "device") {
@@ -250,6 +469,15 @@ if (command === "stories" || command === "tokens") {
   if (!needsNode26()) {
     try {
       process.exitCode = await (await import("./mutate.ts")).runMutateCommand(rest, process.cwd());
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exitCode = 1;
+    }
+  }
+} else if (command === "package") {
+  if (!needsNode26()) {
+    try {
+      process.exitCode = await (await import("./package.ts")).runPackageCommand(rest, process.cwd());
     } catch (e) {
       console.error((e as Error).message);
       process.exitCode = 1;

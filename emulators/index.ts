@@ -88,6 +88,7 @@ export interface StartDevelopEmulatorsOptions {
   readonly accountEmail?: string;
   readonly accountName?: string;
   readonly webOrigin?: string;
+  readonly externalRedirectOrigins?: boolean;
   readonly seedGoogleMessages?: boolean;
   readonly defaultSessionToken?: string;
   readonly fetchImpl?: typeof fetch;
@@ -164,6 +165,7 @@ export async function startDevelopEmulators(
     accountEmail: options.accountEmail,
     accountName: options.accountName,
     webOrigin: options.webOrigin,
+    externalRedirectOrigins: options.externalRedirectOrigins,
     defaultSessionToken,
     fetchImpl: options.fetchImpl,
   });
@@ -190,8 +192,10 @@ export async function startDevelopEmulators(
     CEREBRAS_BASE_URL: `${cerebras.origin}/v1`,
     CARTESIA_BASE_URL: cartesia.origin,
     GOOGLE_API_BASE_URL: google.origin,
+    VITE_GOOGLE_API_BASE_URL: google.origin,
     MAIL_PROVIDERS_BASE_URL: mailProviders.origin,
     STRIPE_API_BASE_URL: stripe.origin,
+    VITE_STRIPE_API_BASE_URL: stripe.origin,
     DNS_BASE_URL: dnsAutoconfig.origin,
     VITE_DNS_BASE_URL: dnsAutoconfig.origin,
     AUTOCONFIG_BASE_URL: dnsAutoconfig.origin,

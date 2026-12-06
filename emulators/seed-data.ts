@@ -81,6 +81,7 @@ export interface SeedProviderMessage {
   readonly starred: boolean;
   readonly archived: boolean;
   readonly trashed: boolean;
+  readonly sent?: boolean;
   readonly historyId: string;
 }
 
@@ -188,19 +189,32 @@ export const SEED_AUTH = {
 } as const;
 
 export const SEED_PROMO_CODES: Readonly<Record<string, SeedPromoCode>> = {
-  "GRACE-FREE-30": {
-    code: "GRACE-FREE-30",
+  "1234-5678-90AB-CDEF": {
+    code: "1234-5678-90AB-CDEF",
     plan: "plus_monthly",
     days: 30,
     description: "30-day complimentary Grace Plus pass",
   },
-  "GRACE-PLUS-TEST": {
-    code: "GRACE-PLUS-TEST",
+  "ABCD-EF12-3456-7890": {
+    code: "ABCD-EF12-3456-7890",
     plan: "plus_monthly",
     days: 90,
     description: "QA Grace Plus subscription code",
   },
 };
+
+export function normalizePromoCodeKey(raw: string): string {
+  return raw.replace(/[\s-]+/g, "").toUpperCase();
+}
+
+export function findSeedPromoCode(raw: string): SeedPromoCode | undefined {
+  const canonical = normalizePromoCodeKey(raw);
+  if (!canonical) return undefined;
+  for (const promo of Object.values(SEED_PROMO_CODES)) {
+    if (normalizePromoCodeKey(promo.code) === canonical) return promo;
+  }
+  return undefined;
+}
 
 export const SEED_CONTACTS: readonly SeedContact[] = [
   { name: "Dr. Patel", email: "clinic@oakridge.example", phone: "+15550101100" },
@@ -399,10 +413,7 @@ export function createSeedGoogleMessages(email: string): GoogleEmailMessage[] {
       html: '<p>URGENT: <a href="https://paypa1-verify.invalid/reset-now">Click here to verify your password now</a>.</p>',
       labelIds: ["INBOX", "UNREAD"],
       attachments: [],
-      suspicion: {
-        level: "high",
-        reasons: ["lookalike_sender_domain", "urgent_credential_request"],
-      },
+      suspicion: "Urgent password request from a lookalike sender domain (paypa1-verify.invalid)",
     },
     {
       id: "msg-6",

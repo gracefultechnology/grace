@@ -9,7 +9,7 @@ import { loadConfig, type ResolvedOwnerConfig } from "../config.ts";
 import { InstallationChanged } from "../installed.ts";
 import { heading, isKind, isStd, type Spec } from "../parse.ts";
 import { escapeRegex, exec, relativeTo } from "../run.ts";
-import { cachedFileCitations, citations, companions, fileDigest, fileDigestIfExists, fileStampText, hasCompleteTestReceipt, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, readCargoPackageName, readFileWithDigest, scanPythonTestDefs, testInputs, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
+import { cachedFileCitations, citations, companions, fileDigest, fileDigestIfExists, fileStampText, hasCompleteTestReceipt, indent, invalidateCheckInputs, isTestFile, manifest, missingCitations, owner, packageCode, packageManager, packageRunsFormalTools, packageScripts, parseTomlStringArray, readCargoPackageName, readFileWithDigest, scanPythonTestDefs, testInputs, tokenize, tsApi, writeWhole, type Citation, type Remember, type Reported } from "../util.ts";
 import type { TestProfile } from "./profile.ts";
 
 /** The configuration every package shares (vibestack/testing/vitest.ts): `spec init` writes it, and `check` where test/ has nothing to run it. */
@@ -651,7 +651,7 @@ interface PolyglotTestFn {
 }
 
 const POLYGLOT_EXT_RE = /\.(?:rs|py|sol|swift|kt)$/;
-const POLYGLOT_DRIVER_FILE_RE = /^(?:tests?\/drivers\/|src\/bin\/driver[^/]*\.rs$|(?:.*\/)?driver_[^/]+\.rs$)/;
+const POLYGLOT_DRIVER_FILE_RE = /^(?:(?:.*\/)?tests?\/drivers\/|(?:.*\/)?src\/bin\/driver[^/]*\.rs$|(?:.*\/)?driver_[^/]+\.rs$)/;
 const SOLIDITY_GEN_BASE_RE = /(?:^|\/)test\/gen\/[^/]*ConformanceBase\.t\.sol$/;
 
 const RUST_STD_AND_TEST_CRATES = new Set([
@@ -776,7 +776,7 @@ function classifyPolyglotImports(
   codeLines: readonly string[],
   ext: string,
   genCrateName: string | undefined,
-  appCrateName: string | undefined,
+  appCrateNames: ReadonlySet<string>,
 ): { hasGen: boolean; hasOutside: boolean } {
   let hasGen = false;
   let hasOutside = false;
@@ -789,13 +789,13 @@ function classifyPolyglotImports(
     for (const m of joined.matchAll(/\b(?:use|extern\s+crate)\s+([A-Za-z_][A-Za-z0-9_]*)/g)) {
       const crate = m[1]!;
       if (isGenCrate(crate)) hasGen = true;
-      else if (crate === appCrateName || crate === "crate" || crate === "super" || crate === "self") hasOutside = true;
+      else if (appCrateNames.has(crate) || crate === "crate" || crate === "super" || crate === "self") hasOutside = true;
       else if (!RUST_STD_AND_TEST_CRATES.has(crate)) hasOutside = true;
     }
     for (const m of joined.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)::/g)) {
       const crate = m[1]!;
       if (isGenCrate(crate)) hasGen = true;
-      else if (crate === appCrateName) hasOutside = true;
+      else if (appCrateNames.has(crate)) hasOutside = true;
     }
     return { hasGen, hasOutside };
   }
@@ -954,10 +954,66 @@ function checkPolyglotDriverOracle(
   return problems;
 }
 
+function collectCargoWorkspaceMembers(root: string, ownerRoot: string, dirPrefix: string): string[] {
+  const cargoPath = path.join(ownerRoot, "Cargo.toml");
+  if (!fs.existsSync(cargoPath)) return [];
+  let cargoText: string;
+  try {
+    cargoText = fs.readFileSync(cargoPath, "utf8");
+  } catch {
+    return [];
+  }
+  const members = parseTomlStringArray(cargoText, /^\[workspace\]$/i, "members");
+  if (members.length === 0) return [];
+  const normRel = (rel: string) => rel.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  const excluded = new Set(parseTomlStringArray(cargoText, /^\[workspace\]$/i, "exclude").map(normRel));
+  const declaredOwners = new Set<string>();
+  try {
+    for (const ownerDir of Object.values(loadConfig(root).spec.owners)) {
+      const norm = normRel(ownerDir);
+      if (norm) declaredOwners.add(norm);
+    }
+  } catch { /* ignore invalid config */ }
+
+  const out: string[] = [];
+  const addCandidate = (raw: string): void => {
+    const norm = normRel(raw);
+    if (!norm || norm === "gen" || norm.startsWith("..") || excluded.has(norm)) return;
+    const repoRel = dirPrefix ? `${dirPrefix}${norm}` : norm;
+    if (declaredOwners.has(repoRel) || declaredOwners.has(norm)) return;
+    const abs = path.join(ownerRoot, norm);
+    if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) return;
+    if (fs.existsSync(path.join(abs, "spec"))) return;
+    out.push(norm);
+  };
+
+  for (const rawPattern of members) {
+    const pattern = normRel(rawPattern);
+    if (!pattern) continue;
+    if (!pattern.includes("*")) {
+      addCandidate(pattern);
+      continue;
+    }
+    if (pattern.endsWith("/*")) {
+      const parent = pattern.slice(0, -2);
+      const parentAbs = path.join(ownerRoot, parent);
+      if (!fs.statSync(parentAbs, { throwIfNoEntry: false })?.isDirectory()) continue;
+      for (const entry of fs.readdirSync(parentAbs, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "target") continue;
+        const memberRel = parent ? `${parent}/${entry.name}` : entry.name;
+        if (fs.existsSync(path.join(ownerRoot, memberRel, "Cargo.toml"))) {
+          addCandidate(memberRel);
+        }
+      }
+    }
+  }
+  return [...new Set(out)].sort();
+}
+
 function isPolyglotTestFile(file: string): boolean {
   if (!POLYGLOT_EXT_RE.test(file)) return false;
   if (POLYGLOT_DRIVER_FILE_RE.test(file) || SOLIDITY_GEN_BASE_RE.test(file)) return false;
-  return isTestFile(file) || /^tests?\/.*\.t\.sol$/.test(file) || /_test\.rs$/.test(file);
+  return isTestFile(file) || /(?:^|\/)tests\/.*\.rs$/.test(file) || /^tests?\/.*\.t\.sol$/.test(file) || /_test\.rs$/.test(file);
 }
 
 /**
@@ -977,7 +1033,14 @@ export function checkPolyglotTestFiles(
   if (!fs.existsSync(ownerRoot)) return { problems, notes, citations: [] };
 
   const specDir = loadConfig(root).spec.dir;
-  const codeFiles = packageCode(ownerRoot).filter((file) => !/(?:^|\/)(?:venv|lib)\//.test(file));
+  const workspaceMembers = collectCargoWorkspaceMembers(root, ownerRoot, dirPrefix);
+  const codeFileSet = new Set(packageCode(ownerRoot));
+  for (const memberRel of workspaceMembers) {
+    for (const file of packageCode(path.join(ownerRoot, memberRel))) {
+      codeFileSet.add(`${memberRel}/${file}`);
+    }
+  }
+  const codeFiles = [...codeFileSet].sort().filter((file) => !/(?:^|\/)(?:venv|lib)\//.test(file));
   const dirCitations = codeFiles.flatMap((file) => cachedFileCitations(dirPrefix + file, path.join(ownerRoot, file), specDir));
 
   const dangling = missingCitations([...specs], dirCitations);
@@ -986,7 +1049,13 @@ export function checkPolyglotTestFiles(
   }
 
   const genCrateName = readCargoPkgNameFromDir(path.join(ownerRoot, "gen"));
-  const appCrateName = readCargoPkgNameFromDir(ownerRoot);
+  const appCrateNames = new Set<string>();
+  const rootAppCrate = readCargoPkgNameFromDir(ownerRoot);
+  if (rootAppCrate) appCrateNames.add(rootAppCrate);
+  for (const memberRel of workspaceMembers) {
+    const memberCrate = readCargoPkgNameFromDir(path.join(ownerRoot, memberRel));
+    if (memberCrate) appCrateNames.add(memberCrate);
+  }
 
   const driverFiles = codeFiles.filter((file) => POLYGLOT_DRIVER_FILE_RE.test(file));
   const tsDrivers = driverFiles.filter((file) => /\.(?:[cm]?[jt]sx?|vibex?)$/.test(file));
@@ -1022,7 +1091,7 @@ export function checkPolyglotTestFiles(
 
   for (const file of testFiles) {
     const { ext, rawLines, codeLines } = readPolyglotSourceLines(ownerRoot, file);
-    const { hasGen, hasOutside } = classifyPolyglotImports(codeLines, ext, genCrateName, appCrateName);
+    const { hasGen, hasOutside } = classifyPolyglotImports(codeLines, ext, genCrateName, appCrateNames);
     if (hasGen && !hasOutside) {
       generatedOnly.push(`${dirPrefix}${file}: imports nothing but gen/ and test libraries`);
     }

@@ -219,11 +219,14 @@ function normalizeAttachments(
 }
 
 function parseSuspicion(raw: unknown): GoogleMessageSuspicion | undefined {
+  const text = asString(raw)?.trim();
+  if (text) return text;
   const rec = asRecord(raw);
   if (!rec) return undefined;
   const level = asString(rec.level);
-  if (level !== "low" && level !== "medium" && level !== "high") return undefined;
-  return { level, reasons: asStringArray(rec.reasons) ?? [] };
+  const reasons = asStringArray(rec.reasons) ?? [];
+  if (!level && reasons.length === 0) return undefined;
+  return reasons.length > 0 ? `${level ?? "suspicious"}: ${reasons.join(", ")}` : (level ?? undefined);
 }
 
 function defaultGoogleState(options: GoogleEmulatorOptions): GoogleEmulatorState {
@@ -723,7 +726,16 @@ function handleGmailRoutes(req: ParsedRequest, res: ServerResponse, state: Googl
 function insertDraftMessage(state: GoogleEmulatorState, rawBody: unknown): GoogleEmailMessage {
   const body = asRecord(rawBody) ?? {};
   const msgBody = asRecord(body.message) ?? body;
-  return insertEmailIntoState(state, { ...msgBody, from: asString(msgBody.from) ?? state.email }, ["DRAFT"]);
+  const attachments = msgBody.attachments ?? body.attachments;
+  return insertEmailIntoState(
+    state,
+    {
+      ...msgBody,
+      from: asString(msgBody.from) ?? state.email,
+      ...(attachments !== undefined ? { attachments } : {}),
+    },
+    ["DRAFT"],
+  );
 }
 
 function handleGmailDraftsRoutes(req: ParsedRequest, res: ServerResponse, state: GoogleEmulatorState): boolean {
@@ -742,7 +754,25 @@ function handleGmailDraftsRoutes(req: ParsedRequest, res: ServerResponse, state:
       return true;
     }
     if (req.method === "POST") {
+      const body = asRecord(req.body);
+      const requestedId = asString(body?.id)?.trim();
       const created = insertDraftMessage(state, req.body);
+      if (requestedId) {
+        const existingIdx = state.drafts.findIndex((d) => d.id === requestedId);
+        if (existingIdx >= 0) {
+          const oldMsgId = state.drafts[existingIdx].messageId;
+          const oldIdx = state.messages.findIndex((m) => m.id === oldMsgId);
+          if (oldIdx >= 0) state.messages.splice(oldIdx, 1);
+          const draft: GoogleDraftRecord = { id: requestedId, messageId: created.id };
+          state.drafts[existingIdx] = draft;
+          sendJson(res, 200, { id: draft.id, message: formatGmailMessage(created, "full") });
+          return true;
+        }
+        const draft: GoogleDraftRecord = { id: requestedId, messageId: created.id };
+        state.drafts.push(draft);
+        sendJson(res, 200, { id: draft.id, message: formatGmailMessage(created, "full") });
+        return true;
+      }
       state.seq += 1;
       const draft: GoogleDraftRecord = { id: `r-${String(state.seq)}`, messageId: created.id };
       state.drafts.push(draft);

@@ -1101,6 +1101,84 @@ function createGuardedParser(parser: EslintParser): EslintParser {
   return wrapped
 }
 
+/** Whether an expression is a number: one made from the item's index, `i` or `i + 1`, or one the type checker calls a number, `offset + i`. */
+const fromIndex = (v: any, index: string | undefined, numeric: (v: any) => boolean): boolean => (v?.type === "Literal" && typeof v.value === "number")
+  || (v?.type === "Identifier" && index !== undefined && v.name === index)
+  || (v?.type === "BinaryExpression" && /^[-+*]$/.test(v.operator) && fromIndex(v.left, index, numeric) && fromIndex(v.right, index, numeric))
+  || numeric(v)
+/** A `?` placeholder: `"?"`, or one numbered, `` `?${i + 1}` `` or `"?" + (i + 1)`. */
+const question = (v: any, index: string | undefined, numeric: (v: any) => boolean): boolean => (v?.type === "Literal" && v.value === "?")
+  || (v?.type === "TemplateLiteral" && v.quasis[0]?.value.cooked === "?" && v.quasis.slice(1).every((quasi: any) => quasi.value.cooked === "") && v.expressions.every((e: any) => fromIndex(e, index, numeric)))
+  || (v?.type === "BinaryExpression" && v.operator === "+" && question(v.left, index, numeric) && fromIndex(v.right, index, numeric))
+/** A function that makes a placeholder for each item, numbered, if at all, from its second parameter, the index. */
+const makesQuestion = (made: any, numeric: (v: any) => boolean) => {
+  if (!/^(?:Arrow)?Function(?:Expression)?$/.test(made?.type ?? "") || made.body === undefined) return false
+  const index = made.params?.[1]?.type === "Identifier" ? made.params[1].name : undefined
+  const body = made.body.type === "BlockStatement" ? (made.body.body.length === 1 && made.body.body[0].type === "ReturnStatement" ? made.body.body[0].argument : undefined) : made.body
+  return question(body, index, numeric)
+}
+/** A list of `?` placeholders joined: `ids.map(() => "?")`, `Array.from({ length }, () => "?")`, `Array(n).fill("?")` or `["?", "?"]`. */
+const placeholders = (n: any, numeric: (v: any) => boolean) => {
+  if (n?.type !== "CallExpression" || n.callee?.property?.name !== "join") return false
+  const list = n.callee.object
+  if (list?.type === "ArrayExpression") return list.elements.length > 0 && list.elements.every((element: any) => question(element, undefined, numeric))
+  if (list?.type !== "CallExpression") return false
+  const [first, second] = list.arguments ?? []
+  const method = list.callee?.property?.name
+  if (method === "fill") return question(first, undefined, numeric)
+  if (method === "from" && list.callee.object?.name === "Array") return makesQuestion(second, numeric)
+  return method === "map" && makesQuestion(first, numeric)
+}
+/** Calls that run a callback and throw away what it returns: an event listener, a timer, `forEach`. */
+const DISCARDS_RESULT = /^(?:addEventListener|forEach|setTimeout|setInterval|requestAnimationFrame|queueMicrotask|on|once)$/
+const FUNCTION = /^(?:Arrow)?Function(?:Expression|Declaration)$/
+/** Whether an expression's value is tested: negated, compared, a condition, or the left side of `&&`, `||` or `??`, directly or as the value of an enclosing `&&`, `||`, `??` or `?:`. */
+const tested = (e: any): boolean => {
+  const up = e.parent
+  if (up?.type === "ChainExpression" || up?.type === "TSNonNullExpression" || up?.type === "TSAsExpression") return tested(up)
+  if ((up?.type === "LogicalExpression" && up.right === e) || (up?.type === "ConditionalExpression" && up.test !== e) || (up?.type === "SequenceExpression" && up.expressions.at(-1) === e)) return tested(up)
+  return (up?.type === "UnaryExpression" && up.operator !== "void") || up?.type === "BinaryExpression" || (up?.type === "LogicalExpression" && up.left === e)
+    || (/^(?:(?:If|While|DoWhile)Statement|ConditionalExpression)$/.test(up?.type ?? "") && up.test === e)
+}
+/** Whether a function's caller throws away what it returns: a JSX or `on…` handler, a listener or timer, a promise's `finally`, or a `then` or `catch` whose own promise is thrown away. */
+const returnDropped = (fn: any): boolean => {
+  const caller = fn.parent
+  if (caller?.type === "JSXExpressionContainer") return true
+  if (caller?.type === "AssignmentExpression" && caller.right === fn && caller.left?.type === "MemberExpression" && /^on[a-z]+$/.test(caller.left.property?.name ?? "")) return true
+  if (caller?.type !== "CallExpression" || !caller.arguments.includes(fn)) return false
+  const name = (caller.callee?.type === "MemberExpression" ? caller.callee.property?.name : caller.callee?.name) ?? ""
+  if (DISCARDS_RESULT.test(name)) return true
+  if (caller.callee?.type !== "MemberExpression") return false
+  return name === "finally" || ((name === "then" || name === "catch") && dropped(caller))
+}
+/**
+ * Whether an expression's value, or the value its promise settles to, is thrown away: a statement, `void`, a
+ * test or comparison, a function whose caller drops what it returns, or a promise chain that does. A later `then` whose callback takes
+ * a parameter keeps the value; `catch` and `finally` pass it on.
+ */
+const dropped = (e: any): boolean => {
+  const up = e.parent
+  if (up?.type === "ExpressionStatement") return true
+  if (up?.type === "UnaryExpression" || up?.type === "BinaryExpression" || ((up?.type === "IfStatement" || up?.type === "WhileStatement" || up?.type === "DoWhileStatement") && up.test === e)) return true
+  if (up?.type === "ChainExpression" || up?.type === "AwaitExpression" || up?.type === "TSNonNullExpression" || up?.type === "TSAsExpression") return dropped(up)
+  if (up?.type === "LogicalExpression") return (up.operator === "&&" && up.left === e) || dropped(up)
+  if (up?.type === "ConditionalExpression") return up.test === e || dropped(up)
+  if (up?.type === "SequenceExpression") return up.expressions.at(-1) !== e || dropped(up)
+  if (up?.type === "ArrowFunctionExpression" && up.body === e) return returnDropped(up)
+  if (up?.type === "ReturnStatement") {
+    let fn = up.parent
+    while (fn && !FUNCTION.test(fn.type)) fn = fn.parent
+    return fn !== undefined && fn !== null && returnDropped(fn)
+  }
+  if (up?.type !== "MemberExpression" || up.object !== e || up.computed || up.parent?.type !== "CallExpression" || up.parent.callee !== up) return false
+  const method = up.property?.name
+  if (method === "catch" || method === "finally") return dropped(up.parent)
+  if (method !== "then") return false
+  const [kept] = up.parent.arguments
+  if (kept === undefined || (kept.type === "Identifier" && kept.name === "undefined") || (kept.type === "Literal" && kept.value === null)) return dropped(up.parent)
+  return FUNCTION.test(kept.type) && kept.params.length === 0
+}
+
 function createCodePlugin(root: string) {
   const canonicalRoot = canonicalPath(root)
   const specDir = (() => { try { return loadConfig(canonicalRoot).spec.dir } catch { return "spec" } })()
@@ -1223,7 +1301,7 @@ function createCodePlugin(root: string) {
         },
         LogicalExpression(node: any) {
           const left = node.left
-          const name = left?.type === "MemberExpression" && !left.computed ? left.property?.name : undefined
+          const name = left?.type !== "MemberExpression" ? undefined : left.computed ? (left.property?.type === "Literal" ? left.property.value : undefined) : left.property?.name
           if ((node.operator === "??" || node.operator === "||") && typeof name === "string" && SECRET_NAME.test(name) && envObject(left.object)) noDefault(name, node.right)
         },
         VariableDeclarator(node: any) {
@@ -1240,24 +1318,53 @@ function createCodePlugin(root: string) {
     : node?.type === "MemberExpression" && !node.computed && node.object?.type === "Identifier" && /^(?:window|globalThis|self)$/.test(node.object.name) && names.test(node.property?.name)
   const text = (node: any): string | undefined => node?.type === "Literal" && typeof node.value === "string" ? node.value
     : node?.type === "TemplateLiteral" ? node.quasis.map((quasi: any) => quasi.value.cooked ?? "").join("") : undefined
-  /** The SQL pieces of a template or a `+` chain: each value, with the SQL text written just before it. */
-  const sqlParts = (node: any): { before: string; value: any }[] | undefined => {
-    if (node?.type === "TemplateLiteral") return node.expressions.map((value: any, i: number) => ({ before: node.quasis[i]?.value.cooked ?? "", value }))
-    if (node?.type !== "BinaryExpression" || node.operator !== "+") return undefined
-    const flat: any[] = []
-    const walk = (n: any): void => { if (n?.type === "BinaryExpression" && n.operator === "+") { walk(n.left); walk(n.right) } else flat.push(n) }
+  /** The values of a template or a `+` chain, each with the SQL written before it, earlier values standing as `?`. */
+  const sqlParts = (node: any): { sql: string; value: any }[] | undefined => {
+    if (node?.type !== "TemplateLiteral" && (node?.type !== "BinaryExpression" || node.operator !== "+")) return undefined
+    const parts: { sql: string; value: any }[] = []
+    let sql = ""
+    const walk = (n: any): void => {
+      if (n?.type === "BinaryExpression" && n.operator === "+") { walk(n.left); walk(n.right) }
+      else if (n?.type === "TemplateLiteral") n.quasis.forEach((quasi: any, i: number) => { sql += quasi.value.cooked ?? ""; if (i < n.expressions.length) walk(n.expressions[i]) })
+      else if (n?.type === "Literal" && typeof n.value === "string") sql += n.value
+      else { parts.push({ sql, value: n }); sql += "?" }
+    }
     walk(node)
-    let before = ""
-    return flat.flatMap((n) => { const literal = text(n); if (literal !== undefined && n.type === "Literal") { before += literal; return [] } const part = { before, value: n }; before = ""; return [part] })
+    return parts
   }
-  /** Where an interpolated value lands as data: in quotes, after a comparison, in IN (…), VALUES (…) or a list. A table or column name lands elsewhere. */
-  const VALUE_POSITION = /(?:['"%]|[=<>]|\bLIKE|\bIN\s*\(|\bVALUES\s*\(|,)\s*$/i
-  const placeholders = (n: any) => n?.type === "CallExpression" && n.callee?.property?.name === "join"
+  /** Where an interpolated value lands as data: in quotes, after a comparison or LIKE, or in an IN (…) or VALUES (…) list. A table or column name lands elsewhere. */
+  const VALUE_POSITION = /(?:['"%]|[=<>]|\bLIKE|\bIN\s*\(|\bVALUES\s*\()\s*$/i
+  /** Words that open parentheses of names, not data: a window, a subquery, a CTE, a view, an index or a table's columns. */
+  const NAMES_BEFORE = /^(?:OVER|USING|AS|KEY|UNIQUE|TABLE|INTO|EXISTS|ON|REFERENCES|VIEW|INDEX|SELECT|FROM|JOIN|BY|WITH|SET|WHERE|AND|OR)$/i
+  /** Whether the parentheses that open after `before` hold data: VALUES (…), IN (…), another row, or a row or call in a value position. */
+  const valueParen = (before: string): boolean => {
+    if (/(?:\bVALUES|\bIN|\)\s*,)\s*$/i.test(before)) return true
+    const call = /([A-Za-z_]\w*)\s*$/.exec(before)
+    if (call && NAMES_BEFORE.test(call[1]!)) return false
+    const outer = call ? before.slice(0, call.index) : before
+    return VALUE_POSITION.test(outer) || (/\(\s*$/.test(outer) && valueParen(outer.replace(/\(\s*$/, ""))) || inValueList(outer)
+  }
+  /** Whether a value after a comma is data: inside parentheses that hold data, not a select, order or column list. */
+  const inValueList = (sql: string): boolean => {
+    if (!/,\s*$/.test(sql)) return false
+    for (let i = sql.length - 1, depth = 0; i >= 0; i--) {
+      if (sql[i] === ")") depth++
+      else if (sql[i] === "(" && depth-- === 0) return !/^\s*SELECT\b/i.test(sql.slice(i + 1)) && valueParen(sql.slice(0, i))
+    }
+    return false
+  }
   const hazardsRule = {
     meta: { type: "problem" as const, schema: [] },
     create(context: any) {
       const inTest = /(^|[\\/])test[\\/]/.test(relative(root, context.filename))
       const appSource = /(^|[\\/])apps[\\/][^\\/]+[\\/]src[\\/]/.test(relative(root, context.filename))
+      const services = context.sourceCode.parserServices
+      const checker = services?.program?.getTypeChecker()
+      const numeric = (v: any) => {
+        if (!checker || !services.esTreeNodeToTSNodeMap?.has(v)) return false
+        const type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(v))
+        return checker.isTypeAssignableTo(type, checker.getNumberType()) && !checker.isTypeAssignableTo(checker.getStringType(), type)
+      }
       return {
         ImportExpression(node: any) {
           if (appSource && /^vibestack\/emulate(?:\/|$)/.test(text(node.source) ?? "")) {
@@ -1272,12 +1379,24 @@ function createCodePlugin(root: string) {
           if (method === "postMessage" && named(callee.object, /^(?:parent|opener|top)$/) && text(second) === "*") {
             context.report({ node: second, message: "postMessage to \"*\" hands the message to whatever page embeds or opened this one: name its origin." })
           }
-          if (method === "open" && named(callee.object, /^window$/) && node.parent?.type === "ExpressionStatement" && !/^_(?:self|parent|top)$/.test(text(second) ?? "") && (third === undefined || (text(third) !== undefined && !/noopener/.test(text(third)!)))) {
-            context.report({ node: callee.property, message: "window.open without \"noopener\" lets the opened page navigate this one: pass \"noopener,noreferrer\" as its third argument." })
+          if (method === "open" && named(callee.object, /^window$/) && !/^_(?:self|parent|top)$/.test(text(second) ?? "")) {
+            const severed = third !== undefined && /noopener|noreferrer/.test(text(third) ?? "")
+            const keep = "keep the window it returns, test it, and set its opener to null unless the popup posts back to this page, as a sign-in popup does"
+            if (severed && tested(node)) {
+              context.report({ node: third, message: `window.open with "noopener" or "noreferrer" always returns null, so testing what it returns cannot tell a blocked popup: drop the option, ${keep}.` })
+            } else if ((third === undefined || (text(third) !== undefined && !severed)) && dropped(node)) {
+              const features = third?.type === "Literal" ? text(third) : undefined
+              const add = third === undefined || features === "" ? "pass \"noopener,noreferrer\" as its third argument"
+                : features === undefined ? "end its features with \",noopener,noreferrer\""
+                : `add noopener,noreferrer to its features: ${JSON.stringify(`${features},noopener,noreferrer`)}`
+              context.report({ node: callee.property, message: tested(node)
+                ? `window.open without "noopener" lets the opened page navigate this one, and with it window.open returns null, which this test would read as a blocked popup: ${keep}.`
+                : `window.open without "noopener" lets the opened page navigate this one: ${add}. A popup that posts back to this page, as a sign-in popup does, instead keeps the window it returns.` })
+            }
           }
           const receiver = callee.object?.type === "Identifier" ? callee.object.name : callee.object?.property?.name
           const sql = method === "prepare" || (method === "exec" && /sql|db|database/i.test(receiver ?? ""))
-          const injected = sql ? sqlParts(first)?.find(({ before, value }) => VALUE_POSITION.test(before) && !placeholders(value)) : undefined
+          const injected = sql ? sqlParts(first)?.find(({ sql: before, value }) => (VALUE_POSITION.test(before) || inValueList(before)) && !placeholders(value, numeric)) : undefined
           if (injected) {
             context.report({ node: injected.value, message: "SQL built by interpolation runs what the value says: write ? placeholders and pass the values as bindings." })
           }
