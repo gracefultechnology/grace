@@ -209,3 +209,13 @@ pure val dValues = Set(initial, { facts: List(savedName) }, { facts: List(savedN
 pure val versionValues = Set(0, 1, 2, 3, 4)
 pure val answerValues = Set(ForgetEverything, KeepEverything)
 ```
+
+### Enclave session tokens stay secret behind the tablet's egress sink
+
+The tablet holds its Zone-1 enclave session token as a `SecretEnclaveSessionToken`. Only its egress module (`enclave.egress.vibe`) may pass the token into an `Authorization` header.
+
+```quint
+type SecretEnclaveSessionToken = str
+pure def declassifyToEnclaveBearerHeader(token: SecretEnclaveSessionToken): str = token
+pure def declassifyEnclaveSessionTokenPresent(token: SecretEnclaveSessionToken): bool = token != ""
+```

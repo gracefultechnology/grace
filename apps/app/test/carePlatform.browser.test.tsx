@@ -252,7 +252,8 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
   });
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).remote.sharePhase).toBe("NotSharing");
 
-  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.openServiceSurface("HomeAndConcierge"))));
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    machine.send({ type: "visit", destination: "Services" }, sentBy("Person")))));
   await expect.element(page.getByRole("region", { name: "Services", exact: true })).toBeVisible();
 });
 

@@ -255,3 +255,17 @@ export function releaseSpeechSocket(socket: WebSocket, signal: AbortSignal): Pro
     }
   });
 }
+
+export function cancelBrowserSpeech(): void {
+  webView.window.speechSynthesis?.cancel();
+}
+
+export function speakBrowserText(text: string, volume: number, rate: number): boolean {
+  const synth = webView.window.speechSynthesis;
+  if (!synth || typeof synth.speak !== "function" || typeof SpeechSynthesisUtterance === "undefined") return true;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.volume = volume;
+  utterance.rate = rate;
+  synth.speak(utterance);
+  return true;
+}

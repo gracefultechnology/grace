@@ -11,6 +11,7 @@ import { Machine as Accounts, type Accounts as Registry } from "../gen/app__acco
 import { homeSignIn, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { homeCalendarSignIn, type CalendarSource } from "../gen/app__calendars.effect.vibe"
 import { Instances } from "./instances.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
 import { surfaceOwner } from "./managedReads.vibe"
 import { graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
@@ -46,6 +47,68 @@ schema DismissedReminder { id: ReminderId }
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 const reminderLabel = (reminder: DueReminder) => reminder.title + " · " + dateTime.format(new Date(reminder.eventAt))
 
+effect function watchCareNoticeSignals(
+  workspace: Workspaces.Shape,
+  notices: Notices.Shape,
+  care: CarePlatform.Shape,
+  serial: <A, E>(action: A!E) => A!E,
+) {
+  const initialCare = try care.snapshot()
+  const seenDueReminders = new Map<string, string>(
+    initialCare.reminders.filter((r) => r.outcome === "Reminded").map((r) => [r.id, `${r.title} · ${r.timeLabel}`] as const),
+  )
+  const raisedDueReminders = new Map<string, string>()
+  const seenArrivedRides = new Set<string>(
+    initialCare.rides.rides.filter((r) => r.phase === "CarHere").map((r) => r.id),
+  )
+  let wasIncomingCall = initialCare.remote.phase === "Ringing" && initialCare.remote.caller !== "" && initialCare.remote.caller !== "senior"
+
+  effect function wakeIfSleeping() {
+    const current = try workspace.get()
+    if (current.device.readiness === "Sleeping") {
+      workspace.send({ type: "changeLifecycle", lifecycle: "WakeDevice" }, sentBy("Host")) catch () => undefined
+    }
+  }
+
+  try fork.scoped Stream.runForEach(care.changes, (snap) => serial(effect {
+    const incomingNow = snap.remote.phase === "Ringing" && snap.remote.caller !== "" && snap.remote.caller !== "senior"
+    if (incomingNow && !wasIncomingCall) try wakeIfSleeping()
+    wasIncomingCall = incomingNow
+
+    const dueNow = new Map<string, string>(
+      snap.reminders.filter((r) => r.outcome === "Reminded").map((r) => [r.id, `${r.title} · ${r.timeLabel}`] as const),
+    )
+    for (const [id, subject] of raisedDueReminders) {
+      if (!dueNow.has(id)) {
+        notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
+        raisedDueReminders.delete(id)
+      }
+    }
+    for (const [id, subject] of dueNow) {
+      if (!seenDueReminders.has(id)) {
+        try wakeIfSleeping()
+        const admitted = notices.send({ type: "remind", subject }, sentBy("App")) catch () => undefined
+        if (admitted !== undefined) raisedDueReminders.set(id, subject)
+      }
+    }
+    seenDueReminders.clear()
+    for (const [id, subject] of dueNow) seenDueReminders.set(id, subject)
+
+    const carHereNow = snap.rides.rides.some((ride) => ride.phase === "CarHere")
+    if (carHereNow) {
+      for (const ride of snap.rides.rides) {
+        if (ride.phase === "CarHere" && !seenArrivedRides.has(ride.id)) {
+          seenArrivedRides.add(ride.id)
+          try wakeIfSleeping()
+        }
+      }
+    }
+    if ((try notices.get()).carHere !== carHereNow) {
+      notices.send({ type: "observeCar", carHere: carHereNow }, sentBy("Host")) catch () => undefined
+    }
+  }))
+}
+
 const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => Layer.effect(NoticeHost, effect {
   const notices = try Notices
   const workspace = try Workspaces
@@ -54,6 +117,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   const accounts = try Accounts
   const shelf = try Instances
   const setups = try Setup
+  const care = try Effect.serviceOption(CarePlatform)
   const replies = try PubSub.unbounded<Reply>()
   const lock = try Semaphore.make(1)
   const serial = lock.withPermits(1)
@@ -164,6 +228,10 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   try fork.scoped Stream.runForEach(scene, () => serial(follow()))
   const showing = Stream.changesWith(Stream.map(notices.changes, (n) => n.shown.at(0)), (a, b) => a?.id === b?.id)
   try fork.scoped Stream.runDrain(Stream.switchMap(showing, (x) => x === undefined ? Stream.empty : Stream.fromEffect(expireAfter(x))))
+
+  if (Option.isSome(care)) {
+    try watchCareNoticeSignals(workspace, notices, care.value, serial)
+  }
 
   if (reminderPort !== undefined) {
     const port = reminderPort

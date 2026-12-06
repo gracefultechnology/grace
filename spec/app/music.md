@@ -219,3 +219,10 @@ pure val stationsValues = Set(List(bigBand, classical), List(), List({ ...bigBan
 pure val idValues = Set("bigband", "classical", "missing")
 pure val reachedValues = Set(true, false)
 ```
+
+### Grace's music voice action binds only the listener-admitted play step
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val playMusicAction: AgentAction = { name: "playMusic", machine: reflected, does: "play", as: senderName(Listener), irreversible: false }
+```

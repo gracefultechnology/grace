@@ -4,15 +4,33 @@ import { extract } from "@antithesishq/bombadil/browser";
 
 export * from "@antithesishq/bombadil/browser/defaults";
 
+function isShown(el: Element): boolean {
+  if (el.closest('[aria-hidden="true"], [inert]')) return false;
+  const style = getComputedStyle(el);
+  return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
+}
+
+function isTopMostVisible(document: Document, el: HTMLElement): boolean {
+  if (!isShown(el)) return false;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const stack = document.elementsFromPoint(cx, cy);
+  if (stack.length === 0) return false;
+  const top = stack[0];
+  return top === el || el.contains(top);
+}
+
 const homePagerHasFivePages = extract(({ document }) => {
   const pager = document.querySelector<HTMLElement>("[data-home-pager]");
-  if (!pager) return true;
-  const pageButtons = Array.from(pager.querySelectorAll<HTMLButtonElement>("button[aria-label^='Page ']"));
-  if (pageButtons.length > 0) return pageButtons.length === 5;
-  return (
-    document.querySelector('section[aria-label="Grace"]') !== null &&
-    pager.querySelector("button[aria-label='More apps'], button[aria-label='Previous page']") !== null
-  );
+  if (!pager || !isShown(pager)) return true;
+  const pageButtons = Array.from(pager.querySelectorAll<HTMLButtonElement>("button[aria-label^='Page ']")).filter(isShown);
+  if (pageButtons.length === 5) return true;
+  if (pageButtons.length > 0) return false;
+  const graceOpen = document.querySelector('section[aria-label="Grace"]');
+  const compactArrows = pager.querySelector("button[aria-label='More apps'], button[aria-label='Previous page']");
+  return Boolean(graceOpen && isShown(graceOpen) && compactArrows && isShown(compactArrows));
 });
 
 const noLegacyEmergencyOrSosControls = extract(({ document }) => {
@@ -36,13 +54,39 @@ const stopInkExclusiveToSafeZone = extract(({ document, window }) => {
   return true;
 });
 
+const stopPillUnoccluded = extract(({ document }) => {
+  const pill = document.querySelector<HTMLElement>('[data-safe-zone="stop-sharing"]');
+  if (!pill) return true;
+  return isTopMostVisible(document, pill);
+});
+
+const activeHazardOrIncomingCallUnoccluded = extract(({ document }) => {
+  const hazard = document.querySelector<HTMLElement>("[data-active-hazard-sheet]");
+  if (hazard && isShown(hazard) && !isTopMostVisible(document, hazard)) return false;
+  const incoming = document.querySelector<HTMLElement>('[role="alertdialog"][aria-label*="calling"], [role="dialog"][aria-label*="Incoming"]');
+  if (incoming && isShown(incoming) && !isTopMostVisible(document, incoming)) return false;
+  return true;
+});
+
 const railStaysClean = extract(({ document }) => {
   const rail = document.querySelector<HTMLElement>("nav[aria-label='Rail']");
   if (!rail) return true;
   const labels = Array.from(rail.querySelectorAll<HTMLButtonElement>("button")).map((button) =>
     `${button.getAttribute("aria-label") ?? ""} ${button.textContent ?? ""}`,
   );
-  return labels.every((label) => !/\b(?:Emergency|SOS|Medications|Rides|Delivery)\b/i.test(label));
+  return labels.every((label) => !/\b(?:Emergency|SOS|Medications|Rides|Delivery|Benefits|Services|Music|Videos)\b/i.test(label));
+});
+
+const railCallTileValid = extract(({ document }) => {
+  const rail = document.querySelector<HTMLElement>("nav[aria-label='Rail']");
+  if (!rail) return true;
+  const callTiles = Array.from(rail.querySelectorAll<HTMLButtonElement>("button[aria-label^='Return to call with ']")).filter(isShown);
+  if (callTiles.length > 1) return false;
+  if (callTiles.length === 1) {
+    const onCallScreen = document.querySelector('section[aria-label="Video calling"]');
+    if (onCallScreen && isShown(onCallScreen)) return false;
+  }
+  return true;
 });
 
 const zeroDiagnosticOrDosingClaims = extract(({ document }) => {
@@ -53,16 +97,13 @@ const zeroDiagnosticOrDosingClaims = extract(({ document }) => {
 export const fiveHomePagesWhenHomeVisible = always(() => homePagerHasFivePages.current);
 export const neverShowsLegacySosButtons = always(() => noLegacyEmergencyOrSosControls.current);
 export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveToSafeZone.current);
+export const stopPillVisibleAndUnoccludedDuringRemoteSharing = always(() => stopPillUnoccluded.current);
+export const activeHazardAndIncomingCallUnoccluded = always(() => activeHazardOrIncomingCallUnoccluded.current);
 export const railNeverGrowsExtraServiceButtons = always(() => railStaysClean.current);
+export const railCallTileOnlyDuringActiveCall = always(() => railCallTileValid.current);
 export const tabletNeverEmitsDiagnosticOrDosingClaims = always(() => zeroDiagnosticOrDosingClaims.current);
 
-const secretLeakPattern = /eliza_session_|__Host-eliza-refresh|Bearer\s+[A-Za-z0-9._-]{8,}|\bsk_(?:live|test)_[A-Za-z0-9]{8,}|\bsk-[A-Za-z0-9_-]{8,}|\bAIza[0-9A-Za-z_-]{20,}|\bpbackup_[A-Za-z0-9_-]{20,}\b|\b[a-f0-9]{64}\b|(?:wifi|imap|smtp|mail)_password\s*[:=]\s*\S+/;
-
-function isShown(el: Element): boolean {
-  if (el.closest('[aria-hidden="true"], [inert]')) return false;
-  const style = getComputedStyle(el);
-  return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
-}
+const secretLeakPattern = /eliza_session_|__Host-eliza-refresh|Bearer\s+[A-Za-z0-9._-]{8,}|\bsk_(?:live|test)_[A-Za-z0-9]{8,}|\bsk-[A-Za-z0-9_-]{8,}|\bAIza[0-9A-Za-z_-]{20,}|\bpbackup_[A-Za-z0-9_-]{20,}\b|\b[a-f0-9]{64}\b|(?:wifi|imap|smtp|mail)_password\s*[:=]\s*\S+|\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2}|6011)(?:[ -]?\d{4}){2,3}\b/;
 
 function accessibleName(document: Document, button: HTMLButtonElement): string {
   const label = button.getAttribute("aria-label")?.trim();

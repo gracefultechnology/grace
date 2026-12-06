@@ -145,7 +145,8 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
   const walked = Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), recoverable)
   const guidance = Layer.provideMerge(agent, services(cloud))
-  const noticed = Layer.provideMerge(Layer.mergeAll(notices(wifi, platform.native ? platform.reminders ?? reminderPlugin : undefined), carePlatform(platform.privateView ?? privateViewPlugin, platform.care)), walked)
+  const cared = Layer.provideMerge(carePlatform(platform.privateView ?? privateViewPlugin, platform.care), walked)
+  const noticed = Layer.provideMerge(notices(wifi, platform.native ? platform.reminders ?? reminderPlugin : undefined), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? activeAccountPlugin())), shell)

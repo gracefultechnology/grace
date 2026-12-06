@@ -39,7 +39,7 @@ const stepCopy: Record<SetupStage, { readonly title: string; readonly line: stri
 
 const skipCostCopy: Record<SkipCost, string> = {
   NeedsInternet: "You’ll need Wi-Fi before setting up your account.",
-  GraceCannotHelp: "Grace needs an account before she can help with email and tasks.",
+  NoEmailYet: "Grace needs an account before she can help with email and tasks.",
   GreetsWithoutName: "Grace will greet you without a name. You can add it later in Settings.",
   KeepsCurrentSetting: "Your current setting stays. You can change it later in Settings.",
   LearnsLater: "You can try this later in Grace’s window.",

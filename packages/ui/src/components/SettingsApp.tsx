@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { CircleUserRound, Info, Mail, Shield, Sparkles, Users, Wifi } from "lucide-react";
+import { CircleUserRound, Info, Mail, Sparkles, Users, Wifi } from "lucide-react";
 import { SpeakerIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
@@ -18,7 +18,6 @@ export type SettingsPage =
   | "account"
   | "people-who-help"
   | "remembered"
-  | "privacy"
   | "about";
 
 const icons: Record<SettingsPage, ReactNode> = {
@@ -36,7 +35,6 @@ const icons: Record<SettingsPage, ReactNode> = {
   account: <CircleUserRound size={26} strokeWidth={2} aria-hidden />,
   "people-who-help": <Users size={26} strokeWidth={2} aria-hidden />,
   remembered: <Sparkles size={26} strokeWidth={2} aria-hidden />,
-  privacy: <Shield size={26} strokeWidth={2} aria-hidden />,
   about: <Info size={26} strokeWidth={2} aria-hidden />,
 };
 
@@ -51,7 +49,6 @@ const defaultLabels: Record<SettingsPage, string> = {
   account: "Account",
   "people-who-help": "People who help",
   remembered: "What Grace remembers",
-  privacy: "Privacy",
   about: "About this tablet",
 };
 
@@ -76,7 +73,7 @@ export type SettingsAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "
   labels?: Partial<Record<SettingsPage, string>>;
   /** Grace pointing at a page in the side list (prototype `nav-<page>`). */
   guide?: Guide<SettingsPage>;
-  /** The open page: `SettingsTextSize`, `SettingsBrightness`, `SettingsVoice`, `WifiNetworkList` or `WifiJoinForm`, `EmailAccountList`, `EmailAccountPage`, `OtherEmailForm` or `MailServersForm`, `AccountOverview`, `SettingsPrivacy`, `SettingsAbout`. */
+  /** The open page: `SettingsTextSize`, `SettingsBrightness`, `SettingsVoice`, `WifiNetworkList` or `WifiJoinForm`, `EmailAccountList`, `EmailAccountPage`, `OtherEmailForm` or `MailServersForm`, `AccountOverview`, `SettingsAbout`. */
   children: ReactNode;
 };
 

@@ -239,16 +239,17 @@ function PeopleWhoHelpPage() {
 }
 
 function RememberedSettingsPage() {
-  const care = useCarePlatform();
-  const { run } = useCarePlatformActions();
+  const runtime = useRuntime();
+  const saved = useSavedDetails();
   const website = useWebsiteRequests();
-  const { send } = useWorkspace();
+  const { workspace, send } = useWorkspace();
   const [nameInput, setNameInput] = useState("");
-  const [confirmForgetAll, setConfirmForgetAll] = useState(false);
+  const [confirmForget, setConfirmForget] = useState<{ readonly factKey: string; readonly version: number; readonly label: string } | "all" | null>(null);
 
-  const facts = care.savedDetails.facts;
+  const facts = saved.facts;
   const storedFacts = facts.filter((f) => f.status === "Stored");
   const proposedFacts = facts.filter((f) => f.proposed);
+  const recentWebsites = workspace?.browser.recent ?? [];
   const clear = (confirmed: boolean) => {
     const event = { type: "answerClearBrowsingData", confirmed } as const;
     if (website.can(event)) void website.send(event);
@@ -270,10 +271,10 @@ function RememberedSettingsPage() {
                 <div className="text-body text-muted-foreground">{fact.proposal}</div>
               </div>
               <div className="flex gap-2.5">
-                <Button variant="prominent" size="compact" onClick={() => void run((s) => s.rememberSavedDetail(fact.factKey, fact.revision))}>
+                <Button variant="prominent" size="compact" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
                   Keep
                 </Button>
-                <Button variant="tinted" size="compact" onClick={() => void run((s) => s.declineSavedDetail(fact.factKey, fact.revision))}>
+                <Button variant="tinted" size="compact" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.decline(fact.factKey, fact.revision)))}>
                   Not now
                 </Button>
               </div>
@@ -288,18 +289,25 @@ function RememberedSettingsPage() {
           <EmptyState title="Nothing remembered yet" />
         ) : (
           <div className="flex flex-col gap-2.5">
-            {storedFacts.map((fact) => (
-              <ListRow
-                key={fact.factKey}
-                title={fact.factKey === "name" ? "Your name" : fact.factKey}
-                subtitle={fact.value}
-                trailing={
-                  <Button variant="tinted-warn" size="compact" onClick={() => void run((s) => s.forgetSavedDetail(fact.factKey, fact.revision))}>
-                    Forget this
-                  </Button>
-                }
-              />
-            ))}
+            {storedFacts.map((fact) => {
+              const label = fact.factKey === "name" ? "Your name" : fact.factKey;
+              return (
+                <ListRow
+                  key={fact.factKey}
+                  title={label}
+                  subtitle={fact.scope ? `${fact.value} · ${fact.scope}` : fact.value}
+                  trailing={
+                    <Button
+                      variant="tinted-warn"
+                      size="compact"
+                      onClick={() => setConfirmForget({ factKey: fact.factKey, version: fact.revision, label })}
+                    >
+                      Forget this
+                    </Button>
+                  }
+                />
+              );
+            })}
           </div>
         )}
 
@@ -320,17 +328,8 @@ function RememberedSettingsPage() {
             size="pill"
             disabled={nameInput.trim() === ""}
             onClick={() => {
-              const existing = facts.find((f) => f.factKey === "name");
-              const version = existing?.revision ?? 0;
               const value = nameInput.trim();
-              void run((s) => s.proposeSavedDetail({
-                factKey: "name",
-                kind: "Name",
-                scope: "",
-                value,
-                source: "FreshUserChoice",
-                version,
-              })).then(() => run((s) => s.rememberSavedDetail("name", version + 1)));
+              void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.saveName(value)));
               setNameInput("");
             }}
           >
@@ -338,9 +337,9 @@ function RememberedSettingsPage() {
           </Button>
         </Panel>
 
-        {facts.length > 0 ? (
+        {storedFacts.length > 0 ? (
           <div>
-            <Button variant="tinted-warn" size="pill" onClick={() => setConfirmForgetAll(true)}>
+            <Button variant="tinted-warn" size="pill" onClick={() => setConfirmForget("all")}>
               <Trash size={20} aria-hidden />
               Forget everything
             </Button>
@@ -351,6 +350,14 @@ function RememberedSettingsPage() {
       <section aria-label="Websites" className="flex flex-col gap-3">
         <PageHeading level="section">Websites</PageHeading>
         <ListRow
+          title="Recent websites"
+          subtitle={recentWebsites.length === 0
+            ? "No recent websites yet."
+            : `${recentWebsites.length} recent ${recentWebsites.length === 1 ? "website" : "websites"}: ${recentWebsites.slice(0, 3).join(", ")}`}
+          chevron={recentWebsites.length > 0}
+          onClick={recentWebsites.length > 0 ? () => void send({ type: "visit", destination: "Browser" }) : undefined}
+        />
+        <ListRow
           title="Sign out of all websites"
           subtitle="Clears saved website sign-ins and browser permissions."
           leading={<Trash size={24} strokeWidth={2} aria-hidden />}
@@ -358,7 +365,7 @@ function RememberedSettingsPage() {
         />
         {website.requests?.clearing === "ClearFailed" ? (
           <Alert variant="destructive" icon={<CircleAlert />} className="flex items-center gap-4 text-body font-bold">
-            <span className="flex-1">Your browsing data wasn’t cleared.</span>
+            <span className="flex-1">Your browsing data wasn't cleared.</span>
             <Button variant="plain" size="compact-icon" aria-label="Close" onClick={() => { if (website.can({ type: "dismissClearFailed" })) void website.send({ type: "dismissClearFailed" }); }}>
               <X aria-hidden />
             </Button>
@@ -374,24 +381,33 @@ function RememberedSettingsPage() {
         onClick={() => void send({ type: "visit", destination: "Passwords" })}
       />
 
-      <Dialog open={confirmForgetAll} onOpenChange={setConfirmForgetAll}>
+      <Dialog open={confirmForget !== null} onOpenChange={(open) => { if (!open) setConfirmForget(null); }}>
         <DialogContent className="gap-4">
-          <DialogTitle>Forget everything?</DialogTitle>
+          <DialogTitle>
+            {confirmForget === "all" ? "Forget everything?" : `Forget ${confirmForget?.label ?? "this detail"}?`}
+          </DialogTitle>
           <PageText tone="secondary">
-            Grace will delete every saved detail and will also forget your name on the Home screen.
+            {confirmForget === "all"
+              ? "Grace will delete every saved detail and will also forget your name on the Home screen."
+              : "Grace won’t remember or offer this detail after you remove it."}
           </PageText>
           <DialogActions>
             <Button
               variant="tinted-warn"
               size="pill"
               onClick={() => {
-                setConfirmForgetAll(false);
-                void run((s) => s.forgetAllSavedDetails());
+                const target = confirmForget;
+                setConfirmForget(null);
+                if (target === "all") {
+                  void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forgetAll()));
+                } else if (target !== null) {
+                  void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forget(target.factKey, target.version)));
+                }
               }}
             >
-              Forget everything
+              {confirmForget === "all" ? "Forget everything" : "Forget this"}
             </Button>
-            <Button variant="tinted" size="pill" onClick={() => setConfirmForgetAll(false)}>Cancel</Button>
+            <Button variant="tinted" size="pill" onClick={() => setConfirmForget(null)}>Cancel</Button>
           </DialogActions>
         </DialogContent>
       </Dialog>
@@ -423,11 +439,16 @@ function deviceSummary(view: UpdateView): string {
   return `Grace tablet · ${version}`;
 }
 
-function updateStatusSummary(view: UpdateView): string {
+const checkedTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+function updateStatusSummary(view: UpdateView): string | undefined {
   const { status, busy } = view.machine;
   const target = view.meta.candidateVersionName;
   switch (status) {
-    case "UpToDate": return "Everything is up to date.";
+    case "UpToDate":
+      return view.meta.lastCheckedAt !== undefined
+        ? `Everything is up to date. Last checked ${checkedTime.format(new Date(view.meta.lastCheckedAt))}.`
+        : undefined;
     case "Checking": return "Checking for updates…";
     case "Available": return target ? `Update ${target} is available.` : "An update is available.";
     case "Downloading": return view.meta.downloadProgressPercent !== undefined ? `Downloading update (${view.meta.downloadProgressPercent}%)…` : "Downloading update…";
@@ -520,16 +541,7 @@ function SystemUpdateRow({ view }: { view: UpdateView }) {
 
 function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
   const runtime = useRuntime();
-  const website = useWebsiteRequests();
   const updateView = useUpdates();
-  const saved = useSavedDetails();
-  const [removing, setRemoving] = useState<{ readonly factKey: string; readonly version: number } | "all">();
-  const stored = saved.facts.filter((fact) => fact.status === "Stored");
-  const proposed = saved.facts.filter((fact) => fact.proposed);
-  const clear = (confirmed: boolean) => {
-    const event = { type: "answerClearBrowsingData", confirmed } as const;
-    if (website.can(event)) void website.send(event);
-  };
   return (
     <>
       <SettingsAbout device={deviceSummary(updateView)} status={updateStatusSummary(updateView)} />
@@ -540,71 +552,6 @@ function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
           Run set-up again
         </Button>
       )}
-      <PageHeading level="section" className="mt-6 mb-2.5">Saved details</PageHeading>
-      {proposed.length > 0 && (
-        <div className="mb-3 flex flex-col gap-2.5">
-          {proposed.map((fact) => (
-            <ListRow
-              key={`proposed-${fact.factKey}`}
-              title={`Save ${fact.factKey === "name" ? "Name" : fact.factKey}?`}
-              subtitle={fact.proposal}
-              trailing={
-                <div className="flex gap-2">
-                  <Button variant="prominent" size="pill" className="h-13" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
-                    Remember
-                  </Button>
-                  <Button variant="tinted" size="pill" className="h-13" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.decline(fact.factKey, fact.revision)))}>
-                    Not now
-                  </Button>
-                </div>
-              }
-            />
-          ))}
-        </div>
-      )}
-      {stored.length === 0 ? (
-        <EmptyState title="Nothing saved yet." className="py-2" />
-      ) : (
-        <div className="flex flex-col gap-2.5">
-          {stored.map((fact) => (
-            <ListRow
-              key={fact.factKey}
-              title={fact.factKey === "name" ? "Name" : fact.factKey}
-              subtitle={fact.scope ? `${fact.value} · ${fact.scope}` : fact.value}
-              trailing={
-                <Button variant="tinted" size="pill" className="h-13" onClick={() => setRemoving({ factKey: fact.factKey, version: fact.revision })}>
-                  Remove
-                </Button>
-              }
-            />
-          ))}
-          <Button variant="tinted-warn" size="pill" className="mt-2 self-start" onClick={() => setRemoving("all")}>Clear all</Button>
-        </div>
-      )}
-      <Dialog open={removing !== undefined} onOpenChange={(open) => { if (!open) setRemoving(undefined); }}>
-        <DialogContent className="gap-0">
-          <DialogTitle>{removing === "all" ? "Remove every saved detail?" : "Remove this saved detail?"}</DialogTitle>
-          <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">Grace won’t offer it after that.</p>
-          <div className="mt-6 flex flex-col gap-3">
-            <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => {
-              const target = removing;
-              setRemoving(undefined);
-              if (target === "all") void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forgetAll()));
-              else if (target) void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forget(target.factKey, target.version)));
-            }}>Yes, remove it</Button>
-            <Button variant="tinted" size="pill" className="w-full" onClick={() => setRemoving(undefined)}>Keep it</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-      <ListRow className="mt-6" title="Clear browsing data" leading={<Trash size={26} strokeWidth={2} aria-hidden />}
-        onClick={() => { if (website.can({ type: "requestClearBrowsingData" })) void website.send({ type: "requestClearBrowsingData" }); }} />
-      {website.requests?.clearing === "ClearFailed" && (
-        <Alert variant="destructive" icon={<CircleAlert />} className="mt-4 flex items-center gap-4 text-body font-bold">
-          <span className="flex-1">Your browsing data wasn't cleared.</span>
-          <Button variant="plain" size="compact-icon" aria-label="Close" onClick={() => { if (website.can({ type: "dismissClearFailed" })) void website.send({ type: "dismissClearFailed" }); }}><X aria-hidden /></Button>
-        </Alert>
-      )}
-      <ClearBrowsingDialog open={website.requests?.clearing === "ConfirmingClear"} title="Clear browsing data?" onAnswer={clear} />
     </>
   );
 }

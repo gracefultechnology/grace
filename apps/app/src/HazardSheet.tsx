@@ -1,10 +1,12 @@
 // spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "A fall or a call for help alerts Susan's phone the same way"
-import { type HazardKind, alertLine, alertOf, homePaused } from "@repo/shared";
+import { type HazardKind, alertLine, alertOf, homePaused, personOf, roleOf } from "@repo/shared";
+import { caregiverCallButtonLabel } from "@repo/platform";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, PageHeading, PageText, Panel } from "@repo/ui";
-import { Droplets, Flame, ShieldAlert, Wind } from "lucide-react";
-import { useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
+import { Droplets, Flame, ShieldAlert, Video, Wind } from "lucide-react";
+import { useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+const selectGraceClosed = (w: { assistant: { presentation: string } } | undefined) => w?.assistant.presentation === "Closed";
 
 const hazardOptions: readonly {
   readonly kind: HazardKind;
@@ -86,12 +88,19 @@ export function HazardChooserDialog({ open, onOpenChange }: { open: boolean; onO
 export function ActiveHazardSheet() {
   const snapshot = useCarePlatform();
   const { run } = useCarePlatformActions();
-  const { circle } = snapshot;
+  const { send } = useWorkspaceActions();
+  const online = useWorkspaceSelector(selectOnline) ?? false;
+  const graceClosed = useWorkspaceSelector(selectGraceClosed) ?? true;
+  const { circle, remote } = snapshot;
 
   const hasHazard = homePaused(circle);
   const helpAlert = alertOf(circle, "HelpAsked");
   const hasHelp = helpAlert.tag !== "NoAlert";
-  const open = hasHazard || hasHelp;
+  const incomingCall = remote.phase === "Ringing" && remote.caller !== "" && remote.caller !== "senior";
+  const remoteAsk = remote.sharePhase === "ShareAsked";
+  const open = (hasHazard || (hasHelp && graceClosed)) && !incomingCall && !remoteAsk;
+  const primaryId = circle.knownIds.find((id) => roleOf(circle, id) === "PrimaryCaregiver") ?? "primary";
+  const caregiverName = personOf(circle, primaryId).name || "Susan";
   const activeKinds = circle.openProblems;
   const activeDetails = hazardOptions.filter((h) => activeKinds.includes(h.kind));
   const statusLine = hasHazard
@@ -102,10 +111,10 @@ export function ActiveHazardSheet() {
 
   return (
     <Dialog open={open} onOpenChange={() => {}}>
-      <DialogContent className="gap-5">
+      <DialogContent className="gap-5" data-active-hazard-sheet={hasHazard ? "hazard" : "help"}>
         <div className="flex items-center gap-3 text-alert">
           <ShieldAlert size={30} strokeWidth={2.2} aria-hidden />
-          <DialogTitle>{hasHazard ? "Safety steps" : "Message sent to Susan"}</DialogTitle>
+          <DialogTitle>{hasHazard ? "Safety steps" : `Message sent to ${caregiverName}`}</DialogTitle>
         </div>
 
         {activeDetails.map((item) => (
@@ -117,7 +126,7 @@ export function ActiveHazardSheet() {
 
         {!hasHazard && hasHelp ? (
           <Panel>
-            <PageText>Grace let Susan know you asked for help.</PageText>
+            <PageText>I can&apos;t call for help from this tablet. Please use your phone now. I&apos;m letting {caregiverName} know.</PageText>
           </Panel>
         ) : null}
 
@@ -135,9 +144,24 @@ export function ActiveHazardSheet() {
               Everything is okay now
             </Button>
           ) : (
-            <Button variant="prominent" size="pill" onClick={() => void run((care) => care.closeHelpAlert())}>
-              Close
-            </Button>
+            <>
+              <Button
+                variant="prominent"
+                size="pill"
+                disabled={!online}
+                onClick={() => {
+                  void run((care) => care.closeHelpAlert());
+                  void run((care) => care.placeCall(primaryId));
+                  void send({ type: "visit", destination: "VideoCalling" });
+                }}
+              >
+                <Video size={22} aria-hidden />
+                {caregiverCallButtonLabel(caregiverName)}
+              </Button>
+              <Button variant="tinted" size="pill" onClick={() => void run((care) => care.closeHelpAlert())}>
+                Close
+              </Button>
+            </>
           )}
         </DialogActions>
       </DialogContent>

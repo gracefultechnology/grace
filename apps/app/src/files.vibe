@@ -24,14 +24,21 @@ const attachmentDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 const attachmentSource = HeldFile
 export schema FileEntry {
   attachmentSource?: attachmentDigest; attachmentSha256?: attachmentDigest
-  id: fileId; name: displayName; kind: "photo" | "pdf"; savedAt: fileTimestamp; pages: Schema.Int
+  id: fileId; name: displayName; kind: "photo" | "pdf" | "scan" | "video"; savedAt: fileTimestamp; pages: Schema.Int
   source?: attachmentSource; version?: Schema.NonEmptyString; from?: Schema.NonEmptyString; subject?: Schema.NonEmptyString
 }
 export schema FileCatalog { entries: FileEntry[] }
 
+function entryFileKind(kind: FileEntry["kind"]): SavedFile["kind"] {
+  if (kind === "pdf") return "Pdf"
+  if (kind === "scan") return "Scan"
+  if (kind === "video") return "Video"
+  return "Photo"
+}
+
 function deviceFile(entry: FileEntry, owner: string, session: string): SavedFile {
   const file = captureFile({ owner, session, captureId: entry.id, contentRef: entry.id,
-    name: entry.name, kind: entry.kind === "pdf" ? "Pdf" : "Photo", takenAt: entry.savedAt, pages: entry.pages })
+    name: entry.name, kind: entryFileKind(entry.kind), takenAt: entry.savedAt, pages: entry.pages })
   return entry.attachmentSource && entry.attachmentSha256 ? { ...file, origin: "gmail", container: entry.attachmentSource,
     sourceRef: entry.attachmentSource, contentRef: entry.attachmentSha256 } : file
 }

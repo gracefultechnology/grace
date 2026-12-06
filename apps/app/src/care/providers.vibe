@@ -9,102 +9,78 @@ import {
   RideDispatchProvider,
   type PlaceCandidate,
 } from "@repo/concierge"
-import type { EnclaveSyncClient } from "../enclaveClient.vibe"
+import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
 
-export function tabletConciergeProviders(enclave: EnclaveSyncClient) {
-  let tripCounter = 0
-  let orderCounter = 0
+function stringField(payload: EnclavePayload | undefined, key: string): string | undefined {
+  const value = payload?.[key]
+  return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+function numberField(payload: EnclavePayload | undefined, key: string): number | undefined {
+  const value = payload?.[key]
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function extractCandidates(payload: EnclavePayload | undefined, category: string): readonly PlaceCandidate[] | undefined {
+  const raw = payload?.candidates
+  if (!Array.isArray(raw)) return undefined
+  const out: PlaceCandidate[] = []
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue
+    const rec = item as Record<string, unknown>
+    if (typeof rec.vendorId === "string" && typeof rec.displayName === "string") {
+      out.push({
+        vendorId: rec.vendorId,
+        displayName: rec.displayName,
+        category: typeof rec.category === "string" ? rec.category : category,
+        ratingTenths: typeof rec.ratingTenths === "number" ? rec.ratingTenths : 45,
+      })
+    }
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function voiceAndBillPayProviders(enclave: EnclaveSyncClient) {
   let callCounter = 0
   let paymentCounter = 0
 
-  const rides = Layer.succeed(RideDispatchProvider, {
-    effect dispatchTrip(req) {
-      tripCounter += 1
-      const tripRef = `trip-${tripCounter}`
-      if (enclave.configured) {
-        enclave.postConcierge("rides", { action: "dispatchTrip", tripRef, provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass }) catch () => undefined
-      }
-      return {
-        tripRef,
-        provider: req.provider,
-        pickupTimeMin: req.pickupTimeMin,
-        mobilityClass: req.mobilityClass,
-      }
-    },
-    effect cancelTrip(tripRef) {
-      if (enclave.configured) {
-        enclave.postConcierge("rides", { action: "cancelTrip", tripRef }) catch () => undefined
-      }
-      return { tripRef, cancelled: true as const }
-    },
-  })
-
-  const grocery = Layer.succeed(GroceryMerchantProvider, {
-    effect submitCart(req) {
-      orderCounter += 1
-      const orderRef = `order-${orderCounter}`
-      if (enclave.configured) {
-        enclave.postConcierge("grocery", { action: "submitCart", orderRef, channel: req.channel, totalCents: req.totalCents }) catch () => undefined
-      }
-      return {
-        orderRef,
-        channel: req.channel,
-        totalCents: req.totalCents,
-      }
-    },
-  })
-
-  const drugs = Layer.succeed(DrugLookupProvider, {
-    effect lookupByRxcui(rxcui) {
-      const clean = rxcui.trim()
-      if (!/^\d{1,10}$/.test(clean)) {
-        throw new ProviderBoundaryError({
-          provider: "TabletDrugLookupProvider",
-          operation: "lookupByRxcui",
-          reason: "RxCUI must be numeric",
-        })
-      }
-      return {
-        rxcui: clean,
-        genericName: "Medication label",
-        labelSummary: "Keep taking as printed on your pharmacy bottle.",
-        storageGuidance: "Store at room temperature away from moisture.",
-        source: "RxNormOpenFda" as const,
-      }
-    },
-  })
-
-  const places = Layer.succeed(PlaceSearchProvider, {
-    effect searchCategory(query): readonly PlaceCandidate[]!ProviderBoundaryError {
-      const clean = query.trim() || "Home service"
-      const key = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-")
-      return [
-        { vendorId: `${key}-1`, displayName: `Neighborhood ${clean}`, category: clean, ratingTenths: 48 },
-        { vendorId: `${key}-2`, displayName: `Main Street ${clean}`, category: clean, ratingTenths: 46 },
-      ]
-    },
-  })
+  effect function dispatchPaymentRef(prefix: string, operation: string): string!ProviderBoundaryError {
+    paymentCounter += 1
+    const fallbackRef = `${prefix}-${paymentCounter}`
+    if (!enclave.configured) return fallbackRef
+    const res = enclave.postConcierge("bill-pay", { action: "dispatchPayment" }) catch effect (cause) => {
+      throw new ProviderBoundaryError({
+        provider: "TabletBillPayProvider",
+        operation,
+        reason: String(cause),
+      })
+    }
+    return stringField(res, "paymentRef") ?? fallbackRef
+  }
 
   const billPay = Layer.succeed(BillPayProvider, {
     effect dispatchPortalPayment(req) {
-      paymentCounter += 1
       return {
-        paymentRef: `pay-${paymentCounter}`,
+        paymentRef: try dispatchPaymentRef("pay", "dispatchPortalPayment"),
         payeeRef: req.payeeRef,
         amountCents: req.amountCents,
         rail: "OnlinePortal" as const,
       }
     },
     effect dispatchCheckbookCheck(req) {
-      paymentCounter += 1
       return {
-        paymentRef: `chk-${paymentCounter}`,
+        paymentRef: try dispatchPaymentRef("chk", "dispatchCheckbookCheck"),
         payeeRef: req.payeeRef,
         amountCents: req.amountCents,
         rail: req.checkMode,
       }
     },
     effect fetchRollingAverageCents() {
+      if (enclave.configured) {
+        const res = enclave.getConcierge("bill-pay") catch () => undefined
+        const avg = numberField(res, "rollingAvgCents")
+        if (avg !== undefined) return avg
+      }
       return 12500
     },
   })
@@ -112,8 +88,29 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient) {
   const voice = Layer.succeed(OutboundVoiceProvider, {
     effect dialFromSharedPool(req) {
       callCounter += 1
+      const fallbackRef = `voice-${callCounter}`
+      if (enclave.configured) {
+        const res = enclave.postConcierge("voice", {
+          action: "dialFromSharedPool",
+          poolDid: req.poolDid,
+          destinationRef: req.destinationRef,
+          brandedReason: req.brandedReason,
+        }) catch effect (cause) => {
+          throw new ProviderBoundaryError({
+            provider: "TabletOutboundVoiceProvider",
+            operation: "dialFromSharedPool",
+            reason: String(cause),
+          })
+        }
+        return {
+          callRef: stringField(res, "callRef") ?? fallbackRef,
+          poolDid: req.poolDid,
+          attestation: req.attestation,
+          brandedReason: req.brandedReason,
+        }
+      }
       return {
-        callRef: `voice-${callCounter}`,
+        callRef: fallbackRef,
         poolDid: req.poolDid,
         attestation: req.attestation,
         brandedReason: req.brandedReason,
@@ -136,5 +133,150 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient) {
     },
   })
 
-  return Layer.mergeAll(rides, grocery, drugs, places, billPay, voice)
+  return Layer.merge(billPay, voice)
+}
+
+export function tabletConciergeProviders(enclave: EnclaveSyncClient) {
+  let tripCounter = 0
+  let orderCounter = 0
+
+  const rides = Layer.succeed(RideDispatchProvider, {
+    effect dispatchTrip(req) {
+      tripCounter += 1
+      const fallbackRef = `trip-${tripCounter}`
+      if (enclave.configured) {
+        const res = enclave.postConcierge("rides", {
+          action: "bookRide",
+          id: fallbackRef,
+        }) catch effect (cause) => {
+          throw new ProviderBoundaryError({
+            provider: "TabletRideDispatchProvider",
+            operation: "dispatchTrip",
+            reason: String(cause),
+          })
+        }
+        return {
+          tripRef: stringField(res, "tripRef") ?? fallbackRef,
+          provider: req.provider,
+          pickupTimeMin: req.pickupTimeMin,
+          mobilityClass: req.mobilityClass,
+        }
+      }
+      return {
+        tripRef: fallbackRef,
+        provider: req.provider,
+        pickupTimeMin: req.pickupTimeMin,
+        mobilityClass: req.mobilityClass,
+      }
+    },
+    effect cancelTrip(tripRef) {
+      if (enclave.configured) {
+        enclave.postConcierge("rides", { action: "cancelRide", id: tripRef }) catch effect (cause) => {
+          throw new ProviderBoundaryError({
+            provider: "TabletRideDispatchProvider",
+            operation: "cancelTrip",
+            reason: String(cause),
+          })
+        }
+      }
+      return { tripRef, cancelled: true as const }
+    },
+  })
+
+  const grocery = Layer.succeed(GroceryMerchantProvider, {
+    effect submitCart(req) {
+      orderCounter += 1
+      const fallbackRef = `order-${orderCounter}`
+      if (enclave.configured) {
+        const res = enclave.postConcierge("grocery", {
+          action: "submitGroceryCart",
+          id: req.idempotencyKey ?? fallbackRef,
+          deliveryAddress: req.deliveryAddress,
+          itemSkus: req.itemSkus ? [...req.itemSkus] : [],
+        }) catch effect (cause) => {
+          throw new ProviderBoundaryError({
+            provider: "TabletGroceryMerchantProvider",
+            operation: "submitCart",
+            reason: String(cause),
+          })
+        }
+        return {
+          orderRef: stringField(res, "orderRef") ?? fallbackRef,
+          channel: req.channel,
+          totalCents: req.totalCents,
+        }
+      }
+      return {
+        orderRef: fallbackRef,
+        channel: req.channel,
+        totalCents: req.totalCents,
+      }
+    },
+  })
+
+  const drugs = Layer.succeed(DrugLookupProvider, {
+    effect lookupByRxcui(rxcui) {
+      const clean = rxcui.trim()
+      if (!/^\d{1,10}$/.test(clean)) {
+        throw new ProviderBoundaryError({
+          provider: "TabletDrugLookupProvider",
+          operation: "lookupByRxcui",
+          reason: "RxCUI must be numeric",
+        })
+      }
+      if (enclave.configured) {
+        const res = enclave.postConcierge("medications", {
+          action: "lookupDrugLabel",
+          rxcui: clean,
+        }) catch effect (cause) => {
+          throw new ProviderBoundaryError({
+            provider: "TabletDrugLookupProvider",
+            operation: "lookupByRxcui",
+            reason: String(cause),
+          })
+        }
+        return {
+          rxcui: clean,
+          genericName: stringField(res, "genericName") ?? "Medication label",
+          labelSummary: stringField(res, "labelSummary") ?? "Keep taking as printed on your pharmacy bottle.",
+          storageGuidance: stringField(res, "storageGuidance") ?? "Store at room temperature away from moisture.",
+          source: "RxNormOpenFda" as const,
+        }
+      }
+      return {
+        rxcui: clean,
+        genericName: "Medication label",
+        labelSummary: "Keep taking as printed on your pharmacy bottle.",
+        storageGuidance: "Store at room temperature away from moisture.",
+        source: "RxNormOpenFda" as const,
+      }
+    },
+  })
+
+  const places = Layer.succeed(PlaceSearchProvider, {
+    effect searchCategory(query): readonly PlaceCandidate[]!ProviderBoundaryError {
+      const clean = query.trim() || "Home service"
+      const key = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+      if (enclave.configured) {
+        const res = enclave.postConcierge("home-services", {
+          action: "searchGooglePlaces",
+          categoryQuery: clean,
+        }) catch effect (cause) => {
+          throw new ProviderBoundaryError({
+            provider: "TabletPlaceSearchProvider",
+            operation: "searchCategory",
+            reason: String(cause),
+          })
+        }
+        const found = extractCandidates(res, clean)
+        if (found !== undefined) return found
+      }
+      return [
+        { vendorId: `${key}-1`, displayName: `Neighborhood ${clean}`, category: clean, ratingTenths: 48 },
+        { vendorId: `${key}-2`, displayName: `Main Street ${clean}`, category: clean, ratingTenths: 46 },
+      ]
+    },
+  })
+
+  return Layer.mergeAll(rides, grocery, drugs, places, voiceAndBillPayProviders(enclave))
 }

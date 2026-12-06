@@ -6,7 +6,7 @@ import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../
 import { sentBy } from "../actors.auth.vibe"
 import type { EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
-import type { CarePlatformSnapshot, CareServiceSurface, RefreshCare, RunCareEffect } from "./model.vibe"
+import type { CarePlatformSnapshot, RefreshCare, RunCareEffect } from "./model.vibe"
 
 export type RemoteHelpRequest = { readonly who: string }
 
@@ -109,7 +109,6 @@ effect function executeKillSwitch(
 
 export effect function wireWorkspaceAndKillListeners(
   remote: CallingService.Shape,
-  activeSurface: Ref.Ref<CareServiceSurface | null>,
   gate: Semaphore.Semaphore,
   scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
@@ -121,7 +120,6 @@ export effect function wireWorkspaceAndKillListeners(
   let mirroredScreen: ScreenKind = "OrdinaryScreen"
   try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
     const nextScreen = screenKindOf(state)
-    let changed = false
     if (nextScreen !== mirroredScreen) {
       mirroredScreen = nextScreen
       const updated = remote.send({ type: "showScreen", kind: nextScreen }, sharedSentBy("Tablet")) catch () => undefined
@@ -130,20 +128,8 @@ export effect function wireWorkspaceAndKillListeners(
       } else {
         try applyRemoteRedaction(privacy, nextScreen !== "OrdinaryScreen")
       }
-      changed = true
+      try refresh()
     }
-    if ((state.device.surface !== "Home" || state.device.readiness === "Sleeping") && (try Ref.get(activeSurface)) !== null) {
-      const cleared = try gate.withPermits(1)(effect {
-        const live = try workspace.get()
-        if ((live.device.surface !== "Home" || live.device.readiness === "Sleeping") && (try Ref.get(activeSurface)) !== null) {
-          try Ref.set(activeSurface, null)
-          return true
-        }
-        return false
-      })
-      if (cleared) changed = true
-    }
-    if (changed) try refresh()
   })
   try fork.scoped Stream.runForEach(inbound, (request) => gate.withPermits(1)(effect {
     remote.receive({ type: "askScreen", who: request.who }, sharedSentBy("Phone")) catch effect (error) => try logWarning("Remote help request refused", error)
@@ -182,10 +168,10 @@ export function remoteHandlers(
     if (v.inCall !== inCall) videos.send({ type: "observeVideoCall", inCall }, sentBy("VideoHost")) catch () => undefined
   }
 
-  effect function postCallingEnclave(body: Record<string, unknown>) {
+  effect function postCallingEnclave(event: Record<string, unknown>) {
     if (!enclave.configured) return
     try fork.in(scope) effect {
-      enclave.postCalling(body) catch () => undefined
+      enclave.postCalling({ event }) catch () => undefined
     }
   }
 
@@ -200,56 +186,48 @@ export function remoteHandlers(
     placeCall: (callee: string, wantsScreen = false) => run(effect () => {
       try remote.send({ type: "placeCall", callee, wantsScreen, privateContext: sealCallContext("") }, sharedSentBy("Tablet"))
       try syncMediaCallState(false, true)
-      try postCallingEnclave({ event: { type: "placeCall", callee, wantsScreen, privateContext: "" } })
+      try postCallingEnclave({ type: "placeCall", callee, wantsScreen, privateContext: "" })
     }, "Couldn’t start that video call right now"),
-    connectCurrentCall: () => run(effect () => {
-      const current = try remote.state()
-      if (current.phase !== "Ringing") return
-      const joined = current.withWhom !== "" ? ["senior", current.withWhom] : [...current.people]
-      for (const who of joined) {
-        remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer")) catch () => undefined
-      }
-      try syncMediaCallState(true, false)
-    }, "Couldn’t connect the call right now"),
+    observeSfuJoined: (who: string) => run(effect () => {
+      try remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer"))
+      const after = try remote.state()
+      try syncMediaCallState(after.phase === "Live", after.phase === "Ringing")
+    }, "Couldn’t observe call participant"),
     receiveIncomingCall: (who: string) => run(effect () => {
-      try remote.receive({ type: "placeCall", callee: "senior", wantsScreen: false, privateContext: "" }, sharedSentBy("Phone"))
+      try remote.receive({ type: "ringFromPhone", who, wantsScreen: false, privateContext: "" }, sharedSentBy("Phone"))
       try syncMediaCallState(false, true)
-      if (who !== "") try postCallingEnclave({ action: "incomingCall", who })
+      if (who !== "") try postCallingEnclave({ type: "ringFromPhone", who, wantsScreen: false, privateContext: "" })
     }, "Couldn’t receive incoming call"),
     answerCall: () => run(effect () => {
       try remote.send({ type: "answerCall" }, sharedSentBy("Tablet"))
-      const after = try remote.state()
-      const joined = after.caller !== "" ? ["senior", after.caller] : [...after.people]
-      for (const who of joined) {
-        remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer")) catch () => undefined
-      }
-      try syncMediaCallState(true, false)
-      try postCallingEnclave({ event: { type: "answerCall" } })
+      try postCallingEnclave({ type: "answerCall" })
     }, "Couldn’t answer the call right now"),
     declineCall: () => run(effect () => {
       try remote.send({ type: "declineCall", who: "senior" }, sharedSentBy("Tablet"))
       try syncMediaCallState(false, false)
-      try postCallingEnclave({ event: { type: "declineCall", who: "senior" } })
+      try postCallingEnclave({ type: "declineCall", who: "senior" })
     }, "Couldn’t decline the call right now"),
     cancelCall: () => run(effect () => {
       try remote.send({ type: "cancelCall", who: "senior" }, sharedSentBy("Tablet"))
       try syncMediaCallState(false, false)
-      try postCallingEnclave({ event: { type: "cancelCall", who: "senior" } })
+      try postCallingEnclave({ type: "cancelCall", who: "senior" })
     }, "Couldn’t cancel the call right now"),
     hangUp: () => run(effect () => {
       try remote.send({ type: "leaveCall", who: "senior" }, sharedSentBy("Tablet"))
       try syncMediaCallState(false, false)
-      try postCallingEnclave({ event: { type: "leaveCall", who: "senior" } })
+      try postCallingEnclave({ type: "leaveCall", who: "senior" })
     }, "Couldn’t end the call right now"),
     setCallMic: (on: boolean) => run(effect () => {
       try remote.send({ type: "setMic", who: "senior", on }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "setMic", who: "senior", on })
     }, "Couldn’t change the microphone right now"),
     setCallCamera: (on: boolean) => run(effect () => {
       try remote.send({ type: "setCamera", who: "senior", on }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "setCamera", who: "senior", on })
     }, "Couldn’t change the camera right now"),
     inviteToCall: (person: string) => run(effect () => {
       try remote.send({ type: "invitePerson", who: "senior", person }, sharedSentBy("Tablet"))
-      try postCallingEnclave({ event: { type: "invitePerson", who: "senior", person } })
+      try postCallingEnclave({ type: "invitePerson", who: "senior", person })
     }, "Couldn’t invite that person right now"),
     turnDownJoin: (person: string) => run(effect () => {
       try remote.send({ type: "turnDownJoin", person }, sharedSentBy("Tablet"))
@@ -257,7 +235,7 @@ export function remoteHandlers(
     startScreenSharing: (viewerIds: readonly string[]) => run(effect () => {
       const next = try remote.send({ type: "startSharing", viewerIds: [...viewerIds] }, sharedSentBy("Tablet"))
       if (next.state.videoRedacted) try applyRemoteRedaction(privacy, true)
-      try postCallingEnclave({ event: { type: "startSharing", viewerIds } })
+      try postCallingEnclave({ type: "startSharing", viewerIds })
     }, "Couldn’t share your screen right now"),
     letGraceHelpTap: () => run(effect () => {
       try remote.send({ type: "letGraceHelpTap" }, sharedSentBy("Tablet"))
@@ -269,8 +247,12 @@ export function remoteHandlers(
       const asked = try remote.state()
       const next = try remote.send({ type: "startSharing", viewerIds: [asked.shareAskedBy] }, sharedSentBy("Tablet"))
       if (next.state.videoRedacted) try applyRemoteRedaction(privacy, true)
+      try postCallingEnclave({ type: "startSharing", viewerIds: [asked.shareAskedBy] })
     }),
-    declineRemoteHelp: () => run(() => Effect.asVoid(remote.send({ type: "refuseShare" }, sharedSentBy("Tablet")))),
+    declineRemoteHelp: () => run(effect () => {
+      try remote.send({ type: "refuseShare" }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "refuseShare" })
+    }),
     killRemoteSession,
   }
 }
