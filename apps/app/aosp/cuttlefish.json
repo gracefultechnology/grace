@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "target": "cuttlefish_x86_64",
+  "sourceProfile": "cuttlefish",
+  "vendorDirectory": "grace",
+  "productName": "grace_cf_x86_64_tablet",
+  "model": "Grace Cuttlefish Tablet",
+  "brand": "Grace",
+  "manufacturer": "Grace",
+  "releaseConfig": "cp2a",
+  "characteristics": "tablet",
+  "productProperties": [
+    "persist.sys.timezone=America/New_York"
+  ],
+  "launcher": {
+    "moduleName": "Grace",
+    "packageName": "technology.graceful.grace"
+  },
+  "systemUpdater": false,
+  "firstRun": false,
+  "description": "Grace AOSP Cuttlefish tablet product descriptor"
+}

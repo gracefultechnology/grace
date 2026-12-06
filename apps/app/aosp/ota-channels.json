@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "apk": {
+    "releaseSchema": "grace-update/v1",
+    "indexSchema": "grace-update/index-v1",
+    "variant": "launcher",
+    "packageName": "technology.graceful.grace",
+    "releaseSignerSha256": "b89e0e36e36e753e9e951ceaa63bae853fab76935df7a4153bcfc2ccebc7d3d7",
+    "debugSignerSha256": "41c273724aeaba693f1bb091a08be7607e75add8a4c4199baf69500c3a89c064",
+    "channels": {
+      "stable": {
+        "manifestUrl": "https://updates.graceforseniors.com/apk/stable/latest.json",
+        "allowedHosts": [
+          "updates.graceforseniors.com",
+          "github.com",
+          "objects.githubusercontent.com"
+        ]
+      },
+      "beta": {
+        "manifestUrl": "https://updates.graceforseniors.com/apk/beta/latest.json",
+        "allowedHosts": [
+          "updates.graceforseniors.com",
+          "github.com",
+          "objects.githubusercontent.com"
+        ]
+      }
+    }
+  },
+  "os": {
+    "schema": 1,
+    "targets": {
+      "pixel10a": {
+        "product": "grace_stallion_phone",
+        "device": "stallion",
+        "manifestUrl": "https://updates.graceforseniors.com/os/stallion/stable/latest.json",
+        "allowedHosts": [
+          "updates.graceforseniors.com",
+          "github.com",
+          "objects.githubusercontent.com"
+        ]
+      },
+      "pixel10": {
+        "product": "grace_frankel_phone",
+        "device": "frankel",
+        "manifestUrl": "https://updates.graceforseniors.com/os/frankel/stable/latest.json",
+        "allowedHosts": [
+          "updates.graceforseniors.com",
+          "github.com",
+          "objects.githubusercontent.com"
+        ]
+      },
+      "pixel_tablet": {
+        "product": "grace_tangorpro_tablet",
+        "device": "tangorpro",
+        "manifestUrl": "https://updates.graceforseniors.com/os/tangorpro/stable/latest.json",
+        "allowedHosts": [
+          "updates.graceforseniors.com",
+          "github.com",
+          "objects.githubusercontent.com"
+        ]
+      }
+    }
+  }
+}

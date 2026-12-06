@@ -130,7 +130,9 @@ public class MainActivity extends ElizaBridgeActivity {
   registerPlugin(WiFiPlugin.class);
   registerPlugin(GraceRecordStorePlugin.class);
   registerPlugin(GraceRemindersPlugin.class);
+  registerPlugin(GraceUpdaterPlugin.class);
   super.onCreate(state);
+  GraceUpdaterPlugin.configureAndSchedule(this);
   preferSixtyHertz();
   findViewById(android.R.id.content).setBackgroundResource(R.color.paper);
   getBridge().getWebView().setBackgroundColor(ContextCompat.getColor(this, R.color.paper));

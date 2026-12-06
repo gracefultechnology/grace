@@ -34,6 +34,7 @@ import { ManagedReads, type HomeCards, type ManagedSnapshot } from "./managedRea
 import type { AccountActions } from "./graceAccount.vibe";
 import { ReplyControls, type ReplyOffer } from "./replyControls.vibe";
 import { SpeechActions, type Heard, type Spoken, type WakeStatus } from "./graceSpeech.vibe";
+import { Updates, type UpdateView } from "./updates.vibe";
 import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
 import { Passwords } from "./passwords.vibe";
@@ -54,7 +55,7 @@ import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -261,6 +262,7 @@ const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) =>
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
+const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 
@@ -280,6 +282,7 @@ const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
+const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
@@ -300,6 +303,10 @@ function filesStoreFor(runtime: Runtime) {
 
 function wakeStatusStoreFor(runtime: Runtime) {
   return createReadStreamStore(wakeStatusStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))), wakeStatusChanges);
+}
+
+function updatesViewStoreFor(runtime: Runtime) {
+  return createReadStreamStore(updatesViewStores, runtime, () => runtime.runSync(Effect.flatMap(Updates, (service) => SubscriptionRef.get(service.view))), updatesViewChanges);
 }
 
 function heardStoreFor(runtime: Runtime) {
@@ -374,6 +381,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
     instances,
     libraryFiles,
     wakeStatus,
+    updatesView,
     fileSnapshot,
     fileHome,
     managedSnapshot,
@@ -393,6 +401,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
       Effect.service(Instances),
       Effect.flatMap(Library, (library) => library.get()),
       Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus)),
+      Effect.flatMap(Updates, (service) => SubscriptionRef.get(service.view)),
       Effect.flatMap(FileLibrary, (files) => files.get()),
       Effect.flatMap(FileLibrary, (files) => files.getHome()),
       Effect.flatMap(ManagedReads, (reads) => reads.get()),
@@ -413,6 +422,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   accountsStoreFor(runtime).seed(accounts);
   filesStoreFor(runtime).seed(libraryFiles);
   wakeStatusStoreFor(runtime).seed(wakeStatus);
+  updatesViewStoreFor(runtime).seed(updatesView);
   fileLibraryStoreFor(runtime).seed(fileSnapshot);
   fileLibraryHomeStoreFor(runtime).seed(fileHome);
   managedReadsStoreFor(runtime).seed(managedSnapshot);
@@ -791,6 +801,11 @@ export function useFiles(): LibraryFiles {
 
 export function useWakeStatus(): WakeStatus {
   const store = wakeStatusStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useUpdates(): UpdateView {
+  const store = updatesViewStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

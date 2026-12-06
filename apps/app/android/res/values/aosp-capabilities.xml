@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="grace_aosp_image_capability">false</bool>
+    <overlayable name="GraceAospImageCapability">
+        <policy type="system|product">
+            <item type="bool" name="grace_aosp_image_capability" />
+        </policy>
+    </overlayable>
+</resources>
