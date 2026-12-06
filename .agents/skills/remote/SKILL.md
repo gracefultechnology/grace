@@ -118,7 +118,7 @@ it runs:
   it holds beside the programs it starts under their own leases, swapped pages included.
 - Numbers are positive and bounded, globs relative without `..`, `env`
   entries a valid variable name or `NAME=value`.
-- **Target-aware auto-presets (`vibestack/remote/presets.ts`):**
+- **Target-aware auto-presets (`packages/vibestack/src/remote/presets.ts`):**
   Before applying committed `vibestack.json` `remote` settings (which always
   override), Vibestack inspects the repository's manifests and `spec.owners` to
   layer deterministic non-secret presets (union-merged in hybrid repos):
@@ -314,7 +314,7 @@ script:
 1. Node 26, and pnpm 10, which switches itself to the version
    `packageManager` pins; then `pnpm install`, which runs `vibestack link`.
 2. `pnpm exec vibestack doctor --install` (in the vibestack checkout,
-   `node vibestack/spec.ts doctor --install`): Dafny and its Z3,
+   `node packages/vibestack/src/spec.ts doctor --install`): Dafny and its Z3,
    which need x86_64; Quint's evaluator, from its release rather than the
    GitHub API Quint's own first-run download asks, which limits the
    addresses containers share; and Chromium, with the system libraries it

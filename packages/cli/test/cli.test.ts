@@ -176,7 +176,6 @@ function discoverExpectedWorkspacePackages(rootDir: string): readonly string[] {
       if (entry.isDirectory()) dirs.push(`${container}/${entry.name}`);
     }
   }
-  if (fs.existsSync(path.join(rootDir, "vibestack/studio/package.json"))) dirs.push("vibestack/studio");
   const names: string[] = [];
   for (const rel of dirs.sort((a, b) => a.localeCompare(b))) {
     const manifestPath = path.join(rootDir, rel, "package.json");
@@ -372,7 +371,6 @@ describe("project CLI", () => {
         "@repo/platform",
         "@repo/shared",
         "@repo/ui",
-        "vibestack-studio",
       ]),
     );
 

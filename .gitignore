@@ -6,7 +6,6 @@ dist/
 *.tgz
 .lemmascript/
 _apalache-out/
-!/vibestack/gen/
 /.claude/
 /CLAUDE.md
 /.codex/skills

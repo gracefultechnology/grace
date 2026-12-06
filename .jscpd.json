@@ -11,8 +11,6 @@
     "apps/companion/ios/**",
     "apps/companion/android/**",
     "vendor/**",
-    "vibestack/examples/**",
-    "vibestack/fixtures/**",
     "**/test/fixture/**",
     "**/test/fixtures/**",
     "**/dist/**",
@@ -26,8 +24,7 @@
     "**/.wrangler/**",
     "gen/**",
     "apps/**/gen/**",
-    "packages/**/gen/**",
-    "vibestack/studio/gen/**"
+    "packages/**/gen/**"
   ],
   "threshold": 0,
   "reporters": ["console"]

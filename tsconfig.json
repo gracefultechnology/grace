@@ -6,27 +6,18 @@
       ".",
       ".vibe/declarations"
     ],
-    "paths": {
-      "vibestack/testing": ["./vibestack/testing/index.ts"],
-      "vibestack/emulate": ["./vibestack/emulate/index.ts"],
-      "vibestack/qa": ["./vibestack/qa/index.ts"]
-    },
     "types": [
       "node"
     ]
   },
   "include": [
-    "vibestack",
+    ".github/remote-cache/worker.ts",
     "emulators",
     "gen/*.ts",
     "gen/*.vibe"
   ],
   "exclude": [
-    "vibestack/examples",
-    "vibestack/studio",
-    "node_modules",
-    "vibestack/design/test",
-    "vibestack/stories/test"
+    "node_modules"
   ],
   "vibe": {
     "sidecarDir": ".vibe/declarations"

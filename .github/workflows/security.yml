@@ -47,7 +47,6 @@ jobs:
           queries: security-extended,security-and-quality
           config: |
             paths-ignore:
-              - vibestack
               - vendor
               - prototype
               - apps/app/test/device
@@ -78,7 +77,6 @@ jobs:
           severity: CRITICAL,HIGH
           limit-severities-for-sarif: true
           ignore-unfixed: true
-          skip-files: vibestack/emulate/test/emulate.test.ts,vibestack/qa/test/qa.test.ts
           format: sarif
           output: trivy-fs.sarif
           exit-code: '1'

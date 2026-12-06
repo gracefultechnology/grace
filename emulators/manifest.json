@@ -540,8 +540,5 @@
     "npr-ice.streamguys1.com",
     "streams.kqed.org",
     "youtu.be"
-  ],
-  "ignoreDirs": [
-    "vibestack/studio/src"
   ]
 }
