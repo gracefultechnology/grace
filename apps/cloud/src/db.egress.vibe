@@ -1,0 +1,7 @@
+// spec/cloud/index.md, "Story: Keep database connection credentials secret at the cloud gateway"
+import { storeLayer } from "@elizaos/cloud-worker"
+import { declassifyToDatabaseConnection, type SecretDatabaseUrl } from "../gen/cloud.effect.vibe"
+
+export function openDatabaseStore(url: SecretDatabaseUrl) {
+  return storeLayer({ kind: "pg", url: declassifyToDatabaseConnection(url) })
+}

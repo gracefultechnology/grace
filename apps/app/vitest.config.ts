@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Schema } from "effect";
 import type { Page } from "playwright";
 import type { BrowserCommandContext } from "vitest/node";
+import { attachQaProbes, type QaEvidenceBundle, type QaPageLike, type QaProbeHandle } from "vibestack/qa";
 import { graceTests, observeFromDocumentStart, observeSite, type Site, type SiteObservation } from "./test/project.ts";
 
 const agentModel = Schema.decodeUnknownSync(Schema.Struct({ model: Schema.NonEmptyString }))(JSON.parse(readFileSync(join(import.meta.dirname, "agent/policy.json"), "utf8"))).model;
@@ -290,12 +291,58 @@ async function privateVerification(context: BrowserCommandContext, cloud: string
   }
 }
 
+type QaProbeAction =
+  | { kind: "start"; ignoreUrlPatterns?: readonly string[]; ignoreConsolePatterns?: readonly string[] }
+  | { kind: "collect"; storyId: string; checkOverflow?: boolean }
+  | { kind: "stop" };
+
+const activeQaProbes = new WeakMap<Page, QaProbeHandle>();
+
+function qaPageFor(page: Page): QaPageLike {
+  return {
+    url: () => page.url(),
+    on: ((event: "pageerror" | "console" | "response", listener: (...args: unknown[]) => void) => {
+      if (event === "pageerror") page.on("pageerror", listener);
+      else if (event === "console") page.on("console", listener);
+      else page.on("response", listener);
+    }) as QaPageLike["on"],
+    off: (event, listener) => {
+      if (event === "pageerror") page.off("pageerror", listener);
+      else if (event === "console") page.off("console", listener);
+      else if (event === "response") page.off("response", listener);
+    },
+    evaluate: <R = unknown>(fn: string | ((...args: unknown[]) => R)) =>
+      typeof fn === "string" ? page.evaluate<R>(fn) : page.evaluate<R>(() => fn()),
+  };
+}
+
+async function qaProbes(context: BrowserCommandContext, action: QaProbeAction): Promise<QaEvidenceBundle | null> {
+  const existing = activeQaProbes.get(context.page);
+  if (action.kind === "start") {
+    existing?.detach();
+    const handle = attachQaProbes(qaPageFor(context.page), {
+      ignoreUrlPatterns: action.ignoreUrlPatterns,
+      ignoreConsolePatterns: action.ignoreConsolePatterns,
+    });
+    activeQaProbes.set(context.page, handle);
+    return null;
+  }
+  if (action.kind === "stop") {
+    existing?.detach();
+    activeQaProbes.delete(context.page);
+    return null;
+  }
+  if (!existing) throw new Error("QA probes have not been started for this page");
+  return existing.collect({ storyId: action.storyId, checkOverflow: action.checkOverflow ?? true });
+}
+
 declare module "vitest/browser" {
   interface BrowserCommands {
     recordPage: (action: RecordAction) => Promise<Record<string, unknown>>;
     googleConsent: (endpoint: string, address: string) => Promise<void>;
     privateVerification: (cloud: string, key: string) => Promise<void>;
     realModel: (system: string, messages: readonly { role: "user" | "assistant"; content: string }[]) => Promise<string>;
+    qaProbes: (action: QaProbeAction) => Promise<QaEvidenceBundle | null>;
   }
 }
 declare module "vitest" {
@@ -306,6 +353,6 @@ declare module "vitest" {
 
 export default graceTests({
   root: import.meta.dirname,
-  commands: { googleConsent, privateVerification, recordPage, realModel },
+  commands: { googleConsent, privateVerification, recordPage, realModel, qaProbes },
   provide: { realModel: realModelCredential !== undefined },
 });

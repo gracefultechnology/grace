@@ -462,6 +462,33 @@ pure def sometimesWaitsForGraceAtTheHandOver(s: Setup): bool = s.phase == Away a
 > As a person using Grace, I can sign in to my own Grace account, see my
 > subscription, manage it with the payment provider, or sign out from Settings.
 
+### Sign-in verification codes are secret and leave only to verify sign-in
+
+A one-time email or SMS sign-in code stays branded as a secret in the shell
+and leaves only into the cloud or tablet verification call.
+
+```quint
+type SecretSignInCode = str
+pure def declassifySignInCodeEntered(code: SecretSignInCode): bool = code != ""
+pure def declassifyToAuthVerify(code: SecretSignInCode): str = code
+```
+
+### Membership redemption codes and device authorization codes are secret
+
+A membership redemption code and a one-time device authorization callback code
+stay branded as secrets in the shell and leave only through their named egress
+sinks.
+
+```quint
+type SecretRedemptionCode = str
+pure def declassifyRedemptionCodeEntered(code: SecretRedemptionCode): bool = code != ""
+pure def declassifyToRedemption(code: SecretRedemptionCode): str = code
+
+type SecretDeviceAuthCode = str
+pure def declassifyDeviceAuthPresent(code: SecretDeviceAuthCode): bool = code != ""
+pure def declassifyToDeviceCallback(code: SecretDeviceAuthCode): str = code
+```
+
 ### Subscription actions belong to the Grace account that is signed in
 
 The acknowledged tablet can keep its delegated mail and calendar access
@@ -827,13 +854,23 @@ only the features covered by those permissions. An existing link can be
 reconnected to ask again or disconnected to end access.
 
 Settings offers the connection on Email & calendar, beside Ask Grace to help,
-never on Account; until the tablet is signed in, Email & calendar offers Set
-up Grace instead. On a phone-only web account, the person names the Google
-address the first time and Grace reuses the connected address on reconnect.
-Cloud verifies the Google identity against the Grace account and discloses
-only the resulting connection. Consent returns to the web account or to the
-tablet's Email & calendar settings that started it. Cancelling leaves the
-existing link as it was.
+never on Account. Where Email & calendar belongs to the Grace account, it
+offers Set up Grace instead while the account is known to be signed out or
+to need clearing; elsewhere that page is the tablet's own
+[email accounts](./accounts.md). A connection that cannot be offered is
+shown but not reconnected or disconnected, and with none it says that email
+and calendar can't connect right now. On a phone-only web account, the
+person names the Google address the first time and Grace reuses the
+connected address on reconnect. Consent starts only where the connection is
+offered and, on the web, once the account or the person has named an
+address. The link Grace holds changes only when the tablet's session or the
+Grace service reports what Google allows, so cancelling leaves the existing
+link as it was.
+
+Two parts are outside this model. Cloud verifies the Google identity against
+the Grace account and discloses only the resulting connection. The shell
+returns consent to the web account or to the tablet's Email & calendar
+settings that started it.
 
 ```quint
 type GoogleLink = GoogleLinkUnknown | GoogleLinkUnavailable | GoogleLinkReady | GoogleLinkConnected({ email: str, mail: bool, calendar: bool, grant: str, sendMail: bool, trashMail: bool, writeCalendar: bool })
@@ -852,6 +889,85 @@ pure def mayOfferGoogleLink(account: GraceAccount, link: GoogleLink): bool =
   }
 pure def lawLinkRequiresGraceSignIn(link: GoogleLink): bool =
   not(mayOfferGoogleLink(signedInTablet, link))
+pure def tabletKnowsItsOwner(details: TabletAccountDetails, leaseOwner: str): bool = match details {
+  | TabletAccountKnown(member) => member.email != "" and member.accountId != "" and member.accountId == leaseOwner
+  | TabletAccountUnavailable => false
+}
+pure def googleOwnerKnown(account: GraceAccount): bool = match account {
+  | GraceSignedIn(person) => person.accountId != ""
+  | GraceDeviceSignedIn(tablet) => tabletKnowsItsOwner(tablet.details, leaseAccountId(tablet.mailLeaseUpgrade))
+  | _ => false
+}
+pure def googleOffersConnection(link: GoogleLink): bool = match link {
+  | GoogleLinkReady => true
+  | GoogleLinkConnected(_) => true
+  | _ => false
+}
+pure def lawGoogleIsOfferedOnlyToItsKnownOwner(googleOwner: GraceAccount, link: GoogleLink): bool =
+  mayOfferGoogleLink(googleOwner, link) iff (googleOwnerKnown(googleOwner) and googleOffersConnection(link))
+pure val googleOwnerValues: Set[GraceAccount] = accountValues.union(Set(
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountUnavailable),
+  tabletAccount(LeaseUpgradeRequired, TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
+  GraceSignedIn({ accountId: "", email: "", plan: PlanUnknown })))
+type GooglePermissions = { mail: bool, calendar: bool, sendMail: bool, trashMail: bool, writeCalendar: bool }
+pure val googlePermissions: GooglePermissions = { mail: true, calendar: true, sendMail: true, trashMail: true, writeCalendar: true }
+pure def isSetUp(account: GraceAccount): bool = match account {
+  | GraceSignedOut(_) => false
+  | GraceDeviceSignedOut(_) => false
+  | GraceDeviceSignInNeedsCleanup => false
+  | _ => true
+}
+pure def googleAddressNeeded(account: GraceAccount): bool = match account {
+  | GraceSignedIn(person) => person.email == ""
+  | _ => false
+}
+type GoogleSettings = GoogleElsewhere | CheckingGoogle | SetUpGraceFirst | ConnectGoogle({ asksAddress: bool }) | GoogleAccount({ email: str, offered: bool }) | GoogleCannotConnect
+pure def googleSettings(account: GraceAccount, link: GoogleLink, page: S::SettingsPage): GoogleSettings =
+  if (page != S::EmailCalendarSettings) GoogleElsewhere
+  else if (account == CheckingAccount) CheckingGoogle
+  else if (not(isSetUp(account))) SetUpGraceFirst
+  else match link {
+    | GoogleLinkConnected(g) => GoogleAccount({ email: g.email, offered: mayOfferGoogleLink(account, link) })
+    | _ => if (mayOfferGoogleLink(account, link)) ConnectGoogle({ asksAddress: googleAddressNeeded(account) }) else GoogleCannotConnect
+  }
+pure def settingsOfferGoogle(shown: GoogleSettings): bool = match shown {
+  | ConnectGoogle(_) => true
+  | GoogleAccount(a) => a.offered
+  | _ => false
+}
+pure def lawSettingsOfferGoogleOnlyOnEmailAndCalendar(googleOwner: GraceAccount, link: GoogleLink, page: S::SettingsPage): bool =
+  settingsOfferGoogle(googleSettings(googleOwner, link, page)) iff
+    (page == S::EmailCalendarSettings and mayOfferGoogleLink(googleOwner, link))
+pure def lawSetUpGraceIsOfferedOnlyWhileSignedOut(googleOwner: GraceAccount, link: GoogleLink, page: S::SettingsPage): bool =
+  googleSettings(googleOwner, link, page) == SetUpGraceFirst iff
+    (page == S::EmailCalendarSettings and not(isSetUp(googleOwner)))
+pure def googleAddress(link: GoogleLink, typed: str): str = match link {
+  | GoogleLinkConnected(g) => g.email
+  | _ => typed
+}
+pure def mayStartGoogleConsent(account: GraceAccount, link: GoogleLink, typed: str): bool =
+  mayOfferGoogleLink(account, link) and (not(googleAddressNeeded(account)) or googleAddress(link, typed) != "")
+pure def lawGoogleConsentStartsOnlyWhereOfferedWithAnAddress(googleOwner: GraceAccount, link: GoogleLink, typed: str): bool =
+  mayStartGoogleConsent(googleOwner, link, typed) implies
+    (googleOwnerKnown(googleOwner) and googleOffersConnection(link) and
+      (googleAddressNeeded(googleOwner) implies googleAddress(link, typed) != ""))
+pure val typedValues: Set[str] = Set("", "person@example.com")
+pure def consentCovers(link: GoogleLink, view: ManagedReadView): bool = match link {
+  | GoogleLinkConnected(g) => if (view == ManagedEmail) g.mail else g.calendar
+  | _ => false
+}
+pure def sendingCovered(link: GoogleLink): bool = match link {
+  | GoogleLinkConnected(g) => g.mail and g.sendMail
+  | _ => false
+}
+pure def lawOnlyWhatConsentCoversIsEnabled(googleOwner: GraceAccount, link: GoogleLink, view: ManagedReadView, accountId: str, grant: str): bool =
+  (mayReadManaged(googleOwner, link, view) implies consentCovers(link, view)) and
+  (maySendManagedMail(googleOwner, link, accountId, grant) implies sendingCovered(link))
+pure def stepTheGoogleLinkChangesOnlyByReport(before: Setup, via: str, after: Setup): bool =
+  after.googleLink != before.googleLink implies (via == "reportGraceAccount" or via == "reportGraceService")
 ```
 
 
@@ -1500,4 +1616,27 @@ pure def lawOnlyMatchingRemovalAcknowledgementClearsCopy(stores: PasswordStores,
       else result == { stores: stores, removal: removal }
     | NoPasswordRemoval => result == { stores: stores, removal: removal }
   }
+```
+
+### Account and password native bridge calls use only registered plugins and admitted steps
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceAccountStatusCall: NativeCall = { plugin: "GraceAccount", method: "status", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountBeginSignInCall: NativeCall = { plugin: "GraceAccount", method: "beginSignIn", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountSignOutCall: NativeCall = { plugin: "GraceAccount", method: "signOut", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountCleanupLegacyCall: NativeCall = { plugin: "GraceAccount", method: "cleanupLegacySignIn", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountConnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "connectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountDisconnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "disconnectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountSendSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "sendSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "verifySignInCode", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network, Keychain), machine: reflected }
+pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", method: "readGoogle", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountStopSpeechCall: NativeCall = { plugin: "GraceAccount", method: "stopSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val passwordsUnlockCall: NativeCall = { plugin: "ElizaPasswords", method: "unlock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
+pure val passwordsLockCall: NativeCall = { plugin: "ElizaPasswords", method: "lock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val passwordsListCall: NativeCall = { plugin: "ElizaPasswords", method: "list", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val passwordsRevealCall: NativeCall = { plugin: "ElizaPasswords", method: "reveal", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
+pure val passwordsOpenEditorCall: NativeCall = { plugin: "ElizaPasswords", method: "openEditor", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 ```

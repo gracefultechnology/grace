@@ -1,5 +1,26 @@
 export { commands } from "./commands/index.ts";
 export {
+  buildLlmAuditDocument,
+  createStateCaptureSession,
+  pickWebArenaGradeFields,
+  scaledDwellMs,
+  updateLlmAuditWithGrade,
+  writeLlmAuditFile,
+  type GmailAuditSummary,
+  type LlmAuditChatMessage,
+  type LlmAuditDocument,
+  type StateCaptureSession,
+  type WebArenaEnvironmentKind,
+  type WebArenaGradeFields,
+} from "./lib/app-sim-capture.ts";
+export {
+  createDesktopFilesStore,
+  createDesktopVaultStore,
+  type DesktopFilesStore,
+  type DesktopVaultStore,
+  type VaultSeedCredential,
+} from "./lib/app-sim-bridges.ts";
+export {
   createLoopbackTlsCert,
   normalizeFrameHeaders,
   startAppSimHost,
@@ -9,6 +30,8 @@ export {
   type AppSimHostOptions,
   type AppSimTelemetry,
   type CdpSessionLike,
+  type LlmAuditCall,
+  type LlmAuditMode,
   type LoopbackTlsCert,
   type LoopbackTlsProxy,
   type PlaywrightDownloadLike,
@@ -17,22 +40,32 @@ export {
   type PlaywrightPageHostLike,
 } from "./lib/app-sim-host.ts";
 export {
+  approveExternalMobilePush,
+  fetchLatestSmsCode,
+  fetchLocalText,
+  type EvalTargetLike,
+  type FrameSignals,
+  type RealKeyboardEntryPayload,
+} from "./lib/app-sim-human.ts";
+export {
   classifyVisibleGracePrompt,
   collectCredentialRecords,
   collectSecrets,
-  completePrivateEntryInTarget,
-  fetchLatestOtpCode,
-  fetchLocalText,
-  fillSecretInTarget,
+  completePrivateEntryWithKeyboard,
   runAppSimWalkthrough,
+  type AppSimEntryMode,
   type AppSimWalkthroughOptions,
   type AppSimWalkthroughResult,
   type ChatTranscriptMessage,
-  type EvalTargetLike,
   type GraceUiSnapshot,
-  type SecretFillPayload,
   type VisibleGracePrompt,
 } from "./lib/app-sim-runner.ts";
+export {
+  buildNaturalSeniorPrompt,
+  extractStrictChatAnswerFields,
+  verifyTaskReviewCard,
+  type TaskReviewVerdict,
+} from "./lib/app-sim-verify.ts";
 export {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
@@ -62,7 +95,22 @@ export {
   type CloudflareRunModel,
   type ObservedPageSummary,
 } from "./lib/cloudflare-ai.ts";
-export { resolveLlmConfig, type LlmConfig, type LlmProvider } from "./lib/llm.ts";
+export { llmApiKey, resolveLlmConfig, type LlmConfig, type LlmProvider } from "./lib/llm.ts";
+export {
+  generatePrototypeTokensCss,
+  loadWorkspaceTokens,
+  parseFontsourceFaces,
+  resolveFontPackageDir,
+  runPrototypeSync,
+  type FileSyncStatus,
+  type FontFaceSpec,
+  type GeneratedPrototypeTokens,
+  type PrototypeSyncMode,
+  type PrototypeSyncReport,
+  type PrototypeViolation,
+  type SyncedCssSummary,
+  type SyncedFontSummary,
+} from "./lib/prototype-sync.ts";
 export {
   buildShowcaseManifest,
   renderShowcaseGalleryHtml,
@@ -76,7 +124,10 @@ export {
   type ShowcaseVideoEntry,
 } from "./lib/video-gallery.ts";
 export {
+  buildFfconcatManifest,
   checkFfmpegAvailable,
+  createWallClockVideoRecorder,
+  encodeFramesToMp4,
   probeVideo,
   transcodeWebmToMp4,
   validateVideoProbe,
@@ -87,12 +138,20 @@ export {
   type VideoPreset,
   type VideoProbeMetadata,
   type VideoValidationExpectation,
+  type WallClockCdpSessionLike,
+  type WallClockConcatConfig,
+  type WallClockEncodeArgs,
+  type WallClockFrame,
+  type WallClockVideoRecorder,
 } from "./lib/video-media.ts";
 export {
   containsSecretLeak,
   redactPii,
   runWalkthrough,
   sameSiteOrigin,
+  type BrowserStorageState,
+  type BrowserStorageStateCookie,
+  type BrowserStorageStateOrigin,
   type HumanHandoffContext,
   type PlaywrightPage,
   type TokenCountEntry,
@@ -103,6 +162,61 @@ export {
   type WalkthroughTokenUsage,
   type WalkthroughVideoResult,
 } from "./lib/walkthrough-runner.ts";
+export {
+  WEBARENA_CATALOG_RELATIVE_PATH,
+  WEBARENA_PLACEHOLDER_BY_SITE,
+  WEBARENA_SENIOR_FLOWS,
+  WEBARENA_UPSTREAM_REVISION,
+  findWebArenaSeniorFlow,
+  getWebArenaSeniorFlows,
+  normalizeOrigin,
+  substituteSitePlaceholders,
+  type WebArenaEvalType,
+  type WebArenaExtensionGmailSpec,
+  type WebArenaFlowCategory,
+  type WebArenaFlowOrigin,
+  type WebArenaProgramHtmlTarget,
+  type WebArenaRawEvalConfig,
+  type WebArenaRawTaskConfig,
+  type WebArenaSeniorFlowSpec,
+  type WebArenaSiteName,
+  type WebArenaSiteOriginMap,
+} from "./lib/webarena-catalog.ts";
+export {
+  WebArenaEvaluatorBridgeError,
+  createWebArenaEvaluatorSession,
+  seedWebArenaExtensionGmail,
+  verifyGmailSentReply,
+  verifyPinnedWebArenaCheckout,
+  type WebArenaCandidateInput,
+  type WebArenaControlledGradeResult,
+  type WebArenaEvaluatorOptions,
+  type WebArenaEvaluatorSession,
+  type WebArenaSingleScoreResult,
+  type WebArenaStorageState,
+  type WebArenaStorageStateCookie,
+  type WebArenaStorageStateOrigin,
+  type WebArenaVerifiedCatalog,
+} from "./lib/webarena-evaluator.ts";
+export {
+  buildWebArenaCredentials,
+  describeWebArenaSiteName,
+  executeWebArenaSeniorFlow,
+  extractStrictWebArenaAnswer,
+  selectWebArenaSeniorFlows,
+  type WebArenaFlowExecutionArgs,
+  type WebArenaGradedFlowOutcome,
+  type WebArenaSuiteConfig,
+} from "./lib/webarena-runner.ts";
+export {
+  REDDIT_USER_ACCOUNT,
+  SHOPPING_ADMIN_ACCOUNT,
+  SHOPPING_CUSTOMER_ACCOUNT,
+  startWebArenaSiteCluster,
+  type RunningWebArenaSite,
+  type RunningWebArenaSiteCluster,
+  type StartWebArenaSiteClusterOptions,
+} from "./lib/webarena-sites/index.ts";
 export {
   defineCommand,
   runCli,

@@ -1,15 +1,17 @@
-// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/email.md, "Story: Read an email and its original attachment"
+// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/email.md, "Story: Write or reply and confirm before sending"
 import { Alert, BrowserDialog, BrowserDialogText, Button, CalendarEventRow, CalendarMonth, CalendarNav, CalendarWeekStrip, EmptyState, Input, MailAttachment, MailFolderNav, MailLink, MailMessageRow, PageHeading, PageText, RetryNotice, SearchField, SegmentedControl, Textarea } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { type ReactNode, useMemo, useState, useTransition } from "react";
 import type { Recurrence } from "../gen/app__calendar.ts";
+import { emptyContent, initial as initialMailbox, step as stepMailbox, worthPreserving, type DraftContent, type Mailbox } from "../gen/app__email.ts";
 import { type GraceAccount, type Setup, managedReadAccountId, mayChangeManaged, mayReadManaged, maySendManagedMail, skipsMonthsWithoutItsDay } from "../gen/app__setup.ts";
 import { actionableMailBody, inboxTrashVersion, keepMailDraft, localMailDraft, ManagedReads, type EventRow, type LocalMailDraft, type MailReply, type ManagedFolder, type ManagedSnapshot, type ManagedWrite, type AppointmentChange, type ReadView } from "./managedReads.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
-import { calendarGrid } from "./Calendar.tsx";
+import { calendarGrid } from "./calendarDisplay.ts";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
 import type { Navigation } from "../gen/app__calendarView.ts";
 import { webOrigin } from "./graceAccount.vibe";
+import { NoticeHost } from "./notices.vibe";
 import { senderName, useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
 
 const calendarDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -25,73 +27,170 @@ function start(event: EventRow) {
   return event.isAllDay ? "All day" : clock.format(new Date(event.startAt));
 }
 
+function draftContentOf(draft: LocalMailDraft): DraftContent {
+  return { ...emptyContent, to: draft.recipient, subject: draft.subject, body: draft.text };
+}
+
+function initManagedMailbox(accountId: string, email: string, saved: LocalMailDraft, open: boolean): Mailbox {
+  let box = stepMailbox(initialMailbox, { type: "connect", owner: accountId, provider: "google", account: email }, "MailUser");
+  box = stepMailbox(box, { type: "authorize", generation: box.generation, verified: true, readGranted: true, sendGranted: true }, "MailConnector");
+  const content = draftContentOf(saved);
+  if (saved.operationId && content.to !== "") {
+    box = stepMailbox(box, { type: "startDraft", reply: false }, "MailUser");
+    box = stepMailbox(box, { type: "editDraft", content }, "MailUser");
+    box = stepMailbox(box, { type: "reviewDraft" }, "MailUser");
+    box = stepMailbox(box, { type: "approveDraft", revision: box.revision }, "MailUser");
+    box = stepMailbox(box, { type: "sendDraft", operationId: saved.operationId, recipientValid: true, persisted: true }, "MailHost");
+    return stepMailbox(box, { type: "sendResult", operationId: saved.operationId, resultStatus: "SendUnknown", evidence: "", persisted: false }, "MailConnector");
+  }
+  if (open) {
+    box = stepMailbox(box, { type: "startDraft", reply: false }, "MailUser");
+    return stepMailbox(box, { type: "editDraft", content }, "MailUser");
+  }
+  if (saved.recipient !== "" || saved.subject !== "" || saved.text !== "") {
+    box = stepMailbox(box, { type: "startDraft", reply: false }, "MailUser");
+    box = stepMailbox(box, { type: "editDraft", content }, "MailUser");
+    if (worthPreserving(box)) {
+      box = stepMailbox(box, { type: "preserveDraft", draftId: "managed-draft" }, "MailUser");
+      return stepMailbox(box, { type: "draftStoreResult", draftId: box.draftId, revision: box.storedRevision, request: box.draftRequest, persisted: true }, "MailHost");
+    }
+    return stepMailbox(box, { type: "closeEmptyComposer" }, "MailUser");
+  }
+  return box;
+}
+
 function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
   accountId: string; email: string; grant: string; open?: boolean; onEditing?: (active: boolean) => Promise<void>; reply?: MailReply & { source: string };
 }) {
   const runtime = useRuntime();
   const envelope = reply ? { recipient: reply.recipient, subject: reply.subject } : { recipient: "", subject: "" };
-  const [draft, setDraft] = useState(() => {
+  const readSaved = () => {
     const saved = runtime.runSync(localMailDraft(accountId, email, reply?.source));
     return reply && !saved.operationId ? { ...saved, ...envelope } : saved;
-  });
-  const [step, setStep] = useState<"Inbox" | "Edit" | "Review" | "Uncertain" | "Sent">(draft.operationId ? "Uncertain" : open ? "Edit" : "Inbox");
+  };
+  const [initialSaved] = useState(readSaved);
+  const [mailbox, setMailbox] = useState<Mailbox>(() => initManagedMailbox(accountId, email, initialSaved, Boolean(open)));
+  const [approvedGrant, setApprovedGrant] = useState<string | undefined>(initialSaved.grant);
   const [pending, startTransition] = useTransition();
   const [saveFailed, setSaveFailed] = useState(false);
   const update = (patch: Partial<LocalMailDraft>) => {
-    const next = { ...draft, ...patch };
-    setDraft(next);
-    setSaveFailed(!Exit.isSuccess(runtime.runSyncExit(keepMailDraft(accountId, email, next, reply?.source))));
+    const nextDraft: LocalMailDraft = {
+      recipient: patch.recipient ?? mailbox.draft.to,
+      subject: patch.subject ?? mailbox.draft.subject,
+      text: patch.text ?? mailbox.draft.body,
+    };
+    const edited = stepMailbox(mailbox, { type: "editDraft", content: draftContentOf(nextDraft) }, "MailUser");
+    const persisted = Exit.isSuccess(runtime.runSyncExit(keepMailDraft(accountId, email, nextDraft, reply?.source)));
+    setSaveFailed(!persisted);
+    if (!persisted && worthPreserving(edited)) {
+      const saving = stepMailbox(edited, { type: "preserveDraft", draftId: edited.draftId || "managed-draft" }, "MailUser");
+      setMailbox(stepMailbox(saving, { type: "draftStoreResult", draftId: saving.draftId, revision: saving.storedRevision, request: saving.draftRequest, persisted: false }, "MailHost"));
+    } else {
+      setMailbox(edited);
+    }
+  };
+  const setNoticeReviewing = (reviewing: boolean) => {
+    runtime.runFork(Effect.flatMap(Effect.service(NoticeHost), (host) => host.setManagedReviewing(reviewing)));
   };
   const send = (checkOnly: boolean) => startTransition(async () => {
-    const approved = draft.operationId ? draft : { ...draft, grant, operationId: crypto.randomUUID() };
-    setDraft(approved);
-    const result = await runtime.runPromiseExit(Effect.flatMap(ManagedReads, (reads) => reads.sendMail({ accountId, email, grant, draft: approved, checkOnly, replyTo: reply?.source })));
+    let current = mailbox;
+    let opId = current.operationId;
+    let opGrant = approvedGrant;
+    if (!checkOnly) {
+      opId = current.operationId || crypto.randomUUID();
+      opGrant = grant;
+      const approved = stepMailbox(current, { type: "approveDraft", revision: current.revision }, "MailUser");
+      current = stepMailbox(approved, { type: "sendDraft", operationId: opId, recipientValid: true, persisted: true }, "MailHost");
+      setApprovedGrant(opGrant);
+      setMailbox(current);
+      setNoticeReviewing(true);
+    }
+    const payload: LocalMailDraft = {
+      recipient: current.draft.to,
+      subject: current.draft.subject,
+      text: current.draft.body,
+      operationId: opId,
+      grant: opGrant,
+    };
+    const result = await runtime.runPromiseExit(
+      Effect.flatMap(ManagedReads, (reads) => reads.sendMail({ accountId, email, grant, draft: payload, checkOnly, replyTo: reply?.source })),
+    );
+    setNoticeReviewing(false);
     if (Exit.isSuccess(result) && result.value) {
-      setDraft({ ...envelope, text: "" });
       await onEditing?.(false);
-      setStep("Sent");
-    } else setStep("Uncertain");
+      setApprovedGrant(undefined);
+      setMailbox((box) => stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "Sent", evidence: opId, persisted: true }, "MailConnector"));
+    } else {
+      setMailbox((box) => stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "SendUnknown", evidence: "", persisted: false }, "MailConnector"));
+    }
   });
   const edit = (opened: boolean) => startTransition(async () => {
     await onEditing?.(opened);
-    setStep(opened ? "Edit" : "Inbox");
+    if (opened) {
+      const saved = readSaved();
+      setMailbox((box) => {
+        const started = stepMailbox(box, { type: "startDraft", reply: false }, "MailUser");
+        return stepMailbox(started, { type: "editDraft", content: draftContentOf(saved) }, "MailUser");
+      });
+    } else {
+      setMailbox((box) => {
+        if (worthPreserving(box)) {
+          const saving = stepMailbox(box, { type: "preserveDraft", draftId: box.draftId || "managed-draft" }, "MailUser");
+          return stepMailbox(saving, { type: "draftStoreResult", draftId: saving.draftId, revision: saving.storedRevision, request: saving.draftRequest, persisted: true }, "MailHost");
+        }
+        return stepMailbox(box, { type: "closeEmptyComposer" }, "MailUser");
+      });
+    }
   });
-  if (step === "Inbox" || step === "Sent") return <div className="flex flex-col items-start gap-3">
-    {step === "Sent" && <PageText role="status">Gmail accepted your email.</PageText>}
-    <Button variant="prominent" size="pill" onClick={() => edit(true)}>
-      {draft.text || (!reply && (draft.recipient || draft.subject)) ? "Continue draft" : reply ? "Reply" : "New email"}
-    </Button>
-  </div>;
-  if (step === "Edit") return <form className="flex flex-col gap-3" onSubmit={(event) => {
+  if (!mailbox.composeVisible) {
+    const savedLocal = mailbox.sendStatus === "Sent" ? undefined : readSaved();
+    const hasDraft = mailbox.sendStatus !== "Sent" && (
+      mailbox.draft.body !== "" ||
+      (!reply && (mailbox.draft.to !== "" || mailbox.draft.subject !== "")) ||
+      Boolean(savedLocal && (savedLocal.text !== "" || (!reply && (savedLocal.recipient !== "" || savedLocal.subject !== ""))))
+    );
+    return <div className="flex flex-col items-start gap-3">
+      {mailbox.sendStatus === "Sent" && <PageText role="status">Gmail accepted your email.</PageText>}
+      <Button variant="prominent" size="pill" onClick={() => edit(true)}>
+        {hasDraft ? "Continue draft" : reply ? "Reply" : "New email"}
+      </Button>
+    </div>;
+  }
+  if (mailbox.sendStatus === "Composing") return <form className="flex flex-col gap-3" onSubmit={(event) => {
     event.preventDefault();
-    setStep("Review");
+    setNoticeReviewing(true);
+    setMailbox((box) => stepMailbox(box, { type: "reviewDraft" }, "MailUser"));
   }}>
     <PageHeading>{reply ? "Reply" : "New email"}</PageHeading>
-    {reply ? <><PageText>To {draft.recipient}</PageText><PageText>Subject {draft.subject || "No subject"}</PageText></> : <>
-    <label>To<Input type="email" required maxLength={254} value={draft.recipient} onChange={(event) => update({ recipient: event.target.value })} /></label>
-    <label>Subject<Input maxLength={120} value={draft.subject} onChange={(event) => update({ subject: event.target.value })} /></label>
+    {reply ? <><PageText>To {mailbox.draft.to}</PageText><PageText>Subject {mailbox.draft.subject || "No subject"}</PageText></> : <>
+    <label>To<Input type="email" required maxLength={254} value={mailbox.draft.to} onChange={(event) => update({ recipient: event.target.value })} /></label>
+    <label>Subject<Input maxLength={120} value={mailbox.draft.subject} onChange={(event) => update({ subject: event.target.value })} /></label>
     </>}
-    <label>Message<Textarea required maxLength={8192} value={draft.text}
+    <label>Message<Textarea required maxLength={8192} value={mailbox.draft.body}
       onChange={(event) => update({ text: event.target.value })} /></label>
-    {saveFailed && <RetryNotice role="alert">This browser couldn’t keep the draft.</RetryNotice>}
+    {(saveFailed || mailbox.draftStorage === "DraftStoreFailed") && <RetryNotice role="alert">This browser couldn’t keep the draft.</RetryNotice>}
     <div className="flex gap-3">
       <Button type="button" variant="tinted" size="pill" onClick={() => edit(false)}>Close draft</Button>
-      <Button type="submit" variant="prominent" size="pill" disabled={!draft.text.trim()}>Review email</Button>
+      <Button type="submit" variant="prominent" size="pill" disabled={!mailbox.draft.body.trim()}>Review email</Button>
     </div>
   </form>;
+  const reviewing = mailbox.sendStatus === "Reviewing" || mailbox.sendStatus === "Sending";
   return <section className="flex flex-col gap-3" aria-busy={pending || undefined}>
-    <PageHeading>{step === "Review" ? "Review your email" : "Check Sent in Gmail"}</PageHeading>
-    <PageText>To {draft.recipient}</PageText>
-    <PageText>Subject {draft.subject || "No subject"}</PageText>
-    <PageText className="whitespace-pre-wrap break-words">{draft.text}</PageText>
-    {step === "Review" ? (
+    <PageHeading>{reviewing ? "Review your email" : "Check Sent in Gmail"}</PageHeading>
+    <PageText>To {mailbox.draft.to}</PageText>
+    <PageText>Subject {mailbox.draft.subject || "No subject"}</PageText>
+    <PageText className="whitespace-pre-wrap break-words">{mailbox.draft.body}</PageText>
+    {reviewing ? (
       <div className="flex gap-3">
-        <Button variant="tinted" size="pill" disabled={pending} onClick={() => setStep("Edit")}>Edit draft</Button>
+        <Button variant="tinted" size="pill" disabled={pending} onClick={() => {
+          setNoticeReviewing(false);
+          setMailbox((box) => stepMailbox(box, { type: "editDraft", content: box.draft }, "MailUser"));
+        }}>Edit draft</Button>
         <Button variant="prominent" size="pill" loading={pending} onClick={() => send(false)}>Confirm and send</Button>
       </div>
     ) : <>
       <RetryNotice role="status">Grace couldn’t confirm whether Gmail accepted this email. Check Sent before sending another copy.</RetryNotice>
-      {draft.grant === grant && <Button variant="tinted" size="pill" loading={pending} onClick={() => send(true)}>Check send status</Button>}
+      {approvedGrant === grant && <Button variant="tinted" size="pill" loading={pending} onClick={() => send(true)}>Check send status</Button>}
     </>}
   </section>;
 }

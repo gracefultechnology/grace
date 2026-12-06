@@ -1,0 +1,59 @@
+// spec/kinds/agentAction.md, "Every agent action's sender is admitted by its transition's guard"; spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
+
+interface AgentActionInstance {
+  readonly name: string
+  readonly does: string
+  readonly as: string
+  readonly irreversible: boolean
+  readonly machine: { readonly spec: string }
+}
+
+type Sends<I extends AgentActionInstance, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
+
+effect function fileActionReceipt<
+  I extends AgentActionInstance,
+  Ev extends { readonly type: string },
+  Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>,
+>(
+  bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
+  proof: Proof,
+): Proof!! {
+  try Effect.orDie(Effect.try({ try: () => bound.receipt(bound.instance.name, proof), catch: (e) => e }))
+  return proof
+}
+
+export effect function dispatchAgentAction<
+  I extends AgentActionInstance,
+  Ev extends { readonly type: string },
+  Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>,
+  Failure,
+  Needs,
+>(
+  bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
+  event: Sends<I, Ev>,
+  by: Sender<I["as"]>,
+  send: (event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Failure!Needs,
+): Proof!Failure!Needs {
+  return try fileActionReceipt(bound, try send(event, by))
+}
+
+type UnownedAction = AgentActionInstance & { readonly as: "" }
+
+export const dispatchUnownedAgentAction = <I extends UnownedAction, Ev extends { readonly type: string }, Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>, Failure, Needs>(
+  bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
+  event: Sends<I, Ev>,
+  send: (event: Sends<I, Ev>) => Proof!Failure!Needs,
+): Proof!Failure!Needs => Effect.flatMap(send(event), (proof) => fileActionReceipt(bound, proof))
+
+export function workspaceStep<
+  I extends AgentActionInstance,
+  In,
+  Ev extends { readonly type: string },
+>(
+  bound: Bound<I, In, Ev, I["machine"]["spec"]>,
+  build: (type: I["does"]) => Sends<I, Ev>,
+): { readonly event: Sends<I, Ev>; readonly by: I["as"] } {
+  const { does, as: by } = bound.instance
+  return { event: build(does), by }
+}

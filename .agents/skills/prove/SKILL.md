@@ -76,10 +76,12 @@ a body.
 - Inside bodies: `assert`, `assert … by`, `calc`, `forall … ensures`, `if`,
   `match`, `var`, `reveal`, calls to lemmas, and the attributes `{:trigger}`
   and `{:induction}`.
-- Names from Dafny's standard library (`Std.…`) only as the generated code
-  writes them, such as `Std.Collections.Seq.Filter`: the library holds axioms,
-  and `dafny audit` does not report them in the unit. `ProofLib.<Name>` only
-  for what `vibestack/proof/lib.dfy` declares.
+- Of Dafny's standard library only `Std.Collections.Seq.Filter`, `FoldLeft`
+  and `All`, the names LemmaScript writes. The tools add those three to the
+  unit as the library declares them (`STD_SEQ` in `vibestack/prove.ts`),
+  verified there with the rest, and never load the library itself, whose
+  axioms a proof must not reach. `ProofLib.<Name>` only for what
+  `vibestack/proof/lib.dfy` declares.
 - Refused: block comments, `@`, any other attribute, character literals, NUL,
   anything but ASCII outside comments and strings, and the words that
   declare or trust something: `assume`, `expect`, `function`, `predicate`,
@@ -96,18 +98,11 @@ a body.
 
 **What a proof can call:**
 
-- `ProofLib.<Name>(...)` from `vibestack/proof/lib.dfy`, of which every unit that
-  has a proof file gets what the file calls and what that uses: `Filter` (a heap-free view of `Std.Collections.Seq.Filter`,
-  see below), `Distinct`, `DistinctBy`, and lemmas about filters
-  (`FilterNil`, `FilterCons`, `FilterAppend`, `FilterMember`, `FilterSubset`,
-  `FilterNone`, `FilterOne`, `FilterTwo`, `FilterCountOneIffUnique`,
-  `FilterDistinctCountOne`, `FilterKeepsDistinctBy`, `FilterLengthPointwise`,
-  `FilterPointwise`, `FilterSamePredicate`, `FilterImpLength`,
-  `FilterOfFilterLength`, `FilterOfFilterShorter`), distinctness and sets
-  (`DistinctByConcat`, `SubsetCard`) and folds (`FoldLeftAppend`,
-  `FoldLeftInflationary`, `FoldLeftAboveEach`, `FoldLeftMax`,
-  `FoldLeftPointwise`, `FoldLeftConcatEmpty`, `FoldLeftConcatMember`,
-  `FoldLeftConcatDistinctBy`, `FoldLeftDedupMember`, `FoldLeftDedupDistinct`).
+- `ProofLib.<Name>(...)` from `vibestack/proof/lib.dfy` (in a project,
+  `node_modules/vibestack/dist/proof/lib.dfy`): `Filter`, a heap-free view of
+  `Std.Collections.Seq.Filter` (see below), and lemmas about filters,
+  distinctness, sets and folds. A unit with a proof file gets what the file
+  calls and what that uses.
   Read the file for what each states. A lemma general enough for any project
   belongs there, with its proof; one about your spec belongs in your proof
   file.
@@ -122,8 +117,8 @@ a body.
   it imports are `<fn>_ensures`.)
 - The laws of the unit's [opaque functions](../../../SPEC.md#opaque-functions), assumed:
   `<law>_ensures(args)`.
-- The generated `_ensures` lemmas, and Dafny's standard library by the names
-  the generated code uses.
+- The generated `_ensures` lemmas, and `Std.Collections.Seq.Filter`,
+  `FoldLeft` and `All`.
 
 `step_ensures` gets a body from the tools that calls each transition's lemma;
 supply one to replace it.

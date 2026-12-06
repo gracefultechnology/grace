@@ -1,0 +1,13 @@
+// spec/app/conversation.md, "Cloud speech tokens and inference keys leave only to their cloud endpoints"
+import { declassifyToSpeechAuth, type SecretSpeechToken } from "../gen/app__conversation.effect.vibe"
+
+const SpeechHello = Schema.fromJsonString(Schema.Struct({
+  t: Schema.Literal("hello"),
+  token: Schema.String,
+  errorReasons: Schema.Literal(true),
+  extend: Schema.Literal(true),
+}))
+
+export function sendSpeechHello(socket: WebSocket, token: SecretSpeechToken): void {
+  socket.send(Schema.encodeSync(SpeechHello)({ t: "hello", token: declassifyToSpeechAuth(token), errorReasons: true, extend: true }))
+}

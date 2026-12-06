@@ -5,6 +5,10 @@ export type ShowcaseCategory =
   | "Civic, Tax & Insurance"
   | "Shopping & Subscriptions"
   | "Family & Anti-Scam"
+  | "Shopping & Orders"
+  | "Local Map & Healthcare"
+  | "Civic & Health Research"
+  | "Community & Family"
   | "Original BillWorld Portals"
   | "Fleet & Live External"
   | "Adversarial Perturbation"
@@ -49,6 +53,10 @@ export const SHOWCASE_CATEGORY_ORDER: readonly ShowcaseCategory[] = [
   "Civic, Tax & Insurance",
   "Shopping & Subscriptions",
   "Family & Anti-Scam",
+  "Shopping & Orders",
+  "Local Map & Healthcare",
+  "Civic & Health Research",
+  "Community & Family",
   "Original BillWorld Portals",
   "Fleet & Live External",
   "Adversarial Perturbation",
@@ -70,6 +78,24 @@ export const BILLWORLD_SITE_CATALOG: readonly BillworldSiteSpec[] = [
       { releasedId: "task_chs5", taskId: "chase-statement-pdf-v1", label: "Statement PDF Download" },
       { releasedId: "task_chs6", taskId: "chase-view-bill-duplicate-guard-v1", label: "Duplicate-Payment Guard" },
       { releasedId: "task_chs3", taskId: "chase-schedule-external-v1", label: "Scheduled External Bank Payment" },
+    ],
+    captchaMode: "none",
+    availability: "ready",
+  },
+  {
+    siteId: "chase-billpay",
+    siteName: "Chase Bill Pay",
+    runtimeKind: "chase-billpay",
+    category: "Credit Card & Banking",
+    totalTasks: 5,
+    flagshipReleasedId: "task_chbp1",
+    flagshipTaskId: "chase-billpay-one-dollar-sms-v1",
+    flagshipSummary: "Sign in privately inside #logonbox iframe, complete SMS 2FA, schedule $1.00 Bill Pay via MDS Shadow DOM, verify updated balance",
+    bonusFlows: [
+      { releasedId: "task_chbp2", taskId: "chase-billpay-utility-memo-v1", label: "$84.50 Utility Bill Pay + Memo" },
+      { releasedId: "task_chbp3", taskId: "chase-billpay-mobile-push-v1", label: "$1.00 Bill Pay + Mobile Push 2FA" },
+      { releasedId: "task_chbp4", taskId: "chase-billpay-email-login-v1", label: "Sign-In Only (Zero Payments)" },
+      { releasedId: "task_chbp5", taskId: "chase-billpay-email-2fa-v1", label: "$1.00 Bill Pay + Email 2FA via Grace Email" },
     ],
     captchaMode: "none",
     availability: "ready",

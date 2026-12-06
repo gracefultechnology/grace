@@ -6,7 +6,7 @@ import { FilesCard, type FilesCardProps } from "./FilesCard.tsx";
 import { HomeCalendarCard, type HomeCalendarCardProps } from "./HomeCalendarCard.tsx";
 import { HomeEmailCard, type HomeEmailCardProps } from "./HomeEmailCard.tsx";
 import { HomeGreeting } from "./HomeGreeting.tsx";
-import { showTurn, type Turning, turningOf, turnsFar } from "./LauncherCard.tsx";
+import { showTurn, type Turning, turningOf, turnsFar } from "./launcherTurn.ts";
 import { HomePager, type HomePagerProps } from "./HomePager.tsx";
 import { InternetCard, type InternetCardProps } from "./InternetCard.tsx";
 import { PasswordsCard, type PasswordsCardProps } from "./PasswordsCard.tsx";
@@ -24,8 +24,6 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   name?: string;
   /** The line under the greeting: "Here’s your day". */
   line?: string;
-  /** A notification at the top right, beside the greeting: a `Banner`. */
-  banner?: ReactNode;
   /** The Calendar card: today and the next events. */
   calendar: HomeCalendarCardProps;
   /** The Email card: the newest emails, or what waits for the internet. */
@@ -157,7 +155,7 @@ function paint({ cards }: Rail, full: boolean, shift: number) {
 
 /**
  * Home: the greeting, the launcher cards in one carousel that turns them away round its edges like the side of a drum,
- * the pager, and a banner when there is news. Each page shows two neighbouring sections and the next steps on by one:
+ * and the pager. Each page shows two neighbouring sections and the next steps on by one:
  * Calendar with Email and Internet, Email and Internet with Files, then Files with Passwords. Above Grace's compact
  * window the cards stand in narrow columns that slide flat, three to a page. With the keyboard up as well, only the
  * greeting stays. It lies under the rail, which is glass, so a card rolling off the left shows through it as it turns and fades
@@ -171,7 +169,7 @@ function paint({ cards }: Rail, full: boolean, shift: number) {
  * @design packages/design-system/design.md#glass
  * @design packages/design-system/design.md#screens
  */
-export function HomeScreen({ greeting, name, line, banner, calendar, email, internet, files, passwords, layout = "full", bottomInset = 0, page = "MainCards", onPageChange, pager, className, ...props }: HomeScreenProps) {
+export function HomeScreen({ greeting, name, line, calendar, email, internet, files, passwords, layout = "full", bottomInset = 0, page = "MainCards", onPageChange, pager, className, ...props }: HomeScreenProps) {
   const full = layout === "full";
   const compact = layout === "compact";
   const [measure, measured] = useSize<HTMLDivElement>();
@@ -297,7 +295,6 @@ export function HomeScreen({ greeting, name, line, banner, calendar, email, inte
     >
       <div className="absolute top-0 left-0" style={{ width: stageWidth, height: full ? STAGE.height : availableHeight / scale, transformOrigin: `${STAGE.rail}px 0`, scale: String(scale), translate: `${x}px 0` }}>
         {!compact && <HomeGreeting greeting={greeting} name={name} line={line} compact={!full} className={cn("absolute left-[182px]", full ? "top-[34px]" : "top-[22px]")} />}
-        {!compact && banner ? <div className="absolute top-4 right-5 left-[614px] z-[310]">{banner}</div> : null}
         {layout !== "greeting" && (
           <div
             key={passwords ? "cards-with-passwords" : "cards"}

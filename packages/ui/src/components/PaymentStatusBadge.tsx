@@ -1,35 +1,9 @@
 import type { ComponentProps } from "react";
 import { CalendarCheck, CircleCheck, CircleHelp, CircleX, Clock, Undo2, type LucideIcon } from "lucide-react";
 import { StatusTag, type TagTone } from "./StatusTag.tsx";
+import { paymentStatusLabels, type PaymentStatus, type PaymentStatusLabels } from "./taskLabels.ts";
 
-export type PaymentStatus = "unknown" | "pending" | "scheduled" | "accepted" | "completed" | "failed" | "returned";
-
-export type PaymentStatusLabels = Record<PaymentStatus, string> & {
-  reference: string;
-  name: string;
-};
-
-export const paymentStatusLabels: PaymentStatusLabels = {
-  unknown: "Not checked yet",
-  pending: "Waiting for the company",
-  scheduled: "Scheduled for {date}",
-  accepted: "Accepted by {company}",
-  completed: "Paid {date}",
-  failed: "Didn’t go through",
-  returned: "Returned",
-  reference: "Confirmation {reference}",
-  name: "Payment",
-};
-
-export const bookingStatusLabels: PaymentStatusLabels = {
-  ...paymentStatusLabels,
-  pending: "Waiting for {company} to confirm",
-  scheduled: "Booked for {date}",
-  accepted: "Request received by {company}",
-  completed: "Visit kept {date}",
-  returned: "Cancelled",
-  name: "Booking",
-};
+export type { PaymentStatus, PaymentStatusLabels };
 
 const statuses: Record<PaymentStatus, { icon: LucideIcon; tone: TagTone }> = {
   unknown: { icon: CircleHelp, tone: "warn" },

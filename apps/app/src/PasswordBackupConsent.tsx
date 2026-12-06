@@ -3,18 +3,11 @@ import { Button } from "@repo/ui";
 import { GraceSignInCode } from "./GraceSignInCode.tsx";
 import type { CodeProvider, CodeSignIn } from "./graceAccount.vibe";
 import { useState, useTransition } from "react";
-import { mayOfferBackupApproval } from "../gen/app__setup.ts";
+import { mayApprovePasswordBackup, mayOfferBackupApproval } from "../gen/app__setup.ts";
 import {
-  backupSignInProviders, cancelPasswordApproval, confirmPasswordApproval, noBackupSignInProviders, pendingPasswordApproval, signInForApproval, signInWithBackupCode,
+  cancelPasswordApproval, confirmPasswordApproval, noBackupSignInProviders, signInForApproval, signInWithBackupCode,
   type Approval, type ConsentResult, type SignedInAccount,
 } from "./passwordBackupConsent.vibe";
-
-export async function loadPendingPasswordBackupConsent() {
-  const { present, approval, account } = await pendingPasswordApproval();
-  if (!present) return undefined;
-  const providers = approval ? await backupSignInProviders() : undefined;
-  return { approval, account, providers };
-}
 
 const titles = {
   read: "Restore your passwords",
@@ -79,7 +72,8 @@ export function PasswordBackupConsent({ approval, account: originalAccount, prov
           )}
           {approval && account && offersApproval && status?.kind !== "returning" && (
             <Button variant="prominent" size="pill" disabled={pending} onClick={() => run(async () => {
-              setStatus(await confirmPasswordApproval(approval, account.id));
+              if (!mayApprovePasswordBackup(...gate, true)) return;
+              setStatus(await confirmPasswordApproval(approval, account.id, account.organizationId));
             })}>Approve</Button>
           )}
           {status?.kind === "returning" && (

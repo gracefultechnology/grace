@@ -10,12 +10,15 @@ import { type BrowserInput, type PrivateInboxVisit, canOpenPrivateVerificationAp
 import { type Browser as BrowserModel, type Load, type Tab, type TypedAddress, activeTab, addressDestination, overflowTabs, pageView, showsSecureIndicator, tabUrl, visibleTabs } from "../gen/app__browser.ts";
 import type { Workspace } from "../gen/app__workspace.ts";
 import { parseBrowserAddressInput } from "@elizaos/os-bridges";
-import { OverPage, PageArea, useWatch } from "./PageLayer.tsx";
+import { networkStepEvent } from "./noInternet.ts";
+import { OverPage, PageArea } from "./PageLayer.tsx";
+import { useWatch } from "./pageWatch.ts";
 import { watchInboxArrival } from "./inboxArrival.vibe";
 import { Part, type VerificationAppHandoff } from "./page.vibe";
-import { useDraft, usePageLayerSelector, usePasswordGuide, useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
+import { useAccounts, useDraft, useGraceHand, usePageLayerSelector, usePasswordGuide, useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
 import type { PrivateVerificationApp } from "./surfacePlugin.ts";
-import { WebsiteRequests, site } from "./WebsiteRequests.tsx";
+import { site } from "./origin.ts";
+import { WebsiteRequests } from "./WebsiteRequests.tsx";
 
 const tabStrip = Part.Strip();
 
@@ -66,6 +69,7 @@ function secureOrigin(address: string): string {
 type SignInHelpProps = {
   visit: PrivateInboxVisit;
   openVerificationApp: (app: PrivateVerificationApp) => Promise<VerificationAppHandoff>;
+  canOpenInbox: boolean;
   canWatch: boolean;
   openInbox: ((visit: PrivateInboxVisit) => void) | undefined;
   dismiss: () => void;
@@ -79,7 +83,7 @@ const arrivalMessages = {
   expired: "New mail watch ended.",
 };
 
-function SignInHelp({ visit, openVerificationApp, canWatch, openInbox, dismiss }: SignInHelpProps) {
+function SignInHelp({ visit, openVerificationApp, canOpenInbox, canWatch, openInbox, dismiss }: SignInHelpProps) {
   const runtime = useRuntime();
   const [handoff, setHandoff] = useState<VerificationAppHandoff | "opening">();
   const [arrival, setArrival] = useState<keyof typeof arrivalMessages>();
@@ -131,7 +135,7 @@ function SignInHelp({ visit, openVerificationApp, canWatch, openInbox, dismiss }
     <section ref={watchPanel} aria-label="Sign-in help" className="pointer-events-auto flex flex-col gap-2 bg-card px-4 py-2 text-body text-label-ink">
       <p>Choose a saved login from Android or type it on the website. Enter verification codes and submit only on the website that asked for them.</p>
       <div className="flex flex-wrap gap-2">
-        {canWatch && openInbox && <Button variant="tinted" size="pill" disabled={handoff === "opening"} onClick={() => {
+        {canOpenInbox && openInbox && <Button variant="tinted" size="pill" disabled={handoff === "opening"} onClick={() => {
           if (document.hidden) return;
           stop();
           dismiss();
@@ -183,6 +187,8 @@ function PrivateToolbar({ active, browser, device, edit, step, navigate, openVer
   const [draft, setDraft] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const inboxKey = useSetupSelector(selectPrivateInboxKey);
+  const { accounts } = useAccounts();
+  const hasLocalInbox = Boolean(accounts?.accounts.some((account) => account.use.mail));
   const selectHistory = useCallback((layer: PageLayer | undefined) => (layer ? historyFor(layer, active.id) : undefined), [active.id]);
   const history = usePageLayerSelector(selectHistory, sameHistory);
   const [help, setHelp] = useState<{ revision: number; loadVersion: number }>();
@@ -215,9 +221,9 @@ function PrivateToolbar({ active, browser, device, edit, step, navigate, openVer
         <AddressBar ref={fieldRef} value={draft ?? tabUrl(active)} secureAddress={showsSecureIndicator(browser, draft !== null) ? tabUrl(active) : undefined} label="Private website address" enterKeyHint="go" aria-invalid={notice !== undefined || undefined}
           notice={notice} onValueChange={(text) => { setDraft(text); setNotice(undefined); }} onSubmit={go} />
       </BrowserToolbar>
-      {currentHelp && openVerificationApp && <SignInHelp key={`${active.id}|${browser.revision}|${active.loadVersion}|${inboxKey}`}
+      {currentHelp && openVerificationApp && <SignInHelp key={`${active.id}|${browser.revision}|${active.loadVersion}|${inboxKey}|${hasLocalInbox}`}
         visit={{ tab: active.id, revision: browser.revision, loadVersion: active.loadVersion }}
-        openVerificationApp={openVerificationApp} canWatch={inboxKey !== ""} openInbox={openInbox}
+        openVerificationApp={openVerificationApp} canOpenInbox={inboxKey !== "" || hasLocalInbox} canWatch={inboxKey !== ""} openInbox={openInbox}
         dismiss={() => { setHelp(undefined); helpButtonRef.current?.focus(); }} />}
     </>
   );
@@ -230,6 +236,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const { workspace, can, send, current, closeBrowser, navigatePrivate, stepPrivate, openPrivateVerificationApp, opensWebsites } = useWorkspace();
   const browser = workspace?.browser;
   const active = browser && activeTab(browser);
+  const hand = useGraceHand();
   const [address, setAddress] = useDraft(browser?.editingAddress ? browser.addressDraft : active ? tabUrl(active) : "", browser?.editingAddress ?? false);
   const fieldRef = useRef<HTMLInputElement>(null);
   const [listingTabs, setListingTabs] = useState(false);
@@ -257,7 +264,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
     const now = current();
     if (pageShows(now.device, now.assistant) && canWatchPrivateInbox(now.browser, visit)) void send(email);
   };
-  const fixWifi = { type: "chooseSettingsPage", page: "NetworkSettings" } as const;
+  const networkEvent = networkStepEvent(workspace.device.connectivity);
   const secureAddress = showsSecureIndicator(browser, false) ? activeUrl : undefined;
   const failure = failures[active.load];
   const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
@@ -280,7 +287,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
         <BrowserToolbar className="pointer-events-auto" canGoBack={offered({ tag: "Back" })} canGoForward={offered({ tag: "Forward" })} canGo={offered(going)}
           reloadable={activeUrl !== ""} onReload={() => edit({ tag: "Reload" })}
           onBack={() => edit({ tag: "Back" })} onForward={() => edit({ tag: "Forward" })} goLabel={goWord} onGo={go}>
-          <AddressBar ref={fieldRef} value={address} secureAddress={secureAddress} enterKeyHint="go" aria-invalid={browser.emptyAddressNotice || undefined} notice={browser.emptyAddressNotice ? emptyAddress : fillNotice}
+          <AddressBar ref={fieldRef} value={hand?.typed ?? address} guided={hand?.typed !== undefined} secureAddress={secureAddress} enterKeyHint="go" aria-invalid={browser.emptyAddressNotice || undefined} notice={browser.emptyAddressNotice ? emptyAddress : fillNotice}
             onValueChange={(text) => {
               const input: BrowserInput = { tag: "EditAddress", text };
               if (offered(input)) { setAddress(text); void send({ type: "changePage", browserInput: input }); }
@@ -293,8 +300,8 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       {browser.emptyAddressNotice && <OverPage className="absolute inset-x-0 top-0 h-20" />}
       {view === "OfflinePage" && (
         <OverPage className="absolute inset-0 overflow-hidden rounded-b-window">
-          <BrowserPageState kind="offline" labels={{ offline: "You’re offline" }} message="Websites need the internet. Grace can help you reconnect."
-            onFixWifi={can(fixWifi) ? () => void send(fixWifi) : undefined} />
+          <BrowserPageState kind={workspace.device.connectivity === "WifiOnly" ? "noInternet" : "offline"} labels={{ offline: "You’re offline" }} message="Websites need the internet."
+            onConnect={can(networkEvent) ? () => void send(networkEvent) : undefined} onGetHelp={can(networkEvent) ? () => void send(networkEvent) : undefined} />
         </OverPage>
       )}
       {view === "NewTabView" && (
@@ -307,14 +314,20 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       )}
       {view === "FailureView" && failure !== undefined && (
         <OverPage className="absolute inset-0 overflow-hidden rounded-b-window">
-          <BrowserPageState kind="failed"
-            labels={{ failed: () => privateFailure ? "Private sign-in couldn’t open" : failure }}
-            message={privateFailure ? "Check your internet connection. If it still won’t open, update Android System WebView in the Play Store."
-              : !opensWebsites && active.load === "LoadFailed" ? "Websites open in Grace on the tablet. Here Grace opens only pages served from this computer." : undefined}
-            onRetry={() => edit({ tag: "Reload" })} />
+          {active.load === "SecurityBlocked" ? (
+            <BrowserPageState kind="blocked"
+              labels={{ blocked: failure }}
+              onBack={offered({ tag: "Back" }) ? () => edit({ tag: "Back" }) : undefined} />
+          ) : (
+            <BrowserPageState kind="failed"
+              labels={{ failed: () => privateFailure ? "Private sign-in couldn’t open" : failure }}
+              message={privateFailure ? "Check your internet connection. If it still won’t open, update Android System WebView in the Play Store."
+                : !opensWebsites && active.load === "LoadFailed" ? "Websites open in Grace on the tablet. Here Grace opens only pages served from this computer." : undefined}
+              onRetry={() => edit({ tag: "Reload" })} />
+          )}
         </OverPage>
       )}
-      {!active.manualSignIn && <WebsiteRequests />}
+      <WebsiteRequests manualSignIn={active.manualSignIn} />
     </BrowserWindow>
   );
 }

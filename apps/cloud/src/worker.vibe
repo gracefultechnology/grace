@@ -1,38 +1,314 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
 // spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"
+// spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway"; spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"
 import { cachedGraceReadOnlyCloudWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
+import { ManagedRuntime } from "effect"
 import { HttpServerResponse } from "effect/http"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import {
+  type CloudActor, type Event, type RefreshCookieClaim, type RouteParam, type SecretCacheToken,
+  type SecretRefreshToken, type SecretSessionToken, type SessionCookieClaim, type ValidPathSegment,
+  type ValidRefreshToken, type ValidSessionToken, type ValidUuidParam, type admits,
+  Machine, Rejected, Schemas, androidCallbackRoute, androidFilesImportRoute, assetLinksRoute,
+  authDeviceAuthorizeRoute, authEmailSendRoute, authEmailVerifyRoute, authGoogleStartRoute,
+  authLogoutRoute, authProvidersRoute, authRefreshRoute, authSessionRoute, authSmsSendRoute,
+  authSmsVerifyRoute, billingLimitsRoute, calendarRemindersDeviceReadRoute,
+  calendarRemindersDeviceWriteRoute, chatCompletionsRoute, decisionsRoute,
+  declassifyCacheTokenPresent, declassifyRefreshPresent, declassifySessionPresent, decodeEvent,
+  filesScopeRoute, googleAccountsRoute, googleAttachmentsDeviceRoute, googleCalendarChangeRoute,
+  googleCalendarEventCreateRoute, googleCalendarEventDeleteRoute, googleCalendarEventReadRoute,
+  googleCalendarEventUpdateRoute, googleCalendarEventsRoute, googleCalendarFeedRoute,
+  googleCalendarReminderEventRoute, googleCalendarReminderRoute, googleCalendarSeriesRoute,
+  googleConnectCallbackRoute, googleConnectInitiateRoute, googleConnectNativeRoute,
+  googleDisconnectRoute, googleGmailAttachmentRoute, googleGmailContactsRoute,
+  googleGmailDraftDeleteRoute, googleGmailDraftsCreateRoute, googleGmailInboxArrivalRoute,
+  googleGmailInboxAttachmentRoute, googleGmailInboxCapabilitiesRoute, googleGmailInboxDraftRoute,
+  googleGmailInboxDraftsRoute, googleGmailInboxOperationDispatchRoute,
+  googleGmailInboxOperationRoute, googleGmailInboxOperationsRoute, googleGmailInboxThreadRoute,
+  googleGmailReadRoute, googleGmailSearchRoute, googleGmailSendRoute, googleGmailSendStatusRoute,
+  googleGmailTrashRoute, googleGmailTriageRoute, googleStatusRoute, healthRoute,
+  machine as cloudMachine, mobileAuthAckRoute, mobileConfigRoute, mobileGoogleAuthRoute,
+  passwordApproveRoute, passwordBackupRoute, providerCalendarEventCreateRoute,
+  providerCalendarEventDeleteRoute, providerCalendarEventReadRoute,
+  providerCalendarEventUpdateRoute, providerCalendarFeedRoute, providerConnectionOtherRoute,
+  providerConnectionSessionCreateRoute, providerConnectionSessionDeleteRoute,
+  providerConnectionSessionReadRoute, providerMailAccountsRoute, providerMailContactsRoute,
+  providerMailDraftDeleteRoute, providerMailDraftsCreateRoute, providerMailInboxAttachmentRoute,
+  providerMailInboxDraftRoute, providerMailInboxDraftsRoute,
+  providerMailInboxOperationDispatchRoute, providerMailInboxOperationRoute,
+  providerMailInboxOperationsRoute, providerMailSearchRoute, speechConsentRoute, speechRevokeRoute,
+  speechSessionRoute, speechWsRoute, stripeWebhookRoute, subscriptionCheckoutRoute,
+  subscriptionPlansRoute, subscriptionPortalRoute, subscriptionRedeemRoute, userProfileRoute, validPathSegment,
+  validRefreshToken, validSessionToken, validUuidParam,
+} from "../gen/cloud.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+import { bindInferenceCache } from "./cache.egress.vibe"
+import { type Endpoint, NotThisSender, matchesEndpoint, route } from "./kinds/endpoint.vibe"
+import { sessionScopeDigest, withSessionBearer } from "./session.egress.vibe"
 import { forwardedRequest, isReturnTemplate, stripeWebhookRequest } from "./workerRequest.ts"
 
-type GraceCloud = CloudBindings & {
+export type GraceCloud = CloudBindings & {
   ASSETS?: { fetch(request: Request): Promise<Response> }
   INFERENCE_CACHE_REST_URL?: string
   INFERENCE_CACHE_REST_TOKEN?: string
 }
-const sessionCookie = "__Host-eliza-session="
-const sessionToken = /^eliza_session_[A-Za-z0-9_-]{43}$/
-const hostedSessionRoutes: ReadonlySet<string> = new Set<`${"GET" | "POST"} /${string}`>([
-  "GET /api/v1/billing/limits",
-  "POST /api/v1/chat/completions",
-  "POST /api/v1/subscription/redeem",
-  "POST /api/v1/subscriptions/checkout",
-  "POST /api/v1/subscriptions/portal",
-  "POST /api/v1/voice/speech/consent",
-  "POST /api/v1/voice/speech/session",
-])
-const hostedSpeechRevoke = /^POST \/api\/v1\/voice\/speech\/session\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/revoke$/
 
-function browserSessionCookie(request: Request): string | undefined {
-  const cookies = (request.headers.get("cookie") ?? "").split(";").map((part) => part.trim()).filter((part) => part.startsWith(sessionCookie))
-  return cookies.length === 1 ? cookies[0] : undefined
+const sessionCookie = "__Host-eliza-session="
+const refreshCookie = "__Host-eliza-refresh="
+const sessionTokenFormat = /^eliza_session_[A-Za-z0-9_-]{43}$/
+const safeCookieChars = /^[!#$%&'()*+\-./0-9:<=>?@A-Z[\]^_`a-z{|}~]+$/
+const uuidFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const bearerHeaderFormat = /^Bearer\s+[A-Za-z0-9._~+/=-]+$/i
+
+const publicReadOnlyEndpoints = [
+  healthRoute.instance,
+  assetLinksRoute.instance,
+  androidCallbackRoute.instance,
+  passwordApproveRoute.instance,
+  androidFilesImportRoute.instance,
+  authProvidersRoute.instance,
+  authSessionRoute.instance,
+  authGoogleStartRoute.instance,
+  mobileConfigRoute.instance,
+  speechWsRoute.instance,
+  googleConnectCallbackRoute.instance,
+] as const
+
+const sessionReadOnlyEndpoints = [
+  filesScopeRoute.instance,
+  userProfileRoute.instance,
+  billingLimitsRoute.instance,
+  subscriptionPlansRoute.instance,
+  calendarRemindersDeviceReadRoute.instance,
+  googleAttachmentsDeviceRoute.instance,
+  googleStatusRoute.instance,
+  googleAccountsRoute.instance,
+  googleGmailInboxArrivalRoute.instance,
+  googleGmailInboxCapabilitiesRoute.instance,
+  googleGmailInboxThreadRoute.instance,
+  googleGmailInboxAttachmentRoute.instance,
+  googleGmailInboxDraftsRoute.instance,
+  googleGmailInboxDraftRoute.instance,
+  googleGmailInboxOperationRoute.instance,
+  googleGmailTriageRoute.instance,
+  googleGmailSearchRoute.instance,
+  googleGmailContactsRoute.instance,
+  googleGmailReadRoute.instance,
+  googleGmailAttachmentRoute.instance,
+  googleGmailSendStatusRoute.instance,
+  googleCalendarFeedRoute.instance,
+  googleCalendarEventsRoute.instance,
+  googleCalendarEventReadRoute.instance,
+  googleCalendarSeriesRoute.instance,
+  googleCalendarReminderEventRoute.instance,
+  providerConnectionSessionReadRoute.instance,
+  providerMailAccountsRoute.instance,
+  providerMailSearchRoute.instance,
+  providerMailContactsRoute.instance,
+  providerMailInboxDraftsRoute.instance,
+  providerMailInboxDraftRoute.instance,
+  providerMailInboxAttachmentRoute.instance,
+  providerMailInboxOperationRoute.instance,
+  providerCalendarFeedRoute.instance,
+  providerCalendarEventReadRoute.instance,
+] as const
+
+export const readOnlyEndpoints = [
+  ...publicReadOnlyEndpoints,
+  ...sessionReadOnlyEndpoints,
+] as const
+
+effect function sendGatewayEvent<E extends Event>(event: E, by: Sender<(typeof admits)[E["type"]][number]>) {
+  return try (try Machine).send(event, by)
+}
+
+const signedInBrowserRoutes = [
+  route(chatCompletionsRoute, decodeEvent, sendGatewayEvent),
+  route(subscriptionRedeemRoute, decodeEvent, sendGatewayEvent),
+  route(subscriptionCheckoutRoute, decodeEvent, sendGatewayEvent),
+  route(subscriptionPortalRoute, decodeEvent, sendGatewayEvent),
+  route(speechConsentRoute, decodeEvent, sendGatewayEvent),
+  route(speechSessionRoute, decodeEvent, sendGatewayEvent),
+  route(speechRevokeRoute, decodeEvent, sendGatewayEvent),
+  route(authRefreshRoute, decodeEvent, sendGatewayEvent),
+  route(authLogoutRoute, decodeEvent, sendGatewayEvent),
+  route(authDeviceAuthorizeRoute, decodeEvent, sendGatewayEvent),
+  route(passwordBackupRoute, decodeEvent, sendGatewayEvent),
+  route(googleConnectInitiateRoute, decodeEvent, sendGatewayEvent),
+  route(googleConnectNativeRoute, decodeEvent, sendGatewayEvent),
+  route(googleDisconnectRoute, decodeEvent, sendGatewayEvent),
+  route(googleGmailTrashRoute, decodeEvent, sendGatewayEvent),
+  route(googleGmailSendRoute, decodeEvent, sendGatewayEvent),
+  route(googleGmailInboxOperationsRoute, decodeEvent, sendGatewayEvent),
+  route(googleGmailInboxOperationDispatchRoute, decodeEvent, sendGatewayEvent),
+  route(googleGmailDraftsCreateRoute, decodeEvent, sendGatewayEvent),
+  route(googleGmailDraftDeleteRoute, decodeEvent, sendGatewayEvent),
+  route(googleCalendarChangeRoute, decodeEvent, sendGatewayEvent),
+  route(googleCalendarReminderRoute, decodeEvent, sendGatewayEvent),
+  route(calendarRemindersDeviceWriteRoute, decodeEvent, sendGatewayEvent),
+  route(googleCalendarEventCreateRoute, decodeEvent, sendGatewayEvent),
+  route(googleCalendarEventUpdateRoute, decodeEvent, sendGatewayEvent),
+  route(googleCalendarEventDeleteRoute, decodeEvent, sendGatewayEvent),
+  route(providerConnectionSessionCreateRoute, decodeEvent, sendGatewayEvent),
+  route(providerConnectionSessionDeleteRoute, decodeEvent, sendGatewayEvent),
+  route(providerConnectionOtherRoute, decodeEvent, sendGatewayEvent),
+  route(providerMailInboxOperationsRoute, decodeEvent, sendGatewayEvent),
+  route(providerMailInboxOperationDispatchRoute, decodeEvent, sendGatewayEvent),
+  route(providerMailDraftsCreateRoute, decodeEvent, sendGatewayEvent),
+  route(providerMailDraftDeleteRoute, decodeEvent, sendGatewayEvent),
+  route(providerCalendarEventCreateRoute, decodeEvent, sendGatewayEvent),
+  route(providerCalendarEventUpdateRoute, decodeEvent, sendGatewayEvent),
+  route(providerCalendarEventDeleteRoute, decodeEvent, sendGatewayEvent),
+  route(decisionsRoute, decodeEvent, sendGatewayEvent),
+] as const
+
+const hostedSessionEndpoints: readonly Endpoint[] = [
+  ...sessionReadOnlyEndpoints,
+  ...signedInBrowserRoutes.map((candidate) => candidate.endpoint),
+]
+
+export const gatewayRoutes = [
+  ...signedInBrowserRoutes,
+  route(authEmailSendRoute, decodeEvent, sendGatewayEvent),
+  route(authEmailVerifyRoute, decodeEvent, sendGatewayEvent),
+  route(authSmsSendRoute, decodeEvent, sendGatewayEvent),
+  route(authSmsVerifyRoute, decodeEvent, sendGatewayEvent),
+  route(mobileGoogleAuthRoute, decodeEvent, sendGatewayEvent),
+  route(mobileAuthAckRoute, decodeEvent, sendGatewayEvent),
+  route(stripeWebhookRoute, decodeEvent, sendGatewayEvent),
+] as const
+
+export error NoGatewayRoute { method: string; path: string }
+
+function checkRouteParam(value: string, requireUuid: boolean): ValidUuidParam | ValidPathSegment | undefined {
+  const param: RouteParam = {
+    value,
+    length: value.length,
+    hasSlash: value.includes("/"),
+    uuidFormat: uuidFormat.test(value),
+  }
+  if (requireUuid) return validUuidParam(param) ? param : undefined
+  return validPathSegment(param) ? param : undefined
+}
+
+export function validateGatewayParam(name: string, value: string, endpoint: Endpoint): boolean {
+  const requireUuid = endpoint.path === speechRevokeRoute.instance.path && name === "id"
+  return checkRouteParam(value, requireUuid) !== undefined
+}
+
+export effect function admitGatewayRoute(method: string, pathname: string, actor: CloudActor) {
+  const by = sentBy(actor)
+  for (const candidate of gatewayRoutes) {
+    if (matchesEndpoint(candidate.endpoint, method, pathname, validateGatewayParam)) {
+      return try candidate.answer(by)
+    }
+  }
+  throw new NoGatewayRoute({ method, path: pathname })
+}
+
+const sampleSessionId = "00000000-0000-4000-8000-000000000001"
+const sampleProvider = "outlook"
+const materializePath = (pattern: string) =>
+  pattern.replace(":id", sampleSessionId).replace(":provider", sampleProvider).replace(":slug", sampleProvider)
+
+const routeForEvent = new Map<Event["type"], { readonly method: string; readonly path: string }>(
+  gatewayRoutes.map((candidate) => [
+    candidate.endpoint.does,
+    { method: candidate.endpoint.method.toUpperCase(), path: materializePath(candidate.endpoint.path) },
+  ]),
+)
+
+export const gatewayMachineLayer = cloudMachine()
+
+export effect function readGateway() {
+  return try (try Machine).get()
+}
+
+export effect function routeTargetForEvent(raw: unknown) {
+  const event = try decodeEvent(raw)
+  const target = routeForEvent.get(event.type)
+  if (target === undefined) throw new NoGatewayRoute({ method: "POST", path: event.type })
+  return target
+}
+
+export effect function receiveGateway(raw: unknown, actor: CloudActor) {
+  const target = try routeTargetForEvent(raw)
+  const { proof, receipt } = try admitGatewayRoute(target.method, target.path, actor)
+  return { state: proof, receipts: [receipt] as const }
+}
+
+function cookieEntries(request: Request, prefix: string): readonly string[] {
+  return (request.headers.get("cookie") ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(prefix))
+    .map((part) => part.slice(prefix.length))
+}
+
+function checkSessionClaim(entries: readonly string[]): { readonly claim: ValidSessionToken; readonly raw: string } | undefined {
+  const raw = entries[0] ?? ""
+  const claim: SessionCookieClaim = {
+    cookieCount: entries.length,
+    hasSessionPrefix: raw.startsWith("eliza_session_"),
+    tokenLength: raw.length,
+    safeChars: safeCookieChars.test(raw),
+    sessionFormat: sessionTokenFormat.test(raw),
+  }
+  return validSessionToken(claim) ? { claim, raw } : undefined
+}
+
+function checkRefreshClaim(entries: readonly string[]): { readonly claim: ValidRefreshToken; readonly raw: string } | undefined {
+  const raw = entries[0] ?? ""
+  const claim: RefreshCookieClaim = {
+    cookieCount: entries.length,
+    tokenLength: raw.length,
+    safeChars: safeCookieChars.test(raw),
+  }
+  return validRefreshToken(claim) ? { claim, raw } : undefined
+}
+
+function browserSessionToken(request: Request): SecretSessionToken | undefined {
+  const checked = checkSessionClaim(cookieEntries(request, sessionCookie))
+  if (checked === undefined) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretSessionToken)(checked.raw))
+  return decoded !== undefined && declassifySessionPresent(decoded) ? decoded : undefined
+}
+
+function browserRefreshToken(request: Request): SecretRefreshToken | undefined {
+  const checked = checkRefreshClaim(cookieEntries(request, refreshCookie))
+  if (checked === undefined) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretRefreshToken)(checked.raw))
+  return decoded !== undefined && declassifyRefreshPresent(decoded) ? decoded : undefined
+}
+
+function hasValidAuthorizationHeader(request: Request): boolean {
+  const header = (request.headers.get("authorization") ?? "").trim()
+  return bearerHeaderFormat.test(header)
+}
+
+function hasStripeSignatureHeader(request: Request): boolean {
+  return (request.headers.get("stripe-signature") ?? "").trim() !== ""
+}
+
+export function requestActor(request: Request): CloudActor {
+  if (hasStripeSignatureHeader(request)) return "StripeWebhookSender"
+  if (hasValidAuthorizationHeader(request) || browserSessionToken(request) !== undefined || browserRefreshToken(request) !== undefined) {
+    return "SignedInBrowser"
+  }
+  return "PublicCaller"
+}
+
+function parseCacheToken(raw: string | undefined): SecretCacheToken | undefined {
+  if (raw === undefined) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretCacheToken)(raw))
+  return decoded !== undefined && declassifyCacheTokenPresent(decoded) ? decoded : undefined
 }
 
 export function hostedSessionRequest(request: Request, url: URL, webOrigin: string): Request {
   if (request.headers.get("origin") !== webOrigin || request.headers.has("authorization")) return request
-  const route = `${request.method} ${url.pathname}`
-  if (!hostedSessionRoutes.has(route) && !hostedSpeechRevoke.test(route)) return request
-  const session = browserSessionCookie(request)?.slice(sessionCookie.length)
-  return session !== undefined && sessionToken.test(session) ? forwardedRequest(request, "authorization", `Bearer ${session}`) : request
+  if (!hostedSessionEndpoints.some((endpoint) => matchesEndpoint(endpoint, request.method, url.pathname, validateGatewayParam))) return request
+  const token = browserSessionToken(request)
+  return token !== undefined ? withSessionBearer(request, token) : request
 }
 
 effect function scopeDigest(parts: readonly string[]) {
@@ -46,36 +322,62 @@ function scopeResponse(status: number, payload: unknown) {
 }
 
 const cloud = cachedGraceReadOnlyCloudWorker<GraceCloud>(async (request, _env, db, account) => {
-  if (new URL(request.url).pathname !== "/api/product/files/scope" || request.method !== "GET") return scopeResponse(404, { error: "not_found" })
-  const credential = browserSessionCookie(request)
-  if (credential === undefined) return scopeResponse(401, { error: "authentication_required" })
+  const pathname = new URL(request.url).pathname
+  if (!matchesEndpoint(filesScopeRoute.instance, request.method, pathname, validateGatewayParam)) return scopeResponse(404, { error: "not_found" })
+  const token = browserSessionToken(request)
+  if (token === undefined) return scopeResponse(401, { error: "authentication_required" })
   const result = await db.query<{ organization_id: string }>("SELECT organization_id FROM accounts WHERE key = $1 AND status = 'active'", [account])
   const organization = result.rows[0]?.organization_id
   if (!organization) return scopeResponse(401, { error: "authentication_required" })
   return runPromise(effect {
     provide Digest.layerWebCrypto {
       const owner = try scopeDigest(["grace/files/owner", account, organization])
-      const session = try scopeDigest(["grace/files/session", owner, credential])
+      const session = try sessionScopeDigest(owner, sessionCookie, token)
       return scopeResponse(200, { accountId: account, owner, session })
     }
   })
 })
 
-const worker = {
-  scheduled: cloud.scheduled,
-  async fetch(request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) {
-    const url = new URL(request.url)
-    if (url.origin === env.WEB_ORIGIN && url.pathname === "/.well-known/assetlinks.json" && request.method === "GET") return nativeAssetLinks(env)
-    if ((url.origin === env.WEB_ORIGIN || url.origin === env.PUBLIC_API_ORIGIN) && isReturnTemplate(url.pathname))
-      return HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 404 }))
-    if (url.origin === env.WEB_ORIGIN && url.pathname === "/android/auth/callback" && (request.method === "GET" || request.method === "HEAD")) {
-      return cloud.fetch(forwardedRequest(request, "x-forwarded-host", url.host), env, lifetime)
+function isReadOnlyApiRoute(method: string, pathname: string): boolean {
+  const normalizedMethod = method.toUpperCase() === "HEAD" ? "GET" : method
+  return readOnlyEndpoints.some((endpoint) => matchesEndpoint(endpoint, normalizedMethod, pathname, validateGatewayParam))
+}
+
+export type UpstreamFetch = (request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) => Promise<Response>
+
+export type GatewayFetchOutcome = {
+  readonly response: Response
+  readonly receipts: readonly Receipt<"cloud", string, Event["type"]>[]
+}
+
+export effect function handleGatewayRequest(
+  request: Request,
+  env: GraceCloud,
+  upstream: UpstreamFetch = cloud.fetch,
+  lifetime?: Parameters<typeof cloud.fetch>[2],
+): GatewayFetchOutcome!unknown!Machine {
+  const url = new URL(request.url)
+  const webMethod = request.method.toUpperCase() === "HEAD" ? "GET" : request.method
+  if (url.origin === env.WEB_ORIGIN && matchesEndpoint(assetLinksRoute.instance, request.method, url.pathname, validateGatewayParam)) {
+    return { response: nativeAssetLinks(env), receipts: [] }
+  }
+  if ((url.origin === env.WEB_ORIGIN || url.origin === env.PUBLIC_API_ORIGIN) && (try Effect.try(() => isReturnTemplate(url.pathname)))) {
+    return { response: HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 404 })), receipts: [] }
+  }
+  if (url.origin === env.WEB_ORIGIN && matchesEndpoint(androidCallbackRoute.instance, webMethod, url.pathname, validateGatewayParam)) {
+    const forwardedCallback = try Effect.try(() => forwardedRequest(request, "x-forwarded-host", url.host))
+    const response = try promise(() => upstream(forwardedCallback, env, lifetime))
+    return { response, receipts: [] }
+  }
+  if (url.origin === env.WEB_ORIGIN && env.ASSETS && !url.pathname.startsWith("/api/")) {
+    const assets = env.ASSETS
+    const page = try promise(() => assets.fetch(request))
+    if (!matchesEndpoint(passwordApproveRoute.instance, webMethod, url.pathname, validateGatewayParam)) {
+      return { response: page, receipts: [] }
     }
-    if (url.origin === env.WEB_ORIGIN && env.ASSETS && !url.pathname.startsWith("/api/")) {
-      const page = await env.ASSETS.fetch(request)
-      if (url.pathname !== "/android/passwords/approve") return page
-      const response = HttpServerResponse.fromWeb(page)
-      return HttpServerResponse.toWeb(HttpServerResponse.setHeaders(response, {
+    const response = HttpServerResponse.fromWeb(page)
+    return {
+      response: HttpServerResponse.toWeb(HttpServerResponse.setHeaders(response, {
         "content-security-policy": [
           "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "img-src 'self'",
           `connect-src 'self' ${new URL(env.PUBLIC_API_ORIGIN).origin}`, "base-uri 'none'",
@@ -83,22 +385,74 @@ const worker = {
         ].join("; "),
         "referrer-policy": "no-referrer",
         "cache-control": "no-store, no-transform",
-      }))
+      })),
+      receipts: [],
     }
-    if (url.origin !== env.PUBLIC_API_ORIGIN) return HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 404 }))
-    const forwarded = request.headers.has("x-forwarded-host") ? forwardedRequest(request, "x-forwarded-host", url.host) : request
-    return cloud.fetch(stripeWebhookRequest(hostedSessionRequest(forwarded, url, env.WEB_ORIGIN), url), env, lifetime)
+  }
+  if (url.origin !== env.PUBLIC_API_ORIGIN) {
+    return { response: HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 404 })), receipts: [] }
+  }
+  const forwarded = request.headers.has("x-forwarded-host")
+    ? try Effect.try(() => forwardedRequest(request, "x-forwarded-host", url.host))
+    : request
+  const prepared = hostedSessionRequest(forwarded, url, env.WEB_ORIGIN)
+  if (isReadOnlyApiRoute(prepared.method, url.pathname)) {
+    const response = try promise(() => upstream(prepared, env, lifetime))
+    return { response, receipts: [] }
+  }
+  const actor = requestActor(prepared)
+  const admitted = (effect {
+    const result = try admitGatewayRoute(prepared.method, url.pathname, actor)
+    return { ok: true as const, receipt: result.receipt }
+  }) catch (error) => {
+    if (error instanceof NotThisSender) {
+      return {
+        ok: false as const,
+        response: error.as === "SignedInBrowser" && actor === "PublicCaller"
+          ? scopeResponse(401, { error: "authentication_required" })
+          : scopeResponse(403, { error: "forbidden" }),
+      }
+    }
+    if (error instanceof Rejected) {
+      return { ok: false as const, response: scopeResponse(409, { error: "conflict" }) }
+    }
+    return { ok: false as const, response: scopeResponse(404, { error: "not_found" }) }
+  }
+  if (!admitted.ok) {
+    return { response: admitted.response, receipts: [] }
+  }
+  const response = try promise(() => upstream(stripeWebhookRequest(prepared, url), env, lifetime))
+  return { response, receipts: [admitted.receipt] }
+}
+
+export function createGatewayWorker(upstream: UpstreamFetch = cloud.fetch) {
+  const runtime = ManagedRuntime.make(gatewayMachineLayer)
+  return {
+    scheduled: cloud.scheduled,
+    async fetch(request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) {
+      const outcome = await runtime.runPromise(handleGatewayRequest(request, env, upstream, lifetime))
+      return outcome.response
+    },
+    readState() {
+      return runtime.runPromise(readGateway())
+    },
+    dispose() {
+      return runtime.dispose()
+    },
   }
 }
+
+const worker = createGatewayWorker()
 
 export function hostedWorker(profile: string) {
   const environments = new WeakMap<GraceCloud, GraceCloud>()
   function configured(env: GraceCloud): GraceCloud {
     const existing = environments.get(env)
     if (existing !== undefined) return existing
-    const bindings = { ...env, CLOUD_PROFILE: profile, ...(env.INFERENCE_CACHE_REST_URL && env.INFERENCE_CACHE_REST_TOKEN ? {
-      INFERENCE_CACHE_URL: env.INFERENCE_CACHE_REST_URL, INFERENCE_CACHE_TOKEN: env.INFERENCE_CACHE_REST_TOKEN
-    } : {}) }
+    const cacheToken = parseCacheToken(env.INFERENCE_CACHE_REST_TOKEN)
+    const bindings = env.INFERENCE_CACHE_REST_URL && cacheToken !== undefined
+      ? bindInferenceCache(env, profile, env.INFERENCE_CACHE_REST_URL, cacheToken)
+      : { ...env, CLOUD_PROFILE: profile }
     environments.set(env, bindings)
     return bindings
   }
@@ -108,7 +462,7 @@ export function hostedWorker(profile: string) {
     },
     scheduled(event: Parameters<typeof cloud.scheduled>[0], env: GraceCloud) {
       return worker.scheduled(event, configured(env))
-    }
+    },
   }
 }
 

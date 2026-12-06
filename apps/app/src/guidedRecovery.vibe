@@ -1,16 +1,16 @@
 // spec/app/workspace.md, "An authenticated restart restores the reviewed plan paused at its next outcome"
+import { sentBy } from "./actors.auth.vibe"
 import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
 import {
   Machine as Workspaces, Rejected, canAbandonTask, canStartReadReview, startReadReview, guidedCheckpoint, guidedDetails, parseEvent, privateSurfaceActive,
-  validGuidedCheckpoint, type GuidedCheckpoint, type GuidedFence, type GuidedStep, type Workspace, type WorkspaceResult
+  validGuidedCheckpoint, type GuidedCheckpoint, type GuidedFence, type GuidedStep, type ValidGuidedCheckpoint, type Workspace, type WorkspaceResult
 } from "../gen/app__workspace.effect.vibe"
 import type { GuidedRecordName, GuidedTaskRecords } from "./preferencesPlugin.ts"
-import { accountPlugin } from "./accountPlugin.ts"
 import { browserSessionScope } from "./graceAccount.vibe"
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe"
 import { withhold } from "./private.ts"
-import { webView } from "./surfacePlugin.ts"
+import { activeAccountPlugin, webView } from "./surfacePlugin.ts"
 
 const DigestHex = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const NativeStatus = Schema.Union([Schema.Struct({ kind: Schema.Literal("signedIn"), voiceDisclosureScope: DigestHex }),
@@ -27,10 +27,10 @@ const needsMailOrCalendar = (steps: readonly GuidedStep[]) => steps.some((step) 
   return surface === "Email" || surface === "Calendar"
 })
 
-function safeCheckpoint(checkpoint: GuidedCheckpoint) {
-  if (!Number.isSafeInteger(checkpoint.workVersion + 2) || !validGuidedCheckpoint(checkpoint)) return false
+function validatedCheckpoint(checkpoint: GuidedCheckpoint): ValidGuidedCheckpoint | undefined {
+  if (!Number.isSafeInteger(checkpoint.workVersion + 2) || !validGuidedCheckpoint(checkpoint)) return undefined
   const { request, receipts, correction, save } = checkpoint
-  if (save.tag === "GuidedSaveReconcile" && save.detailsDigest !== "" && !Schema.is(DigestHex)(save.detailsDigest)) return false
+  if (save.tag === "GuidedSaveReconcile" && save.detailsDigest !== "" && !Schema.is(DigestHex)(save.detailsDigest)) return undefined
   const publicText = (text: string) => text.length <= 32768 && withhold({ text, passwords: [] }) === text
   if (!publicText(request.goal) || !request.steps.every((step) => {
     if (!publicText(guidedDetails(step).subject)) return false
@@ -40,11 +40,11 @@ function safeCheckpoint(checkpoint: GuidedCheckpoint) {
     }
     return step.tag !== "ReadLatestRecord" || publicText(step.status)
   }) ||
-      !receipts.every((receipt) => publicText(receipt.evidence))) return false
-  if (correction.tag === "NoGuidedCheckpointCorrection") return true
-  if (!publicText(correction.label) || !URL.canParse(correction.url)) return false
+      !receipts.every((receipt) => publicText(receipt.evidence))) return undefined
+  if (correction.tag === "NoGuidedCheckpointCorrection") return checkpoint
+  if (!publicText(correction.label) || !URL.canParse(correction.url)) return undefined
   const address = new URL(correction.url)
-  return address.protocol === "https:" && !address.username && !address.password && !address.search && !address.hash
+  return address.protocol === "https:" && !address.username && !address.password && !address.search && !address.hash ? checkpoint : undefined
 }
 
 const webKey = (name: GuidedRecordName) => "grace/" + name
@@ -70,7 +70,7 @@ const webRecords: GuidedTaskRecords = {
   },
 }
 
-const checkpointValue = (scope: string, checkpoint: GuidedCheckpoint) => JSON.stringify({ version: 1, scope, checkpoint })
+const checkpointValue = (scope: string, checkpoint: ValidGuidedCheckpoint) => JSON.stringify({ version: 1, scope, checkpoint })
 
 type ScopeSet = { device?: string; connected?: string; localCalendar?: string; session?: string }
 type BoundTask = { task: string; owner: string; scope: string; revision: number; saved: string | null; awaiting?: string }
@@ -82,8 +82,8 @@ effect function checkpointOf(scope: string, value: string | null | undefined) {
   const raw = envelope.checkpoint
   const checkpoint = legacySave(raw) ? { ...raw, save: { ...raw.save, occurrence: "", detailsDigest: "" } } : raw
   const event = parseEvent({ type: "restoreGuided", recovery: { owner: "", checkpoint } })
-  if (event?.type !== "restoreGuided" || !safeCheckpoint(event.recovery.checkpoint)) return undefined
-  return event.recovery.checkpoint
+  if (event?.type !== "restoreGuided") return undefined
+  return validatedCheckpoint(event.recovery.checkpoint)
 }
 
 function taskRecords(backend: GuidedTaskRecords | undefined) {
@@ -92,7 +92,7 @@ function taskRecords(backend: GuidedTaskRecords | undefined) {
     return try Schema.decodeUnknownEffect(RecordValue)(try timeout(tryPromise(() => backend.read({ name: nameFor(scope) })), "2 seconds"))
   }
 
-  effect function save(current: BoundTask, checkpoint: GuidedCheckpoint | null, advanceRevision = false): boolean!! {
+  effect function save(current: BoundTask, checkpoint: ValidGuidedCheckpoint | null, advanceRevision = false): boolean!! {
     if (!backend) return false
     if (current.awaiting !== undefined) {
       const observed = read(current.scope) catch () => undefined
@@ -152,7 +152,7 @@ function scopeFor(scopes: ScopeSet | undefined, steps: readonly GuidedStep[]) {
 }
 
 effect function nativeRecoveryIdentity(account: GraceAccount["tag"]) {
-  const bridge = accountPlugin
+  const bridge = activeAccountPlugin()
   if (!bridge || (account !== "GraceDeviceSignedIn" && account !== "GraceDeviceSignedOut")) return undefined
   const raw = try timeout(tryPromise(() => bridge.status()), "2 seconds")
   const status = try Schema.decodeUnknownEffect(NativeStatus)(raw)
@@ -162,7 +162,8 @@ effect function nativeRecoveryIdentity(account: GraceAccount["tag"]) {
 }
 
 function sessionChanges(native: boolean) {
-  const nativeAccount = native && accountPlugin !== undefined ? accountPlugin : undefined
+  const plugin = activeAccountPlugin()
+  const nativeAccount = native && plugin !== undefined ? plugin : undefined
   return nativeAccount === undefined
     ? Stream.fromEventListener(webView.document, "visibilitychange")
     : Stream.callback<void>((queue) => acquireRelease(
@@ -263,7 +264,7 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
         (scopes.session !== undefined && currentScopes.session !== scopes.session)) return
     const state = try workspace.get()
     if (state.assistant.taskId !== "" || privateSurfaceActive(state) || !(try owns(request.owner, request.steps))) return
-    const sent = workspace.send({ type: "restoreGuided", recovery: { owner: request.owner, checkpoint } }, "Store") catch () => undefined
+    const sent = workspace.send({ type: "restoreGuided", recovery: { owner: request.owner, checkpoint } }, sentBy("Store")) catch () => undefined
     if (sent !== undefined) {
       checked.add(scope)
       binding = { task: request.task, owner: request.owner, scope, revision: saved.revision, saved: value }
@@ -283,13 +284,13 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
       const sameTask = current.task === assistant.taskId && current.owner === plan.owner && plan.steps.length > 0
       const stillOwns = sameTask && scopeFor(scopes, plan.steps) === current.scope && (try owns(plan.owner, plan.steps))
       if (stillOwns) {
-        const checkpoint = guidedCheckpoint(state)
-        if (safeCheckpoint(checkpoint)) try save(current, checkpoint)
+        const checkpoint = validatedCheckpoint(guidedCheckpoint(state))
+        if (checkpoint !== undefined) try save(current, checkpoint)
         else try clear(current)
         return
       }
       if (sameTask && (plan.owner === "tablet" || scopeFor(scopes, plan.steps) !== undefined && (try owns(plan.owner, plan.steps)))) {
-        const dropped = workspace.send({ type: "discardGuidedRecovery", fence: { task: current.task, version: assistant.workVersion } }, "Host") catch () => undefined
+        const dropped = workspace.send({ type: "discardGuidedRecovery", fence: { task: current.task, version: assistant.workVersion } }, sentBy("Host")) catch () => undefined
         if (dropped === undefined) return
       } else if (sameTask) return
       else if ([scopes.device, scopes.connected, scopes.localCalendar].includes(current.scope)) {
@@ -316,8 +317,8 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
       checked.add(scope)
       const held = { task: after.assistant.taskId, owner: after.plan.owner, scope, revision: saved.revision, saved: saved.value ?? null }
       binding = held
-      const checkpoint = guidedCheckpoint(after)
-      if (safeCheckpoint(checkpoint)) try save(held, checkpoint)
+      const checkpoint = validatedCheckpoint(guidedCheckpoint(after))
+      if (checkpoint !== undefined) try save(held, checkpoint)
       return
     }
     if (state.assistant.taskId !== "" || state.assistant.presentation !== "Closed" ||
@@ -340,7 +341,7 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
       if (privateSurfaceActive(state) || !(try owns(plan.owner, plan.steps))) return false
       const account = (try setup.get()).graceAccount.tag
       const held = binding
-      if (held === undefined && account !== "GraceSignedIn") return !native || accountPlugin === undefined || account === "GraceDeviceSignedOut"
+      if (held === undefined && account !== "GraceSignedIn") return !native || activeAccountPlugin() === undefined || account === "GraceDeviceSignedOut"
       if (held !== undefined && (held.task !== assistant.taskId || held.owner !== plan.owner)) return false
       const scopes = actualScopes(true) catch () => undefined
       const scope = scopeFor(scopes, plan.steps)
@@ -371,8 +372,8 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
       if (!stillSelected(after)) throw new Rejected({ event, state: after, by: "Person" })
       const result = endedDurably && after.assistant.activity === "Finished" ? { state: after, out: [] }
         : endedDurably && after.assistant.presentation === "Closed"
-          ? try workspace.send({ type: "discardGuidedRecovery", fence: { task: fence.task, version: after.assistant.workVersion } }, "Host", stillSelected)
-          : try workspace.send(event, "Person", stillSelected)
+          ? try workspace.send({ type: "discardGuidedRecovery", fence: { task: fence.task, version: after.assistant.workVersion } }, sentBy("Host"), stillSelected)
+          : try workspace.send(event, sentBy("Person"), stillSelected)
       if (current !== undefined) {
         checked.delete(current.scope)
         binding = undefined
@@ -389,8 +390,8 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
       const { assistant, plan } = state
       if (scopeFor(scopes, plan.steps) !== current.scope || assistant.taskId !== task ||
           assistant.workVersion !== version || plan.owner !== current.owner || !(try owns(plan.owner, plan.steps))) return false
-      const checkpoint = guidedCheckpoint(state)
-      if (checkpoint.save.tag !== "GuidedSaveReconcile" || !safeCheckpoint(checkpoint) ||
+      const checkpoint = validatedCheckpoint(guidedCheckpoint(state))
+      if (checkpoint === undefined || checkpoint.save.tag !== "GuidedSaveReconcile" ||
           !(try save(current, checkpoint))) return false
       const stored = read(current.scope) catch () => undefined
       if (stored === undefined || stored.revision !== current.revision || stored.value !== current.saved) return false
@@ -422,8 +423,8 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
         let held: BoundTask | undefined
         if (scope !== undefined) {
           if (!backend || saved === undefined) return false
-          const checkpoint = guidedCheckpoint(startReadReview(after, reviewRevision, "Person"))
-          if (!safeCheckpoint(checkpoint)) return false
+          const checkpoint = validatedCheckpoint(guidedCheckpoint(startReadReview(after, reviewRevision, "Person")))
+          if (checkpoint === undefined) return false
           const sameReview = saved.value === checkpointValue(scope, checkpoint)
           if (existing !== undefined && !sameReview &&
               (binding === undefined || binding.task !== existing.request.task || binding.owner !== existing.request.owner || binding.revision !== saved.revision)) return false
@@ -435,7 +436,7 @@ export const guidedRecovery = (native: boolean, port: GuidedTaskRecords | undefi
             return false
           }
         }
-        const sent = workspace.send({ type: "startReadReview", reviewRevision }, "Person") catch () => undefined
+        const sent = workspace.send({ type: "startReadReview", reviewRevision }, sentBy("Person")) catch () => undefined
         if (sent === undefined) {
           if (held !== undefined) try save(held, existing ?? null)
           return false

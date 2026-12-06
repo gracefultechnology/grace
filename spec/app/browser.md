@@ -1,7 +1,7 @@
 # The browser
 
 Ordinary browsing works independently of Grace assistance. The current
-`prototype/Grace Prototype.html` sets the glass browser and bottom-docked
+`prototype/index.html` sets the glass browser and bottom-docked
 Grace appearance; it still mocks one provider and leaves address entry and
 additional tabs unimplemented (lines 1032–1066). This module adds real tab,
 address, loading, history and security behavior. References: PRD BROWSER01–02,
@@ -501,9 +501,8 @@ Internet opens whether or not the tablet is connected. A network that asks
 for its sign-in counts as connected here, so its sign-in page can show. While
 the tablet is not connected, the page area shows Grace's offline page in the browser's own grey, never a
 blank or black page and never plum: "You're offline" over "Websites need the
-internet. Grace can help you reconnect.", with one Fix Wi-Fi, which opens
-the written steps on the Wi-Fi page as Home's offline banner does
-([Notices](./notices.md)). It covers every tab, whatever its page, because
+internet.", with one Connect, which opens Settings › Wi‑Fi as Home's offline
+banner does ([Notices](./notices.md)). It covers every tab, whatever its page, because
 nothing a website draws can arrive. The tabs keep their pages while offline.
 When the connection returns the browser carries on: a new tab shows the
 new-tab page, a loaded page shows again, and a page that was asked for but
@@ -571,7 +570,7 @@ other: the adapter reports its connection as not secure, so the page loads
 without the padlock. On the tablet the surface refuses every certificate
 error and all mixed content, so the adapter reports a page that loaded at an
 `https://` address as secure. Decision: the prototype draws the padlock in every address bar,
-even on an empty new tab (`prototype/Grace Prototype.html`, line 829); that is
+even on an empty new tab (`prototype/index.html`, line 829); that is
 a drawing shortcut, not product behavior, since an origin is never itself
 proof that a website is safe.
 
@@ -644,4 +643,13 @@ pure def alwaysRecentDestinationsAreDistinct(b: Browser): bool =
 pure def stepRevisionNeverMovesBack(before: Browser, after: Browser): bool = after.revision >= before.revision
 pure def sometimesRecentWebsiteExists(b: Browser): bool = b.recent.length() > 0
 pure val urlValues = Set("", "a", "b", redirectedTo)
+```
+
+### Grace's browser reply actions bind only declared browser steps
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val navigateAction: AgentAction = { name: "navigate", machine: reflected, does: "navigate", as: "", irreversible: false }
+pure val browseAction: AgentAction = { name: "browse", machine: reflected, does: "goBack", as: "", irreversible: false }
+pure val privateSignInAction: AgentAction = { name: "privateSignIn", machine: reflected, does: "openPrivateSignIn", as: "", irreversible: false }
 ```

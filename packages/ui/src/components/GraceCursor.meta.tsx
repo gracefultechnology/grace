@@ -1,7 +1,7 @@
 import type { ComponentMeta } from "vibestack/stories";
 import { onChase } from "./GuideRing.meta.tsx";
 import type { GraceCursorProps } from "./GraceCursor.tsx";
-import { compactGrace } from "./Toast.meta.tsx";
+import { compactGrace } from "./Notice.meta.tsx";
 
 const onPay = onChase("pay");
 

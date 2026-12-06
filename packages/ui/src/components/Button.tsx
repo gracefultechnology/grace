@@ -1,10 +1,10 @@
-import type { ComponentProps, MouseEvent } from "react";
+import type { ComponentProps, KeyboardEvent, MouseEvent } from "react";
 import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn, focusRing } from "../lib/cn.ts";
+import { pillPress, press } from "./buttonStyles.ts";
 import { Spinner } from "./Spinner.tsx";
 
-export const press = "[transition:transform_var(--transition-duration-press)_var(--ease-spring),background-color_var(--transition-duration-press)_ease] active:scale-105 motion-reduce:active:scale-100";
 const sink = "active:scale-97 motion-reduce:active:scale-100";
 const fades = "disabled:text-grace-ink/32 disabled:opacity-100 aria-disabled:text-grace-ink/32 aria-disabled:opacity-100";
 
@@ -24,6 +24,7 @@ const buttonVariants = cva(
         tinted: cn(sink, "rounded-full bg-accent text-accent-foreground active:bg-accent/70 disabled:opacity-40 aria-disabled:opacity-40"),
         "tinted-warn": cn(sink, "rounded-full bg-caution text-destructive active:bg-caution/70 disabled:opacity-40 aria-disabled:opacity-40"),
         prominent: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:opacity-40 aria-disabled:opacity-40",
+        main: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:bg-accent disabled:text-lead-ink disabled:opacity-100 disabled:shadow-none aria-disabled:bg-accent aria-disabled:text-lead-ink aria-disabled:opacity-100 aria-disabled:shadow-none",
         plain: cn(fades, "rounded-full bg-transparent text-chrome active:bg-chrome/8"),
       },
       size: {
@@ -55,25 +56,40 @@ export type ButtonProps = ComponentProps<"button"> &
 
 /**
  * An action a person can take. Give one without text, such as an icon, an `aria-label`.
- * On the tablet, at `pill` size with a Lucide icon (22px, stroke 2.2) as a child: `prominent` for the one next step, `tinted` or
+ * On the tablet, at `pill` size with a Lucide icon (22px, stroke 2.2) as a child: `prominent` for the one next step (`main` for a form's, which stays readable on pale `accent` until it is ready), `tinted` or
  * `tinted-warn` for the others on a page or panel, `glass`, `capsule` or `warn` for controls floating over content, and `plain`.
  * @design packages/design-system/design.md#buttons
  */
-export function Button({ variant, size, loading = false, asChild = false, type = "button", disabled, className, children, ...props }: ButtonProps) {
+export function Button({ variant, size, loading = false, asChild = false, type = "button", disabled, className, children, onClickCapture, onKeyDownCapture, ...props }: ButtonProps) {
   const Comp = asChild ? Slot : "button";
   const off = disabled || loading;
-  const state = asChild ? off && { "aria-disabled": true, tabIndex: -1, onClickCapture: (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); } } : { type, disabled: off };
+  const state = asChild
+    ? off
+      ? {
+          "aria-disabled": true,
+          tabIndex: -1,
+          onClickCapture: (event: MouseEvent<HTMLButtonElement>) => {
+            event.preventDefault();
+            event.stopPropagation();
+          },
+          onKeyDownCapture: (event: KeyboardEvent<HTMLButtonElement>) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          },
+        }
+      : { onClickCapture, onKeyDownCapture }
+    : { type, disabled: off, onClickCapture, onKeyDownCapture };
   return (
     <Comp aria-busy={loading || undefined} className={cn(buttonVariants({ variant, size }), className)} {...props} {...state}>
       {loading && <Spinner size="sm" aria-hidden />}
-      <Slottable>{children}</Slottable>
+      {asChild ? <Slottable>{children}</Slottable> : children}
     </Comp>
   );
 }
 
 export type GracePillProps = Omit<ButtonProps, "variant" | "size">;
-
-export const pillPress = cn(press, "active:bg-transparent");
 
 /** A pill inside a `GraceCapsule`: no fill of its own, 56px tall (prototype `.gwin .hgrp .pill`). */
 export function GracePill({ className, ...props }: GracePillProps) {

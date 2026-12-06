@@ -1,9 +1,10 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
 import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
+import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { useMachine } from "../gen/app__setup.react.ts";
-import { accountDetails, type GraceAccount, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, showsMailLeaseUpgrade, showsTabletSignIn } from "../gen/app__setup.ts";
+import { accountDetails, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, showsMailLeaseUpgrade, showsTabletSignIn } from "../gen/app__setup.ts";
 import { AccountActions, type Operation } from "./graceAccount.vibe";
 import { useRuntime } from "./useApp.ts";
 import { GraceSignInCode } from "./GraceSignInCode.tsx";
@@ -22,10 +23,6 @@ function useAccountOperations() {
   return { setup, pending, failed, run };
 }
 
-export function isSetUp(account: GraceAccount | undefined): boolean {
-  return account?.tag !== "GraceSignedOut" && account?.tag !== "GraceDeviceSignedOut" && account?.tag !== "GraceDeviceSignInNeedsCleanup";
-}
-
 /** @model spec/app/setup.md */
 export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void; onAskGrace?: () => void }) {
   const { setup, pending, failed, run } = useAccountOperations();
@@ -35,28 +32,26 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
   if (account === undefined || link === undefined || account.tag === "CheckingAccount") {
     return <PageText role="status">Checking your account…</PageText>;
   }
-  const member = accountDetails(account);
-  const offered = member.tag === "TabletAccountKnown" && mayOfferGoogleLink(account, link);
-  const connected = link.tag === "GoogleLinkConnected";
+  const shown = googleSettings(account, link, "EmailCalendarSettings");
   return (
     <section data-sensitive="true" aria-busy={pending || undefined} className="flex flex-col items-start gap-5">
       {failed && <RetryNotice role="alert">{failed === "disconnectGoogle" ? "Grace couldn’t disconnect Google. Try again." : "Google didn’t connect. Check which account you chose and try again."}</RetryNotice>}
-      {!isSetUp(account) ? (
+      {shown.tag === "SetUpGraceFirst" ? (
         <>
           <PageText>First, set up Grace. Then your email and calendar can come here.</PageText>
           <Button variant="prominent" size="pill" onClick={onSetUp}>Set up Grace</Button>
         </>
-      ) : connected ? (
+      ) : shown.tag === "GoogleAccount" ? (
         <>
-          <AccountFacts facts={[{ label: "Google connected", value: link.email }]} />
-          {offered && (
+          <AccountFacts facts={[{ label: "Google connected", value: shown.email }]} />
+          {shown.offered && (
             <div className="flex max-w-full flex-wrap gap-3">
-              <Button variant="tinted" size="pill" disabled={pending} onClick={() => run({ kind: "connectGoogle", expectedEmail: link.email })}>Reconnect Google</Button>
+              <Button variant="tinted" size="pill" disabled={pending} onClick={() => run({ kind: "connectGoogle", expectedEmail: shown.email })}>Reconnect Google</Button>
               <Button variant="tinted-warn" size="pill" disabled={pending} onClick={() => run({ kind: "disconnectGoogle" })}>Disconnect Google</Button>
             </div>
           )}
         </>
-      ) : offered ? (
+      ) : shown.tag === "ConnectGoogle" ? (
         <>
           <PageText>Get your email and calendar here.</PageText>
           <form className="flex max-w-full flex-col items-start gap-3" onSubmit={(event) => {
@@ -64,7 +59,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
             const address = new FormData(event.currentTarget).get("google-email");
             run({ kind: "connectGoogle", expectedEmail: typeof address === "string" ? address.trim() : "" });
           }}>
-            {account.tag === "GraceSignedIn" && member.email === "" && (
+            {shown.asksAddress && (
               <>
                 <label htmlFor={addressId}>Google email address</label>
                 <Input id={addressId} name="google-email" type="email" autoComplete="email" disabled={pending} required />
@@ -178,7 +173,10 @@ export function GraceAccountSettings() {
               event.preventDefault();
               const form = event.currentTarget;
               const code = new FormData(form).get("membership-code");
-              if (typeof code === "string") run({ kind: "redeemMembershipCode", code, expectedAccountId: member.accountId }, () => form.reset());
+              if (typeof code === "string") {
+                const secretCode = Schema.decodeUnknownSync(SetupSchemas.SecretRedemptionCode)(code);
+                run({ kind: "redeemMembershipCode", code: secretCode, expectedAccountId: member.accountId }, () => form.reset());
+              }
             }}>
               <label htmlFor={membershipCodeId}>Membership code</label>
               <Input id={membershipCodeId} name="membership-code" autoComplete="off" autoCapitalize="characters" spellCheck={false}

@@ -41,6 +41,8 @@ type Interaction = TypeIntoChat | StopVoice | ReadLatest | ShowChat | DismissKey
   | UnusableSpeech({ token: int, owner: C::AudioOwner })
   | DismissGuidance({ revision: int }) | ShowGuidance({ revision: int })
   | HostTurn({ turnOrigin: C::TurnOrigin })
+  | KeepHeard({ token: int, text: str }) | AnswerAgain({ token: int })
+  | WaitToSend({ revision: int }) | RemoveWaiting({ position: int, text: str }) | ForgetOutage({ token: int })
 
 pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationActor): bool = match input {
   | DismissGuidance(data) => A::canDismissGuidance(a, data.revision, by)
@@ -68,6 +70,11 @@ pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationAct
   | Silence(data) => A::canSilence(a, data.token, by)
   | UnusableSpeech(data) => A::canUnusableSpeech(a, data.token, data.owner, by)
   | HostTurn(data) => A::canHostTurn(a, data.turnOrigin, by)
+  | KeepHeard(data) => A::canKeepHeard(a, data.token, data.text, by)
+  | AnswerAgain(data) => A::canAnswerAgain(a, data.token, by)
+  | WaitToSend(data) => A::canWaitToSend(a, data.revision, by)
+  | RemoveWaiting(data) => A::canRemoveWaiting(a, data.position, data.text, by)
+  | ForgetOutage(data) => A::canForgetOutage(a, data.token, by)
 }
 pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor): A::Assistant = match input {
   | DismissGuidance(data) => A::dismissGuidance(a, data.revision, by)
@@ -95,6 +102,11 @@ pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor)
   | Silence(data) => A::silence(a, data.token, by)
   | UnusableSpeech(data) => A::unusableSpeech(a, data.token, data.owner, by)
   | HostTurn(data) => A::hostTurn(a, data.turnOrigin, by)
+  | KeepHeard(data) => A::keepHeard(a, data.token, data.text, by)
+  | AnswerAgain(data) => A::answerAgain(a, data.token, by)
+  | WaitToSend(data) => A::waitToSend(a, data.revision, by)
+  | RemoveWaiting(data) => A::removeWaiting(a, data.position, data.text, by)
+  | ForgetOutage(data) => A::forgetOutage(a, data.token, by)
 }
 pure def lawInteractionPreservesAssistant(a: A::Assistant, input: Interaction, by: C::ConversationActor): bool =
   A::validAssistant(a) and canInteract(a, input, by) implies A::validAssistant(interact(a, input, by))
@@ -138,6 +150,7 @@ pure def needsReasoning(input: Interaction): bool = match input {
   | Hear(data) => true
   | Respond(data) => true
   | HostTurn(data) => true
+  | AnswerAgain(data) => true
   | _ => false
 }
 pure def targetsWebsite(input: Interaction): bool = match input {
@@ -172,5 +185,7 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   ServiceFailure({ token: 1, text: "Voice is unavailable." }), SpeechFailure({ token: 1, failure: C::ServiceBusy }),
   SpeechFailure({ token: 0, failure: C::MicrophoneProblem }), Silence({ token: 1 }),
   UnusableSpeech({ token: 1, owner: C::HumanAudio }), UnusableSpeech({ token: 2, owner: C::HumanAudio }),
-  HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }))
+  HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
+  KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }),
+  WaitToSend({ revision: 1 }), RemoveWaiting({ position: 0, text: "Hello" }), ForgetOutage({ token: 0 }))
 ```

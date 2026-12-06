@@ -1,6 +1,6 @@
 # Email across accounts
 
-With more than one email on the tablet, `prototype/Grace Prototype.html`
+With more than one email on the tablet, `prototype/index.html`
 shows one Email: "All inboxes" with a row for each account and its unread
 count, each email tagged with where it came from, Outbox, a banner for an
 account that needs her to sign in again, a "Getting your … email…" row while
@@ -78,7 +78,7 @@ added yet, each was removed, or each one’s Email switch is off, Email shows
 "Get your email on this tablet" with two choices only: Connect your email,
 which opens Settings › Email & calendar, and Ask Grace to help. It has no
 Write, no search and no folders
-(`prototype/Grace Prototype.html:2122–2123`). Switching off the Email of the
+(`prototype/index.html:2122–2123`). Switching off the Email of the
 last account that had it on brings this screen, and as soon as one account
 has Email on, Email shows its folders and Write again.
 
@@ -101,7 +101,7 @@ pure def lawLastEmailOffShowsConnect(registry: A::Accounts, account: int, use: A
 ### The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new
 
 With no account’s Email on, the Home Email card shows faded rows where its
-emails would be and says "No email added yet", and Home’s banner asks her to
+emails would be and says "No email added yet", and the notice asks her to
 add email ([Notices](./notices.md)). Otherwise, while the card can’t update,
 because the tablet is offline or a shown account needs her to sign in again,
 it keeps the email it has and says "Last updated" with when it last did; the
@@ -110,10 +110,10 @@ it say "Last updated". Otherwise it shows "N new", the unread count of the
 shown accounts’ inboxes, or "All caught up". Its rows come from what Grace is
 shown of the inboxes: the unread ones when there are any, else every inbox
 row; the shell shows the first two in the list’s newest-first order
-(`prototype/Grace Prototype.html:1946–1949`). A hidden account’s unread email
+(`prototype/index.html:1946–1949`). A hidden account’s unread email
 is never counted and never shown. Tapping the card while offline is the
 notices’ concern, not this card’s. The first shown account that needs her to
-sign in again is the one Home’s banner names, and no email added is the
+sign in again is the one the notice names, and no email added is the
 banner’s Add email.
 
 ```quint
@@ -153,21 +153,35 @@ When Grace reads email through the person’s Grace account instead of the
 tablet’s own accounts, the Home Email card says "No email added yet", with
 faded rows, while that account may not read Google mail. Once it may, and
 the inbox has been read, it shows the inbox’s first two emails and says "N
-new", the inbox’s unread count, or "All caught up". It says nothing while
-the inbox is being read or could not be read, never "No email added yet" or
+new", the inbox’s unread count, or "All caught up". It says nothing and shows
+no email while the inbox is being read, could not be read, or Grace cannot
+tell whether it may be read, never "No email added yet" or
 "All caught up" for an inbox it has not read. While the card says "No email
-added yet", Home's banner says "Add your email", as it does for a tablet with
-no email of its own.
+added yet", the notice says "Add your email", as it does for a tablet with
+no email of its own. It never says "Last updated".
 
 ```quint
-pure def managedHomeStatus(readable: bool, unread: int): HomeMailStatus =
-  if (not(readable)) NoEmailAdded
-  else if (unread > 0) NewCount({ count: unread })
-  else AllCaughtUp
-pure def lawManagedHomeSaysNoEmailOnlyWhenUnreadable(readable: bool, unread: int): bool =
-  val status = managedHomeStatus(readable, unread)
-  (noEmailAdded(status) iff not(readable)) and not(lastUpdated(status))
-pure val unreadValues = Set(0, 3)
+type ManagedInbox = InboxNotAllowed | InboxNotRead | InboxRead({ emails: int, unread: int })
+type ManagedMailStatus = InboxSaysNothing | InboxSays({ status: HomeMailStatus })
+pure def managedHomeStatus(managedInbox: ManagedInbox): ManagedMailStatus = match managedInbox {
+  | InboxNotAllowed => InboxSays({ status: NoEmailAdded })
+  | InboxRead(read) => InboxSays({ status: if (read.unread > 0) NewCount({ count: read.unread }) else AllCaughtUp })
+  | InboxNotRead => InboxSaysNothing
+}
+pure def managedHomeEmails(managedInbox: ManagedInbox): int = match managedInbox {
+  | InboxRead(read) => if (read.emails > 2) 2 else read.emails
+  | _ => 0
+}
+pure def lawManagedHomeClaimsOnlyWhatItRead(managedInbox: ManagedInbox): bool =
+  val status = managedHomeStatus(managedInbox)
+  (status == InboxSaysNothing iff managedInbox == InboxNotRead) and
+  (managedInbox == InboxNotRead or managedInbox == InboxNotAllowed implies managedHomeEmails(managedInbox) == 0) and
+  managedHomeEmails(managedInbox) <= 2 and
+  (match status {
+    | InboxSays(said) => not(lastUpdated(said.status)) and (noEmailAdded(said.status) iff managedInbox == InboxNotAllowed)
+    | InboxSaysNothing => true
+  })
+pure val managedInboxValues: Set[ManagedInbox] = Set(InboxNotAllowed, InboxNotRead, InboxRead({ emails: 0, unread: 0 }), InboxRead({ emails: 1, unread: 1 }), InboxRead({ emails: 5, unread: 3 }))
 ```
 
 ### All inboxes is the union of the shown accounts’ inboxes
@@ -287,11 +301,9 @@ pure def lawLastSentEmailLeavesOutbox(registry: A::Accounts, sources: List[MailS
 ### Each account’s banner shows its own state, and offline is not a broken account
 
 While the tablet is offline, Email says "No internet right now" first; she
-can still read, and what she sends waits in Outbox. Its Fix Wi-Fi asks Grace
-for help, as the prototype does (`prototype/Grace Prototype.html:2394`):
-Grace opens and walks her through Wi-Fi, pointing at what to tap, on a turn
-that may act but never consents. The Home banner's Fix Wi-Fi opens the
-written steps on the Wi-Fi page instead ([Notices](./notices.md)). Each shown account that
+can still read, and what she sends waits in Outbox. Its Connect opens
+Settings › Wi‑Fi, as the Home banner's does ([Notices](./notices.md)): Grace
+needs the internet to talk, so she is never the first stop offline. Each shown account that
 needs her to sign in again has its own banner naming it, which adds "Your
 other email is fine." when another shown account is not broken. Each shown
 account getting its email has a "Getting your <Name> email…" row. Being
@@ -438,7 +450,7 @@ pure def lawStartFromIsAChoice(registry: A::Accounts, sources: List[MailSource],
 ### Writing starts at Who is it to?, and Cc and Bcc show once opened or used
 
 Write, Forward and Share from Files open the recipient picker for To before
-the composer (`prototype/Grace Prototype.html:2009–2011`). That first
+the composer (`prototype/index.html:2009–2011`). That first
 picker’s Back reads "Inbox" and discards the new email. Write opens it in the
 account a new email starts from, and the first person she picks there moves
 an email with nothing attached to the account that person starts from

@@ -4,17 +4,16 @@ import type { OtherEmailFormProps } from "./OtherEmailForm.tsx";
 import { settingsPage } from "./WifiNetworkList.meta.tsx";
 
 const next = fn();
-const cancel = fn();
 
 export const meta: ComponentMeta<OtherEmailFormProps> = {
-  args: { defaultName: "Margaret Hill", onNext: next, onCancel: cancel, accepts: () => true },
+  args: { defaultName: "Margaret Hill", onNext: next, accepts: () => true },
   examples: {
     "Listed provider": { defaultAddress: "margaret@outlook.com", problem: { kind: "listedProvider", provider: "outlook" } },
     "Listed iCloud": { defaultAddress: "margaret@icloud.com", problem: { kind: "listedProvider", provider: "icloud" } },
     "Listed AOL": { defaultAddress: "margaret@aol.com", problem: { kind: "listedProvider", provider: "aol" } },
     "Listed Yahoo": { defaultAddress: "margaret@yahoo.com", problem: { kind: "listedProvider", provider: "yahoo" } },
     "Wrong password": { defaultAddress: "margaret@riverview.net", problem: { kind: "passwordRefused" } },
-    "Next refused": { defaultAddress: "margaret@riverview.net", onNext: undefined, onCancel: undefined },
+    "Next refused": { defaultAddress: "margaret@riverview.net", onNext: undefined },
     "Address refused": { defaultAddress: "margaret@riverview.net", accepts: (address: string) => !address.endsWith("@riverview.net") },
   },
   states: {
@@ -39,7 +38,6 @@ export const meta: ComponentMeta<OtherEmailFormProps> = {
       const canvas = within(canvasElement);
       await userEvent.type(canvas.getByPlaceholderText("Your email password"), "garden42");
       await expect(canvas.getByRole<HTMLButtonElement>("button", { name: "Next" }).disabled).toBe(true);
-      await expect(canvas.queryByRole("button", { name: "Cancel" })).toBeNull();
     },
     "Address refused": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);
@@ -60,8 +58,14 @@ export const meta: ComponentMeta<OtherEmailFormProps> = {
     "Listed Yahoo": ({ canvasElement }: { canvasElement: HTMLElement }) =>
       expect(within(canvasElement).getByRole("alert")).toHaveTextContent("This is a Yahoo address. Go back and choose Yahoo, so you can sign in on Yahoo’s own page."),
     "Wrong password": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
-      await userEvent.click(within(canvasElement).getByRole("button", { name: "Cancel" }));
-      await expect(cancel).toHaveBeenCalled();
+      const canvas = within(canvasElement);
+      next.mockClear();
+      await expect(canvas.getByRole("textbox", { name: "Your name" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect(canvas.getByRole("textbox", { name: "Email address" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await userEvent.keyboard("garden43{Enter}");
+      await expect(next).toHaveBeenCalledWith({ name: "Margaret Hill", address: "margaret@riverview.net", password: "garden43" });
     },
   },
 };

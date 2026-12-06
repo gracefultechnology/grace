@@ -1,6 +1,6 @@
 # Email accounts on this tablet
 
-Settings › Email & calendar in `prototype/Grace Prototype.html` lists the
+Settings › Email & calendar in `prototype/index.html` lists the
 email accounts on the tablet, adds one by signing in on the email company’s
 own page, checks an Other email’s servers, turns each account’s Email,
 Calendar and Contacts on or off, signs in again and removes an account. This
@@ -131,11 +131,11 @@ pure def admitted(provider: Provider, a: Accounts, address: str, name: str, use:
     accounts: a.accounts.append({ id: a.nextId, provider: provider, address: address, name: name,
       colour: a.accounts.length() % 5, use: use, sent: 0, fromName: fromName })
   }
-pure def admits(a: Accounts, address: str, name: str): bool =
+pure def mayAdmit(a: Accounts, address: str, name: str): bool =
   address != "" and (accountWith(a, address).id == 0 implies freshName(a, name))
 pure def canSheetResult(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == ProviderPage and sheet.attempt == a.signIn.attempt and
-  (sheet.outcome == Allowed implies admits(a, sheet.address, name))
+  (sheet.outcome == Allowed implies mayAdmit(a, sheet.address, name))
 pure def sheetResult(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): Accounts =
   if (sheet.outcome == Allowed) admitted(a.signIn.provider, a, sheet.address, name, sheet.granted, "")
   else { ...a, signIn: closed(a.signIn), problem: if (sheet.outcome == Refused) SignInUnfinished else NoProblem }
@@ -222,7 +222,7 @@ type OtherReport = { attempt: int, outcome: OtherOutcome, address: str }
 pure val otherUse: Use = { mail: true, calendar: false, contacts: true }
 pure def canOtherResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == CheckingOther and check.attempt == a.signIn.attempt and
-  (check.outcome == OtherAllowed implies (admits(a, check.address, name) and fromName != ""))
+  (check.outcome == OtherAllowed implies (mayAdmit(a, check.address, name) and fromName != ""))
 pure def otherResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): Accounts =
   val finished = { ...a.signIn, stage: NotSigningIn }
   if (check.outcome == OtherAllowed) admitted(OtherEmail, a, check.address, name, otherUse, fromName)
@@ -237,7 +237,7 @@ pure def submitServers(a: Accounts, by: AccountActor): Accounts = {
 }
 pure def canServersResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == CheckingServers and check.attempt == a.signIn.attempt and
-  (check.outcome == OtherAllowed implies (admits(a, check.address, name) and fromName != ""))
+  (check.outcome == OtherAllowed implies (mayAdmit(a, check.address, name) and fromName != ""))
 pure def serversResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): Accounts =
   val finished = { ...a.signIn, stage: NotSigningIn }
   if (check.outcome == OtherAllowed) admitted(OtherEmail, a, check.address, name, otherUse, fromName)
@@ -331,6 +331,9 @@ email address, and only while its forms are open, and the servers a lookup
 found, only while Mail settings is open. Grace never sees the provider’s page or the password field.
 
 ```quint
+type SecretEmailPassword = str
+pure def declassifyEmailPasswordPresent(password: SecretEmailPassword): bool = password != ""
+pure def declassifyToMailServerCheck(password: SecretEmailPassword): str = password
 pure def alwaysTypedDomainStaysOnItsForm(a: Accounts): bool =
   (a.signIn.domain != "" implies (a.page == OtherEmailPage or a.page == MailServersPage)) and
   (a.signIn.stage == CheckingOther implies (a.page == OtherEmailPage and a.signIn.domain != "")) and
@@ -555,14 +558,17 @@ A reply goes from the account the email came to; the shell knows that
 account. For a new email, From starts at the account last used to send to
 that recipient while its Email is on, otherwise at the email account that
 has sent the most, the first in the list on a tie. She can change it. Only
-an email the provider confirmed as sent counts.
+an email the provider confirmed as sent counts, once however many people it
+went to, and each person in To is remembered with the account it came from.
 
 ```quint
-pure def canNoteSent(a: Accounts, recipient: str, id: int, by: AccountActor): bool =
-  by == AccountHost and recipient != "" and hasAccount(a, id)
-pure def noteSent(a: Accounts, recipient: str, id: int, by: AccountActor): Accounts = {
+pure def canNoteSent(a: Accounts, recipients: List[str], id: int, by: AccountActor): bool =
+  by == AccountHost and recipients.length() > 0 and hasAccount(a, id) and
+  recipients.every(r => r != "" and recipients.select(s => s == r).length() == 1)
+pure def noteSent(a: Accounts, recipients: List[str], id: int, by: AccountActor): Accounts = {
   ...a, accounts: a.accounts.listMap(x => if (x.id == id) { ...x, sent: x.sent + 1 } else x),
-  lastFrom: a.lastFrom.select(f => f.recipient != recipient).append({ recipient: recipient, account: id })
+  lastFrom: a.lastFrom.select(f => not(recipients.some(r => r == f.recipient)))
+    .concat(recipients.listMap(r => { recipient: r, account: id }))
 }
 pure def lastUsed(a: Accounts, recipient: str): int =
   a.lastFrom.foldl(0, (found, f) => if (f.recipient == recipient) f.account else found)
@@ -579,6 +585,7 @@ pure def lawDefaultFromExistsWithEmail(a: Accounts, recipient: str): bool =
   (mailAccounts(a).length() > 0 and a.accounts.every(x => x.id > 0)) implies defaultFrom(a, recipient) != 0
 pure def sometimesFromRemembered(a: Accounts): bool = a.lastFrom.length() > 0 and mailAccounts(a).length() >= 2
 pure val recipientValues = Set("susan@example.com", "david@example.com")
+pure val recipientsValues = Set(List("susan@example.com"), List("susan@example.com", "david@example.com"))
 ```
 
 ### Simulation samples cover sign-in answers
@@ -608,4 +615,11 @@ pure val weight_serversLookedUp = 3
 pure val weight_removeAnyway = 2
 pure val weight_discardAndRemove = 2
 pure val fromNameValues = Set("Margaret Hill", "")
+```
+
+### Grace's routed inbox filter action binds an admitted accounts step
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val filterInboxAction: AgentAction = { name: "filterInbox", machine: reflected, does: "filterInbox", as: senderName(AccountPerson), irreversible: false }
 ```

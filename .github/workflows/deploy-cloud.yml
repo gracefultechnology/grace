@@ -38,24 +38,25 @@ permissions:
 
 env:
   TURBO_TELEMETRY_DISABLED: "1"
+  TURBO_API: https://vibestack-turbo-cache.shawmakesmagic.workers.dev
+  TURBO_TEAM: vibestack
   ALCHEMY_FAST_DISTILLED: "1"
 
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    environment: turbo-cache-read
+    env:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN || '' }}
+      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'local:rw,remote:r' || 'local:rw' }}
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
-      - uses: ./.github/actions/setup
-        with:
-          job: deploy-cloud
-          verification: "false"
-          cache-verification: "false"
       - id: eliza-sha
         run: |
           echo "sha=$(git rev-parse HEAD:vendor/eliza)" >> "$GITHUB_OUTPUT"
-          echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
+          echo "node=v$(tr -d 'v\r\n ' < .nvmrc)" >> "$GITHUB_OUTPUT"
       - name: Restore pinned Eliza cloud build cache
         id: restore-eliza-cloud
         continue-on-error: true
@@ -68,6 +69,12 @@ jobs:
             vendor/eliza/packages/cloud-worker/gen
             vendor/eliza/packages/design-system/generated
           key: eliza-cloud-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.eliza-sha.outputs.node }}-${{ steps.eliza-sha.outputs.sha }}
+      - uses: ./.github/actions/setup
+        with:
+          job: deploy-cloud
+          verification: "false"
+          cache-verification: "false"
+          skip-prepare: "true"
       - name: Build Grace Cloud worker and verify in offline workerd
         run: |
           pnpm all @grace/cloud#build @grace/cloud#typecheck @grace/cloud#test

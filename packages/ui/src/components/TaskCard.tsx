@@ -3,35 +3,9 @@ import { CircleCheck, Clock, Pause, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { StatusTag, type TagTone } from "./StatusTag.tsx";
+import { taskCardLabels, type TaskCardLabels, type TaskStatus } from "./taskLabels.ts";
 
-export type TaskStatus = "paused" | "waiting" | "done";
-
-export type TaskCardLabels = Record<TaskStatus, string> & {
-  resume: string;
-  ask: string;
-  stop: string;
-  remove: string;
-  stopQuestion: string;
-  confirmStop: string;
-  keep: string;
-  removeQuestion: string;
-  confirmRemove: string;
-};
-
-export const taskCardLabels: TaskCardLabels = {
-  paused: "Paused",
-  waiting: "Waiting",
-  done: "Done",
-  resume: "Resume",
-  ask: "Ask Grace",
-  stop: "Stop this task",
-  remove: "Remove from list",
-  stopQuestion: "Stop this task? Grace won’t carry on with it. Anything already done on the website stays done.",
-  confirmStop: "Yes, stop it",
-  keep: "Keep it",
-  removeQuestion: "Remove this task from the list?",
-  confirmRemove: "Yes, remove it",
-};
+export type { TaskCardLabels, TaskStatus };
 
 const tags: Record<TaskStatus, { icon: LucideIcon; tone: TagTone }> = {
   paused: { icon: Pause, tone: "accent" },

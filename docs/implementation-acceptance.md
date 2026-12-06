@@ -270,8 +270,8 @@ otherwise.
    Grace’s sleep screen. The tablet processes and discards pre-wake audio in
    memory. The existing cloud speech service handles the voice exchange after
    wake. The detector is idle outside Grace.
-6. No internet: nothing asks the agent or the speech service. Ask Grace shows
-   one sentence; Fix Wi-Fi is a fixed written list of steps, with no voice.
+6. No internet: nothing asks the agent or the speech service. Ask Grace greys
+   and a tap shows one sentence; Connect opens Settings › Wi-Fi, with no voice.
 7. Tablet and sign-in route: the launcher APK on the stock Android of the
    Lenovo TB336FU, with Google Play services and Chrome. Sign-in is the native
    Google account picker plus one permission sheet; the browser route is the
@@ -794,7 +794,7 @@ services, cite the spec rule and assert no markup, wording or screenshots.
 | Voice | Exercise Talk and the “Hey Grace” wake phrase through the same cloud conversation. Confirm Settings set-up and permission, wake from Grace’s sleep screen, the chime and mute, and the return after silence. Turn wake off while Settings saves and verify that detection stops. Check that denying or revoking permission, leaving Grace, nearby non-wake speech and device playback do not start a conversation. Touch wakes the screen without opening a voice exchange. Inspect outbound traffic for the absence of pre-wake audio and verify that the APK’s on-device speech processing is limited to keyword detection. The pilot tablet has no screen lock (decision 27). Exercise question/statement endings, Type/mute precedence, silence, two unusable utterances, interruption, captions, draft retention, one IME send, Repeat, pace/volume, the daily voice allowance running out and speech-service failure on the emulator, then on the tablet in user QA. |
 | Privacy and diagnosis | Inspect redacted browser/audio/error traces and actual outbound payloads. Password/code/payment secrets are excluded before vision/model transmission or capture pauses. Accidental speech-secret handling makes no retroactive privacy promise. Correlate task, operation and source without logging secret values. |
 | Visual comparison | Compare every implemented Home carousel, Email, Calendar, Files, settings, browser, compact/expanded Grace and website-keyboard/caption state against `prototype/Grace Prototype.html`. Follow its selected default carousel/header treatment, not its hidden comparison controls. Inspect every supported text size, actual keyboard insets, focus, contrast, labels and touch controls; no screenshot-comparison tests. |
-| Connectivity and settings | Exercise actual Wi-Fi scanning, joining open and password networks in Grace's own screen, rejected credentials, captive-portal sign-in in Grace's browser and no location prompt (decisions 22 and 43), plus Disconnect and Forget saved network; closing/reopening cannot invent connectivity. Verify brightness, volume/mute, text size and settings persistence against OS acknowledgment. With no internet nothing asks the agent or the speech service; Fix Wi-Fi shows written steps (decision 6). |
+| Connectivity and settings | Exercise actual Wi-Fi scanning, joining open and password networks in Grace's own screen, rejected credentials, captive-portal sign-in in Grace's browser and no location prompt (decisions 22 and 43), plus Disconnect and Forget saved network; closing/reopening cannot invent connectivity. Verify brightness, volume/mute, text size and settings persistence against OS acknowledgment. With no internet nothing asks the agent or the speech service; Connect opens Settings › Wi-Fi (decision 6). |
 | Device and independence | Validate the launcher APK, Home role, Google sign-in and provisioning on the stock Android tablet in user QA (decision 7); the delivery walks every exercise on the `grace-tablet-2` emulator. Collect distinct preparation, payment completion and correct-failure rates in user QA. Formal models and controlled fixtures do not establish independent senior use, support reduction or pilot readiness. |
 | Set-up and account | Walk set-up from a wiped tablet: Wi-Fi, Sign in with Google and "Not now", her name, pace and text size with the live preview, the practice steps and the first question (decision 10). One Google sign-in opens her Gmail and Calendar and her Eliza Cloud account; an unfunded account shows "your account needs attention" (decision 9). Sign out and "Run set-up again" clear the former owner first (decision 28). |
 | Tasks and booking | Run a bill and a booking through the same task steps (decision 13). Booking starts from the clinic's email on a signed-in portal, explains a deposit and leaves it to her, and offers the calendar entry at the end. One task at a time, shown at its source with its outcome (decision 14). |
@@ -809,3 +809,34 @@ unanswered wake timeout. Measure actual capture/render timing; the formal model
 does not establish wall-clock latency. Agree representative conditions and
 preparation/payment success-rate floors in user QA before any independent-use claim;
 the historical three-pass smoke check is not that floor.
+
+## Grace OS, auto-permissions, OTA updates, and tablet flashing targets
+
+Grace's Android host, AOSP image staging, and OTA release pipeline now share upstream
+`@elizaos/os` modules (`eliza-launcher-update`, `eliza-system`, multi-target AOSP
+product/verified-boot composition, and OTA manifest/channel tooling):
+
+- **Auto-permissions**: On managed Lenovo tablets (`GraceDeviceOwner`), Grace
+  auto-grants `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `RECORD_AUDIO`,
+  `CAMERA`, and (API 33+) `POST_NOTIFICATIONS` alongside lock-task and restriction
+  policies. On Grace OS images, Grace stages into `/product/priv-app/Grace` with
+  first-boot `default-permissions.xml` for all five runtime permissions,
+  `privapp-permissions.xml` for `INSTALL_SELF_UPDATES`, `allow-in-power-save`,
+  `def_location_mode=3`, and the fail-closed `grace_aosp_image_capability` RRO +
+  `technology.graceful.grace.aosp_image` system feature.
+- **Launcher APK & OS OTA (`spec/app/updates.md`, `GraceUpdater`)**:
+  `GraceUpdaterPlugin` bridges `ai.eliza.os.launcherupdate.LauncherUpdateCoordinator`
+  and `LauncherUpdateScheduler` into `Settings › About this tablet`, enforcing
+  monotonic `versionCode`, pinned signer SHA-256, busy-activity deferral, and
+  three install authorities (`os-privileged`, `managed-device-owner`, `standard-apk`).
+  System OS updates (`ai.eliza.systemupdater`) are gated behind `GraceImageCapability`
+  and stay hidden outside Grace OS. `pnpm --filter @repo/app ota` exposes
+  `build-apk-manifest`, `build-os-manifest`, `verify-channel`, `doctor`, and
+  `demo-server`.
+- **Flashing & staging targets (`apps/app/scripts/aosp.ts`, `apps/app/aosp/`)**:
+  `cuttlefish_x86_64`, `cuttlefish_arm64`, `pixel_tablet` (`tangorpro`, tablet
+  characteristics, Wi-Fi only), `pixel10` (`frankel`), and `pixel10a` (`stallion`),
+  with verified-boot AVB templates, product descriptors, OTA channel config
+  (`ota-channels.json`), and consumer key manifest (`signing/grace-key-manifest.json`).
+  Physical flashing and first-boot hardware qualification require unlocked Pixel
+  hardware on a Linux AOSP build host and are tracked separately from staging checks.

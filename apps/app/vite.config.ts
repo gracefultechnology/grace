@@ -1,6 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import vibelang from "vibelang-vite";
+import { vibestackVite } from "vibestack/vite";
 import { defaultClientConditions, defineConfig } from "vite";
 
 function manualChunks(id: string): string | undefined {
@@ -16,8 +17,10 @@ function manualChunks(id: string): string | undefined {
   return undefined;
 }
 
+const graceCloudProxyTarget = process.env.GRACE_CLOUD_API_ORIGIN || "http://localhost:8787";
+
 export default defineConfig({
-  plugins: [vibelang(), react(), tailwindcss()],
+  plugins: [vibelang(), react(), tailwindcss(), ...vibestackVite()],
   resolve: { conditions: ["eliza-source", ...defaultClientConditions] },
   build: {
     rollupOptions: {
@@ -27,7 +30,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    proxy: { "/api": { target: "http://localhost:8787", changeOrigin: true } },
+    proxy: { "/api": { target: graceCloudProxyTarget, changeOrigin: true, ws: true } },
   },
   preview: {
     strictPort: false,

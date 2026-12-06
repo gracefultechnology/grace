@@ -1,0 +1,25 @@
+// spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"
+import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { declassifyToMailServerCheck, type SecretEmailPassword } from "../gen/app__accounts.effect.vibe"
+import type { SecretInferenceKey } from "../gen/app__conversation.effect.vibe"
+import { withInferenceBearer } from "./inference.egress.vibe"
+
+export effect function sendMailServerCheckRequest(
+  http: HttpClient.HttpClient,
+  baseUrl: string,
+  secretKey: SecretInferenceKey,
+  form: { readonly name?: string; readonly address: string; readonly password: SecretEmailPassword; readonly incoming?: string; readonly outgoing?: string },
+): HttpClientResponse.HttpClientResponse!unknown {
+  const body = {
+    ...(form.name === undefined ? {} : { name: form.name }),
+    address: form.address,
+    password: declassifyToMailServerCheck(form.password),
+    ...(form.incoming === undefined ? {} : { incoming: form.incoming }),
+    ...(form.outgoing === undefined ? {} : { outgoing: form.outgoing }),
+  }
+  const request = withInferenceBearer(
+    HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${baseUrl}/api/v1/eliza/connections/other`), body),
+    secretKey,
+  )
+  return try timeout(Effect.provideService(http.execute(request), HttpClient.TracerPropagationEnabled, false), "30 seconds")
+}

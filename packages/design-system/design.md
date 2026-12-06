@@ -1,7 +1,7 @@
 # Design system
 
 Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 product surface, from
-`prototype/Grace Prototype.html`. Color carries meaning; position and weight carry hierarchy.
+`prototype/index.html`. Color carries meaning; position and weight carry hierarchy.
 
 - **Surfaces.** The `screen` sits under `bg-gradient-frame`. The rail and the browser window are glass
   over it; app windows and Grace's window are white (`background`). `panel` is a row or panel on white; `card` a white
@@ -65,6 +65,13 @@ Grace's window: header (her name, Pause, Voice), the conversation, and the answe
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
 
+What the tablet says because she cannot, such as that she needs the internet, is in a grey `bubble-system` bubble and
+calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.
+
+When her words ask for one step, it is inside her bubble, under them: a `GraceBubbleAction`, a white (`card`) pill with
+`primary` words ("Connect"). One to a bubble; indigo stays for a page's or a
+form's one main button.
+
 The conversation scrolls to the window's edges, under the header and the answer row, as on iOS. Near each edge a
 soft scroll edge blurs it progressively, stronger toward the edge and fading out with no line, under a light
 `background` veil. Her capsules and the answer field are Liquid Glass (`shadow-liquid-glass`, `blur-liquid`): clear,
@@ -95,19 +102,108 @@ A card is empty for a reason, and says which; it never goes blank.
 - **Status line, always.** What is in the card ("2 new", "Nothing today", "All caught up"), or why it is empty
   ("Nothing planned", "No photos yet", "None saved yet").
 - **Its shape stays.** `PlaceholderRows` fade where rows would be; Files keeps dashed frames where photos go.
-- **One cause, one banner.** A cause that empties more than one card is said once, in Home's light `Banner`,
-  with its one fix, and the cards stay quiet with no buttons of their own. One banner at a time, first of: no
-  Wi‑Fi (Fix Wi‑Fi), an account signed out (Sign in), no email added (Add email). A card asks only for what is
-  its own: Passwords' Grace offer.
+- **One cause, one notice.** A cause that empties more than one card is said once, in the notice, with its one fix,
+  and the cards stay quiet with no buttons of their own. A card asks only for what is its own: Passwords' Grace offer.
 - **Saved still shows.** Offline or signed out, Calendar and Email keep what they have and their status becomes
-  "Last updated 9:02 AM" ("a few minutes ago", "yesterday at 6 PM"); only then. Internet drops its status and keeps
-  Open, which opens the browser to its grey offline page ("You're offline", Fix Wi‑Fi), never a blank one.
+  "Last updated 9:02 AM" ("a few minutes ago", "yesterday at 6 PM"); only then. Internet drops its status; a tap
+  on it opens the browser to its grey offline page ("You're offline", Connect), never a blank one.
+- **The card is the button.** A Home card opens its app wherever it is tapped, as an iOS widget does, so no card
+  carries an Open button of its own. Internet's status names what it will open ("Open a website", "Chase was
+  open").
 - **Words.** A status says what is true in a few words; a note only what the status cannot (what happens next, or
   that nothing is lost); a button says what it does ("Add email", "Sign in to Gmail", "Try now").
 
+## Forms
+
+Fields filled in together share one grouped card, as iOS groups them: `bg-card`, `rounded-window`, `shadow-raised`, a
+`border` line between rows, each row its label (18px, `muted-foreground`) over its field (`text-body-lg`, no edge of its
+own). A form with one field keeps the single round field. The ring belongs to the card: `shadow-field-focus` while a
+row is being typed in, `shadow-field-error` after a refusal. A whole row is the tap target for its field. Show sits
+inside the password row's end, as a word, never an eye.
+
+- **Grouping.** Related rows share a card; a form with several kinds of answer has a card for each, like an
+  appointment: what and where, then day and time, then repeat and reminder.
+- **Width.** A form is one column at reading width (620px). On a full window it is centred, as iPad shows a form
+  sheet, never stretched across the window; in Settings it starts at the page's margin.
+- **Title and words.** The header names the form; the page repeats no title. One line above the card says what to
+  type; a note under a row only says what the row cannot.
+- **Buttons.** The main button runs the card's full width under it; a second choice (Ask Grace) is tinted and full
+  width below. No Cancel where the header's back button already leaves. Not ready yet, the main button keeps a
+  readable label on a pale `accent` fill.
+- **Keyboard.** The first field is ready to type when the form opens. Return says Next and moves down the rows; on
+  the last row it says Go and presses the main button.
+- **Privacy.** Not seeing what someone types is the default, so no form says that Grace won't see it. Grace speaks
+  about privacy only to ask permission when she could see something sensitive.
+
+Pages that belong to someone else, such as Google's sign-in or a library's Wi‑Fi page, keep their own design.
+
+## Sheets
+
+A sign-in page Grace opens (an email company's, or a Wi‑Fi network's) is a sheet over the app window: `rounded-card`,
+`shadow-dialog`, its header the site's name over its address with a lock, and its close on the right, where every
+Grace window closes, as a glass pill with ✕ and a word: "Close" when nothing is lost, "Cancel" when leaving stops the
+sign-in.
+
+While a sheet is up, it is the only bright thing. The `scrim` veil covers the whole screen at one even depth; the
+rail takes the same tint, with no bright strip beside the window. The rail's buttons fade and stop answering taps,
+and none shows Selected. The clock and battery stay readable, as a status bar does. Ask Grace stays lit while Grace
+can talk, and her window opens over the sheet.
+
+## Wi‑Fi
+
+Settings › Wi‑Fi's top card is the one network the tablet is on or joining, always the same raised card: Connecting…
+with a spinner, Connected with its signal, Couldn't connect with Try again, or Sign in when the network's page waits.
+The network chosen moves up into it at once and leaves the list below. Offline, it reads "Not connected · Choose your
+network below", with no button: the networks are right there. The connected network opens to its own page, whose one
+action is Forget this network (`tinted-warn`), confirmed in a dialog. A network's sign-in page opens by itself.
+
+The rail's Wi‑Fi mark follows the same states: the signal arcs lit to the network's strength while connected, lit
+in turn while joining, struck through in `destructive` while there is no internet.
+
+## Offline
+
+One mark, one fix, quiet consequences, as iOS shows it: the status bar carries the mark, and an app says only what
+it is missing, where it is missing it.
+
+- **One mark.** The rail's struck-through Wi‑Fi mark is the one signal always on screen. Tapping it opens a note
+  with Connect.
+- **One fix.** Connect, words only, opens Settings › Wi‑Fi. It says the goal, not "Fix": often nothing is broken and no
+  network is chosen yet. Grace needs the internet to talk, so she is never the first stop; it closes her window.
+- **Two causes.** No Wi‑Fi: the struck-through mark and Connect. On Wi‑Fi with no internet through it: the full mark with
+  a red exclamation point and Get help, which opens what to try under Settings › Wi‑Fi. Connect would be wrong there.
+- **Told once.** The notice appears 2 seconds after the drop, on any screen, so a short drop is never told. Email,
+  Internet and Settings › Wi‑Fi say it themselves, so there it leaves after 8 seconds.
+- **Grace's chat is quiet.** It says nothing on an idle drop or when opened offline. When something is blocked (she
+  sends, taps Mic, or a drop cuts off an answer), one grey `bubble-system` message says why, with the step in it; it
+  goes when the internet is back.
+- **Her words.** What she sends waits in the chat as her bubble, marked "Waiting to send" with Remove. Words she was
+  saying stay in the field. Back online, the waiting messages go together, with a question Grace missed, and get one
+  answer; with nothing to answer, Grace says a cut-off reply again.
+- **One colour.** What the tablet says about having no internet is grey (`bubble-system`) with a white pill, in Grace's
+  chat and in an app's banner alike. A dark `primary` banner is kept for what needs her, such as signing in again.
+- **Quiet consequences.** What is saved stays, with "Last updated" in place of its status. Controls stay as they
+  are and explain when tapped ("Websites need the internet."), never greyed into looking broken.
+- **Grace.** The Ask Grace orb is the one exception to greying: her voice is in the cloud, so offline it is grey and
+  still, and carries no mark of its own. A tap still opens her chat, with its history, and closes an open rail note.
+
+## Notices
+
+`Notice` is the one short message: a white card centered 24px above the screen's bottom edge, over everything, on every
+screen. Nothing under it moves. A 56px icon tile, a bold title, at most one line, at most two 56px buttons (the first
+indigo, Undo tinted) and always a 56px ✕. Tapping any button puts it away. What just happened leaves after 8 seconds,
+10 with Undo; what needs her (a reminder, no internet, sign in again) stays until she acts, closes it or it ends. One at
+a time: what just happened, then what needs her. A dark or grey `Banner` is only inside an app's window.
+
+## Rail notes
+
+Volume's and Wi‑Fi's notes are solid white, beside their rail button, with a plain title (Volume adds "60%"). The screen
+behind dims and the rail stays bright; a tap on the dimmed screen closes the note. Wi‑Fi's network is a card: connected,
+it opens that network's page; with no internet it has no chevron, and Get help is the step. With no Wi‑Fi the note says
+"Not connected", with Connect.
+
 ## Screens
 
-Each screen-level component's stories against the state of `prototype/Grace Prototype.html` that they show, by
+Each screen-level component's stories against the state of `prototype/index.html` that they show, by
 the line of the function that draws it. The prototype draws from today's date; the stories hold it at 8:56 or 8:57 PM
 on Friday, November 13, 2026. Open the story and that line side by side. Unless its row maps it, an `Empty` or
 `Placement …` story is the bare component and its props (`hdr()` 1885 draws the header's icon and title);
@@ -124,7 +220,6 @@ on Friday, November 13, 2026. Open the story and that line side by side. Unless 
 | `SetupStep` | app only, in Grace's window (`renderGrace()` 1173) | every step |
 | `BrowserWindow` | `#bwin` (819), `renderSite()` 1005 on `PAGES` (973) | Default: `PAGES.newtab`; Empty Go: app only, `PAGES.newtab` with the address bar's notice; Website Sign In: `signin`; Website Sign In Error: `signin` with `S.site.err` (1041); Website Account, Website Pay, Website Review, Website Payment Scheduled: `account`, `pay`, `review`, `done`; Grace Typing: `.addr.typing`; Loading With More Tabs, Page Failed: app only |
 | `NewTabPage` | `renderSite()` 1011, `.newtab` | Default; Recent Websites, Remove And Clear, Confirming Clear, Removable, Clearable: app only |
-| `PracticePage` | app only, `.scard` of `renderSite()` | Default, Guided, Done |
 | `CalendarApp` | `axRender()` 2056, `calView()` 1896 | Default, Week: `X.cal` (1799–1802); Month; Detail; Form, Form Picking A Time: `calForm()` 1918, Save ready once titled (`formsave` 2171); Form Saving: app only, `calForm()` with the Save pill's spinner; Form Save Failed: app only, `.a-caution` as `wifiPage()` 2002 shows a refusal; Tagged: each row's account, `evTag()` 2125; With Connect Banner, Month With Connect Banner: `calBanner()` 2124, the dark `acBan()` 2116 with Connect email and ✕; With A Draft: Grace's unconfirmed row, dashed `.a-new` (471), in `calView()` 1915–1916, as her draft puts it there (2134–2135); Added By Margaret: Margaret's own new appointment, which `formsave` (2172) rings with `axGuide()` 2072–2079 kind `confirm`, where saving an edit (2171) draws no ring |
 | `MailApp` | `axRender()` 2056, `mailView()` 1940 | Default: `X.mail.items`; Sent, Drafts, Trash: `X.mail.folder`; Search, Nothing Found: `.a-search`; Two Accounts, Moved To Trash: All inboxes and a row per account, `mailView()` 2035–2036, with the Moved to Trash toast and Undo; Offline, With Banners: `mailBanners()` 2117, an account to sign in to again (2119) and one still syncing (2120), while offline; Outbox: the Outbox folder while offline (2034); No Account: `mailEmpty()` 2123; Loading, Load Failed: app only |
 | `FilesApp` | `axRender()` 2056, `filesView()` 1982 | Default: `X.files` photos; Documents: `X.files.tab`; Found One Photo, Found One Document: `axGuide()` 2072–2079 kind `point` on the one match (2146); Which One, Nothing Matched, Loading, Load Failed: app only |
@@ -135,10 +230,6 @@ on Friday, November 13, 2026. Open the story and that line side by side. Unless 
 | `PhotoViewer` | `mailView()` 1940 with `M.viewer` (1941–1942) | Default: the second of Susan's three photos; First, Last: the hidden arrow at either end (1942); Loading, Status Loading, Couldn T Show, Saved, Save Status Saving, Save Failed: app only |
 | `PdfViewer` | `mailView()` 1940 with `M.pdf` (1943–1944); `filesView()` 1982 with `F.pdf` (1985) | Default: the clinic's visit form from its email; From Files: a document in Files, with nothing to save (1985); Loading, Status Loading, Can T Show, Saved, Save Failed: app only |
 | `FilePhotoViewer` | `filesView()` 1982 with `X.files.view` (1983–1984) | Default: `X.files.view = 1`, the second photo of six; First, Last: the hidden arrow at either end (1984); Delete Failed: app only |
-| `DeviceAppHandoff` | app only, in an app window (`axRender()` 2056) | every story |
-| `PasswordsApp` | app only, in an app window (`axRender()` 2056) | every story |
-| `CameraApp` | app only, in an app window (`axRender()` 2056) | every story |
-| `TasksScreen` | app only, in an app window (`axRender()` 2056) | every story |
 
 The parts below the screens copy these rules and lines of the prototype.
 
@@ -161,7 +252,6 @@ The parts below the screens copy these rules and lines of the prototype.
 | `HomePager` | `hmChrome()` (2347); `.harrow`, `#hArrowL` (627–629, 653–655); `.hpager` (630–634, 648) |
 | `HomeScreen` layout | markup of `.home`, `.hgr` and the `.hgrid` cards (815–817); `.home` (230, 318), `.hgr` (320), `.hgrid` (324); beside the rail `.home`, `.hpager`, `.hfade`, `.hgr`, `.hgrid` (647–651); compact `.home.cmp` (389–401), its Files column (636); `.home.tight .hgrid` (429); transitions (389, 405–406); swipe (2361–2365) |
 | `InternetCard` | `#netThumb` in the cards' markup (817), compact (399) |
-| `Keyboard` | `L` (1672): the three layers |
 | `LauncherCard` | `.lc` markup (817), `.lc` (325–327), its title and status (336–337), no live blur (440), `.lc .sheen` (330–331, 441–443) |
 | `MailAttachment` | `.a-att`, `.a-att .ft` (544–545) |
 | `Rail` | `.rail` (52, 305, 652) |
@@ -214,6 +304,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `panel` | oklch(0.971 0.009 299.2) | — |
 | `caution` | oklch(0.975 0.012 29.9) | — |
 | `bubble` | oklch(0.917 0.045 296.6) | — |
+| `bubble-system` | oklch(0.935 0.006 297) | — |
 | `shade` | oklch(0.404 0.069 272.3) | — |
 | `scrim` | oklch(0.224 0.039 292.2) | — |
 | `chrome` | oklch(0.248 0.006 271.2) | — |
@@ -323,7 +414,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `shadow.elevation-halo` | 0 0 0 8px color-mix(in srgb, var(--frame-lilac) 80%, transparent), 0 0 22px 14px color-mix(in srgb, var(--halo) 60%, transparent) |
 | `shadow.elevation-guide` | 0 0 0 4px var(--guide), 0 0 0 10px color-mix(in srgb, var(--guide) 22%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
 | `shadow.guide-ok` | 0 0 0 4px var(--ok), 0 0 0 10px color-mix(in srgb, var(--ok) 15%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.elevation-device` | 0 30px 60px rgb(20 16 32 / 0.25) |
+| `shadow.elevation-device` | 0 30px 60px color-mix(in srgb, var(--device) 25%, transparent) |
 | `shadow.banner` | inset 0 1.5px 0 color-mix(in srgb, var(--glass) 95%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 70%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
 | `shadow.window` | 0 0 0 1px color-mix(in srgb, var(--primary) 6%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
 | `shadow.elevation-popover` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--primary) 22%, transparent) |
@@ -425,6 +516,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `keyframes.grace-rise-hold` | from{transform:translateY(calc(-1 * var(--grace-travel)))}to{transform:none} |
 | `keyframes.grace-fall` | from{transform:none}to{transform:translateY(var(--grace-travel))} |
 | `keyframes.grace-fall-hold` | from{transform:none}to{transform:translateY(calc(-1 * var(--grace-travel)))} |
+| `keyframes.arc` | 0%,100%{stroke-opacity:.25}40%{stroke-opacity:1} |
 | `animate.rise` | rise .3s ease-out |
 | `animate.eq` | eq .9s ease-in-out infinite |
 | `animate.breathe` | breathe 1.8s ease-in-out infinite |
@@ -445,6 +537,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `animate.grace-fall` | grace-fall 280ms cubic-bezier(0.4, 0, 0.2, 1) both |
 | `animate.grace-fall-hold` | grace-fall-hold 280ms cubic-bezier(0.4, 0, 0.2, 1) both |
 | `animate.spin-slow` | spin 14s linear infinite |
+| `animate.arc` | arc 1.2s ease-in-out infinite |
 | `duration.fast` | 100ms |
 | `duration.base` | 150ms |
 | `duration.press` | 140ms |

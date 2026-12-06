@@ -2,13 +2,24 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "erasableSyntaxOnly": true,
+    "rootDirs": [
+      ".",
+      ".vibe/declarations"
+    ],
+    "paths": {
+      "vibestack/testing": ["./vibestack/testing/index.ts"],
+      "vibestack/emulate": ["./vibestack/emulate/index.ts"],
+      "vibestack/qa": ["./vibestack/qa/index.ts"]
+    },
     "types": [
       "node"
     ]
   },
   "include": [
     "vibestack",
-    "gen/*.ts"
+    "emulators",
+    "gen/*.ts",
+    "gen/*.vibe"
   ],
   "exclude": [
     "vibestack/examples",

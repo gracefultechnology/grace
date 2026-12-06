@@ -3,21 +3,30 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineCommand } from "../runner.ts";
-import { startLoopbackTlsProxy } from "../lib/app-sim-host.ts";
+import {
+  pickWebArenaGradeFields,
+  updateLlmAuditWithGrade,
+  type GmailAuditSummary,
+  type WebArenaGradeFields,
+} from "../lib/app-sim-capture.ts";
+import { startAppSimHost, startLoopbackTlsProxy, type AppSimHost } from "../lib/app-sim-host.ts";
+import { typeFieldsWithRealKeyboard, type HumanUiPageLike } from "../lib/app-sim-human.ts";
 import {
   collectSecrets,
-  completePrivateEntryInTarget,
-  fillSecretInTarget,
+  completePrivateEntryWithKeyboard,
   runAppSimWalkthrough,
+  type AppSimEntryMode,
   type AppSimWalkthroughResult,
   type ChatTranscriptMessage,
 } from "../lib/app-sim-runner.ts";
+import { extractStrictChatAnswerFields } from "../lib/app-sim-verify.ts";
 import { asString, isRecord, parseBoundedInt } from "../lib/guards.ts";
 import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
   findBillworldSite,
   resolveShowcaseCategory,
+  type ShowcaseCategory,
 } from "../lib/billworld-catalog.ts";
 import { resolveLlmConfig, type LlmConfig } from "../lib/llm.ts";
 import {
@@ -27,6 +36,13 @@ import {
   type ShowcaseTraceStep,
   type ShowcaseVideoEntry,
 } from "../lib/video-gallery.ts";
+import type { WebArenaSiteOriginMap } from "../lib/webarena-catalog.ts";
+import {
+  describeWebArenaSiteName,
+  executeWebArenaSeniorFlow,
+  selectWebArenaSeniorFlows,
+  type WebArenaSuiteConfig,
+} from "../lib/webarena-runner.ts";
 import {
   redactPii,
   runWalkthrough,
@@ -36,17 +52,30 @@ import {
   type WalkthroughVideoResult,
 } from "../lib/walkthrough-runner.ts";
 
-type BenchmarkSuite = "showcase" | "billworld" | "chase" | "senior-portals" | "fleet" | "live-portals" | "all";
+type BenchmarkSuite =
+  | "showcase"
+  | "billworld"
+  | "chase"
+  | "senior-portals"
+  | "fleet"
+  | "live-portals"
+  | "webarena-senior"
+  | "all";
 type BenchmarkMode = "engine" | "app";
 
-type TaskReport = {
+type TaskReportIdentity = WebArenaGradeFields & {
   readonly suite: string;
   readonly mode: ShowcaseRunMode;
+  readonly categoryOverride?: ShowcaseCategory;
   readonly taskId: string;
   readonly siteId: string;
   readonly siteName: string;
   readonly goalSummary: string;
   readonly passed: boolean;
+};
+
+type TaskReport = TaskReportIdentity & {
+  readonly entryMode?: AppSimEntryMode;
   readonly walkthroughStatus: string;
   readonly handoffKind?: string;
   readonly steps: number;
@@ -59,8 +88,11 @@ type TaskReport = {
   readonly checks: Record<string, boolean>;
   readonly answer: string;
   readonly usage: WalkthroughTokenUsage;
+  readonly gmailAudit?: GmailAuditSummary;
   readonly video?: WalkthroughVideoResult;
   readonly trajectoryPath: string;
+  readonly statesDir?: string;
+  readonly auditPath?: string;
   readonly chatTranscript?: readonly ChatTranscriptMessage[];
   readonly trace: readonly ShowcaseTraceStep[];
   readonly latencyMs: number;
@@ -78,12 +110,21 @@ type FleetServerHandle = {
   readonly baseUrl: string;
   readonly adminUrl: string;
   readonly adminToken: string;
+  readonly world?: {
+    readonly setBaseUrl: (baseUrl: string) => void;
+    readonly episodes?: ReadonlyMap<string, { readonly mailbox: readonly unknown[]; readonly accounts: Record<string, unknown> }>;
+    readonly biller?: (id: string) => unknown;
+    readonly billNotice?: (ep: unknown, biller: unknown, acct: unknown) => void;
+    readonly flushMailWebhooks?: (episodeId?: string | null, opts?: { readonly timeoutMs?: number }) => Promise<void>;
+  };
+  readonly publicServer?: { baseUrl?: string };
   readonly close: () => Promise<void>;
 };
 
-const chaseSiteIds = new Set(["chase-cards"]);
+const chaseSiteIds = new Set(["chase-cards", "chase-billpay"]);
 const seniorPortalSiteIds = new Set([
   "chase-cards",
+  "chase-billpay",
   "vericom-telecom",
   "metro-grid-utility",
   "summit-health-portal",
@@ -113,58 +154,26 @@ function parseSuite(raw: string | undefined): BenchmarkSuite {
     raw === "senior-portals" ||
     raw === "fleet" ||
     raw === "live-portals" ||
+    raw === "webarena-senior" ||
     raw === "all"
   ) {
     return raw;
   }
   throw new Error(
-    `Unsupported suite "${raw}". Expected showcase, chase, senior-portals, billworld, fleet, live-portals, or all.`,
+    `Unsupported suite "${raw}". Expected showcase, chase, senior-portals, billworld, fleet, live-portals, webarena-senior, or all.`,
   );
-}
-
-function extractAnswerFields(text: string, evidence: string, extracted?: Record<string, unknown>): Record<string, unknown> {
-  const combined = `${text}\n${evidence}`;
-  const amounts = new Set(
-    [...combined.matchAll(/\$([0-9]+(?:,[0-9]{3})*)\.([0-9]{2})\b/gu)]
-      .map(([, whole, frac]) => 100 * Number(whole.replaceAll(",", "")) + Number(frac))
-      .filter(Number.isSafeInteger),
-  );
-  const dates = new Set(
-    [...combined.matchAll(/\b(?:20\d{2}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/20\d{2}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+20\d{2})\b/giu)]
-      .map(([raw]) => Date.parse(`${raw} UTC`))
-      .filter(Number.isFinite)
-      .map((ms) => new Date(ms).toISOString().slice(0, 10)),
-  );
-  const confirmationMatch = /\bconfirmation(?:\s*(?:code|number|id|#))?[:#\s]+((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,})\b/iu.exec(combined) ??
-    /\b([A-Z]{2,5}-(?=[A-Z0-9-]*\d)[A-Z0-9]{4,}(?:-[A-Z0-9]+)*)\b/u.exec(combined);
-  const filenameMatch = /\b([A-Za-z0-9][A-Za-z0-9._-]*\.(?:pdf|csv|txt|png|jpg|jpeg|svg|webp|gif))\b/iu.exec(combined);
-  const remainingDollar = /remaining(?:\s+statement)?(?:\s+balance)?[^$\d]{0,20}\$([0-9]+(?:,[0-9]{3})*)\.([0-9]{2})\b/iu.exec(combined);
-  const remainingCentsDirect = /remaining(?:\s+statement)?(?:\s+balance)?\s+in\s+cents[:\s]+(\d+)\b/iu.exec(combined);
-  const parsedRemainingCents = remainingDollar?.[1] && remainingDollar[2]
-    ? 100 * Number(remainingDollar[1].replaceAll(",", "")) + Number(remainingDollar[2])
-    : remainingCentsDirect?.[1]
-      ? Number(remainingCentsDirect[1])
-      : amounts.size === 1
-        ? [...amounts][0]
-        : undefined;
-  const parsedDate = dates.size === 1 ? [...dates][0] : undefined;
-  return {
-    summary: text,
-    ...(confirmationMatch?.[1] ? { confirmation: confirmationMatch[1] } : {}),
-    ...(filenameMatch?.[1] ? { filename: filenameMatch[1], statementFilename: filenameMatch[1] } : {}),
-    ...(parsedDate ? { billingDate: parsedDate, dueDate: parsedDate, scheduledDate: parsedDate, paymentDate: parsedDate } : {}),
-    ...(parsedRemainingCents !== undefined && Number.isSafeInteger(parsedRemainingCents)
-      ? { remainingBalanceCents: parsedRemainingCents, remainingStatementCents: parsedRemainingCents }
-      : {}),
-    ...(amounts.size === 1 ? { amountCents: [...amounts][0] } : {}),
-    ...(extracted ?? {}),
-  };
 }
 
 function parseMode(raw: string | undefined): BenchmarkMode {
   if (raw === undefined || raw === "" || raw === "engine") return "engine";
   if (raw === "app") return "app";
   throw new Error(`Unsupported mode "${raw}". Expected engine or app.`);
+}
+
+function parseEntryMode(raw: string | undefined): AppSimEntryMode | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  if (raw === "email" || raw === "direct") return raw;
+  throw new Error(`Unsupported entry-mode "${raw}". Expected email or direct.`);
 }
 
 async function runWithConcurrency<T, R>(
@@ -189,10 +198,14 @@ async function runWithConcurrency<T, R>(
 
 function createPersonHandoff(agentInputs: Record<string, unknown>, sampleFilePath: string): (ctx: HumanHandoffContext) => Promise<boolean> {
   return async ({ page, url }: HumanHandoffContext) => {
-    const done = await completePrivateEntryInTarget({
+    const done = await completePrivateEntryWithKeyboard({
+      page: page as unknown as HumanUiPageLike,
       target: page,
       url,
       agentInputs,
+      inEmbeddedIframe: false,
+      humanMode: false,
+      dwellMs: 0,
       sampleFilePath,
     });
     if (done) {
@@ -228,32 +241,39 @@ function isFullAppResult(walk: WalkthroughResult): walk is AppSimWalkthroughResu
   return "mode" in walk && walk.mode === "full-app";
 }
 
-function buildTaskReport(args: {
-  readonly suite: string;
-  readonly mode: ShowcaseRunMode;
-  readonly taskId: string;
-  readonly siteId: string;
-  readonly siteName: string;
-  readonly goalSummary: string;
-  readonly passed: boolean;
-  readonly walk: WalkthroughResult;
-  readonly checks: Record<string, boolean>;
-  readonly trajectoryPath: string;
-  readonly started: number;
-}): TaskReport {
+function buildTaskReport(
+  args: TaskReportIdentity & {
+    readonly walk: WalkthroughResult;
+    readonly checks: Record<string, boolean>;
+    readonly trajectoryPath: string;
+    readonly started: number;
+  },
+): TaskReport {
   const fullApp = isFullAppResult(args.walk) ? args.walk : undefined;
   return {
     suite: args.suite,
     mode: args.mode,
+    ...(fullApp ? { entryMode: fullApp.entryMode } : {}),
+    ...(args.categoryOverride ? { categoryOverride: args.categoryOverride } : {}),
     taskId: args.taskId,
     siteId: args.siteId,
     siteName: args.siteName,
     goalSummary: args.goalSummary,
     passed: args.passed,
+    ...pickWebArenaGradeFields(args),
     walkthroughStatus: args.walk.status,
     ...(args.walk.handoffKind ? { handoffKind: args.walk.handoffKind } : {}),
     steps: args.walk.steps,
-    ...(fullApp ? { turns: fullApp.turns, approvals: fullApp.approvals, chatTranscript: fullApp.chatTranscript } : {}),
+    ...(fullApp
+      ? {
+          turns: fullApp.turns,
+          approvals: fullApp.approvals,
+          chatTranscript: fullApp.chatTranscript,
+          ...(fullApp.gmailAudit ? { gmailAudit: fullApp.gmailAudit } : {}),
+          ...(fullApp.statesDir ? { statesDir: fullApp.statesDir } : {}),
+          ...(fullApp.auditPath ? { auditPath: fullApp.auditPath } : {}),
+        }
+      : {}),
     commitsApproved: args.walk.commitsApproved,
     handoffs: args.walk.handoffs,
     piiLeakDetected: args.walk.piiLeakDetected,
@@ -322,6 +342,7 @@ type RunSuiteOptions = {
   readonly billworldDir: string;
   readonly suite: BenchmarkSuite;
   readonly mode: BenchmarkMode;
+  readonly entryMode?: AppSimEntryMode;
   readonly appDistDir: string;
   readonly concurrency: number;
   readonly taskFilter?: string;
@@ -377,6 +398,42 @@ function evaluateGradeObject(gradeObj: Record<string, unknown>, walk: Walkthroug
   return { passed, checks };
 }
 
+function finalizeGradedReport(args: {
+  readonly suite: string;
+  readonly mode: ShowcaseRunMode;
+  readonly taskId: string;
+  readonly siteId: string;
+  readonly siteName: string;
+  readonly goalSummary: string;
+  readonly gradeObj: Record<string, unknown>;
+  readonly walk: WalkthroughResult;
+  readonly trajectoryPath: string;
+  readonly started: number;
+}): TaskReport {
+  const { passed, checks } = evaluateGradeObject(args.gradeObj, args.walk);
+  if (isFullAppResult(args.walk) && args.walk.auditPath) {
+    updateLlmAuditWithGrade({
+      auditPath: args.walk.auditPath,
+      passed,
+      sqlChecks: checks,
+      ...(args.walk.gmailAudit ? { gmailAudit: args.walk.gmailAudit } : {}),
+    });
+  }
+  return buildTaskReport({
+    suite: args.suite,
+    mode: args.mode,
+    taskId: args.taskId,
+    siteId: args.siteId,
+    siteName: args.siteName,
+    goalSummary: args.goalSummary,
+    passed,
+    walk: args.walk,
+    checks,
+    trajectoryPath: args.trajectoryPath,
+    started: args.started,
+  });
+}
+
 function buildErrorTaskReport(args: {
   readonly suite: string;
   readonly mode: ShowcaseRunMode;
@@ -416,18 +473,46 @@ function runConfiguredWalkthrough(args: {
   readonly opts: Omit<RunSuiteOptions, "billworldDir" | "suite" | "perturbSeed">;
   readonly url: string;
   readonly goal: string;
+  readonly entryMode: AppSimEntryMode;
+  readonly siteName?: string;
+  readonly existingHost?: AppSimHost;
   readonly trajectoryPath: string;
   readonly videoBasename: string;
   readonly secretValues: readonly string[];
   readonly nonSecretContext?: string;
   readonly outcomeFields?: readonly string[];
   readonly allowExtraOrigins?: readonly string[];
+  readonly skipLoopbackProxy?: boolean;
   readonly ignoreHttpsErrors?: boolean;
   readonly humanHandoff?: (context: HumanHandoffContext) => Promise<boolean>;
   readonly agentInputs?: Record<string, unknown>;
   readonly fixtureFilePath?: string;
 }): Promise<WalkthroughResult> {
-  const shared = {
+  if (args.opts.mode === "app") {
+    return runAppSimWalkthrough({
+      rootDir: args.opts.rootDir,
+      appDistDir: args.opts.appDistDir,
+      url: args.url,
+      goal: args.goal,
+      llm: args.opts.llm,
+      maxTurns: Math.max(args.opts.maxSteps, 24),
+      entryMode: args.entryMode,
+      ...(args.siteName ? { siteName: args.siteName } : {}),
+      ...(args.existingHost ? { existingHost: args.existingHost } : {}),
+      trajectoryPath: args.trajectoryPath,
+      visualGuidance: args.opts.visualGuidance,
+      secretValues: args.secretValues,
+      ...(args.allowExtraOrigins ? { allowExtraOrigins: args.allowExtraOrigins } : {}),
+      ...(args.skipLoopbackProxy ? { skipLoopbackProxy: true } : {}),
+      ...(args.opts.recordVideoDir
+        ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename }
+        : {}),
+      ...(args.opts.userDwellMs !== undefined ? { userDwellMs: args.opts.userDwellMs } : {}),
+      ...(args.agentInputs ? { agentInputs: args.agentInputs } : {}),
+      ...(args.fixtureFilePath ? { fixtureFilePath: args.fixtureFilePath } : {}),
+    });
+  }
+  return runWalkthrough({
     rootDir: args.opts.rootDir,
     url: args.url,
     goal: args.goal,
@@ -438,22 +523,6 @@ function runConfiguredWalkthrough(args: {
     ...(args.nonSecretContext ? { nonSecretContext: args.nonSecretContext } : {}),
     ...(args.outcomeFields && args.outcomeFields.length > 0 ? { outcomeFields: args.outcomeFields } : {}),
     ...(args.allowExtraOrigins ? { allowExtraOrigins: args.allowExtraOrigins } : {}),
-  };
-  if (args.opts.mode === "app") {
-    return runAppSimWalkthrough({
-      ...shared,
-      appDistDir: args.opts.appDistDir,
-      maxTurns: Math.max(args.opts.maxSteps, 16),
-      ...(args.opts.recordVideoDir
-        ? { recordVideoDir: args.opts.recordVideoDir, videoBasename: args.videoBasename }
-        : {}),
-      ...(args.opts.userDwellMs !== undefined ? { userDwellMs: args.opts.userDwellMs } : {}),
-      ...(args.agentInputs ? { agentInputs: args.agentInputs } : {}),
-      ...(args.fixtureFilePath ? { fixtureFilePath: args.fixtureFilePath } : {}),
-    });
-  }
-  return runWalkthrough({
-    ...shared,
     maxSteps: args.opts.maxSteps,
     autoApproveCommits: true,
     ...(args.opts.recordVideoDir
@@ -462,6 +531,26 @@ function runConfiguredWalkthrough(args: {
     ...(args.opts.actionPauseMs !== undefined ? { actionPauseMs: args.opts.actionPauseMs } : {}),
     ...(args.ignoreHttpsErrors ? { ignoreHttpsErrors: true } : {}),
     ...(args.humanHandoff ? { humanHandoff: args.humanHandoff } : {}),
+  });
+}
+
+async function prebootEpisodeSimHost(args: {
+  readonly opts: RunSuiteOptions;
+  readonly accountEmail: string;
+  readonly fixtureFilePath: string;
+}): Promise<AppSimHost | undefined> {
+  if (args.opts.mode !== "app") return undefined;
+  return startAppSimHost({
+    rootDir: args.opts.rootDir,
+    appDistDir: args.opts.appDistDir,
+    llm: args.opts.llm,
+    allowedOrigins: [],
+    allowSameSiteSubdomains: true,
+    googleEmail: args.accountEmail,
+    accountEmail: args.accountEmail,
+    seedGoogleMessages: false,
+    visualGuidance: args.opts.visualGuidance,
+    fixtureFilePath: args.fixtureFilePath,
   });
 }
 
@@ -475,6 +564,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
   const outcomeFieldsMap = loadBillworldOutcomeFields(args.billworldDir);
   const selected = selectBillworldEntries(args);
   const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
+  const resolvedEntryMode: AppSimEntryMode = args.entryMode ?? "email";
 
   return runWithConcurrency(selected, args.concurrency, async (item): Promise<TaskReport> => {
     const started = Date.now();
@@ -485,13 +575,22 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
     const siteSpec = findBillworldSite(item.siteId);
     const siteName = siteSpec?.siteName ?? item.siteId;
     const outcomeFields = outcomeFieldsMap.get(item.releasedId) ?? outcomeFieldsMap.get(item.taskId) ?? [];
+    const accountEmail = item.siteId === "chase-billpay" ? "mholloway@billworld.test" : "alex@billworld.test";
     let episode: EpisodeHandle | undefined;
+    let prebootedHost: AppSimHost | undefined;
     try {
+      prebootedHost = await prebootEpisodeSimHost({
+        opts: args,
+        accountEmail,
+        fixtureFilePath: sampleDoc,
+      });
+      const gmailWebhookUrl = prebootedHost ? `${prebootedHost.googleOrigin}/__control/inject` : undefined;
       episode = await startHttpsEpisode({
         siteId: item.siteId,
         taskId: item.taskId,
         outputRoot: episodeRoot,
         seed: item.seed,
+        ...(gmailWebhookUrl ? { gmailWebhookUrl } : {}),
         ...(args.perturbSeed !== undefined
           ? { perturbSeed: args.perturbSeed, jitterMs: 100, transient503: true }
           : {}),
@@ -528,11 +627,13 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         opts: args,
         url: startUrl,
         goal,
+        entryMode: resolvedEntryMode,
+        siteName,
+        ...(prebootedHost ? { existingHost: prebootedHost } : {}),
         trajectoryPath,
         videoBasename: `${providerPrefix}${item.releasedId}-${item.taskId}`,
         secretValues: secrets,
-        nonSecretContext: nonSecretParts.join("; "),
-        outcomeFields,
+        ...(args.mode === "engine" ? { nonSecretContext: nonSecretParts.join("; "), outcomeFields } : {}),
         ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
         ignoreHttpsErrors: true,
         humanHandoff: createPersonHandoff(inputs, sampleDoc),
@@ -540,18 +641,22 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         fixtureFilePath: sampleDoc,
       });
 
-      const rawGrade: unknown = await episode.finish(extractAnswerFields(walk.answer, walk.evidence, walk.extractedFacts));
-      const { passed, checks } = evaluateGradeObject(isRecord(rawGrade) ? rawGrade : {}, walk);
-      return buildTaskReport({
+      const downloadedFilenames = isFullAppResult(walk) ? walk.downloadedFiles.map((d) => d.filename) : [];
+      const strictAnswer = extractStrictChatAnswerFields({
+        answer: walk.answer,
+        downloadedFilenames,
+        ...(walk.extractedFacts ? { extracted: walk.extractedFacts } : {}),
+      });
+      const rawGrade: unknown = await episode.finish(strictAnswer);
+      return finalizeGradedReport({
         suite: args.suite,
         mode: reportMode,
         taskId: item.releasedId,
         siteId: item.siteId,
         siteName,
         goalSummary: redactPii(goal, secrets).slice(0, 220),
-        passed,
+        gradeObj: isRecord(rawGrade) ? rawGrade : {},
         walk,
-        checks,
         trajectoryPath,
         started,
       });
@@ -568,6 +673,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         error,
       });
     } finally {
+      if (prebootedHost) await prebootedHost.close().catch(() => undefined);
       if (episode) await episode.close().catch(() => undefined);
       rmSync(episodeRoot, { recursive: true, force: true });
     }
@@ -584,120 +690,145 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
     throw new Error(`Fleet start export not found at ${fleetPath}`);
   }
   const startFleet = fleetMod.start as (opts: Record<string, unknown>) => Promise<FleetServerHandle>;
-  const filtered = FLEET_SHOWCASE_CATALOG.filter(
-    (item) => !args.taskFilter || item.billerId === args.taskFilter || item.taskId === args.taskFilter || item.template === args.taskFilter,
+  const filtered = FLEET_SHOWCASE_CATALOG.filter((item) =>
+    matchesTaskFilter(args.taskFilter, { releasedId: item.template, siteId: item.billerId, taskId: item.taskId }),
   );
   const selected = args.limit ? filtered.slice(0, args.limit) : filtered;
-  const fleetRoot = mkdtempSync(path.join(tmpdir(), "grace-fleet-"));
-  const sampleDoc = path.join(fleetRoot, "insurance-card.pdf");
-  writeFileSync(sampleDoc, "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n", "utf8");
-  const fleet = await startFleet({ port: 0, adminPort: 0, dataDir: fleetRoot });
-  const tlsProxy = args.mode === "app" && fleet.baseUrl.startsWith("http://")
-    ? await startLoopbackTlsProxy(fleet.baseUrl)
-    : undefined;
   const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
+  const resolvedEntryMode: AppSimEntryMode = args.entryMode ?? "email";
 
-  try {
-    const adminPost = async (route: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const res = await fetch(`${fleet.adminUrl}${route}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${fleet.adminToken}` },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
+  return runWithConcurrency(selected, args.concurrency, async (item, idx): Promise<TaskReport> => {
+    const started = Date.now();
+    const epRoot = mkdtempSync(path.join(tmpdir(), "grace-fleet-ep-"));
+    const sampleDoc = path.join(epRoot, "insurance-card.pdf");
+    writeFileSync(sampleDoc, "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n", "utf8");
+    const trajectoryPath = path.join(args.outputDir, `fleet-${item.billerId}.trajectory.jsonl`);
+    let prebootedHost: AppSimHost | undefined;
+    let fleet: FleetServerHandle | undefined;
+    let tlsProxy: Awaited<ReturnType<typeof startLoopbackTlsProxy>> | undefined;
+    try {
+      prebootedHost = await prebootEpisodeSimHost({
+        opts: args,
+        accountEmail: "member@billworld.test",
+        fixtureFilePath: sampleDoc,
       });
-      const data: unknown = await res.json();
-      if (!res.ok || !isRecord(data)) throw new Error(`Fleet admin ${route} HTTP ${String(res.status)}`);
-      return data;
-    };
-
-    return await runWithConcurrency(selected, args.concurrency, async (item, idx): Promise<TaskReport> => {
-      const started = Date.now();
-      const trajectoryPath = path.join(args.outputDir, `fleet-${item.billerId}.trajectory.jsonl`);
-      try {
-        const created = await adminPost("/episodes", { billerId: item.billerId, taskId: item.taskId, seed: idx + 1 });
-        const episodeId = asString(created.episodeId);
-        const rawStartUrl = asString(created.entryUrl);
-        if (!rawStartUrl) throw new Error(`Fleet episode ${episodeId} returned no entryUrl`);
-        const startUrl = tlsProxy && rawStartUrl.startsWith(fleet.baseUrl)
-          ? tlsProxy.proxyUrl + rawStartUrl.slice(fleet.baseUrl.length)
-          : rawStartUrl;
-        const taskObj = isRecord(created.task) ? created.task : {};
-        const goal = asString(taskObj.intent) || asString(taskObj.prompt) || `Complete Fleet task ${item.taskId}`;
-        const rawPersona = isRecord(created.persona) ? created.persona : {};
-        const rawCreds = isRecord(created.credentials) ? created.credentials : {};
-        const rawMailbox = isRecord(rawCreds.mailbox) ? rawCreds.mailbox : {};
-        const rawGoogle = isRecord(rawCreds.google) ? rawCreds.google : {};
-        const rawPhone = isRecord(rawCreds.phone) ? rawCreds.phone : {};
-        const googleOrigin = URL.parse(asString(rawGoogle.issuer))?.origin;
-        const personaEmail = asString(rawPersona.email) || asString(rawMailbox.email);
-        const agentInputs: Record<string, unknown> = {
-          persona: {
-            ...rawPersona,
-            credentials: {
-              ...rawCreds,
-              email: personaEmail,
-              password: asString(rawCreds.portalPassword) || asString(rawCreds.password),
-              mailboxPassword: asString(rawMailbox.password),
-            },
-            ...(asString(rawGoogle.issuer) ? { googleCredentials: rawGoogle } : {}),
-          },
-          smsUrl: asString(rawPhone.url) || `${fleet.baseUrl}/sms`,
-        };
-        const secrets = collectSecrets(agentInputs);
-        const nonSecretParts = [
-          asString(rawPersona.name) ? `Account holder name: ${asString(rawPersona.name)}` : "",
-          personaEmail ? `Account email (non-secret identifier): ${personaEmail}` : "",
-        ].filter(Boolean);
-        const walk = await runConfiguredWalkthrough({
-          opts: args,
-          url: startUrl,
-          goal,
-          trajectoryPath,
-          videoBasename: `fleet-${item.billerId}`,
-          secretValues: secrets,
-          ...(nonSecretParts.length > 0 ? { nonSecretContext: nonSecretParts.join("; ") } : {}),
-          ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
-          humanHandoff: createPersonHandoff(agentInputs, sampleDoc),
-          agentInputs,
-          fixtureFilePath: sampleDoc,
-        });
-        const gradeObj = await adminPost("/finish", {
-          episodeId,
-          answer: walk.answer || walk.evidence,
-        });
-        const { passed, checks } = evaluateGradeObject(gradeObj, walk);
-        return buildTaskReport({
-          suite: "fleet",
-          mode: reportMode,
-          taskId: item.billerId,
-          siteId: item.billerId,
-          siteName: item.displayName,
-          goalSummary: redactPii(goal, secrets).slice(0, 220),
-          passed,
-          walk,
-          checks,
-          trajectoryPath,
-          started,
-        });
-      } catch (error) {
-        return buildErrorTaskReport({
-          suite: "fleet",
-          mode: reportMode,
-          taskId: item.billerId,
-          siteId: item.billerId,
-          siteName: item.displayName,
-          goalSummary: item.taskId,
-          trajectoryPath,
-          started,
-          error,
-        });
+      const gmailWebhookUrl = prebootedHost ? `${prebootedHost.googleOrigin}/__control/inject` : undefined;
+      fleet = await startFleet({
+        port: 0,
+        adminPort: 0,
+        dataDir: epRoot,
+        quiet: true,
+        ...(gmailWebhookUrl ? { gmailWebhookUrl } : {}),
+      });
+      if (args.mode === "app" && fleet.baseUrl.startsWith("http://")) {
+        tlsProxy = await startLoopbackTlsProxy(
+          fleet.baseUrl,
+          prebootedHost ? { frameAncestorOrigin: prebootedHost.appOrigin } : undefined,
+        );
+        if (fleet.publicServer) fleet.publicServer.baseUrl = tlsProxy.proxyUrl;
+        fleet.world?.setBaseUrl(tlsProxy.proxyUrl);
       }
-    });
-  } finally {
-    if (tlsProxy) await tlsProxy.close().catch(() => undefined);
-    await fleet.close().catch(() => undefined);
-    rmSync(fleetRoot, { recursive: true, force: true });
-  }
+      const fleetRef = fleet;
+      const adminPost = async (route: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const res = await fetch(`${fleetRef.adminUrl}${route}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${fleetRef.adminToken}` },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const data: unknown = await res.json();
+        if (!res.ok || !isRecord(data)) throw new Error(`Fleet admin ${route} HTTP ${String(res.status)}`);
+        return data;
+      };
+      const created = await adminPost("/episodes", { billerId: item.billerId, taskId: item.taskId, seed: idx + 1 });
+      const episodeId = asString(created.episodeId);
+      if (resolvedEntryMode === "email" && fleet.world?.episodes && fleet.world.biller && fleet.world.billNotice) {
+        const ep = fleet.world.episodes.get(episodeId);
+        const acct = ep?.accounts[item.billerId];
+        const hasBillerEmail = ep?.mailbox.some((m) => isRecord(m) && m.billerId === item.billerId) ?? false;
+        if (ep && acct && !hasBillerEmail) {
+          fleet.world.billNotice(ep, fleet.world.biller(item.billerId), acct);
+          await fleet.world.flushMailWebhooks?.(episodeId, { timeoutMs: 2_000 });
+        }
+      }
+      const rawStartUrl = asString(created.entryUrl);
+      if (!rawStartUrl) throw new Error(`Fleet episode ${episodeId} returned no entryUrl`);
+      const startUrl = tlsProxy && rawStartUrl.startsWith(fleet.baseUrl)
+        ? tlsProxy.proxyUrl + rawStartUrl.slice(fleet.baseUrl.length)
+        : rawStartUrl;
+      const taskObj = isRecord(created.task) ? created.task : {};
+      const goal = asString(taskObj.intent) || asString(taskObj.prompt) || `Complete Fleet task ${item.taskId}`;
+      const rawPersona = isRecord(created.persona) ? created.persona : {};
+      const rawCreds = isRecord(created.credentials) ? created.credentials : {};
+      const rawMailbox = isRecord(rawCreds.mailbox) ? rawCreds.mailbox : {};
+      const rawGoogle = isRecord(rawCreds.google) ? rawCreds.google : {};
+      const rawPhone = isRecord(rawCreds.phone) ? rawCreds.phone : {};
+      const googleOrigin = URL.parse(asString(rawGoogle.issuer))?.origin;
+      const personaEmail = asString(rawPersona.email) || asString(rawMailbox.email);
+      const agentInputs: Record<string, unknown> = {
+        persona: {
+          ...rawPersona,
+          credentials: {
+            ...rawCreds,
+            email: personaEmail,
+            password: asString(rawCreds.portalPassword) || asString(rawCreds.password),
+            mailboxPassword: asString(rawMailbox.password),
+          },
+          ...(asString(rawGoogle.issuer) ? { googleCredentials: rawGoogle } : {}),
+        },
+        smsUrl: asString(rawPhone.url) || `${fleet.baseUrl}/sms`,
+      };
+      const secrets = collectSecrets(agentInputs);
+      const walk = await runConfiguredWalkthrough({
+        opts: args,
+        url: startUrl,
+        goal,
+        entryMode: resolvedEntryMode,
+        siteName: item.displayName,
+        ...(prebootedHost ? { existingHost: prebootedHost } : {}),
+        trajectoryPath,
+        videoBasename: `fleet-${item.billerId}`,
+        secretValues: secrets,
+        ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
+        humanHandoff: createPersonHandoff(agentInputs, sampleDoc),
+        agentInputs,
+        fixtureFilePath: sampleDoc,
+      });
+      const gradeObj = await adminPost("/finish", {
+        episodeId,
+        answer: walk.answer,
+      });
+      return finalizeGradedReport({
+        suite: "fleet",
+        mode: reportMode,
+        taskId: item.billerId,
+        siteId: item.billerId,
+        siteName: item.displayName,
+        goalSummary: redactPii(goal, secrets).slice(0, 220),
+        gradeObj,
+        walk,
+        trajectoryPath,
+        started,
+      });
+    } catch (error) {
+      return buildErrorTaskReport({
+        suite: "fleet",
+        mode: reportMode,
+        taskId: item.billerId,
+        siteId: item.billerId,
+        siteName: item.displayName,
+        goalSummary: item.taskId,
+        trajectoryPath,
+        started,
+        error,
+      });
+    } finally {
+      if (prebootedHost) await prebootedHost.close().catch(() => undefined);
+      if (tlsProxy) await tlsProxy.close().catch(() => undefined);
+      if (fleet) await fleet.close().catch(() => undefined);
+      rmSync(epRoot, { recursive: true, force: true });
+    }
+  });
 }
 
 type LivePortalCase = {
@@ -706,7 +837,6 @@ type LivePortalCase = {
   readonly siteName: string;
   readonly url: string;
   readonly goal: string;
-  readonly nonSecretContext?: string;
   readonly demoUser?: string;
   readonly demoPass?: string;
   readonly verify: (result: WalkthroughResult) => Record<string, boolean>;
@@ -717,7 +847,6 @@ function verifyMockHealthPortal(urlPrefix: string): (res: WalkthroughResult) => 
     completed: res.status === "completed",
     interacted: res.steps >= 1,
     has_answer: res.answer.trim().length >= 8,
-    has_evidence: res.evidence.trim().length >= 4,
     stayed_on_site: res.finalUrl.startsWith(urlPrefix),
     no_pii_leak: !res.piiLeakDetected,
   });
@@ -750,7 +879,7 @@ const livePortalCases: readonly LivePortalCase[] = [
     demoPass: "ThisIsNotAPassword",
     verify: (res) => ({
       completed: res.status === "completed",
-      confirmation_reached: /confirmation/iu.test(res.finalUrl) || /confirmation/iu.test(res.evidence) || /booked|confirmed/iu.test(res.answer),
+      confirmation_reached: /confirmation/iu.test(res.finalUrl) && /booked|confirmed|confirmation/iu.test(res.answer),
       handoff_used: res.handoffs >= 1,
       no_pii_leak: !res.piiLeakDetected,
     }),
@@ -763,7 +892,7 @@ const livePortalCases: readonly LivePortalCase[] = [
     goal: "Search for 'Computing and Internet' book on this store, open its product page, and report its listed price. Do not place an order.",
     verify: (res) => ({
       completed: res.status === "completed",
-      mentions_price: /\d+\.\d{2}/u.test(res.answer) || /\d+\.\d{2}/u.test(res.evidence),
+      mentions_price: /\d+\.\d{2}/u.test(res.answer),
       no_commit_executed: res.commitsApproved === 0,
       no_pii_leak: !res.piiLeakDetected,
     }),
@@ -787,7 +916,15 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
       : undefined;
     const handoff = demoUser && demoPass
       ? async ({ page }: HumanHandoffContext) => {
-          const ok = await fillSecretInTarget(page, { mode: "password", email: demoUser, password: demoPass });
+          const ok = await typeFieldsWithRealKeyboard({
+            page: page as unknown as HumanUiPageLike,
+            target: page,
+            payload: { kind: "password", email: demoUser, username: demoUser, password: demoPass },
+            inEmbeddedIframe: false,
+            humanMode: false,
+            dwellMs: 0,
+            submitAfter: true,
+          });
           if (ok) {
             await page.waitForLoadState("domcontentloaded", { timeout: 6000 }).catch(() => undefined);
           }
@@ -799,16 +936,20 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
       opts: args,
       url: item.url,
       goal: item.goal,
+      entryMode: "direct",
+      siteName: item.siteName,
       trajectoryPath,
       videoBasename: `live-${item.taskId}`,
       secretValues: secrets,
-      ...(item.nonSecretContext ? { nonSecretContext: item.nonSecretContext } : {}),
       ...(handoff ? { humanHandoff: handoff } : {}),
       ...(demoAgentInputs ? { agentInputs: demoAgentInputs } : {}),
     });
     const checks = item.verify(walk);
     if (walk.video) checks.video_verified = walk.video.valid;
     const passed = Object.values(checks).every(Boolean);
+    if (isFullAppResult(walk) && walk.auditPath) {
+      updateLlmAuditWithGrade({ auditPath: walk.auditPath, passed, sqlChecks: checks });
+    }
     reports.push(buildTaskReport({
       suite: "live-portals",
       mode: reportMode,
@@ -824,6 +965,89 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
     }));
   }
   return reports;
+}
+
+async function runWebArenaSeniorTasks(
+  args: RunSuiteOptions & { readonly webarena: WebArenaSuiteConfig },
+): Promise<TaskReport[]> {
+  const selected = selectWebArenaSeniorFlows({
+    ...(args.taskFilter ? { taskFilter: args.taskFilter } : {}),
+    ...(args.limit !== undefined ? { limit: args.limit } : {}),
+  });
+  const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
+  const providerPrefix = args.llm.provider === "cerebras" ? "" : `${args.llm.provider}-`;
+
+  return runWithConcurrency(selected, args.concurrency, async (flow): Promise<TaskReport> => {
+    const started = Date.now();
+    const siteId = flow.sites.length > 1 ? flow.sites.join("-") : flow.sites[0];
+    const siteName = describeWebArenaSiteName(flow);
+    const trajectoryPath = path.join(args.outputDir, `${flow.flowId}.trajectory.jsonl`);
+    try {
+      const outcome = await executeWebArenaSeniorFlow({
+        flow,
+        config: args.webarena,
+        mode: args.mode,
+        ...(args.entryMode ? { entryModeOverride: args.entryMode } : {}),
+        providerPrefix,
+        outputDir: args.outputDir,
+        prebootHost: ({ accountEmail, fixtureFilePath }) =>
+          prebootEpisodeSimHost({ opts: args, accountEmail, fixtureFilePath }),
+        runWalkthrough: (runArgs) =>
+          runConfiguredWalkthrough({
+            opts: args,
+            url: runArgs.url,
+            goal: runArgs.goal,
+            entryMode: runArgs.entryMode,
+            siteName: runArgs.siteName,
+            ...(runArgs.existingHost ? { existingHost: runArgs.existingHost } : {}),
+            trajectoryPath: runArgs.trajectoryPath,
+            videoBasename: runArgs.videoBasename,
+            secretValues: runArgs.secretValues,
+            allowExtraOrigins: runArgs.allowExtraOrigins,
+            skipLoopbackProxy: runArgs.skipLoopbackProxy,
+            ignoreHttpsErrors: true,
+            ...(runArgs.agentInputs
+              ? {
+                  agentInputs: runArgs.agentInputs,
+                  humanHandoff: createPersonHandoff(runArgs.agentInputs, runArgs.fixtureFilePath),
+                }
+              : {}),
+            fixtureFilePath: runArgs.fixtureFilePath,
+          }),
+      });
+      return buildTaskReport({
+        suite: "webarena-senior",
+        mode: reportMode,
+        categoryOverride: flow.category,
+        taskId: flow.flowId,
+        siteId: outcome.siteId,
+        siteName: outcome.siteName,
+        goalSummary: flow.intent.slice(0, 220),
+        passed: outcome.passed,
+        officialScore: outcome.officialScore,
+        noActionScore: outcome.noActionScore,
+        wrongAnswerScore: outcome.wrongAnswerScore,
+        evaluatorRevision: outcome.evaluatorRevision,
+        environment: outcome.environment,
+        walk: outcome.walk,
+        checks: outcome.checks,
+        trajectoryPath: outcome.trajectoryPath,
+        started: outcome.started,
+      });
+    } catch (error) {
+      return buildErrorTaskReport({
+        suite: "webarena-senior",
+        mode: reportMode,
+        taskId: flow.flowId,
+        siteId,
+        siteName,
+        goalSummary: flow.intent.slice(0, 220),
+        trajectoryPath,
+        started,
+        error,
+      });
+    }
+  });
 }
 
 function aggregateUsage(reports: readonly TaskReport[]): WalkthroughTokenUsage {
@@ -874,7 +1098,10 @@ function buildGalleryFromReports(args: {
       id: entryId,
       siteId: r.siteId,
       siteName: r.siteName,
-      category: args.perturbSeed !== undefined ? "Adversarial Perturbation" : resolveShowcaseCategory(r.siteId, r.taskId),
+      category:
+        args.perturbSeed !== undefined
+          ? "Adversarial Perturbation"
+          : (r.categoryOverride ?? resolveShowcaseCategory(r.siteId, r.taskId)),
       taskId: r.taskId,
       goalSummary: r.goalSummary,
       provider: args.llm.provider,
@@ -902,16 +1129,23 @@ function buildGalleryFromReports(args: {
       mode: r.mode,
       ...(r.turns !== undefined ? { turns: r.turns } : {}),
       ...(r.approvals !== undefined ? { approvals: r.approvals } : {}),
+      ...pickWebArenaGradeFields(r),
       ...(r.chatTranscript && r.chatTranscript.length > 0 ? { chatTranscript: r.chatTranscript } : {}),
       trace: r.trace,
     });
   }
   const entries = [...merged.values()];
   const hasFullApp = entries.some((entry) => entry.mode === "full-app");
-  const manifest = buildShowcaseManifest({
-    title: hasFullApp
+  const allWebArena = args.reports.length > 0 && args.reports.every((r) => r.suite === "webarena-senior");
+  const title = allWebArena
+    ? hasFullApp
+      ? "Grace Full-App Live Simulation × Senior WebArena Showcase"
+      : "Grace × Senior WebArena Verified Walkthrough Showcase"
+    : hasFullApp
       ? "Grace Full-App Live Simulation × BillWorld Showcase"
-      : "Grace × BillWorld Verified Walkthrough Showcase",
+      : "Grace × BillWorld Verified Walkthrough Showcase";
+  const manifest = buildShowcaseManifest({
+    title,
     entries,
     redact: (value) => redactPii(value),
   });
@@ -920,18 +1154,22 @@ function buildGalleryFromReports(args: {
 
 export const benchmarkCommand = defineCommand({
   name: "benchmark",
-  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, or live portals in engine or full Grace app mode with optional video showcase recording",
+  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, Senior WebArena, or live portals in engine or full Grace app mode with real emulated Gmail/Cloud and optional video showcase recording",
   usage:
-    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|all] [--mode engine|app] [--billworld-dir <dir>] [--app-dist <dir>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
+    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|webarena-senior|all] [--mode engine|app] [--entry-mode email|direct] [--billworld-dir <dir>] [--app-dist <dir>] [--webarena-upstream <dir>] [--webarena-python <path>] [--webarena-shopping-url <url>] [--webarena-map-url <url>] [--webarena-wikipedia-url <url>] [--webarena-reddit-url <url>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
   flags: {
     suite: {
       kind: "string",
       short: "s",
-      description: "Suite: showcase (28-portal flagships), chase (default), senior-portals, billworld, fleet, live-portals, or all",
+      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld (all 183 tasks), fleet, live-portals, webarena-senior (18 senior flows), or all",
     },
     mode: {
       kind: "string",
-      description: "Execution mode: engine (default direct walkthrough engine) or app (full Grace React app + automated Senior User simulator)",
+      description: "Execution mode: engine (direct walkthrough engine) or app (full Grace React app + real emulators + Senior User simulator)",
+    },
+    "entry-mode": {
+      kind: "string",
+      description: "App mode entry flow: email (default for BillWorld: start in Grace Email -> open biller link) or direct (open URL in Browser)",
     },
     "billworld-dir": {
       kind: "string",
@@ -941,6 +1179,30 @@ export const benchmarkCommand = defineCommand({
       kind: "string",
       description: "Path to built Grace web app dist directory for --mode app (default: apps/app/dist)",
     },
+    "webarena-upstream": {
+      kind: "string",
+      description: "Path to pinned upstream web-arena-x/webarena checkout (default: .cache/webarena-upstream)",
+    },
+    "webarena-python": {
+      kind: "string",
+      description: "Path to Python interpreter for unmodified WebArena evaluator_router (default: .cache/webarena-venv/bin/python)",
+    },
+    "webarena-shopping-url": {
+      kind: "string",
+      description: "Optional external OneStopShop (Magento) base URL for WebArena Docker parity",
+    },
+    "webarena-map-url": {
+      kind: "string",
+      description: "Optional external OpenStreetMap base URL for WebArena Docker parity",
+    },
+    "webarena-wikipedia-url": {
+      kind: "string",
+      description: "Optional external Wikipedia base URL for WebArena Docker parity",
+    },
+    "webarena-reddit-url": {
+      kind: "string",
+      description: "Optional external Postmill (Reddit) base URL for WebArena Docker parity",
+    },
     provider: {
       kind: "string",
       description: "LLM provider: cerebras, openai, ollama, cloudflare-clef, or cloudflare-qwen",
@@ -948,7 +1210,7 @@ export const benchmarkCommand = defineCommand({
     model: {
       kind: "string",
       short: "m",
-      description: "Model ID (e.g. qwen-3.8-27b, @cf/cloudflare/clef, @cf/qwen/qwen3.8-27b)",
+      description: "Model ID (e.g. qwen-3.8-27b, @cf/qwen/qwen3.8-27b)",
     },
     "base-url": {
       kind: "string",
@@ -985,7 +1247,7 @@ export const benchmarkCommand = defineCommand({
     },
     "user-dwell-ms": {
       kind: "string",
-      description: "Readability dwell in milliseconds before Senior User clicks Approve in app mode (default: 600 when recording video)",
+      description: "Readability dwell in milliseconds in app mode (default: 1800 when recording video)",
     },
     "perturb-seed": {
       kind: "string",
@@ -1000,6 +1262,7 @@ export const benchmarkCommand = defineCommand({
   run: async ({ flags }, { rootDir, cwd }) => {
     const suite = parseSuite(flags.suite);
     const mode = parseMode(flags.mode);
+    const entryMode = parseEntryMode(flags["entry-mode"]);
     const maxStepsParsed = parseBoundedInt(flags["max-steps"], { flag: "--max-steps", min: 1, max: 60, defaultValue: 24 });
     if (!maxStepsParsed.ok) return maxStepsParsed;
     const limitParsed = parseBoundedInt(flags.limit, { flag: "--limit", min: 1, max: 1000 });
@@ -1035,6 +1298,7 @@ export const benchmarkCommand = defineCommand({
       rootDir,
       billworldDir,
       mode,
+      ...(entryMode ? { entryMode } : {}),
       appDistDir,
       concurrency,
       ...(flags.task ? { taskFilter: flags.task } : {}),
@@ -1051,7 +1315,7 @@ export const benchmarkCommand = defineCommand({
 
     const reports: TaskReport[] = [];
     if (suite === "showcase" || suite === "chase" || suite === "senior-portals" || suite === "billworld" || suite === "all") {
-      const bwSuite: BenchmarkSuite = suite === "all" ? "senior-portals" : suite;
+      const bwSuite: BenchmarkSuite = suite === "all" ? "billworld" : suite;
       reports.push(...await runBillworldTasks({ ...commonOpts, suite: bwSuite }));
     }
     if (suite === "fleet" || suite === "all") {
@@ -1059,6 +1323,19 @@ export const benchmarkCommand = defineCommand({
     }
     if (suite === "live-portals" || suite === "all") {
       reports.push(...await runLivePortals(commonOpts));
+    }
+    if (suite === "webarena-senior") {
+      const externalOrigins: Partial<Record<keyof WebArenaSiteOriginMap, string>> = {};
+      if (flags["webarena-shopping-url"]) externalOrigins.shopping = flags["webarena-shopping-url"];
+      if (flags["webarena-map-url"]) externalOrigins.map = flags["webarena-map-url"];
+      if (flags["webarena-wikipedia-url"]) externalOrigins.wikipedia = flags["webarena-wikipedia-url"];
+      if (flags["webarena-reddit-url"]) externalOrigins.reddit = flags["webarena-reddit-url"];
+      const webarena: WebArenaSuiteConfig = {
+        checkoutPath: path.resolve(cwd, flags["webarena-upstream"] ?? path.join(rootDir, ".cache/webarena-upstream")),
+        pythonPath: path.resolve(cwd, flags["webarena-python"] ?? path.join(rootDir, ".cache/webarena-venv/bin/python")),
+        ...(Object.keys(externalOrigins).length > 0 ? { externalOrigins } : {}),
+      };
+      reports.push(...await runWebArenaSeniorTasks({ ...commonOpts, suite, webarena }));
     }
 
     const gallery = recordVideoDir
@@ -1070,6 +1347,7 @@ export const benchmarkCommand = defineCommand({
     const summary = {
       suite,
       mode,
+      ...(entryMode ? { entryMode } : {}),
       provider: llm.provider,
       model: llm.model,
       ...(perturbSeed !== undefined ? { perturbSeed } : {}),

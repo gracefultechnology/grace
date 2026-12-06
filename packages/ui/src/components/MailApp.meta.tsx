@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { House, Settings, Volume2, Wifi } from "lucide-react";
+import { Check, House, Settings, Volume2, Wifi } from "lucide-react";
 import { expect, fn, type queries, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { AskGraceButton } from "./AskGraceButton.tsx";
@@ -9,7 +9,7 @@ import type { MailAccountRow } from "./MailFolderNav.tsx";
 import type { MailContact } from "./MailMessageRow.tsx";
 import { Rail, RailButton } from "./Rail.tsx";
 import { ScreenSlot, TabletScreen } from "./TabletScreen.tsx";
-import { Toast } from "./Toast.tsx";
+import { Notice, NoticeButton } from "./Notice.tsx";
 
 export const onMailScreen = (interact: (canvas: ReturnType<typeof within<typeof queries>>) => Promise<void>) => async ({ canvasElement }: { canvasElement: HTMLElement }) => {
   await interact(within(canvasElement));
@@ -76,14 +76,15 @@ const open = fn();
 const folder = fn();
 const write = fn();
 const retry = fn();
-const connect = fn();
+const connectWifi = fn();
+const getHelp = fn();
 
 export const mailAccounts: MailAccountRow[] = [
   { id: 1, name: "Gmail", colour: 0, unread: 2, needsSignIn: false },
   { id: 2, name: "Outlook", colour: 1, unread: 1, needsSignIn: false },
 ];
 const signIn = fn();
-const fixWifi = fn();
+const connect = fn();
 const undo = fn();
 
 const tagged: MailSummary[] = [
@@ -104,24 +105,23 @@ export const meta: ComponentMeta<MailAppProps> = {
       messages: tagged.slice(1),
       banners: <MailSyncingRow name="Yahoo" />,
       toast: (
-        <Toast placement="screen" onUndo={undo}>
-          Moved to Trash
-        </Toast>
+        <Notice placement="screen" icon={<Check aria-hidden size={30} strokeWidth={2.8} />} tone="ok" title="Moved to Trash" actions={<NoticeButton onClick={undo}>Undo</NoticeButton>} onClose={fn()} />
       ),
     },
     "Offline, with banners": {
       status: "offline",
-      onFixWifi: fixWifi,
+      onConnectWifi: connectWifi,
       accounts: [mailAccounts[0], { ...mailAccounts[1], needsSignIn: true }],
       messages: tagged,
       banners: <MailSignInBanner name="Outlook" others onSignIn={signIn} />,
     },
+    "No internet": { status: "noInternet", onGetHelp: getHelp },
     Outbox: { folder: "outbox", counts: { inbox: 2, outbox: 1 }, messages: [{ id: "o1", from: people.susan, subject: "Sunday", time: "Just now" }] },
     "No account": { noAccount: true, messages: [], onConnect: connect, onAskGrace: fn() },
     "No account, refused": { noAccount: true, messages: [], onConnect: undefined, onAskGrace: undefined },
     Refused: {
       onWrite: undefined,
-      onFixWifi: undefined,
+      onConnectWifi: undefined,
       status: "offline",
       accounts: [mailAccounts[0], { ...mailAccounts[1], needsSignIn: true }],
       messages: tagged,
@@ -156,14 +156,18 @@ export const meta: ComponentMeta<MailAppProps> = {
       await expect(canvas.getByRole("button", { name: "Write" })).toBeDisabled();
       await expect(canvas.getByText("No internet right now")).toBeTruthy();
       await expect(canvas.getByText("Outlook needs you to sign in again")).toBeTruthy();
-      await expect(canvas.queryByRole("button", { name: "Fix Wi-Fi" })).toBeNull();
+      await expect(canvas.queryByRole("button", { name: "Connect" })).toBeNull();
       await expect(canvas.queryByRole("button", { name: "Sign in again" })).toBeNull();
     },
+    "No internet": onMailScreen(async (canvas) => {
+      await userEvent.click(canvas.getByRole("button", { name: "Get help" }));
+      await expect(getHelp).toHaveBeenCalled();
+    }),
     "Offline, with banners": onMailScreen(async (canvas) => {
       await userEvent.click(canvas.getByRole("button", { name: "Sign in again" }));
       await expect(signIn).toHaveBeenCalled();
-      await userEvent.click(canvas.getByRole("button", { name: "Fix Wi-Fi" }));
-      await expect(fixWifi).toHaveBeenCalled();
+      await userEvent.click(canvas.getByRole("button", { name: "Connect" }));
+      await expect(connectWifi).toHaveBeenCalled();
     }),
     "Two accounts, moved to Trash": onMailScreen(async (canvas) => {
       await userEvent.click(canvas.getByRole("button", { name: "Undo" }));

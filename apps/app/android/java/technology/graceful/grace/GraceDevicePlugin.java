@@ -75,6 +75,8 @@ public class GraceDevicePlugin extends Plugin {
     .put("volume", volume())
     .put("brightness", brightness(activity))
     .put("lockTaskActive", GraceDeviceOwner.pinned(activity))
+    .put("osImage", GraceImageCapability.isActive(activity))
+    .put("managed", GraceDeviceOwner.manages(activity))
     .put("battery", battery())
     .put("screenOn", getContext().getSystemService(PowerManager.class).isInteractive()));
   });
@@ -131,6 +133,20 @@ public class GraceDevicePlugin extends Plugin {
    call.reject("The network or its password is not one Android can join", "INVALID_ARGUMENT");
   } else {
    getBridge().executeOnMainThread(() -> new GraceWifiJoin(getContext()).join(ssid, security, password, call));
+  }
+ }
+
+ @PluginMethod public void forgetWifi(PluginCall call) {
+  String ssid = call.getString("ssid");
+  if (!GraceDeviceOwner.manages(getContext())) {
+   call.reject("Grace does not manage this tablet", "NOT_MANAGED");
+  } else if (ssid == null || ssid.isEmpty()) {
+   call.reject("No network to forget", "INVALID_ARGUMENT");
+  } else {
+   getBridge().executeOnMainThread(() -> {
+    new GraceWifiJoin(getContext()).forget(ssid);
+    call.resolve();
+   });
   }
  }
 

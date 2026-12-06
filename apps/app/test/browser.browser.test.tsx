@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/browser.md, "A load that never starts or never ends becomes the failure view with Reload"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Back and Forward stay within the selected tab's history"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/browser.md, "Stay on a leave-page warning keeps the page she was on"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/browser.md, "A load that never starts or never ends becomes the failure view with Reload"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Back and Forward stay within the selected tab's history"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/browser.md, "Stay on a leave-page warning keeps the page she was on"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Choose a file to send to a website"; spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, inject, it, onTestFinished } from "vitest";
@@ -8,6 +8,7 @@ import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import { client, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, BrowserControl, decisionCloud, launch, SelectorRead, startBrowserReadPlan, typedAddress } from "./journey.tsx";
+import { startQaProbes } from "./screen.tsx";
 
 const topmost = (element: Element) => {
   const { left, top, width, height } = element.getBoundingClientRect();
@@ -161,11 +162,13 @@ it('Browse and return to the page I left (spec/app/browser.md, "Story: Browse an
   await expect.poll(frames).toEqual([]);
 });
 
-it('Enter a website and understand loading or failure (spec/app/browser.md, "Story: Enter a website and understand loading or failure")', async () => {
+it(`Enter a website and understand loading or failure (spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/websiteRequests.md, "While Grace is pinned, a website's link opens no other app")`, async () => {
   const unavailable = Object.assign(new Error("No app on this device opens this link"), { code: "EXTERNAL_APP_UNAVAILABLE" });
   let opening = (): Promise<{ status: "dispatched" }> => Promise.reject(unavailable);
   const device = androidPagePluginAtItsBoundary({ openExternalLink: () => opening() });
-  const { runtime, workspace } = await launch(device.plugin, undefined, undefined, true);
+  const lockTask = { active: false };
+  const display = { getDevice: () => Promise.resolve({ lockTaskActive: lockTask.active }), setBrightness: () => Promise.resolve(), setVolume: () => Promise.resolve() };
+  const { runtime, workspace } = await launch(device.plugin, { native: false, display }, undefined, true);
   const tab = () => workspace().browser.tabs[0];
   const address = page.getByRole("textbox", { name: "Address" });
   const at = () => ({ url: tab().history[tab().cursor], load: tab().load, address: document.querySelector<HTMLInputElement>("input[aria-label=Address]")?.value });
@@ -310,7 +313,7 @@ it('Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await expect.poll(() => workspace().device.connectivity).toBe("Offline");
   await userEvent.click(page.getByRole("button", { name: "Internet" }));
   await expect.element(offlinePage).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Fix Wi-Fi" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
   await go("example.com/later", "https://example.com/later");
   await expect.element(offlinePage).toBeVisible();
   await later(loadWaitSeconds);
@@ -331,7 +334,7 @@ it('Enter a website and understand loading or failure (spec/app/browser.md, "Sto
     const asked = count("openExternalLink");
     device.ask("externalLinkRequested", { url: intent, handoff: "view", fallbackUrl });
     await expect.element(question).toBeVisible();
-    await userEvent.click(question.getByRole("button", { name: "Open" }));
+    await userEvent.click(question.getByRole("button", { name: "Continue" }));
     await expect.poll(() => count("openExternalLink")).toBe(asked + 1);
     expect(device.called("openExternalLink").at(-1)?.url).toBe(intent);
   };
@@ -339,7 +342,7 @@ it('Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   device.ask("externalLinkRequested", { url: intent, handoff: "view", fallbackUrl: fallback });
   await expect.element(question).toBeVisible();
   expect(count("navigate")).toBe(before);
-  await userEvent.click(question.getByRole("button", { name: "Open" }));
+  await userEvent.click(question.getByRole("button", { name: "Continue" }));
   await expect.poll(() => device.called("navigate").at(-1)?.url).toBe(fallback);
   expect(device.called("openExternalLink")).toMatchObject([{ url: intent }]);
   device.started(fallback);
@@ -351,18 +354,91 @@ it('Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await offer(fallback);
   await expect.poll(() => ({ navigated: count("navigate"), openings: openings() })).toEqual({ navigated: before + 1, openings: [] });
 
+  const expectFailedOffer = async (url: string) => {
+    await offer(url);
+    await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
+    expect(count("navigate")).toBe(before + 1);
+    await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+    await expect.poll(openings).toEqual([]);
+  };
+
   opening = () => Promise.reject(Object.assign(new Error("Android refused the link"), { code: "EXTERNAL_LINK_DENIED" }));
-  await offer(fallback);
-  await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
-  expect(count("navigate")).toBe(before + 1);
-  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
-  await expect.poll(openings).toEqual([]);
+  await expectFailedOffer(fallback);
 
   opening = () => Promise.reject(unavailable);
-  await offer("http://example.com/pay");
+  await expectFailedOffer("http://example.com/pay");
+
+  opening = () => Promise.resolve({ status: "dispatched" });
+  const dialed = count("openExternalLink");
+  const call = { url: "tel:5551234", handoff: "dial", fallbackUrl: null };
+  lockTask.active = true;
+  device.ask("externalLinkRequested", call);
+  await expect.element(question.getByText("This link can't open here.")).toBeVisible();
+  await expect.element(question.getByRole("button", { name: "Open" })).not.toBeInTheDocument();
+  await userEvent.click(question.getByRole("button", { name: "Close" }));
+  await expect.element(question).not.toBeInTheDocument();
+  lockTask.active = false;
+  device.ask("externalLinkRequested", call);
+  await expect.element(question.getByText("Open the phone to call?")).toBeVisible();
+  lockTask.active = true;
+  await userEvent.click(question.getByRole("button", { name: "Continue" }));
   await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
-  expect(count("navigate")).toBe(before + 1);
+  expect(count("openExternalLink")).toBe(dialed);
 }, 180_000);
+
+it("Website downloads, file chooser, and blocked sign-in", async () => {
+  const verifyQa = await startQaProbes('spec/app/websiteRequests.md, "Story: Save a file a website offers"');
+  const device = androidPagePluginAtItsBoundary();
+  const { workspace } = await launch(device.plugin);
+  const address = page.getByRole("textbox", { name: "Address" });
+  const question = page.getByRole("alertdialog");
+
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(address, "example.com/portal{Enter}");
+  await expect.poll(() => device.called("createSurface").length).toBe(1);
+  device.started("https://example.com/portal");
+  device.finished("https://example.com/portal");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+
+  device.ask("downloadRequested", { requestId: "dl-1", fileName: "statement.pdf" });
+  await expect.element(question).toBeVisible();
+  await expect.element(question.getByText("Save statement.pdf?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
+  await expect.poll(() => device.called("saveDownload").map((item) => item.requestId)).toEqual(["dl-1"]);
+  device.ask("downloadFinished", { requestId: "dl-1", status: "saved" });
+  await expect.element(page.getByText("statement.pdf", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+  await expect.element(page.getByText("statement.pdf", { exact: true })).not.toBeInTheDocument();
+
+  device.ask("downloadRequested", { requestId: "dl-2", fileName: "promo.pdf" });
+  await expect.element(question.getByText("Save promo.pdf?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Don't save", exact: true }));
+  expect(device.called("saveDownload").map((item) => item.requestId)).toEqual(["dl-1"]);
+  await expect.element(page.getByText("promo.pdf", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+
+  device.ask("fileChooserRequested", { requestId: "fc-1" });
+  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
+  await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-1", open: false });
+
+  device.ask("fileChooserRequested", { requestId: "fc-2" });
+  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Choose a file", exact: true }));
+  await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-2", open: true });
+
+  device.ask("identityProviderRequested", { requestId: "idp-1", provider: "google" });
+  await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
+  expect(device.called("openIdentityProvider")).toEqual([]);
+
+  device.ask("identityProviderRequested", { requestId: "idp-2", provider: "facebook" });
+  await expect.element(question.getByText("Facebook sign-in opens in your browser.")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Continue", exact: true }));
+  await expect.poll(() => device.called("openIdentityProvider").map((item) => item.requestId)).toEqual(["idp-2"]);
+
+  await verifyQa();
+});
 
 it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
   localStorage.clear();

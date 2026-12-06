@@ -1,4 +1,4 @@
-// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu, the lock screen and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
+// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
 package technology.graceful.grace;
 
 import android.Manifest;
@@ -19,10 +19,16 @@ import java.util.TreeSet;
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
  static final String LOCK_TASK_CHANGED = "technology.graceful.grace.action.LOCK_TASK_CHANGED";
  private static volatile boolean heldForSupport;
- private static final String[] HELD = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.RECORD_AUDIO };
+ private static final String[] HELD = {
+  Manifest.permission.ACCESS_FINE_LOCATION,
+  Manifest.permission.ACCESS_COARSE_LOCATION,
+  Manifest.permission.RECORD_AUDIO,
+  Manifest.permission.CAMERA
+ };
 
  static boolean manages(Context context) {
-  return context.getSystemService(DevicePolicyManager.class).isDeviceOwnerApp(context.getPackageName());
+  DevicePolicyManager policy = context.getSystemService(DevicePolicyManager.class);
+  return policy != null && policy.isDeviceOwnerApp(context.getPackageName());
  }
 
  static void apply(Context context) {
@@ -32,13 +38,16 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   for (String permission : HELD) {
    policy.setPermissionGrantState(admin, context.getPackageName(), permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
   }
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+   policy.setPermissionGrantState(admin, context.getPackageName(), Manifest.permission.POST_NOTIFICATIONS, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+  }
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) policy.setLocationEnabled(admin, true);
   policy.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_LOCATION);
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
   policy.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT);
   policy.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY);
-  policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
-   | DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD | DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
+  policy.setKeyguardDisabled(admin, true);
+  policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS | DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
   policy.setLockTaskPackages(admin, heldForSupport ? new String[0] : opened(context));
   policy.setStatusBarDisabled(admin, !heldForSupport);
  }

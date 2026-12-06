@@ -6,11 +6,12 @@ const functional = "(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color|color-mix|light
 const named = "(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgr[ae]y|darkgreen|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategr[ae]y|darkturquoise|darkviolet|deeppink|deepskyblue|dimgr[ae]y|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gr[ae]y|green|greenyellow|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgr[ae]y|lightgreen|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategr[ae]y|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategr[ae]y|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)"
 // In a style, a color anywhere in a value; elsewhere a whole hex or a color function, so "#orders" and "Order #1042" pass.
 const inStyle = new RegExp(`(?<![\\w&-])(?:${hex}\\b|${functional}|${named}(?![\\w-]))`, "i")
+const namedOnly = new RegExp(`(?<![\\w&-])(?:${named})(?![\\w-])`, "i")
 const anywhere = new RegExp(`^${hex}$|(?<![\\w&[/-])${functional}`, "i")
 // A style object's property that holds a color, wherever the object is declared.
 const colored = /color$|^(?:background|border|outline|boxShadow|textShadow|textDecoration|columnRule|fill|stroke)/i
 
-export interface DesignNode { type: string; parent?: DesignNode; name?: { name?: string }; key?: { name?: string } }
+export interface DesignNode { type: string; parent?: DesignNode; name?: { name?: string }; key?: { name?: string; value?: unknown } }
 const attribute = (node: DesignNode | undefined): string | undefined => node && (node.type === "JSXAttribute" ? node.name?.name : attribute(node.parent))
 // An anchor or an id may spell a hex: "#feed".
 const names = /^(?:href|id|htmlFor|to)$/
@@ -30,14 +31,24 @@ const noLiteralColors = {
   },
   create(context: DesignContext) {
     const report = (node: DesignNode, value: unknown) => {
-      const within = attribute(node), holder = node.parent?.type === "TemplateLiteral" ? node.parent.parent : node.parent
-      const style = within === "style" || holder?.type === "Property" && colored.test(holder.key?.name ?? "")
-      if (typeof value === "string" && !names.test(within ?? "") && (style ? inStyle : anywhere).test(value.trim())) context.report({ node, messageId: "literal", data: { value } })
+      if (typeof value !== "string") return
+      const trimmed = value.trim()
+      if (trimmed.length < 3) return
+      const hasHexOrFn = trimmed.includes("#") || trimmed.includes("(")
+      if (!hasHexOrFn && !namedOnly.test(trimmed)) return
+      const within = attribute(node)
+      if (names.test(within ?? "")) return
+      const holder = node.parent?.type === "TemplateLiteral" ? node.parent.parent : node.parent
+      const keyName = holder?.key?.name ?? (typeof holder?.key?.value === "string" ? holder.key.value : "")
+      const style = within === "style" || holder?.type === "Property" && colored.test(keyName)
+      if (style ? (hasHexOrFn ? inStyle.test(trimmed) : true) : (hasHexOrFn && anywhere.test(trimmed))) {
+        context.report({ node, messageId: "literal", data: { value } })
+      }
     }
     return {
       Program() {
         for (const comment of context.sourceCode.getAllComments())
-          if (/eslint-disable.*design-system\/no-literal-colors(?!.* -- \S)/.test(comment.value) && comment.loc) context.report({ loc: comment.loc, messageId: "reason" })
+          if (/eslint-disable.*design-system\/no-literal-colors(?!.*\s--\s+\S)/s.test(comment.value) && comment.loc) context.report({ loc: comment.loc, messageId: "reason" })
       },
       Literal: (node: DesignNode & { value?: unknown }) => report(node, node.value),
       TemplateElement: (node: DesignNode & { value: { cooked?: string | null } }) => report(node, node.value.cooked),
@@ -69,7 +80,7 @@ export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwin
   const besides = (tokens: string[]) => sizes.filter((size) => !tokens.includes(size)).join("|")
   const colors = `Use a color token: ${names(tokens.color.light)}.`
   const radii = [...derived, ...Object.keys(tokens.rounded)]
-  const radius = `Use a radius token:${radii.map((size) => `rounded-${size}`).join(", ")}.`
+  const radius = `Use a radius token: ${radii.map((size) => `rounded-${size}`).join(", ")}.`
   // A declared name is never refused, even where it matches a built-in pattern (`z-10`, `leading-6`).
   const declared = Object.entries(scales).flatMap(([group, { utility, what, builtIn }]) => {
     const own = Object.keys(tokens[group as keyof typeof scales])
@@ -81,20 +92,22 @@ export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwin
     ]
   })
   const shadow = `Use a shadow token: ${names(tokens.shadow, "shadow-")}.`
-  // Tailwind's default palette stays in the theme for third-party markup but is not ours to use.
+  const extraRadii = besides(radii)
+  const extraShadows = besides(Object.keys(tokens.shadow))
   const restrict = [
     { pattern: `${variants}[a-z-]+-(?:(?:${palette})-\\d{2,3}|white|black)${opacity}`, message: `"$0" is a palette color. ${colors}` },
     { pattern: `${variants}[a-z-]+-\\[(?:[^\\]]*(?:#[\\da-fA-F]{3,8}|${functional})[^\\]]*|(?:color:)?${named})\\]${opacity}`, message: `"$0" is an arbitrary color. ${colors}` },
     { pattern: `${variants}rounded(?:-[a-z]{1,2})?-\\[.+\\]!?$`, message: `"$0" is an arbitrary radius. ${radius}` },
-    { pattern: `${variants}rounded(?:-[a-z]{1,2})?-(?:${besides(radii)})!?$`, message: `"$0" is a radius the tokens do not define. ${radius}` },
+    ...(extraRadii ? [{ pattern: `${variants}rounded(?:-[a-z]{1,2})?-(?:${extraRadii})!?$`, message: `"$0" is a radius the tokens do not define. ${radius}` }] : []),
     { pattern: `${variants}shadow-\\[.+\\]!?$`, message: `"$0" is an arbitrary shadow. ${shadow}` },
-    { pattern: `${variants}shadow-(?:${besides(Object.keys(tokens.shadow))})!?$`, message: `"$0" is a shadow the tokens do not define. ${shadow}` },
-    { pattern: `${variants}font-serif!?$`, message: `"$0" is a font the tokens do not define. Use a font token: ${names(tokens.font, "font-")}.` },
+    ...(extraShadows ? [{ pattern: `${variants}shadow-(?:${extraShadows})!?$`, message: `"$0" is a shadow the tokens do not define. ${shadow}` }] : []),
+    ...("serif" in tokens.font ? [] : [{ pattern: `${variants}font-serif!?$`, message: `"$0" is a font the tokens do not define. Use a font token: ${names(tokens.font, "font-")}.` }]),
     { pattern: `${variants}(?:drop-shadow-\\[.+\\]|\\[(?:box-shadow|filter):.+\\])$`, message: `"$0" is an arbitrary shadow or filter. Use a token: ${names(tokens.shadow, "shadow-")}, ${names(tokens.dropShadow, "drop-shadow-")}.` },
     ...declared,
   ]
   return [{
-    files: ["**/*.{ts,tsx}"],
+    files: ["**/*.tsx", "**/cn.ts"],
+    ignores: ["**/test/**", "**/deploy/**", "**/*.config.ts", "**/alchemy.run.ts"],
     plugins: { "better-tailwindcss": tailwind },
     settings: { "better-tailwindcss": { entryPoint } },
     rules: {

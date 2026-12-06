@@ -1,10 +1,11 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete is the explicit local action and does not delete its source email"; spec/app/files.md, "Sharing a photo opens a draft without sending it"
-import { AppWindow, Button, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageText, PdfViewer, RetryNotice, Toast } from "@repo/ui";
+import { AppWindow, Button, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageText, PdfViewer, RetryNotice } from "@repo/ui";
 import { Effect } from "effect";
 import { Camera, Folder, Search, Upload } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { deviceOrigin, enabled, type Event, fileAt, type Files as Library, highlightedFile, type SavedFile } from "../gen/app__files.ts";
+import { enabled, type Event, fileAt, type Files as Library, highlightedFile, type SavedFile } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
+import { WindowNotice } from "./Notices.tsx";
 import { canImport, FileLibrary } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
 import { useFileLibrarySnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
@@ -59,12 +60,18 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
   const runtime = useRuntime();
   const account = useSetupSelector(selectFilesAccount);
   const [query, setQuery] = useState("");
+  const [syncedQuery, setSyncedQuery] = useState("");
   const [failed, setFailed] = useState(false);
   const [unshared, setUnshared] = useState<string>();
   const [pending, startTransition] = useTransition();
   const snapshot = useFileLibrarySnapshot();
 
   const readySnapshot = snapshot.kind === "ready" && snapshot.owner === account ? snapshot : undefined;
+  const remoteQuery = readySnapshot?.model.query ?? "";
+  if (remoteQuery !== syncedQuery) {
+    setSyncedQuery(remoteQuery);
+    setQuery(remoteQuery);
+  }
   const activeTab = readySnapshot?.model.tab;
   const entries = readySnapshot?.model.entries;
   const listedAt = readySnapshot?.listedAt;
@@ -140,7 +147,7 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
       const target = { id: selected.id, lease: readySnapshot.lease, generation: model.generation };
       const idle = (event: Event, act: () => void) => (waiting ? undefined : offered(model, event, act));
       const remove = idle({ type: "deletePhoto", ...target }, () => run({ kind: "deletePhoto", ...target }));
-      const share = selected.origin === deviceOrigin ? undefined : idle({ type: "sharePhoto", ...target }, () => run({ kind: "sharePhoto", ...target }));
+      const share = idle({ type: "sharePhoto", ...target }, () => run({ kind: "sharePhoto", ...target }));
       const previous = idle({ type: "movePhoto", direction: -1 }, () => run({ kind: "photo", direction: -1 }));
       const next = idle({ type: "movePhoto", direction: 1 }, () => run({ kind: "photo", direction: 1 }));
       const deleteFailed = model.feedback === "WriteFailed";
@@ -162,7 +169,7 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
           })}
         </div>
         {readySnapshot.image?.startsWith("data:application/pdf;") ?
-          <object data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
+          <object key={model.page} data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
           readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto max-w-full" />}
       </div>
     </PdfViewer>;
@@ -211,7 +218,7 @@ export function Files({ onClose, ...cover }: Pick<ComponentProps<"div">, "inert"
         photoGroups={groupedPhotos}
         documents={formattedDocuments}
         onOpenPhoto={open} onOpenDocument={open} />
-      {statusNote && <Toast placement="screen">{statusNote}</Toast>}
+      {statusNote && <WindowNotice>{statusNote}</WindowNotice>}
     </>
   );
 }

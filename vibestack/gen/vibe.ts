@@ -1,112 +1,135 @@
-// The Effect face of a generated module, in VibeLang: gen/<name>.effect.vibe beside gen/<name>.ts. It is read off the
-// generated TypeScript itself, so it cannot say anything that module does not.
-import type * as TS from "typescript";
-import { tsApi } from "../util.ts";
-import { HELPERS } from "./typescript.ts";
+// The Effect face of a generated module in VibeLang: gen/<name>.effect.vibe beside gen/<name>.ts.
+// Delegates parsing, Schema/StandardSchema/StandardJsonSchema generation, and snapshot helpers to gen/effect-ts.ts.
+import { createHash } from "node:crypto";
+import { subsetName } from "./admits.ts";
+import {
+  ADAPTER,
+  parseGeneratedTs,
+  schemaLines,
+  snapshotHelperLines,
+  type ParsedConst,
+  type ParsedFun,
+} from "./effect-ts.ts";
 import { fail } from "./types.ts";
 
-/** Helpers the generated module exports for its own use (typescript.ts), and the proof obligation of `initial`. */
-const INTERNAL = new RegExp(`^(?:${HELPERS.join("|")})_|^initialHolds$`);
-/** The adapter's typed failures. */
-const FAILURES = ["Rejected", "NotAnEvent", "NotAState", "NotASender"];
-/** What the adapter itself exports for a state machine; a spec that binds one of these cannot have an adapter. */
-const OWN = [...FAILURES, "Machine", "machine", "machineOver", "stored", "apply", "decodeEvent", "decodeState", "decodeSender"];
+export { ADAPTER };
 
-/**
- * `text` is gen/<name>.ts. Every constant and function comes back under its own name from a TypeScript `module` body,
- * the one place a `.vibe` file states what a function throws: effect code may then call them bare. They throw nothing
- * the program should handle: the one exception generated code raises, a RangeError past 2^53, is a defect.
- * A state machine also gets typed failures for what `parseEvent`, `parseState` and `enabled` refuse, and a `Machine`
- * service that applies one event at a time to the state where it is kept: in memory (`machine`), in a store
- * (`stored`) or wherever the shell loads and keeps it (`machineOver`).
- */
-export function effectAdapter(name: string, source: string, text: string, namespace: string): string {
-  const ts = tsApi();
-  const file = ts.createSourceFile(`${name}.ts`, text, ts.ScriptTarget.Latest, true);
-  const exported = (s: TS.Statement) => ts.canHaveModifiers(s) && !!ts.getModifiers(s)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
-  const types = file.statements.filter((s): s is TS.TypeAliasDeclaration | TS.InterfaceDeclaration => (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && exported(s)).map((s) => s.name.text);
-  // A type of another module is spelled <module>_<name> in signatures, as the generated module imports it.
-  const foreign = file.statements.filter(ts.isImportDeclaration).flatMap((s) => {
-    const names = s.importClause?.namedBindings && ts.isNamedImports(s.importClause.namedBindings) ? s.importClause.namedBindings.elements.filter((e) => e.isTypeOnly) : [];
-    return names.length ? [`  import type { ${names.map((e) => `${e.propertyName!.text} as ${e.name.text}`).join(", ")} } from ${s.moduleSpecifier.getText(file)}`] : [];
-  });
-  const doc = (s: TS.Node) => {
-    const said = ts.getJSDocCommentsAndTags(s).filter(ts.isJSDoc).map((d) => ts.getTextOfJSDocComment(d.comment) ?? "").join(" ").replace(/\s+/g, " ").trim();
-    return `  /** ${said ? `${said} ` : ""}@throws {never} */`;
+const RUNTIME = "adapter_runtime";
+const SCHEMAS = "Schemas";
+const STANDARD_SCHEMAS = "StandardSchemas";
+const STANDARD_JSON_SCHEMAS = "StandardJsonSchemas";
+const OWN = ["Rejected", "NotAnEvent", "NotAState", "NotASender", "Machine", "machine", "machineOver", "stored", "apply", "decodeEvent", "decodeState", "decodeSender"];
+
+interface CachedTemplate { readonly beforeKey: string; readonly afterKey?: string }
+
+const TEMPLATE_CACHE_LIMIT = 64;
+const templateCache = new Map<string, CachedTemplate>();
+
+function decodeStoredStateLines(storageCodec: boolean, freeze: string): string[] {
+  if (!storageCodec) return [`      const decoded = try decodeState(try Effect.try({ try: () => JSON.parse(found) as unknown, catch: () => new NotAState({ input: found }) }))`];
+  return [
+    `      const parsed = try Effect.try({ try: () => JSON.parse(found) as unknown, catch: () => new NotAState({ input: found }) })`,
+    `      const storedState = parseStoredState(parsed)`,
+    `      if (storedState === undefined) throw new NotAState({ input: parsed })`,
+    `      const decoded = ${freeze}(storedState)`,
+  ];
+}
+
+function buildVibeTemplate(name: string, source: string, text: string): CachedTemplate {
+  const { types: declared, foreign, foreignTypes, consts: constants, funs } = parseGeneratedTs(text);
+  const types = declared.map((d) => d.name);
+  const isInstance = (c: ParsedConst) => declared.find((d) => d.name === c.type)?.shape.kind === "instance";
+  const instances = constants.filter(isInstance);
+  const consts = constants.filter((c) => !isInstance(c));
+  const held = (c: ParsedConst) => `adapter_instance_${c.name}`;
+  const doc = (said: string) => `  /** ${said ? `${said} ` : ""}@throws {never} */`;
+  const narrowed = (f: ParsedFun) => {
+    const some = f.params.length === 1 && f.returnType === "boolean" ? declared.find((d) => d.name === subsetName(f.name, f.params[0].type)) : undefined;
+    return some?.shape.kind === "literals" && some.shape.of === f.params[0].type ? `${f.params[0].name} is ${some.name}` : f.returnType;
   };
-  const consts = file.statements.filter((s): s is TS.VariableStatement => ts.isVariableStatement(s) && exported(s)).flatMap((s) =>
-    s.declarationList.declarations.map((d) => ({ name: d.name.getText(file), line: `${doc(s)}\n  export const ${d.name.getText(file)}: ${d.type!.getText(file)} = M.${d.name.getText(file)}` })));
-  const funs = file.statements.filter((s): s is TS.FunctionDeclaration => ts.isFunctionDeclaration(s) && exported(s) && !INTERNAL.test(s.name!.text));
-  const wrapper = (f: TS.FunctionDeclaration) => {
-    const params = f.parameters.map((p) => p.getText(file)).join(", ");
-    return `${doc(f)}\n  export function ${f.name!.text}(${params}): ${f.type!.getText(file)} { return M.${f.name!.text}(${f.parameters.map((p) => p.name.getText(file)).join(", ")}) }`;
-  };
-  const names = [...consts.map((c) => c.name), ...funs.map((f) => f.name!.text)];
+  const wrapper = (f: ParsedFun) =>
+    `${doc(f.doc)}\n  export function ${f.name}(${f.paramsText}): ${narrowed(f)} { return M.${f.name}(${f.params.map((p) => p.name).join(", ")}) }`;
+  const names = [...consts.map((c) => c.name), ...funs.map((f) => f.name)];
   const freeze = `snapshot_${name}`;
   const capture = `snapshot_in_${name}`;
   const storedCache = `snapshot_cache_${name}`;
-  const step = funs.find((f) => f.name!.text === "step");
-  const body = names.length ? [
+  const cacheSet = `snapshot_cache_set_${name}`;
+  const prove = `adapter_prove_${name}`;
+  const stringify = `adapter_stringify_${name}`;
+  const step = funs.find((f) => f.name === "step");
+  const storageCodec = names.includes("parseStoredState");
+
+  const reserved = (step ? [...OWN, SCHEMAS, STANDARD_SCHEMAS, STANDARD_JSON_SCHEMAS] : types.length ? [SCHEMAS, STANDARD_SCHEMAS, STANDARD_JSON_SCHEMAS] : [])
+    .find((n) => names.includes(n) || types.includes(n)) ?? (types.length && names.includes("T") ? "T" : undefined);
+  if (reserved) fail(`${source}: \`${reserved}\` is a name of the generated Effect adapter (gen/${name}.effect.vibe); name the definition otherwise`);
+
+  const schemas = schemaLines(name, declared, foreignTypes, { foreignSuffix: ".effect.vibe" });
+  const usesBigInt = schemas.hasBigInt || /\bbigint\b/.test(text);
+  const pureHelpers = step ? [freeze, capture, cacheSet, prove, ...(usesBigInt ? [stringify] : [])] : [];
+  const body = names.length || instances.length ? [
     `module pure {`,
     `  import * as M from "./${name}.ts"`,
+    ...(step ? [`  import * as ${RUNTIME} from "./_machine.ts"`] : []),
     ...(types.length ? [`  import type { ${types.join(", ")} } from "./${name}.ts"`] : []),
-    ...foreign,
-    ...consts.map((c) => c.line),
+    ...foreign.map((line) => `  ${line.replace(/;$/, "")}`),
+    ...consts.map((c) => `${doc(c.doc)}\n  export const ${c.name}: ${c.type} = M.${c.name}`),
+    ...instances.map((c) => `  /** @throws {never} */\n  export const ${held(c)}: ${c.type} = M.${c.name}`),
     ...funs.map(wrapper),
     ...(step ? [
+      ...snapshotHelperLines(name, "  "),
       `  /** @throws {never} */`,
-      `  export function ${freeze}<A>(value: A): A {`,
-      `    if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value`,
-      `    Object.freeze(value)`,
-      `    if (Array.isArray(value)) {`,
-      `      for (let i = 0; i < value.length; i++) ${freeze}(value[i])`,
-      `    } else {`,
-      `      for (const key of Object.keys(value)) ${freeze}((value as Record<string, unknown>)[key])`,
-      `    }`,
-      `    return value`,
-      `  }`,
-      `  /** @throws {never} */`,
-      `  export function ${capture}<A>(value: A): A {`,
-      `    if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value`,
-      `    if (Array.isArray(value)) {`,
-      `      const copy: unknown[] = new Array(value.length)`,
-      `      for (let i = 0; i < value.length; i++) copy[i] = ${capture}(value[i])`,
-      `      return Object.freeze(copy) as A`,
-      `    }`,
-      `    const copy: Record<string, unknown> = {}`,
-      `    for (const key of Object.keys(value)) copy[key] = ${capture}((value as Record<string, unknown>)[key])`,
-      `    return Object.freeze(copy) as A`,
-      `  }`,
+      `  export function ${prove}<A, B extends { readonly type: string }>(state: A, event: B): ${RUNTIME}.Proven<A, ${JSON.stringify(name)}, B> { return ${RUNTIME}.prove(${JSON.stringify(name)}, state, event) }`,
+      ...(usesBigInt ? [
+        `  /** @throws {never} */`,
+        `  export function ${stringify}(value: unknown): string { return JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) }`,
+      ] : []),
     ] : []),
     `}`,
-    `import { ${[...names, ...step ? [freeze, capture] : []].join(", ")} } from pure`,
-    `export { ${names.join(", ")} }`,
+    `import { ${[...names, ...instances.map(held), ...pureHelpers].join(", ")} } from pure`,
+    ...(names.length ? [`export { ${names.join(", ")} }`] : []),
   ] : [];
+
+  const inputOf = (c: ParsedConst) => (declared.some((d) => d.name === `${c.type}Input` && d.shape.kind !== "instance") ? `adapter_schema_${c.type}Input` : undefined);
+  const bound = instances.flatMap((c) => [
+    `/** ${c.doc ? `${c.doc} ` : ""}The instance, the Schema of its input, as a type the events of its machine, and this package's filers of its receipts, for its kind's lowering. */`,
+    `export const ${c.name}: ${RUNTIME}.Bound<T.${c.type}, ${inputOf(c) ? `typeof ${inputOf(c)}` : "undefined"}, ${step ? "T.Event" : "never"}, ${JSON.stringify(name)}> = { instance: ${held(c)}, input: ${inputOf(c) ?? "undefined"}, receipt: (effect, proof) => ${RUNTIME}.fileReceipt(${JSON.stringify(name)}, effect, proof), debt: (effect) => ${RUNTIME}.fileDebt(${JSON.stringify(name)}, effect) }`,
+  ]);
+
+  // In VibeLang plain functions, BigInt(s) is flagged as potentially throwing unless wrapped in try/catch.
+  const vibeSchemaLines = schemas.lines.map((line) =>
+    line.replaceAll("decode: (s) => BigInt(s)", "decode: (s) => { try { return BigInt(s); } catch { return 0n; } }"),
+  );
+
   const out = [
     `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
-    `// gen/${name}.ts for Effect code: its definitions as functions that throw nothing${step ? ", and its state machine as typed failures and a service" : ""}.`,
+    `// gen/${name}.ts for Effect code: its definitions as functions that throw nothing${types.length ? ", a Schema for each of its types" : ""}${step ? ", and its state machine as typed failures and a service" : ""}.`,
     `export type * from "./${name}.ts"`,
+    ...(types.length ? [`import type * as T from "./${name}.ts"`] : []),
+    ...(step || instances.length ? [`import ${instances.length ? "" : "type "}* as ${RUNTIME} from "./_machine.ts"`] : []),
     ``,
     ...body,
+    ...vibeSchemaLines,
+    ...bound,
+    ...(bound.length ? [``] : []),
   ];
-  if (!step) return [...out, ``].join("\n");
+  if (!step) return { beforeKey: [...out, ``].join("\n") };
 
-  const clash = OWN.find((n) => names.includes(n) || types.includes(n));
-  if (clash) fail(`${source}: \`${clash}\` is a name of the generated Effect adapter (gen/${name}.effect.vibe); name the definition otherwise`);
-  // A type the module exports is named through it; any other is read off `step`, so that no name of the spec is bound here.
-  const typed = (node: TS.TypeNode, otherwise: string) => (types.includes(node.getText(file)) ? `T.${node.getText(file)}` : otherwise);
-  const state = typed(step.parameters[0].type!, "Parameters<typeof step>[0]");
-  const stepped = typed(step.type!, "ReturnType<typeof step>");
-  const sender = step.parameters[2] && typed(step.parameters[2].type!, "Parameters<typeof step>[2]");
-  const emits = step.type!.getText(file) !== step.parameters[0].type!.getText(file);
-  const by = sender ? `, by: ${sender}` : "";
+  const typed = (typeText: string, otherwise: string) => (types.includes(typeText) ? `T.${typeText}` : otherwise);
+  const state = typed(step.params[0].type, "Parameters<typeof step>[0]");
+  const stepped = typed(step.returnType, "ReturnType<typeof step>");
+  const sender = step.params[2] && typed(step.params[2].type, "Parameters<typeof step>[2]");
+  const emits = step.returnType !== step.params[0].type;
+  const admitted = consts.some((c) => c.name === "admits");
+  const signed = (event: string) => (sender ? `, by: ${RUNTIME}.Sender<${admitted ? `(typeof admits)[${event}["type"]][number]` : sender}>` : "");
+  const by = signed("E");
   const passed = sender ? ", by" : "";
   const guard = `, isCurrent?: (state: ${state}) => boolean`;
-  return [
+  const proven = (event: string) => `${RUNTIME}.Proven<${stepped}, ${JSON.stringify(name)}, ${event}>`;
+
+  const beforeKey = [
     ...out,
     `import * as KeyValueStore from "effect/persistence/KeyValueStore"`,
     `import { PreventSchedulerYield } from "effect/References"`,
-    `import type * as T from "./${name}.ts"`,
     ``,
     `/** The rules do not allow this event in this state${sender ? " from this sender" : ""}. */`,
     `export error Rejected { event: T.Event; state: ${state}${sender ? `; by: ${sender}` : ""} }`,
@@ -139,24 +162,53 @@ export function effectAdapter(name: string, source: string, text: string, namesp
       `}`,
     ] : []),
     ``,
-    `/** \`step\`, failing where \`enabled\` refuses the event instead of leaving the state unchanged. */`,
-    `export effect function apply(current: ${state}, event: T.Event${by}): ${stepped}!Rejected {`,
+    `/** \`step\`, failing where \`enabled\` refuses the event instead of leaving the state unchanged. What it returns proves the event was accepted. */`,
+    `export effect function apply<E extends T.Event>(current: ${state}, event: E${by}): ${proven("E")}!Rejected {`,
     `  if (!enabled(current, event${passed})) throw new Rejected({ event, state: current${passed} })`,
-    `  return step(current, event${passed})`,
+    `  return ${prove}(step(current, event${passed}), event)`,
     `}`,
     ``,
     `/** The state, and the one way to change it: an event the rules allow, applied before the next is looked at. */`,
     `export service Machine {`,
-    // VibeLang derives a key from the nearest package.json's name, and gen/package.json has none (genDir in units.ts).
-    // The package and the spec together name a machine: two packages may each have spec/index.md.
-    `  static readonly key = ${JSON.stringify(`${namespace}/${source}#Machine`)}`,
+    `  static readonly key = `,
+  ].join("\n");
+
+  const afterKey = [
+    ``,
     `  /** The state the Machine was made with, or the last one an event sent to it led to; then each one an event sent to it leads to. */`,
     `  readonly changes: Stream.Stream<${state}>`,
     `  /** The state as it is kept now. */`,
     `  get(): ${state}!!`,
     `  /** An event already parsed. An optional source check runs under the writer immediately before saving. A value from outside goes through \`receive\`. */`,
-    `  send(event: T.Event${by}${guard}): ${stepped}!Rejected`,
-    `  receive(input: unknown${by}): ${stepped}!(NotAnEvent | Rejected)`,
+    `  send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected`,
+    `  receive(input: unknown${signed("T.Event")}): ${proven("T.Event")}!(NotAnEvent | Rejected)`,
+    `}`,
+    ``,
+    `effect function snapshot_machine_${name}<E>(load: () => ${state}!E, keep: (next: ${state}) => void!!, peek: () => ${state}!E): Machine.Shape!E {`,
+    `  const shown = try SubscriptionRef.make(${capture}(try load()))`,
+    `  effect function send<E extends T.Event>(event: E${by}${guard}): ${proven("E")}!Rejected {`,
+    `    const input = ${capture}({ event${passed} })`,
+    `    uninterruptible {`,
+    `      return try SubscriptionRef.modifyEffect(shown, effect () => {`,
+    `        const current = ${capture}(try orDie(load()))`,
+    `        if (!enabled(current, input.event${sender ? ", input.by" : ""})) throw new Rejected({ ...input, state: current })`,
+    `        const next = ${freeze}(step(current, input.event${sender ? ", input.by" : ""}))`,
+    `        const nextState = ${emits ? "next.state" : "next"}`,
+    `        const save = effect {`,
+    `          if (isCurrent && !isCurrent(current)) throw new Rejected({ ...input, state: current })`,
+    `          try keep(nextState)`,
+    `        }`,
+    `        try (isCurrent ? Effect.provideService(save, PreventSchedulerYield, true) : save)`,
+    `        return [${freeze}(${prove}(next, input.event)), nextState] as const`,
+    `      })`,
+    `    }`,
+    `  }`,
+    `  return {`,
+    `    changes: SubscriptionRef.changes(shown),`,
+    `    effect get() { return ${capture}(try orDie(peek())) },`,
+    `    send,`,
+    `    effect receive(input: unknown${signed("T.Event")}) { return try send(try decodeEvent(input)${passed}) }`,
+    `  }`,
     `}`,
     ``,
     `/**`,
@@ -166,29 +218,7 @@ export function effectAdapter(name: string, source: string, text: string, namesp
     ` * or \`keep\` dies, \`send\` dies and the state stays as it was. It never shares a state with its callers.`,
     ` */`,
     `export effect function machineOver<E>(load: () => ${state}!E, keep: (next: ${state}) => void!!): Machine.Shape!E {`,
-    `  const shown = try SubscriptionRef.make(${capture}(try load()))`,
-    `  effect function send(event: T.Event${by}${guard}): ${stepped}!Rejected {`,
-    `    const input = ${capture}({ event${passed} })`,
-    `    uninterruptible {`,
-    `      return try SubscriptionRef.modifyEffect(shown, effect () => {`,
-    `        const current = ${capture}(try orDie(load()))`,
-    `        const next = ${freeze}(try apply(current, input.event${sender ? ", input.by" : ""}))`,
-    `        const nextState = ${emits ? "next.state" : "next"}`,
-    `        const save = effect {`,
-    `          if (isCurrent && !isCurrent(current)) throw new Rejected({ ...input, state: current })`,
-    `          try keep(nextState)`,
-    `        }`,
-    `        try (isCurrent ? Effect.provideService(save, PreventSchedulerYield, true) : save)`,
-    `        return [next, nextState] as const`,
-    `      })`,
-    `    }`,
-    `  }`,
-    `  return {`,
-    `    changes: SubscriptionRef.changes(shown),`,
-    `    effect get() { return ${capture}(try orDie(load())) },`,
-    `    send,`,
-    `    effect receive(input: unknown${by}) { return try send(try decodeEvent(input)${passed}) }`,
-    `  }`,
+    `  return try snapshot_machine_${name}(load, keep, load)`,
     `}`,
     ``,
     `/** A Machine in memory, from \`initial\` or a state \`decodeState\` returned. */`,
@@ -218,32 +248,67 @@ export function effectAdapter(name: string, source: string, text: string, namesp
     `      ${storedCache}.set(store, entries)`,
     `    }`,
     `    const cache = entries`,
-    `    effect function load() {`,
+    `    let loadedRaw: string | undefined = undefined`,
+    `    effect function readEntry() {`,
     `      const found = try store.get(key)`,
     `      if (found === undefined) {`,
     `        cache.delete(key)`,
-    `        return fallback`,
+    `        return { raw: undefined as string | undefined, state: fallback }`,
     `      }`,
     `      const cached = cache.get(key)`,
-    `      if (cached !== undefined && cached.raw === found) return cached.state`,
-    `      const decoded = try decodeState(try Effect.try({ try: () => JSON.parse(found) as unknown, catch: () => new NotAState({ input: found }) }))`,
-    `      cache.set(key, { raw: found, state: decoded })`,
-    `      return decoded`,
+    `      if (cached !== undefined && cached.raw === found) {`,
+    `        ${cacheSet}(cache, key, found, cached.state)`,
+    `        return { raw: found as string | undefined, state: cached.state }`,
+    `      }`,
+    `      cache.delete(key)`,
+    ...decodeStoredStateLines(storageCodec, freeze),
+    `      ${cacheSet}(cache, key, found, decoded)`,
+    `      return { raw: found as string | undefined, state: decoded }`,
+    `    }`,
+    `    effect function load() {`,
+    `      const entry = try readEntry()`,
+    `      loadedRaw = entry.raw`,
+    `      return entry.state`,
+    `    }`,
+    `    effect function peek() {`,
+    `      return (try readEntry()).state`,
     `    }`,
     `    effect function keep(next: ${state}) {`,
     `      const cached = cache.get(key)`,
-    `      if (cached !== undefined && Object.is(cached.state, next)) return`,
-    `      const raw = JSON.stringify(next)`,
-    `      if (cached !== undefined && cached.raw === raw) {`,
-    `        cache.set(key, { raw, state: next })`,
+    `      if (loadedRaw !== undefined && cached !== undefined && cached.raw === loadedRaw && Object.is(cached.state, next)) return`,
+    `      const raw = ${storageCodec ? "encodeStoredState(next)" : usesBigInt ? `${stringify}(next)` : `JSON.stringify(next)`}`,
+    `      if (loadedRaw !== undefined && loadedRaw === raw) {`,
+    `        ${cacheSet}(cache, key, raw, next)`,
     `        return`,
     `      }`,
     `      try orDie(store.set(key, raw))`,
-    `      cache.set(key, { raw, state: next })`,
+    `      loadedRaw = raw`,
+    `      ${cacheSet}(cache, key, raw, next)`,
     `    }`,
-    `    return try machineOver(load, keep)`,
+    `    return try snapshot_machine_${name}(load, keep, peek)`,
     `  })`,
     `}`,
     ``,
   ].join("\n");
+  return { beforeKey, afterKey };
+}
+
+export function effectAdapterVibe(name: string, source: string, text: string, namespace: string): string {
+  const cacheKey = createHash("sha256").update(name).update("\0").update(source).update("\0").update(text).digest("hex");
+  let entry = templateCache.get(cacheKey);
+  if (entry === undefined) {
+    entry = buildVibeTemplate(name, source, text);
+    if (templateCache.size >= TEMPLATE_CACHE_LIMIT) {
+      const oldest = templateCache.keys().next().value;
+      if (oldest !== undefined) templateCache.delete(oldest);
+    }
+    templateCache.set(cacheKey, entry);
+  }
+  return entry.afterKey === undefined
+    ? entry.beforeKey
+    : `${entry.beforeKey}${JSON.stringify(`${namespace}/${source}#Machine`)}${entry.afterKey}`;
+}
+
+export function effectAdapter(name: string, source: string, text: string, namespace: string): string {
+  return effectAdapterVibe(name, source, text, namespace);
 }

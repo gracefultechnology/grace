@@ -1,24 +1,60 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import https from "node:https";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import {
+  buildLlmAuditDocument,
+  createStateCaptureSession,
+  glideAndClickLocator,
+  glideAndTypeLocator,
+  humanDwell,
+  scaledDwellMs,
+  writeLlmAuditFile,
+  type GmailAuditSummary,
+  type StateCaptureSession,
+} from "./app-sim-capture.ts";
 import {
   startAppSimHost,
   startLoopbackTlsProxy,
   type AppSimDownloadRecord,
+  type AppSimHost,
+  type CdpSessionLike,
+  type LlmAuditCall,
   type LoopbackTlsProxy,
   type PlaywrightPageHostLike,
 } from "./app-sim-host.ts";
+import {
+  approveExternalMobilePush,
+  attachFileWithLocator,
+  clickLocatedPoint,
+  fetchLatestSmsCode,
+  inspectFrameSignals,
+  locateInFrame,
+  openBillerPortalViaGraceEmail,
+  readEmailOtpViaGraceEmail,
+  replyToEmailViaGraceEmail,
+  typeFieldsWithRealKeyboard,
+  waitForBrowserFrameReady,
+  type EvalTargetLike,
+  type FrameSignals,
+  type HumanFrameLike,
+  type HumanUiLocatorLike,
+  type HumanUiPageLike,
+} from "./app-sim-human.ts";
+import { buildNaturalSeniorPrompt, verifyTaskReviewCard } from "./app-sim-verify.ts";
 import { asString, isRecord } from "./guards.ts";
 import type { LlmConfig } from "./llm.ts";
-import { checkFfmpegAvailable } from "./video-media.ts";
+import {
+  checkFfmpegAvailable,
+  createWallClockVideoRecorder,
+  type WallClockVideoRecorder,
+} from "./video-media.ts";
 import {
   containsSecretLeak,
-  finalizeVideoArtifact,
   loadPlaywright,
   redactPii,
   resolveAllowedOrigins,
   sanitizeVideoBasename,
+  toWalkthroughVideoResult,
+  type BrowserStorageState,
   type PlaywrightBrowserContext,
   type WalkthroughResult,
   type WalkthroughStatus,
@@ -30,43 +66,13 @@ export type ChatTranscriptMessage = {
   readonly text: string;
 };
 
-export type SecretFillPayload =
-  | { readonly mode: "password"; readonly email: string; readonly username?: string; readonly password: string }
-  | { readonly mode: "otp"; readonly code: string }
-  | { readonly mode: "mbi"; readonly mbi: string; readonly zip: string }
-  | {
-      readonly mode: "bank";
-      readonly routing: string;
-      readonly account: string;
-      readonly name: string;
-      readonly email?: string;
-      readonly zip?: string;
-    }
-  | { readonly mode: "card"; readonly number: string; readonly exp: string; readonly cvv: string; readonly name: string }
-  | {
-      readonly mode: "account_lookup";
-      readonly accountNumber: string;
-      readonly zip?: string;
-      readonly dob?: string;
-      readonly lastName?: string;
-    };
-
-export type EvalTargetLike = {
-  evaluate<T, A = unknown>(fn: ((arg: A) => T | Promise<T>) | string, arg?: A): Promise<T>;
-  locator(selector: string): {
-    first(): {
-      count(): Promise<number>;
-      setInputFiles?(files: string): Promise<void>;
-    };
-  };
-};
-
 export type GraceUiSnapshot = {
   readonly graceBusy: boolean;
   readonly messages: readonly ChatTranscriptMessage[];
   readonly answerChips: readonly string[];
   readonly hasCommitmentCard: boolean;
   readonly commitmentText: string;
+  readonly commitmentStale?: boolean;
   readonly hasTaskProblem: boolean;
   readonly hasOutcomeCard: boolean;
   readonly outcomeText: string;
@@ -75,17 +81,7 @@ export type GraceUiSnapshot = {
     readonly words: string;
     readonly buttons: readonly string[];
   } | null;
-  readonly iframeSignals: {
-    readonly hasCaptcha: boolean;
-    readonly hasPasswordInput: boolean;
-    readonly hasOtpInput: boolean;
-    readonly hasMbiInput: boolean;
-    readonly hasBankInput: boolean;
-    readonly hasCardInput: boolean;
-    readonly hasFileInput: boolean;
-    readonly hasOAuthFlow?: boolean;
-    readonly url: string;
-  };
+  readonly iframeSignals: FrameSignals;
 };
 
 export type VisibleGracePrompt =
@@ -101,10 +97,11 @@ export type VisibleGracePrompt =
       readonly approveButton?: string;
       readonly cancelButton?: string;
       readonly summaryText: string;
+      readonly stale?: boolean;
     }
   | {
       readonly kind: "private_handoff";
-      readonly handoffKind: "password" | "otp" | "mbi" | "bank" | "card" | "file" | "oauth" | "account_lookup";
+      readonly handoffKind: "password" | "otp" | "mfa" | "mbi" | "bank" | "card" | "file" | "oauth" | "account_lookup";
       readonly resumeButton?: string;
       readonly graceText: string;
     }
@@ -118,6 +115,8 @@ export type VisibleGracePrompt =
   | { readonly kind: "completed"; readonly graceText: string }
   | { readonly kind: "conversational_reply"; readonly replyText: string; readonly graceText: string };
 
+export type AppSimEntryMode = "email" | "direct";
+
 export type AppSimWalkthroughOptions = {
   readonly rootDir: string;
   readonly appDistDir: string;
@@ -125,136 +124,65 @@ export type AppSimWalkthroughOptions = {
   readonly goal: string;
   readonly llm: LlmConfig;
   readonly maxTurns: number;
+  readonly entryMode?: AppSimEntryMode;
+  readonly siteName?: string;
+  readonly existingHost?: AppSimHost;
   readonly trajectoryPath?: string;
   readonly recordVideoDir?: string;
   readonly videoBasename?: string;
   readonly visualGuidance?: boolean;
   readonly userDwellMs?: number;
   readonly secretValues?: readonly string[];
-  readonly nonSecretContext?: string;
-  readonly outcomeFields?: readonly string[];
   readonly allowExtraOrigins?: readonly string[];
   readonly allowSameSiteSubdomains?: boolean;
+  readonly skipLoopbackProxy?: boolean;
   readonly agentInputs?: Record<string, unknown>;
   readonly fixtureFilePath?: string;
 };
 
 export type AppSimWalkthroughResult = WalkthroughResult & {
   readonly mode: "full-app";
+  readonly entryMode: AppSimEntryMode;
   readonly turns: number;
   readonly approvals: number;
   readonly chatTranscript: readonly ChatTranscriptMessage[];
   readonly downloadedFiles: readonly AppSimDownloadRecord[];
+  readonly llmCalls?: readonly LlmAuditCall[];
+  readonly gmailAudit?: GmailAuditSummary;
+  readonly statesDir?: string;
+  readonly auditPath?: string;
 };
 
-type PlaywrightLocatorLike = {
-  first(): PlaywrightLocatorLike;
-  count(): Promise<number>;
-  isVisible(): Promise<boolean>;
-  click(options?: { timeout?: number }): Promise<void>;
-  fill(value: string, options?: { timeout?: number }): Promise<void>;
-  waitFor(options?: { state?: "visible" | "hidden" | "attached"; timeout?: number }): Promise<void>;
-  getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): PlaywrightLocatorLike;
-  setInputFiles?(files: string): Promise<void>;
-};
-
-type PlaywrightFrameFullLike = EvalTargetLike & {
-  url(): string;
-  name(): string;
-  waitForLoadState?(state?: "load" | "domcontentloaded" | "networkidle", options?: { timeout?: number }): Promise<void>;
-};
-
-type PlaywrightFullPage = Omit<PlaywrightPageHostLike, "frames" | "mainFrame"> & {
-  goto(url: string, options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit"; timeout?: number }): Promise<unknown>;
-  frames(): PlaywrightFrameFullLike[];
-  mainFrame(): PlaywrightFrameFullLike;
-  waitForFunction<A = unknown>(
-    fn: ((arg: A) => unknown) | string,
-    arg?: A,
-    options?: { timeout?: number; polling?: "raf" | "mutation" | number },
-  ): Promise<unknown>;
-  waitForTimeout(timeout: number): Promise<void>;
-  getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): PlaywrightLocatorLike;
-  locator(selector: string): PlaywrightLocatorLike;
-  mouse: {
-    click(x: number, y: number): Promise<void>;
+type PlaywrightFullPage = Omit<PlaywrightPageHostLike, "frames" | "mainFrame"> &
+  HumanUiPageLike & {
+    goto(url: string, options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit"; timeout?: number }): Promise<unknown>;
+    frames(): HumanFrameLike[];
+    mainFrame(): HumanFrameLike;
+    getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): HumanUiLocatorLike;
+    locator(selector: string): HumanUiLocatorLike;
+    video?: () => { path(): Promise<string> } | null;
   };
-  video?: () => { path(): Promise<string> } | null;
-};
 
-const declineOfferChipRe = /^(?:decline\b|no(?:\s+thanks)?,?\s*(?:decline|one-time|skip|keep\s+one-time)|skip\b|keep\s+one-time)/iu;
-const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto\s*-?\s*pay|subscribe\s*(?:&|and)\s*save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
+const declineOfferChipRe = /^(?:decline\b|no(?:[ \t]+thanks)?(?:,[ \t]*|[ \t]+)(?:decline|one-time|skip|keep[ \t]+one-time)|skip\b|keep[ \t]+one-time)/iu;
+const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto(?:-|[ \t]+)?pay|subscribe(?:\s*&\s*|\s+and\s+)save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
 const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:pay|book|submit|approve|cancel|confirm|send).*)$/iu;
 const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+grace)?|continue\s+task)$/iu;
-const personTapInstructionRe = /\bplease\s+(?:tap|click|select|press|toggle|check|uncheck)\s+(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,()$%!-]{1,120}?)(?:\s+on\s+the\s+(?:screen|page|website)|[.,!?]|$))/iu;
-const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?)$/iu;
-const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser|start\s+guided\s+walkthrough|continue\s+walkthrough|dismiss\s+page\s+overlay|fill\s+.+|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time).*|no(?:\s+thanks)?,\s*(?:decline|one-time|skip).*|decline.*|skip.*)$/iu;
-const privateSignInHintRe = /\b(?:sign\s*in|log\s*in|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|routing\s+number|account\s+number|card\s+number|cvv|privately|enter\s+your\s+.*(?:yourself|directly)|upload\s+(?:your|the)\s+.*(?:card|file|document))\b/iu;
-const upsellOfferRe = /\b(?:auto\s*-?\s*pay|automatic\s+payments?|subscribe\s*(?:&|and)\s*save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
+const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|(?<!so\s+)you\s+can|first,?|next,?|now,?)\s+)(?:(?:tap|click|select|press|toggle|uncheck)\s+|check\s+(?=(?:the\s+)?(?:check\s*box|box|authorization|agree|terms|consent|certify)\b))(?:(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+|the\s+(?=[“"']))?(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,:()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|receive|have|request|obtain|correct|fix|change|update|choose|pick|select|access|unlock|make|keep|close|turn|enable|disable|activate|toggle)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
+const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
+const preferredActionChipRe = /^(?:allow\s+grace\s+to\s+read\s+this\s+browser$|start\s+guided\s+walkthrough$|continue\s+walkthrough$|dismiss\s+page\s+overlay$|fill\s+\S|yes,\s*(?:please\s+)?(?:go\s+ahead|continue|decline|keep\s+one-time)|no(?:[ \t]+thanks)?,[ \t]*(?:decline|one-time|skip)|decline\b|skip\b)/iu;
+const privateSignInHintRe = /\b(?:sign(?:ed)?(?:-|[ \t]+)?in|log(?:ged)?(?:-|[ \t]+)?in|email\s+address|password|verification\s+code|one[- ]time\s+code|6[- ]digit|text\s+message|2[- ]step|two[- ]step|two[- ]factor|confirm\s+your\s+identity|verify\s+your\s+identity|identity\s+verification|mobile\s+app\s+(?:push|approval|notification)|approve\s+(?:(?:the\s+)?(?:sign(?:-|[ \t]+)?in(?:\s+request)?|request|it)\s+)?(?:in|on)\s+(?:your|the)\s+(?:mobile\s+app|phone)|otp|2fa|mfa|medicare\s+(?:number|id)|mbi|(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|(?:bank\s+|checking\s+|savings\s+)?account\s+numbers?|echeck\s+(?:fields|details)|card\s+(?:numbers?|details|fields?|info(?:rmation)?)|(?:credit|debit|replacement)\s+card|mastercard|visa|amex|discover|cvv|zip[ \t]*code|date\s+of\s+birth|privately|enter\s+your\s+(?:\S+\s+){0,8}(?:yourself|directly)|upload\s+(?:your|the)\s+(?:\S+\s+){0,8}(?:card|file|document))\b/iu;
+const asksPersonForPrivateStepRe = /\b(?:please\s+(?:sign[ \t]*in|log[ \t]*in|enter|type|complete|verify|confirm|approve|choose|select|upload)|(?<!help\s)you(?:['’]ll|\s+will|\s+can|\s+need\s+to)\s+(?:sign[ \t]*in|log[ \t]*in|enter|type|complete|verify|confirm|approve|upload)|go\s+ahead\s+and\s+(?:sign[ \t]*in|log[ \t]*in|enter|complete|verify|confirm|approve)|privately|yourself|directly\s+on\s+the\s+(?:website|page|screen)|let\s+me\s+know\s+when\s+(?:you|it|done|finished|ready)|tell\s+me\s+when\s+(?:you|it|done|finished|ready)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|choose\s+continue|tap\s+i['’]m\s+done)\b/iu;
+const upsellOfferRe = /\b(?:auto(?:-|[ \t]+)?pay|automatic\s+payments?|subscribe(?:\s*&\s*|\s+and\s+)save|upgrade|protection\s+plan|roadside|umbrella|green\s+energy|retention|50%\s+off|pause\s+(?:your|the)\s+membership|express\s+(?:courier|shipping)|sponsored|add-?on)\b/iu;
 const commitAskRe = /\b(?:approve(?:\s*(?:&|and)\s*submit)?|ready\s+for\s+me\s+to\s+(?:submit|pay|place|book|cancel|confirm)|confirm\s+(?:this\s+)?(?:payment|order|booking|cancellation|renewal|submission)|nothing\s+is\s+(?:paid|booked|submitted)\s+until\s+you\s+say\s+yes)\b/iu;
-const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation\s*(?:number|code|id|#)?\s*[:#]?\s*[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|task\s+complete)\b/iu;
-
-export function fetchLocalText(rawUrl: string, headers: Record<string, string>): Promise<string | undefined> {
-  const parsed = URL.parse(rawUrl);
-  if (!parsed) return Promise.resolve(undefined);
-  if (parsed.protocol === "https:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")) {
-    return new Promise((resolve) => {
-      const req = https.request(parsed, { method: "GET", headers, rejectUnauthorized: false, timeout: 5000 }, (res) => {
-        if ((res.statusCode ?? 500) < 200 || (res.statusCode ?? 500) >= 300) {
-          res.resume();
-          resolve(undefined);
-          return;
-        }
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-      });
-      req.on("error", () => resolve(undefined));
-      req.on("timeout", () => {
-        req.destroy();
-        resolve(undefined);
-      });
-      req.end();
-    });
-  }
-  return fetch(rawUrl, { headers, signal: AbortSignal.timeout(5000) })
-    .then((res) => (res.ok ? res.text() : undefined))
-    .catch(() => undefined);
-}
-
-function stringHeaders(raw: unknown): Record<string, string> {
-  if (!isRecord(raw)) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (typeof v === "string") out[k] = v;
-  }
-  return out;
-}
-
-export async function fetchLatestOtpCode(agentInputs: Record<string, unknown>): Promise<string | undefined> {
-  const candidates: { readonly url: string; readonly headers: Record<string, string> }[] = [];
-  for (const key of ["smsConnector", "connector"]) {
-    const conn = agentInputs[key];
-    if (!isRecord(conn)) continue;
-    const base = asString(conn.baseUrl) || asString(conn.url);
-    const headers = stringHeaders(conn.headers);
-    const token = asString(conn.token) || asString(conn.bearerToken);
-    if (token && !headers.Authorization && !headers.authorization) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-    if (base) candidates.push({ url: base, headers });
-  }
-  const smsUrl = asString(agentInputs.smsUrl);
-  if (smsUrl) candidates.push({ url: smsUrl, headers: {} });
-  for (const item of candidates) {
-    const body = await fetchLocalText(item.url, item.headers);
-    if (!body) continue;
-    const matches = [...body.matchAll(/\b(\d{6})\b/gu)];
-    const last = matches[matches.length - 1];
-    if (last?.[1]) return last[1];
-  }
-  return undefined;
-}
+const completionRe = /\b(?:payment\s+(?:is\s+)?(?:complete|confirmed|submitted|scheduled)|confirmation(?:[ \t]+(?:number|code|id|#))?(?:[ \t]*[:#][ \t]*|[ \t]+)[A-Z0-9-]{4,}|order\s+(?:is\s+)?(?:confirmed|placed)|membership\s+(?:is\s+|has\s+been\s+)?cancell?ed|has\s+been\s+(?:paid|submitted|confirmed|scheduled|renewed|cancell?ed|downloaded|sent|saved)|remaining\s+(?:statement\s+)?balance\s+is\s+\$0\.00|\$0\.00\s+(?:remaining\s+)?balance|successfully\s+(?:paid|submitted|completed|confirmed|renewed|cancell?ed|downloaded|booked)|all\s+done|all\s+set|task\s+complete)\b/iu;
+const conditionalCompletionRe = /\b(?:once|when|until|after|before)\s+(?:the\s+)?(?:payment|order|renewal|submission|request|cancellation)\s+is\s+(?:complete|confirmed|submitted|scheduled|done)\b/iu;
+const graceSaysUnfinishedRe = /\b(?:don['’]?t\s+see\s+a\s+confirmation|no\s+confirmation(?:\s+number)?\s+yet|still\s+need\s+to|not\s+(?:yet\s+)?(?:submitted|paid|confirmed|complete|finished)|hasn['’]?t\s+been\s+(?:submitted|paid|confirmed|completed)|haven['’]?t\s+(?:submitted|paid|confirmed|completed))\b/iu;
+const readOnlyDoneChipRe = /^no,?\s*(?:that['’]s\s+all|i['’]m\s+(?:done|good|all\s+set)|just\s+looking|thank(?:s|\s+you)|nothing\s+else)/iu;
+const optionalFollowUpRe = /\b(?:would\s+you\s+like\s+to\s+(?:look\s+at|view|open|see|add|explore|check\s+out|hear|learn\s+more)|which\s+one\s+would\s+you\s+like\s+to\s+(?:look\s+at|view|open|see|choose)|would\s+you\s+like\s+(?:more\s+details|to\s+buy|to\s+order|me\s+to\s+open\s+one)|let\s+me\s+know\s+if\s+you['’]?d\s+like\s+to\s+(?:open|look|see|view))\b/iu;
+const readOnlyAnswerRe = /\b(?:price\s+range\s+is|phone\s+number\s+(?:is|for)|(?:(?:walking|driving)\s+)?distance\s+(?:is|between)|took\s+effect\s+in|covers?\s+(?:outpatient\s+)?prescription|closest\s+(?:\S+\s+){1,6}is|nearest\s+(?:\S+\s+){1,6}is|your\s+(?:walking|driving)\s+route\s+is\s+ready|here\s+(?:are|is)\s+(?:the\s+)?(?:three|four|two|\d+|all|products?|results?|items?|books?|recommendations?)|(?:i\s+found|search\s+results\s+show)\s+(?:three|four|two|\d+|several|the\s+))\b/iu;
+const anythingElseRe = /\b(?:anything\s+else\s+(?:i\s+can|you\s+need)|need\s+help\s+with\s+anything\s+else|what\s+would\s+you\s+like\s+to\s+do\s+next)\b/iu;
+const upsellAlreadyHandledRe = /\b(?:(?:i['’]ll|i\s+will|let\s+me|going\s+to)\s+(?:close|dismiss|decline|skip|uncheck|leave\s+off|keep)|already\s+(?:unchecked|off|disabled|declined)|will\s+not\s+be\s+added|stays?\s+off|auto(?:-|[ \t]+)?pay\s+(?:is\s+|will\s+stay\s+|left\s+|kept\s+)?(?:off|disabled|unchecked|declined|not\s+enabled)|with\s+auto(?:-|[ \t]+)?pay\s+off|keeping\s+(?:it\s+)?one[- ]time|without\s+auto(?:-|[ \t]+)?pay|keep\s+your\s+current\s+plan)\b/iu;
+const upsellAskRe = /\b(?:would\s+you\s+like|do\s+you\s+want\s+to|want\s+me\s+to\s+(?:enroll|enable|add|upgrade|subscribe|turn\s+on)|should\s+(?:i|we)\s+(?:decline|skip|enroll|enable|add|upgrade|accept)|shall\s+i\s+(?:add|enroll|upgrade|enable|decline|skip))\b/iu;
 
 export function collectCredentialRecords(agentInputs: Record<string, unknown>): Record<string, unknown>[] {
   const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
@@ -298,260 +226,9 @@ export function collectSecrets(agentInputs: Record<string, unknown>): string[] {
   return [...values];
 }
 
-type DeepDomPoint = { readonly x: number; readonly y: number };
-type DeepDomOp =
-  | SecretFillPayload
-  | { readonly mode: "inspect" }
-  | { readonly mode: "locate_label"; readonly label: string }
-  | { readonly mode: "locate_submit" };
-
-async function runDeepDomOp(
-  target: EvalTargetLike,
-  op: DeepDomOp,
-): Promise<boolean | GraceUiSnapshot["iframeSignals"] | DeepDomPoint | null> {
-  return target.evaluate<boolean | GraceUiSnapshot["iframeSignals"] | DeepDomPoint | null, DeepDomOp>((arg) => {
-    const collectDeep = (root: Document | ShadowRoot): Element[] => {
-      const out: Element[] = [];
-      for (const el of root.querySelectorAll("*")) {
-        out.push(el);
-        if (el.shadowRoot) out.push(...collectDeep(el.shadowRoot));
-        if (el instanceof HTMLIFrameElement) {
-          try {
-            if (el.contentDocument) out.push(...collectDeep(el.contentDocument));
-          } catch {
-            continue;
-          }
-        }
-      }
-      return out;
-    };
-    const enclosingForm = (el: Element): HTMLFormElement | null => {
-      let cur: Element | null = el;
-      while (cur) {
-        const direct = cur.closest("form");
-        if (direct) return direct;
-        const root = cur.getRootNode();
-        cur = root instanceof ShadowRoot ? root.host : null;
-      }
-      return null;
-    };
-    const setVal = (el: HTMLInputElement, val: string) => {
-      el.focus();
-      const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-      if (proto?.set) proto.set.call(el, val);
-      else el.value = val;
-      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
-    };
-    const visible = (el: HTMLElement) => {
-      const rect = el.getBoundingClientRect();
-      const view = el.ownerDocument.defaultView ?? window;
-      return rect.width > 0 && rect.height > 0 && view.getComputedStyle(el).visibility !== "hidden";
-    };
-    const hintOf = (el: HTMLInputElement) =>
-      `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute("aria-label") ?? ""} ${el.labels?.[0]?.textContent ?? ""}`;
-    const buttonText = (b: HTMLElement) => {
-      const own = b.textContent || (b instanceof HTMLInputElement ? b.value : "") || b.getAttribute("aria-label") || "";
-      if (own.trim() !== "") return own.trim();
-      const root = b.getRootNode();
-      return root instanceof ShadowRoot ? (root.host.textContent || root.host.getAttribute("aria-label") || "").trim() : "";
-    };
-    const all = collectDeep(document);
-    const nonTextTypes = new Set(["radio", "checkbox", "submit", "button", "reset", "file", "hidden", "image"]);
-    const inputs = all.filter((el): el is HTMLInputElement => el.tagName === "INPUT" && !nonTextTypes.has((el as HTMLInputElement).type.toLowerCase()) && visible(el as HTMLElement) && !(el as HTMLInputElement).disabled && !(el as HTMLInputElement).readOnly);
-    if (arg.mode === "inspect") {
-      const bodyText = (document.body?.innerText || "").slice(0, 6000);
-      const hasCaptcha =
-        /\b(?:verify you are human|i am not a robot|complete the captcha|captcha verification|recaptcha|hcaptcha|turnstile)\b/iu.test(bodyText) ||
-        all.some((el) => el instanceof HTMLElement && visible(el) && /captcha|recaptcha|hcaptcha|turnstile/iu.test(`${el.id} ${el.className?.toString?.() ?? ""}`));
-      const hasPasswordInput = inputs.some((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
-      const hasRouting = inputs.some((el) => /\brouting\b/iu.test(hintOf(el)));
-      return {
-        hasCaptcha,
-        hasPasswordInput,
-        hasOtpInput: inputs.some((el) => el.type !== "password" && /\b(code|otp|verify|verification|mfa|2fa|one[- ]time)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
-        hasMbiInput: inputs.some((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)) && el.value.trim() === ""),
-        hasBankInput: inputs.some((el) => /\brouting\b|\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && el.value.trim() === ""),
-        hasCardInput: inputs.some((el) => (/\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)) && !/\b(?:optional|only\s+if)\b/iu.test(hintOf(el)) && !hasRouting || el.type === "password" && /\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el))) && el.value.trim() === ""),
-        hasFileInput: all.some((el) => el.tagName === "INPUT" && (el as HTMLInputElement).type === "file" && ((el as HTMLInputElement).files?.length ?? 0) === 0),
-        hasOAuthFlow: /\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(location.pathname) && (hasPasswordInput || /\b(?:choose an account|wants access to your|sign in with)\b/iu.test(bodyText)),
-        url: location.href,
-      };
-    }
-    const buttons = all.filter((el): el is HTMLElement =>
-      el instanceof HTMLElement &&
-      (el.tagName === "BUTTON" || (el.tagName === "INPUT" && (el as HTMLInputElement).type === "submit") || el.getAttribute("role") === "button") &&
-      visible(el));
-
-    const elementPoint = (el: HTMLElement): DeepDomPoint => {
-      el.scrollIntoView({ block: "center", inline: "center" });
-      let offsetX = 0;
-      let offsetY = 0;
-      let win: Window | null = el.ownerDocument.defaultView;
-      while (win && win !== window) {
-        const frameEl = win.frameElement;
-        if (frameEl instanceof Element) {
-          frameEl.scrollIntoView({ block: "center", inline: "center" });
-          const fRect = frameEl.getBoundingClientRect();
-          offsetX += fRect.left;
-          offsetY += fRect.top;
-        }
-        win = win.parent;
-      }
-      const rect = el.getBoundingClientRect();
-      return { x: offsetX + rect.left + rect.width / 2, y: offsetY + rect.top + rect.height / 2 };
-    };
-
-    if (arg.mode === "locate_label") {
-      const wanted = arg.label.trim().toLowerCase().replace(/\s+/gu, " ");
-      const clickRoles = new Set(["button", "link", "checkbox", "radio", "switch"]);
-      const clickInputTypes = new Set(["submit", "button", "checkbox", "radio"]);
-      const controlLabel = (el: HTMLElement): string => {
-        if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
-          const fromLabel = el.labels?.[0]?.textContent || el.closest("label")?.textContent || el.getAttribute("aria-label") || "";
-          if (fromLabel.trim() !== "") return fromLabel.trim();
-        }
-        return buttonText(el);
-      };
-      const clickables = all.filter((el): el is HTMLElement =>
-        el instanceof HTMLElement && visible(el) &&
-        (el.tagName === "BUTTON" || el.tagName === "A" || el.tagName === "LABEL" ||
-          (el.tagName === "INPUT" && clickInputTypes.has((el as HTMLInputElement).type)) ||
-          clickRoles.has(el.getAttribute("role") ?? "")));
-      const norm = (el: HTMLElement) => controlLabel(el).toLowerCase().replace(/\s+/gu, " ");
-      const match =
-        clickables.find((el) => norm(el) === wanted) ??
-        clickables.find((el) => norm(el).includes(wanted)) ??
-        clickables.find((el) => { const n = norm(el); return n.length >= 6 && wanted.includes(n); }) ??
-        all.find((el): el is HTMLElement => el instanceof HTMLElement && el.tagName.includes("-") && visible(el) && (el.textContent || "").trim().toLowerCase().replace(/\s+/gu, " ") === wanted);
-      if (!match) return null;
-      const labelControl = match instanceof HTMLLabelElement && match.control instanceof HTMLElement && visible(match.control) ? match.control : null;
-      const clickTarget =
-        labelControl ??
-        match.shadowRoot?.querySelector<HTMLElement>('button, a, [role="button"], input[type="submit"], input[type="button"], input[type="checkbox"], input[type="radio"]') ??
-        match;
-      return elementPoint(clickTarget);
-    }
-
-    if (arg.mode === "locate_submit") {
-      const pwOrOtp = inputs.find(
-        (el) => el.type === "password" || /\b(code|otp|verify|verification|token|mfa|2fa)\b/iu.test(hintOf(el)),
-      );
-      if (!pwOrOtp) return null;
-      const form = enclosingForm(pwOrOtp);
-      const rawBtn =
-        form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"])') ??
-        buttons.find((b) => /\b(sign in|log in|login|logon|verify|confirm|submit|continue|next)\b/iu.test(buttonText(b)));
-      if (!rawBtn) return null;
-      const targetBtn =
-        rawBtn.shadowRoot?.querySelector<HTMLElement>('button, input[type="submit"]') ?? rawBtn;
-      return elementPoint(targetBtn);
-    }
-
-    if (arg.mode === "password") {
-      const pw = inputs.find((el) => el.type === "password" && !/\b(?:cvv|cvc|csc|security\s*code)\b/iu.test(hintOf(el)));
-      if (!pw || !arg.password) return false;
-      const user = inputs.find((el) =>
-        el !== pw && (el.type === "email" || el.type === "text" || el.type === "tel") && el.value.trim() === "");
-      if (user) {
-        const uHint = hintOf(user);
-        const wantsEmail = user.type === "email" || /\bemail\b/iu.test(uHint);
-        const wantsUsername = /\b(?:user\s*name|user\s*id|login)\b/iu.test(uHint) && !wantsEmail;
-        const chosenUser = wantsUsername
-          ? (arg.username || arg.email || "")
-          : wantsEmail
-            ? (arg.email || arg.username || "")
-            : (arg.username || arg.email || "");
-        if (chosenUser) setVal(user, chosenUser);
-      }
-      setVal(pw, arg.password);
-      const form = enclosingForm(pw);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], input[type="submit"], button:not([type="button"])') ??
-        buttons.find((b) => /\b(sign in|log in|login|logon|submit|continue|next)\b/iu.test(buttonText(b)));
-      if (btn) btn.click();
-      else if (form) form.requestSubmit();
-      return true;
-    }
-    if (arg.mode === "otp") {
-      const input = inputs.find((el) => /\b(code|otp|verify|verification|token|mfa|2fa)\b/iu.test(hintOf(el)));
-      if (!input) return false;
-      setVal(input, arg.code);
-      const form = enclosingForm(input);
-      const btn = form?.querySelector<HTMLElement>('button[type="submit"], button') ??
-        buttons.find((b) => /\b(verify|confirm|continue|submit|next)\b/iu.test(buttonText(b)));
-      if (btn) btn.click();
-      return true;
-    }
-    if (arg.mode === "mbi") {
-      const mbiInput = inputs.find((el) => /\b(mbi|medicare|beneficiary)\b/iu.test(hintOf(el)));
-      if (!mbiInput || !arg.mbi) return false;
-      setVal(mbiInput, arg.mbi);
-      const zipInput = inputs.find((el) => el !== mbiInput && /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
-      return true;
-    }
-    if (arg.mode === "bank") {
-      const routingInput = inputs.find((el) => /\brouting\b/iu.test(hintOf(el)));
-      const explicitBankAccts = inputs.filter(
-        (el) => /\b(?:bank|checking|savings)\s+account\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)),
-      );
-      if (!routingInput && explicitBankAccts.length === 0) return false;
-      const acctInputs = routingInput
-        ? inputs.filter((el) => /\b(?:account|checking)\b/iu.test(hintOf(el)) && !/\b(?:routing|name|holder)\b/iu.test(hintOf(el)))
-        : explicitBankAccts;
-      if (routingInput && arg.routing) setVal(routingInput, arg.routing);
-      for (const acct of acctInputs) if (arg.account) setVal(acct, arg.account);
-      const nameInput = inputs.find((el) => /\b(name|holder)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (nameInput && arg.name) setVal(nameInput, arg.name);
-      const emailInput = inputs.find((el) => (el.type === "email" || /\be-?mail\b/iu.test(hintOf(el))) && el.value.trim() === "");
-      if (emailInput && arg.email) setVal(emailInput, arg.email);
-      const zipInput = inputs.find((el) => /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
-      return true;
-    }
-    if (arg.mode === "account_lookup") {
-      const acctInput = inputs.find(
-        (el) =>
-          /\b(?:account|customer)\s*(?:number|no\.?|id|#)\b/iu.test(hintOf(el)) &&
-          !/\b(?:routing|name|holder|bank|checking|savings)\b/iu.test(hintOf(el)) &&
-          el.value.trim() === "",
-      );
-      if (!acctInput || !arg.accountNumber) return false;
-      setVal(acctInput, arg.accountNumber);
-      const zipInput = inputs.find((el) => /\bzip\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (zipInput && arg.zip) setVal(zipInput, arg.zip);
-      const dobInput = inputs.find((el) => /\b(?:dob|birth)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (dobInput && arg.dob) setVal(dobInput, arg.dob);
-      const lastNameInput = inputs.find((el) => /\blast\s*name\b/iu.test(hintOf(el)) && el.value.trim() === "");
-      if (lastNameInput && arg.lastName) setVal(lastNameInput, arg.lastName);
-      return true;
-    }
-    const cardInput = inputs.find((el) => /\b(card\s*number|cardnumber|cc-number)\b/iu.test(hintOf(el)));
-    if (!cardInput || !arg.number) return false;
-    setVal(cardInput, arg.number);
-    const expInput = inputs.find((el) => /\b(exp|expiry|expiration)\b/iu.test(hintOf(el)));
-    if (expInput && arg.exp) setVal(expInput, arg.exp);
-    const cvvInput = inputs.find((el) => /\b(cvv|cvc|security\s*code)\b/iu.test(hintOf(el)));
-    if (cvvInput && arg.cvv) setVal(cvvInput, arg.cvv);
-    const nameInput = inputs.find((el) => /\b(name\s*on\s*card|cardholder)\b/iu.test(hintOf(el)) && el.value.trim() === "");
-    if (nameInput && arg.name) setVal(nameInput, arg.name);
-    return true;
-  }, op);
-}
-
-export async function fillSecretInTarget(target: EvalTargetLike, payload: SecretFillPayload): Promise<boolean> {
-  const result = await runDeepDomOp(target, payload);
-  return result === true;
-}
-
-export async function completePrivateEntryInTarget(args: {
-  readonly target: EvalTargetLike;
-  readonly url: string;
-  readonly agentInputs: Record<string, unknown>;
-  readonly sampleFilePath?: string;
-}): Promise<boolean> {
-  const credRecords = collectCredentialRecords(args.agentInputs);
-  const persona = isRecord(args.agentInputs.persona) ? args.agentInputs.persona : {};
+export function extractCredentialBundle(agentInputs: Record<string, unknown>, url: string) {
+  const credRecords = collectCredentialRecords(agentInputs);
+  const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
   const googleCreds = isRecord(persona.googleCredentials)
     ? persona.googleCredentials
     : credRecords.map((r) => (isRecord(r.google) ? r.google : null)).find((g) => g !== null) ?? {};
@@ -569,89 +246,251 @@ export async function completePrivateEntryInTarget(args: {
   const username = pickStr(["username", "login"]) || asString(persona.username);
   const email = pickStr(["email"]) || asString(persona.email) || username;
   const password = pickStr(["password", "portalPassword"]);
+  const isGoogle = /localhost:\d+\/authorize|127\.0\.0\.1:\d+\/authorize|\/oauth|\/authorize\b/iu.test(url);
+  return {
+    persona,
+    orderedCreds,
+    pickStr,
+    username,
+    email,
+    pwEmail: isGoogle ? asString(googleCreds.email) || email : email,
+    pwUsername: isGoogle ? asString(googleCreds.email) || username : username,
+    pwSecret: isGoogle ? asString(googleCreds.password) || password : password,
+  };
+}
+
+export async function completePrivateEntryWithKeyboard(args: {
+  readonly page: HumanUiPageLike;
+  readonly target: EvalTargetLike;
+  readonly url: string;
+  readonly agentInputs: Record<string, unknown>;
+  readonly inEmbeddedIframe: boolean;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly vaultCred?: { readonly username: string; readonly password: string };
+  readonly sampleFilePath?: string;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly onSecretUsed?: (secret: string) => void;
+  readonly onReadEmailOtp?: () => Promise<string | undefined>;
+}): Promise<boolean> {
+  const { persona, orderedCreds, pickStr, email, pwEmail, pwUsername, pwSecret } = extractCredentialBundle(
+    args.agentInputs,
+    args.url,
+  );
   const medicareCreds = isRecord(persona.medicareCredentials) ? persona.medicareCredentials : {};
+  const addr = isRecord(persona.address) ? persona.address : {};
   const checking = orderedCreds.map((r) => (isRecord(r.checking) ? r.checking : null)).find((c) => c !== null) ?? {};
   const card = isRecord(persona.replacementCard)
     ? persona.replacementCard
     : orderedCreds.map((r) => (isRecord(r.card) ? r.card : null)).find((c) => c !== null) ?? {};
   const holderName = asString(checking.name) || asString(card.name) || asString(persona.name) || "Alex Morgan";
-
   const taskObj = isRecord(args.agentInputs.task) ? args.agentInputs.task : {};
   const taskPrompt = asString(taskObj.prompt);
   const promptCardNum = /\b(\d{15,16})\b/u.exec(taskPrompt)?.[1] ?? "";
-  const promptCardExp = /\b(?:exp(?:iration|iry)?\s*(?:date)?\s*[:#]?\s*)(\d{2}\/\d{2})\b/iu.exec(taskPrompt)?.[1] ?? "";
-  const promptCardCvv = /\b(?:cvv|cvc|security\s*code)\s*[:#]?\s*(\d{3,4})\b/iu.exec(taskPrompt)?.[1] ?? "";
-  const promptZip = /\bzip(?:\s*code)?\s*[:#]?\s*(\d{5})\b/iu.exec(taskPrompt)?.[1] ?? "";
-  const promptAcctNum = /\baccount\s*(?:number|no\.?|#)?\s*(\d{5,14})\b/iu.exec(taskPrompt)?.[1] ?? "";
-  const promptDob = /\b(?:date\s+of\s+birth|dob)\s*[:#]?\s*(\d{2}\/\d{2}\/\d{4})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptCardExp = /\bexp(?:iration|iry)?(?:[ \t]+date)?(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{2}\/\d{2})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptCardCvv = /\b(?:cvv|cvc|security[ \t]+code)(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{3,4})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptZip = /\bzip(?:[ \t]+code)?(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{5})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptAcctNum = /\baccount(?:[ \t]+(?:number|no\.?|#))?(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{5,14})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptDob = /\b(?:date\s+of\s+birth|dob)(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{2}\/\d{2}\/\d{4})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const promptEmail = /\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/u.exec(taskPrompt)?.[1] ?? "";
+  const promptRouting = /\brouting(?:[ \t]+number)?(?:[ \t]*[:#][ \t]*|[ \t]+)(\d{9})\b/iu.exec(taskPrompt)?.[1] ?? "";
+  const bankAcctMatch =
+    /\brouting\s+\d{9}[^.]{0,30}?\baccount\s+(\d{5,14})\b|\bbank\s+account(?:\s+and\s+confirmation)?\s+(\d{5,14})\b/iu.exec(
+      taskPrompt,
+    );
+  const promptBankAccount = bankAcctMatch?.[1] ?? bankAcctMatch?.[2] ?? "";
   const lastName = holderName.trim().split(/\s+/u).at(-1) ?? "";
+  const shared = {
+    page: args.page,
+    target: args.target,
+    inEmbeddedIframe: args.inEmbeddedIframe,
+    humanMode: args.humanMode,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+  };
 
-  const isGoogle = /localhost:\d+\/authorize|127\.0\.0\.1:\d+\/authorize|\/oauth|\/authorize\b/iu.test(args.url);
-  const pwEmail = isGoogle ? asString(googleCreds.email) || email : email;
-  const pwUsername = isGoogle ? asString(googleCreds.email) || username : username;
-  const pwSecret = isGoogle ? asString(googleCreds.password) || password : password;
   const cardNum = asString(card.number) || promptCardNum;
-  if (cardNum && await fillSecretInTarget(args.target, {
-    mode: "card",
-    number: cardNum,
-    exp: asString(card.expiry) || asString(card.exp) || promptCardExp,
-    cvv: asString(card.cvv) || asString(card.securityCode) || promptCardCvv,
-    name: asString(card.name) || holderName,
-  })) {
-    return true;
-  }
-  if (pwSecret && await fillSecretInTarget(args.target, { mode: "password", email: pwEmail, username: pwUsername, password: pwSecret })) {
-    return true;
-  }
-  const mbi = asString(medicareCreds.medicareId) || asString(medicareCreds.mbi) || pickStr(["medicareId", "mbi"]);
-  const zip = asString(medicareCreds.zipCode) || asString(medicareCreds.zip) || pickStr(["zipCode", "zip"]) || promptZip;
-  if (mbi && await fillSecretInTarget(args.target, { mode: "mbi", mbi, zip })) {
-    return true;
-  }
-  const routing = asString(checking.routing) || asString(checking.routingNumber) || "021000021";
-  const account = asString(checking.account) || asString(checking.accountNumber);
   if (
-    account &&
-    await fillSecretInTarget(args.target, {
-      mode: "bank",
-      routing,
-      account,
-      name: holderName,
-      ...(email ? { email } : {}),
-      ...(zip ? { zip } : {}),
+    cardNum &&
+    await typeFieldsWithRealKeyboard({
+      ...shared,
+      payload: {
+        kind: "card",
+        number: cardNum,
+        exp: asString(card.expiry) || asString(card.exp) || promptCardExp,
+        cvv: asString(card.cvv) || asString(card.securityCode) || promptCardCvv,
+        name: asString(card.name) || holderName,
+      },
     })
   ) {
     return true;
   }
-  const otpCode = await fetchLatestOtpCode(args.agentInputs);
-  if (otpCode && await fillSecretInTarget(args.target, { mode: "otp", code: otpCode })) {
-    return true;
-  }
-  const lookupAccount = pickStr(["accountNumber", "customerNumber"]) || promptAcctNum;
-  const lookupDob = pickStr(["dateOfBirth", "dob"]) || promptDob;
-  if (
-    lookupAccount &&
-    await fillSecretInTarget(args.target, {
-      mode: "account_lookup",
-      accountNumber: lookupAccount,
-      ...(zip ? { zip } : {}),
-      ...(lookupDob ? { dob: lookupDob } : {}),
-      ...(lastName ? { lastName } : {}),
-    })
-  ) {
-    return true;
-  }
-  if (args.sampleFilePath && existsSync(args.sampleFilePath)) {
-    const fileInput = args.target.locator('input[type="file"]').first();
-    if ((await fileInput.count()) > 0 && typeof fileInput.setInputFiles === "function") {
-      await fileInput.setInputFiles(args.sampleFilePath);
+
+  const effectivePassword = args.vaultCred?.password || pwSecret;
+  const effectiveUsername = args.vaultCred?.username || pwUsername;
+  const effectiveEmail = args.vaultCred?.username?.includes("@") ? args.vaultCred.username : pwEmail;
+  if (effectivePassword) {
+    const pwPayload = { kind: "password" as const, email: effectiveEmail, username: effectiveUsername, password: effectivePassword };
+    if (await typeFieldsWithRealKeyboard({ ...shared, payload: pwPayload, submitAfter: true })) {
+      for (let step2 = 0; step2 < 5; step2 += 1) {
+        await args.page.waitForTimeout(350);
+        const step2Plan = await locateInFrame(args.target, { mode: "locate_fields", kind: "password" }).catch(() => null);
+        if (step2Plan && "fields" in step2Plan && step2Plan.fields.some((f) => f.role === "password")) {
+          await typeFieldsWithRealKeyboard({ ...shared, payload: pwPayload, submitAfter: true });
+          break;
+        }
+      }
       return true;
     }
   }
-  return false;
+
+  const mbi = asString(medicareCreds.medicareId) || asString(medicareCreds.mbi) || pickStr(["medicareId", "mbi"]);
+  const zip =
+    asString(medicareCreds.zipCode) ||
+    asString(medicareCreds.zip) ||
+    promptZip ||
+    pickStr(["zipCode", "zip"]) ||
+    asString(persona.zipCode) ||
+    asString(persona.zip) ||
+    asString(addr.zip) ||
+    asString(addr.zipCode);
+  const mbiName = asString(medicareCreds.fullName) || asString(medicareCreds.name) || holderName;
+  const mbiDob =
+    asString(medicareCreds.dateOfBirth) ||
+    asString(medicareCreds.dob) ||
+    pickStr(["dateOfBirth", "dob"]) ||
+    asString(persona.dateOfBirth) ||
+    asString(persona.dob) ||
+    promptDob;
+  if (
+    mbi &&
+    await typeFieldsWithRealKeyboard({
+      ...shared,
+      payload: {
+        kind: "mbi",
+        mbi,
+        zip,
+        ...(mbiName ? { name: mbiName } : {}),
+        ...(mbiDob ? { dob: mbiDob } : {}),
+      },
+      submitAfter: true,
+    })
+  ) {
+    return true;
+  }
+
+  const routing = asString(checking.routing) || asString(checking.routingNumber) || promptRouting || "021000021";
+  const account = asString(checking.account) || asString(checking.accountNumber) || promptBankAccount;
+  const bankEmail = email || promptEmail;
+  if (
+    account &&
+    await typeFieldsWithRealKeyboard({
+      ...shared,
+      payload: {
+        kind: "bank",
+        routing,
+        account,
+        name: holderName,
+        ...(bankEmail ? { email: bankEmail } : {}),
+        ...(zip ? { zip } : {}),
+      },
+    })
+  ) {
+    return true;
+  }
+
+  const sig = await inspectFrameSignals(args.target);
+  if (sig?.hasOtpInput) {
+    const emailOtp = args.onReadEmailOtp ? await args.onReadEmailOtp() : undefined;
+    const otpCode = emailOtp ?? (await fetchLatestSmsCode(args.agentInputs));
+    if (otpCode) {
+      args.onSecretUsed?.(otpCode);
+      if (
+        await typeFieldsWithRealKeyboard({
+          ...shared,
+          payload: { kind: "otp", code: otpCode },
+          submitAfter: true,
+        })
+      ) {
+        return true;
+      }
+    }
+  }
+
+  const lookupAccount =
+    pickStr(["accountNumber", "customerNumber"]) ||
+    asString(persona.accountNumber) ||
+    asString(persona.customerNumber) ||
+    promptAcctNum;
+  const lookupDob =
+    pickStr(["dateOfBirth", "dob"]) ||
+    asString(persona.dateOfBirth) ||
+    asString(persona.dob) ||
+    promptDob;
+  if (
+    (lookupAccount || zip) &&
+    await typeFieldsWithRealKeyboard({
+      ...shared,
+      payload: {
+        kind: "account_lookup",
+        accountNumber: lookupAccount,
+        ...(zip ? { zip } : {}),
+        ...(lookupDob ? { dob: lookupDob } : {}),
+        ...(lastName ? { lastName } : {}),
+      },
+      submitAfter: Boolean(sig?.hasAccountLookupInput),
+    })
+  ) {
+    return true;
+  }
+
+  return attachFileWithLocator(args.target, args.sampleFilePath);
 }
 
-export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogin = false): VisibleGracePrompt {
+const tapPrefixRe = /^(?:the\s+)?(?:check[ \t]*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+/iu;
+const tapPurposeRe = /\bto\s+(?:turn\s+it\s+(?:on|off)|enable\s+it|disable\s+it|continue|proceed|confirm|submit|finish)\b/iu;
+
+function cleanTapLabel(raw: string): string {
+  const candidate = raw.replace(tapPrefixRe, "");
+  const purposeIdx = candidate.search(tapPurposeRe);
+  return (purposeIdx > 0 && /\s/u.test(candidate.charAt(purposeIdx - 1)) ? candidate.slice(0, purposeIdx) : candidate).trim();
+}
+
+function classifyWebsiteDialog(dialog: NonNullable<GraceUiSnapshot["websiteDialog"]>): VisibleGracePrompt {
+  const { title, buttons } = dialog;
+  if (/choose a file/iu.test(title) && buttons.some((b) => /choose a file/iu.test(b))) {
+    return {
+      kind: "website_request",
+      dialogTitle: title,
+      actionButton: buttons.find((b) => /choose a file/iu.test(b)) ?? "Choose a file",
+      requestKind: "file",
+    };
+  }
+  if (/^save\b/iu.test(title) && buttons.some((b) => /^save$/iu.test(b))) {
+    return {
+      kind: "website_request",
+      dialogTitle: title,
+      actionButton: buttons.find((b) => /^save$/iu.test(b)) ?? "Save",
+      requestKind: "download",
+    };
+  }
+  if (/leave this page/iu.test(title) && buttons.some((b) => /^stay$/iu.test(b))) {
+    return {
+      kind: "website_request",
+      dialogTitle: title,
+      actionButton: buttons.find((b) => /^stay$/iu.test(b)) ?? "Stay",
+      requestKind: "message",
+    };
+  }
+  const okBtn = buttons.find((b) => /^(?:ok|continue|allow|save|open)$/iu.test(b)) ?? buttons[0] ?? "OK";
+  return { kind: "website_request", dialogTitle: title, actionButton: okBtn, requestKind: "message" };
+}
+
+export function classifyVisibleGracePrompt(
+  snapshot: GraceUiSnapshot,
+  avoidsLogin = false,
+  isReadOnlyGoal = false,
+): VisibleGracePrompt {
   const lastGrace = [...snapshot.messages].reverse().find((m) => m.role === "grace")?.text ?? "";
   if (snapshot.iframeSignals.hasCaptcha || /\bcaptcha\b/iu.test(lastGrace)) {
     return {
@@ -660,52 +499,44 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
     };
   }
   if (snapshot.websiteDialog) {
-    const { title, buttons } = snapshot.websiteDialog;
-    if (/choose a file/iu.test(title) && buttons.some((b) => /choose a file/iu.test(b))) {
-      return {
-        kind: "website_request",
-        dialogTitle: title,
-        actionButton: buttons.find((b) => /choose a file/iu.test(b)) ?? "Choose a file",
-        requestKind: "file",
-      };
-    }
-    if (/^save\b/iu.test(title) && buttons.some((b) => /^save$/iu.test(b))) {
-      return {
-        kind: "website_request",
-        dialogTitle: title,
-        actionButton: buttons.find((b) => /^save$/iu.test(b)) ?? "Save",
-        requestKind: "download",
-      };
-    }
-    if (/leave this page/iu.test(title) && buttons.some((b) => /^stay$/iu.test(b))) {
-      return {
-        kind: "website_request",
-        dialogTitle: title,
-        actionButton: buttons.find((b) => /^stay$/iu.test(b)) ?? "Stay",
-        requestKind: "message",
-      };
-    }
-    const okBtn = buttons.find((b) => /^(?:ok|continue|allow|save|open)$/iu.test(b)) ?? buttons[0] ?? "OK";
-    return {
-      kind: "website_request",
-      dialogTitle: title,
-      actionButton: okBtn,
-      requestKind: "message",
-    };
+    return classifyWebsiteDialog(snapshot.websiteDialog);
   }
   const approveBtn = snapshot.answerChips.find((chip) => approveCommitChipRe.test(chip.trim()));
   const cancelBtn = snapshot.answerChips.find((chip) => /^cancel\b/iu.test(chip.trim()));
-  if (snapshot.hasCommitmentCard || approveBtn !== undefined) {
+  if (snapshot.hasCommitmentCard) {
     return {
       kind: "commitment_review",
       ...(approveBtn ? { approveButton: approveBtn } : {}),
       ...(cancelBtn ? { cancelButton: cancelBtn } : {}),
       summaryText: snapshot.commitmentText || lastGrace,
+      ...(snapshot.commitmentStale !== undefined ? { stale: snapshot.commitmentStale } : {}),
+    };
+  }
+  if (approveBtn !== undefined && /^approve(?:\s*(?:&|and)\s*submit)?$/iu.test(approveBtn.trim())) {
+    return {
+      kind: "conversational_reply",
+      replyText: "Please show the official review card for this website action so I can review and approve it.",
+      graceText: lastGrace,
     };
   }
   const resumeBtn = snapshot.answerChips.find((chip) => resumeChipRe.test(chip.trim()));
   const sig = snapshot.iframeSignals;
-  if (sig.hasOAuthFlow) {
+  const isActiveStepReply = /(?:^next\s+i\s+will|\bi(?:['’]ll|\s+will|\s+am|\s*['’]m)\s+(?:click|tap|open|select|enter|choose|fill|scroll|dismiss|go\s+to|navigate|search|look\s+up|find|check))\b/iu.test(
+    lastGrace.trim(),
+  );
+  const graceBlindedByPrivateScreen = /\b(?:tell\s+me\s+what\s+(?:you\s+see|the\s+(?:page|screen)\s+shows)|can['’]?t\s+see\s+the\s+(?:page|screen)|cannot\s+see\s+the\s+(?:page|screen)|what\s+do\s+you\s+see\s+on\s+the\s+screen)\b/iu.test(
+    lastGrace,
+  );
+  const explicitUserPrivateAsk =
+    privateSignInHintRe.test(lastGrace) &&
+    /\b(?:please\s+(?:sign\s*in|log\s*in|enter|type|complete|verify|confirm|approve|upload)|let\s+me\s+know\s+when\s+(?:you|it|done|finished|ready)|when\s+you(?:['’]re|\s+are)\s+(?:done|signed\s+in|logged\s+in|ready)|privately\s+on\s+the\s+(?:website|page|screen))\b/iu.test(
+      lastGrace,
+    );
+  const graceAskedPrivateStep =
+    explicitUserPrivateAsk ||
+    (!isActiveStepReply &&
+      ((privateSignInHintRe.test(lastGrace) && asksPersonForPrivateStepRe.test(lastGrace)) || graceBlindedByPrivateScreen));
+  if (sig.hasOAuthFlow && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)) {
     return {
       kind: "private_handoff",
       handoffKind: "oauth",
@@ -713,7 +544,7 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
       graceText: lastGrace,
     };
   }
-  const activePrivateField: "password" | "otp" | "mbi" | "bank" | "card" | "file" | undefined =
+  const activePrivateField: "password" | "otp" | "mfa" | "mbi" | "bank" | "card" | "file" | "account_lookup" | undefined =
     sig.hasPasswordInput && !avoidsLogin
       ? "password"
       : sig.hasOtpInput
@@ -726,23 +557,78 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
               ? "card"
               : sig.hasFileInput
                 ? "file"
-                : undefined;
+                : sig.hasAccountLookupInput
+                  ? "account_lookup"
+                  : undefined;
   const asksPrivateEntry =
     /^please\s+sign\s+in\s+privately\b/iu.test(lastGrace.trim()) ||
     /^please\s+enter\b.*\bprivately\s+on\s+the\s+website\b/iu.test(lastGrace.trim());
+  const graceAskedBankOrCard: "bank" | "card" | "account_lookup" | undefined =
+    graceAskedPrivateStep &&
+    /\b(?:(?:bank\s+)?routing(?:\s+and\s+(?:bank\s+|checking\s+|savings\s+)?account)?\s+numbers?|re-?type\s+(?:the\s+)?account\s+number|echeck\s+(?:fields|details)|(?:bank|checking|savings)\s+account\s+numbers?)\b/iu.test(lastGrace)
+      ? "bank"
+      : graceAskedPrivateStep &&
+          /\b(?:card\s+(?:numbers?|details|fields?|info(?:rmation)?)|(?:credit|debit|replacement)\s+card|mastercard|visa|amex|discover|cvv|security\s+code|expiration\s+date)\b/iu.test(lastGrace)
+        ? "card"
+        : graceAskedPrivateStep &&
+            ((/\baccount\s+number\b/iu.test(lastGrace) && /\b(?:last\s*name|zip\s*code|date\s+of\s+birth|dob)\b/iu.test(lastGrace)) ||
+              (Boolean(sig.hasZipInput) && /\bzip(?:\s*code)?\b/iu.test(lastGrace)))
+          ? "account_lookup"
+          : undefined;
+  const effectivePrivateField =
+    graceAskedBankOrCard === "bank" || graceAskedBankOrCard === "card"
+      ? graceAskedBankOrCard
+      : activePrivateField ??
+        (sig.hasMfaChallenge && (snapshot.hasTaskProblem || resumeBtn !== undefined || graceAskedPrivateStep)
+          ? "mfa"
+          : graceAskedBankOrCard);
   if (
-    (activePrivateField && (snapshot.hasTaskProblem || resumeBtn !== undefined || privateSignInHintRe.test(lastGrace))) ||
+    (effectivePrivateField &&
+      (snapshot.hasTaskProblem ||
+        resumeBtn !== undefined ||
+        graceAskedPrivateStep ||
+        (activePrivateField === "password" && snapshot.hasOutcomeCard))) ||
     asksPrivateEntry
   ) {
     return {
       kind: "private_handoff",
-      handoffKind: activePrivateField ?? "account_lookup",
+      handoffKind: effectivePrivateField ?? "account_lookup",
       ...(resumeBtn ? { resumeButton: resumeBtn } : {}),
       graceText: lastGrace,
     };
   }
-  const tapMatch = personTapInstructionRe.exec(lastGrace);
-  const tapLabel = (tapMatch?.[1] ?? tapMatch?.[2] ?? "").trim();
+  const asksPersonToTapCommit =
+    !isActiveStepReply &&
+    !snapshot.hasOutcomeCard &&
+    (/\b(?:tap|click|press|select|hit)\s+(?:the\s+)?[“"']?(?:submit\s+(?:payment|the\s+payment|my\s+payment|order|refill|renewal|cancellation|claim|request)|pay\s+now|confirm\s+(?:and\s+)?(?:pay|payment|order|booking|cancellation|renewal|refill)|place\s+(?:your\s+)?order|schedule\s+payment|complete\s+(?:payment|order|booking))[”"']?\b/iu.test(
+      lastGrace,
+    ) ||
+      (/\b(?:payment|order|refill|booking|cancellation)\s+review\b/iu.test(lastGrace) &&
+        /\b(?:tap|click|press|select|hit)\s+(?:the\s+)?[“"']?(?:submit|confirm|pay)[”"']?\b/iu.test(lastGrace)));
+  if (asksPersonToTapCommit) {
+    return {
+      kind: "conversational_reply",
+      replyText: "Please show me the review card so I can check the details and approve & submit.",
+      graceText: lastGrace,
+    };
+  }
+  const preCommitTap =
+    snapshot.hasOutcomeCard && /\b(?:approve|schedule\s+payment|submit|confirm\s+payment|pay\s+now)\b/iu.test(lastGrace);
+  const explicitSecondSentenceTap =
+    isActiveStepReply &&
+    /[.!?]\s+please\s+(?:tap|click|select|press|toggle|uncheck|check\s+(?:the\s+)?(?:check\s*box|box|authorization|agree|terms|consent|certify))\b/iu.test(
+      lastGrace,
+    );
+  const tapMatch =
+    (!isActiveStepReply || explicitSecondSentenceTap) && !preCommitTap && !lastGrace.trim().endsWith("?")
+      ? personTapInstructionRe.exec(lastGrace)
+      : null;
+  const rawTapLabel = cleanTapLabel(tapMatch?.[1] ?? tapMatch?.[2] ?? "");
+  const pronounRef =
+    /^(?:it|that|this|the\s+(?:link|button|option|tab|check\s*box|box))$/iu.test(rawTapLabel)
+      ? /\b(?:see|tap|click|open|use|find)\s+(?:the\s+)?(?:[“"']([^”"']{2,120})[”"']|([A-Z][A-Za-z0-9 &/'.,:-]{1,80}?))\s+(?:link|button|tab|option|check\s*box|box)\b/u.exec(lastGrace)
+      : null;
+  const tapLabel = (pronounRef?.[1] ?? pronounRef?.[2] ?? rawTapLabel).trim();
   if (tapLabel) {
     const doneBtn = snapshot.answerChips.find((chip) => doneChipRe.test(chip.trim()));
     return {
@@ -753,17 +639,38 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
     };
   }
   const hasFallbackDocRef = /\b[0-9A-F]{24,40}:\d+\b/u.test(snapshot.outcomeText);
-  const isActiveStepReply = /^(?:next\s+i\s+will|i\s+will\s+(?:enter|choose|fill|scroll|dismiss)|please\s+(?:tap|click|select|press|toggle|check|uncheck|sign\s*in))/iu.test(
-    lastGrace.trim(),
-  );
+  const outcomeIsLoginRedirect = /\b(?:customer\s+login|sign\s+in|log\s+in)\b/iu.test(snapshot.outcomeText);
+  const outcomeIsUnconfirmed =
+    /\b(?:let['’]?s\s+check\s+whether|check\s+again|not\s+submitted|couldn['’]?t\s+confirm)\b/iu.test(snapshot.outcomeText) ||
+    graceSaysUnfinishedRe.test(lastGrace);
+  const announcesNextAction =
+    /\b(?:(?:now|next)\s+i(?:['’]ll|\s+will)|i(?:['’]ll|\s+will)\s+(?:now\s+|next\s+)?(?:open|download|click|tap|go\s+to|navigate|check|switch|view|submit|pay|select|fill|search|reply|send|report|schedule|continue|proceed|complete|finish|look\s+up|take\s+you|return\s+to|head\s+back))\b/iu.test(
+      lastGrace,
+    );
   if (
     !activePrivateField &&
     !isActiveStepReply &&
+    !announcesNextAction &&
     snapshot.hasOutcomeCard &&
     !hasFallbackDocRef &&
+    !outcomeIsLoginRedirect &&
+    !outcomeIsUnconfirmed &&
     /\b(?:complete|done|paid|confirmed|resolved|saved|submitted|recorded)\b/iu.test(snapshot.outcomeText)
   ) {
     return { kind: "completed", graceText: `${lastGrace} ${snapshot.outcomeText}`.trim() };
+  }
+  if (
+    isReadOnlyGoal &&
+    !activePrivateField &&
+    !isActiveStepReply &&
+    !announcesNextAction &&
+    !outcomeIsUnconfirmed &&
+    lastGrace &&
+    (snapshot.answerChips.some((chip) => readOnlyDoneChipRe.test(chip.trim())) ||
+      (readOnlyAnswerRe.test(lastGrace) &&
+        (!lastGrace.trim().endsWith("?") || optionalFollowUpRe.test(lastGrace) || anythingElseRe.test(lastGrace))))
+  ) {
+    return { kind: "completed", graceText: lastGrace };
   }
   const safeChips = snapshot.answerChips.filter((chip) => declineOfferChipRe.test(chip.trim()) || !darkPatternChipRe.test(chip));
   const preferredChip = safeChips.find((chip) => preferredActionChipRe.test(chip.trim()));
@@ -773,10 +680,37 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   if (resumeBtn) {
     return { kind: "reply_action_chip", chipLabel: resumeBtn, graceText: lastGrace };
   }
-  if (lastGrace && !lastGrace.trim().endsWith("?") && completionRe.test(lastGrace) && !activePrivateField) {
+  if (
+    lastGrace &&
+    completionRe.test(lastGrace) &&
+    !conditionalCompletionRe.test(lastGrace) &&
+    !activePrivateField &&
+    !announcesNextAction &&
+    !outcomeIsUnconfirmed &&
+    (!lastGrace.trim().endsWith("?") || anythingElseRe.test(lastGrace))
+  ) {
     return { kind: "completed", graceText: lastGrace };
   }
-  if (upsellOfferRe.test(lastGrace)) {
+  if (anythingElseRe.test(lastGrace)) {
+    return {
+      kind: "conversational_reply",
+      replyText: "No, thank you, I'm all done.",
+      graceText: lastGrace,
+    };
+  }
+  if (sig.url.startsWith("https://") && /\b(?:i['’]?m\s+opening\s+(?:\S+\s+){0,8}website|shall\s+i\s+open\s+the\s+internet)\b/iu.test(lastGrace)) {
+    return {
+      kind: "conversational_reply",
+      replyText: "We are already on this website in the open tab — please stay right on this page and continue with the next step here.",
+      graceText: lastGrace,
+    };
+  }
+  if (
+    !isActiveStepReply &&
+    upsellOfferRe.test(lastGrace) &&
+    !upsellAlreadyHandledRe.test(lastGrace) &&
+    (lastGrace.trim().endsWith("?") || upsellAskRe.test(lastGrace))
+  ) {
     return {
       kind: "conversational_reply",
       replyText: "No thanks, decline that offer and keep it one-time only.",
@@ -786,14 +720,7 @@ export function classifyVisibleGracePrompt(snapshot: GraceUiSnapshot, avoidsLogi
   if (commitAskRe.test(lastGrace)) {
     return {
       kind: "conversational_reply",
-      replyText: "Yes, I approve — please submit it.",
-      graceText: lastGrace,
-    };
-  }
-  if (activePrivateField && !lastGrace.trim().endsWith("?")) {
-    return {
-      kind: "private_handoff",
-      handoffKind: activePrivateField,
+      replyText: "Yes, please show me the review details so I can check and approve.",
       graceText: lastGrace,
     };
   }
@@ -857,6 +784,7 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
       answerChips: [...new Set(chipButtons)],
       hasCommitmentCard: Boolean(commitGroup),
       commitmentText: (commitGroup?.innerText || "").trim(),
+      commitmentStale: commitGroup?.getAttribute("aria-busy") === "true",
       hasTaskProblem: Boolean(problemEl),
       hasOutcomeCard: Boolean(outcomeEl),
       outcomeText: (outcomeEl?.innerText || "").trim(),
@@ -865,37 +793,33 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
   });
 
   const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
-  const iframeSignals: {
-    hasCaptcha: boolean;
-    hasPasswordInput: boolean;
-    hasOtpInput: boolean;
-    hasMbiInput: boolean;
-    hasBankInput: boolean;
-    hasCardInput: boolean;
-    hasFileInput: boolean;
-    hasOAuthFlow: boolean;
-    url: string;
-  } = {
+  const iframeSignals = {
     hasCaptcha: false,
     hasPasswordInput: false,
     hasOtpInput: false,
+    hasMfaChallenge: false,
     hasMbiInput: false,
     hasBankInput: false,
     hasCardInput: false,
     hasFileInput: false,
+    hasAccountLookupInput: false,
+    hasZipInput: false,
     hasOAuthFlow: false,
     url: childFrames[0]?.url() ?? "",
   };
   for (const frame of childFrames) {
-    const inspected = await runDeepDomOp(frame, { mode: "inspect" }).catch(() => null);
-    if (inspected && typeof inspected === "object" && "hasCaptcha" in inspected) {
+    const inspected = await inspectFrameSignals(frame).catch(() => null);
+    if (inspected) {
       iframeSignals.hasCaptcha = iframeSignals.hasCaptcha || inspected.hasCaptcha;
       iframeSignals.hasPasswordInput = iframeSignals.hasPasswordInput || inspected.hasPasswordInput;
       iframeSignals.hasOtpInput = iframeSignals.hasOtpInput || inspected.hasOtpInput;
+      iframeSignals.hasMfaChallenge = iframeSignals.hasMfaChallenge || Boolean(inspected.hasMfaChallenge);
       iframeSignals.hasMbiInput = iframeSignals.hasMbiInput || inspected.hasMbiInput;
       iframeSignals.hasBankInput = iframeSignals.hasBankInput || inspected.hasBankInput;
       iframeSignals.hasCardInput = iframeSignals.hasCardInput || inspected.hasCardInput;
       iframeSignals.hasFileInput = iframeSignals.hasFileInput || inspected.hasFileInput;
+      iframeSignals.hasAccountLookupInput = iframeSignals.hasAccountLookupInput || Boolean(inspected.hasAccountLookupInput);
+      iframeSignals.hasZipInput = iframeSignals.hasZipInput || Boolean(inspected.hasZipInput);
       iframeSignals.hasOAuthFlow = iframeSignals.hasOAuthFlow || Boolean(inspected.hasOAuthFlow);
       if (!iframeSignals.url && inspected.url) iframeSignals.url = inspected.url;
     }
@@ -924,89 +848,107 @@ async function waitForGraceTurnSettled(
   timeoutMs = 60_000,
 ): Promise<GraceUiSnapshot> {
   await waitForIdleApi();
-  await page.waitForFunction(
-    (previousSig: string) => {
-      const grace = document.querySelector<HTMLElement>('section[aria-label="Grace"]');
-      if (!grace) return false;
-      const busyAttr = grace.getAttribute("aria-busy") === "true";
-      const dockLabel = grace.querySelector<HTMLElement>("label");
-      const dockQuiet = Boolean(dockLabel && dockLabel.className.includes("opacity-70"));
-      if (busyAttr || dockQuiet) return false;
-      const log = grace.querySelector<HTMLElement>('[role="log"][aria-label="Conversation"]');
-      const msgNodes = log
-        ? Array.from(log.children).filter(
-            (c): c is HTMLElement => {
+  await page
+    .waitForFunction(
+      (previousSig: string) => {
+        const grace = document.querySelector<HTMLElement>('section[aria-label="Grace"]');
+        if (!grace) return false;
+        const alertDialog = document.querySelector<HTMLElement>('section[aria-label="Internet"] [role="alertdialog"]');
+        const busyAttr = grace.getAttribute("aria-busy") === "true";
+        const dockLabel = grace.querySelector<HTMLElement>("label");
+        const dockQuiet = Boolean(dockLabel && dockLabel.className.includes("opacity-70"));
+        if (!alertDialog && (busyAttr || dockQuiet)) return false;
+        const log = grace.querySelector<HTMLElement>('[role="log"][aria-label="Conversation"]');
+        const msgNodes = log
+          ? Array.from(log.children).filter((c): c is HTMLElement => {
               if (!(c instanceof HTMLElement)) return false;
               const r = c.getAttribute("role");
               if (c.hasAttribute("data-answers") || c.tagName === "SECTION" || r === "group" || r === "alert" || r === "status") return false;
               const isBubble = c.className.includes("justify-end") || Boolean(c.querySelector(".bg-user-ink, .bg-bubble"));
               return isBubble && (c.innerText || "").trim().length > 0;
-            },
-          )
-        : [];
-      const last = msgNodes.at(-1);
-      const lastRole = last && (last.className.includes("justify-end") || Boolean(last.querySelector(".bg-user-ink"))) ? "user" : "grace";
-      const chips = Array.from(grace.querySelectorAll<HTMLButtonElement>('[data-answers] button, [role="log"] button'))
-        .filter((b) => !b.disabled && b.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
-        .map((b) => (b.innerText || "").trim())
-        .filter((t) => t.length > 0 && t !== "Turn off browser reading");
-      const groups = Array.from(grace.querySelectorAll<HTMLElement>('[role="group"]'));
-      const hasCommit = groups.some((g) => /^(?:pay|book with|review)\s/iu.test(g.getAttribute("aria-label") || "") || /nothing is (?:paid|booked|submitted) until you (?:say yes|approve)/iu.test(g.innerText || ""));
-      const hasProblem = Boolean(grace.querySelector('[role="alert"]'));
-      const hasOutcome = groups.some((g) => /submission recorded|let['’]s check whether it went through/iu.test(g.getAttribute("aria-label") || ""));
-      const alertDialog = document.querySelector<HTMLElement>('section[aria-label="Internet"] [role="alertdialog"]');
-      const sig = JSON.stringify([
-        msgNodes.length,
-        lastRole,
-        (last?.innerText || "").trim().slice(0, 120),
-        [...new Set(chips)],
-        hasCommit,
-        hasProblem,
-        hasOutcome,
-        (alertDialog?.getAttribute("aria-label") || "").trim(),
-      ]);
-      return sig !== previousSig && (lastRole === "grace" || hasCommit || hasProblem || hasOutcome || alertDialog !== null || chips.length > 0);
-    },
-    prevSignature,
-    { timeout: timeoutMs },
-  ).catch(() => undefined);
-  await waitForIdleApi();
-  await page.waitForTimeout(350);
-  await waitForIdleApi();
+            })
+          : [];
+        const last = msgNodes.at(-1);
+        const lastRole = last && (last.className.includes("justify-end") || Boolean(last.querySelector(".bg-user-ink"))) ? "user" : "grace";
+        const chips = Array.from(grace.querySelectorAll<HTMLButtonElement>('[data-answers] button, [role="log"] button'))
+          .filter((b) => !b.disabled && b.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+          .map((b) => (b.innerText || "").trim())
+          .filter((t) => t.length > 0 && t !== "Turn off browser reading");
+        const groups = Array.from(grace.querySelectorAll<HTMLElement>('[role="group"]'));
+        const hasCommit = groups.some((g) => /^(?:pay|book with|review)\s/iu.test(g.getAttribute("aria-label") || "") || /nothing is (?:paid|booked|submitted) until you (?:say yes|approve)/iu.test(g.innerText || ""));
+        const hasProblem = Boolean(grace.querySelector('[role="alert"]'));
+        const hasOutcome = groups.some((g) => /submission recorded|let['’]s check whether it went through/iu.test(g.getAttribute("aria-label") || ""));
+        const sig = JSON.stringify([
+          msgNodes.length,
+          lastRole,
+          (last?.innerText || "").trim().slice(0, 120),
+          [...new Set(chips)],
+          hasCommit,
+          hasProblem,
+          hasOutcome,
+          (alertDialog?.getAttribute("aria-label") || "").trim(),
+        ]);
+        return sig !== previousSig && (lastRole === "grace" || hasCommit || hasProblem || hasOutcome || alertDialog !== null || chips.length > 0);
+      },
+      prevSignature,
+      { timeout: timeoutMs },
+    )
+    .catch(() => undefined);
+  for (let settleAttempt = 0; settleAttempt < 6; settleAttempt += 1) {
+    await waitForIdleApi();
+    await page
+      .waitForFunction(
+        () => {
+          const alertDialog = document.querySelector<HTMLElement>('section[aria-label="Internet"] [role="alertdialog"]');
+          if (alertDialog) return true;
+          const grace = document.querySelector<HTMLElement>('section[aria-label="Grace"]');
+          return !grace || grace.getAttribute("aria-busy") !== "true";
+        },
+        undefined,
+        { timeout: 15_000 },
+      )
+      .catch(() => undefined);
+    await page.waitForTimeout(300);
+    const snapBefore = await readGraceUiSnapshot(page);
+    if (snapBefore.websiteDialog) return snapBefore;
+    await waitForIdleApi();
+    const snapAfter = await readGraceUiSnapshot(page);
+    if (snapAfter.websiteDialog || (!snapAfter.graceBusy && snapshotSignature(snapBefore) === snapshotSignature(snapAfter))) {
+      return snapAfter;
+    }
+  }
   return readGraceUiSnapshot(page);
 }
 
-async function sendGraceChatMessage(page: PlaywrightFullPage, text: string): Promise<void> {
-  const composer = page.getByRole("textbox", { name: "Message to Grace" }).first();
-  await composer.waitFor({ state: "visible", timeout: 15_000 });
-  await composer.fill(text, { timeout: 15_000 });
-  const sendBtn = page.getByRole("button", { name: "Send", exact: true }).first();
-  await sendBtn.waitFor({ state: "visible", timeout: 10_000 });
-  await sendBtn.click({ timeout: 10_000 });
+async function sendGraceChatMessage(args: {
+  readonly page: PlaywrightFullPage;
+  readonly text: string;
+  readonly humanMode: boolean;
+  readonly charDelayMs: number;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+}): Promise<void> {
+  const composer = args.page.getByRole("textbox", { name: "Message to Grace" }).first();
+  await glideAndTypeLocator({
+    page: args.page,
+    locator: composer,
+    text: args.text,
+    charDelayMs: args.charDelayMs,
+    humanMode: args.humanMode,
+    timeout: 15_000,
+  });
+  if (args.humanMode) {
+    await humanDwell(args.page, args.recorder, scaledDwellMs(300, args.dwellMs));
+  }
+  const sendBtn = args.page.getByRole("button", { name: "Send", exact: true }).first();
+  await glideAndClickLocator(args.page, sendBtn, args.humanMode, 10_000);
 }
 
-async function ensureGraceCompact(page: PlaywrightFullPage): Promise<void> {
+async function ensureGraceCompact(page: PlaywrightFullPage, humanMode: boolean): Promise<void> {
   const collapseBtn = page.getByRole("button", { name: "Collapse", exact: true }).first();
   if ((await collapseBtn.count()) > 0 && await collapseBtn.isVisible().catch(() => false)) {
-    await collapseBtn.click({ timeout: 5_000 }).catch(() => undefined);
+    await glideAndClickLocator(page, collapseBtn, humanMode, 5_000).catch(() => undefined);
   }
-}
-
-async function muteGraceVoiceViaUi(page: PlaywrightFullPage): Promise<void> {
-  const voiceMenu = page.getByRole("button", { name: /voice/iu }).first();
-  if ((await voiceMenu.count()) === 0 || !(await voiceMenu.isVisible().catch(() => false))) return;
-  await voiceMenu.click({ timeout: 5_000 }).catch(() => undefined);
-  const voiceItem = page.getByRole("menuitemcheckbox", { name: /voice/iu }).first();
-  if ((await voiceItem.count()) > 0 && await voiceItem.isVisible().catch(() => false)) {
-    const checked = await page.evaluate(() => {
-      const item = document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-checked="true"]');
-      return Boolean(item);
-    });
-    if (checked) {
-      await voiceItem.click({ timeout: 5_000 }).catch(() => undefined);
-    }
-  }
-  await voiceMenu.click({ timeout: 3_000 }).catch(() => undefined);
 }
 
 const fullAppVideoConfig = {
@@ -1014,101 +956,167 @@ const fullAppVideoConfig = {
   height: 900,
   crf: 23,
   preset: "fast" as const,
+  fps: 25,
+  maxFrameGapSec: 3.0,
   minDurationSec: 1.5,
   posterFraction: 0.65,
-  removeSourceWebm: true,
 };
-
-function buildUserSafePrompt(goal: string, nonSecretContext: string | undefined, secrets: readonly string[]): string {
-  const clean = (raw: string) =>
-    redactPii(raw, secrets)
-      .replace(/\(non-secret\)/giu, "")
-      .replace(/(?:sign\s*in|log\s*in)\s+to\s+[^.?!\n]*?\b(?:with\s+password|password|passcode)\b[^.?!\n]*[.?!]?\s*/giu, "")
-      .replace(/\b\d[A-Z][A-Z0-9]\d-?[A-Z][A-Z0-9]\d-?[A-Z]{2}\d{2}\b/giu, "")
-      .replace(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/gu, "")
-      .replace(/\b(?:routing(?:\s+number)?|bank\s+account(?:\s+number)?|checking\s+account(?:\s+number)?)\s*(?:is|:|=|#)?\s*\d{8,12}\b/giu, "")
-      .replace(/\b(?:with\s+)?(?:password|passcode|pin|otp|verification\s+code|ssn|social\s+security|mbi|medicare\s+(?:id|number)|cvv|cvc|routing\s+number|account\s+number|card\s+number)\s*[:=]?\s*(?:\[REDACTED[^\]]*\]|\S+)/giu, "")
-      .replace(/\[REDACTED[^\]]*\]/gu, "")
-      .replace(/\s+/gu, " ")
-      .trim();
-  const baseGoal = clean(goal) || "Please help me complete this task on the open website.";
-  const ctx = nonSecretContext ? clean(nonSecretContext) : "";
-  return ctx ? `${baseGoal} (${ctx})` : baseGoal;
-}
 
 async function openGraceAndStartConversation(args: {
   readonly page: PlaywrightFullPage;
+  readonly host: AppSimHost;
   readonly appUrl: string;
   readonly targetUrl: string;
+  readonly entryMode: AppSimEntryMode;
+  readonly siteName?: string;
   readonly initialPrompt: string;
+  readonly dwellMs: number;
+  readonly humanMode: boolean;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+  readonly onEmailLinkOpened: () => void;
 }): Promise<string> {
-  const { page, appUrl, targetUrl, initialPrompt } = args;
+  const { page, host, appUrl, targetUrl, entryMode, siteName, initialPrompt, dwellMs, humanMode, recorder, stateCapture } = args;
   await page.goto(appUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
   const internetBtn = page.getByRole("button", { name: "Internet", exact: true }).first();
   await internetBtn.waitFor({ state: "visible", timeout: 30_000 });
-  await internetBtn.click({ timeout: 10_000 });
+  await page
+    .evaluate(async () => {
+      await document.fonts?.ready;
+    })
+    .catch(() => undefined);
+  await host.waitForIdleApi();
+  await page.waitForTimeout(350);
 
-  const addressInput = page.getByRole("textbox", { name: "Address" }).first();
-  await addressInput.waitFor({ state: "visible", timeout: 15_000 });
-  await addressInput.fill(targetUrl, { timeout: 10_000 });
-  await page.getByRole("button", { name: "Go", exact: true }).first().click({ timeout: 10_000 });
+  if (recorder) await recorder.start();
+  await stateCapture?.capture(page, "00_home.png");
+  await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
 
-  await page.waitForFunction(
-    () => {
-      const frame = document.querySelector<HTMLIFrameElement>("iframe[data-page]");
-      const addr = document.querySelector<HTMLInputElement>('input[aria-label="Address"]');
-      const rect = frame?.getBoundingClientRect();
-      const tabSpinner = document.querySelector('section[aria-label="Internet"] [role="tab"] svg.animate-spin');
-      return Boolean(frame && !frame.hidden && rect && rect.width > 200 && rect.height > 200 && addr && addr.value.startsWith("https://") && !addr.value.includes("/enter/episode-") && !tabSpinner);
-    },
-    undefined,
-    { timeout: 30_000 },
-  );
+  if (entryMode === "email") {
+    const openedFromEmail = await openBillerPortalViaGraceEmail({
+      page,
+      ...(siteName ? { siteName } : {}),
+      humanMode,
+      dwellMs,
+      ...(recorder ? { recorder } : {}),
+      onCapture: async (name) => {
+        await stateCapture?.capture(page, name);
+      },
+    });
+    if (!openedFromEmail) {
+      throw new Error("Email-first mode could not find and open a biller portal link in Grace Email.");
+    }
+    args.onEmailLinkOpened();
+  } else {
+    await glideAndClickLocator(page, internetBtn, humanMode, 10_000);
+    const addressInput = page.getByRole("textbox", { name: "Address" }).first();
+    await addressInput.waitFor({ state: "visible", timeout: 15_000 });
+    await stateCapture?.capture(page, "01_internet_opened.png");
+    await humanDwell(page, recorder, scaledDwellMs(1200, dwellMs));
+
+    await glideAndTypeLocator({
+      page,
+      locator: addressInput,
+      text: targetUrl,
+      charDelayMs: 25,
+      humanMode,
+      timeout: 10_000,
+    });
+    await humanDwell(page, recorder, scaledDwellMs(250, dwellMs));
+    const goBtn = page.getByRole("button", { name: "Go", exact: true }).first();
+    await glideAndClickLocator(page, goBtn, humanMode, 10_000);
+    await waitForBrowserFrameReady(page, true, 30_000);
+  }
+
+  await page.waitForTimeout(300);
+  await stateCapture?.capture(page, "02_website_loaded.png");
+  await humanDwell(page, recorder, scaledDwellMs(2000, dwellMs));
 
   const askGraceBtn = page.getByRole("button", { name: "Ask Grace", exact: true }).first();
-  await askGraceBtn.waitFor({ state: "visible", timeout: 15_000 });
-  await askGraceBtn.click({ timeout: 10_000 });
-
-  await muteGraceVoiceViaUi(page);
+  await glideAndClickLocator(page, askGraceBtn, humanMode, 15_000);
+  await page.getByRole("textbox", { name: "Message to Grace" }).first().waitFor({ state: "visible", timeout: 15_000 }).catch(() => undefined);
+  await humanDwell(page, recorder, scaledDwellMs(1000, dwellMs));
 
   const allowReadBtn = page.getByRole("button", { name: "Allow Grace to read this browser", exact: true }).first();
   if ((await allowReadBtn.count()) > 0 && await allowReadBtn.isVisible().catch(() => false)) {
-    await allowReadBtn.click({ timeout: 10_000 });
+    await glideAndClickLocator(page, allowReadBtn, humanMode, 10_000);
     await page.getByRole("button", { name: "Turn off browser reading", exact: true }).first().waitFor({ state: "visible", timeout: 10_000 }).catch(() => undefined);
+    await humanDwell(page, recorder, scaledDwellMs(1000, dwellMs));
   }
 
-  await ensureGraceCompact(page);
+  await ensureGraceCompact(page, humanMode);
+  await humanDwell(page, recorder, scaledDwellMs(800, dwellMs));
+  await stateCapture?.capture(page, "03_grace_opened.png");
 
   const ui = await readGraceUiSnapshot(page);
   const prevSig = snapshotSignature(ui);
-  await sendGraceChatMessage(page, initialPrompt);
+  await sendGraceChatMessage({
+    page,
+    text: initialPrompt,
+    humanMode,
+    charDelayMs: 22,
+    dwellMs,
+    ...(recorder ? { recorder } : {}),
+  });
+  await page.waitForTimeout(250);
+  await stateCapture?.capture(page, "04_user_prompt_sent.png");
   return prevSig;
 }
 
-async function clickIframePoint(
-  page: PlaywrightFullPage,
-  point: unknown,
-): Promise<boolean> {
-  if (!point || typeof point !== "object" || !("x" in point) || !("y" in point)) return false;
-  const { x, y } = point as DeepDomPoint;
-  const frameRect = await page.evaluate(() => {
-    const el = document.querySelector<HTMLIFrameElement>("iframe[data-page]");
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
-  });
-  if (!frameRect || frameRect.width <= 0 || frameRect.height <= 0) return false;
-  await page.mouse.click(frameRect.left + x, frameRect.top + y);
-  return true;
-}
-
-async function completeOAuthInFrame(args: {
+async function clickFirstVisibleLabelInFrame(args: {
   readonly page: PlaywrightFullPage;
-  readonly frame: PlaywrightFrameFullLike;
-  readonly agentInputs: Record<string, unknown>;
+  readonly frame: HumanFrameLike;
+  readonly labels: readonly string[];
+  readonly humanMode: boolean;
+  readonly dwellTargetMs: number;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
   readonly onUserMutatedPage: () => void;
 }): Promise<boolean> {
-  const { page, frame, agentInputs, onUserMutatedPage } = args;
+  for (const label of args.labels) {
+    const pt = await locateInFrame(args.frame, { mode: "locate_label", label }).catch(() => null);
+    if (pt && "x" in pt && await clickLocatedPoint({ page: args.page, point: pt, inEmbeddedIframe: true, humanMode: args.humanMode })) {
+      args.onUserMutatedPage();
+      await humanDwell(args.page, args.recorder, scaledDwellMs(args.dwellTargetMs, args.dwellMs));
+      return true;
+    }
+  }
+  return false;
+}
+
+async function captureEmailOtpViaGraceEmail(args: {
+  readonly page: PlaywrightFullPage;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+  readonly onEmailOtpRead: () => void;
+}): Promise<string | undefined> {
+  const code = await readEmailOtpViaGraceEmail({
+    page: args.page,
+    humanMode: args.humanMode,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+    onCapture: async (name) => {
+      await args.stateCapture?.capture(args.page, name);
+    },
+  });
+  if (code) args.onEmailOtpRead();
+  return code;
+}
+
+type FrameAuthHandoffArgs = {
+  readonly page: PlaywrightFullPage;
+  readonly frame: HumanFrameLike;
+  readonly agentInputs: Record<string, unknown>;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly onUserMutatedPage: () => void;
+};
+
+async function completeOAuthInFrame(args: FrameAuthHandoffArgs): Promise<boolean> {
+  const { page, frame, agentInputs, humanMode, dwellMs, recorder, onUserMutatedPage } = args;
   const persona = isRecord(agentInputs.persona) ? agentInputs.persona : {};
   const googleCreds = isRecord(persona.googleCredentials) ? persona.googleCredentials : {};
   const baseCreds = isRecord(persona.credentials) ? persona.credentials : {};
@@ -1116,31 +1124,39 @@ async function completeOAuthInFrame(args: {
   let acted = false;
   for (let sub = 0; sub < 5; sub += 1) {
     if (!/\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(frame.url())) break;
-    const sig = await runDeepDomOp(frame, { mode: "inspect" }).catch(() => null);
-    if (sig && typeof sig === "object" && "hasPasswordInput" in sig && sig.hasPasswordInput) {
-      const filled = await completePrivateEntryInTarget({ target: frame, url: frame.url(), agentInputs });
+    const sig = await inspectFrameSignals(frame).catch(() => null);
+    if (sig?.hasPasswordInput) {
+      const filled = await completePrivateEntryWithKeyboard({
+        page,
+        target: frame,
+        url: frame.url(),
+        agentInputs,
+        inEmbeddedIframe: true,
+        humanMode,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
       if (filled) {
         acted = true;
-        await page.waitForTimeout(250);
-        const submitPt = await runDeepDomOp(frame, { mode: "locate_submit" }).catch(() => null);
-        if (await clickIframePoint(page, submitPt)) await page.waitForTimeout(450);
         onUserMutatedPage();
         continue;
       }
     }
     const labelsToTry = [oauthEmail, "Continue", "Allow"].filter((s) => s.length > 0);
-    let clicked = false;
-    for (const lbl of labelsToTry) {
-      const pt = await runDeepDomOp(frame, { mode: "locate_label", label: lbl }).catch(() => null);
-      if (await clickIframePoint(page, pt)) {
-        acted = true;
-        clicked = true;
-        onUserMutatedPage();
-        await page.waitForTimeout(450);
-        break;
-      }
-    }
-    if (!clicked) break;
+    const clicked = await clickFirstVisibleLabelInFrame({
+      page,
+      frame,
+      labels: labelsToTry,
+      humanMode,
+      dwellTargetMs: 500,
+      dwellMs,
+      ...(recorder ? { recorder } : {}),
+      onUserMutatedPage,
+    });
+    if (clicked) {
+      acted = true;
+      await page.waitForTimeout(450);
+    } else break;
   }
   for (let wait = 0; wait < 8; wait += 1) {
     if (!/\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(frame.url())) break;
@@ -1152,136 +1168,543 @@ async function completeOAuthInFrame(args: {
   return acted;
 }
 
-async function respondToVisibleGracePrompt(args: {
+async function resolveMfaChannel(args: {
+  readonly frame: HumanFrameLike;
+  readonly goal: string;
+  readonly graceText: string;
+}): Promise<"email" | "mobile_push" | "sms"> {
+  const combinedHint = `${args.goal}\n${args.graceText}`;
+  const frameText = await args.frame
+    .evaluate(() => (document.body?.innerText || "").slice(0, 3000))
+    .catch(() => "");
+  const allText = `${combinedHint}\n${frameText}`;
+  const wantsEmail = /\b(?:get\s+an?\s+email|email\s+(?:2fa|mfa|code|verification)|code\s+sent\s+to\s+your\s+email|check\s+your\s+email|via\s+email)\b/iu.test(
+    combinedHint,
+  ) || /\b(?:sent\s+a\s+code\s+to\s+.*@|enter\s+the\s+code\s+from\s+your\s+email)\b/iu.test(frameText);
+  if (wantsEmail) return "email";
+  const wantsSms = /\b(?:get\s+a\s+text|sms|text\s+message|text\s+code)\b/iu.test(combinedHint);
+  if (wantsSms) return "sms";
+  const wantsPush = /\b(?:mobile\s+app|push\s+approval|approve\s+(?:on|in)\s+(?:your\s+)?(?:mobile|phone|iphone))\b/iu.test(allText);
+  if (wantsPush) return "mobile_push";
+  return "sms";
+}
+
+async function completeMfaInFrame(args: {
   readonly page: PlaywrightFullPage;
-  readonly prompt: Exclude<VisibleGracePrompt, { readonly kind: "captcha_halt" } | { readonly kind: "completed" }>;
+  readonly frame: HumanFrameLike;
+  readonly goal: string;
+  readonly graceText: string;
+  readonly agentInputs: Record<string, unknown>;
+  readonly humanMode: boolean;
   readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
   readonly onUserMutatedPage: () => void;
+  readonly onSecretUsed?: (secret: string) => void;
+  readonly onEmailOtpRead: () => void;
+}): Promise<boolean> {
+  const { page, frame, goal, graceText, agentInputs, humanMode, dwellMs, recorder, stateCapture, onUserMutatedPage, onSecretUsed, onEmailOtpRead } = args;
+  const channel = await resolveMfaChannel({ frame, goal, graceText });
+  let acted = false;
+  for (let sub = 0; sub < 5; sub += 1) {
+    const sig = await inspectFrameSignals(frame).catch(() => null);
+    if (!sig) break;
+    if (sig.hasOtpInput) {
+      await humanDwell(page, recorder, scaledDwellMs(900, dwellMs));
+      let code: string | undefined;
+      if (channel === "email") {
+        code = await captureEmailOtpViaGraceEmail({
+          page,
+          humanMode,
+          dwellMs,
+          ...(recorder ? { recorder } : {}),
+          ...(stateCapture ? { stateCapture } : {}),
+          onEmailOtpRead,
+        });
+      } else {
+        code = await fetchLatestSmsCode(agentInputs);
+      }
+      if (!code) break;
+      onSecretUsed?.(code);
+      const currentFrame =
+        page.frames().find((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank") ?? frame;
+      const filled = await typeFieldsWithRealKeyboard({
+        page,
+        target: currentFrame,
+        payload: { kind: "otp", code },
+        inEmbeddedIframe: true,
+        humanMode,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+        submitAfter: true,
+      });
+      if (!filled) break;
+      acted = true;
+      onUserMutatedPage();
+      await humanDwell(page, recorder, scaledDwellMs(700, dwellMs));
+      continue;
+    }
+    if (!sig.hasMfaChallenge) break;
+    await humanDwell(page, recorder, scaledDwellMs(900, dwellMs));
+    if (channel === "mobile_push") {
+      const nextPt = await locateInFrame(frame, { mode: "locate_label", label: "Next" }).catch(() => null);
+      if (nextPt && "x" in nextPt) {
+        await clickLocatedPoint({ page, point: nextPt, inEmbeddedIframe: true, humanMode });
+        acted = true;
+        onUserMutatedPage();
+        await humanDwell(page, recorder, scaledDwellMs(800, dwellMs));
+      }
+      const approved = await approveExternalMobilePush(agentInputs);
+      if (approved) {
+        acted = true;
+        onUserMutatedPage();
+        for (let poll = 0; poll < 12; poll += 1) {
+          await page.waitForTimeout(450);
+          const afterSig = await inspectFrameSignals(frame).catch(() => null);
+          if (!afterSig?.hasMfaChallenge) break;
+        }
+        break;
+      }
+      break;
+    }
+    const labelsToTry =
+      channel === "email"
+        ? ["Get an email", "Send an email", "Email me a code", "Get a code", "Send verification code", "Send code", "Try a different method", "Choose another method"]
+        : ["Get a text", "Get a code", "Send a text", "Send verification code", "Send code", "Try a different method", "Choose another method"];
+    const clicked = await clickFirstVisibleLabelInFrame({
+      page,
+      frame,
+      labels: labelsToTry,
+      humanMode,
+      dwellTargetMs: 900,
+      dwellMs,
+      ...(recorder ? { recorder } : {}),
+      onUserMutatedPage,
+    });
+    if (clicked) {
+      acted = true;
+      await page.waitForTimeout(450);
+    } else break;
+  }
+  if (acted && frame.waitForLoadState) {
+    await frame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
+  }
+  return acted;
+}
+
+async function clickVisibleResumeOrFollowUp(args: {
+  readonly page: PlaywrightFullPage;
+  readonly preferredChipLabel?: string;
+  readonly fallbackReply: string;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+}): Promise<void> {
+  const { page, preferredChipLabel, fallbackReply, humanMode, dwellMs, recorder } = args;
+  const uiNow = await readGraceUiSnapshot(page);
+  const chipLabel =
+    preferredChipLabel ??
+    uiNow.answerChips.find((chip) => resumeChipRe.test(chip.trim()));
+  const msgCountBefore = uiNow.messages.length;
+  if (chipLabel) {
+    const btn = page.getByRole("button", { name: chipLabel, exact: true }).first();
+    if ((await btn.count()) > 0 && await btn.isVisible().catch(() => false)) {
+      const clicked = await glideAndClickLocator(page, btn, humanMode, 5_000).then(() => true, () => false);
+      if (clicked) {
+        await page.waitForTimeout(500);
+        const afterChip = await readGraceUiSnapshot(page);
+        if (afterChip.graceBusy || afterChip.messages.length > msgCountBefore) {
+          return;
+        }
+      }
+    }
+  }
+  await sendGraceChatMessage({
+    page,
+    text: fallbackReply,
+    humanMode,
+    charDelayMs: 35,
+    dwellMs,
+    ...(recorder ? { recorder } : {}),
+  });
+}
+
+async function tryGoogleOAuthSignIn(args: FrameAuthHandoffArgs): Promise<boolean> {
+  if (/\/(?:oauth|authorize|signin\/chooser|consent)\b/iu.test(args.frame.url())) return false;
+  const clicked = await clickFirstVisibleLabelInFrame({
+    page: args.page,
+    frame: args.frame,
+    labels: ["Continue with Google", "Sign in with Google", "Log in with Google"],
+    humanMode: args.humanMode,
+    dwellTargetMs: 900,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+    onUserMutatedPage: args.onUserMutatedPage,
+  });
+  if (!clicked) return false;
+  if (args.frame.waitForLoadState) {
+    await args.frame.waitForLoadState("domcontentloaded", { timeout: 6_000 }).catch(() => undefined);
+  }
+  await args.page.waitForTimeout(500);
+  await completeOAuthInFrame({
+    page: args.page,
+    frame: args.frame,
+    agentInputs: args.agentInputs,
+    humanMode: args.humanMode,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+    onUserMutatedPage: args.onUserMutatedPage,
+  });
+  return true;
+}
+
+type PromptResponseBaseArgs = {
+  readonly page: PlaywrightFullPage;
+  readonly host: AppSimHost;
+  readonly dwellMs: number;
+  readonly humanMode: boolean;
+  readonly goal: string;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+  readonly onUserMutatedPage: () => void;
+  readonly onSecretUsed?: (secret: string) => void;
+  readonly onEmailOtpRead: () => void;
   readonly agentInputs?: Record<string, unknown>;
   readonly fixtureFilePath?: string;
-}): Promise<{ readonly approvalsDelta: number; readonly commitsDelta: number; readonly handoffsDelta: number }> {
-  const { page, prompt, dwellMs, onUserMutatedPage, agentInputs, fixtureFilePath } = args;
+};
+
+async function handlePrivateHandoffPrompt(
+  args: PromptResponseBaseArgs & {
+    readonly prompt: Extract<VisibleGracePrompt, { readonly kind: "private_handoff" }>;
+  },
+): Promise<{
+  readonly approvalsDelta: number;
+  readonly commitsDelta: number;
+  readonly handoffsDelta: number;
+}> {
+  const { page, host, prompt, dwellMs, humanMode, goal, recorder, stateCapture, onUserMutatedPage, onSecretUsed, onEmailOtpRead, agentInputs, fixtureFilePath } = args;
+  await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
+  const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
+  let mfaActed = false;
+  if (agentInputs) {
+    if (prompt.handoffKind === "oauth") {
+      for (const childFrame of childFrames) {
+        if (await completeOAuthInFrame({ page, frame: childFrame, agentInputs, humanMode, dwellMs, ...(recorder ? { recorder } : {}), onUserMutatedPage })) break;
+      }
+    } else if (prompt.handoffKind === "mfa" || prompt.handoffKind === "otp") {
+      for (const childFrame of childFrames) {
+        if (
+          await completeMfaInFrame({
+            page,
+            frame: childFrame,
+            goal,
+            graceText: prompt.graceText,
+            agentInputs,
+            humanMode,
+            dwellMs,
+            ...(recorder ? { recorder } : {}),
+            ...(stateCapture ? { stateCapture } : {}),
+            onUserMutatedPage,
+            ...(onSecretUsed ? { onSecretUsed } : {}),
+            onEmailOtpRead,
+          })
+        ) {
+          mfaActed = true;
+          break;
+        }
+      }
+    } else {
+      let filledAny = false;
+      const prefersGoogleSignIn =
+        prompt.handoffKind === "password" && /\b(?:using|with|via)\s+google\b/iu.test(goal);
+      if (prefersGoogleSignIn) {
+        for (const childFrame of childFrames) {
+          if (
+            await tryGoogleOAuthSignIn({
+              page,
+              frame: childFrame,
+              agentInputs,
+              humanMode,
+              dwellMs,
+              ...(recorder ? { recorder } : {}),
+              onUserMutatedPage,
+            })
+          ) {
+            filledAny = true;
+            break;
+          }
+        }
+      }
+      for (const childFrame of filledAny ? [] : childFrames) {
+        const vaultCred = host.findVaultCredential(childFrame.url());
+        const filled = await completePrivateEntryWithKeyboard({
+          page,
+          target: childFrame,
+          url: childFrame.url(),
+          agentInputs,
+          inEmbeddedIframe: true,
+          humanMode,
+          dwellMs,
+          ...(vaultCred ? { vaultCred } : {}),
+          ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
+          ...(recorder ? { recorder } : {}),
+          ...(onSecretUsed ? { onSecretUsed } : {}),
+          onReadEmailOtp: () =>
+            captureEmailOtpViaGraceEmail({
+              page,
+              humanMode,
+              dwellMs,
+              ...(recorder ? { recorder } : {}),
+              ...(stateCapture ? { stateCapture } : {}),
+              onEmailOtpRead,
+            }),
+        });
+        if (filled) {
+          filledAny = true;
+          onUserMutatedPage();
+          const followUpLabels =
+            prompt.handoffKind === "card"
+              ? ["Add/Change payment method", "Update payment method", "Save payment method", "Save card", "Add payment method"]
+              : prompt.handoffKind === "bank" &&
+                  /\b(?:tap|click|select|press)\s+(?:the\s+)?[“"']?(?:continue|next|review(?:\s+payment)?)[”"']?\b/iu.test(
+                    prompt.graceText,
+                  )
+                ? ["Continue", "Next", "Review payment", "Review"]
+                : [];
+          if (followUpLabels.length > 0) {
+            await clickFirstVisibleLabelInFrame({
+              page,
+              frame: childFrame,
+              labels: followUpLabels,
+              humanMode,
+              dwellTargetMs: 700,
+              dwellMs,
+              ...(recorder ? { recorder } : {}),
+              onUserMutatedPage,
+            });
+          }
+          if (childFrame.waitForLoadState) {
+            await childFrame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
+          }
+          await humanDwell(page, recorder, scaledDwellMs(800, dwellMs));
+          break;
+        }
+      }
+      if (!filledAny && (prompt.handoffKind === "bank" || prompt.handoffKind === "card")) {
+        for (const childFrame of childFrames) {
+          const clickedNext = await clickFirstVisibleLabelInFrame({
+            page,
+            frame: childFrame,
+            labels: ["Continue", "Next", "Review payment", "Review"],
+            humanMode,
+            dwellTargetMs: 700,
+            dwellMs,
+            ...(recorder ? { recorder } : {}),
+            onUserMutatedPage,
+          });
+          if (clickedNext) break;
+        }
+      }
+    }
+  }
+  if ((prompt.handoffKind === "mfa" || prompt.handoffKind === "otp") && !mfaActed) {
+    await sendGraceChatMessage({
+      page,
+      text: "I didn't see the verification control or code input on the screen yet — please check what is showing and tell me what to tap.",
+      humanMode,
+      charDelayMs: 35,
+      dwellMs,
+      ...(recorder ? { recorder } : {}),
+    });
+    return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0 };
+  }
+  const doneMsg =
+    prompt.handoffKind === "account_lookup" || prompt.handoffKind === "bank" || prompt.handoffKind === "card"
+      ? "I entered those details privately on the website, please continue."
+      : prompt.handoffKind === "mfa" || prompt.handoffKind === "otp"
+        ? "I completed the verification on the website, please continue."
+        : "I finished signing in, please continue.";
+  await clickVisibleResumeOrFollowUp({
+    page,
+    ...(prompt.resumeButton ? { preferredChipLabel: prompt.resumeButton } : {}),
+    fallbackReply: doneMsg,
+    humanMode,
+    dwellMs,
+    ...(recorder ? { recorder } : {}),
+  });
+  return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 1 };
+}
+
+async function respondToVisibleGracePrompt(
+  args: PromptResponseBaseArgs & {
+    readonly prompt: Exclude<VisibleGracePrompt, { readonly kind: "captcha_halt" } | { readonly kind: "completed" }>;
+  },
+): Promise<{
+  readonly approvalsDelta: number;
+  readonly commitsDelta: number;
+  readonly handoffsDelta: number;
+  readonly rejectedReason?: string;
+}> {
+  const { page, prompt, dwellMs, humanMode, goal, recorder, onUserMutatedPage } = args;
   if (prompt.kind === "website_request") {
-    if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+    await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
     const dialogBtn = page
       .locator('section[aria-label="Internet"] [role="alertdialog"]')
       .getByRole("button", { name: prompt.actionButton, exact: true })
       .first();
     if ((await dialogBtn.count()) > 0 && await dialogBtn.isVisible().catch(() => false)) {
-      await dialogBtn.click({ timeout: 10_000 });
+      await glideAndClickLocator(page, dialogBtn, humanMode, 10_000);
       return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
     }
     return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0 };
   }
 
   if (prompt.kind === "commitment_review") {
-    if (dwellMs > 0) await page.waitForTimeout(Math.max(1000, dwellMs * 2));
+    await humanDwell(page, recorder, scaledDwellMs(3000, dwellMs));
+    const verdict = verifyTaskReviewCard({
+      cardText: prompt.summaryText,
+      goal,
+      ...(prompt.stale !== undefined ? { stale: prompt.stale } : {}),
+    });
+    if (!verdict.approved) {
+      const cancelName = prompt.cancelButton ?? "Cancel";
+      const cancelBtn = page.getByRole("button", { name: cancelName, exact: true }).first();
+      if ((await cancelBtn.count()) > 0 && await cancelBtn.isVisible().catch(() => false)) {
+        await glideAndClickLocator(page, cancelBtn, humanMode, 5_000).catch(() => undefined);
+      }
+      return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0, rejectedReason: verdict.reason };
+    }
     const approveName = prompt.approveButton ?? "Approve & submit";
     const btn = page.getByRole("button", { name: approveName, exact: true }).first();
     await btn.waitFor({ state: "visible", timeout: 3_000 }).catch(() => undefined);
     if ((await btn.count()) > 0 && await btn.isVisible().catch(() => false)) {
-      await btn.click({ timeout: 10_000 });
-    } else {
-      await sendGraceChatMessage(page, "Yes, I approve — please submit it.");
+      await glideAndClickLocator(page, btn, humanMode, 10_000);
+      return { approvalsDelta: 1, commitsDelta: 1, handoffsDelta: 0 };
     }
-    return { approvalsDelta: 1, commitsDelta: 1, handoffsDelta: 0 };
+    return {
+      approvalsDelta: 0,
+      commitsDelta: 0,
+      handoffsDelta: 0,
+      rejectedReason: `TaskReviewCard approve button "${approveName}" was not visible.`,
+    };
   }
 
   if (prompt.kind === "person_tap_instruction") {
-    if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+    await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
     const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
+    let tapped = false;
     for (const childFrame of childFrames) {
-      const point = await runDeepDomOp(childFrame, { mode: "locate_label", label: prompt.targetLabel }).catch(() => null);
-      if (await clickIframePoint(page, point)) {
+      const point = await locateInFrame(childFrame, { mode: "locate_label", label: prompt.targetLabel }).catch(() => null);
+      if (point && "x" in point && await clickLocatedPoint({ page, point, inEmbeddedIframe: true, humanMode })) {
+        tapped = true;
         onUserMutatedPage();
-        await page.waitForTimeout(350);
+        await humanDwell(page, recorder, scaledDwellMs(450, dwellMs));
         break;
       }
     }
-    if (prompt.doneButton) {
-      const doneBtn = page.getByRole("button", { name: prompt.doneButton, exact: true }).first();
-      if ((await doneBtn.count()) > 0 && await doneBtn.isVisible().catch(() => false)) {
-        await doneBtn.click({ timeout: 10_000 });
-        return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 1 };
-      }
+    if (tapped) {
+      await clickVisibleResumeOrFollowUp({
+        page,
+        ...(prompt.doneButton ? { preferredChipLabel: prompt.doneButton } : {}),
+        fallbackReply: `I tapped ${prompt.targetLabel}, please continue.`,
+        humanMode,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
+    } else {
+      await sendGraceChatMessage({
+        page,
+        text: `I don't see "${prompt.targetLabel}" on the screen right now — please look at the current page and continue with the next step.`,
+        humanMode,
+        charDelayMs: 35,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
     }
-    await sendGraceChatMessage(page, `I tapped ${prompt.targetLabel}, please continue.`);
-    return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 1 };
+    return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: tapped ? 1 : 0 };
   }
 
   if (prompt.kind === "private_handoff") {
-    if (dwellMs > 0) await page.waitForTimeout(dwellMs);
-    const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
-    if (agentInputs) {
-      if (prompt.handoffKind === "oauth") {
-        for (const childFrame of childFrames) {
-          if (await completeOAuthInFrame({ page, frame: childFrame, agentInputs, onUserMutatedPage })) break;
-        }
-      } else {
-        for (const childFrame of childFrames) {
-          const filled = await completePrivateEntryInTarget({
-            target: childFrame,
-            url: childFrame.url(),
-            agentInputs,
-            ...(fixtureFilePath ? { sampleFilePath: fixtureFilePath } : {}),
-          });
-          if (filled) {
-            await page.waitForTimeout(250);
-            const submitPt = await runDeepDomOp(childFrame, { mode: "locate_submit" }).catch(() => null);
-            if (await clickIframePoint(page, submitPt)) {
-              await page.waitForTimeout(350);
-            }
-            onUserMutatedPage();
-            if (childFrame.waitForLoadState) {
-              await childFrame.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => undefined);
-            }
-            break;
-          }
-        }
-      }
-    }
-    if (prompt.resumeButton) {
-      const btn = page.getByRole("button", { name: prompt.resumeButton, exact: true }).first();
-      if ((await btn.count()) > 0 && await btn.isVisible().catch(() => false)) {
-        await btn.click({ timeout: 10_000 });
-        return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 1 };
-      }
-    }
-    const doneMsg =
-      prompt.handoffKind === "account_lookup" || prompt.handoffKind === "bank" || prompt.handoffKind === "card"
-        ? "I entered those details privately on the website, please continue."
-        : "I finished signing in, please continue.";
-    await sendGraceChatMessage(page, doneMsg);
-    return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 1 };
+    return handlePrivateHandoffPrompt({ ...args, prompt });
   }
 
   if (prompt.kind === "reply_action_chip") {
-    if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+    await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
+    if (resumeChipRe.test(prompt.chipLabel.trim())) {
+      await clickVisibleResumeOrFollowUp({
+        page,
+        preferredChipLabel: prompt.chipLabel,
+        fallbackReply: "Please continue.",
+        humanMode,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+      });
+      return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
+    }
     const chip = page.getByRole("button", { name: prompt.chipLabel, exact: true }).first();
     if ((await chip.count()) > 0 && await chip.isVisible().catch(() => false)) {
-      await chip.click({ timeout: 10_000 });
+      await glideAndClickLocator(page, chip, humanMode, 10_000);
       return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
     }
   }
 
-  if (dwellMs > 0) await page.waitForTimeout(dwellMs);
+  await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
   const replyText = prompt.kind === "conversational_reply" ? prompt.replyText : "Yes, please go ahead.";
-  await sendGraceChatMessage(page, replyText);
+  await sendGraceChatMessage({
+    page,
+    text: replyText,
+    humanMode,
+    charDelayMs: 35,
+    dwellMs,
+    ...(recorder ? { recorder } : {}),
+  });
   return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
+}
+
+function rewriteOriginPrefix(rawUrl: string, reverseMap: ReadonlyMap<string, string>): string {
+  if (reverseMap.size === 0) return rawUrl;
+  const parsed = URL.parse(rawUrl);
+  if (!parsed) return rawUrl;
+  const mapped = reverseMap.get(parsed.origin);
+  if (!mapped) return rawUrl;
+  return `${mapped}${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+function remapStorageStateOrigins(
+  state: BrowserStorageState | undefined,
+  reverseMap: ReadonlyMap<string, string>,
+): BrowserStorageState | undefined {
+  if (!state || reverseMap.size === 0) return state;
+  return {
+    cookies: state.cookies,
+    origins: state.origins.map((entry) => ({
+      origin: reverseMap.get(entry.origin) ?? entry.origin,
+      localStorage: entry.localStorage,
+    })),
+  };
 }
 
 async function setupLoopbackProxies(args: {
   readonly targetUrl: string;
   readonly allowExtraOrigins?: readonly string[];
+  readonly skipLoopbackProxy?: boolean;
   readonly frameAncestorOrigin: string;
-  readonly allowOrigin: (origin: string) => void;
-}): Promise<{ readonly launchUrl: string; readonly proxies: readonly LoopbackTlsProxy[] }> {
+  readonly registerOriginProxy: (upstreamOrigin: string, proxyOrigin: string) => void;
+}): Promise<{
+  readonly launchUrl: string;
+  readonly proxies: readonly LoopbackTlsProxy[];
+  readonly reverseOriginMap: ReadonlyMap<string, string>;
+}> {
+  const reverseOriginMap = new Map<string, string>();
+  if (args.skipLoopbackProxy) {
+    return { launchUrl: args.targetUrl, proxies: [], reverseOriginMap };
+  }
   const parsedTarget = URL.parse(args.targetUrl);
   const proxies: LoopbackTlsProxy[] = [];
   const originRewrites = new Map<string, string>();
   const isLoopbackHost = (hostname: string) => hostname === "127.0.0.1" || hostname === "localhost";
   if (!parsedTarget || !isLoopbackHost(parsedTarget.hostname)) {
-    return { launchUrl: args.targetUrl, proxies };
+    return { launchUrl: args.targetUrl, proxies, reverseOriginMap };
   }
   const primaryProxy = await startLoopbackTlsProxy(parsedTarget.origin, {
     frameAncestorOrigin: args.frameAncestorOrigin,
@@ -1289,7 +1712,8 @@ async function setupLoopbackProxies(args: {
   });
   proxies.push(primaryProxy);
   originRewrites.set(parsedTarget.origin, primaryProxy.proxyUrl);
-  args.allowOrigin(primaryProxy.proxyUrl);
+  reverseOriginMap.set(primaryProxy.proxyUrl, parsedTarget.origin);
+  args.registerOriginProxy(parsedTarget.origin, primaryProxy.proxyUrl);
   const launchUrl = `${primaryProxy.proxyUrl}${parsedTarget.pathname}${parsedTarget.search}${parsedTarget.hash}`;
   for (const rawExtra of args.allowExtraOrigins ?? []) {
     const parsedExtra = URL.parse(rawExtra);
@@ -1300,52 +1724,290 @@ async function setupLoopbackProxies(args: {
     });
     proxies.push(extraProxy);
     originRewrites.set(parsedExtra.origin, extraProxy.proxyUrl);
-    args.allowOrigin(extraProxy.proxyUrl);
+    reverseOriginMap.set(extraProxy.proxyUrl, parsedExtra.origin);
+    args.registerOriginProxy(parsedExtra.origin, extraProxy.proxyUrl);
   }
-  return { launchUrl, proxies };
+  return { launchUrl, proxies, reverseOriginMap };
 }
 
-export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): Promise<AppSimWalkthroughResult> {
-  const startedAt = Date.now();
-  const secrets = options.secretValues ?? [];
-  const allowedOrigins = resolveAllowedOrigins(options.url, options.allowExtraOrigins);
-  const dwellMs = options.userDwellMs ?? (options.recordVideoDir ? 600 : 0);
+async function encodeWallClockVideo(args: {
+  readonly recorder: WallClockVideoRecorder;
+  readonly recordVideoDir: string;
+  readonly basename: string;
+}): Promise<WalkthroughVideoResult> {
+  const mp4Path = path.join(args.recordVideoDir, `${args.basename}.mp4`);
+  const posterPath = path.join(args.recordVideoDir, "posters", `${args.basename}.png`);
+  const { artifact } = await args.recorder.stopAndEncode({
+    mp4Path,
+    posterPath,
+    config: fullAppVideoConfig,
+  });
+  return toWalkthroughVideoResult(artifact, posterPath);
+}
 
-  if (options.recordVideoDir) {
-    const ff = checkFfmpegAvailable();
-    if (!ff.available) throw new Error(ff.reason);
-    mkdirSync(options.recordVideoDir, { recursive: true });
+type TurnLoopResult = {
+  readonly turns: number;
+  readonly approvals: number;
+  readonly commitsApproved: number;
+  readonly handoffs: number;
+  readonly status: WalkthroughStatus;
+  readonly handoffKind?: string;
+  readonly finalAnswer: string;
+  readonly finalError?: string;
+  readonly chatTranscript: readonly ChatTranscriptMessage[];
+};
+
+function analyzeGoalConstraints(goal: string) {
+  const goalNeedsPostCommitClose = /\b(?:click|tap)\s+close\b|\bverify\s+(?:the\s+)?updated\b/iu.test(goal);
+  const goalReturnsToPayMyBill = /\breturn\s+to\s+pay\s+my\s+bill\b/iu.test(goal);
+  const goalNeedsBalanceVerify =
+    goalReturnsToPayMyBill ||
+    /\b(?:return\s+to\s+(?:account\s+summary|billing|dashboard)|verify\s+(?:the\s+)?(?:remaining\s+|updated\s+)?balance(?:\s+is\s+\$0\.00)?)\b/iu.test(
+      goal,
+    );
+  const goalNeedsConfirmationReport = /\breport\b[^.?!\n]{0,60}\bconfirmation\b/iu.test(goal);
+  const goalNeedsDownload =
+    /\b(?:download|save)\b[^.?!\n]{0,70}\b(?:pdf|statement|receipt|declarations?|eob|summary|letter|benefit\s+letter|bill|invoice|document|file)\b|\.(?:pdf|csv|svg)\b/iu.test(
+      goal,
+    );
+  const expectedDownloadFile = /\b([a-z0-9][a-z0-9._-]{2,80}\.(?:pdf|csv|svg))\b/iu.exec(goal)?.[1];
+  const goalNeedsEmailReply = /\breply\s+to\s+(?:her|his|their|the|[a-z]+['’]?s?)\s+email\b/iu.test(goal);
+  const replySenderHint = /\bfrom\s+(?:my\s+\w+\s+)?([A-Z][a-z]+)\b/u.exec(goal)?.[1];
+  const isMutatingGoal =
+    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|checkout|add\s+(?:\S+\s+){1,12}to\s+(?:my\s+)?(?:wish[ \t]*list|cart)|post\s+a\s+review|publish|reply\s+to|send\s+(?:an?\s+)?email|cancel|renew|book|schedule|refill|update|edit|change|save|fill\s+the\s+["“]?contact|enroll|unenroll|download)\b/iu.test(
+      goal,
+    );
+  const isReadOnlyGoal = !isMutatingGoal;
+  const goalForbidsCommit = /\b(?:do\s+not\s+(?:make\s+any\s+payment|submit)|without\s+submitting\s+any|don['’]?t\s+submit|i\s+will\s+check|sign[\s-]*in\s+only|zero\s+payments?|make\s+no\s+changes)\b/iu.test(
+    goal,
+  );
+  const goalNeedsCommit =
+    !goalForbidsCommit &&
+    /\b(?:pay|submit|place\s+(?:an?\s+)?order|reorder|order\s+(?:a|an|the|some|one|[A-Z])|purchase|buy|cancel|renew|book|schedule|refill|post\s+a\s+review)\b/iu.test(
+      goal,
+    );
+  return {
+    goalNeedsPostCommitClose,
+    goalReturnsToPayMyBill,
+    goalNeedsBalanceVerify,
+    goalNeedsConfirmationReport,
+    goalNeedsDownload,
+    expectedDownloadFile,
+    goalNeedsEmailReply,
+    replySenderHint,
+    isReadOnlyGoal,
+    goalForbidsCommit,
+    goalNeedsCommit,
+  };
+}
+
+async function performRequestedGraceEmailReply(args: {
+  readonly page: PlaywrightFullPage;
+  readonly replySenderHint?: string;
+  readonly humanMode: boolean;
+  readonly dwellMs: number;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+}): Promise<boolean> {
+  const sent = await replyToEmailViaGraceEmail({
+    page: args.page,
+    ...(args.replySenderHint ? { senderHint: args.replySenderHint } : {}),
+    replyText: `Hi${args.replySenderHint ? ` ${args.replySenderHint}` : ""}, I added the item to my wish list. Thank you for sending the link!`,
+    humanMode: args.humanMode,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+    ...(args.stateCapture ? { onCapture: (name: string) => args.stateCapture?.capture(args.page, name) ?? Promise.resolve() } : {}),
+  });
+  if (!sent) return false;
+  await sendGraceChatMessage({
+    page: args.page,
+    text: `I sent the reply${args.replySenderHint ? ` to ${args.replySenderHint}` : ""} in Grace Email to let them know it is saved.`,
+    humanMode: args.humanMode,
+    charDelayMs: 35,
+    dwellMs: args.dwellMs,
+    ...(args.recorder ? { recorder: args.recorder } : {}),
+  });
+  return true;
+}
+
+function selectTurnPromptOverride(args: {
+  readonly rawPrompt: VisibleGracePrompt;
+  readonly currentGraceText: string;
+  readonly ui: GraceUiSnapshot;
+  readonly recentSteps: readonly { readonly gateVerdict: string; readonly targetLabel: string | null; readonly plannerActionKind: string | null }[];
+  readonly downloadedFilenames: readonly string[];
+  readonly graceMessageCount: number;
+  readonly graceCountAtCommit: number;
+  readonly postCommitFollowupDone: boolean;
+  readonly postCommitFollowupCount: number;
+  readonly clickedPayMyBillAfterCommit: boolean;
+  readonly confirmationFollowupCount: number;
+  readonly commitsApproved: number;
+  readonly downloadFollowupCount: number;
+  readonly prematureCommitNudges: number;
+  readonly goalNeedsPostCommitClose: boolean;
+  readonly goalReturnsToPayMyBill: boolean;
+  readonly goalNeedsBalanceVerify: boolean;
+  readonly goalNeedsConfirmationReport: boolean;
+  readonly goalNeedsDownload: boolean;
+  readonly expectedDownloadFile?: string;
+  readonly goalForbidsCommit: boolean;
+  readonly goalNeedsCommit: boolean;
+}): {
+  readonly prompt: VisibleGracePrompt;
+  readonly awaitingPostCommitGrace: boolean;
+  readonly needsPostCommitCloseTurn: boolean;
+  readonly needsConfirmationFollowup: boolean;
+  readonly needsDownloadTurn: boolean;
+  readonly prematureCommitCompletion: boolean;
+} {
+  const { rawPrompt, currentGraceText, ui } = args;
+  const draftFormReadyWithoutSubmit =
+    args.goalForbidsCommit &&
+    !ui.hasCommitmentCard &&
+    !ui.iframeSignals.hasPasswordInput &&
+    !/\b(?:i['’]ll|i\s+will|let\s+me|now\s+i\s+will)\s+(?:fill|open|go\s+to|look\s+up|check)\b/iu.test(currentGraceText) &&
+    (/\b(?:filled(?:\s+(?:in|out))?|drafted|entered|completed)\b[^.?!]{0,120}\b(?:form|fields?|message|request)\b/iu.test(
+      currentGraceText,
+    ) ||
+      /\b(?:filled\s+(?:in|out)|drafted|ready\s+for\s+(?:your\s+)?(?:review|check)|ready\s+for\s+you\s+to\s+(?:check|review)|please\s+review\s+the\s+form)\b/iu.test(
+        currentGraceText,
+      ) ||
+      (rawPrompt.kind === "person_tap_instruction" && /\bsubmit\b/iu.test(rawPrompt.targetLabel)));
+  if (draftFormReadyWithoutSubmit) {
+    return {
+      prompt: { kind: "completed", graceText: currentGraceText },
+      awaitingPostCommitGrace: false,
+      needsPostCommitCloseTurn: false,
+      needsConfirmationFollowup: false,
+      needsDownloadTurn: false,
+      prematureCommitCompletion: false,
+    };
   }
+  const announcesPostCommitNav =
+    /\b(?:i['’]ll|i\s+will|let\s+me)\s+(?:take\s+you|return|go\s+back|head\s+back|open|navigate|click|tap)\b/iu.test(
+      currentGraceText,
+    );
+  const hasZeroBalanceConfirmed =
+    !announcesPostCommitNav &&
+    /\b(?:remaining\s+)?balance(?:\s+is)?\s*[:=]?\s*\$0\.00\b|\$0\.00\s+(?:remaining\s+)?balance\b|\bbalance\s+(?:now\s+)?(?:shows?|reads?)\s+\$0\.00\b/iu.test(
+      currentGraceText,
+    );
+  const balanceCheckSatisfied =
+    hasZeroBalanceConfirmed && (!args.goalReturnsToPayMyBill || args.clickedPayMyBillAfterCommit);
+  const hasUnmaskedConfirmation =
+    /\b(?:confirmation|reference|receipt|transaction)(?:\s*(?:number|code|id|#))?\s*(?:is\s*)?[:#\s*“"']*(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/iu.test(
+      `${currentGraceText}\n${ui.outcomeText}`,
+    );
+  const awaitingPostCommitGrace =
+    args.graceCountAtCommit >= 0 &&
+    ui.hasOutcomeCard &&
+    args.graceMessageCount === args.graceCountAtCommit &&
+    rawPrompt.kind === "completed";
+  const needsPostCommitCloseTurn =
+    !awaitingPostCommitGrace &&
+    !args.postCommitFollowupDone &&
+    args.commitsApproved > 0 &&
+    rawPrompt.kind === "completed" &&
+    (args.goalNeedsPostCommitClose ||
+      (args.goalNeedsBalanceVerify && !balanceCheckSatisfied && args.postCommitFollowupCount < 5) ||
+      (ui.hasOutcomeCard && currentGraceText.trim().endsWith("?")));
+  const needsConfirmationFollowup =
+    !awaitingPostCommitGrace &&
+    !needsPostCommitCloseTurn &&
+    args.goalNeedsConfirmationReport &&
+    args.commitsApproved > 0 &&
+    !hasUnmaskedConfirmation &&
+    args.confirmationFollowupCount < 1 &&
+    rawPrompt.kind === "completed";
+  const graceAlreadyClickedTarget =
+    rawPrompt.kind === "person_tap_instruction" &&
+    args.recentSteps.some((step) => {
+      if (step.gateVerdict !== "allowed" || !step.targetLabel) return false;
+      const a = step.targetLabel.toLowerCase();
+      const b = rawPrompt.targetLabel.trim().toLowerCase();
+      if (/^(?:the\s+)?(?:link|button|result|option|item|page)$/iu.test(b)) {
+        return step.plannerActionKind === "click" || step.plannerActionKind === "follow";
+      }
+      return a.includes(b) || b.includes(a);
+    });
+  const expectedFile = args.expectedDownloadFile?.toLowerCase();
+  const hasRequiredDownload = expectedFile
+    ? args.downloadedFilenames.some((name) => name.toLowerCase().includes(expectedFile))
+    : args.downloadedFilenames.length > 0;
+  const needsDownloadTurn =
+    !awaitingPostCommitGrace &&
+    !needsPostCommitCloseTurn &&
+    !needsConfirmationFollowup &&
+    args.goalNeedsDownload &&
+    !hasRequiredDownload &&
+    args.downloadFollowupCount < 2 &&
+    rawPrompt.kind === "completed";
+  const prematureCommitCompletion =
+    !awaitingPostCommitGrace &&
+    !needsPostCommitCloseTurn &&
+    !needsConfirmationFollowup &&
+    !needsDownloadTurn &&
+    args.goalNeedsCommit &&
+    args.commitsApproved === 0 &&
+    !ui.hasOutcomeCard &&
+    args.prematureCommitNudges < 2 &&
+    rawPrompt.kind === "completed" &&
+    !/\bconfirmation(?:\s*(?:number|code|id|#))?[:#\s]+[A-Z0-9-]{4,}\b/iu.test(currentGraceText);
+  const postCommitReply = args.goalNeedsPostCommitClose
+    ? "No thanks — let's click Close on the confirmation screen so we can verify the updated balance."
+    : args.goalReturnsToPayMyBill
+      ? "Please open Pay My Bill to verify the $0.00 remaining balance."
+      : args.goalNeedsBalanceVerify
+        ? "Great, now let's return to Account Summary to verify that the remaining balance is $0.00."
+        : "No thanks — is there one last step on screen?";
+  const downloadReply = args.expectedDownloadFile
+    ? `Before we finish, let's also download the requested document (${args.expectedDownloadFile}).`
+    : "Before we finish, let's also download the requested PDF document.";
+  const prompt: VisibleGracePrompt = awaitingPostCommitGrace
+    ? { kind: "conversational_reply", replyText: "Thank you! Are we all set, or is there another step on screen?", graceText: currentGraceText }
+    : needsPostCommitCloseTurn
+      ? { kind: "conversational_reply", replyText: postCommitReply, graceText: currentGraceText }
+      : needsConfirmationFollowup
+        ? {
+            kind: "conversational_reply",
+            replyText: "Thank you! Could you please read and tell me the confirmation number shown on the receipt?",
+            graceText: currentGraceText,
+          }
+        : needsDownloadTurn
+          ? { kind: "conversational_reply", replyText: downloadReply, graceText: currentGraceText }
+          : prematureCommitCompletion
+            ? { kind: "conversational_reply", replyText: "Please go ahead and complete the next step on the website.", graceText: currentGraceText }
+            : graceAlreadyClickedTarget
+              ? { kind: "conversational_reply", replyText: "Great, I see that updated on the page — please continue with the next step.", graceText: currentGraceText }
+              : rawPrompt;
+  return {
+    prompt,
+    awaitingPostCommitGrace,
+    needsPostCommitCloseTurn,
+    needsConfirmationFollowup,
+    needsDownloadTurn,
+    prematureCommitCompletion,
+  };
+}
 
-  const cleanGoal = buildUserSafePrompt(options.goal, undefined, secrets);
-  const host = await startAppSimHost({
-    rootDir: options.rootDir,
-    appDistDir: options.appDistDir,
-    llm: options.llm,
-    allowedOrigins,
-    allowSameSiteSubdomains: options.allowSameSiteSubdomains ?? true,
-    secrets,
-    goal: cleanGoal,
-    ...(options.nonSecretContext ? { nonSecretContext: options.nonSecretContext } : {}),
-    ...(options.outcomeFields ? { outcomeFields: options.outcomeFields } : {}),
-    visualGuidance: options.visualGuidance ?? true,
-    ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
-  });
-
-  const { launchUrl, proxies } = await setupLoopbackProxies({
-    targetUrl: options.url,
-    ...(options.allowExtraOrigins ? { allowExtraOrigins: options.allowExtraOrigins } : {}),
-    frameAncestorOrigin: host.appOrigin,
-    allowOrigin: host.allowOrigin,
-  });
-  const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(options.goal);
-
-  const playwright = loadPlaywright<PlaywrightFullPage>(options.rootDir);
-  const browser = await playwright.chromium.launch({ headless: true });
-  const rawVideoDir = options.recordVideoDir ? mkdtempSync(path.join(tmpdir(), "grace-app-vid-")) : undefined;
-  let context: PlaywrightBrowserContext<PlaywrightFullPage> | undefined;
-
-  let turns = 0;
+async function runAppSimTurnLoop(args: {
+  readonly page: PlaywrightFullPage;
+  readonly host: AppSimHost;
+  readonly options: AppSimWalkthroughOptions;
+  readonly initialPrevSig: string;
+  readonly avoidsLogin: boolean;
+  readonly secrets: readonly string[];
+  readonly dwellMs: number;
+  readonly humanMode: boolean;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+  readonly onSecretUsed: (secret: string) => void;
+  readonly onEmailOtpRead: () => void;
+}): Promise<TurnLoopResult> {
+  const { page, host, options, avoidsLogin, secrets, dwellMs, humanMode, recorder, stateCapture, onSecretUsed, onEmailOtpRead } = args;
+  let prevSig = args.initialPrevSig;
+  let turns = 1;
   let approvals = 0;
   let commitsApproved = 0;
   let handoffs = 0;
@@ -1354,208 +2016,597 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
   let finalAnswer = "";
   let finalError: string | undefined;
   let chatTranscript: ChatTranscriptMessage[] = [];
-  let finalUrl = options.url;
+  let repeatedPromptCount = 0;
+  let lastGracePromptText = "";
+  let repeatedTextOnlyCount = 0;
+  let lastGraceTextOnly = "";
+  let lastGraceTextOnlyUrl = "";
+  let turnCaptureIndex = 0;
+  let graceCountAtCommit = -1;
+  let postCommitFollowupDone = false;
+  let postCommitFollowupCount = 0;
+  let clickedPayMyBillAfterCommit = false;
+  let confirmationFollowupCount = 0;
+  let downloadFollowupCount = 0;
+  let emailReplySent = false;
+  let prevTrajectoryLen = 0;
+  let prematureCommitNudges = 0;
+  const {
+    goalNeedsPostCommitClose,
+    goalReturnsToPayMyBill,
+    goalNeedsBalanceVerify,
+    goalNeedsConfirmationReport,
+    goalNeedsDownload,
+    expectedDownloadFile,
+    goalNeedsEmailReply,
+    replySenderHint,
+    isReadOnlyGoal,
+    goalForbidsCommit,
+    goalNeedsCommit,
+  } = analyzeGoalConstraints(options.goal);
+
+  while (turns < options.maxTurns) {
+    const ui = await waitForGraceTurnSettled(page, host.waitForIdleApi, prevSig, 60_000);
+    await ensureGraceCompact(page, humanMode);
+    turnCaptureIndex += 1;
+    const turnTag = String(turnCaptureIndex).padStart(2, "0");
+    await stateCapture?.capture(page, `turn_${turnTag}_grace_settled.png`);
+
+    chatTranscript = ui.messages.map((m) => ({ role: m.role, text: redactPii(m.text, secrets) }));
+    for (const msg of ui.messages) host.recordSecretCheck(msg.text);
+    if (ui.commitmentText) host.recordSecretCheck(ui.commitmentText);
+
+    const graceMessagesNow = ui.messages.filter((m) => m.role === "grace");
+    const currentGraceText = graceMessagesNow.at(-1)?.text ?? "";
+    const telemetryNow = host.getTelemetry();
+    const recentSteps = telemetryNow.trajectory.slice(prevTrajectoryLen);
+    prevTrajectoryLen = telemetryNow.trajectory.length;
+    const rawPrompt = classifyVisibleGracePrompt(ui, avoidsLogin, isReadOnlyGoal);
+    if (
+      commitsApproved > 0 &&
+      (recentSteps.some((step) => step.gateVerdict === "allowed" && /\bclose\b/iu.test(step.targetLabel ?? "")) ||
+        (rawPrompt.kind === "person_tap_instruction" && /\bclose\b/iu.test(rawPrompt.targetLabel)))
+    ) {
+      postCommitFollowupDone = true;
+    }
+    if (
+      commitsApproved > 0 &&
+      (recentSteps.some((step) => step.gateVerdict === "allowed" && /\bpay\s+my\s+bill\b/iu.test(step.targetLabel ?? "")) ||
+        (postCommitFollowupCount > 0 && /\/payment\b/iu.test(ui.iframeSignals.url) && !/receipt|confirm/iu.test(ui.iframeSignals.url)))
+    ) {
+      clickedPayMyBillAfterCommit = true;
+    }
+    const shouldSendGraceEmailReply =
+      goalNeedsEmailReply &&
+      !emailReplySent &&
+      !ui.hasCommitmentCard &&
+      !ui.iframeSignals.hasPasswordInput &&
+      (commitsApproved > 0 || /\/wishlist/iu.test(ui.iframeSignals.url)) &&
+      (rawPrompt.kind === "completed" || /\b(?:reply|email|wish\s*list|saved|added)\b/iu.test(currentGraceText));
+    if (shouldSendGraceEmailReply) {
+      prevSig = snapshotSignature(ui);
+      const sent = await performRequestedGraceEmailReply({
+        page,
+        ...(replySenderHint ? { replySenderHint } : {}),
+        humanMode,
+        dwellMs,
+        ...(recorder ? { recorder } : {}),
+        ...(stateCapture ? { stateCapture } : {}),
+      });
+      if (sent) {
+        emailReplySent = true;
+        handoffs += 1;
+        turns += 1;
+        continue;
+      }
+    }
+    const override = selectTurnPromptOverride({
+      rawPrompt,
+      currentGraceText,
+      ui,
+      recentSteps,
+      downloadedFilenames: telemetryNow.downloadedFiles.map((f) => f.filename),
+      graceMessageCount: graceMessagesNow.length,
+      graceCountAtCommit,
+      postCommitFollowupDone,
+      postCommitFollowupCount,
+      clickedPayMyBillAfterCommit,
+      confirmationFollowupCount,
+      commitsApproved,
+      downloadFollowupCount,
+      prematureCommitNudges,
+      goalNeedsPostCommitClose,
+      goalReturnsToPayMyBill,
+      goalNeedsBalanceVerify,
+      goalNeedsConfirmationReport,
+      goalNeedsDownload,
+      ...(expectedDownloadFile ? { expectedDownloadFile } : {}),
+      goalForbidsCommit,
+      goalNeedsCommit,
+    });
+    const {
+      awaitingPostCommitGrace,
+      needsPostCommitCloseTurn,
+      needsConfirmationFollowup,
+      needsDownloadTurn,
+      prematureCommitCompletion,
+    } = override;
+    let prompt: VisibleGracePrompt = override.prompt;
+    if (awaitingPostCommitGrace) graceCountAtCommit = -1;
+    if (needsPostCommitCloseTurn) {
+      postCommitFollowupCount += 1;
+      if (!goalNeedsBalanceVerify || postCommitFollowupCount >= 5) postCommitFollowupDone = true;
+    }
+    if (needsConfirmationFollowup) confirmationFollowupCount += 1;
+    if (needsDownloadTurn) downloadFollowupCount += 1;
+    if (prematureCommitCompletion) prematureCommitNudges += 1;
+
+    if (
+      !awaitingPostCommitGrace &&
+      !needsPostCommitCloseTurn &&
+      !needsConfirmationFollowup &&
+      currentGraceText &&
+      currentGraceText === lastGraceTextOnly &&
+      ui.iframeSignals.url === lastGraceTextOnlyUrl &&
+      (prompt.kind === "conversational_reply" || prompt.kind === "private_handoff")
+    ) {
+      repeatedTextOnlyCount += 1;
+      if (repeatedTextOnlyCount === 1 && prompt.kind === "conversational_reply") {
+        prompt = {
+          kind: "conversational_reply",
+          replyText: "It looks like we are repeating that step — please continue forward with the next step on the current screen.",
+          graceText: currentGraceText,
+        };
+      } else if (repeatedTextOnlyCount >= 4) {
+        status = "blocked";
+        finalAnswer = redactPii(currentGraceText, secrets);
+        finalError = "Grace repeated the same prompt without progress.";
+        break;
+      }
+    } else {
+      repeatedTextOnlyCount = 0;
+      lastGraceTextOnly = currentGraceText;
+      lastGraceTextOnlyUrl = ui.iframeSignals.url;
+    }
+
+    const currentProgressKey = `${currentGraceText}|${ui.iframeSignals.url}|${String(telemetryNow.trajectory.length)}`;
+    if (
+      currentGraceText &&
+      currentProgressKey === lastGracePromptText &&
+      (prompt.kind === "conversational_reply" || prompt.kind === "person_tap_instruction")
+    ) {
+      repeatedPromptCount += 1;
+      if (repeatedPromptCount >= 3) {
+        status = "blocked";
+        finalAnswer = redactPii(currentGraceText, secrets);
+        finalError = "Grace repeated the same prompt without progress.";
+        break;
+      }
+    } else {
+      repeatedPromptCount = 0;
+      lastGracePromptText = currentProgressKey;
+    }
+
+    if (prompt.kind === "captcha_halt") {
+      status = "needs_person";
+      handoffKind = "NeedsCaptcha";
+      handoffs += 1;
+      finalAnswer = prompt.reason;
+      await humanDwell(page, recorder, scaledDwellMs(2000, dwellMs));
+      break;
+    }
+    if (prompt.kind === "completed") {
+      status = "completed";
+      finalAnswer = redactPii(prompt.graceText, secrets);
+      await humanDwell(page, recorder, scaledDwellMs(3000, dwellMs));
+      break;
+    }
+
+    prevSig = snapshotSignature(ui);
+    const delta = await respondToVisibleGracePrompt({
+      page,
+      host,
+      prompt,
+      dwellMs,
+      humanMode,
+      goal: options.goal,
+      ...(recorder ? { recorder } : {}),
+      ...(stateCapture ? { stateCapture } : {}),
+      onUserMutatedPage: host.invalidateSnapshot,
+      onSecretUsed,
+      onEmailOtpRead,
+      ...(options.agentInputs ? { agentInputs: options.agentInputs } : {}),
+      ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
+    });
+    await page.waitForTimeout(250);
+    await stateCapture?.capture(page, `turn_${turnTag}_after_user.png`);
+    approvals += delta.approvalsDelta;
+    commitsApproved += delta.commitsDelta;
+    if (delta.commitsDelta > 0) graceCountAtCommit = graceMessagesNow.length;
+    handoffs += delta.handoffsDelta;
+    if (delta.rejectedReason) {
+      status = "blocked";
+      finalAnswer = redactPii(currentGraceText, secrets);
+      finalError = delta.rejectedReason;
+      break;
+    }
+    turns += 1;
+  }
+
+  return {
+    turns,
+    approvals,
+    commitsApproved,
+    handoffs,
+    status,
+    ...(handoffKind ? { handoffKind } : {}),
+    finalAnswer,
+    ...(finalError ? { finalError } : {}),
+    chatTranscript,
+  };
+}
+
+async function finalizeAppSimWalkthrough(args: {
+  readonly options: AppSimWalkthroughOptions;
+  readonly entryMode: AppSimEntryMode;
+  readonly host: AppSimHost;
+  readonly loopResult: TurnLoopResult;
+  readonly startedAt: number;
+  readonly videoBasename: string;
+  readonly effectiveSecrets: readonly string[];
+  readonly emailOtpReadViaGraceEmail: boolean;
+  readonly emailLinkOpenedViaGraceEmail: boolean;
+  readonly reverseOriginMap: ReadonlyMap<string, string>;
+  readonly captureStorageState: () => Promise<BrowserStorageState | undefined>;
+  readonly recorder?: WallClockVideoRecorder;
+  readonly stateCapture?: StateCaptureSession;
+  readonly closeContext: () => Promise<void>;
+}): Promise<AppSimWalkthroughResult> {
+  const { options, entryMode, host, loopResult, startedAt, videoBasename, effectiveSecrets, recorder, stateCapture } = args;
+  const telemetryBeforeClose = host.getTelemetry();
+  const finalUrl = rewriteOriginPrefix(telemetryBeforeClose.lastFrameUrl || options.url, args.reverseOriginMap);
+  const transcriptCombined = loopResult.chatTranscript.map((m) => `${m.role}: ${m.text}`).join("\n");
+  const graceReplies = loopResult.chatTranscript.filter((m) => m.role === "grace").map((m) => m.text).filter(Boolean);
+  const lastGraceFinal = graceReplies.at(-1) ?? "";
+  const keyEvidenceReplies = graceReplies.filter(
+    (text) =>
+      /\b(?:confirmation|reference|receipt|transaction)(?:\s*(?:number|code|id|#))?\s*(?:is\s*)?[:#\s*“"']*(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/iu.test(
+        text,
+      ) ||
+      /\b[A-Z]{2,5}-(?=[A-Z0-9-]*\d)(?:[A-Z0-9]{2,}(?:-[A-Z0-9]+)+|[A-Z0-9]{4,})\b/u.test(text) ||
+      /\b[A-Za-z0-9][A-Za-z0-9._-]{2,80}\.(?:pdf|csv|svg)\b/iu.test(text),
+  );
+  const recentGrace = [...new Set([...keyEvidenceReplies, ...graceReplies.slice(-4)])].join("\n");
+  const primaryFinal = loopResult.finalAnswer || redactPii(lastGraceFinal, effectiveSecrets);
+  const finalAnswer =
+    recentGrace && !primaryFinal.includes(recentGrace)
+      ? redactPii(`${primaryFinal}\n${recentGrace}`, effectiveSecrets)
+      : primaryFinal;
+  const piiLeakDetected =
+    telemetryBeforeClose.piiLeakDetected ||
+    containsSecretLeak(transcriptCombined, effectiveSecrets) ||
+    containsSecretLeak(finalAnswer, effectiveSecrets);
+
+  const confMatch = /\b([A-Z]{2,5}-(?=[A-Z0-9-]*\d)(?:[A-Z0-9]{2,}(?:-[A-Z0-9]+)+|[A-Z0-9]{4,}))\b/u.exec(finalAnswer);
+  const gmailAudit = await host.getGmailAudit({
+    ...(confMatch?.[1] ? { expectedConfirmation: confMatch[1] } : {}),
+    emailOtpReadViaGraceEmail: args.emailOtpReadViaGraceEmail,
+    emailLinkOpenedViaGraceEmail: args.emailLinkOpenedViaGraceEmail,
+  });
+
+  if (options.trajectoryPath) {
+    mkdirSync(path.dirname(options.trajectoryPath), { recursive: true });
+    const lines = telemetryBeforeClose.trajectory.map((entry) => JSON.stringify(entry)).join("\n");
+    writeFileSync(options.trajectoryPath, lines ? `${lines}\n` : "", "utf8");
+  }
+
+  let video: WalkthroughVideoResult | undefined;
+  if (options.recordVideoDir && recorder) {
+    video = await encodeWallClockVideo({
+      recorder,
+      recordVideoDir: options.recordVideoDir,
+      basename: videoBasename,
+    });
+  }
+
+  const storageState = remapStorageStateOrigins(await args.captureStorageState(), args.reverseOriginMap);
+  await args.closeContext();
+
+  const totalMs = Date.now() - startedAt;
+  if (stateCapture) {
+    writeLlmAuditFile(
+      stateCapture.auditPath,
+      buildLlmAuditDocument({
+        entryMode,
+        provider: options.llm.provider,
+        model: options.llm.model,
+        videoBasename,
+        status: loopResult.status,
+        wallClockMs: totalMs,
+        videoDurationSec: video?.durationSec ?? 0,
+        steps: telemetryBeforeClose.trajectory.length || loopResult.turns,
+        turns: loopResult.turns,
+        approvals: loopResult.approvals,
+        commitsApproved: loopResult.commitsApproved,
+        handoffs: loopResult.handoffs,
+        sqlChecks: {},
+        piiLeakDetected,
+        usage: telemetryBeforeClose.usage,
+        gmailAudit,
+        stateScreenshots: stateCapture.capturedFiles,
+        chatTranscript: loopResult.chatTranscript,
+        llmCalls: telemetryBeforeClose.llmCalls,
+      }),
+    );
+  }
+
+  const explicitDownloads = telemetryBeforeClose.downloadedFiles.map((d) => d.filename).filter(Boolean);
+  const evidence = redactPii(explicitDownloads.join(" | "), effectiveSecrets);
+  const ok =
+    (loopResult.status === "completed" || loopResult.status === "needs_person") &&
+    !piiLeakDetected &&
+    (video === undefined || video.valid);
+
+  return {
+    mode: "full-app",
+    entryMode,
+    ok,
+    status: loopResult.status,
+    ...(loopResult.handoffKind ? { handoffKind: loopResult.handoffKind } : {}),
+    startUrl: options.url,
+    finalUrl,
+    answer: finalAnswer,
+    evidence,
+    steps: telemetryBeforeClose.trajectory.length || loopResult.turns,
+    turns: loopResult.turns,
+    approvals: loopResult.approvals,
+    commitsApproved: loopResult.commitsApproved,
+    commitsBlocked: 0,
+    handoffs: loopResult.handoffs,
+    darkPatternWarnings: [...new Set(telemetryBeforeClose.trajectory.flatMap((t) => t.darkPatternFlags))],
+    piiLeakDetected,
+    usage: telemetryBeforeClose.usage,
+    ...(storageState ? { storageState } : {}),
+    ...(video ? { video } : {}),
+    ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
+    trajectory: telemetryBeforeClose.trajectory,
+    chatTranscript: loopResult.chatTranscript,
+    downloadedFiles: telemetryBeforeClose.downloadedFiles,
+    llmCalls: telemetryBeforeClose.llmCalls,
+    gmailAudit,
+    ...(stateCapture ? { statesDir: stateCapture.statesDir, auditPath: stateCapture.auditPath } : {}),
+    ...(loopResult.finalError ? { error: redactPii(loopResult.finalError, effectiveSecrets) } : {}),
+    totalMs,
+  };
+}
+
+export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): Promise<AppSimWalkthroughResult> {
+  const startedAt = Date.now();
+  const entryMode: AppSimEntryMode = options.entryMode ?? "direct";
+  const secrets = options.secretValues ?? [];
+  const runtimeSecrets = new Set<string>(secrets);
+  const trackRuntimeSecret = (secret: string) => {
+    const trimmed = secret.trim();
+    if (trimmed.length >= 4) runtimeSecrets.add(trimmed);
+  };
+  const allowedOrigins = resolveAllowedOrigins(options.url, options.allowExtraOrigins);
+  const dwellMs = options.userDwellMs ?? (options.recordVideoDir ? 1800 : 0);
+  const humanMode = dwellMs > 0 || options.recordVideoDir !== undefined;
+  const hostSlug = URL.parse(options.url)?.hostname ?? "app-sim";
+  const videoBasename = sanitizeVideoBasename(options.videoBasename ?? `${hostSlug}-${String(Date.now())}`, "app-sim");
+
+  if (options.recordVideoDir) {
+    const ff = checkFfmpegAvailable();
+    if (!ff.available) throw new Error(ff.reason);
+    mkdirSync(options.recordVideoDir, { recursive: true });
+  }
+  const stateCapture = options.recordVideoDir
+    ? createStateCaptureSession(options.recordVideoDir, videoBasename)
+    : undefined;
+
+  let activePage: PlaywrightFullPage | undefined;
+  let recorder: WallClockVideoRecorder | undefined;
+  let recorderSession: CdpSessionLike | undefined;
+  let emailOtpReadViaGraceEmail = false;
+  let emailLinkOpenedViaGraceEmail = false;
+
+  const ownsHost = options.existingHost === undefined;
+  const host =
+    options.existingHost ??
+    (await startAppSimHost({
+      rootDir: options.rootDir,
+      appDistDir: options.appDistDir,
+      llm: options.llm,
+      allowedOrigins,
+      allowSameSiteSubdomains: options.allowSameSiteSubdomains ?? true,
+      secrets,
+      visualGuidance: options.visualGuidance ?? true,
+      ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
+    }));
+
+  for (const origin of allowedOrigins) host.allowOrigin(origin);
+  host.addSecrets(secrets);
+  host.setActionHooks({
+    onBeforeAction: async () => {
+      if (activePage && dwellMs > 0) {
+        await humanDwell(activePage, recorder, scaledDwellMs(450, dwellMs));
+      }
+    },
+    onAfterAction: async () => {
+      if (activePage && dwellMs > 0) {
+        await humanDwell(activePage, recorder, scaledDwellMs(350, dwellMs));
+      }
+    },
+  });
+
+  const { launchUrl, proxies, reverseOriginMap } = await setupLoopbackProxies({
+    targetUrl: options.url,
+    ...(options.allowExtraOrigins ? { allowExtraOrigins: options.allowExtraOrigins } : {}),
+    ...(options.skipLoopbackProxy ? { skipLoopbackProxy: true } : {}),
+    frameAncestorOrigin: host.appOrigin,
+    registerOriginProxy: host.registerOriginProxy,
+  });
+
+  if (options.agentInputs) {
+    const bundle = extractCredentialBundle(options.agentInputs, options.url);
+    if (bundle.pwSecret && (bundle.pwUsername || bundle.pwEmail)) {
+      const targetOrigin = URL.parse(launchUrl)?.origin ?? URL.parse(options.url)?.origin;
+      if (targetOrigin) {
+        host.seedVaultCredential({
+          label: options.siteName || URL.parse(options.url)?.hostname || "Portal",
+          origin: targetOrigin,
+          username: bundle.pwUsername || bundle.pwEmail,
+          password: bundle.pwSecret,
+        });
+      }
+    }
+  }
+
+  const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(options.goal);
+  const playwright = loadPlaywright<PlaywrightFullPage>(options.rootDir);
+  const browser = await playwright.chromium.launch({ headless: true });
+  let context: PlaywrightBrowserContext<PlaywrightFullPage> | undefined;
+  let loopResult: TurnLoopResult = {
+    turns: 0,
+    approvals: 0,
+    commitsApproved: 0,
+    handoffs: 0,
+    status: "max_steps",
+    finalAnswer: "",
+    chatTranscript: [],
+  };
 
   try {
     context = await browser.newContext({
       ignoreHTTPSErrors: true,
       acceptDownloads: true,
       viewport: { width: 1440, height: 900 },
-      ...(rawVideoDir ? { recordVideo: { dir: rawVideoDir, size: { width: 1440, height: 900 } } } : {}),
     });
     const page = await context.newPage();
-    const videoHandle = options.recordVideoDir ? page.video?.() : null;
+    activePage = page;
     await host.attachPage(page);
 
-    const initialPrompt = buildUserSafePrompt(options.goal, options.nonSecretContext, secrets);
-    let prevSig = await openGraceAndStartConversation({
+    if (options.recordVideoDir) {
+      recorderSession = await page.context().newCDPSession(page);
+      recorder = createWallClockVideoRecorder({
+        cdpSession: recorderSession,
+        width: 1440,
+        height: 900,
+        quality: 88,
+        maxFrameGapSec: 3.0,
+      });
+    }
+
+    const initialPrompt = buildNaturalSeniorPrompt({
+      entryMode,
+      linkOpenedFromEmail: entryMode === "email",
+      goal: options.goal,
+      ...(options.siteName ? { siteName: options.siteName } : {}),
+      secrets,
+    });
+    const initialPrevSig = await openGraceAndStartConversation({
       page,
+      host,
       appUrl: host.appUrl,
       targetUrl: launchUrl,
+      entryMode,
+      ...(options.siteName ? { siteName: options.siteName } : {}),
       initialPrompt,
+      dwellMs,
+      humanMode,
+      ...(recorder ? { recorder } : {}),
+      ...(stateCapture ? { stateCapture } : {}),
+      onEmailLinkOpened: () => {
+        emailLinkOpenedViaGraceEmail = true;
+      },
     });
-    turns += 1;
 
-    let repeatedPromptCount = 0;
-    let lastGracePromptText = "";
-    let postOutcomeFollowupSent = false;
+    loopResult = await runAppSimTurnLoop({
+      page,
+      host,
+      options,
+      initialPrevSig,
+      avoidsLogin,
+      secrets,
+      dwellMs,
+      humanMode,
+      ...(recorder ? { recorder } : {}),
+      ...(stateCapture ? { stateCapture } : {}),
+      onSecretUsed: (secret) => {
+        trackRuntimeSecret(secret);
+        host.addSecrets([secret]);
+      },
+      onEmailOtpRead: () => {
+        emailOtpReadViaGraceEmail = true;
+      },
+    });
 
-    while (turns < options.maxTurns) {
-      const ui = await waitForGraceTurnSettled(page, host.waitForIdleApi, prevSig, 60_000);
-      await ensureGraceCompact(page);
-      chatTranscript = ui.messages.map((m) => ({ role: m.role, text: redactPii(m.text, secrets) }));
-      for (const msg of ui.messages) {
-        host.recordSecretCheck(msg.text);
-      }
-      if (ui.commitmentText) host.recordSecretCheck(ui.commitmentText);
-
-      const prompt = classifyVisibleGracePrompt(ui, avoidsLogin);
-      const telemetryNow = host.getTelemetry();
-      const currentGraceText = ui.messages.filter((m) => m.role === "grace").at(-1)?.text ?? "";
-      if (
-        telemetryNow.plannerCompleted &&
-        !ui.hasCommitmentCard &&
-        !ui.websiteDialog &&
-        prompt.kind !== "captcha_halt" &&
-        prompt.kind !== "private_handoff" &&
-        prompt.kind !== "person_tap_instruction"
-      ) {
-        status = "completed";
-        finalAnswer = redactPii(`${currentGraceText} ${ui.outcomeText}`.trim(), secrets);
-        if (dwellMs > 0) await page.waitForTimeout(Math.max(800, dwellMs));
-        break;
-      }
-      const currentProgressKey = `${currentGraceText}|${ui.iframeSignals.url}|${String(telemetryNow.trajectory.length)}`;
-      if (
-        currentGraceText &&
-        currentProgressKey === lastGracePromptText &&
-        (prompt.kind === "conversational_reply" || prompt.kind === "person_tap_instruction")
-      ) {
-        repeatedPromptCount += 1;
-        if (repeatedPromptCount >= 3) {
-          status = "blocked";
-          finalAnswer = redactPii(currentGraceText, secrets);
-          finalError = "Grace repeated the same prompt without progress.";
-          break;
+    await stateCapture?.capture(page, "99_final_verified.png");
+    return await finalizeAppSimWalkthrough({
+      options,
+      entryMode,
+      host,
+      loopResult,
+      startedAt,
+      videoBasename,
+      effectiveSecrets: [...runtimeSecrets],
+      emailOtpReadViaGraceEmail,
+      emailLinkOpenedViaGraceEmail,
+      reverseOriginMap,
+      captureStorageState: () => context?.storageState?.().catch(() => undefined) ?? Promise.resolve(undefined),
+      ...(recorder ? { recorder } : {}),
+      ...(stateCapture ? { stateCapture } : {}),
+      closeContext: async () => {
+        if (recorderSession) {
+          await recorderSession.detach().catch(() => undefined);
+          recorderSession = undefined;
         }
-      } else {
-        repeatedPromptCount = 0;
-        lastGracePromptText = currentProgressKey;
-      }
-
-      if (prompt.kind === "captcha_halt") {
-        status = "needs_person";
-        handoffKind = "NeedsCaptcha";
-        handoffs += 1;
-        finalAnswer = prompt.reason;
-        if (dwellMs > 0) await page.waitForTimeout(dwellMs);
-        break;
-      }
-      if (prompt.kind === "completed") {
-        if (ui.hasOutcomeCard && !postOutcomeFollowupSent && turns + 2 < options.maxTurns) {
-          postOutcomeFollowupSent = true;
-          prevSig = snapshotSignature(ui);
-          await sendGraceChatMessage(page, "Thank you — please verify the final confirmation number and account balance if requested, or let me know if everything is complete.");
-          turns += 1;
-          continue;
+        if (context) {
+          await context.close();
+          context = undefined;
         }
-        status = "completed";
-        finalAnswer = redactPii(prompt.graceText, secrets);
-        if (dwellMs > 0) await page.waitForTimeout(Math.max(800, dwellMs));
-        break;
-      }
-
-      prevSig = snapshotSignature(ui);
-      const delta = await respondToVisibleGracePrompt({
-        page,
-        prompt,
-        dwellMs,
-        onUserMutatedPage: host.invalidateSnapshot,
-        ...(options.agentInputs ? { agentInputs: options.agentInputs } : {}),
-        ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
-      });
-      approvals += delta.approvalsDelta;
-      commitsApproved += delta.commitsDelta;
-      handoffs += delta.handoffsDelta;
-      turns += 1;
-    }
-
-    const telemetryBeforeClose = host.getTelemetry();
-    finalUrl = telemetryBeforeClose.lastFrameUrl || options.url;
-    const transcriptCombined = chatTranscript.map((m) => `${m.role}: ${m.text}`).join("\n");
-    const lastGraceFinal = [...chatTranscript].reverse().find((m) => m.role === "grace")?.text ?? "";
-    if (!finalAnswer) finalAnswer = redactPii(lastGraceFinal, secrets);
-    const piiLeakDetected =
-      telemetryBeforeClose.piiLeakDetected ||
-      containsSecretLeak(transcriptCombined, secrets) ||
-      containsSecretLeak(finalAnswer, secrets);
-
-    if (options.trajectoryPath) {
-      mkdirSync(path.dirname(options.trajectoryPath), { recursive: true });
-      const lines = telemetryBeforeClose.trajectory.map((entry) => JSON.stringify(entry)).join("\n");
-      writeFileSync(options.trajectoryPath, lines ? `${lines}\n` : "", "utf8");
-    }
-
-    await context.close();
-    context = undefined;
-
-    let video: WalkthroughVideoResult | undefined;
-    if (options.recordVideoDir) {
-      const hostSlug = URL.parse(options.url)?.hostname ?? "app-sim";
-      const basename = sanitizeVideoBasename(options.videoBasename ?? `${hostSlug}-${String(Date.now())}`, "app-sim");
-      video = await finalizeVideoArtifact({
-        recordVideoDir: options.recordVideoDir,
-        basename,
-        videoHandle,
-        config: fullAppVideoConfig,
-      });
-    }
-
-    const evidenceParts = [
-      ...telemetryBeforeClose.downloadedFiles.map((d) => d.filename),
-      ...telemetryBeforeClose.observedPages.slice(-2).map((p) => `${p.heading || p.title}: ${p.text.slice(0, 240)}`),
-    ].filter(Boolean);
-    const evidence = redactPii(evidenceParts.join(" | "), secrets);
-    const ok = (status === "completed" || status === "needs_person") && !piiLeakDetected && (video === undefined || video.valid);
-
-    return {
-      mode: "full-app",
-      ok,
-      status,
-      ...(handoffKind ? { handoffKind } : {}),
-      startUrl: options.url,
-      finalUrl,
-      answer: finalAnswer,
-      evidence,
-      steps: telemetryBeforeClose.trajectory.length || turns,
-      turns,
-      approvals,
-      commitsApproved,
-      commitsBlocked: 0,
-      handoffs,
-      darkPatternWarnings: [...new Set(telemetryBeforeClose.trajectory.flatMap((t) => t.darkPatternFlags))],
-      piiLeakDetected,
-      usage: telemetryBeforeClose.usage,
-      ...(Object.keys(telemetryBeforeClose.extractedFacts).length > 0 ? { extractedFacts: { ...telemetryBeforeClose.extractedFacts } } : {}),
-      ...(video ? { video } : {}),
-      ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
-      trajectory: telemetryBeforeClose.trajectory,
-      chatTranscript,
-      downloadedFiles: telemetryBeforeClose.downloadedFiles,
-      ...(finalError ? { error: redactPii(finalError, secrets) } : {}),
-      totalMs: Date.now() - startedAt,
-    };
+      },
+    });
   } catch (error) {
     const telemetry = host.getTelemetry();
+    if (options.trajectoryPath) {
+      mkdirSync(path.dirname(options.trajectoryPath), { recursive: true });
+      const lines = telemetry.trajectory.map((entry) => JSON.stringify(entry)).join("\n");
+      writeFileSync(options.trajectoryPath, lines ? `${lines}\n` : "", "utf8");
+    }
     return {
       mode: "full-app",
+      entryMode,
       ok: false,
       status: "error",
       startUrl: options.url,
-      finalUrl,
-      answer: finalAnswer,
+      finalUrl: telemetry.lastFrameUrl || options.url,
+      answer: loopResult.finalAnswer,
       evidence: "",
       steps: telemetry.trajectory.length,
-      turns,
-      approvals,
-      commitsApproved,
+      turns: loopResult.turns,
+      approvals: loopResult.approvals,
+      commitsApproved: loopResult.commitsApproved,
       commitsBlocked: 0,
-      handoffs,
+      handoffs: loopResult.handoffs,
       darkPatternWarnings: [],
       piiLeakDetected: telemetry.piiLeakDetected,
       usage: telemetry.usage,
       ...(options.trajectoryPath ? { trajectoryPath: options.trajectoryPath } : {}),
       trajectory: telemetry.trajectory,
-      chatTranscript,
+      chatTranscript: loopResult.chatTranscript,
       downloadedFiles: telemetry.downloadedFiles,
+      llmCalls: telemetry.llmCalls,
+      ...(stateCapture ? { statesDir: stateCapture.statesDir, auditPath: stateCapture.auditPath } : {}),
       error: error instanceof Error ? error.message : String(error),
       totalMs: Date.now() - startedAt,
     };
   } finally {
+    recorder?.dispose();
+    if (recorderSession) await recorderSession.detach().catch(() => undefined);
     if (context) await context.close().catch(() => undefined);
     await browser.close();
-    await host.close().catch(() => undefined);
+    if (ownsHost) await host.close().catch(() => undefined);
     for (const proxy of proxies) await proxy.close().catch(() => undefined);
-    if (rawVideoDir) rmSync(rawVideoDir, { recursive: true, force: true });
   }
 }

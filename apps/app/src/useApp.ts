@@ -4,9 +4,10 @@ import { createContext, createElement, type ReactNode, use, useMemo, useState, u
 import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/app__accounts.ts";
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
+import { sentBy } from "./actors.auth.vibe";
 import { type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
-import type { Event as MailEvent } from "../gen/app__email.effect.vibe";
+import type { Event as MailEvent, MessageTarget } from "../gen/app__email.effect.vibe";
 import type { Files as LibraryFiles, SavedFile } from "../gen/app__files.effect.vibe";
 import { Library } from "./files.vibe";
 import { GuidedRecovery } from "./guidedRecovery.vibe";
@@ -33,6 +34,7 @@ import { ManagedReads, type HomeCards, type ManagedSnapshot } from "./managedRea
 import type { AccountActions } from "./graceAccount.vibe";
 import { ReplyControls, type ReplyOffer } from "./replyControls.vibe";
 import { SpeechActions, type Heard, type Spoken, type WakeStatus } from "./graceSpeech.vibe";
+import { Updates, type UpdateView } from "./updates.vibe";
 import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
 import { Passwords } from "./passwords.vibe";
@@ -47,16 +49,23 @@ import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { PageHost } from "./page.vibe";
-import { Walkthrough } from "./walkthrough.vibe";
+import type { PriorReport } from "../gen/app__commitment.ts";
+import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
+import { type GraceHand, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
+import { SavedDetailsService } from "./savedDetails.vibe";
+import type { SavedDetails } from "../gen/app__savedDetails.ts";
+import type { SetupOnboarding } from "./setupOnboarding.vibe";
+import type { Handoffs } from "./handoffs.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
-import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
-import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
+import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
+import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
+export const NoticeLayerContext = createContext<HTMLElement | null>(null);
 
 export function useRuntime(): Runtime {
   const runtime = use(RuntimeContext);
@@ -257,9 +266,13 @@ const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => rea
 const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => SubscriptionRef.changes(passwords.autofillSetupAvailable)));
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
+const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
+const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
+const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
+const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
 const setupStores = new WeakMap<Runtime, ValueStore<SetupState | undefined>>();
@@ -275,9 +288,13 @@ const fileLibraryHomeStores = new WeakMap<Runtime, ValueStore<FileHome | undefin
 const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
+const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
+const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
+const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
+const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
@@ -298,12 +315,33 @@ function wakeStatusStoreFor(runtime: Runtime) {
   return createReadStreamStore(wakeStatusStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))), wakeStatusChanges);
 }
 
+function updatesViewStoreFor(runtime: Runtime) {
+  return createReadStreamStore(updatesViewStores, runtime, () => runtime.runSync(Effect.flatMap(Updates, (service) => SubscriptionRef.get(service.view))), updatesViewChanges);
+}
+
 function heardStoreFor(runtime: Runtime) {
   return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
 }
 
 function spokenStoreFor(runtime: Runtime) {
   return createReadStreamStore(spokenStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.spoken))), spokenChanges);
+}
+
+function savedDetailsStoreFor(runtime: Runtime) {
+  return createReadStreamStore(savedDetailsStores, runtime, () => runtime.runSync(Effect.flatMap(SavedDetailsService, (details) => details.get())), savedDetailsChanges);
+}
+
+export function useSavedDetails(): SavedDetails {
+  const store = savedDetailsStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function currentPageLayer(runtime: Runtime): PageLayer {
+  return runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
+}
+
+export function leaveFullscreenPage(runtime: Runtime): Promise<unknown> {
+  return runtime.runPromiseExit(Effect.flatMap(Effect.service(PageLayers), (m) => m.send({ type: "leaveFullscreen" })));
 }
 
 function fileLibraryStoreFor(runtime: Runtime) {
@@ -320,6 +358,14 @@ function managedReadsStoreFor(runtime: Runtime) {
 
 function managedHomeStoreFor(runtime: Runtime) {
   return createReadStreamStore(managedHomeStores, runtime, () => runtime.runSync(Effect.flatMap(ManagedReads, (managed) => managed.homeCards())), managedHomeChanges);
+}
+
+function graceHandStoreFor(runtime: Runtime) {
+  return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
+}
+
+function walkthroughPrepStoreFor(runtime: Runtime) {
+  return createReadStreamStore(walkthroughPrepStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.prepState())), walkthroughPrepChanges);
 }
 
 function replyOfferStoreFor(runtime: Runtime) {
@@ -366,11 +412,13 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
     instances,
     libraryFiles,
     wakeStatus,
+    updatesView,
     fileSnapshot,
     fileHome,
     managedSnapshot,
     managedHome,
     replyOffer,
+    details,
   ] = await runtime.runPromise(
     Effect.all([
       Effect.flatMap(Effect.service(Workspaces), (m) => m.get()),
@@ -385,11 +433,13 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
       Effect.service(Instances),
       Effect.flatMap(Library, (library) => library.get()),
       Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus)),
+      Effect.flatMap(Updates, (service) => SubscriptionRef.get(service.view)),
       Effect.flatMap(FileLibrary, (files) => files.get()),
       Effect.flatMap(FileLibrary, (files) => files.getHome()),
       Effect.flatMap(ManagedReads, (reads) => reads.get()),
       Effect.flatMap(ManagedReads, (reads) => reads.homeCards()),
       Effect.flatMap(ReplyControls, (controls) => controls.get()),
+      Effect.flatMap(SavedDetailsService, (svc) => svc.get()),
     ]),
   );
   pageHostCache.set(runtime, pageHost);
@@ -405,11 +455,13 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   accountsStoreFor(runtime).seed(accounts);
   filesStoreFor(runtime).seed(libraryFiles);
   wakeStatusStoreFor(runtime).seed(wakeStatus);
+  updatesViewStoreFor(runtime).seed(updatesView);
   fileLibraryStoreFor(runtime).seed(fileSnapshot);
   fileLibraryHomeStoreFor(runtime).seed(fileHome);
   managedReadsStoreFor(runtime).seed(managedSnapshot);
   managedHomeStoreFor(runtime).seed(managedHome);
   replyOfferStoreFor(runtime).seed(replyOffer);
+  savedDetailsStoreFor(runtime).seed(details);
   primedRuntimes.add(runtime);
 }
 
@@ -553,6 +605,14 @@ type WorkspaceActions = {
   readonly continueWalkthrough: () => Promise<boolean>;
   readonly approveWalkthroughCommitment: () => Promise<boolean>;
   readonly declineWalkthroughCommitment: () => Promise<boolean>;
+  readonly observeCommitmentTap: () => Promise<boolean>;
+  readonly reconcilePriorCommitment: (prior: PriorReport) => Promise<boolean>;
+  readonly completeWalkthrough: (evidence: string) => Promise<boolean>;
+  readonly confirmPrepFacts: () => Promise<boolean>;
+  readonly disputePrepFacts: () => Promise<boolean>;
+  readonly choosePrepTerms: (terms: ValidatedTerms, clashConsent?: ClashConsent) => Promise<boolean>;
+  readonly decidePrepFill: (fillBy: FillBy) => Promise<boolean>;
+  readonly adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => Promise<boolean>;
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
   readonly privateHistory: (tab: number) => ReturnType<typeof historyFor>;
@@ -570,7 +630,7 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
   if (known) return known;
   const current = () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (m) => m.get()));
   const sendRaw = (event: Event, by: WorkspaceActor) =>
-    runtime.runPromiseExit(Workspaces.use((machine) => machine.send(event, by)));
+    runtime.runPromiseExit(Workspaces.use((machine) => machine.send(event, sentBy(by))));
   const send = async (event: Event, by: WorkspaceActor = "Person") => {
     if (event.type === "openGrace") await runtime.runPromise(Effect.flatMap(Effect.service(GuidedRecovery), (r) => r.beforeOpen()));
     if (event.type === "abandonTask" && by === "Person") {
@@ -598,6 +658,14 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
     approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.approveCommitment())),
     declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.declineCommitment())),
+    observeCommitmentTap: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.observeCommitmentTap())),
+    reconcilePriorCommitment: (prior: PriorReport) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.reconcilePriorCommitment(prior))),
+    completeWalkthrough: (evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.complete(evidence))),
+    confirmPrepFacts: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.confirmPrepFacts())),
+    disputePrepFacts: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.disputePrepFacts())),
+    choosePrepTerms: (terms: ValidatedTerms, clashConsent?: ClashConsent) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.choosePrepTerms(terms, clashConsent))),
+    decidePrepFill: (fillBy: FillBy) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.decidePrepFill(fillBy))),
+    adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.adoptPrepFormChoice(proposal, evidence))),
     checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
     privateHistory: (tab: number) => runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (layer) => Effect.map(layer.get(), (state) => historyFor(state, tab)))),
@@ -640,6 +708,14 @@ export function useWorkspace() {
       continueWalkthrough: actions.continueWalkthrough,
       approveWalkthroughCommitment: actions.approveWalkthroughCommitment,
       declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
+      observeCommitmentTap: actions.observeCommitmentTap,
+      reconcilePriorCommitment: actions.reconcilePriorCommitment,
+      completeWalkthrough: actions.completeWalkthrough,
+      confirmPrepFacts: actions.confirmPrepFacts,
+      disputePrepFacts: actions.disputePrepFacts,
+      choosePrepTerms: actions.choosePrepTerms,
+      decidePrepFill: actions.decidePrepFill,
+      adoptPrepFormChoice: actions.adoptPrepFormChoice,
       checkCommitmentOutcome: actions.checkCommitmentOutcome,
       retryCommitmentSave: actions.retryCommitmentSave,
       privateHistory: actions.privateHistory,
@@ -691,7 +767,7 @@ export function useAccounts() {
   return useMemo(() => ({
     accounts,
     can: (event: AccountEvent) => can(event, "AccountPerson"),
-    send: (event: AccountEvent) => send(event, "AccountPerson"),
+    send: (event: AccountEvent) => send(event, sentBy("AccountPerson")),
   }), [accounts, can, send]);
 }
 
@@ -722,7 +798,7 @@ export function useProposal() {
   return useMemo(() => ({
     proposal,
     can: (event: ProposalEvent) => can(event, "Person"),
-    send: (event: ProposalEvent) => send(event, "Person"),
+    send: (event: ProposalEvent) => send(event, sentBy("Person")),
   }), [proposal, can, send]);
 }
 
@@ -786,6 +862,11 @@ export function useWakeStatus(): WakeStatus {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useUpdates(): UpdateView {
+  const store = updatesViewStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useHeard(): Heard {
   const store = heardStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -829,6 +910,16 @@ export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useGraceHand(): GraceHand | undefined {
+  const store = graceHandStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useWalkthroughPrep(): Prep {
+  const store = walkthroughPrepStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useReplyControlsSnapshot(): ReplyOffer | undefined {
   const store = replyOfferStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -852,7 +943,7 @@ function useMailbox(id: number) {
     id,
     state,
     can: (event: MailEvent) => can(event, "MailUser"),
-    send: (event: MailEvent) => send(event, "MailUser"),
+    send: (event: MailEvent) => send(event, sentBy("MailUser")),
   }, [id, state, can, send]);
 }
 
@@ -863,7 +954,7 @@ function useCalendar(key: number) {
     key,
     state,
     can: (event: CalendarEvent) => can(event, "ViewUser"),
-    send: (event: CalendarEvent) => send(event, "ViewUser"),
+    send: (event: CalendarEvent) => send(event, sentBy("ViewUser")),
     settled: (id: string) => runtime.runPromise(Effect.flatMap(Effect.service(CalendarMachine), (box) => settled(box, id))),
     current: () => runtime.runPromise(Effect.flatMap(Effect.service(CalendarMachine), (box) => box.get())),
   }, [key, runtime, state, can, send]);
@@ -872,7 +963,7 @@ function useCalendar(key: number) {
 export type MailInstance = NonNullable<ReturnType<typeof useMailbox>>;
 
 const silence = () => () => {};
-const blank: Board = { note: undefined, undeleted: new Set(), replies: new Map(), unsaved: new Set(), unsendable: new Map(), people: undefined };
+const blank: Board = { note: undefined, undeleted: new Set(), replies: new Map(), unsaved: new Set(), unsendable: new Map(), unkept: new Map(), people: undefined };
 const nothing = () => blank;
 
 type MailActions = {
@@ -881,6 +972,8 @@ type MailActions = {
   readonly nameOf: Mail["Service"]["nameOf"];
   readonly reply: (id: number) => Promise<void>;
   readonly confirmSend: (id: number, revision: number) => Promise<void>;
+  readonly retrySendSave: (id: number) => Promise<void>;
+  readonly closeUndo: (id: number, target: MessageTarget) => Promise<void>;
   readonly moveDraft: (from: number, to: number) => Promise<void>;
   readonly save: (id: number, refs: readonly string[]) => Promise<void>;
   readonly attach: (id: number, asset: SavedFile) => Promise<boolean>;
@@ -904,6 +997,8 @@ function mailActionsFor(runtime: Runtime, resolved?: Mail["Service"]): MailActio
     nameOf: mail.nameOf,
     reply: (id: number) => runtime.runPromise(mail.reply(id)),
     confirmSend: (id: number, revision: number) => runtime.runPromise(mail.confirmSend(id, revision)),
+    retrySendSave: (id: number) => runtime.runPromise(mail.retrySendSave(id)),
+    closeUndo: (id: number, target: MessageTarget) => runtime.runPromise(mail.closeUndo(id, target)),
     moveDraft: (from: number, to: number) => runtime.runPromise(mail.moveDraft(from, to)),
     save: (id: number, refs: readonly string[]) => runtime.runPromise(mail.save(id, refs)),
     attach: (id: number, asset: SavedFile) => runtime.runPromise(mail.attach(id, asset)),
@@ -925,6 +1020,8 @@ export function useMail() {
     nameOf: actions.nameOf,
     reply: actions.reply,
     confirmSend: actions.confirmSend,
+    retrySendSave: actions.retrySendSave,
+    closeUndo: actions.closeUndo,
     moveDraft: actions.moveDraft,
     save: actions.save,
     attach: actions.attach,
@@ -1022,8 +1119,8 @@ export function useCalendarActions(): CalendarActions | undefined {
   return actions;
 }
 
-export type HomeReminderNotice = { title: string; line: string; toast: string; seeDetails: boolean; dismiss: boolean };
-export type HomeReminders = (subject: string) => HomeReminderNotice | undefined;
+export type HomeReminderNotice = { title: string; line: string; seeDetails: boolean; dismiss: boolean };
+type HomeReminders = (subject: string) => HomeReminderNotice | undefined;
 
 const homeWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const byStart = (a: CalRow, b: CalRow) => a.details.startAt - b.details.startAt;
@@ -1091,7 +1188,6 @@ export function reminderNotice(registry: AccountsState, views: readonly Calendar
     return {
       title: d.title,
       line: [day + at, d.location.split(" · ")[0]].filter(Boolean).join(" · "),
-      toast: `${d.title} ${day === "Today" || day === "Tomorrow" ? day.toLowerCase() : day}${at}`,
       seeDetails: visiting && opensOccurrence(views, r, "Reminder"),
       dismiss: box.can({ type: "changeOccurrence", id: r.identity.occurrenceId, command: { tag: "DismissReminder" } }),
     };
@@ -1146,9 +1242,12 @@ export function homeMail(
 
 // spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"
 export function managedHomeMail(cards: HomeCards | undefined, readable: boolean | undefined): Pick<HomeEmailCardProps, "messages" | "status" | "notConnected"> {
-  const messages: HomeMail[] = (cards?.mail ?? []).slice(0, 2).map((m) => ({ id: m.externalId, ...mailContact(senderName(m.from), mailAddressParts(m.from).address), subject: m.subject || "No subject", unread: m.isUnread }));
-  if (readable === undefined || (readable && cards?.mail === undefined)) return { messages };
-  const status = managedHomeStatus(readable, cards?.unread ?? 0);
+  const inbox: ManagedInbox = readable === false ? { tag: "InboxNotAllowed" }
+    : readable && cards?.mail ? { tag: "InboxRead", emails: cards.mail.length, unread: cards.unread } : { tag: "InboxNotRead" };
+  const messages: HomeMail[] = (cards?.mail ?? []).slice(0, managedHomeEmails(inbox)).map((m) => ({ id: m.externalId, ...mailContact(senderName(m.from), mailAddressParts(m.from).address), subject: m.subject || "No subject", unread: m.isUnread }));
+  const says = managedHomeStatus(inbox);
+  if (says.tag === "InboxSaysNothing") return { messages };
+  const { status } = says;
   switch (status.tag) {
     case "NoEmailAdded": return { messages, notConnected: true };
     case "NewCount": return { messages, status: `${status.count} new` };
@@ -1163,9 +1262,11 @@ export function managedHomeMail(cards: HomeCards | undefined, readable: boolean 
 
 // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
 export function managedHomeCalendar(starts: readonly number[] | undefined, readable: boolean | undefined, now: number): { status?: string; hint?: string } {
-  if (readable === undefined || (readable && starts === undefined)) return {};
-  const today = dayOf(now);
-  const status = managedHomeCalendarStatus(readable ? [...(starts ?? [])] : [], midnight(today), midnight(today + 1));
+  const calendar: ManagedCalendar = readable === false ? { tag: "CalendarNotAllowed" }
+    : readable && starts ? { tag: "CalendarRead", starts: [...starts] } : { tag: "CalendarNotRead" };
+  const says = managedHomeCalendarStatus(calendar, midnight(dayOf(now) + 1));
+  if (says.tag === "CalendarSaysNothing") return {};
+  const { status } = says;
   return {
     status: status === "CalendarLastUpdated" ? undefined : calendarStatusText[status],
     hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,

@@ -2,13 +2,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import * as Redacted from "effect/Redacted";
 import { asString, isRecord } from "./guards.ts";
 
-export type CloudflareAuthSource = "env" | "wrangler";
+export type CloudflareAuthSource = "env" | "wrangler" | "loopback";
 
 export type CloudflareCredentials = {
   readonly accountId: string;
-  readonly token: string;
+  readonly token: Redacted.Redacted<string>;
   readonly source: CloudflareAuthSource;
   readonly expiresAtMs?: number;
   readonly configPath?: string;
@@ -42,6 +43,7 @@ export type CloudflareRunModel = (
 
 export type CloudflareClientOptions = {
   readonly rootDir?: string;
+  readonly baseUrl?: string;
   readonly accountId?: string;
   readonly apiToken?: string;
   readonly wranglerConfigPath?: string;
@@ -93,13 +95,15 @@ export function resolveCloudflareClefModel(raw?: string): CloudflareClefModelSpe
   );
 }
 
-export function parseWranglerOAuthToml(content: string): { readonly token: string; readonly expiresAtMs?: number } | null {
+export function parseWranglerOAuthToml(
+  content: string,
+): { readonly token: Redacted.Redacted<string>; readonly expiresAtMs?: number } | null {
   const tokenMatch = /^\s*oauth_token\s*=\s*"([^"]+)"/mu.exec(content);
   if (!tokenMatch?.[1]) return null;
   const expiryMatch = /^\s*expiration_time\s*=\s*"([^"]+)"/mu.exec(content);
   const parsedExpiry = expiryMatch?.[1] ? Date.parse(expiryMatch[1]) : Number.NaN;
   return {
-    token: tokenMatch[1].trim(),
+    token: Redacted.make(tokenMatch[1].trim()),
     ...(Number.isFinite(parsedExpiry) ? { expiresAtMs: parsedExpiry } : {}),
   };
 }
@@ -146,8 +150,19 @@ function refreshWranglerOAuth(rootDir?: string): void {
   }
 }
 
+function isLoopbackBaseUrl(baseUrl: string | undefined): boolean {
+  if (!baseUrl) return false;
+  try {
+    const { hostname } = new URL(baseUrl);
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1" || hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 export function resolveCloudflareCredentials(options: {
   readonly rootDir?: string;
+  readonly baseUrl?: string;
   readonly accountId?: string;
   readonly apiToken?: string;
   readonly wranglerConfigPath?: string;
@@ -166,7 +181,7 @@ export function resolveCloudflareCredentials(options: {
     ""
   ).trim();
   if (envToken.length > 0) {
-    return { accountId, token: envToken, source: "env" };
+    return { accountId, token: Redacted.make(envToken), source: "env" };
   }
 
   if (options.forceRefreshWrangler) {
@@ -175,7 +190,7 @@ export function resolveCloudflareCredentials(options: {
   for (const configPath of defaultWranglerConfigPaths(options.wranglerConfigPath)) {
     if (!existsSync(configPath)) continue;
     const parsed = parseWranglerOAuthToml(readFileSync(configPath, "utf8"));
-    if (parsed && parsed.token.length > 0) {
+    if (parsed && Redacted.value(parsed.token).length > 0) {
       return {
         accountId,
         token: parsed.token,
@@ -184,6 +199,14 @@ export function resolveCloudflareCredentials(options: {
         configPath,
       };
     }
+  }
+  const effectiveBaseUrl = options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL;
+  if (isLoopbackBaseUrl(effectiveBaseUrl)) {
+    return {
+      accountId: accountId || "cf-emulator-account",
+      token: Redacted.make("cf-emulator-token"),
+      source: "loopback",
+    };
   }
   throw new Error(
     "Cloudflare Workers AI credentials not found. Set CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) or sign in with Wrangler.",
@@ -194,6 +217,11 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 45_000;
   const maxRetries = Math.max(0, options.maxRetries ?? 2);
+  const apiBase = (
+    options.baseUrl ??
+    process.env.CLOUDFLARE_API_BASE_URL ??
+    "https://api.cloudflare.com/client/v4"
+  ).replace(/\/+$/u, "");
   let cachedCreds: CloudflareCredentials | null = null;
   let cachedAccountId = "";
   let totalCalls = 0;
@@ -210,6 +238,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
     }
     cachedCreds = resolveCloudflareCredentials({
       ...(options.rootDir ? { rootDir: options.rootDir } : {}),
+      baseUrl: apiBase,
       ...(options.accountId ? { accountId: options.accountId } : {}),
       ...(options.apiToken ? { apiToken: options.apiToken } : {}),
       ...(options.wranglerConfigPath ? { wranglerConfigPath: options.wranglerConfigPath } : {}),
@@ -235,7 +264,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
         const res = await fetchImpl(url, {
           method,
           headers: {
-            Authorization: `Bearer ${creds.token}`,
+            Authorization: `Bearer ${Redacted.value(creds.token)}`,
             ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
           },
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -289,7 +318,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
       cachedAccountId = creds.accountId;
       return cachedAccountId;
     }
-    const payload = await requestJson("https://api.cloudflare.com/client/v4/accounts?per_page=5", "GET");
+    const payload = await requestJson(`${apiBase}/accounts?per_page=5`, "GET");
     const accounts = Array.isArray(payload.result) ? payload.result : [];
     for (const item of accounts) {
       if (isRecord(item) && typeof item.id === "string" && item.id.trim().length > 0) {
@@ -302,13 +331,13 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
 
   const runModel: CloudflareRunModel = async (modelId, payload) => {
     const accountId = await resolveAccountId();
-    const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${modelId}`;
+    const url = `${apiBase}/accounts/${accountId}/ai/run/${modelId}`;
     return requestJson(url, "POST", payload);
   };
 
   const createOpenAiEndpoint = async (): Promise<string> => {
     const accountId = await resolveAccountId();
-    return `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`;
+    return `${apiBase}/accounts/${accountId}/ai/v1/chat/completions`;
   };
 
   const fetchOpenAiChat = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -317,7 +346,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
       const creds = getCreds(refreshedAuth);
       refreshedAuth = false;
       const headers = new Headers(init?.headers);
-      headers.set("Authorization", `Bearer ${creds.token}`);
+      headers.set("Authorization", `Bearer ${Redacted.value(creds.token)}`);
       if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
       const res = await fetchImpl(url, {
         ...init,
@@ -525,8 +554,14 @@ export function createClairicCompletionExtractor(args: {
       } else if (typeof val === "string") {
         let cleaned = args.redact(val).trim().replace(/^#/u, "");
         if (key === "confirmation") {
-          const codeMatch = /[A-Z0-9]{2,8}(?:-[A-Z0-9]{1,12})+/u.exec(cleaned);
-          if (codeMatch?.[0]) cleaned = codeMatch[0];
+          const codeMatch = /\b(?=[A-Z0-9-]*\d)[A-Z]{2,8}(?:-[A-Z0-9]{1,12})+\b/u.exec(cleaned) ??
+            /\b(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}\b/u.exec(cleaned);
+          const isValidCode =
+            codeMatch !== null &&
+            !/^\d{4}-\d{2}-\d{2}$/u.test(codeMatch[0]) &&
+            !/^\d{1,2}\/\d{1,2}\/\d{2,4}$/u.test(codeMatch[0]);
+          if (!isValidCode) continue;
+          cleaned = codeMatch[0];
         }
         extractedFacts[key] = cleaned;
         if (key === "confirmation" || key === "statementFilename") pushQuote(cleaned);

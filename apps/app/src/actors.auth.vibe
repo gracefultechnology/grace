@@ -1,0 +1,43 @@
+import { authenticated, type Sender } from "../gen/_machine.ts"
+import type { VaultActor } from "../gen/app.effect.vibe"
+import type { AccountActor } from "../gen/app__accounts.effect.vibe"
+import type { CalendarActor } from "../gen/app__calendar.effect.vibe"
+import type { ViewActor } from "../gen/app__calendarView.effect.vibe"
+import type { ConversationActor } from "../gen/app__conversation.effect.vibe"
+import type { MailActor } from "../gen/app__email.effect.vibe"
+import type { FileActor } from "../gen/app__files.effect.vibe"
+import type { RegistryActor } from "../gen/app__handoffs.effect.vibe"
+import type { MemoryActor } from "../gen/app__memory.effect.vibe"
+import type { NetworkActor } from "../gen/app__network.effect.vibe"
+import type { NoticeActor } from "../gen/app__notices.effect.vibe"
+import type { PreferenceActor } from "../gen/app__preferences.effect.vibe"
+import type { ProposalActor } from "../gen/app__proposal.effect.vibe"
+import type { TaskActor } from "../gen/app__task.effect.vibe"
+import type { UpdateActor } from "../gen/app__updates.effect.vibe"
+import type { WakeActor } from "../gen/app__wake.effect.vibe"
+import type { WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
+import type { WorkspaceActor } from "../gen/app__workspace.effect.vibe"
+
+type AppActor =
+  | AccountActor
+  | CalendarActor
+  | ConversationActor
+  | FileActor
+  | MailActor
+  | MemoryActor
+  | NetworkActor
+  | NoticeActor
+  | PreferenceActor
+  | ProposalActor
+  | RegistryActor
+  | TaskActor
+  | UpdateActor
+  | VaultActor
+  | ViewActor
+  | WakeActor
+  | WebsiteActor
+  | WorkspaceActor
+
+export function sentBy<const By extends AppActor>(actor: By): Sender<By> {
+  return authenticated(actor)
+}

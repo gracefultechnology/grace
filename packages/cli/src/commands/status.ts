@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { defineCommand } from "../runner.ts";
+import { readJsonRecord } from "../workspace.ts";
 
 interface PackageSummary {
   readonly name: string;
@@ -14,13 +15,6 @@ interface WorkspaceStatus {
   readonly rootGen: boolean;
   readonly specs: readonly string[];
   readonly packages: readonly PackageSummary[];
-}
-
-function readJsonRecord(filePath: string): Record<string, unknown> | undefined {
-  if (!fs.existsSync(filePath)) return undefined;
-  const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
-  return parsed as Record<string, unknown>;
 }
 
 function readScriptNames(manifest: Record<string, unknown>): readonly string[] {
@@ -38,28 +32,51 @@ function listSpecs(rootDir: string): readonly string[] {
     .sort();
 }
 
-function listWorkspacePackages(rootDir: string): readonly PackageSummary[] {
-  const results: PackageSummary[] = [];
-  for (const container of ["apps", "packages"] as const) {
-    const containerDir = path.join(rootDir, container);
-    if (!fs.existsSync(containerDir)) continue;
-    const entries = fs
-      .readdirSync(containerDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const pkgDir = path.join(containerDir, entry.name);
-      const manifest = readJsonRecord(path.join(pkgDir, "package.json"));
-      if (!manifest) continue;
-      const relPath = `${container}/${entry.name}`;
-      const name = typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : relPath;
-      results.push({
-        name,
-        path: relPath,
-        scripts: readScriptNames(manifest),
-        hasGen: fs.existsSync(path.join(pkgDir, "gen")),
-      });
+function readWorkspacePatterns(rootDir: string): readonly string[] {
+  const workspaceFile = path.join(rootDir, "pnpm-workspace.yaml");
+  if (!fs.existsSync(workspaceFile)) return ["apps/*", "packages/*"];
+  const content = fs.readFileSync(workspaceFile, "utf8");
+  const patterns: string[] = [];
+  let inPackages = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const stripped = rawLine.replace(/#.*$/, "");
+    if (!inPackages) {
+      if (/^packages\s*:\s*$/.test(stripped)) inPackages = true;
+      continue;
     }
+    if (/^\S/.test(stripped)) break;
+    const item = /^\s*-\s+(.+?)\s*$/.exec(stripped);
+    if (!item) continue;
+    const value = item[1].replace(/^["']|["']$/g, "");
+    if (value.length > 0) patterns.push(value);
+  }
+  return patterns.length > 0 ? patterns : ["apps/*", "packages/*"];
+}
+
+function listWorkspacePackages(rootDir: string): readonly PackageSummary[] {
+  const patterns = readWorkspacePatterns(rootDir);
+  const includes = patterns.filter((pattern) => !pattern.startsWith("!"));
+  const excludes = patterns.filter((pattern) => pattern.startsWith("!")).map((pattern) => pattern.slice(1));
+  const matched = new Set<string>();
+  for (const pattern of includes) {
+    for (const rel of fs.globSync(pattern, { cwd: rootDir, exclude: excludes })) {
+      const normalized = rel.split(path.sep).join("/").replace(/\/+$/, "");
+      if (normalized.length > 0 && normalized !== ".") matched.add(normalized);
+    }
+  }
+  const results: PackageSummary[] = [];
+  for (const relPath of [...matched].sort((a, b) => a.localeCompare(b))) {
+    const pkgDir = path.join(rootDir, relPath);
+    if (!fs.statSync(pkgDir, { throwIfNoEntry: false })?.isDirectory()) continue;
+    const manifest = readJsonRecord(path.join(pkgDir, "package.json"));
+    if (!manifest) continue;
+    const name = typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : relPath;
+    results.push({
+      name,
+      path: relPath,
+      scripts: readScriptNames(manifest),
+      hasGen: fs.existsSync(path.join(pkgDir, "gen")),
+    });
   }
   return results;
 }

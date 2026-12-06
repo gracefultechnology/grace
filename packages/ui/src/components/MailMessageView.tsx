@@ -2,13 +2,16 @@ import type { ComponentProps, ReactNode } from "react";
 import { Forward, Reply, Undo2 } from "lucide-react";
 import { cn, focusRing, withKeys } from "../lib/cn.ts";
 import { Alert } from "./Alert.tsx";
-import { GuideAnchor, guided, type Guide, type GuidePointing } from "./GuideAnchor.tsx";
+import { GuideAnchor, type Guide, type GuidePointing } from "./GuideAnchor.tsx";
+import { guided } from "./guided.ts";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { BillOffer, type BillDetails, type BillOfferLabels } from "./BillOffer.tsx";
 import { Button } from "./Button.tsx";
-import { MailActionStatus, appButton, headerPill, pendingMark, type MailSaveStatus } from "./MailActionStatus.tsx";
+import { appButton, headerPill, pendingMark, type MailSaveStatus } from "./mailActions.ts";
+import { MailActionStatus } from "./MailActionStatus.tsx";
 import { MailAttachment } from "./MailAttachment.tsx";
-import { MailContactAvatar, mailIcons, type MailContact } from "./MailMessageRow.tsx";
+import { mailIcons } from "./mailIcons.ts";
+import { MailContactAvatar, type MailContact } from "./MailMessageRow.tsx";
 import { MailNotice } from "./MailNotice.tsx";
 import { PageHeading, PageText } from "./PageHeading.tsx";
 import { Skeleton } from "./Skeleton.tsx";
@@ -79,6 +82,7 @@ export type MailMessageViewLabels = {
   title: string;
   reply: string;
   forward: string;
+  markUnread: string;
   delete: string;
   restore: string;
   deleteForever: string;
@@ -95,6 +99,7 @@ const viewLabels: MailMessageViewLabels = {
   title: "Email",
   reply: "Reply",
   forward: "Forward",
+  markUnread: "Mark unread",
   delete: "Delete",
   restore: "Restore",
   deleteForever: "Delete forever",
@@ -130,6 +135,8 @@ export type MailMessageViewProps = Omit<AppWindowProps, "title" | "icon" | "nav"
   files?: MailFile[];
   onReply?: () => void;
   onForward?: () => void;
+  /** Marks the email unread again; offered outside Trash when provided. */
+  onMarkUnread?: () => void;
   /** Moves it to Trash. */
   onDelete?: () => void;
   /** Takes it out of Trash. */
@@ -187,6 +194,7 @@ export function MailMessageView({
   files,
   onReply,
   onForward,
+  onMarkUnread,
   onDelete,
   onRestore,
   onDeleteForever,
@@ -230,6 +238,7 @@ export function MailMessageView({
           <>
             {!sent && action(l.reply, <Reply {...pill} />, onReply, true, held)}
             {action(l.forward, <Forward {...pill} />, onForward, sent, held)}
+            {action(l.markUnread, <mailIcons.mail {...pill} />, onMarkUnread)}
             {action(l.delete, <mailIcons.trash {...pill} />, onDelete)}
           </>
         )

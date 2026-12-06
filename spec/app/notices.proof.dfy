@@ -4,19 +4,23 @@ lemma raise_ensures(n: Notices, source: Source, offer: Offer, subject: string, b
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysEachActionFitsItsSource(raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysEachNoticeHasItsOwnNumber(raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysNothingCoversADecision(raise(n, source, offer, subject, by_)))
-  ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysOneCauseInOrder(raise(n, source, offer, subject, by_)))
+  ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysTheNoticeShownIsTrue(raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysNotificationsAreDueReminders(raise(n, source, offer, subject, by_)))
-  ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysReminderToastsAreDue(raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> alwaysNoToastInTheBackground(raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> stepBackOnlineIsToldOnce(n, "raise", raise(n, source, offer, subject, by_)))
+  ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> stepADropTakesBackOnlineAway(n, "raise", raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "raise", raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> stepAndroidOnlyInTheBackground(n, raise(n, source, offer, subject, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "raise", raise(n, source, offer, subject, by_)))
 {
-  if inv(n) && canRaise(n, source, offer, subject, by_) && !n.place.Background? {
-    lawANewNoticeJoinsTheEndOfTheLine_ensures(source, offer, subject, n);
-    NumbersKeptAppend(n, raise(n, source, offer, subject, by_), Notice(n.nextId, source, offer, subject));
+  if inv(n) && canRaise(n, source, offer, subject, by_) {
+    var after := raise(n, source, offer, subject, by_);
+    BannerIsTrue(after);
+    if !n.place.Background? {
+      lawANewNoticeJoinsTheEndOfTheLine_ensures(source, offer, subject, n);
+      NumbersKeptAppend(n, after, Notice(n.nextId, source, offer, subject));
+    }
   }
 }
 
@@ -26,19 +30,21 @@ lemma expire_ensures(n: Notices, id: int, elapsed: int, by_: NoticeActor)
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysEachActionFitsItsSource(expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysEachNoticeHasItsOwnNumber(expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysNothingCoversADecision(expire(n, id, elapsed, by_)))
-  ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysOneCauseInOrder(expire(n, id, elapsed, by_)))
+  ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysTheNoticeShownIsTrue(expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysNotificationsAreDueReminders(expire(n, id, elapsed, by_)))
-  ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysReminderToastsAreDue(expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> alwaysNoToastInTheBackground(expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> stepBackOnlineIsToldOnce(n, "expire", expire(n, id, elapsed, by_)))
+  ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> stepADropTakesBackOnlineAway(n, "expire", expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "expire", expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> stepAndroidOnlyInTheBackground(n, expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "expire", expire(n, id, elapsed, by_)))
 {
   if inv(n) && canExpire(n, id, elapsed, by_) {
+    var after := expire(n, id, elapsed, by_);
+    BannerIsTrue(after);
     lawClosingLeavesTheRestInOrder_ensures(n);
-    NumbersKeptSuffix(n, expire(n, id, elapsed, by_));
+    NumbersKeptSuffix(n, after);
   }
 }
 
@@ -48,19 +54,21 @@ lemma act_ensures(n: Notices, id: int, by_: NoticeActor)
   ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysEachActionFitsItsSource(act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysEachNoticeHasItsOwnNumber(act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysNothingCoversADecision(act(n, id, by_)))
-  ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysOneCauseInOrder(act(n, id, by_)))
+  ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysTheNoticeShownIsTrue(act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysNotificationsAreDueReminders(act(n, id, by_)))
-  ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysReminderToastsAreDue(act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> alwaysNoToastInTheBackground(act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> stepBackOnlineIsToldOnce(n, "act", act(n, id, by_)))
+  ensures (inv(n) ==> canAct(n, id, by_) ==> stepADropTakesBackOnlineAway(n, "act", act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "act", act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> stepAndroidOnlyInTheBackground(n, act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "act", act(n, id, by_)))
 {
   if inv(n) && canAct(n, id, by_) {
+    var after := act(n, id, by_);
+    BannerIsTrue(after);
     lawClosingLeavesTheRestInOrder_ensures(n);
-    NumbersKeptSuffix(n, act(n, id, by_));
+    NumbersKeptSuffix(n, after);
   }
 }
 
@@ -70,19 +78,21 @@ lemma closeToast_ensures(n: Notices, id: int, by_: NoticeActor)
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysEachActionFitsItsSource(closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysEachNoticeHasItsOwnNumber(closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysNothingCoversADecision(closeToast(n, id, by_)))
-  ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysOneCauseInOrder(closeToast(n, id, by_)))
+  ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysTheNoticeShownIsTrue(closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysNotificationsAreDueReminders(closeToast(n, id, by_)))
-  ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysReminderToastsAreDue(closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> alwaysNoToastInTheBackground(closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> stepBackOnlineIsToldOnce(n, "closeToast", closeToast(n, id, by_)))
+  ensures (inv(n) ==> canCloseToast(n, id, by_) ==> stepADropTakesBackOnlineAway(n, "closeToast", closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "closeToast", closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> stepAndroidOnlyInTheBackground(n, closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "closeToast", closeToast(n, id, by_)))
 {
   if inv(n) && canCloseToast(n, id, by_) {
+    var after := closeToast(n, id, by_);
+    BannerIsTrue(after);
     lawClosingLeavesTheRestInOrder_ensures(n);
-    NumbersKeptSuffix(n, closeToast(n, id, by_));
+    NumbersKeptSuffix(n, after);
   }
 }
 
@@ -92,20 +102,22 @@ lemma withdraw_ensures(n: Notices, id: int, by_: NoticeActor)
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysEachActionFitsItsSource(withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysEachNoticeHasItsOwnNumber(withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysNothingCoversADecision(withdraw(n, id, by_)))
-  ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysOneCauseInOrder(withdraw(n, id, by_)))
+  ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysTheNoticeShownIsTrue(withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysNotificationsAreDueReminders(withdraw(n, id, by_)))
-  ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysReminderToastsAreDue(withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> alwaysNoToastInTheBackground(withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> stepBackOnlineIsToldOnce(n, "withdraw", withdraw(n, id, by_)))
+  ensures (inv(n) ==> canWithdraw(n, id, by_) ==> stepADropTakesBackOnlineAway(n, "withdraw", withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "withdraw", withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> stepAndroidOnlyInTheBackground(n, withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "withdraw", withdraw(n, id, by_)))
 {
   if inv(n) && canWithdraw(n, id, by_) {
-    lawRemovingLeavesTheRestInOrder_ensures(id, "", n);
-    NumbersKeptFilter(n, withdraw(n, id, by_), (x: Notice) => leaves(x, id, ""));
-    ShownFilter((x: Notice) => leaves(x, id, ""), n.shown);
+    var after := withdraw(n, id, by_);
+    BannerIsTrue(after);
+    lawRemovingLeavesTheRestInOrder_ensures(id, n);
+    NumbersKeptFilter(n, after, (x: Notice) => leaves(x, id));
+    ShownFilter((x: Notice) => leaves(x, id), n.shown);
   }
 }
 
@@ -115,19 +127,113 @@ lemma cover_ensures(n: Notices, blocked: bool, by_: NoticeActor)
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysEachActionFitsItsSource(cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysEachNoticeHasItsOwnNumber(cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysNothingCoversADecision(cover(n, blocked, by_)))
-  ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysOneCauseInOrder(cover(n, blocked, by_)))
+  ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysTheNoticeShownIsTrue(cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysNotificationsAreDueReminders(cover(n, blocked, by_)))
-  ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysReminderToastsAreDue(cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> alwaysNoToastInTheBackground(cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> stepBackOnlineIsToldOnce(n, "cover", cover(n, blocked, by_)))
+  ensures (inv(n) ==> canCover(n, blocked, by_) ==> stepADropTakesBackOnlineAway(n, "cover", cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "cover", cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> stepAndroidOnlyInTheBackground(n, cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "cover", cover(n, blocked, by_)))
 {
   if inv(n) && canCover(n, blocked, by_) {
+    var after := cover(n, blocked, by_);
+    BannerIsTrue(after);
     lawCoveringKeepsTheLine_ensures(n, blocked, by_);
-    NumbersKeptSame(n, cover(n, blocked, by_));
+    NumbersKeptSame(n, after);
+  }
+}
+
+lemma closeBanner_ensures(n: Notices, kind: BannerKind, by_: NoticeActor)
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysOneToastAtATime(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysAWaitingToastShowsWhenItCan(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysEachActionFitsItsSource(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysEachNoticeHasItsOwnNumber(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysNothingCoversADecision(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysTheNoticeShownIsTrue(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysNotificationsAreDueReminders(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> alwaysNoToastInTheBackground(closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> stepBackOnlineIsToldOnce(n, "closeBanner", closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> stepADropTakesBackOnlineAway(n, "closeBanner", closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "closeBanner", closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> stepAndroidOnlyInTheBackground(n, closeBanner(n, kind, by_)))
+  ensures (inv(n) ==> canCloseBanner(n, kind, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "closeBanner", closeBanner(n, kind, by_)))
+{
+  if inv(n) && canCloseBanner(n, kind, by_) {
+    var after := closeBanner(n, kind, by_);
+    BannerIsTrue(after);
+    NumbersKeptSame(n, after);
+  }
+}
+
+lemma startDay_ensures(n: Notices, by_: NoticeActor)
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysOneToastAtATime(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysAWaitingToastShowsWhenItCan(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysEachActionFitsItsSource(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysEachNoticeHasItsOwnNumber(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysNothingCoversADecision(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysTheNoticeShownIsTrue(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysNotificationsAreDueReminders(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> alwaysNoToastInTheBackground(startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> stepBackOnlineIsToldOnce(n, "startDay", startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> stepADropTakesBackOnlineAway(n, "startDay", startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "startDay", startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> stepAndroidOnlyInTheBackground(n, startDay(n, by_)))
+  ensures (inv(n) ==> canStartDay(n, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "startDay", startDay(n, by_)))
+{
+  if inv(n) && canStartDay(n, by_) {
+    var after := startDay(n, by_);
+    BannerIsTrue(after);
+    NumbersKeptSame(n, after);
+  }
+}
+
+lemma observeChat_ensures(n: Notices, told: bool, by_: NoticeActor)
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysOneToastAtATime(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysAWaitingToastShowsWhenItCan(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysEachActionFitsItsSource(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysEachNoticeHasItsOwnNumber(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysNothingCoversADecision(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysTheNoticeShownIsTrue(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysNotificationsAreDueReminders(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysNoToastInTheBackground(observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepBackOnlineIsToldOnce(n, "observeChat", observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepADropTakesBackOnlineAway(n, "observeChat", observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "observeChat", observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepAndroidOnlyInTheBackground(n, observeChat(n, told, by_)))
+  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "observeChat", observeChat(n, told, by_)))
+{
+  if inv(n) && canObserveChat(n, told, by_) {
+    var after := observeChat(n, told, by_);
+    BannerIsTrue(after);
+    NumbersKeptSame(n, after);
+  }
+}
+
+lemma observeAccounts_ensures(n: Notices, signIn: string, noEmail: bool, by_: NoticeActor)
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysOneToastAtATime(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysAWaitingToastShowsWhenItCan(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysEachActionFitsItsSource(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysEachNoticeHasItsOwnNumber(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysNothingCoversADecision(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysTheNoticeShownIsTrue(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysNotificationsAreDueReminders(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> alwaysNoToastInTheBackground(observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> stepBackOnlineIsToldOnce(n, "observeAccounts", observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> stepADropTakesBackOnlineAway(n, "observeAccounts", observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "observeAccounts", observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> stepAndroidOnlyInTheBackground(n, observeAccounts(n, signIn, noEmail, by_)))
+  ensures (inv(n) ==> canObserveAccounts(n, signIn, noEmail, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "observeAccounts", observeAccounts(n, signIn, noEmail, by_)))
+{
+  if inv(n) && canObserveAccounts(n, signIn, noEmail, by_) {
+    var after := observeAccounts(n, signIn, noEmail, by_);
+    BannerIsTrue(after);
+    NumbersKeptSame(n, after);
   }
 }
 
@@ -137,47 +243,36 @@ lemma observeConnection_ensures(n: Notices, online: bool, by_: NoticeActor)
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysEachActionFitsItsSource(observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysEachNoticeHasItsOwnNumber(observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysNothingCoversADecision(observeConnection(n, online, by_)))
-  ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysOneCauseInOrder(observeConnection(n, online, by_)))
+  ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysTheNoticeShownIsTrue(observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysNotificationsAreDueReminders(observeConnection(n, online, by_)))
-  ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysReminderToastsAreDue(observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> alwaysNoToastInTheBackground(observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> stepBackOnlineIsToldOnce(n, "observeConnection", observeConnection(n, online, by_)))
+  ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> stepADropTakesBackOnlineAway(n, "observeConnection", observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "observeConnection", observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> stepAndroidOnlyInTheBackground(n, observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "observeConnection", observeConnection(n, online, by_)))
 {
   if inv(n) && canObserveConnection(n, online, by_) {
-    var m := n.(online := true);
+    var after := observeConnection(n, online, by_);
+    BannerIsTrue(after);
     if online && !n.online && !n.place.Background? {
+      var m := n.(online := true, closed := after.closed);
       lawANewNoticeJoinsTheEndOfTheLine_ensures(Connectivity, NoOffer, "online", m);
-      NumbersKeptAppend(n, observeConnection(n, online, by_), Notice(n.nextId, Connectivity, NoOffer, "online"));
-    }
-  }
-}
-
-lemma openAndroidNotification_ensures(n: Notices, subject: string, by_: NoticeActor)
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysOneToastAtATime(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysAWaitingToastShowsWhenItCan(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysEachActionFitsItsSource(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysEachNoticeHasItsOwnNumber(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysNothingCoversADecision(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysOneCauseInOrder(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysNotificationsAreDueReminders(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysReminderToastsAreDue(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysNoToastInTheBackground(openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepBackOnlineIsToldOnce(n, "openAndroidNotification", openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "openAndroidNotification", openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepAndroidOnlyInTheBackground(n, openAndroidNotification(n, subject, by_)))
-  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "openAndroidNotification", openAndroidNotification(n, subject, by_)))
-{
-  if inv(n) && canOpenAndroidNotification(n, subject, by_) {
-    var after := openAndroidNotification(n, subject, by_);
-    forall r: string
-      ensures r in after.androidNotifications ==> r in n.androidNotifications
-    {
-      ProofLib.FilterMember((r: string) => (r != subject), n.androidNotifications, r);
+      NumbersKeptAppend(n, after, Notice(n.nextId, Connectivity, NoOffer, "online"));
+    } else if !online && n.online {
+      var p := (x: Notice) => droppedLine(x, false);
+      FilterConcat(p, n.shown, n.waiting);
+      ShownFilter(p, n.shown);
+      var fw := ProofLib.Filter(p, n.waiting);
+      if |fw| > 0 { assert [fw[0]] + fw[1..] == fw; }
+      assert [] + fw == fw;
+      NumbersKeptFilter(n, after, p);
+      forall x | x in queued(after)
+        ensures !isBackOnline(x)
+      {
+        ProofLib.FilterMember(p, queued(n), x);
+      }
     }
   }
 }
@@ -188,20 +283,47 @@ lemma remind_ensures(n: Notices, subject: string, by_: NoticeActor)
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysEachActionFitsItsSource(remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysEachNoticeHasItsOwnNumber(remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysNothingCoversADecision(remind(n, subject, by_)))
-  ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysOneCauseInOrder(remind(n, subject, by_)))
+  ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysTheNoticeShownIsTrue(remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysNotificationsAreDueReminders(remind(n, subject, by_)))
-  ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysReminderToastsAreDue(remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> alwaysNoToastInTheBackground(remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> stepBackOnlineIsToldOnce(n, "remind", remind(n, subject, by_)))
+  ensures (inv(n) ==> canRemind(n, subject, by_) ==> stepADropTakesBackOnlineAway(n, "remind", remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "remind", remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> stepAndroidOnlyInTheBackground(n, remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "remind", remind(n, subject, by_)))
 {
-  if inv(n) && canRemind(n, subject, by_) && n.place.OtherScreen? {
-    var due := n.(reminders := (n.reminders + [subject]));
-    lawANewNoticeJoinsTheEndOfTheLine_ensures(Calendar, SeeDetails, subject, due);
-    NumbersKeptAppend(n, remind(n, subject, by_), Notice(n.nextId, Calendar, SeeDetails, subject));
+  if inv(n) && canRemind(n, subject, by_) {
+    var after := remind(n, subject, by_);
+    BannerIsTrue(after);
+    NumbersKeptSame(n, after);
+  }
+}
+
+lemma openAndroidNotification_ensures(n: Notices, subject: string, by_: NoticeActor)
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysOneToastAtATime(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysAWaitingToastShowsWhenItCan(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysEachActionFitsItsSource(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysEachNoticeHasItsOwnNumber(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysNothingCoversADecision(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysTheNoticeShownIsTrue(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysNotificationsAreDueReminders(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> alwaysNoToastInTheBackground(openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepBackOnlineIsToldOnce(n, "openAndroidNotification", openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepADropTakesBackOnlineAway(n, "openAndroidNotification", openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "openAndroidNotification", openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepAndroidOnlyInTheBackground(n, openAndroidNotification(n, subject, by_)))
+  ensures (inv(n) ==> canOpenAndroidNotification(n, subject, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "openAndroidNotification", openAndroidNotification(n, subject, by_)))
+{
+  if inv(n) && canOpenAndroidNotification(n, subject, by_) {
+    var after := openAndroidNotification(n, subject, by_);
+    BannerIsTrue(after);
+    forall r: string
+      ensures r in after.androidNotifications ==> r in n.androidNotifications
+    {
+      ProofLib.FilterMember((r: string) => (r != subject), n.androidNotifications, r);
+    }
   }
 }
 
@@ -211,24 +333,21 @@ lemma dismissReminder_ensures(n: Notices, subject: string, by_: NoticeActor)
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysEachActionFitsItsSource(dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysEachNoticeHasItsOwnNumber(dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysNothingCoversADecision(dismissReminder(n, subject, by_)))
-  ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysOneCauseInOrder(dismissReminder(n, subject, by_)))
+  ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysTheNoticeShownIsTrue(dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysNotificationsAreDueReminders(dismissReminder(n, subject, by_)))
-  ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysReminderToastsAreDue(dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> alwaysNoToastInTheBackground(dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> stepBackOnlineIsToldOnce(n, "dismissReminder", dismissReminder(n, subject, by_)))
+  ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> stepADropTakesBackOnlineAway(n, "dismissReminder", dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "dismissReminder", dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> stepAndroidOnlyInTheBackground(n, dismissReminder(n, subject, by_)))
   ensures (inv(n) ==> canDismissReminder(n, subject, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "dismissReminder", dismissReminder(n, subject, by_)))
 {
   if inv(n) && canDismissReminder(n, subject, by_) {
     var m := withoutReminder(subject, n);
-    var after := dismissReminder(n, subject, by_);
+    BannerIsTrue(m);
     RemindersFiltered(subject, n);
     NumbersKeptSame(n, m);
-    lawRemovingLeavesTheRestInOrder_ensures(n.nextId, subject, m);
-    NumbersKeptFilter(m, after, (x: Notice) => leaves(x, n.nextId, subject));
-    ShownFilter((x: Notice) => leaves(x, n.nextId, subject), n.shown);
   }
 }
 
@@ -238,17 +357,19 @@ lemma move_ensures(n: Notices, place: Place, by_: NoticeActor)
   ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysEachActionFitsItsSource(move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysEachNoticeHasItsOwnNumber(move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysNothingCoversADecision(move(n, place, by_)))
-  ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysOneCauseInOrder(move(n, place, by_)))
+  ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysTheNoticeShownIsTrue(move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysNotificationsAreDueReminders(move(n, place, by_)))
-  ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysReminderToastsAreDue(move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> alwaysNoToastInTheBackground(move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> stepBackOnlineIsToldOnce(n, "move", move(n, place, by_)))
+  ensures (inv(n) ==> canMove(n, place, by_) ==> stepADropTakesBackOnlineAway(n, "move", move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "move", move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> stepAndroidOnlyInTheBackground(n, move(n, place, by_)))
   ensures (inv(n) ==> canMove(n, place, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "move", move(n, place, by_)))
 {
   if inv(n) && canMove(n, place, by_) {
+    var after := move(n, place, by_);
+    BannerIsTrue(after);
     if place.Background? {
       assert everyReminderPosted(n) == n.androidNotifications + ProofLib.Filter((r: string) => !((r in n.androidNotifications)), n.reminders);
       forall r: string
@@ -258,15 +379,44 @@ lemma move_ensures(n: Notices, place: Place, by_: NoticeActor)
       }
     } else {
       lawMovingInFrontKeepsTheLine_ensures(n, place, by_);
-      NumbersKeptSame(n, move(n, place, by_));
+      NumbersKeptSame(n, after);
     }
   }
 }
 
-lemma lawRemovingLeavesTheRestInOrder_ensures(id: int, reminder: string, n: Notices)
-  ensures (lawRemovingLeavesTheRestInOrder(id, reminder, n) == true)
+lemma readAloud_ensures(n: Notices, by_: NoticeActor)
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysOneToastAtATime(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysAWaitingToastShowsWhenItCan(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysEachActionFitsItsSource(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysEachNoticeHasItsOwnNumber(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysNothingCoversADecision(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysTheNoticeShownIsTrue(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysNotificationsAreDueReminders(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> alwaysNoToastInTheBackground(readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> stepBackOnlineIsToldOnce(n, "readAloud", readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> stepADropTakesBackOnlineAway(n, "readAloud", readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "readAloud", readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> stepAndroidOnlyInTheBackground(n, readAloud(n, by_)))
+  ensures (inv(n) ==> canReadAloud(n, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "readAloud", readAloud(n, by_)))
 {
-  var p := (x: Notice) => leaves(x, id, reminder);
+  if inv(n) && canReadAloud(n, by_) {
+    var after := readAloud(n, by_);
+    BannerIsTrue(after);
+    NumbersKeptSame(n, after);
+  }
+}
+
+lemma initialHolds_ensures()
+  ensures inv(initialHolds())
+{
+  BannerIsTrue(initial);
+}
+
+lemma lawRemovingLeavesTheRestInOrder_ensures(id: int, n: Notices)
+  ensures (lawRemovingLeavesTheRestInOrder(id, n) == true)
+{
+  var p := (x: Notice) => leaves(x, id);
   FilterConcat(p, n.shown, n.waiting);
   var fw := ProofLib.Filter(p, n.waiting);
   if |fw| > 0 {
@@ -278,11 +428,11 @@ lemma lawRemovingLeavesTheRestInOrder_ensures(id: int, reminder: string, n: Noti
 lemma lawAWithdrawnNoticeIsGone_ensures(n: Notices, id: int, by_: NoticeActor)
   ensures (lawAWithdrawnNoticeIsGone(n, id, by_) == true)
 {
-  lawRemovingLeavesTheRestInOrder_ensures(id, "", n);
+  lawRemovingLeavesTheRestInOrder_ensures(id, n);
   forall x | x in queued(withdraw(n, id, by_))
     ensures x.id != id
   {
-    ProofLib.FilterMember((x: Notice) => leaves(x, id, ""), queued(n), x);
+    ProofLib.FilterMember((x: Notice) => leaves(x, id), queued(n), x);
   }
 }
 
@@ -290,15 +440,7 @@ lemma lawDismissedEverywhere_ensures(n: Notices, subject: string, by_: NoticeAct
   ensures (lawDismissedEverywhere(n, subject, by_) == true)
 {
   if canDismissReminder(n, subject, by_) {
-    var m := withoutReminder(subject, n);
-    var after := dismissReminder(n, subject, by_);
-    lawRemovingLeavesTheRestInOrder_ensures(n.nextId, subject, m);
     RemindersFiltered(subject, n);
-    forall x | x in queued(after)
-      ensures !(x.offer.SeeDetails? && x.subject == subject)
-    {
-      ProofLib.FilterMember((x: Notice) => leaves(x, n.nextId, subject), queued(m), x);
-    }
   }
 }
 
@@ -315,6 +457,17 @@ lemma lawMovingInFrontKeepsTheLine_ensures(n: Notices, place: Place, by_: Notice
 {
   if |n.waiting| > 0 {
     assert [n.waiting[0]] + n.waiting[1..] == n.waiting;
+  }
+}
+
+lemma BannerIsTrue(n: Notices)
+  ensures alwaysTheNoticeShownIsTrue(n)
+{
+  var open := openReminders(n);
+  if |open| > 0 {
+    assert open == ProofLib.Filter((r: string) => !(isClosed(BannerKind.ReminderBanner, r, n)), n.reminders);
+    assert open[0] in open;
+    ProofLib.FilterMember((r: string) => !(isClosed(BannerKind.ReminderBanner, r, n)), n.reminders, open[0]);
   }
 }
 

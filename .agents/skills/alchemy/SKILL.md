@@ -13,10 +13,10 @@ Vibestack uses **Alchemy v2** (`alchemy@2.0.0-beta.85` + `@alchemy.run/cloudflar
 - **Never install `@cloudflare/vite-plugin`** alongside Alchemy: `Cloudflare.Website.Vite` injects `@alchemy.run/cloudflare-runtime/vite` automatically and conflicts with `@cloudflare/vite-plugin`.
 - **Keep `pnpm check` offline and fast.** Never run live cloud deploys inside `pnpm check` or default `pnpm test`. Run offline `workerd` boot/integration verification in `pnpm test:deploy` (using `@alchemy.run/test/Vitest` with `dev: true`) and live post-deploy checks inside `Alchemy.Action` + `pnpm cli deploy --verify`.
 - **Always set `ALCHEMY_FAST_DISTILLED=1`** (or `--fast-distilled`) on Node 26 CLI invocations to lazy-load distilled cloud operations and cut startup time and heap usage.
-- **Allow `workerd` build scripts** in `pnpm-workspace.yaml` (`allowBuilds: { workerd: true }`).
+- **Allow `workerd` build scripts** in `pnpm-workspace.yaml` (`onlyBuiltDependencies: [workerd]`, the setting the pinned pnpm 10 reads).
 - **Ignore local state directories**: keep `.alchemy/` and `.wrangler/` out of Git, ESLint, Stylelint, and Turborepo task inputs (`vibestack init` and `vibestack upgrade` add them automatically).
-- **Isolate Alchemy TypeScript configs from `eslint`'s `projectService`**: keep `alchemy.run.ts` and `deploy/**` out of a package's main `tsconfig.json` (use a dedicated `deploy/tsconfig.json` checked via `tsc --noEmit -p deploy/tsconfig.json` in `typecheck`, and list `"**/alchemy.run.ts"` and `"**/deploy/**"` in ESLint `untyped`) so `@distilled.cloud/cloudflare`'s generated schemas do not exhaust Node heap during `pnpm lint:js`.
 - **Never commit secrets or pass them through cached Turbo tasks.** Put `CLOUDFLARE_*` and `ALCHEMY_*` only in `passThroughEnv` on `cache: false` deploy tasks.
+- **Isolate Alchemy TypeScript projects from ESLint `projectService`.** Never include `deploy/` or `alchemy.run.ts` (which import `@alchemy.run/cloudflare` -> `@distilled.cloud/cloudflare`) in an app's main `tsconfig.json`; keep them in a dedicated `deploy/tsconfig.json` checked by `typecheck` (`tsc --noEmit -p deploy/tsconfig.json`) and in ESLint's `untyped` list (`vibestackConfig` adds `"**/alchemy.run.ts"` and `"**/deploy/**"` by default) so `pnpm lint:js` stays fast and never OOMs.
 
 ## Toolchain alignment
 
@@ -31,13 +31,13 @@ Vibestack uses **Alchemy v2** (`alchemy@2.0.0-beta.85` + `@alchemy.run/cloudflar
 | Single-writer spec-backed `Machine` | **SQLite Durable Object** (`Cloudflare.Workers.DurableObject` / Worker export): serialize transitions in DO storage, validate stored state with `decodeState` on wake, persist before answering |
 | React + Vite 8 + VibeLang SPA (local dev) | `Cloudflare.Website.Vite("App", { rootDir, assets: { notFoundHandling: "single-page-application" } })` — composes with `vibelang-vite`, `@vitejs/plugin-react`, and `@tailwindcss/vite` |
 | Prebuilt Turbo SPA / Worker (CI, zero double-build) | `Cloudflare.Worker` with `bundle: false` (prebuilt ESM) and `assets: { ...hashAssetDirectory(distDir), notFoundHandling: "single-page-application", runWorkerFirst: ["/api/*"] }` |
-| Existing external Postgres pool | Bind an existing Hyperdrive ID directly via a `ConnectionLookup` descriptor (`hyperdriveById` using `Output.asOutput` + `Cloudflare.Hyperdrive.isConnectionLookup`, requiring zero `Account > Hyperdrive:Read` API calls), or `Cloudflare.Hyperdrive.Connection` with `.pipe(Alchemy.AdoptPolicy.adopt(true), Alchemy.RemovalPolicy.retain())` when managing lifecycle, supplying `dev` origin for local `alchemy dev` since Cloudflare never returns origin passwords |
+| Existing external Postgres pool | `createHyperdriveRef` from `vibestack/alchemy` when binding an existing Hyperdrive ID with Wrangler-scoped tokens (zero `Hyperdrive:Read` API calls), `Cloudflare.Hyperdrive.lookup` when the token has `Account > Hyperdrive:Read`, or `Cloudflare.Hyperdrive.Connection` with `.pipe(Alchemy.AdoptPolicy.adopt(true))`, supplying `dev` origin for local `alchemy dev` since Cloudflare never returns origin passwords |
 | Post-deploy verification gate | `Alchemy.Action` calling `verifyDeploymentEndpoints` from `vibestack/alchemy`, returning a typed `DeploymentReceipt` |
 | Operational deploy lever | `pnpm cli deploy [--stage <name>] [--dry-run] [--verify] [--destroy] [--json]` (`packages/cli/src/commands/deploy.ts`) |
 
 ## Helpers in `vibestack/alchemy`
 
-`vibestack/alchemy.ts` (imported as `vibestack/alchemy`) is a zero-dependency Node 26 module providing four composable primitives:
+`vibestack/alchemy.ts` (imported as `vibestack/alchemy`) is a zero-dependency Node 26 module providing five composable primitives:
 
 1. **`resolveStage` & `assertStageGuard`**:
    - Discriminated `StageTarget` (`dev`, `test`, `preview`, `staging`, `production`).
@@ -46,9 +46,11 @@ Vibestack uses **Alchemy v2** (`alchemy@2.0.0-beta.85` + `@alchemy.run/cloudflar
 2. **`hashAssetDirectory(dir)`**:
    - Deterministically SHA-256 hashes a Turbo-built `dist/` directory and returns `{ directory, path, hash, fileCount, totalBytes }` so `Cloudflare.Worker` skips re-hashing and re-uploading unchanged assets.
 3. **`verifyDeploymentEndpoints(baseUrl, endpoints, options)`**:
-   - Bounded exponential-retry HTTP verifier handling Cloudflare edge propagation (`404`/5xx cold-start windows), checking status codes, headers, body substrings, JSON predicates, and optional commit SHA headers/fields, returning a typed `DeploymentReceipt`.
+   - Bounded exponential-retry HTTP verifier handling Cloudflare edge propagation (`404`/5xx cold-start windows and stale commit SHA propagation), supporting `redirect` control (e.g. `redirect: "manual"` for 301 checks), per-check `timeoutMs` overrides (e.g. `90_000` for slow cron/LLM smoke probes), headers, body substrings, JSON predicates, and optional commit SHA headers/fields, returning a typed `DeploymentReceipt`. Retry timers stay ref'd so Node 26 top-level `await` CLIs never exit prematurely with code 13.
 4. **`makeR2BucketObjects(config, adapter)` & `createR2BucketClient(config)`**:
    - Zero-dep Node 26 R2 object client supporting both S3-compatible SigV4 (`kind: "s3"`, ideal for existing `R2_STATE_ACCESS_KEY_ID` / `R2_STATE_SECRET_ACCESS_KEY` credentials) and Cloudflare R2 REST API (`kind: "api"`). Plugs directly into `alchemy/State/BucketState`'s `makeBucketState` when CI tokens lack `Secrets Store Write`.
+5. **`createHyperdriveRef({ id, hyperdriveId, accountId, dev, asOutput: Output.asOutput, isConnectionLookup: Cloudflare.Hyperdrive.isConnectionLookup })`**:
+   - Builds a validated `Cloudflare.Hyperdrive.ConnectionLookup` binding for an existing Hyperdrive ID without calling `GET /accounts/{accountId}/hyperdrive/configs/{id}`. Use this when CI `CLOUDFLARE_API_TOKEN` is Wrangler-scoped (`Workers Scripts:Edit`, `Workers Routes:Edit`, `R2 Storage:Edit`, `Zone:Read`) and lacks `Account > Hyperdrive:Read`, while preserving local `dev` origin support for `alchemy dev` and `workerd` tests.
 
 ## State stores & safe adoption
 
@@ -76,5 +78,5 @@ Vibestack uses **Alchemy v2** (`alchemy@2.0.0-beta.85` + `@alchemy.run/cloudflar
 - **Single-build handoff**: run `pnpm exec turbo run build typecheck` (or `pnpm all build typecheck`) once (leveraging Turborepo + R2 remote cache), then pass prebuilt outputs (`bundle: false` + `hashAssetDirectory`) into Alchemy so CI never double-builds Vite or VibeLang bundles.
 - **Zero-trust publication boundary**:
   - Untrusted PR verification jobs (`.github/workflows/ci.yml`) read shared remote caches and run offline `pnpm test:deploy` (`workerd`) with **no** Cloudflare deploy secrets.
-  - Privileged deploy jobs (`.github/workflows/deploy-cloud.yml`) run with `concurrency: { cancel-in-progress: false }`, never restore untrusted PR caches, preflight auth via `pnpm exec alchemy provider check-env`, and fail atomically if post-deploy `Alchemy.Action` verification fails.
+  - Privileged deploy jobs (`.github/workflows/deploy-cloud.yml`) run with `concurrency: { cancel-in-progress: false }`, never restore untrusted PR caches, validate required Cloudflare env vars before deploying, and fail atomically if post-deploy `Alchemy.Action` verification fails.
 - **Credentials**: Alchemy reads `~/.alchemy/profiles.json` (`alchemy profile edit --add Cloudflare`) or `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (it does not read Wrangler's OAuth token). Run `pnpm exec vibestack doctor` to verify readiness.

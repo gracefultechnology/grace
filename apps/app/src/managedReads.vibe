@@ -1,17 +1,20 @@
 // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/email.md, "Story: Read an email and its original attachment"
+import { sentBy } from "./actors.auth.vibe"
 import { type Setup as SetupState, Machine as Setup, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, showsMailLeaseUpgrade } from "../gen/app__setup.effect.vibe"
 import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
-import { initial as initialCalendarView, type Navigation, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { graceRemindersEnableCall, initial as initialCalendarView, type Navigation, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
 import { dayOf, midnight, navigation } from "./calendarWindow.vibe"
 import type { Recurrence } from "../gen/app__calendar.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import { Library } from "./files.vibe"
 import { reminderPlugin } from "./accountPlugin.ts"
-import { AccountActions, apiOrigin, currentManagedMailGrant } from "./graceAccount.vibe"
+import { AccountActions, currentManagedMailGrant, resolveApiOrigin } from "./graceAccount.vibe"
 import { namesCode, withhold } from "./private.ts"
 import { type GoogleChange, type GoogleRead, isTabletGoogleRead, googleRoute } from "./cloudRequests.vibe"
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
+import { Walkthrough } from "./walkthrough.vibe"
 
 export type ReadView = "Email" | "Calendar"
 const retained = "grace-hosted-read"
@@ -276,7 +279,7 @@ effect function ownerHash(owner: string) {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-const google = apiOrigin + googleRoute
+const google = () => resolveApiOrigin() + googleRoute
 
 function sameReadIdentity(left: ReadIdentity, right: ReadIdentity) {
   return left.accountId === right.accountId && left.grant === right.grant && left.leaseVersion === right.leaseVersion
@@ -315,7 +318,7 @@ effect function query<A>(route: GoogleRead, search: Record<string, string | unde
     return try Schema.decodeUnknownEffect(schema)(input)
   }
   const get = () => timeout(tryPromise(async (signal) => {
-    const response = await webView.window.fetch(google + route + "?" + params, {
+    const response = await webView.window.fetch(google() + route + "?" + params, {
       method: "GET", credentials: "include", cache: "no-store", headers: { Accept: "application/json" }, signal,
     })
     if (response.status === 401) return { status: 401 as const }
@@ -333,7 +336,7 @@ effect function query<A>(route: GoogleRead, search: Record<string, string | unde
 
 effect function postChange<A>(route: GoogleChange, payload: object, schema: Schema.Decoder<A>, authorization: AccountActions.Shape) {
   const post = () => timeout(tryPromise(async (signal) => {
-    const response = await webView.window.fetch(google + route, {
+    const response = await webView.window.fetch(google() + route, {
       method: "POST", credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" }, signal, body: JSON.stringify(payload),
     })
     if (response.status === 401) return { status: 401 as const }
@@ -572,6 +575,7 @@ effect function managedWrites({ setup, authorization, latest, activeScope, still
   publish: (snapshot: ManagedSnapshot) => void!!; refresh: (scope: Scope) => void!!
 }) {
   const desk = try Workspaces
+  const walkthrough = try Effect.serviceOption(Walkthrough)
   const proposedNumber = try Ref.make(0)
 
   effect function publishReview(scope: ReadyScope, shown: Mail | Calendar, next: Mail | Calendar) {
@@ -767,11 +771,15 @@ effect function managedWrites({ setup, authorization, latest, activeScope, still
     if (warned && choice === "open") {
       return try SubscriptionRef.modifySome(latest, (current) => current === shown ? [true, Option.some({ ...shown, linkReview: release })] : [false, Option.none()])
     }
-    try desk.send({ type: "openReleasedEmailLink", release }, "Host", () => {
+    try desk.send({ type: "openReleasedEmailLink", release }, sentBy("Host"), () => {
       const current = Effect.runSync(setup.get())
       return Effect.runSync(SubscriptionRef.get(latest)) === reading &&
         managedMailLinkCurrent(current.graceAccount, current.googleLink, scope.accountId, scope.grant, leaseVersion)
     })
+    const releasedOrigin = URL.parse(link)?.origin
+    if (releasedOrigin && Option.isSome(walkthrough)) {
+      try walkthrough.value.allowExtraOrigins([releasedOrigin])
+    }
     return true
   }
 
@@ -900,7 +908,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
         home?.accountId !== row.accountId || home.grant !== row.grant ||
         !home.events?.some((event) => event.externalId === row.id && (event.etag ?? null) === row.version)) return false
       try Ref.set(pending, { ...before, view: "Calendar", returning: false, occurrence: undefined, homeOccurrence: row })
-      const visited = desk.send({ type: "visit", destination: "Calendar" }, "Person") catch () => undefined
+      const visited = desk.send({ type: "visit", destination: "Calendar" }, sentBy("Person")) catch () => undefined
       if (visited === undefined) try Ref.set(pending, before)
       return visited !== undefined
     }
@@ -909,14 +917,14 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
     if (command.kind === "enableReminders") {
       const host = reminderPlugin
       if (!native || scope.view !== "Calendar" || host === undefined) return false
-      try tryPromise(() => host.enableManagedReminders())
+      try queryNativeCall(graceRemindersEnableCall.instance, nativePlatformFor(graceRemindersEnableCall.instance), () => tryPromise(() => host.enableManagedReminders()))
       return true
     }
     if (command.kind === "account") {
       if (scope.kind !== "waiting" || !["signedOut", "connect", "mismatch", "leaseUpgrade"].includes(scope.reason)) return false
       const kept = try Ref.get(pending)
       if (!native) try saveIntent(pending, { view: scope.view, owner: kept?.owner, occurrence: kept?.occurrence, returning: true })
-      try desk.send({ type: "chooseSettingsPage", page: scope.reason === "connect" ? "EmailCalendarSettings" : "AccountSettings" }, "Person")
+      try desk.send({ type: "chooseSettingsPage", page: scope.reason === "connect" ? "EmailCalendarSettings" : "AccountSettings" }, sentBy("Person"))
       return true
     }
     if (command.kind === "refresh") {
@@ -990,7 +998,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       try saveIntent(pending, onOpening)
       try fork.scoped effect {
         try Stream.runHead(Stream.filter(desk.changes, (w) => w.device.readiness === "Ready"))
-        desk.send({ type: "visit", destination: onOpening.view }, "Person") catch () => undefined
+        desk.send({ type: "visit", destination: onOpening.view }, sentBy("Person")) catch () => undefined
       }
     }
     try fork.scoped Stream.runForEach(Stream.zipLatest(deskView, setup.changes), effect ([view, account]) => {
@@ -998,7 +1006,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       if (next?.returning && view.surface === "DeviceSettings" && accountPages.includes(view.settingsPage)) {
         const scope = try scopeOf(native, next.view, account, next)
         if (scope.kind !== "ready" && (scope.kind !== "waiting" || scope.reason !== "connectorUnavailable")) return
-        const opened = desk.send({ type: "visit", destination: next.view }, "Person") catch () => undefined
+        const opened = desk.send({ type: "visit", destination: next.view }, sentBy("Person")) catch () => undefined
         if (opened !== undefined) try saveIntent(pending, { ...next, returning: false })
       }
     })

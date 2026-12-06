@@ -5,6 +5,7 @@ import { machine as passwordViews } from "../gen/app.effect.vibe"
 import { passwords, type PasswordVault } from "./passwords.vibe"
 import type { Connectivity } from "../gen/app__shell.effect.vibe"
 import { machine as setup } from "../gen/app__setup.effect.vibe"
+import { machine as updatesMachine } from "../gen/app__updates.effect.vibe"
 import { applyDeviceChoices, persistPreferences, preferenceWorkspace } from "./preferences.vibe"
 import { guidedTaskRecords, preferenceDevice, preferenceRecords, type GuidedTaskRecords, type PreferenceDevice, type PreferenceRecords } from "./preferencesPlugin.ts"
 import { graceAccount } from "./graceAccount.vibe"
@@ -32,16 +33,25 @@ import { fileStorage, library } from "./files.vibe"
 import { instances, reading } from "./instances.vibe"
 import { mailing } from "./mail.vibe"
 import { nativePage } from "./nativePage.vibe"
-import { type SurfacePlugin, type WiFiPlugin, type PasswordBackupPlugin, type OpenPrivateVerificationApp, webView } from "./surfacePlugin.ts"
+import { activeAccountPlugin, type SurfacePlugin, type WiFiPlugin, type PasswordBackupPlugin, type OpenPrivateVerificationApp, webView } from "./surfacePlugin.ts"
 import { websiteTask } from "./websiteTask.vibe"
 import { walkthrough } from "./walkthrough.vibe"
 import { pageHost } from "./page.vibe"
-import { accountPlugin, reminderPlugin, type AccountBridge, type ReminderPlugin } from "./accountPlugin.ts"
+import { reminderPlugin, type AccountBridge, type ReminderPlugin } from "./accountPlugin.ts"
+import { updaterPlugin, type GraceUpdaterPlugin } from "./updaterPlugin.ts"
+import { updates } from "./updates.vibe"
 import { notices } from "./notices.vibe"
+import { savedDetails } from "./savedDetails.vibe"
+import { setupOnboarding, SetupOnboarding } from "./setupOnboarding.vibe"
+import { handoffs } from "./handoffs.vibe"
+import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
+import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
+import { sentBy } from "./actors.auth.vibe"
 
 // spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure": the interface is up.
-const started = Layer.effectDiscard(effect {
-  try Effect.orDie((try Workspaces).send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, "Host"))
+const started = (onboarding: boolean) => Layer.effectDiscard(effect {
+  try Effect.orDie((try Workspaces).send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host")))
+  if (onboarding) try (try SetupOnboarding).start()
 })
 
 /** The OS keyboard over the interface: its height in CSS pixels, 0 while it is closed, starting with the current one. */
@@ -51,8 +61,16 @@ export service Keyboard { readonly height: Stream.Stream<number> }
 effect function readConnectivity(wifi: WiFiPlugin | undefined): Connectivity!! {
   const browser: Connectivity = (try webView.online) ? "Online" : "Offline"
   if (wifi === undefined) return browser
-  const c = tryPromise(() => wifi.getConnectivity()) catch () => undefined
-  return c === undefined ? browser : c.captivePortal ? "CaptivePortal" : c.validated ? "Online" : "Offline"
+  const c = runNativeCall(elizaWifiStateCall.instance, nativePlatformFor(elizaWifiStateCall.instance), () => tryPromise(() => wifi.getConnectivity())) catch () => undefined
+  return c === undefined ? browser : c.captivePortal ? "CaptivePortal" : c.validated ? "Online" : c.online ? "WifiOnly" : "Offline"
+}
+
+// spec/app/shell.md, "Wi-Fi with no internet offers Get help, every other lost connection offers Connect"
+effect function settledConnectivity(workspace: Workspaces.Shape, wifi: WiFiPlugin | undefined): Connectivity!! {
+  const read = try readConnectivity(wifi)
+  if (read !== "WifiOnly" || (try workspace.get()).device.connectivity === "WifiOnly") return read
+  try Effect.sleep("4 seconds")
+  return try readConnectivity(wifi)
 }
 
 /**
@@ -69,10 +87,11 @@ const connectivity = (wifi: WiFiPlugin | undefined) => Layer.effectDiscard(effec
     Stream.fromEventListener(webView.document, "visibilitychange")
   ], { concurrency: "unbounded" })
   // spec/app/workspace.md, "Story: Leave and return without hidden work": the host reports availability; what else it holds is unchanged.
-  try fork.scoped Stream.runForEach(Stream.mapEffect(changes, () => readConnectivity(wifi)), effect (connection) => {
+  try fork.scoped Stream.runForEach(Stream.mapEffect(changes, () => settledConnectivity(workspace, wifi)), effect (connection) => {
     const { device } = try workspace.get()
     const availability = { connection, reasoning: device.reasoningAvailable, microphone: device.microphoneAllowed, observation: device.observationAllowed }
-    if (connection !== device.connectivity) workspace.send({ type: "setAvailability", availability }, "Host") catch () => undefined
+    if (connection === device.connectivity) return
+    workspace.send({ type: "setAvailability", availability }, sentBy("Host")) catch () => undefined
   })
 })
 
@@ -108,9 +127,9 @@ const linked = (cloud: CloudLink) => Layer.mergeAll(Layer.provide(connector(clou
 
 const services = (cloud: CloudLink | undefined) => cloud === undefined
   ? Layer.mergeAll(signIns, calendars(false))
-  : Layer.provide(Layer.mergeAll(reading, signIns, mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
+  : Layer.provide(Layer.mergeAll(reading(() => webView.hidden()), signIns, mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
 
-type TabletPlatform = { native: boolean; cloud?: CloudLink; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; openPrivateVerificationApp?: OpenPrivateVerificationApp }
+type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; updater?: GraceUpdaterPlugin; openPrivateVerificationApp?: OpenPrivateVerificationApp }
 
 export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin, host: (TabletPlatform | CloudLink) & { guideDecision?: GuideDecision; guidedTasks?: GuidedTaskRecords } = { native: false }, vault?: PasswordVault, backup?: PasswordBackupPlugin) {
   const platform = "native" in host ? host : { native: false }
@@ -119,13 +138,15 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const kept = Layer.orDie(Layer.provide(Layer.provideMerge(instances, accounts), tabletStorage))
   const records = platform.native ? platform.preferences ?? preferenceRecords : undefined
   const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records), websiteRequests()))
-  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin), kept, setup(), passwordViews(), mailChoices()))
-  const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), machines)
-  const walked = Layer.provideMerge(walkthrough, recoverable)
+  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
+  const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), machines)
+  const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
+  const walked = Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), recoverable)
   const guidance = Layer.provideMerge(agent, services(cloud))
   const noticed = Layer.provideMerge(notices(wifi, platform.native ? platform.reminders ?? reminderPlugin : undefined), walked)
-  const shell = Layer.provideMerge(Layer.mergeAll(pageHost(platform.openPrivateVerificationApp), started, persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(platform.native, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
-  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(platform.native), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? accountPlugin)), shell)
+  const deviceAccount = platform.native || platform.account !== undefined
+  const shell = Layer.provideMerge(Layer.mergeAll(pageHost(platform.openPrivateVerificationApp), started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
+  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? activeAccountPlugin())), shell)
   const controlled = Layer.provideMerge(Layer.mergeAll(replyControls, conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser"))), managed)
-  return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined))), controlled)
+  return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), controlled)
 }

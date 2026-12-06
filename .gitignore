@@ -17,9 +17,14 @@ _apalache-out/
 /.grok/skills
 /.grokbot/skills
 /.muse/skills
+/.muse/worktrees/
 /.t3/skills
 .turbo/
 .cache/
+.alchemy/
+.wrangler/
+.worktrees/
+/.worktrees.json*
 generated/
 storybook-static/
 .vibe/
@@ -35,3 +40,6 @@ test/__traces__/
 .wrangler/
 .dev.vars
 .dev.vars.*
+.env
+.env.*
+!.env.example

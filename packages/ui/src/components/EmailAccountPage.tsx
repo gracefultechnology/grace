@@ -1,12 +1,13 @@
 import type { ComponentProps, ReactNode } from "react";
-import { CalendarDays, Check, Mail, Trash2, Users } from "lucide-react";
+import { CalendarDays, Check, Mail, Users } from "lucide-react";
+import { TrashIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
 import { Avatar } from "./Avatar.tsx";
 import { Button } from "./Button.tsx";
 import type { AccountColour, AccountStatus, AccountUses } from "./EmailAccountRow.tsx";
 import { ListRow } from "./ListRow.tsx";
 import { PageHeading } from "./PageHeading.tsx";
-import { emailProviders, type EmailProvider } from "./ProviderGrid.tsx";
+import { emailProviders, type EmailProvider } from "./emailProviders.ts";
 import { SettingsSwitchRow } from "./SettingsSwitchRow.tsx";
 
 const switches: { use: keyof AccountUses; icon: ReactNode; title: string; subtitle: string }[] = [
@@ -71,7 +72,7 @@ export function EmailAccountPage({ address, provider, status, uses, colour, onUs
       </div>
       {onRemove && (
         <Button variant="tinted-warn" size="pill" className="mt-[22px] self-start" onClick={onRemove}>
-          <Trash2 size={22} strokeWidth={2.2} aria-hidden />
+          <TrashIcon size={22} strokeWidth={2.2} aria-hidden />
           Remove from this tablet
         </Button>
       )}

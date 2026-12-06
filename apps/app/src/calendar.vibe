@@ -1,9 +1,13 @@
-// spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "An account's calendar is bound by its store before Calendar opens"; spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendarView.md, "Closing Calendar cancels unsubmitted edits and retains submitted writes"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Her yes is applied as the exact question she was asked"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/calendars.md, "Calendar turns to the day of Grace’s question and of what was just added, but never past an edit"; spec/app/proposal.md, "An agreed question stays exactly as agreed until the calendar answers"; spec/app/calendarView.md, "A shown reminder appears on Home or as a toast and See details opens its event"; spec/app/notices.md, "One toast shows at a time and the others wait their turn in order"; spec/app/notices.md, "A due reminder is a banner on Home, a toast elsewhere and an Android notification in the background"; spec/app/notices.md, "Only the calendar dismisses a reminder, and then it is gone everywhere"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
+// spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "An account's calendar is bound by its store before Calendar opens"; spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendarView.md, "Closing Calendar cancels unsubmitted edits and retains submitted writes"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Her yes is applied as the exact question she was asked"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/calendars.md, "Calendar turns to the day of Grace’s question and of what was just added, but never past an edit"; spec/app/proposal.md, "An agreed question stays exactly as agreed until the calendar answers"; spec/app/calendarView.md, "A shown reminder appears on Home or as a toast and See details opens its event"; spec/app/notices.md, "One toast shows at a time and the others wait their turn in order"; spec/app/notices.md, "A due reminder is a notice on every screen and an Android notification in the background"; spec/app/notices.md, "Only the calendar dismisses a reminder, and then it is gone everywhere"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
+import type { Bare, SentBy } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import { recordCalendarReceipt } from "./receipts.vibe"
 import { WebsiteTask } from "./websiteTask.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { approveSave, create, initial as noEntry, save, withCurrent, type Calendar, type EntryDetails } from "../gen/app__calendar.effect.vibe"
 import { askedDay, calendarFree, type CalendarSource, type CalRow, changeOf, confirmationOf, confirmRing, type DayToShow, deletionOf, preservesCreatedEmailDetail, savedDay, shownReminders, showsDay, told, toldCreated, type CalendarTold } from "../gen/app__calendars.effect.vibe"
-import { type Machine as CalendarMachine, enabled, entryAt, keepsRepetition, step, seriesAt, type CalendarView, type DeleteScope, type Event as CalendarEvent, type SeriesReceipt, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { type admits as calendarAdmits, confirmAppointmentAction, type Machine as CalendarMachine, enabled, entryAt, keepsRepetition, step, seriesAt, type CalendarView, type DeleteScope, type Event as CalendarEvent, type SeriesReceipt, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { planned, repetitions as repeatsOf, shifted } from "./schedule.ts"
 import { Machine as Proposal, targetOf, type Ask, type Pending } from "../gen/app__proposal.effect.vibe"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
@@ -16,7 +20,7 @@ import { Machine as Notices } from "../gen/app__notices.effect.vibe"
 import { NoticeHost } from "./notices.vibe"
 import { Digest } from "effect/crypto"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
-import { day, dayOf, instant, midnight, navigation, startDay, windowOf } from "./calendarWindow.vibe"
+import { day, dayOf, hasLocalTime, instant, midnight, minutesInZone, navigation, startDay, windowOf } from "./calendarWindow.vibe"
 import { surfaceOwner } from "./managedReads.vibe"
 import { webView } from "./surfacePlugin.ts"
 
@@ -25,22 +29,19 @@ export { day, dayOf, instant, midnight, navigation, shownDays } from "./calendar
 export const hour = 60 * 60 * 1000
 export const horizon = 60 * day
 
-export const minutesOf = (at: number) => {
-  const d = new Date(at)
-  return d.getHours() * 60 + d.getMinutes()
-}
+export const minutesOf = (at: number, timeZone?: string) => minutesInZone(at, timeZone)
 
 const opened = (w: ViewWindow) => w.untilTime - w.fromTime >= day
 
-function reach(w: ViewWindow, today: number) {
-  const shownNow = opened(w) ? w : windowOf({ mode: "WeekView", anchorDay: today, selectedDay: today })
-  return { fromTime: Math.min(shownNow.fromTime, midnight(today)), untilTime: Math.max(shownNow.untilTime, midnight(shownNow.selectedDay + 15), midnight(today + horizon / day)) }
+function reach(w: ViewWindow, today: number, timeZone?: string) {
+  const shownNow = opened(w) ? w : windowOf({ mode: "WeekView", anchorDay: today, selectedDay: today }, timeZone)
+  return { fromTime: Math.min(shownNow.fromTime, midnight(today, timeZone)), untilTime: Math.max(shownNow.untilTime, midnight(shownNow.selectedDay + 15, timeZone), midnight(today + horizon / day, timeZone)) }
 }
 
 type Reach = ReturnType<typeof reach>
 const within = (next: Reach, fetched: Reach) => next.fromTime >= fetched.fromTime && next.untilTime <= fetched.untilTime
 
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+const zone = (preferred?: string) => preferred || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
 function placeIn(seriesId: string, id: string) {
   if (id === seriesId) return 0
@@ -64,25 +65,28 @@ const draftPlace = (v: CalendarView, c: Calendar) => placeIn(c.draft.seriesId, c
 
 const single = (c: Calendar) => c.committed.seriesId === "" && c.draft.seriesId === "" && c.draft.recurrence === "Once"
 
-const repeatedOn = (d: EntryDetails, n: number) => {
-  const startAt = instant(n, minutesOf(d.startAt))
+const repeatedOn = (d: EntryDetails, n: number, fallbackZone?: string) => {
+  const tz = zone(d.timezone || fallbackZone)
+  const mins = minutesOf(d.startAt, tz)
+  const startAt = instant(n, mins, tz)
   return { startAt, endAt: startAt + d.endAt - d.startAt }
 }
 
 function schedulesOf(v: CalendarView, c: Calendar) {
   const d = c.draft
+  const tz = zone(d.timezone || v.timezone)
   const members = v.entries.filter((m) => m.phase !== "Deleted" && (m.identity.occurrenceId === v.selectedId || (m.hasSaved && m.committed.seriesId === d.seriesId)))
   const plan = planned(members.map(({ identity: { occurrenceId: id } }) => {
     const place = placeIn(d.seriesId, id)
     return { id, placed: place !== undefined, place: place ?? 0 }
-  }), c.identity.occurrenceId, draftPlace(v, c), d.recurrence, dayOf(d.startAt))
+  }), c.identity.occurrenceId, draftPlace(v, c), d.recurrence, dayOf(d.startAt, tz))
   const schedules = plan.map(({ id, include, moved: placed, day: n }, i) => {
     const { committed } = members[i]
     if (id === c.identity.occurrenceId) return { id, include, startAt: d.startAt, endAt: d.endAt }
     if (!include) return { id, include, startAt: committed.startAt, endAt: committed.endAt }
-    return { id, include, ...placed ? repeatedOn(d, n) : { startAt: committed.startAt, endAt: committed.startAt + d.endAt - d.startAt } }
+    return { id, include, ...placed ? repeatedOn(d, n, v.timezone) : { startAt: committed.startAt, endAt: committed.startAt + d.endAt - d.startAt } }
   })
-  const verified = schedules.every((s, i) => !s.include || (s.endAt > s.startAt && (!plan[i].moved || dayOf(s.startAt) === plan[i].day)))
+  const verified = schedules.every((s, i) => !s.include || (s.endAt > s.startAt && (!plan[i].moved || dayOf(s.startAt, tz) === plan[i].day)))
   return { schedules, verified }
 }
 
@@ -100,7 +104,7 @@ const kept = (v: CalendarView, id: string) => v.entries.find((m) => m.identity.o
 
 const idAt = (v: CalendarView, seriesId: string, place: number) => place === 0 ? rootOf(v, seriesId) : `${seriesId}@${place}`
 
-const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurrence, day: dayOf(d.startAt), place: placeOf(v, d) ?? 0 })
+const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurrence, day: dayOf(d.startAt, zone(d.timezone || v.timezone)), place: placeOf(v, d) ?? 0 })
 
 function liveFrom(v: CalendarView, seriesId: string, from: number) {
   const { details: d } = seriesAt(v, seriesId)
@@ -111,8 +115,9 @@ function liveFrom(v: CalendarView, seriesId: string, from: number) {
 function written(v: CalendarView, c: Calendar): Calendar {
   const d = c.draft
   if (!generated(d.seriesId, c.identity.occurrenceId)) return c
-  const first = shifted(d.recurrence, dayOf(d.startAt), (liveFrom(v, d.seriesId, 0)?.place ?? 0) - draftPlace(v, c))
-  return { ...c, identity: { ...c.identity, occurrenceId: rootOf(v, d.seriesId) }, version: kept(v, rootOf(v, d.seriesId)).version, hasSaved: true, draft: { ...d, ...first < 0 ? {} : repeatedOn(d, first) } }
+  const tz = zone(d.timezone || v.timezone)
+  const first = shifted(d.recurrence, dayOf(d.startAt, tz), (liveFrom(v, d.seriesId, 0)?.place ?? 0) - draftPlace(v, c))
+  return { ...c, identity: { ...c.identity, occurrenceId: rootOf(v, d.seriesId) }, version: kept(v, rootOf(v, d.seriesId)).version, hasSaved: true, draft: { ...d, ...first < 0 ? {} : repeatedOn(d, first, tz) } }
 }
 
 type Removal =
@@ -130,7 +135,7 @@ function removal(v: CalendarView): Removal {
   const next = liveFrom(v, seriesId, place + 1)
   if (next === undefined) return { tag: "Unable" }
   const root = kept(v, rootOf(v, seriesId))
-  return { tag: "Move", entry: { ...root, hasSaved: true, draft: { ...chosen, ...repeatedOn(chosen, next.day) } } }
+  return { tag: "Move", entry: { ...root, hasSaved: true, draft: { ...chosen, ...repeatedOn(chosen, next.day, v.timezone) } } }
 }
 
 const savedEntry = (v: CalendarView, id: string, details: EntryDetails) => save(approveSave(create(noEntry, {
@@ -140,14 +145,18 @@ const savedEntry = (v: CalendarView, id: string, details: EntryDetails) => save(
 function repetitions(v: CalendarView, span: Reach): Published[] {
   return v.series.flatMap(({ version, details: d }) => {
     if (!keepsRepetition(v) || d.recurrence === "Once" || v.deletedSeries.includes(d.seriesId)) return []
+    const tz = zone(d.timezone || v.timezone)
     const duration = d.endAt - d.startAt
-    const first = dayOf(Math.max(midnight(0), span.fromTime - duration))
-    const until = dayOf(span.untilTime) + 1
+    const first = dayOf(Math.max(midnight(0, tz), span.fromTime - duration), tz)
+    const until = dayOf(span.untilTime, tz) + 1
+    const baseMinutes = minutesOf(d.startAt, tz)
     return repeatsOf(seriesAnchor(v, d), { kind: "DateRange", first, until }).flatMap(({ place, day: n }) => {
       const id = place === 0 ? d.seriesId : `${d.seriesId}@${place}`
-      const { startAt, endAt } = repeatedOn(d, n)
+      const { startAt, endAt } = repeatedOn(d, n, tz)
       if (startAt >= span.untilTime || endAt <= span.fromTime || v.cancelledIds.includes(id) || v.entries.some((m) => m.identity.occurrenceId === id)) return []
-      return [{ incoming: savedEntry(v, id, { ...d, startAt, endAt }), seriesVersion: version, scheduleVerified: dayOf(startAt) === n && endAt > startAt }]
+      const springGap = !hasLocalTime(n, baseMinutes, tz)
+      const scheduleVerified = dayOf(startAt, tz) === n && (springGap || minutesOf(startAt, tz) === baseMinutes) && endAt > startAt
+      return [{ incoming: savedEntry(v, id, { ...d, startAt, endAt }), seriesVersion: version, scheduleVerified }]
     })
   })
 }
@@ -209,18 +218,22 @@ export function relative(n: number, today: number) {
 
 const reminderSubject = (d: EntryDetails, now: number) => `${d.title} ${relative(dayOf(d.startAt), dayOf(now)).toLowerCase()} at ${timeLabel(d.startAt)}`
 
-const opening = (v: CalendarView): CalendarEvent => ({ type: "openCalendar", owner: v.owner, calendarId: v.calendarId, timezone: v.timezone })
+type UserCalendarEvent = SentBy<CalendarEvent, typeof calendarAdmits, "ViewUser">
+type StoreCalendarEvent = SentBy<CalendarEvent, typeof calendarAdmits, "ViewStore">
+type BareUserCalendarAction = Bare<UserCalendarEvent>
 
-const opener = (how: Opening, id: string) => (v: CalendarView): CalendarEvent =>
+const opening = (v: CalendarView): UserCalendarEvent => ({ type: "openCalendar", owner: v.owner, calendarId: v.calendarId, timezone: v.timezone })
+
+const opener = (how: Opening, id: string) => (v: CalendarView): UserCalendarEvent =>
   how === "Reminder" ? { type: "openReminder", id, owner: v.owner, calendarId: v.calendarId, timezone: v.timezone } : { type: "openOccurrence", id }
 
-export type Planned = { readonly onLead: boolean; readonly event: CalendarEvent }
+export type Planned = { readonly onLead: boolean; readonly event: UserCalendarEvent }
 
 export function openingPlan(lead: CalendarView, box: CalendarView, same: boolean, day: number, how: Opening, id: string): readonly Planned[] | undefined {
   let leadNow = lead
   let boxNow = same ? lead : box
   const steps: Planned[] = []
-  const take = (onLead: boolean, eventOf: (v: CalendarView) => CalendarEvent) => {
+  const take = (onLead: boolean, eventOf: (v: CalendarView) => UserCalendarEvent) => {
     const v = onLead ? leadNow : boxNow
     const event = eventOf(v)
     if (!enabled(v, event, "ViewUser")) return false
@@ -232,20 +245,21 @@ export function openingPlan(lead: CalendarView, box: CalendarView, same: boolean
   }
   if (!lead.opened && !take(true, opening)) return undefined
   if (!same && !box.opened && !take(false, opening)) return undefined
-  if (!take(true, (v) => ({ type: "navigate", report: navigation(v.window, "SelectDay", day) }))) return undefined
+  if (!take(true, (v) => ({ type: "navigate", report: navigation(v.window, "SelectDay", day, zone(v.timezone)) }))) return undefined
   return take(false, opener(how, id)) ? steps : undefined
 }
 
 export function editingPlan(v: CalendarView, id: string) {
   const target = anchorOf(v, entryAt(v, id).committed.seriesId)?.identity.occurrenceId ?? id
-  const open: CalendarEvent = { type: "openOccurrence", id: target }
+  const open: UserCalendarEvent = { type: "openOccurrence", id: target }
   const first = target !== id && enabled(v, open, "ViewUser") ? [open] : []
-  const begin: CalendarEvent = { type: "changeOccurrence", id: target, command: { tag: "BeginEditing" } }
+  const begin: UserCalendarEvent = { type: "changeOccurrence", id: target, command: { tag: "BeginEditing" } }
   return enabled(first.length === 0 ? v : step(v, open, "ViewUser"), begin, "ViewUser") ? { target, events: [...first, begin] } : undefined
 }
 
 export function adding(v: CalendarView, n: number, id: string): CalendarEvent {
-  const startAt = instant(n, 10 * 60)
+  const tz = zone(v.timezone)
+  const startAt = instant(n, 10 * 60, tz)
   return {
     type: "createOccurrence",
     entry: {
@@ -265,8 +279,8 @@ effect function remind(box: CalendarMachine.Shape, current?: CalendarView) {
   for (const c of view.entries) {
     if (c.reminder !== "ReminderWaiting" || c.phase === "Deleted" || c.remindAt > now) continue
     const id = c.identity.occurrenceId
-    box.send({ type: "changeOccurrence", id, command: { tag: "AdvanceClock", now } }, "ViewClock") catch () => undefined
-    box.send({ type: "changeOccurrence", id, command: { tag: "ShowDueReminder" } }, "ViewClock") catch () => undefined
+    box.send({ type: "changeOccurrence", id, command: { tag: "AdvanceClock", now } }, sentBy("ViewClock")) catch () => undefined
+    box.send({ type: "changeOccurrence", id, command: { tag: "ShowDueReminder" } }, sentBy("ViewClock")) catch () => undefined
   }
 }
 
@@ -302,7 +316,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
   effect function observed(v: CalendarView, providerId: string, approval: GuidedCalendarApproval) {
     const saved = v.entries.find((c) => c.phase === "Saved" && c.hasSaved && c.identity.occurrenceId === providerId && providerId !== approval.provisional && matchesGuidedApproval(key, c, approval))
     if (saved === undefined || !(try first(`guided@${approval.task}@${saved.identity.occurrenceId}`))) return
-    const recorded = workspace.send({ type: "observeGuidedCalendar", saved: { approval, occurrence: providerId, evidence: "" } }, "Host") catch () => undefined
+    const recorded = workspace.send({ type: "observeGuidedCalendar", saved: { approval, occurrence: providerId, evidence: "" } }, sentBy("Host")) catch () => undefined
     if (recorded !== undefined) try recovery.keepProgress()
   }
   effect function stored(c: Calendar) {
@@ -319,7 +333,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
     const target = written(v, c)
     const receipt = try store.write(target, v, guidedFirstDispatch ? { website, current } : undefined)
     const before = try box.get()
-    const event: CalendarEvent = receipt.outdated !== undefined && single(c)
+    const event: StoreCalendarEvent = receipt.outdated !== undefined && single(c)
       ? { type: "changeOccurrence", id: c.identity.occurrenceId, command: { tag: "EntryOutdated", revision: receipt.revision, ...receipt.outdated } }
       : receipt.providerId !== undefined && !single(c)
       ? { type: "storeCreatedSeries", receipt: seriesReceipt(before, c, receipt), providerId: receipt.providerId }
@@ -327,7 +341,8 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
       ? { type: "storeCreated", created: { owner: c.identity.owner, calendarId: c.identity.calendarId, localId: c.identity.occurrenceId, providerId: receipt.providerId, revision: receipt.revision } }
       : single(c) ? { type: "changeOccurrence", id: c.identity.occurrenceId, command: { tag: "EntryStored", revision: receipt.revision, succeeded: receipt.succeeded } }
       : { type: "saveSeries", receipt: seriesReceipt(before, c, receipt) }
-    const adopted = box.send(event, "ViewStore") catch () => undefined
+    const adopted = box.send(event, sentBy("ViewStore")) catch () => undefined
+    if (adopted !== undefined) try recordCalendarReceipt("calendar-store", adopted)
     if (adopted !== undefined && receipt.succeeded && receipt.providerId !== undefined) {
       const created = { owner: c.identity.owner, calendarId: c.identity.calendarId,
         localId: c.identity.occurrenceId, providerId: receipt.providerId, revision: receipt.revision }
@@ -336,7 +351,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
     }
     if (guidedFirstDispatch && adopted !== undefined && receipt.succeeded && receipt.providerId !== undefined)
       try observed(try box.get(), receipt.providerId, approval)
-    for (const p of receipt.published) box.send({ type: "publishOccurrence", ...p }, "ViewStore") catch () => undefined
+    for (const p of receipt.published) box.send({ type: "publishOccurrence", ...p }, sentBy("ViewStore")) catch () => undefined
     if (adopted !== undefined && receipt.version !== undefined) try revised(receipt.providerId ?? target.identity.occurrenceId, receipt.version)
   }
   effect function revised(id: string, version: string, latest?: EntryDetails) {
@@ -344,7 +359,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
     const row = entryAt(v, id)
     if (row.phase !== "Saved" || (latest === undefined && row.version === version)) return
     const incoming = latest === undefined ? { ...row, version, revision: row.revision + 1 } : withCurrent(latest, row, version)
-    box.send({ type: "publishOccurrence", incoming, seriesVersion: incoming.committed.seriesId === "" ? 0 : seriesAt(v, incoming.committed.seriesId).version, scheduleVerified: true }, "ViewStore") catch () => undefined
+    box.send({ type: "publishOccurrence", incoming, seriesVersion: incoming.committed.seriesId === "" ? 0 : seriesAt(v, incoming.committed.seriesId).version, scheduleVerified: true }, sentBy("ViewStore")) catch () => undefined
   }
   effect function removedBy(v: CalendarView, plan: Removal) {
     if (plan.tag === "Remove") return try store.remove(kept(v, plan.id), plan.scope)
@@ -356,9 +371,10 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
   effect function erased(v: CalendarView) {
     const plan = removal(v)
     const result = try removedBy(v, plan)
-    const answered = Effect.as(box.send({ type: "deletionResult", generation: v.generation, succeeded: result.succeeded, evidence: result.evidence === "" ? "unanswered" : result.evidence }, "ViewStore"), true) catch () => false
-    if (answered && result.succeeded) try deleted(entryAt(v, v.selectedId).committed.title)
-    if (answered && result.outdated !== undefined && plan.tag === "Remove") try revised(plan.id, result.outdated.version, result.outdated.latest)
+    const deletedProof = box.send({ type: "deletionResult", generation: v.generation, succeeded: result.succeeded, evidence: result.evidence === "" ? "unanswered" : result.evidence }, sentBy("ViewStore")) catch () => undefined
+    if (deletedProof !== undefined) try recordCalendarReceipt("calendar-delete", deletedProof)
+    if (deletedProof !== undefined && result.succeeded) try deleted(entryAt(v, v.selectedId).committed.title)
+    if (deletedProof !== undefined && result.outdated !== undefined && plan.tag === "Remove") try revised(plan.id, result.outdated.version, result.outdated.latest)
   }
   let lastSpan: Reach | undefined
   try Stream.runForEach(box.changes, effect (v) => {
@@ -389,11 +405,13 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
 
 effect function repeat(box: CalendarMachine.Shape, span: Reach, current?: CalendarView) {
   const view = current ?? (try box.get())
-  for (const p of repetitions(view, span)) box.send({ type: "publishOccurrence", ...p }, "ViewStore") catch () => undefined
+  for (const p of repetitions(view, span)) box.send({ type: "publishOccurrence", ...p }, sentBy("ViewStore")) catch () => undefined
 }
 
 effect function spanOf(lead: CalendarMachine.Shape) {
-  return reach((try lead.get()).window, dayOf(try Clock.currentTimeMillis))
+  const v = try lead.get()
+  const tz = zone(v.timezone)
+  return reach(v.window, dayOf(try Clock.currentTimeMillis, tz), tz)
 }
 
 export effect function settled(box: CalendarMachine.Shape, id: string) {
@@ -436,7 +454,7 @@ effect function mayApplyProposal(p: Pending, target: number, w: Workspace) {
     detailsDigest: try approvedDetailsDigest(try Digest.Digest, details)
   }
   const workspace = try Workspaces
-  const armed = workspace.send({ type: "expectGuidedCalendar", approval }, "Host") catch () => undefined
+  const armed = workspace.send({ type: "expectGuidedCalendar", approval }, sentBy("Host")) catch () => undefined
   const account = (try (try Accounts).get()).accounts.find((source) => source.id === target && source.address === identity.owner)
   const connector = try Effect.serviceOption(Connector)
   if (armed === undefined || account === undefined || Option.isNone(connector) ||
@@ -451,10 +469,12 @@ effect function mayApplyProposal(p: Pending, target: number, w: Workspace) {
 
 effect function turnTo(workspace: Workspaces.Shape, box: CalendarMachine.Shape, shown: DayToShow, by: "ViewUser" | "ViewStore", isCurrent?: (v: CalendarView) => boolean) {
   if (!shown.show || (try workspace.get()).device.surface !== "Calendar") return undefined
-  const start = startDay(shown.startAt)
-  const report = navigation((try box.get()).window, "SelectDay", start.day)
+  const v = try box.get()
+  const tz = zone(v.timezone)
+  const start = startDay(shown.startAt, tz)
+  const report = navigation(v.window, "SelectDay", start.day, tz)
   if (!showsDay(report, start, shown)) return undefined
-  return box.send({ type: "navigate", report }, by, isCurrent) catch () => undefined
+  return box.send({ type: "navigate", report }, sentBy(by), isCurrent) catch () => undefined
 }
 
 effect function alignSavedDay({ workspace, lead, box, shown, sources, ring, by }: {
@@ -518,7 +538,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
   const publish = (report: CalendarReport) => Effect.asVoid(PubSub.publish(hub, report))
   const lead = try Effect.orDie(shelf.calendar(tablet))
 
-  if ((try lead.get()).owner === "") lead.send({ type: "bindCalendar", owner: "tablet", calendarId: "tablet", timezone: zone() }, "ViewStore") catch () => undefined
+  if ((try lead.get()).owner === "") lead.send({ type: "bindCalendar", owner: "tablet", calendarId: "tablet", timezone: zone() }, sentBy("ViewStore")) catch () => undefined
   try fork.scoped keep(tablet, lead, device, publish, spanOf(lead), workspace, recovery, deletedBy(host))
 
   effect function boxOf(key: number) {
@@ -530,7 +550,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
       const box = try boxOf(key)
       if (box === undefined) continue
       const event = act(box, try box.get())
-      if (event !== undefined) box.send(event, by) catch () => undefined
+      if (event !== undefined) box.send(event, sentBy(by)) catch () => undefined
     }
   }
 
@@ -544,10 +564,15 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
   }
 
   const visibility = Stream.changes(Stream.map(workspace.changes, (w) => w.device.surface === "Calendar"))
+  const closeCalendar: BareUserCalendarAction = "closeCalendar"
   try fork.scoped Stream.runForEach(visibility, effect (visible) => {
     const arrived = (try lead.get()).opened
-    try each((_, v) => v.owner === "" || (visible && v.opened) ? undefined : visible ? opening(v) : { type: "closeCalendar" }, "ViewUser")
-    if (visible && !arrived) lead.send({ type: "navigate", report: navigation((try lead.get()).window, "Today", dayOf(try Clock.currentTimeMillis)) }, "ViewUser") catch () => undefined
+    try each((_, v) => v.owner === "" || (visible && v.opened) ? undefined : visible ? opening(v) : { type: closeCalendar }, "ViewUser")
+    if (visible && !arrived) {
+      const currentLead = try lead.get()
+      const tz = zone(currentLead.timezone)
+      lead.send({ type: "navigate", report: navigation(currentLead.window, "Today", dayOf(try Clock.currentTimeMillis, tz), tz) }, sentBy("ViewUser")) catch () => undefined
+    }
   })
 
   try fork.scoped Stream.runForEach(Stream.filter(Stream.tick("30 seconds"), () => !webView.hidden()), effect () => {
@@ -621,7 +646,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const same = (r: CalRow, at: Reminded) => r.key === at.key && r.identity.occurrenceId === at.id
     for (const [subject, at] of [...known]) {
       if (due.some((r) => same(r, at))) continue
-      notices.send({ type: "dismissReminder", subject }, "App") catch () => undefined
+      notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
       known.delete(subject)
     }
     const now = try Clock.currentTimeMillis
@@ -632,7 +657,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
       let subject = label
       for (let i = 2; known.has(subject) || taken.includes(subject); i++) subject = `${label} (${i})`
       known.set(subject, { key: r.key, id: r.identity.occurrenceId })
-      const admitted = Effect.as(notices.send({ type: "remind", subject }, "App"), true) catch () => false
+      const admitted = Effect.as(notices.send({ type: "remind", subject }, sentBy("App")), true) catch () => false
       if (!admitted) known.delete(subject)
     }
   })
@@ -660,10 +685,10 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const plan = openingPlan(try lead.get(), try box.get(), key === tablet, dayOf(entryAt(try box.get(), id).committed.startAt), how, id)
     if (plan === undefined) return
     for (const { onLead, event } of plan) {
-      const sent = Effect.as((onLead ? lead : box).send(event, "ViewUser"), true) catch () => false
+      const sent = Effect.as((onLead ? lead : box).send(event, sentBy("ViewUser")), true) catch () => false
       if (!sent) return
     }
-    if (arrive) workspace.send(arrival, "Person") catch () => undefined
+    if (arrive) workspace.send(arrival, sentBy("Person")) catch () => undefined
   }
 
   effect function edit(key: number, id: string) {
@@ -672,13 +697,13 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const plan = editingPlan(try box.get(), id)
     if (plan === undefined) return
     for (const event of plan.events) {
-      const sent = Effect.as(box.send(event, "ViewUser"), true) catch () => false
+      const sent = Effect.as(box.send(event, sentBy("ViewUser")), true) catch () => false
       if (!sent) return
     }
     const { draft, committed } = entryAt(try box.get(), plan.target)
     if (draft.startAt === committed.startAt) return
     const details = { ...draft, startAt: committed.startAt, endAt: committed.startAt + draft.endAt - draft.startAt }
-    box.send({ type: "changeOccurrence", id: plan.target, command: { tag: "ChangeDetails", details } }, "ViewUser") catch () => undefined
+    box.send({ type: "changeOccurrence", id: plan.target, command: { tag: "ChangeDetails", details } }, sentBy("ViewUser")) catch () => undefined
   }
 
   try fork.scoped Stream.runForEach(host.replies, (reply) => Effect.ignore(effect {
@@ -687,7 +712,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     if (at === undefined) return
     if (reply._tag === "SeeDetails") return try open(at.key, at.id, "Reminder")
     const box = try boxOf(at.key)
-    if (box !== undefined) try box.send({ type: "changeOccurrence", id: at.id, command: { tag: "DismissReminder" } }, "ViewUser")
+    if (box !== undefined) try box.send({ type: "changeOccurrence", id: at.id, command: { tag: "DismissReminder" } }, sentBy("ViewUser"))
   }))
 
   try fork.scoped Stream.runForEach(proposals.changes, effect () => {
@@ -699,8 +724,10 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const kept = target === tablet || (linked && shownKeys(try registry.get()).includes(target))
     const box = kept ? shelf.calendar(target) catch () => undefined : undefined
     const applied = box === undefined || event === undefined || !(try mayApplyProposal(p, target, try workspace.get())) ? false :
-      Effect.as(box.send(event, "ViewConsent"), true) catch () => false
-    proposals.send({ type: "settleAsk", revision: p.revision }, "Host") catch () => undefined
+      event.type === "confirmAppointment"
+        ? Effect.as(dispatchAgentAction(confirmAppointmentAction, event, sentBy(confirmAppointmentAction.instance.as), (ev, by) => box.send(ev, by)), true) catch () => false
+        : Effect.as(box.send(event, sentBy("ViewConsent")), true) catch () => false
+    proposals.send({ type: "settleAsk", revision: p.revision }, sentBy("Host")) catch () => undefined
     if (!applied) try publish({ refused: p.ask })
     try logInfo("Her yes to Grace's calendar question", { ask: p.ask.tag, applied })
   })
@@ -731,8 +758,8 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
           live.assistant.workVersion !== state.assistant.workVersion) return false
       if (entryAt(ready, identity.occurrenceId).phase !== "Editing") return true
       if (ready.selectedId !== identity.occurrenceId) return false
-      if (!ready.opened) box.send({ type: "openCalendar", owner, calendarId: calendar, timezone: ready.timezone }, "ViewUser") catch () => undefined
-      const dismissed = box.send({ type: "changeOccurrence", id: identity.occurrenceId, command: { tag: "CancelEditing" } }, "ViewUser") catch () => undefined
+      if (!ready.opened) box.send({ type: "openCalendar", owner, calendarId: calendar, timezone: ready.timezone }, sentBy("ViewUser")) catch () => undefined
+      const dismissed = box.send({ type: "changeOccurrence", id: identity.occurrenceId, command: { tag: "CancelEditing" } }, sentBy("ViewUser")) catch () => undefined
       if (dismissed === undefined) return false
       try PubSub.publish(recoveryRefreshes, account.id)
       return true
@@ -758,7 +785,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     edit,
     add: effect (n) => {
       const id = `tablet-${(try Clock.currentTimeMillis).toString(36)}-${(try Random.nextInt).toString(36)}`
-      lead.send(adding(try lead.get(), n, id), "ViewUser") catch () => undefined
+      lead.send(adding(try lead.get(), n, id), sentBy("ViewUser")) catch () => undefined
     },
     reminderAt: (subject) => known.get(subject)
   }
@@ -775,9 +802,9 @@ export const calendarFeeds = Layer.effectDiscard(effect {
   const lead = try Effect.orDie(shelf.calendar(tablet))
 
   effect function watch(account: Account, box: CalendarMachine.Shape) {
-    if ((try box.get()).owner === "") box.send({ type: "bindCalendar", owner: account.address, calendarId: "primary", timezone: zone() }, "ViewStore") catch () => undefined
+    if ((try box.get()).owner === "") box.send({ type: "bindCalendar", owner: account.address, calendarId: "primary", timezone: zone() }, sentBy("ViewStore")) catch () => undefined
     const bound = try box.get()
-    if ((try workspace.get()).device.surface === "Calendar" && !bound.opened) box.send({ type: "openCalendar", owner: bound.owner, calendarId: bound.calendarId, timezone: bound.timezone }, "ViewUser") catch () => undefined
+    if ((try workspace.get()).device.surface === "Calendar" && !bound.opened) box.send({ type: "openCalendar", owner: bound.owner, calendarId: bound.calendarId, timezone: bound.timezone }, sentBy("ViewUser")) catch () => undefined
     const link = connector.calendar({ provider: account.provider, address: account.address })
     const store: Store = {
       write: effect (entry, view, guidedFirstDispatch) => link.write(entry, view, guidedFirstDispatch) catch () => ({ revision: entry.revision, succeeded: false, published: [] }),
@@ -797,7 +824,7 @@ export const calendarFeeds = Layer.effectDiscard(effect {
       const current = try registry.get()
       if (current.signIn.stage !== "NotSigningIn" || current.signIn.attempt !== attempt ||
           !current.accounts.some((a) => a.id === account.id && a.use.calendar)) return
-      box.send({ type: "reportFeedSignIn", needsSignIn }, "ViewStore") catch () => undefined
+      box.send({ type: "reportFeedSignIn", needsSignIn }, sentBy("ViewStore")) catch () => undefined
     }
     const fill = Stream.runForEach(Stream.merge(grown, again), effect (span) => {
       const v = provided(try box.get())
@@ -805,7 +832,7 @@ export const calendarFeeds = Layer.effectDiscard(effect {
       const attempt = signIn.stage === "NotSigningIn" ? signIn.attempt : -1
       const feed = link.feed({ ...v, window: { ...v.window, ...span } })
       effect {
-        try Stream.runForEach(feed, (p) => Effect.ignore(box.send({ type: "publishOccurrence", ...p }, "ViewStore")))
+        try Stream.runForEach(feed, (p) => Effect.ignore(box.send({ type: "publishOccurrence", ...p }, sentBy("ViewStore"))))
         try shelf.stamp("calendar", account.id)
         try reportSignIn(attempt, false)
       } catch effect (cause) => {

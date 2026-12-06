@@ -1,18 +1,22 @@
 import type { ReactNode } from "react";
-import { TriangleAlert, WifiOff } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { Banner, BannerButton, type BannerProps } from "./Banner.tsx";
 import { Button } from "./Button.tsx";
-import { guided, type Guide } from "./GuideAnchor.tsx";
-import { appButton } from "./MailActionStatus.tsx";
+import type { Guide } from "./GuideAnchor.tsx";
+import { guided } from "./guided.ts";
+import { appButton } from "./mailActions.ts";
 import { MailFolderNav, type MailAccountRow, type MailFolder } from "./MailFolderNav.tsx";
-import { MailMessageRow, mailIcons, type MailContact } from "./MailMessageRow.tsx";
+import { mailIcons } from "./mailIcons.ts";
+import { MailMessageRow, type MailContact } from "./MailMessageRow.tsx";
 import { MailNotice } from "./MailNotice.tsx";
 import { ListRow } from "./ListRow.tsx";
 import { PageHeading, PageText } from "./PageHeading.tsx";
+import { WifiSlash } from "./Rail.tsx";
 import { Skeleton } from "./Skeleton.tsx";
 import { Spinner } from "./Spinner.tsx";
 import { SearchField } from "./TextField.tsx";
+import { WifiSignal } from "./WifiSignal.tsx";
 
 export type MailSummary = {
   id: string;
@@ -36,7 +40,9 @@ export type MailAppLabels = {
   retry: string;
   offline: string;
   offlineLine: string;
-  fixWifi: string;
+  noInternet: string;
+  getHelp: string;
+  connectWifi: string;
   loading: string;
   connectTitle: string;
   connectLine: string;
@@ -54,8 +60,10 @@ const mailAppLabels: MailAppLabels = {
   failed: "Your email couldn’t be loaded. Try again.",
   retry: "Try again",
   offline: "No internet right now",
+  noInternet: "Connected, but no internet",
+  getHelp: "Get help",
   offlineLine: "You can still read your emails. What you send waits in Outbox and goes by itself when you’re back online.",
-  fixWifi: "Fix Wi-Fi",
+  connectWifi: "Connect",
   loading: "Loading your email",
   connectTitle: "Get your email on this tablet",
   connectLine: "Sign in to the email you already use, like Gmail or Outlook. Its calendar and contacts can come too.",
@@ -63,7 +71,7 @@ const mailAppLabels: MailAppLabels = {
   askGrace: "Ask Grace to help",
 };
 
-export type MailListStatus = "loading" | "failed" | "offline" | "ready";
+export type MailListStatus = "loading" | "failed" | "offline" | "noInternet" | "ready";
 
 export type MailAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "actions" | "children" | "backLabel" | "onBack"> & {
   /** The folder open. */
@@ -96,13 +104,15 @@ export type MailAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "acti
   onOpen?: (id: string) => void;
   /** Starts a new email; without it Write is shown but cannot be pressed. */
   onWrite?: () => void;
-  /** `loading` shows placeholder rows; `failed` says so above the emails already shown, with Try again; `offline` keeps them readable under a banner with Fix Wi-Fi. */
+  /** `loading` shows placeholder rows; `failed` says so above the emails already shown, with Try again; `offline` keeps them readable under a banner with Connect; `noInternet`, on Wi-Fi with no internet, under one with Get help. */
   status?: MailListStatus;
   /** Loads the list or search again after it failed; without it the failure offers no Try again. */
   onRetry?: () => void;
-  /** Helps get back online; without it the offline banner offers no Fix Wi-Fi. */
-  onFixWifi?: () => void;
-  /** A note of what just happened, a `Toast` placed on the `screen` (with Undo after a delete). */
+  /** Called by Connect, offline: opens Settings › Wi-Fi; without it the offline banner offers no Connect. */
+  onConnectWifi?: () => void;
+  /** Called by Get help, on Wi-Fi with no internet; without it the banner offers none. */
+  onGetHelp?: () => void;
+  /** A note of what just happened, a `Notice` placed on the `screen` (with Undo after a delete). */
   toast?: ReactNode;
   /** The list's words, for another language. */
   labels?: Partial<MailAppLabels>;
@@ -135,7 +145,8 @@ export function MailApp({
   onWrite,
   status = "ready",
   onRetry,
-  onFixWifi,
+  onConnectWifi,
+  onGetHelp,
   toast,
   labels,
   guide,
@@ -185,9 +196,10 @@ export function MailApp({
         }
         {...props}
       >
-        {status === "offline" || banners ? (
+        {status === "offline" || status === "noInternet" || banners ? (
           <div className="mb-4 flex flex-col gap-4">
-            {status === "offline" && <Banner tone="dark" icon={<WifiOff size={28} strokeWidth={2} />} title={l.offline} line={l.offlineLine} actions={onFixWifi && <BannerButton onClick={onFixWifi}>{l.fixWifi}</BannerButton>} />}
+            {status === "offline" && <Banner tone="system" icon={<WifiSlash size={28} className="text-destructive" />} title={l.offline} line={l.offlineLine} actions={onConnectWifi && <BannerButton onClick={onConnectWifi}>{l.connectWifi}</BannerButton>} />}
+            {status === "noInternet" && <Banner tone="system" icon={<WifiSignal size={28} strength={3} noInternet />} title={l.noInternet} line={l.offlineLine} actions={onGetHelp && <BannerButton onClick={onGetHelp}>{l.getHelp}</BannerButton>} />}
             {banners}
           </div>
         ) : null}

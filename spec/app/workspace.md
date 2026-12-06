@@ -191,7 +191,7 @@ type Workspace = {
   execution: X::Execution, commitment: CM::Commitment, otherCommitments: List[CM::Commitment],
   preferences: R::Preferences, wake: W::Wake,
   plan: GuidedPlan, review: GuidedReview, commitmentTask: str, observedDevice: int, observedBrowser: int,
-  website: WR::WebsiteRequests, lastWebsiteAnswer: WebsiteAnswer
+  website: WR::WebsiteRequests, lastWebsiteAnswer: WebsiteAnswer, taskReading: str
 }
 type WebsiteAnswer = NoWebsiteAnswer | WebsiteAnswered({ task: str, workVersion: int, observation: int })
 type WorkspaceEffect = Execute({ deviceVersion: int, browserRevision: int, effect: X::WebsiteEffect })
@@ -252,7 +252,7 @@ pure val initial: Workspace = {
   execution: X::initial, commitment: CM::initial, otherCommitments: List(),
   preferences: R::initial, wake: W::initial,
   plan: emptyPlan, review: emptyReview(0), commitmentTask: "", observedDevice: 0, observedBrowser: 0,
-  website: WR::initial, lastWebsiteAnswer: NoWebsiteAnswer
+  website: WR::initial, lastWebsiteAnswer: NoWebsiteAnswer, taskReading: ""
 }
 pure def privateSignInActive(w: Workspace): bool =
   w.device.surface == S::Browser and B::activeTab(w.browser).manualSignIn
@@ -260,9 +260,14 @@ pure def privateSurfaceActive(w: Workspace): bool =
   w.device.surface == S::Passwords or privateSignInActive(w)
 pure def localPasswordCommands(device: S::Shell): bool =
   device.surface == S::Home and device.homePage == S::PasswordsCard
+pure def readsForTask(w: Workspace): bool =
+  w.taskReading != "" and w.taskReading == w.assistant.taskId and A::unfinished(w.assistant) and
+  A::isVisible(w.assistant) and w.device.readiness == S::Ready and w.device.surface == S::Browser and
+  w.device.railPopover == S::NoPopover
+pure def mayReadBrowser(w: Workspace): bool = S::mayObserveBrowser(w.device) or readsForTask(w)
 pure def mayAssist(w: Workspace): bool =
   not(privateSignInActive(w)) and w.device.connectivity == S::Online and S::mayRequestReasoning(w.device) and
-  S::mayObserveBrowser(w.device) and A::isVisible(w.assistant)
+  mayReadBrowser(w) and A::isVisible(w.assistant)
 pure def observationIsCurrent(w: Workspace): bool =
   w.observedDevice == w.device.contextVersion and w.observedBrowser == w.browser.revision
 pure def quietAssistant(a: A::Assistant): A::Assistant =
@@ -397,7 +402,7 @@ pure def restartedAssistant(a: A::Assistant): A::Assistant = {
 pure def pausedLifecycle(device: S::Shell, closeAfterPause: bool, w: Workspace): Workspace =
   val stopped = interrupted(device, w.browser, w)
   if (closeAfterPause and A::isVisible(stopped.assistant))
-    { ...stopped, assistant: A::close(stopped.assistant, C::ConversationUser) } else stopped
+    { ...stopped, assistant: A::close(stopped.assistant, C::ConversationUser), taskReading: "" } else stopped
 pure def changeLifecycle(w: Workspace, lifecycle: Lifecycle, by: WorkspaceActor): Workspace =
   val device = match lifecycle {
     | StartupSucceeded => S::finishStartup(w.device, true)
@@ -504,6 +509,42 @@ pure val choiceValues = Set(
   { allowed: false, deviceVersion: 8, browserRevision: 1 })
 ```
 
+### Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace
+
+When Grace offers to open a company's website and help her there, such as to
+pay her Chase bill, her yes is her permission for Grace to read that website:
+no separate choice appears. Grace starts the task on the internet with the
+company's own address, which opens it. That reading lasts while the task is
+unfinished and Grace's window is open, on the internet, with nothing covering
+it. It ends when the task is finished or abandoned, or when she closes Grace,
+and reopening Grace does not bring it back. It never turns on her own browser
+reading choice.
+
+```quint
+pure def canBeginOpening(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
+  by == Person and not(privateSignInActive(w)) and w.device.connectivity == S::Online and
+  S::mayRequestReasoning(w.device) and w.device.readiness == S::Ready and w.device.surface == S::Browser and
+  w.device.railPopover == S::NoPopover and taskRequest.origin != "" and
+  A::canBeginTask(w.assistant, taskRequest.task, taskRequest.goal, C::ConversationUser) and
+  X::canStart(w.execution, taskRequest.owner, taskRequest.task, taskRequest.origin, X::User)
+pure def beginOpening(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): Workspace =
+  { ...begin(w, taskRequest, by), taskReading: taskRequest.task }
+pure def lawHerYesLetsGraceReadOnlyThatTask(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
+  canBeginOpening(w, taskRequest, by) implies
+    (readsForTask(beginOpening(w, taskRequest, by)) and
+     beginOpening(w, taskRequest, by).device.observationAllowed == w.device.observationAllowed)
+pure def lawClosingGraceEndsTaskReading(w: Workspace, by: WorkspaceActor): bool =
+  canCloseGrace(w, by) implies closeGrace(w, by).taskReading == ""
+pure def sometimesGraceReadsForHerTask(w: Workspace): bool = readsForTask(w) and not(w.device.observationAllowed)
+pure val eval_witness_canBeginOpening = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("visit", S::Browser, Person),
+  ("beginOpening", { owner: "owner", task: "task", goal: "Pay my bill", origin: "https://utility.example" }, Person)
+)
+```
+
 ### Home, native controls and Close have explicit interruption semantics
 
 Home retains all browser tabs. Close browser resets the tabs and returns Home.
@@ -551,7 +592,7 @@ pure def canCloseGrace(w: Workspace, by: WorkspaceActor): bool =
   by == Person and A::canClose(w.assistant, C::ConversationUser)
 pure def closeGrace(w: Workspace, by: WorkspaceActor): Workspace = {
   ...w, assistant: A::close(w.assistant, C::ConversationUser), review: emptyReview(w.review.revision + 1), execution: quietExecution(w.execution),
-  commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeUser)
+  commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeUser), taskReading: ""
 }
 pure def canStop(w: Workspace, by: WorkspaceActor): bool = by == Person and A::unfinished(w.assistant)
 pure def stop(w: Workspace, by: WorkspaceActor): Workspace = interrupted(w.device, w.browser, w)
@@ -950,7 +991,8 @@ pure def wakeReturn(w: Workspace, timer: W::WakeTimer, by: WorkspaceActor): Work
   ...w, wake: W::returnAfterSilence(w.wake, timer, W::WakeHost).state,
   assistant: if (w.wake.prior == W::WasClosed) A::close(w.assistant, C::ConversationUser)
     else A::resize(w.assistant, w.wake.prior == W::WasExpanded, C::ConversationUser),
-  commitment: if (w.wake.prior == W::WasClosed) quietCommitment(w.commitment) else w.commitment
+  commitment: if (w.wake.prior == W::WasClosed) quietCommitment(w.commitment) else w.commitment,
+  taskReading: if (w.wake.prior == W::WasClosed) "" else w.taskReading
 }
 pure def canCancelWake(w: Workspace, by: WorkspaceActor): bool =
   (by == Person or by == Host) and w.wake.phase != W::Dormant
@@ -1055,7 +1097,10 @@ pure val eval_witness_canPreferencesSaved = (
 ### Starting and changing pages use the browser's real navigation state
 
 Starting a task opens its supplied destination and waits for real loading
-and observation. Manual tab changes, navigation and page interactions pause
+and observation. When she asks Grace for help on a company's website that is
+not open, such as paying her Chase bill, Grace first asks whether to open it;
+her yes starts the task with that company's own HTTPS address, which shows the
+internet and opens it, while a page already open at that address stays open. Manual tab changes, navigation and page interactions pause
 the task. One typed dispatcher covers address editing, empty Go, back/forward,
 reload, tabs, layout capacity, scroll, zoom, page panels and recent shortcuts.
 The resulting browser is stored here. Recent-list edits leave website work
@@ -3316,6 +3361,27 @@ pure def lawReplyOfferWaitsForItsResponse(w: Workspace, reply: ReplyControlConte
     w.assistant.conversation.messages.nthOr(messageIndex, C::emptyHumanMessage) == { author: C::GraceMessage, text: messageText }
 ```
 
+### Workspace reply actions drive person-admitted workspace steps
+
+Each workspace action a reply can offer (`open`, `showSetting`, `setTextSize`,
+`setPace`, `setVolume`, `setMuted`, `setBrightness`, `setVoiceOutput`, and
+`undoSetting`) declares the workspace transition it drives and runs as
+`Person`, verified against this machine's admitted senders.
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+
+pure val openSurfaceAction: AgentAction = { name: "open", machine: reflected, does: "visit", as: senderName(Person), irreversible: false }
+pure val showSettingAction: AgentAction = { name: "showSetting", machine: reflected, does: "chooseSettingsPage", as: senderName(Person), irreversible: false }
+pure val setTextSizeAction: AgentAction = { name: "setTextSize", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setPaceAction: AgentAction = { name: "setPace", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setVolumeAction: AgentAction = { name: "setVolume", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setMutedAction: AgentAction = { name: "setMuted", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setBrightnessAction: AgentAction = { name: "setBrightness", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val setVoiceOutputAction: AgentAction = { name: "setVoiceOutput", machine: reflected, does: "changePreferences", as: senderName(Person), irreversible: false }
+pure val undoSettingAction: AgentAction = { name: "undoSetting", machine: reflected, does: "undoPreferences", as: senderName(Person), irreversible: false }
+```
+
 ## Story: Wait for my answer to a website
 
 > As an older adult, when a website asks me something while Grace is working
@@ -3393,4 +3459,19 @@ pure val eval_witness_sometimesAHeldTaskGoesOnAfterHerAnswer = (
   ("observe", { ...observed, website: { ...X::goodObservation, generation: 2, task: "other", origin: "https://credit.example" } }, Host)
 )
 pure val weight_followWebsite = 8
+```
+
+### Grace's routed workspace actions bind only admitted host steps
+
+```quint
+pure val beginTaskAction: AgentAction = { name: "beginTask", machine: reflected, does: "begin", as: senderName(Person), irreversible: false }
+pure val walkthroughStepAction: AgentAction = { name: "walkthroughStep", machine: reflected, does: "prepare", as: senderName(Host), irreversible: false }
+pure val dismissBlockerAction: AgentAction = { name: "dismissBlocker", machine: reflected, does: "prepare", as: senderName(Host), irreversible: false }
+pure val fillAction: AgentAction = { name: "fill", machine: reflected, does: "prepare", as: senderName(Host), irreversible: false }
+pure val stageCommitmentAction: AgentAction = { name: "stageCommitment", machine: reflected, does: "reviewCommitment", as: senderName(Host), irreversible: false }
+pure val approveCommitmentAction: AgentAction = { name: "approveCommitment", machine: reflected, does: "approveCommitment", as: senderName(Person), irreversible: true }
+pure val approveSpokenCommitmentAction: AgentAction = { name: "approveSpokenCommitment", machine: reflected, does: "approveSpokenCommitment", as: senderName(Person), irreversible: true }
+pure val declineCommitmentAction: AgentAction = { name: "declineCommitment", machine: reflected, does: "abandonTask", as: senderName(Person), irreversible: false }
+pure val publishGuidanceAction: AgentAction = { name: "publishGuidance", machine: reflected, does: "publishGuidance", as: senderName(Host), irreversible: false }
+pure val offerReadReviewAction: AgentAction = { name: "offerReadReview", machine: reflected, does: "offerReadReview", as: senderName(Host), irreversible: false }
 ```

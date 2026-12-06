@@ -527,7 +527,7 @@ lemma AdmittedNew(a: Accounts, b: Accounts, via: string, provider: Provider, add
   requires alwaysFromHistoryNamesAccounts(a) && alwaysFilterNamesAnEmailAccount(a) && alwaysAccountsAreWellFormed(a)
   requires alwaysOnlyOtherEmailKeepsAFromName(a)
   requires fromName != "" ==> provider.OtherEmail?
-  requires admits(a, address, name) && b == admitted(provider, a, address, name, use, fromName) && accountWith(a, address).id == 0
+  requires mayAdmit(a, address, name) && b == admitted(provider, a, address, name, use, fromName) && accountWith(a, address).id == 0
   ensures alwaysOneAccountPerAddress(b) && alwaysIdsAreIssued(b) && alwaysNamesAreDistinct(b)
   ensures alwaysFromHistoryNamesAccounts(b) && alwaysFilterNamesAnEmailAccount(b) && hasAccount(b, b.shown)
   ensures alwaysAccountsAreWellFormed(b) && alwaysOnlyOtherEmailKeepsAFromName(b) && b.signIn.renewing == 0
@@ -626,31 +626,65 @@ lemma SetUseView(a: Accounts, id: int, use: Use, by_: AccountActor)
 {
 }
 
-lemma NoteSentView(a: Accounts, recipient: string, id: int, by_: AccountActor)
-  ensures |noteSent(a, recipient, id, by_).accounts| == |a.accounts|
+lemma NoteSentView(a: Accounts, recipients: seq<string>, id: int, by_: AccountActor)
+  ensures |noteSent(a, recipients, id, by_).accounts| == |a.accounts|
   ensures forall i :: 0 <= i < |a.accounts| ==>
-    noteSent(a, recipient, id, by_).accounts[i] == (if a.accounts[i].id == id then a.accounts[i].(sent := a.accounts[i].sent + 1) else a.accounts[i])
-  ensures noteSent(a, recipient, id, by_).lastFrom ==
-    ProofLib.Filter((f: LastFrom) => (f.recipient != recipient), a.lastFrom) + [LastFrom(recipient, id)]
+    noteSent(a, recipients, id, by_).accounts[i] == (if a.accounts[i].id == id then a.accounts[i].(sent := a.accounts[i].sent + 1) else a.accounts[i])
+  ensures noteSent(a, recipients, id, by_).lastFrom ==
+    ProofLib.Filter((f: LastFrom) => !((exists r :: r in recipients && (r == f.recipient))), a.lastFrom) +
+      seq(|recipients|, i requires 0 <= i < |recipients| => LastFrom(recipients[i], id))
 {
 }
 
-lemma NoteSentHistory(a: Accounts, b: Accounts, recipient: string, id: int)
-  requires alwaysFromHistoryNamesAccounts(a) && recipient != "" && hasAccount(a, id)
-  requires b.lastFrom == ProofLib.Filter((f: LastFrom) => (f.recipient != recipient), a.lastFrom) + [LastFrom(recipient, id)]
+lemma RecipientsView(a: Accounts, recipients: seq<string>, id: int, by_: AccountActor)
+  requires canNoteSent(a, recipients, id, by_)
+  ensures hasAccount(a, id)
+  ensures forall r :: r in recipients ==> r != "" && |ProofLib.Filter((s: string) => (s == r), recipients)| == 1
+{
+}
+
+lemma AddedHistory(added: seq<LastFrom>, recipients: seq<string>, id: int)
+  requires |added| == |recipients|
+  requires forall i :: 0 <= i < |added| ==> added[i] == LastFrom(recipients[i], id)
+  requires forall r :: r in recipients ==> r != "" && |ProofLib.Filter((s: string) => (s == r), recipients)| == 1
+  ensures ProofLib.DistinctBy(added, (h: LastFrom) => h.recipient)
+  ensures forall f :: f in added ==> f.recipient in recipients && f.recipient != "" && f.account == id
+{
+  forall i, j | 0 <= i < |added| && 0 <= j < |added| && i != j
+    ensures added[i].recipient != added[j].recipient
+  {
+    var r := recipients[i];
+    assert r in recipients;
+    if recipients[j] == r {
+      ProofLib.FilterTwo((s: string) => (s == r), recipients, i, j);
+    }
+  }
+  forall f | f in added
+    ensures f.recipient in recipients && f.recipient != "" && f.account == id
+  {
+    var i :| 0 <= i < |added| && added[i] == f;
+    assert recipients[i] in recipients;
+  }
+}
+
+lemma NoteSentHistory(a: Accounts, b: Accounts, recipients: seq<string>, id: int, added: seq<LastFrom>)
+  requires alwaysFromHistoryNamesAccounts(a) && hasAccount(a, id)
+  requires ProofLib.DistinctBy(added, (h: LastFrom) => h.recipient)
+  requires forall f :: f in added ==> f.recipient in recipients && f.recipient != "" && f.account == id
+  requires b.lastFrom == ProofLib.Filter((f: LastFrom) => !((exists r :: r in recipients && (r == f.recipient))), a.lastFrom) + added
   requires forall id :: hasAccount(b, id) == hasAccount(a, id)
   ensures alwaysFromHistoryNamesAccounts(b)
 {
   HistoryView(a);
   RecipientsDistinct(a.lastFrom);
-  var kept := ProofLib.Filter((f: LastFrom) => (f.recipient != recipient), a.lastFrom);
-  ProofLib.FilterKeepsDistinctBy((f: LastFrom) => (f.recipient != recipient), a.lastFrom, (h: LastFrom) => h.recipient);
+  var kept := ProofLib.Filter((f: LastFrom) => !((exists r :: r in recipients && (r == f.recipient))), a.lastFrom);
+  ProofLib.FilterKeepsDistinctBy((f: LastFrom) => !((exists r :: r in recipients && (r == f.recipient))), a.lastFrom, (h: LastFrom) => h.recipient);
   forall f
-    ensures f in kept <==> f in a.lastFrom && f.recipient != recipient
+    ensures f in kept <==> f in a.lastFrom && f.recipient !in recipients
   {
-    ProofLib.FilterMember((f: LastFrom) => (f.recipient != recipient), a.lastFrom, f);
+    ProofLib.FilterMember((f: LastFrom) => !((exists r :: r in recipients && (r == f.recipient))), a.lastFrom, f);
   }
-  ProofLib.DistinctByConcat(kept, [LastFrom(recipient, id)], (h: LastFrom) => h.recipient);
+  ProofLib.DistinctByConcat(kept, added, (h: LastFrom) => h.recipient);
   RecipientsUnique(b.lastFrom);
   HistoryView(b);
 }
@@ -1350,28 +1384,28 @@ lemma setUse_ensures(a: Accounts, id: int, use: Use, by_: AccountActor)
   }
 }
 
-lemma NoteSentDistinct(a: Accounts, recipient: string, id: int, by_: AccountActor)
-  requires inv(a) && canNoteSent(a, recipient, id, by_)
-  ensures alwaysOneAccountPerAddress(noteSent(a, recipient, id, by_))
-  ensures alwaysIdsAreIssued(noteSent(a, recipient, id, by_))
-  ensures alwaysNamesAreDistinct(noteSent(a, recipient, id, by_))
-  ensures alwaysPagesNameAnAccount(noteSent(a, recipient, id, by_))
-  ensures alwaysRenewingNamesAnAccount(noteSent(a, recipient, id, by_))
+lemma NoteSentDistinct(a: Accounts, recipients: seq<string>, id: int, by_: AccountActor)
+  requires inv(a) && canNoteSent(a, recipients, id, by_)
+  ensures alwaysOneAccountPerAddress(noteSent(a, recipients, id, by_))
+  ensures alwaysIdsAreIssued(noteSent(a, recipients, id, by_))
+  ensures alwaysNamesAreDistinct(noteSent(a, recipients, id, by_))
+  ensures alwaysPagesNameAnAccount(noteSent(a, recipients, id, by_))
+  ensures alwaysRenewingNamesAnAccount(noteSent(a, recipients, id, by_))
 {
-  var b := noteSent(a, recipient, id, by_);
-  NoteSentView(a, recipient, id, by_);
+  var b := noteSent(a, recipients, id, by_);
+  NoteSentView(a, recipients, id, by_);
   MappedDistinct(a, b);
   MappedMatchIndex(a, b);
   MappedRenewing(a, b);
 }
 
-lemma NoteSentShape(a: Accounts, recipient: string, id: int, by_: AccountActor)
-  requires inv(a) && canNoteSent(a, recipient, id, by_)
-  ensures alwaysAccountsAreWellFormed(noteSent(a, recipient, id, by_))
-  ensures alwaysOnlyOtherEmailKeepsAFromName(noteSent(a, recipient, id, by_))
+lemma NoteSentShape(a: Accounts, recipients: seq<string>, id: int, by_: AccountActor)
+  requires inv(a) && canNoteSent(a, recipients, id, by_)
+  ensures alwaysAccountsAreWellFormed(noteSent(a, recipients, id, by_))
+  ensures alwaysOnlyOtherEmailKeepsAFromName(noteSent(a, recipients, id, by_))
 {
-  var b := noteSent(a, recipient, id, by_);
-  NoteSentView(a, recipient, id, by_);
+  var b := noteSent(a, recipients, id, by_);
+  NoteSentView(a, recipients, id, by_);
   forall y | y in b.accounts
     ensures y.colour >= 0 && y.colour < 5 && y.sent >= 0 && (y.fromName != "" ==> y.provider.OtherEmail?)
   {
@@ -1380,12 +1414,12 @@ lemma NoteSentShape(a: Accounts, recipient: string, id: int, by_: AccountActor)
   }
 }
 
-lemma NoteSentFilter(a: Accounts, recipient: string, id: int, by_: AccountActor)
-  requires inv(a) && canNoteSent(a, recipient, id, by_)
-  ensures alwaysFilterNamesAnEmailAccount(noteSent(a, recipient, id, by_))
+lemma NoteSentFilter(a: Accounts, recipients: seq<string>, id: int, by_: AccountActor)
+  requires inv(a) && canNoteSent(a, recipients, id, by_)
+  ensures alwaysFilterNamesAnEmailAccount(noteSent(a, recipients, id, by_))
 {
-  var b := noteSent(a, recipient, id, by_);
-  NoteSentView(a, recipient, id, by_);
+  var b := noteSent(a, recipients, id, by_);
+  NoteSentView(a, recipients, id, by_);
   if b.inboxFilter != 0 {
     var x :| x in mailAccounts(a) && x.id == a.inboxFilter;
     MailMember(a, x);
@@ -1394,24 +1428,27 @@ lemma NoteSentFilter(a: Accounts, recipient: string, id: int, by_: AccountActor)
   }
 }
 
-lemma NoteSentHistoryRule(a: Accounts, recipient: string, id: int, by_: AccountActor)
-  requires inv(a) && canNoteSent(a, recipient, id, by_)
-  ensures alwaysFromHistoryNamesAccounts(noteSent(a, recipient, id, by_))
+lemma NoteSentHistoryRule(a: Accounts, recipients: seq<string>, id: int, by_: AccountActor)
+  requires inv(a) && canNoteSent(a, recipients, id, by_)
+  ensures alwaysFromHistoryNamesAccounts(noteSent(a, recipients, id, by_))
 {
-  var b := noteSent(a, recipient, id, by_);
-  NoteSentView(a, recipient, id, by_);
+  var b := noteSent(a, recipients, id, by_);
+  NoteSentView(a, recipients, id, by_);
   MappedMatchIndex(a, b);
-  NoteSentHistory(a, b, recipient, id);
+  RecipientsView(a, recipients, id, by_);
+  var added := seq(|recipients|, i requires 0 <= i < |recipients| => LastFrom(recipients[i], id));
+  AddedHistory(added, recipients, id);
+  NoteSentHistory(a, b, recipients, id, added);
 }
 
-lemma NoteSentSteps(a: Accounts, recipient: string, id: int, by_: AccountActor)
-  requires inv(a) && canNoteSent(a, recipient, id, by_)
-  ensures stepRenewalKeepsTheAccount(a, noteSent(a, recipient, id, by_))
-  ensures stepUsesChangeOnlyByHerSwitch(a, "noteSent", noteSent(a, recipient, id, by_))
-  ensures stepRemovalNeedsTheQuestion(a, "noteSent", noteSent(a, recipient, id, by_))
+lemma NoteSentSteps(a: Accounts, recipients: seq<string>, id: int, by_: AccountActor)
+  requires inv(a) && canNoteSent(a, recipients, id, by_)
+  ensures stepRenewalKeepsTheAccount(a, noteSent(a, recipients, id, by_))
+  ensures stepUsesChangeOnlyByHerSwitch(a, "noteSent", noteSent(a, recipients, id, by_))
+  ensures stepRemovalNeedsTheQuestion(a, "noteSent", noteSent(a, recipients, id, by_))
 {
-  var b := noteSent(a, recipient, id, by_);
-  NoteSentView(a, recipient, id, by_);
+  var b := noteSent(a, recipients, id, by_);
+  NoteSentView(a, recipients, id, by_);
   MappedMatch(a, b, "noteSent");
   forall x, y | x in a.accounts && y in b.accounts && y.id == x.id
     ensures y.use == x.use
@@ -1420,33 +1457,33 @@ lemma NoteSentSteps(a: Accounts, recipient: string, id: int, by_: AccountActor)
   }
 }
 
-lemma noteSent_ensures(a: Accounts, recipient: string, id: int, by_: AccountActor)
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysOneAccountPerAddress(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysIdsAreIssued(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysNamesAreDistinct(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysAccountsAreWellFormed(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysPagesNameAnAccount(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysOnlyOtherEmailKeepsAFromName(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysFoundServersAreBoth(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysTypedDomainStaysOnItsForm(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysRenewingNamesAnAccount(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysCompanyRenewalStaysOnItsAccount(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysFilterNamesAnEmailAccount(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> alwaysFromHistoryNamesAccounts(noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> stepAccountsGrowOnlyFromASignIn(a, "noteSent", noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> stepAttemptNeverMovesBack(a, noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> stepRenewalKeepsTheAccount(a, noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> stepUsesChangeOnlyByHerSwitch(a, "noteSent", noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> stepUseChangesKeepAccounts(a, "noteSent", noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> stepRemovalNeedsTheQuestion(a, "noteSent", noteSent(a, recipient, id, by_)))
-  ensures (inv(a) ==> canNoteSent(a, recipient, id, by_) ==> stepDiscardFollowsHerConfirm(a, "noteSent", noteSent(a, recipient, id, by_)))
+lemma noteSent_ensures(a: Accounts, recipients: seq<string>, id: int, by_: AccountActor)
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysOneAccountPerAddress(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysIdsAreIssued(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysNamesAreDistinct(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysAccountsAreWellFormed(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysPagesNameAnAccount(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysOnlyOtherEmailKeepsAFromName(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysFoundServersAreBoth(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysTypedDomainStaysOnItsForm(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysRenewingNamesAnAccount(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysCompanyRenewalStaysOnItsAccount(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysFilterNamesAnEmailAccount(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> alwaysFromHistoryNamesAccounts(noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> stepAccountsGrowOnlyFromASignIn(a, "noteSent", noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> stepAttemptNeverMovesBack(a, noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> stepRenewalKeepsTheAccount(a, noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> stepUsesChangeOnlyByHerSwitch(a, "noteSent", noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> stepUseChangesKeepAccounts(a, "noteSent", noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> stepRemovalNeedsTheQuestion(a, "noteSent", noteSent(a, recipients, id, by_)))
+  ensures (inv(a) ==> canNoteSent(a, recipients, id, by_) ==> stepDiscardFollowsHerConfirm(a, "noteSent", noteSent(a, recipients, id, by_)))
 {
-  if inv(a) && canNoteSent(a, recipient, id, by_) {
-    NoteSentDistinct(a, recipient, id, by_);
-    NoteSentShape(a, recipient, id, by_);
-    NoteSentFilter(a, recipient, id, by_);
-    NoteSentHistoryRule(a, recipient, id, by_);
-    NoteSentSteps(a, recipient, id, by_);
+  if inv(a) && canNoteSent(a, recipients, id, by_) {
+    NoteSentDistinct(a, recipients, id, by_);
+    NoteSentShape(a, recipients, id, by_);
+    NoteSentFilter(a, recipients, id, by_);
+    NoteSentHistoryRule(a, recipients, id, by_);
+    NoteSentSteps(a, recipients, id, by_);
   }
 }
 

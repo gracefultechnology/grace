@@ -11,10 +11,15 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "effect": "4.1.1"
+  },
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:",
+    "uqr": "catalog:",
     "vibestack": "workspace:*",
+    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }

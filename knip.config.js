@@ -31,21 +31,37 @@ export default {
   "workspaces": {
     ".": {
       "entry": [
+        "vibestack/machine.ts",
+        "vibestack/lsc-worker.ts",
+        "vibestack/conform-worker.ts",
+        "vibestack/memory-preload.ts",
+        "vibestack/remote/box.ts",
         "vibestack/design/cli.ts",
         "vibestack/stories/cli.ts",
+        "vibestack/{emulate,qa}/index.ts",
+        "emulators/index.ts",
+        "emulators/test/*.test.ts",
         "vibestack/remote-cache.ts",
-        "vibestack/chromium.ts",
-        "vibestack/*/test/*.test.ts",
-        "vibestack/testing/test/fixture/*/src/*.{schema,contract}.{ts,vibe}"
+        "vibestack/*/test/*.test.ts"
       ],
       "project": [
         "vibestack/**/*.{ts,tsx,vibe,vibex}",
+        "emulators/**/*.{ts,tsx}",
         "!vibestack/studio/**"
       ],
       "ignoreDependencies": [
-        "alchemy",
-        "lemmascript",
-        "@vitest/browser"
+        "@repo/design-system",
+        "@vitest/browser",
+        "jscpd",
+        "madge"
+      ],
+      "ignoreBinaries": [
+        "boat",
+        "forge",
+        "ruff",
+        "semgrep",
+        "systemd-run",
+        "xz"
       ]
     },
     "packages/ui": {
@@ -68,9 +84,6 @@ export default {
       ]
     },
     "packages/cli": {
-      "entry": [
-        "src/main.ts"
-      ],
       "project": [
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"
@@ -91,11 +104,13 @@ export default {
         "test/**/*.{ts,tsx,vibe,vibex}"
       ],
       "ignoreDependencies": [
-        "tailwindcss"
+        "tailwindcss",
+        "vibestack"
       ]
     },
     "apps/app": {
       "entry": [
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,tsx,vibe}",
         "src/**/*.{schema,contract}.{ts,vibe}"
       ],
@@ -121,6 +136,7 @@ export default {
         "alchemy.run.ts",
         "deploy/**/*.test.{ts,vibe}",
         "src/{worker,migrate}.vibe",
+        "test/drivers/*.ts",
         "test/**/*.test.{ts,vibe}"
       ],
       "project": [

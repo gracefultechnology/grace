@@ -1,8 +1,21 @@
-// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"
-import { type Authentication, type JoinResult, type Network, type NetworkJoin, type ScanResult, Machine, canTurnOn, machine } from "../gen/app__network.effect.vibe"
+// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
+import type { Accepted, Bare, SentBy } from "../gen/_machine.ts"
+import {
+  type admits as networkAdmits, type Authentication, elizaWifiScanCall, elizaWifiStateCall, type Event as NetworkEvent,
+  graceDeviceForgetWifiCall, graceDeviceJoinWifiCall, graceDeviceTurnOnWifiCall, graceDeviceWifiSignInCall,
+  type JoinResult, type Network, type NetworkJoin, type ScanResult, type SecretWifiPassword, Machine, canForget, canTurnOn, machine,
+} from "../gen/app__network.effect.vibe"
+import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import type { JoinableWiFiSecurity } from "@elizaos/os-bridges"
 import type { GraceWifi } from "./preferencesPlugin.ts"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
+import { sentBy } from "./actors.auth.vibe"
+import { recordNetworkReceipt } from "./receipts.vibe"
+import { joinWifiWithPassword } from "./wifi.egress.vibe"
+
+type BarePersonNetworkAction = Bare<SentBy<NetworkEvent, typeof networkAdmits, "Person">>
+type OsNetworkEvent = SentBy<NetworkEvent, typeof networkAdmits, "OperatingSystem">
+type JoinNetworkProof = NetworkJoin & Accepted<"app__network", Extract<NetworkEvent, { type: "choose" | "join" | "retry" }>>
 
 export type Offer = { readonly network: Network; readonly name: string; readonly bssid: string; readonly signal: number; readonly security: JoinableWiFiSecurity }
 type ScanListing = { readonly nearby: readonly Offer[]; readonly connected?: { readonly name: string; readonly id?: string; readonly signal?: number } }
@@ -12,10 +25,11 @@ export type Offers = { readonly subscribe: (listener: () => void) => () => void;
 export service WifiPage {
   readonly offers: Offers
   choose(offer: Offer): void!!
-  join(password: string): void!!
+  join(password: SecretWifiPassword): void!!
   retry(): void!!
   openPanel(): void!!
   turnOn(): void!!
+  forget(): void!!
 }
 
 error Refused { code: string }
@@ -40,7 +54,7 @@ const unlisted: Readonly<Partial<Record<string, ScanResult>>> = {
   LOCATION_PERMISSION_REQUIRED: { tag: "NoLocationAccess" }, LOCATION_DISABLED: { tag: "LocationDisabled" },
 }
 
-const bars = (rssi: number) => rssi >= -55 ? 3 : rssi >= -67 ? 2 : rssi >= -80 ? 1 : 0
+export const signalBars = (rssi: number) => rssi >= -55 ? 3 : rssi >= -67 ? 2 : rssi >= -80 ? 1 : 0
 export const ssidOf = (n: NetworkJoin) => n.selected.id.slice(n.selected.id.indexOf(":") + 1)
 const refusals: Readonly<Record<string, string>> = { NOT_MANAGED: "Grace doesn’t manage this tablet, so she can’t join networks on it." }
 const codeOf = (cause: unknown) => new Refused({ code: typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : "" })
@@ -71,15 +85,23 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     for (const listener of listeners) listener()
   }
 
+  effect function sendOs(event: OsNetworkEvent) {
+    return networks.send(event, sentBy("OperatingSystem")) catch () => undefined
+  }
+
+  effect function sendPersonBare(type: BarePersonNetworkAction) {
+    return networks.send({ type }, sentBy("Person")) catch () => undefined
+  }
+
   effect function report(found: ScanResult, listing: ScanListing = { nearby: [] }) {
-    const next = networks.send({ type: "reportScan", found }, "OperatingSystem") catch () => undefined
+    const next = try sendOs({ type: "reportScan", found })
     if (next === undefined) return
     if (next.selected.id === "") requested = undefined
     show({ ...listing, signInRequired: shown.signInRequired, wifiValidated: shown.wifiValidated })
   }
 
   effect function readSignIn() {
-    const signInStatus = ask(Schema.decodeUnknownEffect(SignIn), () => device.getWifiSignIn()) catch () => undefined
+    const signInStatus = queryNativeCall(graceDeviceWifiSignInCall.instance, nativePlatformFor(graceDeviceWifiSignInCall.instance), () => ask(Schema.decodeUnknownEffect(SignIn), () => device.getWifiSignIn())) catch () => undefined
     if (signInStatus !== undefined && (signInStatus.required !== shown.signInRequired || signInStatus.validated !== shown.wifiValidated)) {
       show({ ...shown, signInRequired: signInStatus.required, wifiValidated: signInStatus.validated })
     }
@@ -93,12 +115,12 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
       try readSignIn()
       return try report({ tag: "NoLocationAccess" })
     }
-    const radio = ask(Schema.decodeUnknownEffect(Radio), () => wifi.getWifiState()) catch () => undefined
+    const radio = runNativeCall(elizaWifiStateCall.instance, nativePlatformFor(elizaWifiStateCall.instance), () => ask(Schema.decodeUnknownEffect(Radio), () => wifi.getWifiState())) catch () => undefined
     if (radio?.enabled === false) {
       try readSignIn()
       return try report({ tag: "RadioOff" })
     }
-    const scan = ask(Schema.decodeUnknownEffect(Scan), () => wifi.listAvailableNetworks({ joinable: true })) catch (refused) => unlisted[refused.code] ?? { networks: [] }
+    const scan = (runNativeCall(elizaWifiScanCall.instance, nativePlatformFor(elizaWifiScanCall.instance), () => ask(Schema.decodeUnknownEffect(Scan), () => wifi.listAvailableNetworks({ joinable: true }))) catch (refused) => unlisted[refused.code] ?? { networks: [] }) ?? { networks: [] }
     if ("tag" in scan) {
       try readSignIn()
       return try report(scan)
@@ -109,9 +131,9 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     let access = signInStatus?.access ?? []
     let defaultName: string | null = null
     if (signInStatus !== undefined && signInStatus.access === undefined) {
-      const active = ask(Schema.decodeUnknownEffect(Connectivity), () => wifi.getConnectivity()) catch () => undefined
+      const active = runNativeCall(elizaWifiStateCall.instance, nativePlatformFor(elizaWifiStateCall.instance), () => ask(Schema.decodeUnknownEffect(Connectivity), () => wifi.getConnectivity())) catch () => undefined
       defaultName = active?.validated && !active.captivePortal ? active.ssid : null
-      const current = defaultName ? (ask(Schema.decodeUnknownEffect(Current), () => wifi.getConnectedNetwork()) catch () => undefined)?.network : undefined
+      const current = defaultName ? (runNativeCall(elizaWifiStateCall.instance, nativePlatformFor(elizaWifiStateCall.instance), () => ask(Schema.decodeUnknownEffect(Current), () => wifi.getConnectedNetwork())) catch () => undefined)?.network : undefined
       access = current != null && current.ssid === defaultName ? [current] : []
     }
     const connections = access.map((point) => {
@@ -120,7 +142,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
       const observed = bssid ? foundNetworks.find((found) => found.ssid === point.ssid && found.bssid.toLowerCase() === bssid) : undefined
       const security = observed?.security ?? (bssid && prior?.name === point.ssid && prior.bssid.toLowerCase() === bssid ? prior.security : undefined)
       const id = security && point.secured === (authentication[security] !== "OpenNetwork") ? security + ":" + point.ssid : undefined
-      return { name: point.ssid, id, signal: observed && id ? bars(observed.rssi) : undefined }
+      return { name: point.ssid, id, signal: observed && id ? signalBars(observed.rssi) : undefined }
     })
     const connected: ScanListing["connected"] = connections.find((point) => point.id === attempt.selected.id) ?? connections[0]
       ?? (defaultName ? { name: defaultName } : undefined)
@@ -134,11 +156,11 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     const named = [...strongest.entries()].sort(([first, a], [second, b]) =>
       Number(second === id) - Number(first === id) || b.rssi - a.rssi).map(([key, found]): Offer => ({
       network: { id: key, authentication: authentication[found.security], remembered: key === id },
-      name: found.ssid, bssid: found.bssid, signal: bars(found.rssi), security: found.security,
+      name: found.ssid, bssid: found.bssid, signal: signalBars(found.rssi), security: found.security,
     }))
     try report(named.length === 0 ? { tag: "NoneNearby" } : { tag: "Found", networks: named.map((offer) => offer.network) }, { nearby: named, connected })
     if (id === attempt.selected.id) {
-      networks.send({ type: "confirmConnection", networkId: attempt.selected.id, version: attempt.version }, "OperatingSystem") catch () => undefined
+      try sendOs({ type: "confirmConnection", networkId: attempt.selected.id, version: attempt.version })
     }
   }
 
@@ -148,19 +170,20 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     if (result === "Joined") try look
     const confirmed = result === "Joined" && shown.connected?.id !== n.selected.id ? "Unverified" : result
     const report = { network: n.selected.id, version: n.version, result: confirmed, explanation }
-    const next = networks.send({ type: "receive", report }, "OperatingSystem") catch () => undefined
+    const next = try sendOs({ type: "receive", report })
     if (next?.phase === "PortalEntry") return try look
     if (result !== "Joined" && (next?.phase === "JoinUnconfirmed" || next?.phase === "JoinFailed")) try look
   }
 
-  effect function attempt(n: NetworkJoin | undefined, password: string | undefined) {
+  effect function attempt(n: JoinNetworkProof | undefined, password: SecretWifiPassword | undefined) {
     if (!n) return
     const offer = offerOf(n)
     requested = offer ? { version: n.version, offer } : undefined
     if (n.phase !== "Joining") return
+    try recordNetworkReceipt("join-wifi", n)
     if (offer === undefined) return try answer(n, "Unavailable", "The tablet can’t see this network now.")
     if (offer.network.remembered) return try answer(n, "Joined", "")
-    const joined = ask(Schema.decodeUnknownEffect(Join), () => device.joinWifi({ ssid: offer.name, security: offer.security, ...(password === undefined ? {} : { password }) }), "30 seconds") catch (refused) => refused.code
+    const joined = (runNativeCall(graceDeviceJoinWifiCall.instance, nativePlatformFor(graceDeviceJoinWifiCall.instance), () => ask(Schema.decodeUnknownEffect(Join), () => joinWifiWithPassword(device, { ssid: offer.name, security: offer.security }, password), "30 seconds")) catch (refused) => refused.code) ?? "UNAVAILABLE"
     if (typeof joined === "string") {
       if (joined === "INVALID_ARGUMENT" && n.selected.authentication === "SharedPassword") return try answer(n, "RejectedCredentials", "Android won’t take that password. Wi-Fi passwords have 8 to 63 characters.")
       return try answer(n, "Unavailable", refusals[joined] ?? "The tablet couldn’t join " + offer.name + ".")
@@ -185,24 +208,47 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
       current: () => shown,
     },
     effect choose(offer: Offer) {
-      try attempt(networks.send({ type: "choose", network: offer.network }, "Person") catch () => undefined, undefined)
+      try attempt(networks.send({ type: "choose", network: offer.network }, sentBy("Person")) catch () => undefined, undefined)
     },
-    effect join(password: string) {
-      try attempt(networks.send({ type: "join" }, "Person") catch () => undefined, password)
+    effect join(password: SecretWifiPassword) {
+      try attempt(networks.send({ type: "join" }, sentBy("Person")) catch () => undefined, password)
     },
     effect retry() {
-      try attempt(networks.send({ type: "retry" }, "Person") catch () => undefined, undefined)
+      try attempt(networks.send({ type: "retry" }, sentBy("Person")) catch () => undefined, undefined)
     },
     effect openPanel() {
-      const opened = networks.send({ type: "openPanel" }, "Person") catch () => undefined
+      const opened = try sendPersonBare("openPanel")
       if (opened !== undefined) try panel()
+    },
+    effect forget() {
+      const name = shown.connected?.name
+      if (name === undefined || !canForget(try networks.get(), "Person")) return
+      const forgotten = invokeNativeCall(
+        graceDeviceForgetWifiCall,
+        effect () => {
+          runNativeCall(graceDeviceForgetWifiCall.instance, nativePlatformFor(graceDeviceForgetWifiCall.instance), () => timeout(tryPromise(() => device.forgetWifi({ ssid: name })), "10 seconds")) catch () => undefined
+        },
+        (_result, type) => ({ type }),
+        sentBy("Person"),
+        (event, by) => networks.send(event, by),
+      ) catch () => undefined
+      if (forgotten === undefined) return
+      try recordNetworkReceipt("forget-wifi", forgotten.proof)
+      requested = undefined
+      try look
     },
     effect turnOn() {
       try turningOn.withPermitsIfAvailable(1)(effect {
         if (!canTurnOn(try networks.get(), "Person")) return
-        const turned = timeout(tryPromise(() => device.turnOnWifi().then(() => true)), "10 seconds") catch () => false
+        const turned = (runNativeCall(graceDeviceTurnOnWifiCall.instance, nativePlatformFor(graceDeviceTurnOnWifiCall.instance), () => timeout(tryPromise(() => device.turnOnWifi().then(() => true)), "10 seconds")) catch () => false) ?? false
         if (!turned) try panel()
-        networks.send({ type: "turnOn" }, "Person") catch () => undefined
+        invokeNativeCall(
+          graceDeviceTurnOnWifiCall,
+          effect () => turned,
+          (_result, type) => ({ type }),
+          sentBy("Person"),
+          (event, by) => networks.send(event, by),
+        ) catch () => undefined
       })
     },
   }

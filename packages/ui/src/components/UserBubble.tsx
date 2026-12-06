@@ -1,10 +1,19 @@
 import { memo, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../lib/cn.ts";
+import { Button } from "./Button.tsx";
 import { RemovedNotice } from "./GraceBubble.tsx";
 
 export type UserBubbleProps = Omit<ComponentProps<"div">, "children"> & {
   /** What Margaret said or typed. */
   children?: ReactNode;
+  /** Not sent yet, as it waits for the internet: "Waiting to send" and Remove show under it. */
+  waiting?: boolean;
+  /** Takes a waiting message back. */
+  onRemove?: () => void;
+  /** The words under a waiting message. */
+  waitingLabel?: string;
+  /** The words that take it back. */
+  removeLabel?: string;
   /** Rises into place, for the message she has just sent. */
   rise?: boolean;
   /** Her message held something that looked private: a fixed notice in muted ink replaces its words. */
@@ -18,9 +27,9 @@ export type UserBubbleProps = Omit<ComponentProps<"div">, "children"> & {
  * @model spec/app/conversation.md
  * @design packages/design-system/design.md#grace
  */
-export const UserBubble = memo(function UserBubble({ rise = false, removed = false, removedLabel = "I removed something that looked private.", className, children, ...props }: UserBubbleProps) {
+export const UserBubble = memo(function UserBubble({ rise = false, waiting = false, onRemove, waitingLabel = "Waiting to send", removeLabel = "Remove", removed = false, removedLabel = "I removed something that looked private.", className, children, ...props }: UserBubbleProps) {
   return (
-    <div className={cn("flex justify-end", className)} {...props}>
+    <div className={cn("flex flex-col items-end", className)} {...props}>
       <div
         className={cn(
           "relative isolate mr-2 max-w-[560px] rounded-window bg-user-ink px-8 py-2.5 text-lead leading-8 font-medium [overflow-wrap:anywhere] text-primary-foreground shadow-elevation-bubble select-text",
@@ -33,6 +42,12 @@ export const UserBubble = memo(function UserBubble({ rise = false, removed = fal
         </svg>
         {removed ? <RemovedNotice label={removedLabel} /> : children}
       </div>
+      {waiting && (
+        <span className="mt-1 mr-3 flex items-center text-body leading-[26px] font-medium text-muted-foreground">
+          <span>{waitingLabel}</span>
+          {onRemove && <Button variant="plain" size="compact" className="h-11 px-3 text-body font-bold text-primary" onClick={onRemove}>{removeLabel}</Button>}
+        </span>
+      )}
     </div>
   );
 });

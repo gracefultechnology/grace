@@ -1,0 +1,26 @@
+// spec/app/conversation.md, "Cloud speech tokens and inference keys leave only to their cloud endpoints"
+import { createClefDecisionsClient } from "@elizaos/cloud"
+import { HttpClientRequest } from "effect/http"
+import { declassifyToInferenceHeader, type SecretInferenceKey } from "../gen/app__conversation.effect.vibe"
+import { hostFetch, plainHeaders } from "./platformFetch.ts"
+
+export function withInferenceBearer(request: HttpClientRequest.HttpClientRequest, key: SecretInferenceKey): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.bearerToken(request, declassifyToInferenceHeader(key))
+}
+
+export function createInferenceDecisionsClient(
+  baseUrl: string,
+  key: SecretInferenceKey,
+) {
+  return createClefDecisionsClient({
+    baseUrl,
+    headers: () => ({}),
+    fetch: (input, init) => hostFetch(input, {
+      ...init,
+      headers: {
+        ...plainHeaders(init?.headers),
+        Authorization: `Bearer ${declassifyToInferenceHeader(key)}`,
+      },
+    }),
+  })
+}

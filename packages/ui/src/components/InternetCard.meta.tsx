@@ -7,7 +7,7 @@ export const accountPage = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4
 
 export const internet: InternetCardProps = { status: "Open a website", preview: newTab };
 
-export const internetContinue: InternetCardProps = { status: "Chase was open", openLabel: "Continue", preview: accountPage };
+export const internetContinue: InternetCardProps = { status: "Chase was open", preview: accountPage };
 
 export const internetOffline: InternetCardProps = { ...internet, status: undefined };
 

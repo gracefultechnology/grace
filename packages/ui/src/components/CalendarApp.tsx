@@ -1,9 +1,10 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import { Check, Plus, TriangleAlert } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { Alert } from "./Alert.tsx";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
-import { Button, press } from "./Button.tsx";
+import { Button } from "./Button.tsx";
+import { press } from "./buttonStyles.ts";
 import { CalendarEventDetail, type CalendarEventDetailProps } from "./CalendarEventDetail.tsx";
 import { CalendarEventForm, type CalendarEventFormProps } from "./CalendarEventForm.tsx";
 import { CalendarGlyph } from "./CalendarIcon.tsx";
@@ -11,7 +12,8 @@ import { CalendarEventRow, type CalendarEventRowProps } from "./CalendarEventRow
 import { CalendarMonth, type CalendarMonthProps } from "./CalendarMonth.tsx";
 import { CalendarNav, type CalendarMode, type CalendarNavProps } from "./CalendarNav.tsx";
 import { CalendarWeekStrip, type CalendarWeekStripProps } from "./CalendarWeekStrip.tsx";
-import { guided, type Guide } from "./GuideAnchor.tsx";
+import type { Guide } from "./GuideAnchor.tsx";
+import { guided } from "./guided.ts";
 import { PageHeading, PageText } from "./PageHeading.tsx";
 
 export type CalendarEventItem = Omit<CalendarEventRowProps, "onClick"> & {
@@ -105,6 +107,7 @@ export function CalendarApp({
   guide,
   ...props
 }: CalendarAppProps) {
+  const formId = useId();
   const rows = (items: CalendarEventItem[]) =>
     items.length > 0 && (
       <div className="flex flex-col gap-3">
@@ -149,7 +152,7 @@ export function CalendarApp({
         backLabel={title}
         onBack={onBack}
         actions={
-          <Button variant="prominent" size="compact" className="pr-[26px] pl-[22px] active:bg-primary disabled:text-primary-foreground [&>svg]:size-[22px] [&>svg]:text-primary-foreground" disabled={!canSave} loading={saving} onClick={onSave}>
+          <Button variant="prominent" size="compact" className="pr-[26px] pl-[22px] active:bg-primary disabled:text-primary-foreground [&>svg]:size-[22px] [&>svg]:text-primary-foreground" type="submit" form={formId} disabled={!canSave} loading={saving}>
             {!saving && <Check {...pill} />}
             {labels.save}
           </Button>
@@ -157,11 +160,21 @@ export function CalendarApp({
         {...props}
       >
         {saveStatus === "failed" && (
-          <Alert variant="caution" icon={<TriangleAlert size={26} strokeWidth={2.2} />} className="mb-[18px]">
+          <Alert variant="caution" icon={<TriangleAlert size={26} strokeWidth={2.2} />} className="mx-auto mb-[18px] max-w-[620px]">
             {saveError}
           </Alert>
         )}
-        <CalendarEventForm disabled={saving} {...fields} />
+        <div tabIndex={saving ? 0 : undefined} className="outline-none">
+          <CalendarEventForm
+            id={formId}
+            disabled={saving}
+            onSubmit={(submitted) => {
+              submitted.preventDefault();
+              if (canSave && !saving) onSave?.();
+            }}
+            {...fields}
+          />
+        </div>
       </AppWindow>
     );
   }

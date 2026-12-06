@@ -3,7 +3,8 @@ import { Capacitor } from "@capacitor/core";
 import { RetryNotice } from "@repo/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App, createAppRuntime } from "./App.tsx";
+import { App } from "./App.tsx";
+import { createAppRuntime } from "./runtime.ts";
 import { primeRuntime } from "./useApp.ts";
 import "./main.css";
 
@@ -42,7 +43,7 @@ function start() {
     renderApp();
     return;
   }
-  void import("./PasswordBackupConsent.tsx").then(async ({ PasswordBackupConsent, loadPendingPasswordBackupConsent }) => {
+  void Promise.all([import("./PasswordBackupConsent.tsx"), import("./passwordBackupConsent.vibe")]).then(async ([{ PasswordBackupConsent }, { loadPendingPasswordBackupConsent }]) => {
     const pending = await loadPendingPasswordBackupConsent();
     if (!pending) {
       renderApp();

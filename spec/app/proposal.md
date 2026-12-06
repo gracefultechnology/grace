@@ -175,3 +175,12 @@ pure val givenValues = Set(
   .union(Set(R::consent({ generation: 3, workVersion: 1, origin: R::AskedForHelp }, 3, { subject: asked, revision: 1 })))
 pure val revisionValues = Set(0, 1, 2, 3)
 ```
+
+### Grace's routed proposal actions bind only admitted proposal steps
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val proposeAction: AgentAction = { name: "propose", machine: reflected, does: "propose", as: senderName(Grace), irreversible: false }
+pure val agreeProposalAction: AgentAction = { name: "agreeProposal", machine: reflected, does: "agree", as: senderName(Person), irreversible: true }
+pure val withdrawProposalAction: AgentAction = { name: "withdrawProposal", machine: reflected, does: "withdraw", as: senderName(Grace), irreversible: false }
+```

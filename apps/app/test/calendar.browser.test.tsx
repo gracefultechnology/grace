@@ -1,4 +1,5 @@
 // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
+import { sentBy } from "../src/actors.auth.vibe";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
@@ -69,7 +70,7 @@ async function start({ down = false, clockAt }: { down?: boolean; clockAt?: numb
   const runtime = await mountGmail(gmail, { url: cloud, key: secret }, clockAt);
   const run = <A,>(effect: Effect.Effect<A, unknown, Workspaces | AccountsMachine | Proposal | Instances>) => act(() => runtime.runPromise(effect));
   const card = page.getByRole("group", { name: "Calendar", exact: true });
-  const proposal = (event: ProposalEvent, by: "Grace" | "Person" | "Host") => run(Effect.flatMap(Effect.service(Proposal), (p) => p.send(event, by)));
+  const proposal = (event: ProposalEvent, by: "Grace" | "Person" | "Host") => run(Effect.flatMap(Effect.service(Proposal), (p) => p.send(event, sentBy(by))));
   const ask = async (question: Ask) => {
     const turn = Math.max((await run(Effect.flatMap(Effect.service(Proposal), (p) => p.get()))).generation, 0) + 1;
     const spoken: Request = { generation: turn, workVersion: 1, origin: "Spoken" };
@@ -114,7 +115,7 @@ it('Browse (spec/app/calendars.md, "Story: See every calendar together and know 
   // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"
   const { secret, eye, eyeDay, card, run, reachable, agree, say, toEyeWeek, switchAccountUse } = await start({ down: true });
   const eyePreview = card.getByRole("button", { name: /Eye check with Dr\. Patel/ });
-  const lifecycle = (lifecycle: "SleepDevice" | "WakeDevice") => run(Effect.flatMap(Effect.service(Workspaces), (w) => w.send({ type: "changeLifecycle", lifecycle }, "Host")));
+  const lifecycle = (lifecycle: "SleepDevice" | "WakeDevice") => run(Effect.flatMap(Effect.service(Workspaces), (w) => w.send({ type: "changeLifecycle", lifecycle }, sentBy("Host"))));
 
   // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Nothing planned");
@@ -436,7 +437,7 @@ it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Dele
   }, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore");
   await run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.calendar(0)), (calendar) => calendar.send({
     type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true,
-  }, "ViewStore")));
+  }, sentBy("ViewStore"))));
   await act(() => userEvent.click(page.getByRole("button", { name: tile(firstDay) })));
   await act(() => userEvent.click(row("Standing visit", "On this tablet").first()));
   const firstOccurrence = `${seriesId}@1001`;
@@ -632,7 +633,7 @@ it('Delete one occurrence, then its series (spec/app/calendarView.md, "Story: De
 }, journey);
 
 it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and open its event")', async () => {
-  // spec/app/notices.md, "Story: See what needs me on Home"
+  // spec/app/notices.md, "Story: See what needs me, wherever I am"
   const today = dayOf(Date.now());
   const now = midnight(today) + 6 * hour;
   vi.setSystemTime(now);
@@ -652,34 +653,31 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
     await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
     await expect.element(row(title, "On this tablet")).toBeVisible();
   };
-  const reminded = (title: string, time: string) => page.getByText(new RegExp(`^Reminder: ${title} today at ${time}`));
+  const reminded = (title: string) => page.getByRole("status").filter({ hasText: title });
   const expireToast = (offer: Offer) => run(TestClock.adjust(lifetimeMs(offer)));
   await tapHomeCalendar();
   await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
   await addToday("Pill pickup", "7 am");
   await expireToast("NoOffer");
-  await expect.element(reminded("Pill pickup", "7 am")).toBeVisible();
+  await expect.element(reminded("Pill pickup")).toBeVisible();
   await addToday("Tea with Joan", "8 am");
-  await expect.element(reminded("Pill pickup", "7 am"), { timeout: 15000 }).toBeVisible();
+  await expireToast("NoOffer");
+  await expect.element(reminded("Pill pickup"), { timeout: 15000 }).toBeVisible();
   await click("Settings");
-  await expect.element(reminded("Pill pickup", "7 am")).toBeVisible();
+  await expect.element(reminded("Pill pickup")).toBeVisible();
   await click("Home");
-  await expireToast("SeeDetails");
-  await expect.element(reminded("Pill pickup", "7 am"), { timeout: 15000 }).not.toBeInTheDocument();
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
   await click("Dismiss");
   await click("Settings");
-  await expireToast("NoOffer");
-  await expect.element(reminded("Tea with Joan", "8 am")).toBeVisible();
-  await expect.element(reminded("Pill pickup", "7 am")).not.toBeInTheDocument();
+  await expect.element(reminded("Tea with Joan")).toBeVisible();
+  await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
   await click("Home");
-  // spec/app/notices.md, "Home shows one banner, for the first cause: no Wi-Fi, a signed-out account, no email, then a reminder"
+  // spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
   await reach(false);
-  await expect.element(page.getByText("Not connected to the internet")).toBeVisible();
-  await expireToast("SeeDetails");
-  await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
+  await run(TestClock.adjust("3 seconds"));
+  await expect.element(reminded("Tea with Joan")).toBeVisible();
+  await expect.element(page.getByText("No internet right now")).not.toBeInTheDocument();
   await reach(true);
-  await expect.element(page.getByText("Not connected to the internet")).not.toBeInTheDocument();
   await click("See details");
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await expect.element(page.getByText(/^Reminder day before/)).toBeVisible();
@@ -696,7 +694,7 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await click("Dismiss");
   await expect.element(page.getByRole("button", { name: "Snooze", exact: true })).not.toBeInTheDocument();
-  await expect.element(reminded("Tea with Joan", "8 am")).not.toBeInTheDocument();
+  await expect.element(reminded("Tea with Joan")).not.toBeInTheDocument();
   await click("Back to Calendar");
   await click("Close Calendar");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();

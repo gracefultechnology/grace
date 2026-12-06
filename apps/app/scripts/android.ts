@@ -114,7 +114,16 @@ const exportedComponents: Readonly<Record<string, string | null>> = {
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
   "com.google.android.gms.auth.api.signin.RevocationBoundService": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
   "androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP",
+  "androidx.work.impl.background.systemjob.SystemJobService": "android.permission.BIND_JOB_SERVICE",
+  "androidx.work.impl.diagnostics.DiagnosticsReceiver": "android.permission.DUMP",
 };
+const debugSignerSha256 = "41c273724aeaba693f1bb091a08be7607e75add8a4c4199baf69500c3a89c064";
+const ReleaseSignerSchema = Schema.Struct({
+  packageName: Schema.Literal(identity.appId),
+  certificateSha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+});
+export const releaseSignerSha256 = () =>
+  Schema.decodeUnknownSync(ReleaseSignerSchema)(readJson(path.join(app, "android/release-signer.json"))).certificateSha256;
 const forbiddenApkEntries = new RegExp([
   String.raw`\.(gguf|onnx|ort|tflite|safetensors|pte|task)$`,
   String.raw`(^|/)(lib[^/]*(llama|ggml|mtmd|onnxruntime|sherpa|whisper|piper|executorch|elizainference|omnivoice)[^/]*\.so(\.\d[^/]*)?|llama(-omnivoice)?-server)$`,
@@ -269,6 +278,11 @@ const Arguments = Schema.Struct({
   release: Schema.optional(Schema.Boolean),
   verify: Schema.optional(Schema.Boolean),
   abi: Schema.optional(Abi),
+  "version-code": Schema.optional(Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}$/))),
+  "version-name": Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/))),
+  "update-manifest-url": Schema.optional(Schema.NonEmptyString),
+  "update-allowed-hosts": Schema.optional(Schema.NonEmptyString),
+  "update-allow-loopback-http": Schema.optional(Schema.Boolean),
   install: Schema.optional(EmulatorSerial),
   emulator: Schema.optional(Schema.NonEmptyString),
   exercise: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/))),
@@ -417,15 +431,64 @@ function writeAgentData(directory: string, agentOrigin: string) {
   });
 }
 
-function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, fixture }: {
-  release?: boolean; abi: Abi; cloudProfile?: CloudProfile; fixture?: { output: string; resources: string };
+function buildAndroid({
+  release = false,
+  abi,
+  cloudProfile = standaloneProfile,
+  fixture,
+  versionCodeOverride,
+  versionNameOverride,
+  updateManifestUrl = "",
+  updateAllowedHosts = "",
+  updateAllowLoopbackHttp = false,
+}: {
+  release?: boolean;
+  abi: Abi;
+  cloudProfile?: CloudProfile;
+  fixture?: { output: string; resources: string };
+  versionCodeOverride?: number;
+  versionNameOverride?: string;
+  updateManifestUrl?: string;
+  updateAllowedHosts?: string;
+  updateAllowLoopbackHttp?: boolean;
 }) {
+  if (release && updateAllowLoopbackHttp) {
+    throw new Error("--update-allow-loopback-http is only available in debug builds");
+  }
   const selected = cloudProfiles[cloudProfile];
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
   const agentDirectory = `${output}/agent`;
-  const { version } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))(readJson(path.join(app, "package.json")));
+  const { version: packageVersion } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))(readJson(path.join(app, "package.json")));
+  const resolvedVersionName = versionNameOverride ?? packageVersion;
+  const resolvedVersionCode = versionCodeOverride ?? versionCode(packageVersion);
+  if (!Number.isSafeInteger(resolvedVersionCode) || resolvedVersionCode < 1 || resolvedVersionCode > 2_100_000_000) {
+    throw new Error(`Invalid Android versionCode: ${resolvedVersionCode}`);
+  }
+  const resolvedUpdateManifestUrl = updateManifestUrl.trim();
+  const isLoopbackHost = (host: string) => host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  let resolvedUpdateHosts = updateAllowedHosts.trim();
+  if (resolvedUpdateManifestUrl) {
+    const parsedUrl = new URL(resolvedUpdateManifestUrl);
+    const host = parsedUrl.hostname.toLowerCase();
+    const loopback = isLoopbackHost(host);
+    if (release) {
+      if (parsedUrl.protocol !== "https:" || loopback) {
+        throw new Error("Release builds require an https:// non-loopback --update-manifest-url");
+      }
+    } else if (parsedUrl.protocol !== "https:" && !(parsedUrl.protocol === "http:" && updateAllowLoopbackHttp && loopback)) {
+      throw new Error("--update-manifest-url requires https:// (or loopback http:// with --update-allow-loopback-http in debug builds)");
+    }
+    if (!resolvedUpdateHosts) resolvedUpdateHosts = host;
+  }
+  if (release && resolvedUpdateHosts) {
+    const hosts = resolvedUpdateHosts.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+    if (hosts.some(isLoopbackHost)) {
+      throw new Error("Release builds cannot allow loopback hosts in --update-allowed-hosts");
+    }
+  }
+  const resolvedSignerSha256 = release ? releaseSignerSha256() : debugSignerSha256;
   const wake = stageWakeRuntime(abi);
   writeAgentData(path.join(app, agentDirectory), selected.agentOrigin);
   generateAndroidConsumerHost({
@@ -433,7 +496,7 @@ function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, 
     upstreamRoot: upstream,
     dependencyRoot: realpathSync(path.dirname(createRequire(import.meta.url).resolve("@capacitor/android/package.json"))),
     output: path.join(app, project),
-    identity: { appId: identity.appId, appName: identity.appName, version, versionCode: versionCode(version) },
+    identity: { appId: identity.appId, appName: identity.appName, version: resolvedVersionName, versionCode: resolvedVersionCode },
     profile: {
       ...profile,
       appScripts: [wake.gradle],
@@ -446,10 +509,16 @@ function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, 
         policy: { root: "consumer", path: `${agentDirectory}/policy.json` },
       },
       manifestPlaceholders: { graceCloudCallbackHost: new URL(selected.webOrigin).hostname, graceCloudCallbackPath: selected.callbackPath },
-      buildConfigFields: Object.entries({
-        CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
-        CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
-      }).map(([name, value]) => ({ name, type: "String", value })),
+      buildConfigFields: [
+        ...Object.entries({
+          CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
+          CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
+          GRACE_UPDATE_MANIFEST_URL: resolvedUpdateManifestUrl,
+          GRACE_UPDATE_ALLOWED_HOSTS: resolvedUpdateHosts,
+          GRACE_UPDATE_SIGNER_SHA256: resolvedSignerSha256,
+        }).map(([name, value]) => ({ name, type: "String" as const, value })),
+        { name: "GRACE_UPDATE_ALLOW_LOOPBACK_HTTP", type: "boolean" as const, value: !release && updateAllowLoopbackHttp },
+      ],
       sourceSets: {
         ...profile.sourceSets,
         main: { ...profile.sourceSets.main, assets: [wake.assets], jniLibs: [wake.jniLibs],
@@ -662,6 +731,7 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     if (!classes.includes("Ltechnology/graceful/grace/GraceWakePlugin;") || !classes.includes("Lcom/k2fsa/sherpa/onnx/KeywordSpotter;"))
       throw new Error(`${name} lacks the local wake keyword bridge`);
     if (!classes.includes("Ltechnology/graceful/grace/GraceAccount;")) throw new Error(`${name} lacks the native Grace account`);
+    if (!classes.includes("Ltechnology/graceful/grace/GraceUpdaterPlugin;")) throw new Error(`${name} lacks the native Grace updater plugin`);
     const actions = checkPolicy(execFileSync("unzip", ["-p", file, "assets/agent/agent.mjs"], { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024 }));
     const debuggable = application.debuggable === "0xffffffff";
     if (name.includes("-release") && debuggable) throw new Error(`${name} is debuggable, so any computer on USB could read and drive Grace's page`);
@@ -1647,9 +1717,47 @@ async function billworldPasswords(serial: typeof EmulatorSerial.Type, checkout: 
 }
 
 if (import.meta.main) {
-  const options = parseArgs({ options: { "cloud-profile": { type: "string" }, release: { type: "boolean" }, verify: { type: "boolean" }, abi: { type: "string" }, install: { type: "string" }, emulator: { type: "string" }, exercise: { type: "string" }, "billworld-passwords": { type: "string" }, "verify-billworld-run": { type: "string" }, benchmark: { type: "string" }, receipt: { type: "string" } } }).values;
-  const { "cloud-profile": cloudProfile = standaloneProfile, verify, release = false, abi = "arm64-v8a", install, emulator, exercise, "billworld-passwords": billworld, "verify-billworld-run": fixtureRun, benchmark, receipt } = Schema.decodeUnknownSync(Arguments)(options);
+  const options = parseArgs({
+    options: {
+      "cloud-profile": { type: "string" },
+      release: { type: "boolean" },
+      verify: { type: "boolean" },
+      abi: { type: "string" },
+      "version-code": { type: "string" },
+      "version-name": { type: "string" },
+      "update-manifest-url": { type: "string" },
+      "update-allowed-hosts": { type: "string" },
+      "update-allow-loopback-http": { type: "boolean" },
+      install: { type: "string" },
+      emulator: { type: "string" },
+      exercise: { type: "string" },
+      "billworld-passwords": { type: "string" },
+      "verify-billworld-run": { type: "string" },
+      benchmark: { type: "string" },
+      receipt: { type: "string" },
+    },
+  }).values;
+  const {
+    "cloud-profile": cloudProfile = standaloneProfile,
+    verify,
+    release = false,
+    abi = "arm64-v8a",
+    "version-code": rawVersionCode,
+    "version-name": versionNameOverride,
+    "update-manifest-url": updateManifestUrl = "",
+    "update-allowed-hosts": updateAllowedHosts = "",
+    "update-allow-loopback-http": updateAllowLoopbackHttp = false,
+    install,
+    emulator,
+    exercise,
+    "billworld-passwords": billworld,
+    "verify-billworld-run": fixtureRun,
+    benchmark,
+    receipt,
+  } = Schema.decodeUnknownSync(Arguments)(options);
+  const versionCodeOverride = rawVersionCode === undefined ? undefined : Number(rawVersionCode);
   if (cloudProfiles[cloudProfile].environment === "staging" && release) throw new Error("Staging cloud profiles are only available in debug APKs");
+  if (release && updateAllowLoopbackHttp) throw new Error("--update-allow-loopback-http is only available in debug builds");
   if (install && emulator) throw new Error("Give --install <emulator serial> or --emulator <avd>, not both");
   if (exercise && !install && !emulator) throw new Error("--exercise needs --install <emulator serial> or --emulator <avd>");
   if ((benchmark || receipt) && (!benchmark || !receipt || (!install && !emulator) || exercise || verify || release))
@@ -1689,7 +1797,16 @@ if (import.meta.main) {
   } else if (fixtureRun) writeApkManifest(cloudProfile, path.join(artifacts, "billworld-passwords", fixtureRun), true);
   else if (verify) writeApkManifest(cloudProfile);
   else {
-    buildAndroid({ release, abi, cloudProfile });
+    buildAndroid({
+      release,
+      abi,
+      cloudProfile,
+      versionCodeOverride,
+      versionNameOverride,
+      updateManifestUrl,
+      updateAllowedHosts,
+      updateAllowLoopbackHttp,
+    });
     const target = install ? attached(install) : emulator && await emulatorTarget(emulator);
     if (target) {
       process.once("exit", (code) => { stopping.abort(); if (code) target.stop(); });
