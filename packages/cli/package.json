@@ -19,7 +19,6 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "playwright": "catalog:",
     "typescript": "catalog:",
     "uqr": "catalog:",
     "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz",

@@ -44,6 +44,7 @@ import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
 import { sameSiteOrigin, websiteAddress } from "../src/origin.ts"
 import { PageHost, pageHost } from "../src/page.vibe"
+import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
@@ -1199,26 +1200,7 @@ describe("Grace story-driven QA coverage", () => {
       const approved = try guide.approveCommitment()
       const tapped = try guide.observeCommitmentTap()
       submitted = true
-      const w = try desk.get()
-      const destination = `${url}/confirmed`
-      const progress = {
-        kind: "CommitmentProgress" as const,
-        destination,
-        owner: w.execution.owner,
-        task: w.assistant.taskId,
-        deviceVersion: w.device.contextVersion,
-        browserRevision: w.browser.revision,
-        taskVersion: w.assistant.workVersion,
-        generation: w.execution.generation,
-        observation: w.execution.observation,
-        commitmentRevision: w.commitment.revision,
-        attempt: w.commitment.attempt,
-      }
-      if (Workspace.canReceiveProgress(w, progress, "Host")) {
-        const moved = try desk.send({ type: "receiveProgress", progress }, sentBy("Host"))
-        const tab = Browser.activeTab(moved.state.browser)
-        try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host"))
-      }
+      try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
       const checked = try guide.checkCommitmentOutcome()
       const seed = try guide.bookedAppointment()
       const daySpan = startDay(1000)
