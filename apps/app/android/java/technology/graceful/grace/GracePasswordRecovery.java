@@ -325,13 +325,9 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
  }
 
  boolean deviceReady() {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
   KeyguardManager lock = activity.getSystemService(KeyguardManager.class);
   return lock != null && lock.isDeviceSecure() && !lock.isDeviceLocked();
- }
-
- @SuppressWarnings("deprecation")
- private static void allowDeviceCredentialLegacy(BiometricPrompt.Builder prompt) {
-  prompt.setDeviceCredentialAllowed(true);
  }
 
  @RequiresApi(30)
@@ -371,13 +367,11 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
     if (approved) answer.complete(isCurrent(expected) && deviceReady() ? foregroundVisit : null);
    }
    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-    if (Build.VERSION.SDK_INT >= 30) {
-     BiometricPrompt.CryptoObject unlocked = result.getCryptoObject();
-     Cipher cipher = unlocked != null ? unlocked.getCipher() : null;
-     if (cipher == null) { answer.complete(null); return; }
-     try { cipher.doFinal(new byte[]{1}); }
-     catch (GeneralSecurityException refused) { answer.complete(null); return; }
-    }
+    BiometricPrompt.CryptoObject unlocked = result.getCryptoObject();
+    Cipher cipher = unlocked != null ? unlocked.getCipher() : null;
+    if (cipher == null) { answer.complete(null); return; }
+    try { cipher.doFinal(new byte[]{1}); }
+    catch (GeneralSecurityException refused) { answer.complete(null); return; }
     approved = true;
     if (activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) onResume(activity);
    }
@@ -385,17 +379,16 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   }
   Confirmation confirmation = new Confirmation();
   activity.runOnUiThread(() -> {
-   if (!isCurrent(expected) || answer.isDone() || !deviceReady()) { answer.complete(null); return; }
+   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isCurrent(expected) || answer.isDone() || !deviceReady()) {
+    answer.complete(null);
+    return;
+   }
    try {
     activity.getLifecycle().addObserver(confirmation);
-    BiometricPrompt.Builder prompt = new BiometricPrompt.Builder(activity).setTitle("Confirm backup and recovery");
-    if (Build.VERSION.SDK_INT >= 30) {
-     prompt.setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-     prompt.build().authenticate(confirmCryptoObject(), cancellation, activity.getMainExecutor(), confirmation);
-    } else {
-     allowDeviceCredentialLegacy(prompt);
-     prompt.build().authenticate(cancellation, activity.getMainExecutor(), confirmation);
-    }
+    BiometricPrompt.Builder prompt = new BiometricPrompt.Builder(activity)
+     .setTitle("Confirm backup and recovery")
+     .setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+    prompt.build().authenticate(confirmCryptoObject(), cancellation, activity.getMainExecutor(), confirmation);
    } catch (Exception unavailable) { answer.complete(null); }
   });
   try { return await(expected, answer); }

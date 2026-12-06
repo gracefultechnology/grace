@@ -2247,6 +2247,26 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         body: { action: "syncCircle" },
       },
       {
+        path: "/api/product/enclave/calling",
+        headers: seniorHeaders,
+        body: { event: { type: "sfuJoined" } },
+      },
+      {
+        path: "/api/product/enclave/calling",
+        headers: seniorHeaders,
+        body: { event: { type: "syncCircle" } },
+      },
+      {
+        path: "/api/product/enclave/calling",
+        headers: seniorHeaders,
+        body: { event: { type: "tickRing" } },
+      },
+      {
+        path: "/api/product/enclave/calling",
+        headers: seniorHeaders,
+        body: { event: { type: "confirmMissedPush" } },
+      },
+      {
         path: "/api/product/enclave/concierge/tasks",
         headers: seniorHeaders,
         body: { action: "observeProviderOutcome", taskId: "t1", confirmed: true, confirmationRef: "conf-1" },
