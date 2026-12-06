@@ -1486,7 +1486,7 @@ jobs:
   verification:
     name: verify
     needs: [verify, vibestack-fixture-selftests, deploy-verify]
-    if: always() && needs.verify.result != 'skipped'
+    if: ${{ always() && !cancelled() && needs.verify.result != 'skipped' }}
     runs-on: ${{ inputs.cross_app_only && vars.GRACE_CROSS_APP_RUNNER || 'ubuntu-24.04' }}
     steps:
       - name: Require every selected verification job to pass
