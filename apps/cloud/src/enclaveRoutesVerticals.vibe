@@ -233,6 +233,330 @@ function verticalOkJson(
   })
 }
 
+effect function denyProviderOrConflict(
+  tx: Parameters<typeof auditedDeny>[0],
+  householdId: string,
+  auditPrefix: string,
+  vertical: string,
+  action: string,
+  err: unknown,
+  rejectCheck: (cause: unknown) => boolean,
+  rejectErrorCode: string,
+) {
+  if (err instanceof PhiRouteDenied) {
+    return try auditedDeny(tx, householdId, "VoiceCall", `${auditPrefix}.phi_denied.${err.reason}`, "AuditEnclaveService", 403, {
+      error: "outbound_voice_phi_denied",
+      reason: err.reason,
+    })
+  }
+  if (err instanceof OutboundVoicePolicyError) {
+    return try auditedDeny(tx, householdId, "VoiceCall", `${auditPrefix}.voice_policy_blocked`, "AuditEnclaveService", 422, {
+      error: "outbound_voice_policy_blocked",
+      violation: err.violation,
+      detail: err.detail,
+    })
+  }
+  if (err instanceof ProviderBoundaryError) {
+    return try auditedDeny(tx, householdId, "Phi", `${auditPrefix}.provider_error`, "AuditEnclaveService", 503, {
+      error: "concierge_provider_error",
+      reason: err.reason,
+    })
+  }
+  if (rejectCheck(err)) {
+    return try auditedDeny(tx, householdId, "Phi", `${auditPrefix}.rejected`, "AuditEnclaveService", 403, {
+      error: rejectErrorCode,
+      action,
+    })
+  }
+  void vertical
+  return undefined
+}
+
+effect function denyVerticalConflict(
+  tx: Parameters<typeof auditedDeny>[0],
+  householdId: string,
+  auditPrefix: string,
+  vertical: string,
+  action: string,
+) {
+  return try auditedDeny(tx, householdId, "Phi", `${auditPrefix}.state_conflict`, "AuditEnclaveService", 409, {
+    error: "concierge_state_conflict",
+    vertical,
+    action,
+  })
+}
+
+effect function denyGroceryBoundaryOrCommon(
+  tx: Parameters<typeof auditedDeny>[0],
+  householdId: string,
+  action: string,
+  err: unknown,
+) {
+  const prefix = `concierge.grocery.${action}`
+  if (err instanceof GroceryPhiBlocked) {
+    return try auditedDeny(tx, householdId, "Phi", `${prefix}.phi_blocked`, "AuditEnclaveService", 422, {
+      error: "concierge_grocery_phi_blocked",
+      decision: err.decision,
+      detail: err.detail,
+    })
+  }
+  return try denyProviderOrConflict(
+    tx,
+    householdId,
+    prefix,
+    "grocery",
+    action,
+    err,
+    (cause) => cause instanceof GroceryRejected || cause instanceof ZoneTwoRejected,
+    "concierge_grocery_rejected",
+  )
+}
+
+effect function denyBillPayBoundaryOrCommon(
+  tx: Parameters<typeof auditedDeny>[0],
+  householdId: string,
+  action: string,
+  err: unknown,
+) {
+  const prefix = `concierge.bill_pay.${action}`
+  if (err instanceof BillPayBoundaryBlocked) {
+    return try auditedDeny(tx, householdId, "Phi", `${prefix}.boundary_blocked`, "AuditEnclaveService", 422, {
+      error: "concierge_bill_pay_boundary_blocked",
+      decision: err.decision,
+      detail: err.detail,
+    })
+  }
+  return try denyProviderOrConflict(
+    tx,
+    householdId,
+    prefix,
+    "bill-pay",
+    action,
+    err,
+    (cause) => cause instanceof BillPayRejected || cause instanceof ZoneTwoRejected || cause instanceof AuditLogRejected,
+    "concierge_bill_pay_rejected",
+  )
+}
+
+effect function denyHomeBoundaryOrCommon(
+  tx: Parameters<typeof auditedDeny>[0],
+  householdId: string,
+  action: string,
+  err: unknown,
+) {
+  const prefix = `concierge.home_services.${action}`
+  if (err instanceof HomeServiceBoundaryBlocked) {
+    return try auditedDeny(tx, householdId, "Phi", `${prefix}.boundary_blocked`, "AuditEnclaveService", 422, {
+      error: "concierge_home_services_boundary_blocked",
+      reason: err.reason,
+      detail: err.detail,
+    })
+  }
+  return try denyProviderOrConflict(
+    tx,
+    householdId,
+    prefix,
+    "home-services",
+    action,
+    err,
+    (cause) => cause instanceof HomeServicesRejected || cause instanceof ZoneTwoRejected || cause instanceof OutboundVoiceRejected,
+    "concierge_home_services_rejected",
+  )
+}
+
+function kmsHouseholdForPhi(
+  phiLoaded: Awaited<ReturnType<typeof loadPhiEnclaveState>> extends never ? never : { readonly state: { readonly ownerHousehold: number }; readonly kmsBoundToHousehold: boolean } | undefined,
+): number {
+  if (phiLoaded === undefined) return 0
+  return phiLoaded.kmsBoundToHousehold ? phiLoaded.state.ownerHousehold : phiLoaded.state.ownerHousehold + 1
+}
+
+effect function loadOtherMemberPushTokens(
+  tx: Parameters<typeof loadPushTokens>[0],
+  householdId: string,
+  callerMemberId: string,
+  shouldLoad: boolean,
+) {
+  if (!shouldLoad) return []
+  return (try loadPushTokens(tx, householdId)).filter((t) => t.memberId !== callerMemberId)
+}
+
+effect function dispatchCoSignPushes(
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+  tokens: ReadonlyArray<{ readonly platform: "apns" | "apns_voip" | "fcm"; readonly token: string }>,
+  eventPrefix: string,
+  householdId: string,
+  auditSeq: number,
+): (number | undefined)!! {
+  if (tokens.length === 0) return undefined
+  const pushResults = try Effect.orDie(
+    Effect.promise(() =>
+      dispatchHouseholdPushBatch({
+        env,
+        tokens,
+        eventId: `${eventPrefix}-${householdId}-${String(auditSeq)}`,
+        category: "caregiver_cosign_requested",
+        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
+      }),
+    ),
+  )
+  return pushResults.filter((r) => r.ok).length
+}
+
+effect function denyRideError(
+  tx: Parameters<typeof auditedDeny>[0],
+  householdId: string,
+  action: string,
+  err: unknown,
+) {
+  return try denyProviderOrConflict(
+    tx,
+    householdId,
+    `concierge.rides.${action}`,
+    "rides",
+    action,
+    err,
+    (cause) => cause instanceof RidePlanningRejected,
+    "concierge_rides_rejected",
+  )
+}
+
+effect function denyVerticalRole(
+  tx: Parameters<typeof auditedDeny>[0],
+  householdId: string,
+  auditPrefix: string,
+  errorCode: string,
+  action: string,
+) {
+  const response = try auditedDeny(tx, householdId, "Phi", `${auditPrefix}.role_denied`, "AuditEnclaveService", 403, {
+    error: errorCode,
+    action,
+  })
+  return { kind: "responded" as const, response }
+}
+
+effect function persistAndAuditVertical<S>(
+  tx: Parameters<typeof persistConciergeVerticalState>[0],
+  caller: { readonly householdId: string; readonly actorRole: Parameters<typeof resolveAuditActor>[0] },
+  vertical: Parameters<typeof persistConciergeVerticalState>[2],
+  auditPrefix: string,
+  next: S,
+) {
+  try persistConciergeVerticalState(tx, caller.householdId, vertical, next)
+  const audit = try appendPersistedAudit(tx, caller.householdId, {
+    category: "Phi",
+    resultKind: "AllowAudit",
+    actionCode: auditPrefix,
+    by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+  })
+  return audit.record.seq
+}
+
+function makePreparedRun<C, B, S>(caller: C, by: B, current: S) {
+  return { kind: "run" as const, caller, by, current, snapshotJson: JSON.stringify(current) }
+}
+
+function buildRefillIvrOptions(
+  ivr: { readonly poolDid: string; readonly pharmacyRef: string } | undefined,
+  phiLoaded: { readonly state: { readonly ownerHousehold: number }; readonly kmsBoundToHousehold: boolean } | undefined,
+  env: EnclaveEnv,
+) {
+  if (ivr === undefined) return undefined
+  return {
+    enclaveHouseholdId: phiLoaded?.state.ownerHousehold ?? 0,
+    kmsHouseholdId: kmsHouseholdForPhi(phiLoaded),
+    baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
+    poolDid: ivr.poolDid,
+    pharmacyRef: ivr.pharmacyRef,
+  }
+}
+
+function buildHomeQuoteCallArgs<A>(
+  body: {
+    readonly jobId: string
+    readonly proId: string
+    readonly source: "TrustedPro" | "PlacesSearch" | "DeskFound"
+    readonly poolDid: string
+    readonly destinationRef: string
+  },
+  householdId: string,
+  phiLoaded: { readonly state: { readonly ownerHousehold: number }; readonly kmsBoundToHousehold: boolean } | undefined,
+  env: EnclaveEnv,
+  by: A,
+) {
+  return {
+    jobId: body.jobId,
+    proId: body.proId,
+    source: body.source,
+    householdId,
+    enclaveHouseholdId: phiLoaded?.state.ownerHousehold ?? 0,
+    kmsHouseholdId: kmsHouseholdForPhi(phiLoaded),
+    baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
+    poolDid: body.poolDid,
+    destinationRef: body.destinationRef,
+    by,
+  }
+}
+
+function buildPhiAuditDeps<L1, L2>(
+  tx: Parameters<typeof persistedAuditLogLayer>[0],
+  householdId: string,
+  auditSink: ReturnType<typeof createAuditPersistenceSink>,
+  phiLoaded: { readonly state: Parameters<typeof phiEnclaveLive>[0] } | undefined,
+  replayPrimary: Layer.Layer<L1>,
+  replayVoice: Layer.Layer<L2>,
+) {
+  const phiLayer = phiLoaded !== undefined ? phiEnclaveLive(phiLoaded.state) : undefined
+  const baseLayer = Layer.mergeAll(
+    replayPrimary,
+    replayVoice,
+    platformLive(),
+    persistedAuditLogLayer(tx, householdId, auditSink),
+    ...(phiLayer === undefined ? [] : [phiLayer]),
+  )
+  return Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
+}
+
+function captureExternalOutcome<A, E>(
+  run: A!E,
+): ({ readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: unknown })!! {
+  return Effect.match(run, {
+    onSuccess: (value) => ({ ok: true as const, value }),
+    onFailure: (error) => ({ ok: false as const, error }),
+  })
+}
+
+effect function respondedOrThrow<E>(denied: Response | undefined, err: E): { readonly kind: "responded"; readonly response: Response }!E {
+  if (denied !== undefined) return { kind: "responded" as const, response: denied }
+  throw err
+}
+
+effect function finishCoSignVertical<S>(
+  committed:
+    | { readonly kind: "responded"; readonly response: Response }
+    | {
+        readonly kind: "ok"
+        readonly householdId: string
+        readonly next: S
+        readonly auditSeq: number
+        readonly coSignTokens: ReadonlyArray<{ readonly platform: "apns" | "apns_voip" | "fcm"; readonly token: string }>
+      },
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+  vertical: string,
+  eventPrefix: string,
+  action: string,
+  glanceOf: (state: S) => unknown,
+): Response!! {
+  if (committed.kind === "responded") return committed.response
+  const pushDispatched = try dispatchCoSignPushes(env, deps, committed.coSignTokens, eventPrefix, committed.householdId, committed.auditSeq)
+  return verticalOkJson(committed.householdId, vertical, action, committed.next, undefined, committed.auditSeq, {
+    glance: glanceOf(committed.next),
+    ...(pushDispatched === undefined ? {} : { pushDispatched }),
+  })
+}
+
 const RIDE_WEBHOOK_ACTIONS: ReadonlySet<string> = new Set(["assignDriver", "reportRideEvent", "riderSaidReady"])
 const RIDE_ORCHESTRATOR_ACTIONS: ReadonlySet<string> = new Set(["quoteRide", "requoteRide", "markNoLongerFits", "advanceRideClock"])
 const GROCERY_OBSERVER_ACTIONS: ReadonlySet<string> = new Set([
@@ -283,18 +607,14 @@ export effect function handleConciergeRidesPost(
     const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
       const by = rideSender(caller)
       if (by === undefined) {
-        const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-          error: "concierge_rides_denied",
-          action: body.action,
-        })
-        return { kind: "responded" as const, response }
+        return try denyVerticalRole(tx, caller.householdId, `concierge.rides.${body.action}`, "concierge_rides_denied", body.action)
       }
       const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-      return { kind: "run" as const, caller, by, current, snapshotJson: JSON.stringify(current) }
+      return makePreparedRun(caller, by, current)
     })
     if (prepared.kind === "responded") return prepared.response
 
-    const externalOutcome = (effect {
+    const externalOutcome = try captureExternalOutcome(effect {
       provide Layer.provideMerge(ridePlanningLive(prepared.current), verticalProvidersLayer(env, deps)) {
         const rides = try RidePlanningService
         if (body.action === "bookRide") {
@@ -302,74 +622,41 @@ export effect function handleConciergeRidesPost(
           const dispatchReceipts: readonly RideDispatchReceipt[] =
             booked.homeReceipt === undefined ? [booked.receipt] : [booked.receipt, booked.homeReceipt]
           return {
-            ok: true as const,
             replayLayer: replayRideDispatchLayer({ dispatch: dispatchReceipts }),
             result: { receipt: booked.receipt, ...(booked.homeReceipt === undefined ? {} : { homeReceipt: booked.homeReceipt }) },
           }
         }
         const cancelled = try rides.cancelRide(body.id, prepared.by)
         return {
-          ok: true as const,
           replayLayer: replayRideDispatchLayer({ cancel: cancelled.cancelled }),
           result: { cancelled: cancelled.cancelled },
         }
       }
-    }) catch (err) => ({ ok: false as const, error: err })
+    })
 
     return try withHouseholdTransaction(db, account, (caller, tx) => effect {
       if (!externalOutcome.ok) {
-        const err = externalOutcome.error
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof RidePlanningRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_rides_rejected",
-            action: body.action,
-          })
-        }
-        throw err
+        const denied = try denyRideError(tx, caller.householdId, body.action, externalOutcome.error)
+        if (denied !== undefined) return denied
+        throw externalOutcome.error
       }
       const fresh = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
       if (JSON.stringify(fresh) !== prepared.snapshotJson) {
-        return try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.state_conflict`, "AuditEnclaveService", 409, {
-          error: "concierge_state_conflict",
-          vertical: "rides",
-          action: body.action,
-        })
+        return try denyVerticalConflict(tx, caller.householdId, `concierge.rides.${body.action}`, "rides", body.action)
       }
-      provide Layer.provideMerge(ridePlanningLive(fresh), externalOutcome.replayLayer) {
+      provide Layer.provideMerge(ridePlanningLive(fresh), externalOutcome.value.replayLayer) {
         const rides = try RidePlanningService
         return effect {
           const next = body.action === "bookRide"
             ? (try rides.bookRide(body.id, prepared.by)).state
             : (try rides.cancelRide(body.id, prepared.by)).state
-          try persistConciergeVerticalState(tx, caller.householdId, "rides", next)
-          const audit = try appendPersistedAudit(tx, caller.householdId, {
-            category: "Phi",
-            resultKind: "AllowAudit",
-            actionCode: `concierge.rides.${body.action}`,
-            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-          })
-          return verticalOkJson(caller.householdId, "rides", body.action, next, externalOutcome.result, audit.record.seq, {
+          const auditSeq = try persistAndAuditVertical(tx, caller, "rides", `concierge.rides.${body.action}`, next)
+          return verticalOkJson(caller.householdId, "rides", body.action, next, externalOutcome.value.result, auditSeq, {
             glance: rideGlance(next),
           })
         } catch effect (err) => {
-          if (err instanceof ProviderBoundaryError) {
-            return try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-              error: "concierge_provider_error",
-              reason: err.reason,
-            })
-          }
-          if (err instanceof RidePlanningRejected) {
-            return try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.rejected`, "AuditEnclaveService", 403, {
-              error: "concierge_rides_rejected",
-              action: body.action,
-            })
-          }
+          const denied = try denyRideError(tx, caller.householdId, body.action, err)
+          if (denied !== undefined) return denied
           throw err
         }
       }
@@ -387,11 +674,7 @@ export effect function handleConciergeRidesPost(
     }
     const by = rideSender(caller)
     if (by === undefined && !trustedSystem) {
-      const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-        error: "concierge_rides_denied",
-        action: body.action,
-      })
-      return { kind: "responded" as const, response }
+      return try denyVerticalRole(tx, caller.householdId, `concierge.rides.${body.action}`, "concierge_rides_denied", body.action)
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
     provide Layer.provideMerge(ridePlanningLive(current), replayRideDispatchLayer({})) {
@@ -456,24 +739,9 @@ export effect function handleConciergeRidesPost(
           when { action: "triggerReadyToGoHome", let id, let homeId }: try rides.triggerReadyToGoHome(id, homeId, actor);
           when { action: "riderSaidReady", let id, let homeId, let vendorRef }: try rides.riderSaidReady(id, homeId, vendorRef);
         }
-        try persistConciergeVerticalState(tx, caller.householdId, "rides", next)
-        const audit = try appendPersistedAudit(tx, caller.householdId, {
-          category: "Phi",
-          resultKind: "AllowAudit",
-          actionCode: `concierge.rides.${body.action}`,
-          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-        })
-        const coSignTokens =
-          body.action === "askCaregiverToBook"
-            ? (try loadPushTokens(tx, caller.householdId)).filter((t) => t.memberId !== caller.memberId)
-            : []
-        return {
-          kind: "ok" as const,
-          householdId: caller.householdId,
-          next,
-          auditSeq: audit.record.seq,
-          coSignTokens,
-        }
+        const auditSeq = try persistAndAuditVertical(tx, caller, "rides", `concierge.rides.${body.action}`, next)
+        const coSignTokens = try loadOtherMemberPushTokens(tx, caller.householdId, caller.memberId, body.action === "askCaregiverToBook")
+        return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
         if (err instanceof RidePhiBlocked) {
           const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.phi_blocked`, "AuditEnclaveService", 422, {
@@ -482,36 +750,12 @@ export effect function handleConciergeRidesPost(
           })
           return { kind: "responded" as const, response }
         }
-        if (err instanceof RidePlanningRejected) {
-          const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_rides_rejected",
-            action: body.action,
-          })
-          return { kind: "responded" as const, response }
-        }
-        throw err
+        return try respondedOrThrow(try denyRideError(tx, caller.householdId, body.action, err), err)
       }
     }
   })
 
-  if (committed.kind === "responded") return committed.response
-  let pushDispatched: number | undefined
-  if (committed.coSignTokens.length > 0) {
-    const pushResults = try promise(() =>
-      dispatchHouseholdPushBatch({
-        env,
-        tokens: committed.coSignTokens,
-        eventId: `ride-cosign-${committed.householdId}-${String(committed.auditSeq)}`,
-        category: "caregiver_cosign_requested",
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
-      }),
-    )
-    pushDispatched = pushResults.filter((r) => r.ok).length
-  }
-  return verticalOkJson(committed.householdId, "rides", body.action, committed.next, undefined, committed.auditSeq, {
-    glance: rideGlance(committed.next),
-    ...(pushDispatched === undefined ? {} : { pushDispatched }),
-  })
+  return try finishCoSignVertical(committed, env, deps, "rides", "ride-cosign", body.action, rideGlance)
 }
 
 export effect function handleConciergeGroceryGet(db: EnclaveDbClient, account: string) {
@@ -558,7 +802,7 @@ export effect function handleConciergeGroceryPost(
 
     const deliveryAddress = "deliveryAddress" in body ? body.deliveryAddress : undefined
     const itemSkus = "itemSkus" in body ? body.itemSkus : undefined
-    const externalOutcome = (effect {
+    const externalOutcome = try captureExternalOutcome(effect {
       const depsLayer = Layer.mergeAll(verticalProvidersLayer(env, deps), platformLive())
       provide Layer.provideMerge(groceryLive(prepared.current), depsLayer) {
         const grocery = try GroceryService
@@ -569,43 +813,21 @@ export effect function handleConciergeGroceryPost(
           ...(itemSkus === undefined ? {} : { itemSkus }),
           by: prepared.by,
         })
-        return { ok: true as const, receipt: submitted.receipt }
+        return submitted.receipt
       }
-    }) catch (err) => ({ ok: false as const, error: err })
+    })
 
     return try withHouseholdTransaction(db, account, (caller, tx) => effect {
       if (!externalOutcome.ok) {
-        const err = externalOutcome.error
-        if (err instanceof GroceryPhiBlocked) {
-          return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.phi_blocked", "AuditEnclaveService", 422, {
-            error: "concierge_grocery_phi_blocked",
-            decision: err.decision,
-            detail: err.detail,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.provider_error", "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof GroceryRejected || err instanceof ZoneTwoRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.rejected", "AuditEnclaveService", 403, {
-            error: "concierge_grocery_rejected",
-            action: "submitGroceryCart",
-          })
-        }
-        throw err
+        const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "submitGroceryCart", externalOutcome.error)
+        if (denied !== undefined) return denied
+        throw externalOutcome.error
       }
       const fresh = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
       if (JSON.stringify(fresh) !== prepared.snapshotJson) {
-        return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.state_conflict", "AuditEnclaveService", 409, {
-          error: "concierge_state_conflict",
-          vertical: "grocery",
-          action: "submitGroceryCart",
-        })
+        return try denyVerticalConflict(tx, caller.householdId, "concierge.grocery.submitGroceryCart", "grocery", "submitGroceryCart")
       }
-      const replayDeps = Layer.mergeAll(replayGroceryMerchantLayer(externalOutcome.receipt), platformLive())
+      const replayDeps = Layer.mergeAll(replayGroceryMerchantLayer(externalOutcome.value), platformLive())
       provide Layer.provideMerge(groceryLive(fresh), replayDeps) {
         const grocery = try GroceryService
         return effect {
@@ -616,36 +838,13 @@ export effect function handleConciergeGroceryPost(
             ...(itemSkus === undefined ? {} : { itemSkus }),
             by: prepared.by,
           })
-          try persistConciergeVerticalState(tx, caller.householdId, "grocery", submitted.state)
-          const audit = try appendPersistedAudit(tx, caller.householdId, {
-            category: "Phi",
-            resultKind: "AllowAudit",
-            actionCode: "concierge.grocery.submitGroceryCart",
-            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-          })
-          return verticalOkJson(caller.householdId, "grocery", "submitGroceryCart", submitted.state, { receipt: submitted.receipt }, audit.record.seq, {
+          const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", "concierge.grocery.submitGroceryCart", submitted.state)
+          return verticalOkJson(caller.householdId, "grocery", "submitGroceryCart", submitted.state, { receipt: submitted.receipt }, auditSeq, {
             glance: deliveryGlance(submitted.state),
           })
         } catch effect (err) => {
-          if (err instanceof GroceryPhiBlocked) {
-            return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.phi_blocked", "AuditEnclaveService", 422, {
-              error: "concierge_grocery_phi_blocked",
-              decision: err.decision,
-              detail: err.detail,
-            })
-          }
-          if (err instanceof ProviderBoundaryError) {
-            return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.provider_error", "AuditEnclaveService", 503, {
-              error: "concierge_provider_error",
-              reason: err.reason,
-            })
-          }
-          if (err instanceof GroceryRejected || err instanceof ZoneTwoRejected) {
-            return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.rejected", "AuditEnclaveService", 403, {
-              error: "concierge_grocery_rejected",
-              action: "submitGroceryCart",
-            })
-          }
+          const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "submitGroceryCart", err)
+          if (denied !== undefined) return denied
           throw err
         }
       }
@@ -723,63 +922,16 @@ export effect function handleConciergeGroceryPost(
           when { action: "observeOrderCancelled", let id }: try grocery.observeOrderCancelled(id);
           when { action: "advanceDeliveryClock", let minutes }: try grocery.advanceDeliveryClock(minutes);
         }
-        try persistConciergeVerticalState(tx, caller.householdId, "grocery", next)
-        const audit = try appendPersistedAudit(tx, caller.householdId, {
-          category: "Phi",
-          resultKind: "AllowAudit",
-          actionCode: `concierge.grocery.${body.action}`,
-          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-        })
-        const coSignTokens =
-          body.action === "requestCoSign"
-            ? (try loadPushTokens(tx, caller.householdId)).filter((t) => t.memberId !== caller.memberId)
-            : []
-        return {
-          kind: "ok" as const,
-          householdId: caller.householdId,
-          next,
-          auditSeq: audit.record.seq,
-          coSignTokens,
-        }
+        const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", `concierge.grocery.${body.action}`, next)
+        const coSignTokens = try loadOtherMemberPushTokens(tx, caller.householdId, caller.memberId, body.action === "requestCoSign")
+        return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
-        if (err instanceof GroceryPhiBlocked) {
-          const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.phi_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_grocery_phi_blocked",
-            decision: err.decision,
-            detail: err.detail,
-          })
-          return { kind: "responded" as const, response }
-        }
-        if (err instanceof GroceryRejected || err instanceof ZoneTwoRejected) {
-          const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_grocery_rejected",
-            action: body.action,
-          })
-          return { kind: "responded" as const, response }
-        }
-        throw err
+        return try respondedOrThrow(try denyGroceryBoundaryOrCommon(tx, caller.householdId, body.action, err), err)
       }
     }
   })
 
-  if (committed.kind === "responded") return committed.response
-  let pushDispatched: number | undefined
-  if (committed.coSignTokens.length > 0) {
-    const pushResults = try promise(() =>
-      dispatchHouseholdPushBatch({
-        env,
-        tokens: committed.coSignTokens,
-        eventId: `grocery-cosign-${committed.householdId}-${String(committed.auditSeq)}`,
-        category: "caregiver_cosign_requested",
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
-      }),
-    )
-    pushDispatched = pushResults.filter((r) => r.ok).length
-  }
-  return verticalOkJson(committed.householdId, "grocery", body.action, committed.next, undefined, committed.auditSeq, {
-    glance: deliveryGlance(committed.next),
-    ...(pushDispatched === undefined ? {} : { pushDispatched }),
-  })
+  return try finishCoSignVertical(committed, env, deps, "grocery", "grocery-cosign", body.action, deliveryGlance)
 }
 
 export effect function handleConciergeMedicationsGet(db: EnclaveDbClient, account: string) {
@@ -867,79 +1019,45 @@ effect function handleMedicationsExternalPost(
           })
           return { ok: true as const, kind: "lookup" as const, label: looked.label }
         }
-        const ivr = body.ivrCall
-        const phiState = prepared.phiLoaded?.state
-        const kmsHousehold =
-          prepared.phiLoaded !== undefined && phiState !== undefined
-            ? (prepared.phiLoaded.kmsBoundToHousehold ? phiState.ownerHousehold : phiState.ownerHousehold + 1)
-            : 0
-        try meds.requestPharmacyRefill(
-          prepared.caller.householdId,
-          body.medId,
-          body.fulfilment,
-          prepared.by,
-          ivr === undefined
-            ? undefined
-            : {
-                enclaveHouseholdId: phiState?.ownerHousehold ?? 0,
-                kmsHouseholdId: kmsHousehold,
-                baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
-                poolDid: ivr.poolDid,
-                pharmacyRef: ivr.pharmacyRef,
-              },
-        )
+        const ivrOptions = buildRefillIvrOptions(body.ivrCall, prepared.phiLoaded, env)
+        try meds.requestPharmacyRefill(prepared.caller.householdId, body.medId, body.fulfilment, prepared.by, ivrOptions)
         return { ok: true as const, kind: "refill" as const, dialReceipt: capturedDialReceipt }
       }
     }) catch (err) => ({ ok: false as const, error: err })
 
     return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      const isMedRejected = (cause: unknown) =>
+        cause instanceof MedicationsRejected ||
+        cause instanceof NonSamdRejected ||
+        cause instanceof OutboundVoiceRejected ||
+        cause instanceof AuditLogRejected
       if (!externalOutcome.ok) {
-        const err = externalOutcome.error
-        if (err instanceof PhiRouteDenied) {
-          return try auditedDeny(tx, caller.householdId, "VoiceCall", `concierge.medications.${body.action}.phi_denied.${err.reason}`, "AuditEnclaveService", 403, {
-            error: "outbound_voice_phi_denied",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof OutboundVoicePolicyError) {
-          return try auditedDeny(tx, caller.householdId, "VoiceCall", `concierge.medications.${body.action}.voice_policy_blocked`, "AuditEnclaveService", 422, {
-            error: "outbound_voice_policy_blocked",
-            violation: err.violation,
-            detail: err.detail,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof MedicationsRejected || err instanceof NonSamdRejected || err instanceof OutboundVoiceRejected || err instanceof AuditLogRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_medications_rejected",
-            action: body.action,
-          })
-        }
-        throw err
+        const denied = try denyProviderOrConflict(
+          tx,
+          caller.householdId,
+          `concierge.medications.${body.action}`,
+          "medications",
+          body.action,
+          externalOutcome.error,
+          isMedRejected,
+          "concierge_medications_rejected",
+        )
+        if (denied !== undefined) return denied
+        throw externalOutcome.error
       }
       const fresh = try loadConciergeVerticalState(tx, caller.householdId, "medications", medicationsInitial, decodeMedicationsState)
       if (JSON.stringify(fresh) !== prepared.snapshotJson) {
-        return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.state_conflict`, "AuditEnclaveService", 409, {
-          error: "concierge_state_conflict",
-          vertical: "medications",
-          action: body.action,
-        })
+        return try denyVerticalConflict(tx, caller.householdId, `concierge.medications.${body.action}`, "medications", body.action)
       }
       const auditSink = createAuditPersistenceSink()
-      const phiLayer = prepared.phiLoaded !== undefined ? phiEnclaveLive(prepared.phiLoaded.state) : undefined
-      const baseLayer = Layer.mergeAll(
+      const fullDeps = buildPhiAuditDeps(
+        tx,
+        caller.householdId,
+        auditSink,
+        prepared.phiLoaded,
         externalOutcome.kind === "lookup" ? replayDrugLookupLayer(externalOutcome.label) : replayDrugLookupLayer(),
         externalOutcome.kind === "refill" ? replayOutboundVoiceLayer(externalOutcome.dialReceipt) : replayOutboundVoiceLayer(),
-        platformLive(),
-        persistedAuditLogLayer(tx, caller.householdId, auditSink),
-        ...(phiLayer === undefined ? [] : [phiLayer]),
       )
-      const fullDeps = Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
       provide Layer.provideMerge(medicationsLive(fresh), fullDeps) {
         const meds = try MedicationsService
         return effect {
@@ -950,26 +1068,12 @@ effect function handleMedicationsExternalPost(
             return verticalOkJson(caller.householdId, "medications", "lookupDrugInfo", looked.step.state, { label: looked.label, out: looked.step.out }, auditSink.lastAuditSeq)
           }
           if (body.action === "requestPharmacyRefill" && externalOutcome.kind === "refill") {
-            const ivr = body.ivrCall
-            const phiState = prepared.phiLoaded?.state
-            const kmsHousehold =
-              prepared.phiLoaded !== undefined && phiState !== undefined
-                ? (prepared.phiLoaded.kmsBoundToHousehold ? phiState.ownerHousehold : phiState.ownerHousehold + 1)
-                : 0
             const refilled = try meds.requestPharmacyRefill(
               caller.householdId,
               body.medId,
               body.fulfilment,
               prepared.by,
-              ivr === undefined
-                ? undefined
-                : {
-                    enclaveHouseholdId: phiState?.ownerHousehold ?? 0,
-                    kmsHouseholdId: kmsHousehold,
-                    baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
-                    poolDid: ivr.poolDid,
-                    pharmacyRef: ivr.pharmacyRef,
-                  },
+              buildRefillIvrOptions(body.ivrCall, prepared.phiLoaded, env),
             )
             if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
             try persistConciergeVerticalState(tx, caller.householdId, "medications", refilled.state)
@@ -982,17 +1086,20 @@ effect function handleMedicationsExternalPost(
               auditSink.lastAuditSeq,
             )
           }
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.state_conflict`, "AuditEnclaveService", 409, {
-            error: "concierge_state_conflict",
-          })
+          return try denyVerticalConflict(tx, caller.householdId, `concierge.medications.${body.action}`, "medications", body.action)
         } catch effect (err) => {
           if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-          if (err instanceof MedicationsRejected || err instanceof NonSamdRejected || err instanceof OutboundVoiceRejected || err instanceof AuditLogRejected) {
-            return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.rejected`, "AuditEnclaveService", 403, {
-              error: "concierge_medications_rejected",
-              action: body.action,
-            })
-          }
+          const denied = try denyProviderOrConflict(
+            tx,
+            caller.householdId,
+            `concierge.medications.${body.action}`,
+            "medications",
+            body.action,
+            err,
+            isMedRejected,
+            "concierge_medications_rejected",
+          )
+          if (denied !== undefined) return denied
           throw err
         }
       }
@@ -1108,18 +1215,17 @@ export effect function handleConciergeMedicationsPost(
             reason: err.reason,
           })
         }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof MedicationsRejected || err instanceof NonSamdRejected || err instanceof AuditLogRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_medications_rejected",
-            action: body.action,
-          })
-        }
+        const denied = try denyProviderOrConflict(
+          tx,
+          caller.householdId,
+          `concierge.medications.${body.action}`,
+          "medications",
+          body.action,
+          err,
+          (cause) => cause instanceof MedicationsRejected || cause instanceof NonSamdRejected || cause instanceof AuditLogRejected,
+          "concierge_medications_rejected",
+        )
+        if (denied !== undefined) return denied
         throw err
       }
     }
@@ -1160,18 +1266,14 @@ export effect function handleConciergeBillPayPost(
     const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
       const by = billSender(caller)
       if (by === undefined) {
-        const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-          error: "concierge_bill_pay_denied",
-          action: body.action,
-        })
-        return { kind: "responded" as const, response }
+        return try denyVerticalRole(tx, caller.householdId, `concierge.bill_pay.${body.action}`, "concierge_bill_pay_denied", body.action)
       }
       const current = try loadConciergeVerticalState(tx, caller.householdId, "bill-pay", billPayInitial, decodeBillPayState)
-      return { kind: "run" as const, caller, by, current, snapshotJson: JSON.stringify(current) }
+      return makePreparedRun(caller, by, current)
     })
     if (prepared.kind === "responded") return prepared.response
 
-    const externalOutcome = (effect {
+    const externalOutcome = try captureExternalOutcome(effect {
       const baseLayer = Layer.mergeAll(verticalProvidersLayer(env, deps), platformLive(), auditLogLive())
       provide Layer.provideMerge(billPayGuardrailLive(prepared.current), baseLayer) {
         const billPay = try BillPayGuardrailService
@@ -1188,61 +1290,39 @@ export effect function handleConciergeBillPayPost(
             fundingTokenRef: body.fundingTokenRef,
             by: prepared.by,
           })
-          return { ok: true as const, kind: "plaid" as const, rollingAvgCents: evaluated.state.rollingAvgCents }
+          return { kind: "plaid" as const, rollingAvgCents: evaluated.state.rollingAvgCents }
         }
         const dispatched = try billPay.dispatchPayment(prepared.caller.householdId, prepared.by)
-        return { ok: true as const, kind: "dispatch" as const, receipt: dispatched.receipt }
+        return { kind: "dispatch" as const, receipt: dispatched.receipt }
       }
-    }) catch (err) => ({ ok: false as const, error: err })
+    })
 
     return try withHouseholdTransaction(db, account, (caller, tx) => effect {
       if (!externalOutcome.ok) {
-        const err = externalOutcome.error
-        if (err instanceof BillPayBoundaryBlocked) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.boundary_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_bill_pay_boundary_blocked",
-            decision: err.decision,
-            detail: err.detail,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof BillPayRejected || err instanceof ZoneTwoRejected || err instanceof AuditLogRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_bill_pay_rejected",
-            action: body.action,
-          })
-        }
-        throw err
+        const denied = try denyBillPayBoundaryOrCommon(tx, caller.householdId, body.action, externalOutcome.error)
+        if (denied !== undefined) return denied
+        throw externalOutcome.error
       }
       const fresh = try loadConciergeVerticalState(tx, caller.householdId, "bill-pay", billPayInitial, decodeBillPayState)
       if (JSON.stringify(fresh) !== prepared.snapshotJson) {
-        return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.state_conflict`, "AuditEnclaveService", 409, {
-          error: "concierge_state_conflict",
-          vertical: "bill-pay",
-          action: body.action,
-        })
+        return try denyVerticalConflict(tx, caller.householdId, `concierge.bill_pay.${body.action}`, "bill-pay", body.action)
       }
       const auditSink = createAuditPersistenceSink()
-      const replayLayer = externalOutcome.kind === "plaid"
-        ? replayBillPayLayer({ rollingAvgCents: externalOutcome.rollingAvgCents })
-        : externalOutcome.receipt.rail === "OnlinePortal"
-          ? replayBillPayLayer({ portal: externalOutcome.receipt })
-          : replayBillPayLayer({ check: externalOutcome.receipt })
+      const replayLayer = externalOutcome.value.kind === "plaid"
+        ? replayBillPayLayer({ rollingAvgCents: externalOutcome.value.rollingAvgCents })
+        : externalOutcome.value.receipt.rail === "OnlinePortal"
+          ? replayBillPayLayer({ portal: externalOutcome.value.receipt })
+          : replayBillPayLayer({ check: externalOutcome.value.receipt })
       const baseLayer = Layer.mergeAll(replayLayer, platformLive(), persistedAuditLogLayer(tx, caller.householdId, auditSink))
       provide Layer.provideMerge(billPayGuardrailLive(fresh), baseLayer) {
         const billPay = try BillPayGuardrailService
         return effect {
-          if (body.action === "evaluateBill" && externalOutcome.kind === "plaid") {
+          if (body.action === "evaluateBill" && externalOutcome.value.kind === "plaid") {
             const evaluated = try billPay.evaluateBill({
               householdId: caller.householdId,
               payeeRef: body.payeeRef,
               amountCents: body.amountCents,
-              rollingAvgCents: externalOutcome.rollingAvgCents,
+              rollingAvgCents: externalOutcome.value.rollingAvgCents,
               usePlaidRollingAvg: false,
               payeeVerified: body.payeeVerified,
               portalSupported: body.portalSupported,
@@ -1254,7 +1334,7 @@ export effect function handleConciergeBillPayPost(
             try persistConciergeVerticalState(tx, caller.householdId, "bill-pay", evaluated.state)
             return verticalOkJson(caller.householdId, "bill-pay", "evaluateBill", evaluated.state, undefined, auditSink.lastAuditSeq)
           }
-          if (body.action === "dispatchPayment" && externalOutcome.kind === "dispatch") {
+          if (body.action === "dispatchPayment" && externalOutcome.value.kind === "dispatch") {
             const dispatched = try billPay.dispatchPayment(caller.householdId, prepared.by)
             if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
             try persistConciergeVerticalState(tx, caller.householdId, "bill-pay", dispatched.step.state)
@@ -1267,17 +1347,12 @@ export effect function handleConciergeBillPayPost(
               auditSink.lastAuditSeq,
             )
           }
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.state_conflict`, "AuditEnclaveService", 409, {
-            error: "concierge_state_conflict",
-          })
+          return try denyVerticalConflict(tx, caller.householdId, `concierge.bill_pay.${body.action}`, "bill-pay", body.action)
         } catch effect (err) => {
-          if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-          if (err instanceof BillPayRejected || err instanceof ZoneTwoRejected || err instanceof AuditLogRejected) {
-            return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.rejected`, "AuditEnclaveService", 403, {
-              error: "concierge_bill_pay_rejected",
-              action: body.action,
-            })
-          }
+          const failure = auditSink.dbFailure
+          if (failure !== undefined) throw failure
+          const denied = try denyBillPayBoundaryOrCommon(tx, caller.householdId, body.action, err)
+          if (denied !== undefined) return denied
           throw err
         }
       }
@@ -1346,19 +1421,8 @@ export effect function handleConciergeBillPayPost(
         return verticalOkJson(caller.householdId, "bill-pay", body.action, next, undefined, auditSink.lastAuditSeq)
       } catch effect (err) => {
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-        if (err instanceof BillPayBoundaryBlocked) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.boundary_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_bill_pay_boundary_blocked",
-            decision: err.decision,
-            detail: err.detail,
-          })
-        }
-        if (err instanceof BillPayRejected || err instanceof ZoneTwoRejected || err instanceof AuditLogRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_bill_pay_rejected",
-            action: body.action,
-          })
-        }
+        const denied = try denyBillPayBoundaryOrCommon(tx, caller.householdId, body.action, err)
+        if (denied !== undefined) return denied
         throw err
       }
     }
@@ -1394,11 +1458,9 @@ effect function handleHomeServicesExternalPost(
   deps: EnclaveDependencies,
 ) {
     const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-      if (caller.actorRole !== "ConciergeAgent" && !trustedSystem) {
-        const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.role_denied`, body.action, "ConciergeAgent")
-        return { kind: "responded" as const, response }
-      }
-      const actor = homeServiceSender({ ...caller, actorRole: "ConciergeAgent" })
+      const actor = caller.actorRole === "ConciergeAgent" || trustedSystem
+        ? homeServiceSender({ ...caller, actorRole: "ConciergeAgent" })
+        : undefined
       if (actor === undefined) {
         const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.role_denied`, body.action, "ConciergeAgent")
         return { kind: "responded" as const, response }
@@ -1409,7 +1471,7 @@ effect function handleHomeServicesExternalPost(
     })
     if (prepared.kind === "responded") return prepared.response
 
-    const externalOutcome = (effect {
+    const externalOutcome = try captureExternalOutcome(effect {
       const phiLayer = prepared.phiLoaded !== undefined ? phiEnclaveLive(prepared.phiLoaded.state) : undefined
       const baseLayer = Layer.mergeAll(
         verticalProvidersLayer(env, deps),
@@ -1422,119 +1484,49 @@ effect function handleHomeServicesExternalPost(
         const home = try HomeServicesService
         if (body.action === "searchGooglePlaces") {
           const searched = try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.categoryQuery })
-          return { ok: true as const, kind: "places" as const, candidates: searched.candidates }
+          return { kind: "places" as const, candidates: searched.candidates }
         }
-        const phiState = prepared.phiLoaded?.state
-        const kmsHousehold =
-          prepared.phiLoaded !== undefined && phiState !== undefined
-            ? (prepared.phiLoaded.kmsBoundToHousehold ? phiState.ownerHousehold : phiState.ownerHousehold + 1)
-            : 0
-        const called = try home.placeVendorQuoteCall({
-          jobId: body.jobId,
-          proId: body.proId,
-          source: body.source,
-          householdId: prepared.caller.householdId,
-          enclaveHouseholdId: phiState?.ownerHousehold ?? 0,
-          kmsHouseholdId: kmsHousehold,
-          baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
-          poolDid: body.poolDid,
-          destinationRef: body.destinationRef,
-          by: prepared.actor,
-        })
-        return { ok: true as const, kind: "quoteCall" as const, receipt: called.call.receipt }
+        const called = try home.placeVendorQuoteCall(
+          buildHomeQuoteCallArgs(body, prepared.caller.householdId, prepared.phiLoaded, env, prepared.actor),
+        )
+        return { kind: "quoteCall" as const, receipt: called.call.receipt }
       }
-    }) catch (err) => ({ ok: false as const, error: err })
+    })
 
     return try withHouseholdTransaction(db, account, (caller, tx) => effect {
       if (!externalOutcome.ok) {
-        const err = externalOutcome.error
-        if (err instanceof PhiRouteDenied) {
-          return try auditedDeny(tx, caller.householdId, "VoiceCall", `concierge.home_services.${body.action}.phi_denied.${err.reason}`, "AuditEnclaveService", 403, {
-            error: "outbound_voice_phi_denied",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof OutboundVoicePolicyError) {
-          return try auditedDeny(tx, caller.householdId, "VoiceCall", `concierge.home_services.${body.action}.voice_policy_blocked`, "AuditEnclaveService", 422, {
-            error: "outbound_voice_policy_blocked",
-            violation: err.violation,
-            detail: err.detail,
-          })
-        }
-        if (err instanceof HomeServiceBoundaryBlocked) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.boundary_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_home_services_boundary_blocked",
-            reason: err.reason,
-            detail: err.detail,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof HomeServicesRejected || err instanceof ZoneTwoRejected || err instanceof OutboundVoiceRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_home_services_rejected",
-            action: body.action,
-          })
-        }
-        throw err
+        const denied = try denyHomeBoundaryOrCommon(tx, caller.householdId, body.action, externalOutcome.error)
+        if (denied !== undefined) return denied
+        throw externalOutcome.error
       }
       const fresh = try loadConciergeVerticalState(tx, caller.householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
       if (JSON.stringify(fresh) !== prepared.snapshotJson) {
-        return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.state_conflict`, "AuditEnclaveService", 409, {
-          error: "concierge_state_conflict",
-          vertical: "home-services",
-          action: body.action,
-        })
+        return try denyVerticalConflict(tx, caller.householdId, `concierge.home_services.${body.action}`, "home-services", body.action)
       }
       const auditSink = createAuditPersistenceSink()
-      const phiLayer = prepared.phiLoaded !== undefined ? phiEnclaveLive(prepared.phiLoaded.state) : undefined
-      const baseLayer = Layer.mergeAll(
-        externalOutcome.kind === "places" ? replayPlaceSearchLayer(externalOutcome.candidates) : replayPlaceSearchLayer(),
-        externalOutcome.kind === "quoteCall" ? replayOutboundVoiceLayer(externalOutcome.receipt) : replayOutboundVoiceLayer(),
-        platformLive(),
-        persistedAuditLogLayer(tx, caller.householdId, auditSink),
-        ...(phiLayer === undefined ? [] : [phiLayer]),
+      const fullDeps = buildPhiAuditDeps(
+        tx,
+        caller.householdId,
+        auditSink,
+        prepared.phiLoaded,
+        externalOutcome.value.kind === "places" ? replayPlaceSearchLayer(externalOutcome.value.candidates) : replayPlaceSearchLayer(),
+        externalOutcome.value.kind === "quoteCall" ? replayOutboundVoiceLayer(externalOutcome.value.receipt) : replayOutboundVoiceLayer(),
       )
-      const fullDeps = Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
       provide Layer.provideMerge(homeServicesLive(fresh), fullDeps) {
         const home = try HomeServicesService
         return effect {
-          if (body.action === "searchGooglePlaces" && externalOutcome.kind === "places") {
+          if (body.action === "searchGooglePlaces" && externalOutcome.value.kind === "places") {
             const searched = try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.categoryQuery })
             if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-            try persistConciergeVerticalState(tx, caller.householdId, "home-services", searched.state)
-            const audit = try appendPersistedAudit(tx, caller.householdId, {
-              category: "Phi",
-              resultKind: "AllowAudit",
-              actionCode: "concierge.home_services.searchGooglePlaces",
-              by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-            })
-            return verticalOkJson(caller.householdId, "home-services", "searchGooglePlaces", searched.state, { candidates: searched.candidates }, audit.record.seq, {
+            const auditSeq = try persistAndAuditVertical(tx, caller, "home-services", "concierge.home_services.searchGooglePlaces", searched.state)
+            return verticalOkJson(caller.householdId, "home-services", "searchGooglePlaces", searched.state, { candidates: searched.candidates }, auditSeq, {
               glance: servicesGlance(searched.state),
             })
           }
-          if (body.action === "placeVendorQuoteCall" && externalOutcome.kind === "quoteCall") {
-            const phiState = prepared.phiLoaded?.state
-            const kmsHousehold =
-              prepared.phiLoaded !== undefined && phiState !== undefined
-                ? (prepared.phiLoaded.kmsBoundToHousehold ? phiState.ownerHousehold : phiState.ownerHousehold + 1)
-                : 0
-            const called = try home.placeVendorQuoteCall({
-              jobId: body.jobId,
-              proId: body.proId,
-              source: body.source,
-              householdId: caller.householdId,
-              enclaveHouseholdId: phiState?.ownerHousehold ?? 0,
-              kmsHouseholdId: kmsHousehold,
-              baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
-              poolDid: body.poolDid,
-              destinationRef: body.destinationRef,
-              by: prepared.actor,
-            })
+          if (body.action === "placeVendorQuoteCall" && externalOutcome.value.kind === "quoteCall") {
+            const called = try home.placeVendorQuoteCall(
+              buildHomeQuoteCallArgs(body, caller.householdId, prepared.phiLoaded, env, prepared.actor),
+            )
             if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
             try persistConciergeVerticalState(tx, caller.householdId, "home-services", called.state)
             return verticalOkJson(
@@ -1547,17 +1539,11 @@ effect function handleHomeServicesExternalPost(
               { glance: servicesGlance(called.state) },
             )
           }
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.state_conflict`, "AuditEnclaveService", 409, {
-            error: "concierge_state_conflict",
-          })
+          return try denyVerticalConflict(tx, caller.householdId, `concierge.home_services.${body.action}`, "home-services", body.action)
         } catch effect (err) => {
           if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-          if (err instanceof HomeServicesRejected || err instanceof ZoneTwoRejected || err instanceof OutboundVoiceRejected) {
-            return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.rejected`, "AuditEnclaveService", 403, {
-              error: "concierge_home_services_rejected",
-              action: body.action,
-            })
-          }
+          const denied = try denyHomeBoundaryOrCommon(tx, caller.householdId, body.action, err)
+          if (denied !== undefined) return denied
           throw err
         }
       }
@@ -1639,64 +1625,18 @@ export effect function handleConciergeHomeServicesPost(
           when { action: "observeHomeProblem", let kind, let open }: try home.observeHomeProblem(kind, open);
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-        try persistConciergeVerticalState(tx, caller.householdId, "home-services", next)
-        const audit = try appendPersistedAudit(tx, caller.householdId, {
-          category: "Phi",
-          resultKind: "AllowAudit",
-          actionCode: `concierge.home_services.${body.action}`,
-          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-        })
-        const coSignTokens =
-          body.action === "requestHireCoSign"
-            ? (try loadPushTokens(tx, caller.householdId)).filter((t) => t.memberId !== caller.memberId)
-            : []
-        return {
-          kind: "ok" as const,
-          householdId: caller.householdId,
-          next,
-          auditSeq: audit.record.seq,
-          coSignTokens,
-        }
+        const auditSeq = try persistAndAuditVertical(tx, caller, "home-services", `concierge.home_services.${body.action}`, next)
+        const coSignTokens = try loadOtherMemberPushTokens(tx, caller.householdId, caller.memberId, body.action === "requestHireCoSign")
+        return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
-        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-        if (err instanceof HomeServiceBoundaryBlocked) {
-          const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.boundary_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_home_services_boundary_blocked",
-            reason: err.reason,
-            detail: err.detail,
-          })
-          return { kind: "responded" as const, response }
-        }
-        if (err instanceof HomeServicesRejected || err instanceof ZoneTwoRejected) {
-          const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_home_services_rejected",
-            action: body.action,
-          })
-          return { kind: "responded" as const, response }
-        }
-        throw err
+        const failure = auditSink.dbFailure
+        if (failure !== undefined) throw failure
+        return try respondedOrThrow(try denyHomeBoundaryOrCommon(tx, caller.householdId, body.action, err), err)
       }
     }
   })
 
-  if (committed.kind === "responded") return committed.response
-  let pushDispatched: number | undefined
-  if (committed.coSignTokens.length > 0) {
-    const pushResults = try promise(() =>
-      dispatchHouseholdPushBatch({
-        env,
-        tokens: committed.coSignTokens,
-        eventId: `home-cosign-${committed.householdId}-${String(committed.auditSeq)}`,
-        category: "caregiver_cosign_requested",
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
-      }),
-    )
-    pushDispatched = pushResults.filter((r) => r.ok).length
-  }
-  return verticalOkJson(committed.householdId, "home-services", body.action, committed.next, undefined, committed.auditSeq, {
-    glance: servicesGlance(committed.next),
-    ...(pushDispatched === undefined ? {} : { pushDispatched }),
-  })
+  return try finishCoSignVertical(committed, env, deps, "home-services", "home-cosign", body.action, servicesGlance)
 }
 
 export effect function handleConciergeHumanDeskGet(db: EnclaveDbClient, account: string) {

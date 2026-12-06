@@ -140,6 +140,21 @@ export function fakeEnclave(
         { status },
       );
     }
+    if (path === "/api/product/enclave/reminders") {
+      auditSeq += 1;
+      return Response.json({ ok: true, householdId: 1, revision: auditSeq, reminders: [], auditSeq }, { status });
+    }
+    if (path === "/api/product/enclave/wellness") {
+      auditSeq += 1;
+      return Response.json({ ok: true, householdId: 1, revision: auditSeq, state: {}, auditSeq }, { status });
+    }
+    if (path === "/api/product/enclave/device/hardening") {
+      auditSeq += 1;
+      return Response.json(
+        { ok: true, householdId: 1, deviceId: "primary-tablet", revision: auditSeq, state: { enrolled: false }, auditSeq },
+        { status },
+      );
+    }
     if (path.startsWith("/api/product/enclave/")) {
       auditSeq += 1;
       return Response.json({ ok: true, householdId: 1, auditSeq }, { status });

@@ -99,7 +99,7 @@ export interface EnclaveInviteRecord {
 
 export interface EnclavePushTokenRecord {
   readonly memberId: string;
-  readonly platform: "apns" | "fcm";
+  readonly platform: "apns" | "apns_voip" | "fcm";
   readonly token: string;
   readonly deviceId?: string;
   readonly voip: boolean;
@@ -158,6 +158,7 @@ export interface EnclaveHouseholdState {
   companion: Record<string, EnclaveCompanionAreaRecord>;
   pushTokens: EnclavePushTokenRecord[];
   reminders: Record<string, Record<string, unknown>>;
+  remindersRevision: number;
   wellness: Record<string, unknown>;
   deviceHardening: Record<string, unknown>;
   b2bQuestionnaires: Record<string, unknown>[];
@@ -627,6 +628,7 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
     hh.vaultEnvelopes = {};
     hh.conciergeTasks = {};
     hh.reminders = {};
+    hh.remindersRevision = 0;
     const outcome = appendAudit(hh, "Phi", "AllowAudit", "AuditEnclaveService", "privacy.hdek.crypto_shred", true);
     const shreddedState = {
       ownerHousehold: hh.ownerHouseholdNum,
@@ -937,6 +939,18 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
     if (req.method === "POST") {
       const body = parseBodyOrReject(ctx, decodeCallingBody);
       if (!body) return true;
+      const replyCallingState = (actor: AuditActor, actionCode: string, livekit: ReturnType<typeof buildLiveKitMetadata>) => {
+        const { record } = appendAudit(hh, "RemoteControl", "AllowAudit", actor, actionCode);
+        reply(200, {
+          householdId,
+          glance: callingGlanceFor(hh.calling),
+          state: hh.calling,
+          out: [],
+          ...(livekit ? { livekit } : {}),
+          auditSeq: record.seq,
+        });
+        return true;
+      };
       if ("action" in body) {
         if (session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "RemoteControl", `calling.${body.action}.role_denied`, 403, {
@@ -955,17 +969,7 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
         } else if (body.action === "confirmMissedPush") {
           hh.calling.missedNotified = true;
         }
-        const livekit = buildLiveKitMetadata(hh, session, options);
-        const { record } = appendAudit(hh, "RemoteControl", "AllowAudit", "AuditEnclaveService", `calling.${body.action}`);
-        reply(200, {
-          householdId,
-          glance: callingGlanceFor(hh.calling),
-          state: hh.calling,
-          out: [],
-          ...(livekit ? { livekit } : {}),
-          auditSeq: record.seq,
-        });
-        return true;
+        return replyCallingState("AuditEnclaveService", `calling.${body.action}`, buildLiveKitMetadata(hh, session, options));
       }
       const rawEvent = asRecord(asRecord(req.body)?.event);
       const eventType = body.event.type;
@@ -997,16 +1001,7 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
           body: JSON.stringify({ name: livekit.roomName }),
         }).catch(() => undefined);
       }
-      const { record } = appendAudit(hh, "RemoteControl", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "calling.event");
-      reply(200, {
-        householdId,
-        glance: callingGlanceFor(hh.calling),
-        state: hh.calling,
-        out: [],
-        ...(livekit ? { livekit } : {}),
-        auditSeq: record.seq,
-      });
-      return true;
+      return replyCallingState(resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "calling.event", livekit);
     }
   }
 
@@ -1670,30 +1665,44 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
 
   if (req.pathname === "/api/product/enclave/reminders") {
     if (req.method === "GET") {
-      reply(200, { householdId, reminders: Object.values(hh.reminders) });
+      reply(200, { householdId, revision: hh.remindersRevision, reminders: Object.values(hh.reminders) });
       return true;
     }
     if (req.method === "POST") {
       const body = parseBodyOrReject(ctx, decodeRemindersBody);
       if (!body) return true;
+      if (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) {
+        return auditedDeny(ctx, "Phi", `reminders.${body.action}.conflict`, 409, {
+          error: "reminders_conflict",
+          expectedRevision: body.expectedRevision,
+          currentRevision: hh.remindersRevision,
+        });
+      }
       if (body.action === "upsert") {
-        hh.reminders[body.reminderId] = { ...body, completed: body.completed === true };
+        hh.reminders[body.reminder.id] = { ...body.reminder };
       } else if (body.action === "complete") {
-        const existing = hh.reminders[body.reminderId] ?? { reminderId: body.reminderId };
-        hh.reminders[body.reminderId] = { ...existing, completed: true };
+        const existing = hh.reminders[body.id];
+        if (existing) hh.reminders[body.id] = { ...existing, done: true };
       } else if (body.action === "snooze") {
-        const existing = hh.reminders[body.reminderId] ?? { reminderId: body.reminderId };
-        hh.reminders[body.reminderId] = { ...existing, snoozedMinutes: body.minutes };
-      } else if (body.action === "delete") {
-        delete hh.reminders[body.reminderId];
+        const existing = hh.reminders[body.id];
+        if (existing) hh.reminders[body.id] = { ...existing, snoozedUntilIso: body.snoozedUntilIso };
+      } else if (body.action === "remove") {
+        delete hh.reminders[body.id];
       } else {
+        hh.reminders = {};
         for (const item of body.reminders) {
-          const id = asString(item.reminderId) ?? asString(item.id);
-          if (id) hh.reminders[id] = item;
+          hh.reminders[item.id] = { ...item };
         }
       }
+      hh.remindersRevision += 1;
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `reminders.${body.action}`);
-      reply(200, { householdId, action: body.action, reminders: Object.values(hh.reminders), auditSeq: record.seq });
+      reply(200, {
+        householdId,
+        action: body.action,
+        revision: hh.remindersRevision,
+        reminders: Object.values(hh.reminders),
+        auditSeq: record.seq,
+      });
       return true;
     }
   }
@@ -1715,15 +1724,22 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
 
   if (req.pathname === "/api/product/enclave/device/hardening") {
     if (req.method === "GET") {
-      reply(200, { householdId, state: hh.deviceHardening });
+      reply(200, { householdId, deviceId: req.query.deviceId ?? "primary-tablet", state: hh.deviceHardening });
       return true;
     }
     if (req.method === "POST") {
       const body = parseBodyOrReject(ctx, decodeDeviceHardeningBody);
       if (!body) return true;
-      hh.deviceHardening = { ...hh.deviceHardening, lastAction: body.action, ...body };
+      const enrolled = body.action === "enroll" ? true : hh.deviceHardening.enrolled;
+      hh.deviceHardening = { ...hh.deviceHardening, enrolled, lastAction: body.action, ...body };
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `device.hardening.${body.action}`);
-      reply(200, { householdId, action: body.action, state: hh.deviceHardening, auditSeq: record.seq });
+      reply(200, {
+        householdId,
+        deviceId: body.deviceId ?? "primary-tablet",
+        action: body.action,
+        state: hh.deviceHardening,
+        auditSeq: record.seq,
+      });
       return true;
     }
   }
@@ -1733,14 +1749,14 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.role_denied", 403, { error: "forbidden_actor" });
     }
     if (req.method === "GET") {
-      if (req.query.scored === "true") {
+      if (req.query.scored === "true" || req.query.requestedScored === "true") {
         return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.scoring_forbidden", 422, {
           error: "non_samd_b2b_scoring_forbidden",
         });
       }
       reply(200, {
         householdId,
-        channel: "B2bClinicianChannel",
+        channel: "B2bClinicianProgram",
         scored: false,
         rawCaptureOnly: true,
         exports: hh.b2bQuestionnaires,
@@ -1750,6 +1766,16 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
     if (req.method === "POST") {
       const body = parseBodyOrReject(ctx, decodeB2bQuestionnaireBody);
       if (!body) return true;
+      if (body.action === "setChannel") {
+        const { record } = appendAudit(hh, "Auth", "AllowAudit", "AuditEnclaveService", `compliance.b2b_channel.${body.channel}`);
+        reply(200, {
+          householdId,
+          channel: body.channel,
+          b2bEnrolled: body.channel === "B2bClinicianProgram",
+          auditSeq: record.seq,
+        });
+        return true;
+      }
       if (body.requestedScored === true) {
         return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.scoring_forbidden", 422, {
           error: "non_samd_b2b_scoring_forbidden",
@@ -1759,13 +1785,12 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         questionnaireId: body.questionnaireId,
         scored: false,
         rawCaptureOnly: true,
-        responses: body.responses ?? {},
       };
       hh.b2bQuestionnaires.push(exported);
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "compliance.b2b_questionnaire.exported");
       reply(200, {
         householdId,
-        channel: "B2bClinicianChannel",
+        channel: "B2bClinicianProgram",
         scored: false,
         rawCaptureOnly: true,
         questionnaireId: body.questionnaireId,

@@ -155,7 +155,7 @@ it("Browser tabs, cover stillness, leave/return resume, handoff navigation, and 
   await act(() => userEvent.click(page.getByRole("button", { name: "Go", exact: true })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Open a new tab" })));
-  await expect.element(page.getByRole("button", { name: "medicare.gov", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "medicare.gov", exact: true }).first()).toBeVisible();
   await expect.element(page.getByRole("button", { name: "New tab", exact: true })).toBeVisible();
 
   const rail = page.getByRole("navigation", { name: "Rail" });

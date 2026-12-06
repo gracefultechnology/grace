@@ -9,13 +9,12 @@ import {
 import type { EnclaveEnv, PushPlatform } from "../enclaveSchemas.ts"
 
 module node {
-  const PUSH_TIMEOUT_MS = 5_000
-
   /** @throws {Error} */
-  export async function postPushRequest(
+  export async function postEgressJson(
     url: URL,
     headers: Readonly<Record<string, string>>,
     body: unknown,
+    timeoutMs: number,
     fetchImpl?: typeof fetch,
   ): Promise<{ readonly ok: boolean; readonly status: number }> {
     const doFetch = fetchImpl ?? globalThis.fetch
@@ -24,14 +23,15 @@ module node {
       headers,
       body: JSON.stringify(body),
       redirect: "error",
-      signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     await response.body?.cancel().catch(() => undefined)
     return { ok: response.ok, status: response.status }
   }
 }
 
-import { postPushRequest } from node
+export { postEgressJson } from node
+import { postEgressJson } from node
 
 export interface PushDispatchResult {
   readonly ok: boolean
@@ -49,7 +49,7 @@ function parsePushAuthToken(raw: string | undefined): SecretPushAuthToken | unde
   return decoded !== undefined && declassifyPushAuthTokenPresent(decoded) ? decoded : undefined
 }
 
-function parseAllowedOrigin(raw: string | undefined): URL | undefined {
+export function parseAllowedEgressOrigin(raw: string | undefined): URL | undefined {
   const trimmed = raw?.trim()
   if (!trimmed) return undefined
   const url = URL.parse(trimmed)
@@ -69,7 +69,7 @@ export async function dispatchPushNotification(input: {
     return { ok: false, configured: false, platform: input.platform, target: null, status: null, detail: "empty_push_token" }
   }
   if (input.platform === "apns" || input.platform === "apns_voip") {
-    const apnsOrigin = parseAllowedOrigin(input.env.APNS_ORIGIN)
+    const apnsOrigin = parseAllowedEgressOrigin(input.env.APNS_ORIGIN)
     if (apnsOrigin === undefined) {
       return { ok: false, configured: false, platform: input.platform, target: null, status: null, detail: "apns_origin_unconfigured" }
     }
@@ -92,7 +92,7 @@ export async function dispatchPushNotification(input: {
       category: input.category,
     }
     try {
-      const outcome = await postPushRequest(targetUrl, headers, payload, input.fetchImpl)
+      const outcome = await postEgressJson(targetUrl, headers, payload, 5_000, input.fetchImpl)
       return {
         ok: outcome.ok,
         configured: true,
@@ -112,7 +112,7 @@ export async function dispatchPushNotification(input: {
     }
   }
 
-  const fcmOrigin = parseAllowedOrigin(input.env.FCM_ORIGIN)
+  const fcmOrigin = parseAllowedEgressOrigin(input.env.FCM_ORIGIN)
   if (fcmOrigin === undefined) {
     return { ok: false, configured: false, platform: "fcm", target: null, status: null, detail: "fcm_origin_unconfigured" }
   }
@@ -133,7 +133,7 @@ export async function dispatchPushNotification(input: {
     },
   }
   try {
-    const outcome = await postPushRequest(targetUrl, headers, payload, input.fetchImpl)
+    const outcome = await postEgressJson(targetUrl, headers, payload, 5_000, input.fetchImpl)
     return {
       ok: outcome.ok,
       configured: true,

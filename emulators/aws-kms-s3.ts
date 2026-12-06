@@ -40,13 +40,16 @@ function hasValidSigV4(req: ParsedRequest): boolean {
   return SIGV4_AUTH_PATTERN.test(auth) && AMZ_DATE_PATTERN.test(amzDate);
 }
 
+const XML_ESCAPES: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&apos;",
+};
+
 function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
+  return value.replace(/[&<>"']/g, (ch) => XML_ESCAPES[ch] ?? ch);
 }
 
 function parseDeleteKeys(xml: string): string[] {

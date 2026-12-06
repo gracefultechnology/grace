@@ -187,7 +187,8 @@ export interface EnclaveMediaActionPayload {
 
 export interface EnclavePushTokenPayload {
   readonly token: string
-  readonly platform: "ios" | "android" | "web"
+  readonly platform: "ios" | "android" | "web" | "apns" | "apns_voip" | "fcm"
+  readonly deviceId?: string
 }
 
 export type EnclaveRideActionPayload =
@@ -401,6 +402,8 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "GET", path: ROUTE_PATHS.circle },
   { method: "POST", path: ROUTE_PATHS.circle },
   { method: "POST", path: ROUTE_PATHS.pairing },
+  { method: "GET", path: ROUTE_PATHS.pairingInvite },
+  { method: "POST", path: ROUTE_PATHS.pushToken },
   { method: "GET", path: ROUTE_PATHS.digest },
   { method: "GET", path: ROUTE_PATHS.calendar },
   { method: "POST", path: ROUTE_PATHS.calendar },
@@ -420,6 +423,7 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.conciergeVoice },
   { method: "GET", path: ROUTE_PATHS.humanDesk },
   { method: "POST", path: ROUTE_PATHS.humanDesk },
+  { method: "GET", path: ROUTE_PATHS.b2bQuestionnaire },
 ] as const
 
 function refusingShape(reason: string): EnclaveClient.Shape {
@@ -637,15 +641,18 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const cloudInvite = Schema.decodeUnknownOption(CloudInviteLookupSchema)(raw)
           if (Option.isSome(cloudInvite)) {
             const v = cloudInvite.value
-            const grants = v.grants ?? defaultInviteGrants()
-            return {
-              code: v.code ?? code,
-              inviteToken: v.inviteToken ?? v.code ?? code,
-              inviteId: v.inviteId,
-              householdId: v.householdId,
-              invitedBy: v.invitedBy ?? "Family",
-              firstName: v.seniorName,
-              grants,
+            const resolvedName = v.seniorDisplayName ?? v.seniorName
+            if (resolvedName !== undefined && resolvedName !== "") {
+              const grants = v.grants ?? defaultInviteGrants()
+              return {
+                code: v.code ?? code,
+                inviteToken: v.inviteToken ?? v.code ?? code,
+                inviteId: v.inviteId ?? v.memberId ?? code,
+                householdId: v.householdId ?? "",
+                invitedBy: v.invitedBy ?? v.invitedName ?? "Family",
+                firstName: resolvedName,
+                grants,
+              }
             }
           }
           const legacy = Schema.decodeUnknownEffect(LegacyInviteLookupSchema)(raw) catch effect () => {
@@ -775,7 +782,17 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           try postJson(ROUTE_PATHS.notifications, body)
         },
         effect registerPushToken(payload: EnclavePushTokenPayload) {
-          try postJson(ROUTE_PATHS.pushToken, payload)
+          const wirePlatform =
+            payload.platform === "ios"
+              ? "apns"
+              : payload.platform === "android" || payload.platform === "web"
+                ? "fcm"
+                : payload.platform
+          try postJson(ROUTE_PATHS.pushToken, {
+            deviceId: payload.deviceId?.trim() || "companion-device",
+            platform: wirePlatform,
+            token: payload.token,
+          })
         },
         effect syncMedia(payload: EnclaveMediaActionPayload) {
           const endpoint = ROUTE_PATHS.media
@@ -814,7 +831,7 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           return asRecord(try readJson(endpoint, response, "health"))
         },
         effect fetchB2bQuestionnaire() {
-          const endpoint = ROUTE_PATHS.b2bQuestionnaire
+          const endpoint = `${ROUTE_PATHS.b2bQuestionnaire}?questionnaireId=grace-b2b-baseline&requestedScored=false`
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
           const raw = asRecord(try readJson(endpoint, response, "b2b questionnaire"))
           const rawItems = Array.isArray(raw.items) ? raw.items : []

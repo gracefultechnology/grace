@@ -3913,9 +3913,9 @@
         "93417391aedf",
         "e18ee53833fb"
       ],
-      "An enclave endpoint / Anonymous access is permitted only on the liveness probe and the carrier voice webhook": [
+      "An enclave endpoint / Anonymous access is permitted only on the liveness probe, the carrier voice webhook, and invite-code pairing lookup": [
         "e3b0c44298fc",
-        "ad7e8a55c842",
+        "d016c240c426",
         "e18ee53833fb"
       ],
       "An enclave endpoint / No two enclave endpoints in the project share a method and a path": [
@@ -3926,7 +3926,7 @@
     },
     "spec/cloud/enclave.md": {
       "@document": [
-        "4594f18ad10a"
+        "4b500bbcdc32"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -3945,7 +3945,7 @@
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Signed-in sessions drive core compliance, household, concierge, and companion mutations": [
         "e3b0c44298fc",
-        "fa995bf40dc1",
+        "d17967c1e0e9",
         "a995eb67d1ff"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Carrier voice webhooks require the carrier webhook sender": [
@@ -3966,22 +3966,22 @@
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Liveness probe and core compliance enclave routes": [
         "e3b0c44298fc",
         "53608d481ec8",
-        "f4748fff8013"
+        "6e9a107c4e8b"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Shared household, calling, benefits, document, and vault enclave routes": [
         "e3b0c44298fc",
         "ac85ca6d71e2",
-        "f4748fff8013"
+        "6e9a107c4e8b"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Concierge vertical and carrier voice webhook enclave routes": [
         "e3b0c44298fc",
         "bf1adfb1f378",
-        "f4748fff8013"
+        "6e9a107c4e8b"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Companion sync enclave routes": [
         "e3b0c44298fc",
-        "ca50b3803c42",
-        "f4748fff8013"
+        "4f1af7cd5624",
+        "6e9a107c4e8b"
       ],
       "## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks": [
         "6adb73657964"
@@ -3996,7 +3996,7 @@
       ],
       "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks / KMS and S3 crypto-shred API keys leave only into their respective authorization headers": [
         "e3b0c44298fc",
-        "d55483def927"
+        "bbc2ce9ac891"
       ]
     },
     "spec/cloud/index.md": {

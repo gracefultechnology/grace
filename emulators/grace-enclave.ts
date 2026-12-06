@@ -23,8 +23,6 @@ import {
   type EnclaveCompanionAreaRecord,
   type EnclaveDocumentRecord,
   type EnclaveHouseholdState,
-  type EnclaveInviteRecord,
-  type EnclavePushTokenRecord,
   type EnclaveSessionInfo,
   type GraceEnclaveEmulatorOptions as RouteOptions,
   type GraceEnclaveEmulatorState,
@@ -43,8 +41,6 @@ export type {
   EnclaveCompanionAreaRecord,
   EnclaveDocumentRecord,
   EnclaveHouseholdState,
-  EnclaveInviteRecord,
-  EnclavePushTokenRecord,
   GraceEnclaveEmulatorState,
 };
 
@@ -188,8 +184,9 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
     },
     pushTokens: [],
     reminders: {},
+    remindersRevision: 0,
     wellness: { quietHours: false, optedOut: false, checkInsToday: 0, activeModule: null },
-    deviceHardening: { platform: "AndroidTablet", attested: false, vaultLocked: true, wipePhase: "Normal" },
+    deviceHardening: { platform: "AospGraceTablet", enrolled: false, attested: false, vaultLocked: true, wipePhase: "Normal" },
     b2bQuestionnaires: [],
     zoneTwoState: {
       dispatchedCount: 0,
@@ -288,17 +285,26 @@ function handleInviteLookup(req: ParsedRequest, state: GraceEnclaveEmulatorState
     return true;
   }
   reply(200, {
+    valid: true,
     inviteId: invite.code,
     code: invite.code,
     householdId: invite.householdId,
     memberId: invite.memberId,
     role: invite.role,
     invitedBy: invite.invitedBy,
+    invitedName: invite.invitedBy,
     firstName: invite.firstName,
     seniorName: invite.firstName,
+    seniorDisplayName: invite.firstName,
     status: "InvitedMember",
     expiresAt: new Date(1764000000000 + 7 * 86_400_000).toISOString(),
-    grants: { call: true, see: invite.role !== "FamilyMember", help: invite.role === "PrimaryCaregiver" },
+    grants: {
+      call: true,
+      screen: invite.role !== "FamilyMember",
+      help: invite.role === "PrimaryCaregiver",
+      calendar: true,
+      alerts: true,
+    },
   });
   return true;
 }

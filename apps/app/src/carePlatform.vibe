@@ -434,9 +434,48 @@ const carePlatformFromServices = (
         if (remindersPayload !== undefined && Array.isArray(remindersPayload.reminders)) {
           const existing = try Ref.get(remindersRef)
           if (existing.length === 0) {
-            const hydrated = remindersPayload.reminders.filter((item): item is TabletReminder =>
-              isObject(item) && typeof item.id === "string" && typeof item.title === "string",
-            )
+            const hydrated: TabletReminder[] = []
+            for (const item of remindersPayload.reminders) {
+              if (!isObject(item) || typeof item.id !== "string" || typeof item.title !== "string") continue
+              const rawCategory = typeof item.category === "string" ? item.category : typeof item.kind === "string" ? item.kind : ""
+              const category = rawCategory === "Medicine" || rawCategory === "Water" || rawCategory === "Meal" || rawCategory === "Walk" || rawCategory === "Custom"
+                ? rawCategory
+                : "Custom" as const
+              const timeLabel = typeof item.timeLabel === "string" && item.timeLabel !== ""
+                ? item.timeLabel
+                : typeof item.timeIso === "string" && item.timeIso !== ""
+                  ? item.timeIso
+                  : "9:00 am"
+              const outcome = item.outcome === "Done" || item.done === true
+                ? "Done" as const
+                : item.outcome === "Skipped"
+                  ? "Skipped" as const
+                  : item.outcome === "Snoozed" || (typeof item.snoozedUntilIso === "string" && item.snoozedUntilIso !== "")
+                    ? "Snoozed" as const
+                    : item.outcome === "Reminded"
+                      ? "Reminded" as const
+                      : "Upcoming" as const
+              hydrated.push({
+                id: item.id,
+                planId: typeof item.planId === "string" ? item.planId : `plan-${item.id}`,
+                title: item.title,
+                category,
+                timeLabel,
+                recurrence: item.recurrence === "OnDays" || item.recurrence === "Once" ? item.recurrence : "Daily",
+                days: Array.isArray(item.days) ? item.days.filter((d): d is number => typeof d === "number") : [],
+                medIds: Array.isArray(item.medIds) ? item.medIds.filter((m): m is string => typeof m === "string") : [],
+                tellFamily: item.tellFamily === true,
+                outcome,
+                snoozes: typeof item.snoozes === "number" ? item.snoozes : 0,
+                snoozedUntilLabel: typeof item.snoozedUntilLabel === "string"
+                  ? item.snoozedUntilLabel
+                  : typeof item.snoozedUntilIso === "string"
+                    ? item.snoozedUntilIso
+                    : "",
+                doneAtLabel: typeof item.doneAtLabel === "string" ? item.doneAtLabel : "",
+                markedByCaregiver: item.markedByCaregiver === true,
+              })
+            }
             if (hydrated.length > 0) try Ref.set(remindersRef, hydrated)
           }
         }
@@ -447,7 +486,11 @@ const carePlatformFromServices = (
         }
 
         const hardeningPayload = enclave.getDeviceHardening() catch () => undefined
-        if (hardeningPayload !== undefined && hardeningPayload.enrolled === true) {
+        const hardeningEnrolled = hardeningPayload !== undefined && (
+          hardeningPayload.enrolled === true ||
+          (isObject(hardeningPayload.state) && hardeningPayload.state.enrolled === true)
+        )
+        if (hardeningEnrolled) {
           deviceHardening.enroll("AospGraceTablet", platformSentBy("DeviceOwnerAgent")) catch () => undefined
         }
 

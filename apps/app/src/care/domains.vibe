@@ -277,9 +277,20 @@ export function benefitsAndMemoryHandlers(
     try enclave.postBenefits(body)
   }
 
-  effect function syncReminders(action: string, payload: Record<string, unknown>) {
+  function toEnclaveReminder(r: TabletReminder): Record<string, unknown> {
+    return {
+      id: r.id,
+      title: r.title,
+      timeIso: r.timeLabel,
+      kind: r.category,
+      done: r.outcome === "Done",
+      ...(r.snoozedUntilLabel !== "" ? { snoozedUntilIso: r.snoozedUntilLabel } : {}),
+    }
+  }
+
+  effect function syncReminders(body: Record<string, unknown>) {
     if (enclave.configured) {
-      try enclave.postReminders({ action, ...payload })
+      try enclave.postReminders(body)
     }
     if (reminderPlugin !== undefined) {
       tryPromise(() => reminderPlugin.enableManagedReminders()) catch () => undefined
@@ -381,7 +392,7 @@ export function benefitsAndMemoryHandlers(
         markedByCaregiver: false,
       }
       try Ref.set(remindersRef, [...existing, added])
-      try syncReminders("add", { reminder: added })
+      try syncReminders({ action: "upsert", reminder: toEnclaveReminder(added) })
     }, "Couldn’t add that reminder"),
     editTabletReminder: (id: string, input: NewReminderInput) => run(effect () => {
       const cleanTitle = input.title.trim()
@@ -402,19 +413,26 @@ export function benefitsAndMemoryHandlers(
           : r
       ))
       try Ref.set(remindersRef, updated)
-      try syncReminders("update", { id, ...input })
+      const edited = updated.find((r) => r.id === id)
+      if (edited !== undefined) {
+        try syncReminders({ action: "upsert", reminder: toEnclaveReminder(edited) })
+      }
     }, "Couldn’t update that reminder"),
     markReminderDone: (id: string, doneAtLabel = "just now") => run(effect () => {
       const current = try Ref.get(remindersRef)
       try Ref.set(remindersRef, current.map((r) => (r.id === id ? { ...r, outcome: "Done" as const, doneAtLabel } : r)))
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      try syncReminders("markDone", { id, doneAtLabel })
+      try syncReminders({ action: "complete", id })
     }, "Couldn’t mark that reminder done"),
     skipReminderToday: (id: string) => run(effect () => {
       const current = try Ref.get(remindersRef)
-      try Ref.set(remindersRef, current.map((r) => (r.id === id ? { ...r, outcome: "Skipped" as const } : r)))
+      const next = current.map((r) => (r.id === id ? { ...r, outcome: "Skipped" as const } : r))
+      try Ref.set(remindersRef, next)
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      try syncReminders("skipToday", { id })
+      const skipped = next.find((r) => r.id === id)
+      if (skipped !== undefined) {
+        try syncReminders({ action: "upsert", reminder: toEnclaveReminder(skipped) })
+      }
     }, "Couldn’t skip that reminder"),
     snoozeReminderLater: (id: string, untilLabel = "in 15 min") => run(effect () => {
       const current = try Ref.get(remindersRef)
@@ -424,19 +442,19 @@ export function benefitsAndMemoryHandlers(
           : r
       )))
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      try syncReminders("snooze", { id, untilLabel })
+      try syncReminders({ action: "snooze", id, snoozedUntilIso: untilLabel })
     }, "Couldn’t snooze that reminder"),
     deleteTabletReminder: (id: string) => run(effect () => {
       const current = try Ref.get(remindersRef)
       try Ref.set(remindersRef, current.filter((r) => r.id !== id))
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      try syncReminders("delete", { id })
+      try syncReminders({ action: "remove", id })
     }, "Couldn’t delete that reminder"),
     restoreTabletReminder: (reminder: TabletReminder) => run(effect () => {
       const current = try Ref.get(remindersRef)
       if (current.some((r) => r.id === reminder.id)) return
       try Ref.set(remindersRef, [...current, reminder])
-      try syncReminders("add", { reminder })
+      try syncReminders({ action: "upsert", reminder: toEnclaveReminder(reminder) })
     }, "Couldn’t restore that reminder"),
     triggerReminderDue: (id: string) => run(effect () => {
       const current = try Ref.get(remindersRef)

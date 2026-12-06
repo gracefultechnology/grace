@@ -38,9 +38,14 @@ export const CompanionSyncResponseSchema = Schema.Struct({
 });
 
 export const CloudInviteLookupSchema = Schema.Struct({
-  inviteId: Schema.String,
-  householdId: Schema.String,
-  seniorName: Schema.String,
+  valid: Schema.optionalKey(Schema.Boolean),
+  inviteId: Schema.optionalKey(Schema.String),
+  householdId: Schema.optionalKey(Schema.String),
+  memberId: Schema.optionalKey(Schema.String),
+  seniorName: Schema.optionalKey(Schema.String),
+  seniorDisplayName: Schema.optionalKey(Schema.String),
+  invitedName: Schema.optionalKey(Schema.String),
+  role: Schema.optionalKey(Schema.String),
   status: Schema.String,
   expiresAt: Schema.String,
   code: Schema.optionalKey(Schema.String),

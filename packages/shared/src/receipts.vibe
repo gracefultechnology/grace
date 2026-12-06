@@ -66,7 +66,7 @@ export const recordCareCircleReceipt = sharedRecorder("shared__careCircle", "cir
 export const recordVaultCryptoReceipt = sharedRecorder("shared__vaultCrypto", "vault-envelope-commit")
 export const recordDocumentVaultReceipt = sharedRecorder("shared__documentVault", "doc-visibility-change")
 export const recordCallingReceipt = sharedRecorder("shared__calling", "call-ring-connect")
-export const recordBenefitsReceipt = sharedRecorder("shared__benefits", "benefits-case-change")
+const recordBenefitsReceipt = sharedRecorder("shared__benefits", "benefits-case-change")
 
 export const auditLogDriverLayer = auditMachine()
 

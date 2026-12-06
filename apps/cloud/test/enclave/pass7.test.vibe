@@ -79,7 +79,9 @@ beforeAll(async () => {
   cloud = await startElizaCloud(cloudAccounts)
 }, 180_000)
 
-afterAll(() => cloud?.close())
+afterAll(async () => {
+  await cloud?.close()
+})
 
 function baseEnv(extra?: Partial<EnclaveEnv>): EnclaveEnv {
   return {
@@ -612,6 +614,17 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(b2bExported.body.scored, false)
       try expectDeep(b2bExported.body.rawCaptureOnly, true)
 
+      const voiceHoldDeps: EnclaveDependencies = {
+        voiceProvider: Layer.succeed(OutboundVoiceProvider, {
+          dialFromSharedPool: ({ poolDid, attestation, brandedReason }) =>
+            Effect.succeed({ callRef: "voice-p7-1", poolDid, attestation, brandedReason }),
+          playDisclosure: (callRef, disclosureText) => Effect.succeed({ callRef, disclosed: true as const, disclosureText }),
+          setHoldMonitor: (callRef, holdMonitorActive) => Effect.succeed({ callRef, holdMonitorActive }),
+          bridgeConference: (callRef, participantRef) => Effect.succeed({ callRef, participantRef, bridged: true as const }),
+          leaveVoicemail: (callRef, message) => Effect.succeed({ callRef, message }),
+          hangup: (callRef) => Effect.succeed({ callRef, ended: true as const }),
+        }),
+      }
       const voiceDial = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/concierge/voice",
@@ -625,30 +638,9 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         },
         account: "acc_p7_concierge",
         env: voiceEnv,
-        deps: {
-          voiceProvider: Layer.succeed(OutboundVoiceProvider, {
-            dialFromSharedPool: ({ poolDid, attestation, brandedReason }) =>
-              Effect.succeed({ callRef: "voice-p7-1", poolDid, attestation, brandedReason }),
-            playDisclosure: (callRef, disclosureText) => Effect.succeed({ callRef, disclosed: true as const, disclosureText }),
-            setHoldMonitor: (callRef, holdMonitorActive) => Effect.succeed({ callRef, holdMonitorActive }),
-            bridgeConference: (callRef, participantRef) => Effect.succeed({ callRef, participantRef, bridged: true as const }),
-            leaveVoicemail: (callRef, message) => Effect.succeed({ callRef, message }),
-            hangup: (callRef) => Effect.succeed({ callRef, ended: true as const }),
-          }),
-        },
+        deps: voiceHoldDeps,
       })
       try expectDeep([voiceDial.status, voiceDial.body.error], [200, undefined], "voiceDial")
-      const voiceHoldDeps: EnclaveDependencies = {
-        voiceProvider: Layer.succeed(OutboundVoiceProvider, {
-          dialFromSharedPool: ({ poolDid, attestation, brandedReason }) =>
-            Effect.succeed({ callRef: "voice-p7-1", poolDid, attestation, brandedReason }),
-          playDisclosure: (callRef, disclosureText) => Effect.succeed({ callRef, disclosed: true as const, disclosureText }),
-          setHoldMonitor: (callRef, holdMonitorActive) => Effect.succeed({ callRef, holdMonitorActive }),
-          bridgeConference: (callRef, participantRef) => Effect.succeed({ callRef, participantRef, bridged: true as const }),
-          leaveVoicemail: (callRef, message) => Effect.succeed({ callRef, message }),
-          hangup: (callRef) => Effect.succeed({ callRef, ended: true as const }),
-        }),
-      }
       const held = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "enterHoldMonitor" }, account: "acc_p7_concierge", env: voiceEnv, deps: voiceHoldDeps })
       try expectDeep([held.status, held.body.error], [200, undefined], "voice.held")
       try expectDeep((held.body.state as Record<string, unknown>).phase, "HoldMonitor")

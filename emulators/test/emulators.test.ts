@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Option, Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { createEmulatorControlClient, createWavFixture, NAMESPACE_HEADER } from "vibestack/emulate";
 import {
@@ -1422,14 +1421,14 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "enterHoldMonitor" } },
       { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "advanceHoldTick", minutes: 3 } },
       { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "resumeFromHold" } },
-      { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "bridgeWarmConference", destinationRef: "susan" } },
+      { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "bridgeWarmConference", participantRef: "susan" } },
       { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "escalateCallToHuman" } },
-      { path: "/api/product/enclave/concierge/home-services", headers: agentHeaders, body: { action: "placeVendorQuoteCall", jobId: "j1", proId: "p1", poolDid: "+15135550194", destinationRef: "+15135550122" } },
+      { path: "/api/product/enclave/concierge/home-services", headers: agentHeaders, body: { action: "placeVendorQuoteCall", jobId: "j1", proId: "p1", source: "TrustedPro", poolDid: "+15135550194", destinationRef: "+15135550122" } },
       { path: "/api/product/enclave/concierge/medications", headers: agentHeaders, body: { action: "requestPharmacyRefill", medId: "m1", fulfilment: "Delivery", ivrCall: { poolDid: "+15135550194", pharmacyRef: "+15135550133" } } },
-      { path: "/api/product/enclave/reminders", headers: seniorHeaders, body: { action: "upsert", reminderId: "rem-1", title: "Take evening walk" } },
+      { path: "/api/product/enclave/reminders", headers: seniorHeaders, body: { action: "upsert", reminder: { id: "rem-1", title: "Take evening walk", timeIso: "2026-12-06T18:00:00Z" } } },
       { path: "/api/product/enclave/wellness", headers: seniorHeaders, body: { action: "setQuietHours", active: true } },
-      { path: "/api/product/enclave/device/hardening", headers: seniorHeaders, body: { action: "enroll", platform: "AndroidTablet" } },
-      { path: "/api/product/enclave/compliance/b2b-questionnaire", headers: seniorHeaders, body: { questionnaireId: "q-intake-1", requestedScored: false } },
+      { path: "/api/product/enclave/device/hardening", headers: seniorHeaders, body: { action: "enroll", platform: "AospGraceTablet" } },
+      { path: "/api/product/enclave/compliance/b2b-questionnaire", headers: seniorHeaders, body: { action: "export", questionnaireId: "q-intake-1", requestedScored: false } },
     ];
     for (const tc of validP1Calls) {
       const res = await fetch(`${base}${tc.path}`, {
@@ -1443,7 +1442,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     const scoredBlocked = await fetch(`${base}/api/product/enclave/compliance/b2b-questionnaire`, {
       method: "POST",
       headers: seniorHeaders,
-      body: JSON.stringify({ questionnaireId: "q-1", requestedScored: true }),
+      body: JSON.stringify({ action: "export", questionnaireId: "q-1", requestedScored: true }),
     });
     expect(scoredBlocked.status).toBe(422);
   });
@@ -1498,21 +1497,23 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: JSON.stringify({ confirmHouseholdId: session.accountId }),
     });
     expect(shredRes.status).toBe(200);
-    const shredJson = (await shredRes.json()) as unknown;
-
-    const cliShredSchema = Schema.Struct({
-      hdekStatus: Schema.Literal("HdekDestroyed"),
-      activePhiStored: Schema.Literal(false),
-      backupsRecoverable: Schema.Literal(false),
-      identityMapPurged: Schema.Literal(true),
-      wormRetentionDays: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2190)),
-      wormAuditPreserved: Schema.Literal(true),
-      auditRecord: Schema.Struct({
-        seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-        entryHashHex: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
-      }),
-    });
-    expect(Option.isSome(Schema.decodeUnknownOption(cliShredSchema)(shredJson))).toBe(true);
+    const shredJson = (await shredRes.json()) as {
+      readonly hdekStatus: string;
+      readonly activePhiStored: boolean;
+      readonly backupsRecoverable: boolean;
+      readonly identityMapPurged: boolean;
+      readonly wormRetentionDays: number;
+      readonly wormAuditPreserved: boolean;
+      readonly auditRecord: { readonly seq: number; readonly entryHashHex: string };
+    };
+    expect(shredJson.hdekStatus).toBe("HdekDestroyed");
+    expect(shredJson.activePhiStored).toBe(false);
+    expect(shredJson.backupsRecoverable).toBe(false);
+    expect(shredJson.identityMapPurged).toBe(true);
+    expect(shredJson.wormRetentionDays).toBeGreaterThanOrEqual(2190);
+    expect(shredJson.wormAuditPreserved).toBe(true);
+    expect(shredJson.auditRecord.seq).toBeGreaterThanOrEqual(1);
+    expect(shredJson.auditRecord.entryHashHex).toMatch(/^[0-9a-f]{64}$/);
 
     const afterListRes = await fetch(listUrl, {
       method: "GET",
@@ -1600,9 +1601,9 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     }
     expect(cloudActions.size).toBeGreaterThan(50);
     for (const action of cloudActions) {
-      expect(emuSchemasSource, `Missing enclave action literal "${action}" in emulators/grace-enclave-schemas.ts`).toContain(
-        `Schema.Literal("${action}")`,
-      );
+      const escaped = action.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const matcher = new RegExp(`(?:Schema\\.Literal|act|bare)\\("${escaped}"`);
+      expect(emuSchemasSource, `Missing enclave action literal "${action}" in emulators/grace-enclave-schemas.ts`).toMatch(matcher);
     }
 
     const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "emulators/manifest.json"), "utf8")) as {

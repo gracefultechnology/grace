@@ -25,7 +25,7 @@ export function wellnessHandlers(
       })
       try Ref.set(morningMood, mood)
       if (enclave.configured) {
-        try enclave.postWellness({ action: "completeCheckIn", mood })
+        try enclave.postWellness({ action: "completeCheckIn" })
       }
     }, "Morning check-in is paused right now"),
     snoozeMorningCheckIn: () => run(effect () => {

@@ -917,8 +917,8 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 26)
-            assert.strictEqual(declaredRoutes.size, 49)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 29)
+            assert.strictEqual(declaredRoutes.size, 59)
             assert.deepStrictEqual(missingRoutes, [])
           })
         }

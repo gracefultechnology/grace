@@ -556,20 +556,9 @@ effect function prepareVoiceActionInTx(
     ) {
       return try rejectVoicePrepared(db, householdId)
     }
-    const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(db, householdId, env)
     const baaExecuted = env.TELNYX_BAA_EXECUTED === "true" && env.ZONE1_BAA_EXECUTED === "true"
-    if (!baaExecuted || !isEndpointZoneOneBaa("LiveKitBaaSfu") || enclaveState.hdekStatus !== "HdekActive" || !kmsBoundToHousehold) {
-      const reason = !baaExecuted
-        ? "MissingExecutedBaa"
-        : !kmsBoundToHousehold
-          ? "CrossTenantKmsMismatch"
-          : "HdekNotActive"
-      const response = try auditedDeny(db, householdId, "VoiceCall", `concierge.voice.phi_denied.${reason}`, "AuditEnclaveService", 403, {
-        error: "outbound_voice_phi_denied",
-        reason,
-      })
-      return { kind: "responded", response }
-    }
+    const phiDenied = try verifyVoicePhiBoundary(db, householdId, env, "LiveKitBaaSfu", baaExecuted)
+    if (phiDenied !== undefined) return { kind: "responded", response: phiDenied }
     return {
       kind: "external",
       plan: {
@@ -661,6 +650,28 @@ effect function prepareVoiceActionInTx(
   return try prepareVoiceDialInTx(body, env, db, householdId, persisted, startCall)
 }
 
+effect function verifyVoicePhiBoundary(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  env: EnclaveEnv,
+  endpoint: "LiveKitBaaSfu" | "TelnyxBaaSip",
+  baaExecuted: boolean,
+): (Response | undefined)!(EnclaveDbError | PhiEnclaveRejected | AuditLogRejected) {
+  const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(db, householdId, env)
+  if (baaExecuted && isEndpointZoneOneBaa(endpoint) && enclaveState.hdekStatus === "HdekActive" && kmsBoundToHousehold) {
+    return undefined
+  }
+  const reason = !baaExecuted
+    ? "MissingExecutedBaa"
+    : !kmsBoundToHousehold
+      ? "CrossTenantKmsMismatch"
+      : "HdekNotActive"
+  return try auditedDeny(db, householdId, "VoiceCall", `concierge.voice.phi_denied.${reason}`, "AuditEnclaveService", 403, {
+    error: "outbound_voice_phi_denied",
+    reason,
+  })
+}
+
 effect function prepareVoiceDialInTx(
   body: Extract<typeof ConciergeVoiceBodySchema.Type, { readonly action: "dial" }>,
   env: EnclaveEnv,
@@ -689,20 +700,9 @@ effect function prepareVoiceDialInTx(
   ) {
     return try rejectVoicePrepared(db, householdId)
   }
-  const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(db, householdId, env)
   const baaExecuted = env.TELNYX_BAA_EXECUTED === "true"
-  if (!baaExecuted || !isEndpointZoneOneBaa("TelnyxBaaSip") || enclaveState.hdekStatus !== "HdekActive" || !kmsBoundToHousehold) {
-    const reason = !baaExecuted
-      ? "MissingExecutedBaa"
-      : !kmsBoundToHousehold
-        ? "CrossTenantKmsMismatch"
-        : "HdekNotActive"
-    const response = try auditedDeny(db, householdId, "VoiceCall", `concierge.voice.phi_denied.${reason}`, "AuditEnclaveService", 403, {
-      error: "outbound_voice_phi_denied",
-      reason,
-    })
-    return { kind: "responded", response }
-  }
+  const phiDenied = try verifyVoicePhiBoundary(db, householdId, env, "TelnyxBaaSip", baaExecuted)
+  if (phiDenied !== undefined) return { kind: "responded", response: phiDenied }
   const disclosureText = (body.disclosureText ?? DEFAULT_OPENING_DISCLOSURE).trim()
   if (body.deliverDisclosure === true && disclosureText.length === 0) {
     const response = try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.provider_boundary_blocked", "AuditEnclaveService", 503, {

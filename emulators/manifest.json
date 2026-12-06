@@ -247,7 +247,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "3770f65825441f725728aabf687f42a2ae99bc4d6660dcb8ded8d0f859f62a0a",
+      "contractHash": "1c70c9f43c1044f6bd4acd03ae6c012a8d9ee33ed8f2dde5e162c0e22c28b0e6",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, benefits, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -290,8 +290,22 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "fe0208940455b60ec8cab67ff2546be1d8606f14fc00f550be60e276dc9c32f7",
+      "contractHash": "7b584d8b901a688dd724d7ff298f7d6359aecd2b775e25cc472ba9eae4cd39a5",
       "notes": "Stateful AWS KMS emulator (TrentService.ScheduleKeyDeletion, DescribeKey, CreateKey) for H-DEK crypto-shredding."
+    },
+    {
+      "service": "livekit",
+      "kind": "voice",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "LIVEKIT_BAA_URL",
+      "docsUrl": "https://docs.livekit.io/reference/server-apis/",
+      "files": [
+        "emulators/index.ts",
+        "emulators/livekit.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "8a18d868a30538b54fe5c75228bc328842fc0a5106abb611f72995f8dfffb268",
+      "notes": "LiveKit API key alias covered by the LiveKit BAA SFU emulator."
     },
     {
       "service": "livekit-baa",
@@ -447,7 +461,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "fe0208940455b60ec8cab67ff2546be1d8606f14fc00f550be60e276dc9c32f7",
+      "contractHash": "7b584d8b901a688dd724d7ff298f7d6359aecd2b775e25cc472ba9eae4cd39a5",
       "notes": "Stateful AWS S3 PHI bucket emulator (PUT/GET/DELETE objects and household prefix purge)."
     },
     {
@@ -496,9 +510,13 @@
     }
   ],
   "ignoreHosts": [
+    "cms.stream.publicradio.org",
     "demowebshop.tricentis.com",
+    "ice2.somafm.com",
     "katalon-demo-cura.herokuapp.com",
     "mock.health",
+    "npr-ice.streamguys1.com",
+    "streams.kqed.org",
     "youtu.be"
   ],
   "ignoreDirs": [
