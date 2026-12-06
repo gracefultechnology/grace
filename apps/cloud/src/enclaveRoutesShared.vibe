@@ -32,6 +32,8 @@ import {
   findForbiddenSystemActorClaim,
   findForbiddenVaultPlaintextKeys,
 } from "./enclaveSchemas.ts"
+import { Schemas as EnclaveSecretSchemas } from "../gen/cloud__enclave.effect.vibe"
+import { verifyEnclaveSystemSecret, verifyEnclaveSystemSignature } from "./enclave/systemAuth.egress.vibe"
 import { type ResolvedCaller, appendPersistedAudit, withHouseholdTransaction } from "./enclaveStore.vibe"
 import { jsonResponse, readBoundedJsonBody } from "./enclaveRequest.ts"
 
@@ -78,6 +80,7 @@ export interface EnclaveDependencies {
     | PlaceSearchProvider
   >
   readonly cryptoShredPort?: CryptoShredPort
+  readonly externalFetch?: typeof fetch
 }
 
 export function enclaveJson(status: number, payload: unknown): Response {
@@ -288,4 +291,42 @@ export function resolveDeskActor(role: ActorRole): DeskActor | undefined {
 
 export function isZoneOneBaaConfigured(env: EnclaveEnv): boolean {
   return env.ZONE1_BAA_EXECUTED === "true" && (env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa") === "two-zone-hipaa"
+}
+
+export function hasTrustedSystemActor(request: Request, env: EnclaveEnv): boolean {
+  const configuredRaw = env.ENCLAVE_SYSTEM_SECRET?.trim() ?? ""
+  if (configuredRaw.length === 0) return false
+  const configured = Option.getOrUndefined(
+    Schema.decodeUnknownOption(EnclaveSecretSchemas.SecretEnclaveSystemSecret)(configuredRaw),
+  )
+  if (configured === undefined) return false
+  const presentedSecretRaw = request.headers.get("x-grace-system-secret")?.trim() ?? ""
+  if (presentedSecretRaw.length > 0) {
+    const presented = Option.getOrUndefined(
+      Schema.decodeUnknownOption(EnclaveSecretSchemas.SecretEnclaveSystemSecret)(presentedSecretRaw),
+    )
+    return presented !== undefined && verifyEnclaveSystemSecret(configured, presented)
+  }
+  const actorHeader = request.headers.get("x-grace-system-actor")?.trim() ?? ""
+  const signatureHeader = request.headers.get("x-grace-system-signature")?.trim() ?? ""
+  const timestampHeader = request.headers.get("x-grace-system-timestamp")?.trim() ?? ""
+  if (actorHeader.length > 0 && signatureHeader.length > 0) {
+    return verifyEnclaveSystemSignature(configured, actorHeader, timestampHeader, signatureHeader)
+  }
+  return false
+}
+
+export effect function forbiddenActorDeny(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  category: AuditCategory,
+  actionCode: string,
+  action: string,
+  requiredActor = "SystemService",
+) {
+  return try auditedDeny(db, householdId, category, actionCode, "AuditEnclaveService", 403, {
+    error: "forbidden_actor",
+    action,
+    requiredActor,
+  })
 }

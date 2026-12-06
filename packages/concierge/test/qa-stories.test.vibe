@@ -194,7 +194,7 @@ it.effect(`All 8 Concierge provider keys egress strictly through branded *.egres
       GROCERY_API_URL: "https://grocery.example",
       GROCERY_API_KEY: "k_grocery",
       CHECKBOOK_API_URL: "https://checkbook.example",
-      CHECKBOOK_API_KEY: "k_checkbook",
+      CHECKBOOK_API_KEY: "k_checkbook:s_checkbook",
       PLAID_API_URL: "https://plaid.example",
       PLAID_API_KEY: "k_plaid",
       GOOGLE_PLACES_API_URL: "https://places.example",
@@ -219,7 +219,7 @@ it.effect(`All 8 Concierge provider keys egress strictly through branded *.egres
       assert.strictEqual(seen.some((h) => h.includes("Bearer k_uber")), true)
       assert.strictEqual(seen.some((h) => h.includes("Bearer k_lyft")), true)
       assert.strictEqual(seen.some((h) => h.includes("Bearer k_grocery")), true)
-      assert.strictEqual(seen.some((h) => h.includes("Bearer k_checkbook")), true)
+      assert.strictEqual(seen.some((h) => h.endsWith("|k_checkbook:s_checkbook") && !h.includes("Bearer k_checkbook")), true)
       assert.strictEqual(seen.some((h) => h.includes("Bearer k_plaid")), true)
       assert.strictEqual(seen.some((h) => h.includes("k_places")), true)
       assert.strictEqual(seen.some((h) => h.includes("api_key=k_openfda")), true)
