@@ -113,13 +113,16 @@ export function handleSpeechHttpRoutes(
 async function synthesizePcmFromCartesia(
   text: string,
   options: GraceCloudEmulatorOptions,
+  namespace?: string,
 ): Promise<Buffer> {
   if (options.cartesiaOrigin) {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
     try {
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (namespace) headers["x-vibestack-namespace"] = namespace;
       const response = await fetchImpl(`${options.cartesiaOrigin}/tts/bytes`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers,
         body: JSON.stringify({ transcript: text }),
       });
       if (response.ok) {
@@ -139,15 +142,18 @@ async function synthesizePcmFromCartesia(
 async function transcribePcmViaCartesia(
   audioBytes: Buffer,
   options: GraceCloudEmulatorOptions,
+  namespace?: string,
 ): Promise<string> {
   const tagged = extractWavTranscriptTag(audioBytes);
   if (tagged) return tagged;
   if (options.cartesiaOrigin) {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
     try {
+      const headers: Record<string, string> = { "content-type": "audio/wav" };
+      if (namespace) headers["x-vibestack-namespace"] = namespace;
       const response = await fetchImpl(`${options.cartesiaOrigin}/stt`, {
         method: "POST",
-        headers: { "content-type": "audio/wav" },
+        headers,
         body: new Uint8Array(audioBytes),
       });
       if (response.ok) {
@@ -191,12 +197,17 @@ export function handleSpeechUpgrade(
     return;
   }
   const sessionId = parsed.searchParams.get("sessionId") ?? "";
-  let ownerState = ctx.getState();
+  const headerNs = typeof req.headers["x-vibestack-namespace"] === "string"
+    ? req.headers["x-vibestack-namespace"].trim() || undefined
+    : undefined;
+  let ownerNamespace: string | undefined = headerNs;
+  let ownerState = ctx.getState(ownerNamespace);
   let session = ownerState.speechSessions[sessionId];
   if (!session) {
     for (const ns of ctx.listNamespaces()) {
       const candidate = ctx.getState(ns);
       if (candidate.speechSessions[sessionId]) {
+        ownerNamespace = ns;
         ownerState = candidate;
         session = candidate.speechSessions[sessionId];
         break;
@@ -221,7 +232,7 @@ export function handleSpeechUpgrade(
     return next;
   };
   const refuse = (ws: EmulatorWebSocket, code: "unauthorized" | "unavailable" | "allowance_exhausted"): void => {
-    ws.sendText(JSON.stringify({ t: "error", code }));
+    ws.sendText(JSON.stringify({ t: "error", code, reason: code }));
     ws.close(1008, "Speech refused");
   };
 
@@ -246,7 +257,7 @@ export function handleSpeechUpgrade(
             const buffered = Buffer.concat(speechChunks);
             speechChunks = [];
             speaking = false;
-            const transcript = await transcribePcmViaCartesia(buffered, options);
+            const transcript = await transcribePcmViaCartesia(buffered, options, ownerNamespace);
             ws.sendText(JSON.stringify({ t: "stt", event: { type: "end-of-turn", transcript } }));
           }
           return;
@@ -255,7 +266,7 @@ export function handleSpeechUpgrade(
           speaking = false;
           const buffered = speechChunks.length > 0 ? Buffer.concat(speechChunks) : data;
           speechChunks = [];
-          const transcript = await transcribePcmViaCartesia(buffered, options);
+          const transcript = await transcribePcmViaCartesia(buffered, options, ownerNamespace);
           ws.sendText(JSON.stringify({ t: "stt", event: { type: "end-of-turn", transcript } }));
         }
       }),
@@ -306,7 +317,7 @@ export function handleSpeechUpgrade(
         if (tag === "prepare") return;
         if (tag === "tts") {
           const text = asString(msg?.text) ?? "";
-          const pcm = await synthesizePcmFromCartesia(text, options);
+          const pcm = await synthesizePcmFromCartesia(text, options, ownerNamespace);
           sendBinarySpeechFrames(ws, id, pcm);
           if (asBoolean(msg?.flush) === true) {
             ws.sendText(JSON.stringify({ t: "flush_complete", id }));

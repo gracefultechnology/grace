@@ -10,7 +10,7 @@ import {
   type RenderedSmsOtp,
   type SeedContact,
 } from "./seed-data.ts";
-import { requestCorsHeaders } from "./shared.ts";
+import { requestCorsHeaders, requestOrigin } from "./shared.ts";
 
 export type GraceCloudLlmUpstreamMode = "cerebras-live" | "openai-live" | "ollama-live" | "emulator";
 
@@ -57,6 +57,7 @@ export interface GraceCloudEmulatorOptions extends EmulatorOptions {
   readonly accountEmail?: string;
   readonly accountName?: string;
   readonly webOrigin?: string;
+  readonly externalRedirectOrigins?: boolean;
   readonly defaultSessionToken?: string;
   readonly fetchImpl?: typeof fetch;
 }
@@ -175,12 +176,14 @@ export interface GraceCloudEmulatorState {
   inboxOtp: Record<string, RenderedOtpEmail[]>;
   smsOtp: Record<string, RenderedSmsOtp[]>;
   otpSendCounts: Record<string, number>;
+  usedBackupCodes: string[];
   otpPolicy: { ttlMs: number; maxAttempts: number; maxSends: number };
   deviceAuthCodes: Record<string, GraceCloudDeviceAuthRecord>;
   passwordBackupApprovals: Record<string, GraceCloudPasswordBackupRecord>;
   subscriptionPlan: "free" | "plus_monthly";
   subscriptionStatus: GraceCloudBillingStatus;
   redeemedPromoCodes: Record<string, string[]>;
+  redeemIdempotency: Record<string, { readonly accountId: string; readonly code: string; readonly response: Record<string, unknown> }>;
   speechConsentGranted: boolean;
   speechDailySessionsUsed: number;
   speechMode: GraceCloudSpeechMode;
@@ -199,6 +202,7 @@ export interface GraceCloudEmulatorState {
       readonly expectedEmail: string;
       readonly sessionId?: string;
       readonly passwordBackup?: boolean;
+      readonly webSignIn?: boolean;
     }
   >;
   arrivalCursors: Record<string, GraceCloudArrivalCursor>;
@@ -330,6 +334,7 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
       ],
     },
     otpSendCounts: {},
+    usedBackupCodes: [],
     otpPolicy: {
       ttlMs: SEED_AUTH.otpTtlMs,
       maxAttempts: SEED_AUTH.maxOtpAttempts,
@@ -340,6 +345,7 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
     subscriptionPlan: "free",
     subscriptionStatus: "active",
     redeemedPromoCodes: {},
+    redeemIdempotency: {},
     speechConsentGranted: false,
     speechDailySessionsUsed: 0,
     speechMode: "normal",
@@ -367,24 +373,102 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
   };
 }
 
+function isSessionActive(found: GraceCloudSession | undefined): found is GraceCloudSession {
+  return Boolean(found?.acknowledged && Date.parse(found.expiresAt) > Date.now());
+}
+
 export function resolveSession(req: ParsedRequest, state: GraceCloudEmulatorState): GraceCloudSession | undefined {
   const bearer = bearerToken(req.headers);
   if (bearer) {
     const found = state.sessions[bearer];
-    if (found?.acknowledged) return found;
+    if (isSessionActive(found)) return found;
   }
   const cookies = parseCookies(req.headers.cookie);
   const fromHost = cookies[SESSION_COOKIE];
   if (fromHost) {
     const found = state.sessions[fromHost];
-    if (found?.acknowledged) return found;
+    if (isSessionActive(found)) return found;
   }
   const fromFallback = cookies[FALLBACK_SESSION_COOKIE];
   if (fromFallback) {
     const found = state.sessions[fromFallback];
-    if (found?.acknowledged) return found;
+    if (isSessionActive(found)) return found;
   }
   return undefined;
+}
+
+export function issueSessionPair(
+  state: GraceCloudEmulatorState,
+  email: string,
+  opts: {
+    readonly acknowledged?: boolean;
+    readonly accountId?: string;
+    readonly displayName?: string;
+  } = {},
+): { readonly session: GraceCloudSession; readonly refresh: GraceCloudRefreshRecord } {
+  state.seq += 1;
+  const token = makeSessionToken(state.seq);
+  const refreshToken = makeRefreshToken(state.seq);
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const accountId = opts.accountId ?? `acct-grace-${String(state.seq)}`;
+  const displayName = opts.displayName ?? "Grace Member";
+  const session: GraceCloudSession = {
+    token,
+    refreshToken,
+    credentialId: makeUuid(state.seq),
+    code: `code-${String(state.seq)}`,
+    expiresAt,
+    acknowledged: opts.acknowledged ?? true,
+    accountId,
+    email,
+    organizationId: DEFAULT_ORG_ID,
+    displayName,
+  };
+  const refresh: GraceCloudRefreshRecord = {
+    token: refreshToken,
+    sessionToken: token,
+    accountId,
+    email,
+    organizationId: DEFAULT_ORG_ID,
+    displayName,
+    expiresAt,
+    revoked: false,
+  };
+  state.sessions[token] = session;
+  state.refreshTokens[refreshToken] = refresh;
+  return { session, refresh };
+}
+
+export function sessionAndRefreshCookies(req: ParsedRequest, sessionToken: string, refreshToken: string): string[] {
+  const isHttps = requestOrigin(req).startsWith("https://");
+  if (isHttps) {
+    return [
+      `${SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Secure`,
+      `${REFRESH_COOKIE}=${refreshToken}; Path=/; HttpOnly; SameSite=Lax; Secure`,
+    ];
+  }
+  return [
+    `${FALLBACK_SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; SameSite=Lax`,
+    `${FALLBACK_REFRESH_COOKIE}=${refreshToken}; Path=/; HttpOnly; SameSite=Lax`,
+  ];
+}
+
+export function resolveGoogleAuthOrigin(options: GraceCloudEmulatorOptions): string {
+  return !options.externalRedirectOrigins && options.googleOrigin
+    ? options.googleOrigin.replace(/\/+$/, "")
+    : "https://accounts.google.com";
+}
+
+export function resolveStripeCheckoutOrigin(options: GraceCloudEmulatorOptions): string {
+  return !options.externalRedirectOrigins && options.stripeOrigin
+    ? options.stripeOrigin.replace(/\/+$/, "")
+    : "https://checkout.stripe.com";
+}
+
+export function resolveStripePortalOrigin(options: GraceCloudEmulatorOptions): string {
+  return !options.externalRedirectOrigins && options.stripeOrigin
+    ? options.stripeOrigin.replace(/\/+$/, "")
+    : "https://billing.stripe.com";
 }
 
 export function resolveRefreshRecord(req: ParsedRequest, state: GraceCloudEmulatorState): GraceCloudRefreshRecord | undefined {

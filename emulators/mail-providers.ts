@@ -66,6 +66,7 @@ function appendProviderMessage(
     readonly threadId?: string;
     readonly unread: boolean;
     readonly starred: boolean;
+    readonly sent?: boolean;
   },
 ): ProviderMessage {
   state.seq += 1;
@@ -82,6 +83,7 @@ function appendProviderMessage(
     starred: input.starred,
     archived: false,
     trashed: false,
+    ...(input.sent ? { sent: true } : {}),
     historyId: String(200 + state.seq),
   };
   state.messages.push(msg);
@@ -147,7 +149,12 @@ function handleGraphAndConnectionRoutes(
     const body = asRecord(req.body);
     const address = asString(body?.address) ?? "";
     const password = asString(body?.password) ?? "";
-    const hasManualServers = Boolean(asString(body?.imapHost) || asRecord(body?.servers));
+    const hasManualServers = Boolean(
+      asString(body?.incoming)?.trim() ||
+      asString(body?.outgoing)?.trim() ||
+      asString(body?.imapHost) ||
+      asRecord(body?.servers),
+    );
     if (!address || password === SEED_AUTH.passwordTriggers.refused) {
       sendJson(res, 401, { ok: false, error: "password_refused" });
       return true;
@@ -297,6 +304,7 @@ function handleMailProviderMailRoutes(
         body: asString(body?.body) ?? "",
         unread: false,
         starred: false,
+        sent: true,
       });
       sendJson(res, 200, { ok: true, message: msg });
       return true;

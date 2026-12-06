@@ -1456,6 +1456,18 @@ async function handleSharedControl<S>(
   return false;
 }
 
+function buildRequestCorsHeaders(incoming: IncomingMessage): Record<string, string> {
+  const reqOrigin = incoming.headers.origin;
+  if (typeof reqOrigin === "string" && reqOrigin.trim() !== "" && !CRLF_RE.test(reqOrigin)) {
+    return {
+      "access-control-allow-origin": reqOrigin,
+      "access-control-allow-credentials": "true",
+      vary: "Origin",
+    };
+  }
+  return {};
+}
+
 function buildPreflightHeaders<S>(
   incoming: IncomingMessage,
   config: EmulatorServerConfig<S>,
@@ -1469,13 +1481,10 @@ function buildPreflightHeaders<S>(
       : typeof requested === "string" && requested.trim() !== ""
         ? requested
         : undefined;
-  const headers: Record<string, string> = { ...CORS_HEADERS };
-  const reqOrigin = incoming.headers.origin;
-  if (typeof reqOrigin === "string" && reqOrigin.trim() !== "" && !CRLF_RE.test(reqOrigin)) {
-    headers["access-control-allow-origin"] = reqOrigin;
-    headers["access-control-allow-credentials"] = "true";
-    headers.vary = "Origin";
-  }
+  const headers: Record<string, string> = {
+    ...CORS_HEADERS,
+    ...buildRequestCorsHeaders(incoming),
+  };
   if (allowHeaders) {
     headers["access-control-allow-headers"] = allowHeaders;
   }
@@ -1647,6 +1656,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
         if (fault.stall) return;
         if (fault.status !== undefined) {
           const extra: Record<string, string> = {
+            ...buildRequestCorsHeaders(incoming),
             ...(fault.headers ?? {}),
             ...(fault.retryAfter !== undefined ? { "retry-after": String(fault.retryAfter) } : {}),
           };
@@ -1658,12 +1668,13 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
       if (stopped || outgoing.destroyed || outgoing.writableEnded) return;
       await config.onRequest(parsed, outgoing, ctx);
     })().catch((cause: unknown) => {
+      const cors = buildRequestCorsHeaders(incoming);
       if (cause instanceof PayloadTooLargeError) {
-        sendJson(outgoing, 413, { ok: false, error: "payload_too_large" }, { connection: "close" });
+        sendJson(outgoing, 413, { ok: false, error: "payload_too_large" }, { ...cors, connection: "close" });
         incoming.resume();
         return;
       }
-      sendJson(outgoing, 500, { ok: false, error: "internal_error", detail: String(cause) });
+      sendJson(outgoing, 500, { ok: false, error: "internal_error", detail: String(cause) }, Object.keys(cors).length > 0 ? cors : undefined);
     });
   });
 

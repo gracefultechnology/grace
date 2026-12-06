@@ -5,6 +5,8 @@ import {
   asString,
   bearerToken,
   createEmulatorServer,
+  escapeHtml,
+  sendHtml,
   sendJson,
   type EmulatorOptions,
   type RunningEmulator,
@@ -260,13 +262,30 @@ export async function createStripeEmulator(
         if (existing) {
           state.checkoutSessions[id] = { ...existing, status: "complete" };
         }
+        if ((req.headers.accept ?? "").includes("text/html")) {
+          sendHtml(
+            res,
+            200,
+            `<!doctype html><html><head><title>Stripe Checkout</title></head><body><main><h1>Checkout complete</h1><p>Session ${escapeHtml(id)}</p></main></body></html>`,
+          );
+          return;
+        }
         sendJson(res, 200, { ok: true, id, status: "complete" });
         return;
       }
 
       const portalPage = /^\/(?:billing\/portal|p\/session)\/([^/]+)$/.exec(req.pathname);
       if (req.method === "GET" && portalPage) {
-        sendJson(res, 200, { ok: true, portal: asString(portalPage[1]) ?? "" });
+        const portalId = asString(portalPage[1]) ?? "";
+        if ((req.headers.accept ?? "").includes("text/html")) {
+          sendHtml(
+            res,
+            200,
+            `<!doctype html><html><head><title>Stripe Billing Portal</title></head><body><main><h1>Manage subscription</h1><p>Portal ${escapeHtml(portalId)}</p></main></body></html>`,
+          );
+          return;
+        }
+        sendJson(res, 200, { ok: true, portal: portalId });
         return;
       }
 

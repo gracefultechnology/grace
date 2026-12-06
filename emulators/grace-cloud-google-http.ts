@@ -80,7 +80,7 @@ export interface GmailFullView {
   readonly attachments: readonly WireAttachmentView[];
   readonly reply: { readonly recipient: string; readonly subject: string } | null;
   readonly links: readonly WireLinkView[];
-  readonly suspicion: Record<string, unknown> | null;
+  readonly suspicion: string | null;
 }
 
 export function countPdfPages(bytes: Buffer): number {
@@ -463,7 +463,7 @@ export function gmailJsonToFullView(raw: unknown): GmailFullView | undefined {
   };
   const bodyHtml = walked.html ?? null;
   const links = extractLinksFromMessage(bodyText, bodyHtml);
-  const suspicion = asRecord(rec.suspicion) ?? null;
+  const suspicion = asString(rec.suspicion) ?? null;
   return {
     message,
     historyId,

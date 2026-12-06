@@ -6,14 +6,17 @@ import {
   declassifyToAuthVerify,
   declassifyToDeviceCallback,
   declassifyToRedemption,
+  graceAccountVerifySignInCodeCall,
   type SecretDeviceAuthCode,
   type SecretRedemptionCode,
   type SecretSignInCode,
 } from "../gen/app__setup.effect.vibe"
 import type { AccountBridge } from "./accountPlugin.ts"
+import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { hostFetch, randomUuid } from "./platformFetch.ts"
 
 const deviceCodePattern = /^[a-f0-9]{64}$/
+const VerifyBody = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String))
 
 function authPostInit(signal: AbortSignal): Omit<RequestInit, "body"> {
   return {
@@ -32,10 +35,10 @@ export effect function sendBrowserCodeVerify(
   address: Record<string, string>,
   code: SecretSignInCode,
 ): Response!unknown {
-  const prefix = JSON.stringify(address)
+  const body = try Effect.orDie(Schema.encodeEffect(VerifyBody)({ ...address, code: declassifyToAuthVerify(code) }))
   return try timeout(tryPromise((signal) => hostFetch(`${apiOrigin}/api/auth/${provider}/verify`, {
     ...authPostInit(signal),
-    body: `${prefix.slice(0, -1)}${prefix.length > 2 ? "," : ""}"code":"${declassifyToAuthVerify(code)}"}`,
+    body,
   })), "10 seconds")
 }
 
@@ -46,7 +49,11 @@ export effect function sendTabletCodeVerify(
 ): unknown!unknown {
   const verify = plugin.verifySignInCode?.bind(plugin)
   if (verify === undefined) return undefined
-  return try tryPromise(() => verify({ address, code: declassifyToAuthVerify(code) }))
+  return try runNativeCall(
+    graceAccountVerifySignInCodeCall.instance,
+    nativePlatformFor(graceAccountVerifySignInCodeCall.instance),
+    () => tryPromise(() => verify({ address, code: declassifyToAuthVerify(code) })),
+  )
 }
 
 export effect function redeemBrowserMembershipCode(

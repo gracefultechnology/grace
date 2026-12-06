@@ -5,6 +5,7 @@ import { defaultWalks, keyedMachineDriver } from "./shared/harness.ts";
 export const options: Options = {
   ...defaultWalks,
   receipts: {
+    changeOccurrence: ["calendar-store"],
     storeCreated: ["calendar-store"],
     storeCreatedSeries: ["calendar-store"],
     saveSeries: ["calendar-store"],

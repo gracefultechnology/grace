@@ -5,6 +5,7 @@ import { singleMachineDriver, tabletWalks } from "./shared/harness.ts";
 export const options: Options = {
   ...tabletWalks,
   receipts: {
+    choose: ["join-wifi"],
     join: ["join-wifi"],
     retry: ["join-wifi"],
     forget: ["forget-wifi"],

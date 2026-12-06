@@ -1,5 +1,5 @@
 import type { ServerResponse } from "node:http";
-import { asBoolean, asNumber, asRecord, asString, asStringArray, type ParsedRequest } from "vibestack/emulate";
+import { asBoolean, asNumber, asRecord, asString, asStringArray, sendHtml, type ParsedRequest } from "vibestack/emulate";
 import {
   buildInboxCapabilities,
   extractLinksFromMessage,
@@ -15,6 +15,7 @@ import {
   GOOGLE_SCOPES,
   jsonReply,
   makeUuid,
+  resolveGoogleAuthOrigin,
   resolveSession,
   sha256Hex,
   type GraceCloudEmulatorOptions,
@@ -345,7 +346,13 @@ async function handleGoogleCalendarSingleEventRoutes(
       { "if-match": ifMatch },
     );
     if (!removed.ok) {
-      jsonReply(req, res, removed.status === 412 ? 412 : 502, { error: "The event changed since it was read." });
+      if (removed.status === 404 || removed.status === 410) {
+        jsonReply(req, res, removed.status, { error: "Event not found", code: "not_found" });
+        return true;
+      }
+      jsonReply(req, res, removed.status === 412 ? 412 : 502, {
+        error: removed.status === 412 ? "The event changed since it was read." : "Google request failed.",
+      });
       return true;
     }
     jsonReply(req, res, 200, { ok: true });
@@ -467,6 +474,7 @@ async function handleGoogleCalendarRoutes(
     const isAllDay = asBoolean(body?.isAllDay) === true;
     const rawStart = asString(body?.startAt) ?? asString(body?.start) ?? "2026-12-12T10:00:00Z";
     const rawEnd = asString(body?.endAt) ?? asString(body?.end) ?? "2026-12-12T11:00:00Z";
+    const clientEventId = asString(body?.eventId)?.trim() || asString(body?.id)?.trim();
     const created = await googleApiCall(
       req,
       state,
@@ -474,6 +482,7 @@ async function handleGoogleCalendarRoutes(
       "POST",
       `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
       {
+        ...(clientEventId ? { id: clientEventId } : {}),
         summary: asString(body?.title) ?? asString(body?.summary) ?? "Appointment",
         description: asString(body?.description) ?? "",
         location: asString(body?.location) ?? "",
@@ -532,8 +541,13 @@ function mapProviderMessageToWire(rec: Record<string, unknown>, slug: string): R
   const starred = asBoolean(rec.starred) ?? false;
   const trashed = asBoolean(rec.trashed) ?? false;
   const archived = asBoolean(rec.archived) ?? false;
+  const sent = asBoolean(rec.sent) === true;
   const labels: string[] = [];
-  if (!trashed && !archived) labels.push("INBOX");
+  if (sent) {
+    labels.push("SENT");
+  } else if (!trashed && !archived) {
+    labels.push("INBOX");
+  }
   if (unread) labels.push("UNREAD");
   if (starred) labels.push("STARRED");
   if (trashed) labels.push("TRASH");
@@ -963,15 +977,19 @@ async function handleProviderMailRoutes(
     return true;
   }
   const q = (req.query.query ?? req.query.q ?? "").toLowerCase();
-  const folderFiltered =
-    folder === "trash"
-      ? messages.filter((m) => Array.isArray(m.labels) && (m.labels as string[]).includes("TRASH"))
+  const wantsSent = folder === "sent" || /\bin:sent\b/.test(q);
+  const wantsTrash = folder === "trash" || /\bin:trash\b/.test(q);
+  const folderFiltered = wantsTrash
+    ? messages.filter((m) => Array.isArray(m.labels) && (m.labels as string[]).includes("TRASH"))
+    : wantsSent
+      ? messages.filter((m) => Array.isArray(m.labels) && (m.labels as string[]).includes("SENT"))
       : messages.filter((m) => !Array.isArray(m.labels) || !(m.labels as string[]).includes("TRASH"));
-  const filtered = q
+  const textQuery = q.replace(/\bin:\w+\s*/g, "").replaceAll('"', "").trim();
+  const filtered = textQuery
     ? folderFiltered.filter((m) =>
         `${asString(m.subject) ?? ""} ${asString(m.from) ?? ""} ${asString(m.bodyText) ?? ""}`
           .toLowerCase()
-          .includes(q.replace(/^in:\w+\s*/, "").replaceAll('"', "")),
+          .includes(textQuery),
       )
     : folderFiltered;
   jsonReply(req, res, 200, {
@@ -1137,7 +1155,9 @@ async function handleConnectionAndProviderRoutes(
         scope: GOOGLE_SCOPES.join(" "),
         state: sessionId,
       });
-      pageUrl = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+      pageUrl = `${resolveGoogleAuthOrigin(options)}/o/oauth2/v2/auth?${params.toString()}`;
+    } else if (FRAMABLE_SLUGS.has(slug)) {
+      pageUrl = `${requestOrigin(req)}/connect/${slug}?sessionId=${sessionId}`;
     } else if (options.mailProvidersOrigin) {
       const upstream = await mailProviderRequest(
         req,
@@ -1153,6 +1173,32 @@ async function handleConnectionAndProviderRoutes(
     }
     jsonReply(req, res, 200, { sessionId, pageUrl, embeddable: FRAMABLE_SLUGS.has(slug) });
     return true;
+  }
+
+  const connectPageMatch = /^\/connect\/([^/]+)$/.exec(req.pathname);
+  if (connectPageMatch && PROVIDER_SLUGS.has(connectPageMatch[1] ?? "")) {
+    const slug = connectPageMatch[1] ?? "";
+    const sessionId = req.query.sessionId ?? "";
+    if (req.method === "GET") {
+      sendHtml(
+        res,
+        200,
+        `<!doctype html><html><head><title>Connect ${slug}</title></head><body><h1>Sign in with ${slug}</h1><form method="POST" action="/connect/${slug}?sessionId=${encodeURIComponent(sessionId)}"><button type="submit">Allow Grace</button></form></body></html>`,
+      );
+      return true;
+    }
+    if (req.method === "POST") {
+      const existing = state.connectionSessions[sessionId];
+      if (existing) {
+        state.connectionSessions[sessionId] = {
+          ...existing,
+          status: "allowed",
+          address: existing.loginHint || `member@${slug}.example`,
+        };
+      }
+      jsonReply(req, res, 200, { ok: true, provider: slug, sessionId, status: "allowed" });
+      return true;
+    }
   }
 
   const sessionOpMatch = /^\/api\/v1\/eliza\/connections\/sessions\/([^/]+)$/.exec(req.pathname);
@@ -1213,7 +1259,9 @@ async function handleConnectionAndProviderRoutes(
     const address = asString(body?.address) ?? "";
     const password = asString(body?.password) ?? "";
     const name = asString(body?.name) ?? "Email";
-    const hasManualServers = Boolean(asString(body?.imapHost) || asRecord(body?.servers));
+    const incoming = asString(body?.incoming)?.trim();
+    const outgoing = asString(body?.outgoing)?.trim();
+    const hasManualServers = Boolean(incoming || outgoing || asString(body?.imapHost) || asRecord(body?.servers));
     if (!address) {
       jsonReply(req, res, 200, { outcome: "refused", address: "" });
       return true;
@@ -1223,11 +1271,11 @@ async function handleConnectionAndProviderRoutes(
       return true;
     }
     if (password === SEED_AUTH.passwordTriggers.twoFactorRequired) {
-      jsonReply(req, res, 200, { outcome: "twoFactorRequired", address, challenge: "totp_or_sms" });
+      jsonReply(req, res, 200, { outcome: "passwordRefused", reason: "two_factor_required", address, challenge: "totp_or_sms" });
       return true;
     }
     if (password === SEED_AUTH.passwordTriggers.appPasswordRequired) {
-      jsonReply(req, res, 200, { outcome: "appPasswordRequired", address });
+      jsonReply(req, res, 200, { outcome: "passwordRefused", reason: "app_password_required", address });
       return true;
     }
     if (options.mailProvidersOrigin) {
@@ -1235,17 +1283,19 @@ async function handleConnectionAndProviderRoutes(
         name,
         address,
         password,
+        ...(incoming ? { incoming } : {}),
+        ...(outgoing ? { outgoing } : {}),
         ...(hasManualServers ? { imapHost: asString(body?.imapHost), servers: body?.servers } : {}),
       });
       if (upstream.status === 401) {
         const errCode = asString(asRecord(upstream.data)?.error);
-        const outcome =
-          errCode === "two_factor_required"
-            ? "twoFactorRequired"
-            : errCode === "app_password_required"
-              ? "appPasswordRequired"
-              : "passwordRefused";
-        jsonReply(req, res, 200, { outcome, address });
+        const reason =
+          errCode === "two_factor_required" || errCode === "app_password_required" ? errCode : undefined;
+        jsonReply(req, res, 200, {
+          outcome: "passwordRefused",
+          ...(reason ? { reason } : {}),
+          address,
+        });
         return true;
       }
       if (upstream.status === 422) {

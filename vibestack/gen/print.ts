@@ -607,10 +607,15 @@ class ExprPrinter {
       this.helpers.add("mapHas");
       return [this.at("none", () => `${helper("mapHas")}(${this.withIntMode("auto", () => this.ex(x.args[0], TERNARY))}, ${this.mapKey(x.args[0], y)})`), ATOM, false];
     }
+    const setElemInfo = (t: Json): { elemType?: Json; el: string } => {
+      if (resolve(t.elem).kind === "var") return { el: proof ? "number" : "never" };
+      const elemType = setElem(t);
+      return { elemType, el: tsType(elemType) };
+    };
     if (op === "union") {
       const t = resolve(this.typeOf(x.id));
       if (t.kind !== "set") return fail("'union' is supported on sets only");
-      const elem = tsType(setElem(t));
+      const { el: elem } = setElemInfo(t);
       const index = intern(this.unions, this.unionIndex, elem, elem);
       const args = this.at("none", () => this.withIntMode("auto", () => [x, y].map((arg) => this.ex(arg, TERNARY)).join(", ")));
       return [helper("union" + index) + "(" + args + ")", ATOM, false];
@@ -618,19 +623,21 @@ class ExprPrinter {
     if (SET_OPS[op]) {
       const t = resolve(this.typeOf(x.id));
       if (t.kind !== "set") return fail(`\`${op}\` is supported on sets only`);
-      const elemType = setElem(t);
-      const el = tsType(elemType);
-      const not = () => (y.kind === "lambda" ? this.arrow(y.params, y.expr, true, [elemType]) : `(set_x: ${el}) => !${this.ex(y, ATOM)}(set_x)`);
-      const outElem = op === "map" ? setElem(resolve(this.typeOf(e.id))) : elemType;
+      const { elemType, el } = setElemInfo(t);
+      const not = () => (y.kind === "lambda" ? this.arrow(y.params, y.expr, true, elemType ? [elemType] : undefined) : `(set_x: ${el}) => !${this.ex(y, ATOM)}(set_x)`);
+      const outInfo = op === "map" ? setElemInfo(resolve(this.typeOf(e.id))) : { elemType, el };
       const bStr = !y ? ""
-        : op === "contains" || op === "in" ? this.exSlot(y, elemType, ATOM)
-        : y.kind === "lambda" ? this.arrow(y.params, y.expr, false, [elemType], op === "map" ? outElem : undefined)
+        : op === "contains" || op === "in" ? (elemType ? this.exSlot(y, elemType, ATOM) : this.ex(y, ATOM))
+        : y.kind === "lambda" ? this.arrow(y.params, y.expr, false, elemType ? [elemType] : undefined, op === "map" ? outInfo.elemType : undefined)
         : this.ex(y, ATOM);
-      const text = this.at("none", () => SET_OPS[op]({ a: this.withIntMode("auto", () => this.ex(x, ATOM)), b: bStr, el, out: tsType(outElem), not }));
+      const text = this.at("none", () => SET_OPS[op]({ a: this.withIntMode("auto", () => this.ex(x, ATOM)), b: bStr, el, out: outInfo.el, not }));
       return [text, text.startsWith("!") ? UNARY : ATOM, false];
     }
     if (op === "Set") {
       const setType = this.currentSlot && resolve(this.currentSlot).kind === "set" ? resolve(this.currentSlot) : resolve(this.typeOf(e.id));
+      if (a.length === 0 && resolve(setType.elem).kind === "var") {
+        return [`([] as ${proof ? "number" : "never"}[])`, ATOM, false];
+      }
       const el = setElem(setType);
       const distinct = [...new Set(this.at(this.within(), () => a.map((item) => this.exSlot(item, el, TERNARY))))];
       const literal = (item: Json) => ["int", "str", "bool"].includes(item.kind) || !!negative(item) || (item.kind === "name" && variants.has(item.name));

@@ -93,6 +93,7 @@ export interface TypecheckRequest {
   readonly ownerDir: string;
   readonly dirPrefix: string;
   readonly owner: ResolvedOwnerConfig;
+  readonly frozen?: boolean;
   readonly memory: Memory;
 }
 
@@ -104,6 +105,7 @@ export interface TestRequest {
   readonly specs: readonly Spec[];
   readonly mode: TestProfile;
   readonly fresh: boolean;
+  readonly frozen?: boolean;
   readonly maxWorkers?: number;
   readonly memory: Memory;
 }

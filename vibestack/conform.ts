@@ -12,6 +12,7 @@ import type { Model } from "./gen.ts";
 import { heading, type Spec } from "./parse.ts";
 import { exec, startGroup } from "./run.ts";
 import type { Step } from "./simulate.ts";
+import { resolveDirectCargoCommand } from "./targets/shared.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 import { cachedFileData, COUNTEREXAMPLES, DRIVERS, fileDigest, filesUnder, indent, invalidateCheckInputs, packageRunsFormalTools, readCargoPackageName, sha, testInputs, TRACES, workspacePackages, type Remember, type Reported } from "./util.ts";
 
@@ -247,15 +248,20 @@ function createBoundedLineReader(stream: NodeJS.ReadableStream, maxLineBytes: nu
   };
 }
 
-/** A real program, one JSON answer for each reset/event/raw request (JSONL v1/v2). */
-function driver(root: string, cfg: ResolvedDriverConfig) {
+function resolveDriverCwd(root: string, cfg: ResolvedDriverConfig): string {
   const resolvedRoot = path.resolve(root);
   const driverCwd = cfg.cwd && cfg.cwd !== "." ? path.resolve(resolvedRoot, cfg.cwd) : resolvedRoot;
   if (driverCwd !== resolvedRoot && !driverCwd.startsWith(`${resolvedRoot}${path.sep}`)) {
     throw new Error(`driver cwd "${cfg.cwd}" escapes project root`);
   }
+  return driverCwd;
+}
+
+/** A real program, one JSON answer for each reset/event/raw request (JSONL v1/v2). */
+function driver(root: string, cfg: ResolvedDriverConfig, commandOverride?: string) {
+  const driverCwd = resolveDriverCwd(root, cfg);
   const timeoutMs = Math.min(MAX_ANSWER_TIMEOUT_MS, Math.max(100, cfg.timeoutMs || DEFAULT_ANSWER_TIMEOUT_MS));
-  const { child, stop } = startGroup(cfg.command, driverCwd);
+  const { child, stop } = startGroup(commandOverride ?? cfg.command, driverCwd);
   let stderr = "";
   let launchError: Error | undefined;
   child.on("error", (error) => { launchError = error; });
@@ -436,7 +442,9 @@ async function drive(
     orderedTraces.set(canonical(trace, "scalar"), trace);
   }
   const requests = found.events.map(({ by, ...event }: any): Line => model.sender ? { event, by } : { event });
-  const program = driver(root, cfg);
+  const driverCwd = resolveDriverCwd(root, cfg);
+  const directCmd = await resolveDirectCargoCommand(cfg.command, driverCwd);
+  const program = driver(root, cfg, directCmd);
   const MAX_INLINE_REFUSALS = 64;
   const emittedRefusedTypes = new Set<string>();
   const emittedModeRefusals = new Set<string>();
@@ -915,34 +923,60 @@ export async function conformance(
   }
   const externalDrivers = resolveExternalDrivers(options?.owner?.drivers, scripts);
   const extRunsTools = externalDrivers.length ? packageRunsFormalTools(root, "traces") : false;
-  for (const { specName, label, config } of externalDrivers) {
+  let activeExtWave: DriverWave | undefined;
+  const cachedExtInputs = externalDrivers.some((d) => d.config?.cache)
+    ? (options?.inputFingerprint?.("driver", mode) ?? testInputs(root, mode, "driver"))
+    : undefined;
+  const extOutcomes = await Promise.all(externalDrivers.map(async ({ specName, label, config }) => {
     const machine = machines.get(specName);
     if (!machine || !config) {
-      add(label, machine, "no state-machine spec has this name, or its driver is not a command", "simulated states and refused events");
-      continue;
+      return {
+        label,
+        machine,
+        problem: "no state-machine spec has this name, or its driver is not a command",
+      };
     }
     const beforeCe = counterexamplesDigest(root, specName);
     const foundJson = stringifyWire(machine.found);
-    const extInputs = config.cache
-      ? (options?.inputFingerprint?.("driver", mode) ?? testInputs(root, mode, "driver"))
-      : undefined;
-    let afterInputs: string | undefined;
+    const extInputs = config.cache ? cachedExtInputs : undefined;
+    let driverWave: DriverWave | undefined;
     const runExt = async (): Promise<{ problem?: string }> => {
-      const problem = await drive(root, machine, config, wrote, mode).catch((error: Error) => error.message);
-      if (extInputs !== undefined) {
-        invalidateCheckInputs(root);
-        afterInputs = options?.inputFingerprint?.("driver", mode) ?? testInputs(root, mode, "driver", { fresh: true });
+      if (!activeExtWave) {
+        let resolve!: () => void;
+        const done = new Promise<void>((r) => { resolve = r; });
+        activeExtWave = { inFlight: 0, afterInputs: undefined, done, resolve };
       }
+      const wave = activeExtWave;
+      driverWave = wave;
+      wave.inFlight++;
+      let problem: string | undefined;
+      try {
+        problem = await drive(root, machine, config, wrote, mode).catch((error: Error) => error.message);
+      } finally {
+        wave.inFlight--;
+        if (wave.inFlight === 0) {
+          invalidateCheckInputs(root);
+          wave.afterInputs = cachedExtInputs === undefined
+            ? undefined
+            : (options?.inputFingerprint?.("driver", mode) ?? testInputs(root, mode, "driver", { fresh: true }));
+          if (activeExtWave === wave) activeExtWave = undefined;
+          wave.resolve();
+        }
+      }
+      await wave.done;
       return problem ? { problem } : {};
     };
     const outcome = await (config.cache && extInputs !== undefined
       ? withTracesTools(extRunsTools, () => remember(
         JSON.stringify(["ext-driver-v2", specName, config, extInputs, beforeCe, sha(foundJson)]),
         runExt,
-        (r) => !r.problem && afterInputs === extInputs && counterexamplesDigest(root, specName) === beforeCe,
+        (r) => !r.problem && driverWave?.afterInputs === extInputs && counterexamplesDigest(root, specName) === beforeCe,
       ))
       : runExt());
-    add(label, machine, outcome.problem, "simulated states and refused events");
+    return { label, machine, problem: outcome.problem };
+  }));
+  for (const { label, machine, problem } of extOutcomes) {
+    add(label, machine, problem, "simulated states and refused events");
   }
   return results;
 }

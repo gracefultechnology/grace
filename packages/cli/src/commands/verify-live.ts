@@ -78,7 +78,15 @@ export const verifyLiveCommand = defineCommand({
       webOrigin,
       [
         { path: "/.well-known/assetlinks.json", expectedStatus: 200, expectJson: listsGraceAndroidApp },
-        { path: "/android/passwords/approve", expectedStatus: 200 },
+        {
+          path: "/android/passwords/approve",
+          expectedStatus: 200,
+          expectedHeaders: {
+            "content-security-policy": /frame-ancestors\s+'none'/i,
+            "referrer-policy": /no-referrer/i,
+            "cache-control": /no-store/i,
+          },
+        },
         { path: "/return-to-app.html", expectedStatus: 404 },
         { path: "/%72eturn-to-app.html", expectedStatus: 404 },
       ],

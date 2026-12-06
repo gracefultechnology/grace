@@ -5,7 +5,7 @@ import path from "node:path";
 import * as Redacted from "effect/Redacted";
 import { asString, isRecord } from "./guards.ts";
 
-export type CloudflareAuthSource = "env" | "wrangler";
+export type CloudflareAuthSource = "env" | "wrangler" | "loopback";
 
 export type CloudflareCredentials = {
   readonly accountId: string;
@@ -150,8 +150,19 @@ function refreshWranglerOAuth(rootDir?: string): void {
   }
 }
 
+function isLoopbackBaseUrl(baseUrl: string | undefined): boolean {
+  if (!baseUrl) return false;
+  try {
+    const { hostname } = new URL(baseUrl);
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1" || hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 export function resolveCloudflareCredentials(options: {
   readonly rootDir?: string;
+  readonly baseUrl?: string;
   readonly accountId?: string;
   readonly apiToken?: string;
   readonly wranglerConfigPath?: string;
@@ -189,6 +200,14 @@ export function resolveCloudflareCredentials(options: {
       };
     }
   }
+  const effectiveBaseUrl = options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL;
+  if (isLoopbackBaseUrl(effectiveBaseUrl)) {
+    return {
+      accountId: accountId || "cf-emulator-account",
+      token: Redacted.make("cf-emulator-token"),
+      source: "loopback",
+    };
+  }
   throw new Error(
     "Cloudflare Workers AI credentials not found. Set CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) or sign in with Wrangler.",
   );
@@ -219,6 +238,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
     }
     cachedCreds = resolveCloudflareCredentials({
       ...(options.rootDir ? { rootDir: options.rootDir } : {}),
+      baseUrl: apiBase,
       ...(options.accountId ? { accountId: options.accountId } : {}),
       ...(options.apiToken ? { apiToken: options.apiToken } : {}),
       ...(options.wranglerConfigPath ? { wranglerConfigPath: options.wranglerConfigPath } : {}),
