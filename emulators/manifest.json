@@ -84,7 +84,7 @@
         "emulators/shared.ts"
       ],
       "status": "verified",
-      "contractHash": "1e0c673bad6df694636b1a4e2e32f936f159a0bf72c44521b15ca4dd3113aaae",
+      "contractHash": "f8fc741b0403fc744bb1a1dfd15c6cedead56d51507b9ab794e35482bd906c9a",
       "verifiedAt": "2026-12-06T16:06:04.533Z",
       "verifiedEndpoints": [
         "GET /v1/models",
@@ -540,8 +540,5 @@
     "npr-ice.streamguys1.com",
     "streams.kqed.org",
     "youtu.be"
-  ],
-  "ignoreDirs": [
-    "vibestack/studio/src"
   ]
 }

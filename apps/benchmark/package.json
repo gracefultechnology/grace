@@ -11,10 +11,12 @@
   "devDependencies": {
     "@repo/app": "workspace:*",
     "@types/node": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
     "effect": "4.1.1",
     "playwright": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",
+    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }
