@@ -38,6 +38,9 @@ import { walkthrough } from "./walkthrough.vibe"
 import { pageHost } from "./page.vibe"
 import { reminderPlugin, type AccountBridge, type ReminderPlugin } from "./accountPlugin.ts"
 import { notices } from "./notices.vibe"
+import { savedDetails } from "./savedDetails.vibe"
+import { setupOnboarding } from "./setupOnboarding.vibe"
+import { handoffs } from "./handoffs.vibe"
 import { sentBy } from "./actors.auth.vibe"
 
 // spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure": the interface is up.
@@ -129,9 +132,10 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const kept = Layer.orDie(Layer.provide(Layer.provideMerge(instances, accounts), tabletStorage))
   const records = platform.native ? platform.preferences ?? preferenceRecords : undefined
   const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records), websiteRequests()))
-  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), passwordViews(), mailChoices()))
-  const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), machines)
-  const walked = Layer.provideMerge(walkthrough, recoverable)
+  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
+  const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), machines)
+  const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
+  const walked = Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), recoverable)
   const guidance = Layer.provideMerge(agent, services(cloud))
   const noticed = Layer.provideMerge(notices(wifi, platform.native ? platform.reminders ?? reminderPlugin : undefined), walked)
   const deviceAccount = platform.native || platform.account !== undefined

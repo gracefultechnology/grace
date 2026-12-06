@@ -1,5 +1,5 @@
 // spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/network.md, "Story: Join the network I choose"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"
-import { fileDebt, fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
 import { decodeEvent as decodeVaultEvent, machine as vaultMachine, Machine as VaultMachine, type Event as VaultEvent, type VaultActor } from "../gen/app.effect.vibe"
 import { decodeEvent as decodeAccountsEvent, machine as accountsMachine, Machine as AccountsMachine, type AccountActor, type Event as AccountsEvent } from "../gen/app__accounts.effect.vibe"
 import { decodeEvent as decodeCalendarEvent, machine as calendarMachine, Machine as CalendarMachine, type CalendarView, type Event as CalendarEvent, type NotAnEvent as CalendarNotAnEvent, type Rejected as CalendarRejected, type ViewActor } from "../gen/app__calendarView.effect.vibe"
@@ -16,14 +16,14 @@ import { sentBy } from "./actors.auth.vibe"
 
 type MailSendReceipt = Receipt<"app__email", "send-mail", MailEvent["type"]>
 type CalendarReceipt = Receipt<"app__calendarView", "calendar-store" | "calendar-delete", CalendarEvent["type"]>
-type FilesReceipt = Receipt<"app__files", "save-files" | "delete-photo", FileEvent["type"]>
+type FilesReceipt = Receipt<"app__files", "save-files" | "delete-photo" | "share-photo" | "findFile", FileEvent["type"]>
 type PreferenceReceipt = Receipt<"app__preferences", "save-preferences", PreferenceEvent["type"]>
-type SetupReceipt = Receipt<"app__setup", "confirm-tablet-sign-in", SetupEvent["type"]>
-type WorkspaceReceipt = Receipt<"app__workspace", "save-preferences" | "submit-commitment", WorkspaceEvent["type"]>
+type SetupReceipt = Receipt<"app__setup", "confirm-tablet-sign-in" | "password-backup-submit", SetupEvent["type"]>
+type WorkspaceReceipt = Receipt<"app__workspace", "save-preferences" | "submit-commitment" | "speech-socket-open" | "approveCommitment" | "approveSpokenCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", WorkspaceEvent["type"]>
 type AccountsReceipt = Receipt<"app__accounts", "connect-account" | "remove-account", AccountsEvent["type"]>
 type NetworkReceipt = Receipt<"app__network", "join-wifi" | "forget-wifi", NetworkEvent["type"]>
 type WebsiteReceipt = Receipt<"app__websiteRequests", "answer-website-request" | "clear-browsing-data", WebsiteEvent["type"]>
-type VaultReceipt = Receipt<"app", "vault-unlock", VaultEvent["type"]>
+type VaultReceipt = Receipt<"app", "vault-unlock" | "vault-reveal" | "vault-copy" | "vault-delete", VaultEvent["type"]>
 
 effect function record<Spec extends string, Name extends string, E extends { readonly type: string }>(
   spec: Spec,
@@ -31,13 +31,6 @@ effect function record<Spec extends string, Name extends string, E extends { rea
   proof: Accepted<Spec, E>,
 ): Receipt<Spec, Name, E["type"]>!! {
   return try Effect.orDie(Effect.try({ try: () => fileReceipt(spec, name, proof), catch: (e) => e }))
-}
-
-effect function recordDebt<Spec extends string, Name extends string>(
-  spec: Spec,
-  name: Name,
-): Receipt<Spec, Name, null>!! {
-  return try Effect.orDie(Effect.try({ try: () => fileDebt(spec, name), catch: (e) => e }))
 }
 
 export effect function recordMailSendReceipt<E extends MailEvent>(proof: Accepted<"app__email", E>): Receipt<"app__email", "send-mail", E["type"]>!! {
@@ -48,7 +41,7 @@ export effect function recordCalendarReceipt<E extends CalendarEvent>(name: "cal
   return try record("app__calendarView", name, proof)
 }
 
-export effect function recordFilesReceipt<E extends FileEvent>(name: "save-files" | "delete-photo", proof: Accepted<"app__files", E>): Receipt<"app__files", "save-files" | "delete-photo", E["type"]>!! {
+export effect function recordFilesReceipt<E extends FileEvent>(name: "save-files" | "delete-photo" | "share-photo" | "findFile", proof: Accepted<"app__files", E>): Receipt<"app__files", "save-files" | "delete-photo" | "share-photo" | "findFile", E["type"]>!! {
   return try record("app__files", name, proof)
 }
 
@@ -56,15 +49,11 @@ export effect function recordPreferenceReceipt<E extends PreferenceEvent>(proof:
   return try record("app__preferences", "save-preferences", proof)
 }
 
-export effect function recordSetupReceipt<E extends SetupEvent>(proof: Accepted<"app__setup", E>): Receipt<"app__setup", "confirm-tablet-sign-in", E["type"]>!! {
-  return try record("app__setup", "confirm-tablet-sign-in", proof)
+export effect function recordSetupReceipt<E extends SetupEvent>(proof: Accepted<"app__setup", E>, name: "confirm-tablet-sign-in" | "password-backup-submit" = "confirm-tablet-sign-in"): Receipt<"app__setup", "confirm-tablet-sign-in" | "password-backup-submit", E["type"]>!! {
+  return try record("app__setup", name, proof)
 }
 
-export effect function recordSetupDebt(name: "password-backup-submit") {
-  return try recordDebt("app__setup", name)
-}
-
-export effect function recordWorkspaceReceipt<E extends WorkspaceEvent>(name: "save-preferences" | "submit-commitment", proof: Accepted<"app__workspace", E>): Receipt<"app__workspace", "save-preferences" | "submit-commitment", E["type"]>!! {
+export effect function recordWorkspaceReceipt<E extends WorkspaceEvent>(name: "save-preferences" | "submit-commitment" | "speech-socket-open" | "approveCommitment" | "approveSpokenCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", proof: Accepted<"app__workspace", E>): Receipt<"app__workspace", "save-preferences" | "submit-commitment" | "speech-socket-open" | "approveCommitment" | "approveSpokenCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", E["type"]>!! {
   return try record("app__workspace", name, proof)
 }
 
@@ -80,16 +69,12 @@ export effect function recordWebsiteReceipt<E extends WebsiteEvent>(name: "answe
   return try record("app__websiteRequests", name, proof)
 }
 
-export effect function recordVaultReceipt<E extends VaultEvent>(name: "vault-unlock", proof: Accepted<"app", E>): Receipt<"app", "vault-unlock", E["type"]>!! {
+export effect function recordVaultReceipt<E extends VaultEvent>(name: "vault-unlock" | "vault-reveal" | "vault-copy" | "vault-delete", proof: Accepted<"app", E>): Receipt<"app", "vault-unlock" | "vault-reveal" | "vault-copy" | "vault-delete", E["type"]>!! {
   return try record("app", name, proof)
 }
 
-export effect function recordVaultDebt(name: "vault-reveal" | "vault-copy" | "vault-delete") {
-  return try recordDebt("app", name)
-}
-
-export effect function recordConversationDebt(name: "speech-socket-open") {
-  return try recordDebt("app__conversation", name)
+export effect function recordConversationReceipt<E extends ConversationEvent>(name: "speech-socket-open", proof: Accepted<"app__conversation", E>): Receipt<"app__conversation", "speech-socket-open", E["type"]>!! {
+  return try record("app__conversation", name, proof)
 }
 
 export service MailboxDriver {
@@ -165,7 +150,11 @@ export effect function receiveFiles(raw: unknown, actor: FileActor) {
     ? [try recordFilesReceipt("save-files", proven)]
     : event.type === "deletePhoto"
       ? [try recordFilesReceipt("delete-photo", proven)]
-      : []
+      : event.type === "sharePhoto"
+        ? [try recordFilesReceipt("share-photo", proven)]
+        : event.type === "findFiles"
+          ? [try recordFilesReceipt("findFile", proven)]
+          : []
   return { state: proven.state, out: proven.out, receipts }
 }
 
@@ -215,7 +204,11 @@ export effect function receiveWorkspace(raw: unknown, actor: WorkspaceActor) {
     ? [try recordWorkspaceReceipt("save-preferences", proven)]
     : event.type === "submitCommitment"
       ? [try recordWorkspaceReceipt("submit-commitment", proven)]
-      : []
+      : event.type === "approveCommitment"
+        ? [try recordWorkspaceReceipt("approveCommitment", proven)]
+        : event.type === "approveSpokenCommitment"
+          ? [try recordWorkspaceReceipt("approveSpokenCommitment", proven)]
+          : []
   return { state: proven.state, out: proven.out, receipts }
 }
 

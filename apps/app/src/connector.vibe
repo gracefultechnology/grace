@@ -14,7 +14,7 @@ import type { WireAttachment, WireEvent, WireMessage } from "./connector.schema.
 import type { CloudLink } from "./conversation.vibe"
 import { google } from "./google.vibe"
 import { withInferenceBearer } from "./inference.egress.vibe"
-import { sendMailServerCheck } from "./mailAuth.egress.vibe"
+import { sendMailServerCheckRequest } from "./mailAuth.egress.vibe"
 import { providers } from "./providers.vibe"
 
 export type Routes = { readonly slug: string; readonly accounts: string; readonly mail: string; readonly calendar: string }
@@ -1121,11 +1121,18 @@ export const connector = (link: CloudLink, locks: Experimental.Locks.Locks!Unrea
     return { attempt, outcome: result, address: result === "Allowed" ? address : "", granted: result === "Allowed" ? answer.granted ?? nothing : nothing } satisfies SheetReport
   }
 
-  effect function check(attempt: number, body: object) {
+  const secretKey = try Effect.orDie(Schema.decodeUnknownEffect(ConversationSchemas.SecretInferenceKey)(link.key))
+  const httpClient = try HttpClient.HttpClient
+
+  effect function check(form: OtherForm & { readonly incoming?: string; readonly outgoing?: string }) {
     clearGrants()
-    const c = fetched(post("/api/v1/eliza/connections/other", body), OtherCheck) catch effect () => { throw new Unreachable({}) }
+    const c = effect {
+      const response = try sendMailServerCheckRequest(httpClient, link.url, secretKey, form)
+      if (response.status < 200 || response.status >= 300) throw new Unreachable({ status: response.status })
+      return try Schema.decodeUnknownEffect(OtherCheck)(try response.json)
+    } catch effect () => { throw new Unreachable({}) }
     clearGrants()
-    return { attempt, outcome: checked[c.outcome], address: c.address } satisfies OtherReport
+    return { attempt: form.attempt, outcome: checked[c.outcome], address: c.address } satisfies OtherReport
   }
 
   return {
@@ -1133,8 +1140,8 @@ export const connector = (link: CloudLink, locks: Experimental.Locks.Locks!Unrea
       const refused: SheetReport = { attempt: request.attempt, outcome: "Refused", address: "", granted: nothing }
       return request.provider === "OtherEmail" ? refused : (visit(request) catch () => refused)
     },
-    connectOther: (form) => sendMailServerCheck((body) => check(form.attempt, body), form),
-    connectServers: (form) => sendMailServerCheck((body) => check(form.attempt, body), form),
+    connectOther: (form) => check(form),
+    connectServers: (form) => check(form),
     ownerName: effect () => {
       const { account } = fetched(get("/api/auth/session", {}), OwnerSession) catch effect () => { throw new Unreachable({}) }
       return account?.name ?? ""

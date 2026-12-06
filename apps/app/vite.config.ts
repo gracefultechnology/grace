@@ -17,6 +17,8 @@ function manualChunks(id: string): string | undefined {
   return undefined;
 }
 
+const graceCloudProxyTarget = process.env.GRACE_CLOUD_API_ORIGIN || "http://localhost:8787";
+
 export default defineConfig({
   plugins: [vibelang(), react(), tailwindcss(), ...vibestackVite()],
   resolve: { conditions: ["eliza-source", ...defaultClientConditions] },
@@ -28,7 +30,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    proxy: { "/api": { target: "http://localhost:8787", changeOrigin: true } },
+    proxy: { "/api": { target: graceCloudProxyTarget, changeOrigin: true, ws: true } },
   },
   preview: {
     strictPort: false,

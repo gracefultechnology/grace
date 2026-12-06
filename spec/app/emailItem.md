@@ -1,6 +1,6 @@
 # Email messages and folders
 
-`prototype/Grace Prototype.html:1996–2038,2317–2346` supplies Inbox, Sent, Drafts,
+`prototype/index.html:1996–2038,2317–2346` supplies Inbox, Sent, Drafts,
 Trash, search, unread indicators, delete, undo, restore and Delete forever.
 This child model defines one provider message's metadata and mutation status.
 [Email](./email.md) owns its canonical per-message registry, account access, content
@@ -9,9 +9,9 @@ mailbox owner; no separate mutable child copy can outlive its selected message.
 Rendered text, avatars and sample contacts are not message identity.
 
 A row the person has answered reads "You replied: …" in place of its subject
-(`prototype/Grace Prototype.html:1998`). `answered` is the provider's own
+(`prototype/index.html:1998`). `answered` is the provider's own
 answered flag, carried by each listing and refresh. The prototype marks the row
-the instant Send is tapped (`prototype/Grace Prototype.html:2342`); here it
+the instant Send is tapped (`prototype/index.html:2342`); here it
 appears when the provider reports it, deliberately, so a send that failed or is
 still unknown never shows as a reply.
 

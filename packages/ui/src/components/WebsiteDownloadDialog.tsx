@@ -25,6 +25,8 @@ export type WebsiteDownloadDialogProps = {
   onDecline: () => void;
   /** The offer is showing. */
   open?: boolean;
+  /** When false, renders inline without a full-screen portal scrim so enclosing browser navigation stays reachable. */
+  modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<WebsiteDownloadLabels>;
   className?: string;
@@ -43,11 +45,12 @@ const defaultLabels: WebsiteDownloadLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function WebsiteDownloadDialog({ offer, onSave, onDecline, open = true, labels: words, className }: WebsiteDownloadDialogProps) {
+export function WebsiteDownloadDialog({ offer, onSave, onDecline, open = true, modal = true, labels: words, className }: WebsiteDownloadDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
     <BrowserDialog
       open={open}
+      modal={modal}
       title={labels.title(offer.site)}
       icon={<Download size={28} strokeWidth={2} />}
       onEscape={onDecline}

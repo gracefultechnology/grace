@@ -1,9 +1,11 @@
-// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"
+// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"; spec/cloud/index.md, "Story: Keep database connection credentials secret at the cloud gateway"
 import { Stdio } from "effect/Stdio"
-import { Schemas, declassifyCacheTokenPresent } from "../gen/cloud.effect.vibe"
+import { Schemas, declassifyCacheTokenPresent, declassifyDatabaseUrlPresent } from "../gen/cloud.effect.vibe"
 import { openInferenceCache } from "./cache.egress.vibe"
+import { openDatabaseStore } from "./db.egress.vibe"
 import { cutOverPrepaidTickets } from "./inferenceCutover.vibe"
-import { migrate, readIdentity, Store, storeLayer } from "@elizaos/cloud-worker"
+import { stripJsoncComments } from "./workerRequest.ts"
+import { migrate, readIdentity, Store } from "@elizaos/cloud-worker"
 import { NodeServices } from "@effect/platform-node"
 
 const Binding = Schema.Struct({
@@ -27,16 +29,18 @@ error EnvironmentMismatch
 const migration = effect {
   const args = try (try Stdio).args
   const fs = try FileSystem.FileSystem
-  const file = try fs.readFileString("wrangler.jsonc")
+  const rawConfig = try fs.readFileString("wrangler.jsonc")
+  const file = try Effect.try(() => stripJsoncComments(rawConfig))
   const settings = try Schema.decodeUnknownEffect(Schema.fromJsonString(Worker))(file)
   const name = try Config.withDefault(Config.String("CLOUD_ENVIRONMENT"), "staging")
   const environment = try Schema.decodeUnknownEffect(Schema.Literals(["staging", "production"]))(name)
   const vars = settings.env[environment].vars
   if (vars.CLOUD_ENVIRONMENT !== environment) throw new EnvironmentMismatch()
-  const url = Redacted.value(try Config.Redacted("DATABASE_URL"))
+  const databaseUrl = try Schema.decodeUnknownEffect(Schemas.SecretDatabaseUrl)(Redacted.value(try Config.Redacted("DATABASE_URL")))
+  if (!declassifyDatabaseUrlPresent(databaseUrl)) throw new EnvironmentMismatch()
   const now = try Clock.currentTimeMillis
   const options = { digest: vars.CLOUD_IDENTITY_DIGEST, environment, now }
-  provide storeLayer({ kind: "pg", url }) {
+  provide openDatabaseStore(databaseUrl) {
     if (args.length > 0) {
       const [command, inventory] = args
       const pause = command === "--pause-prepaid-tickets" && args.length === 1

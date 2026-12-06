@@ -1,6 +1,6 @@
 # Calendar
 
-`prototype/Grace Prototype.html:1893–1931,2157–2176` supplies Calendar's
+`prototype/index.html:1893–1931,2157–2176` supplies Calendar's
 Week/Month views, Today, selected day, event detail, add/edit forms, reminders
 and one/all recurring deletion. [Calendar view](./calendarView.md) owns navigation
 and series deletion. Calendar-to-bill handoff is the user's explicit MVP extension;
@@ -102,7 +102,7 @@ choices are Never, Every week and Every month. Reminder UI choices are No, Day
 before and 1 hour before, interpreted in the occurrence timezone. An entry
 marked important, such as the clinic appointment that came from the clinic's
 email, draws the red bar, red month label and red Home day label
-(`Grace Prototype.html:1800,1876,1895,1908`). By the owner's decision the form
+(`prototype/index.html:1800,1876,1895,1908`). By the owner's decision the form
 has an Important switch, which the prototype's form lacks, so she can mark or
 unmark any appointment herself, and Grace can propose the mark with an
 appointment or a change she agrees to. The mark is the tablet's own: it is
@@ -134,10 +134,10 @@ The form has a start time and no end time. Choosing another day or time moves
 the whole event: `formDetails` takes the form's start and keeps the draft's
 length, so the end follows the start by that duration. The form shows "start to
 end" from the draft. This deliberately departs from the prototype, whose form
-always shows the start to one hour later (`Grace Prototype.html:1926`) and sets
-the end to one hour after the start on every save (`Grace Prototype.html:2171`),
+always shows the start to one hour later (`prototype/index.html:1926`) and sets
+the end to one hour after the start on every save (`prototype/index.html:2171`),
 which silently shortens the 90-minute "Lunch with Susan"
-(`Grace Prototype.html:1801`); the model keeps the duration. Only a new
+(`prototype/index.html:1801`); the model keeps the duration. Only a new
 appointment's seed carries the one-hour default length. `formDetails` takes the
 title, location, repeat (with its series ID), reminder and important mark from
 the form; the fields it has no control for, the participant, notes, timezone
@@ -295,7 +295,7 @@ pure def sometimesDeleted(c: Calendar): bool = c.phase == Deleted
 > opening a bill to take me to its details without paying it automatically.
 
 The prototype's reminder offers See details and Dismiss only
-(`Grace Prototype.html:1870`). Snooze is kept from the user's reminder
+(`prototype/index.html:1870`). Snooze is kept from the user's reminder
 requirement (CAL-05): it is offered in the open occurrence's detail beside
 Dismiss while its reminder is shown, never on the Home banner.
 
@@ -515,4 +515,11 @@ pure val entriesValues = Set(List(initial),
     save(approveSave(create(initial, billIdentity, repeatingDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore)))
 pure val ownerValues = Set("", "ownerA", "ownerB")
 pure val calendarIdValues = Set("", "calendarA", "calendarB")
+```
+
+### Grace's reminder dismissal reply action binds only the person-admitted dismiss step
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val dismissReminderAction: AgentAction = { name: "dismissReminder", machine: reflected, does: "dismissReminder", as: senderName(CalendarUser), irreversible: false }
 ```

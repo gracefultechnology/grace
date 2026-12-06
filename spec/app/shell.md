@@ -1,6 +1,6 @@
 # Grace device and Home
 
-Home uses the progressive-blur carousel from `prototype/Grace Prototype.html`.
+Home uses the progressive-blur carousel from `prototype/index.html`.
 Its cards form one carousel whose pages overlap: each shows two neighbouring
 sections and the next steps on by one. Calendar stands with Email and
 Internet on the main page, Email and Internet with Files on the next, and
@@ -466,4 +466,12 @@ Nothing in Grace's own screens unpins her.
 ```quint
 pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
   tablet.managed implies (pinned(tablet) iff not(tablet.heldForSupport))
+```
+
+### Private view native bridge calls use only GracePrivateView
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val gracePrivateViewProtectCall: NativeCall = { plugin: "GracePrivateView", method: "protect", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val gracePrivateViewVerificationCall: NativeCall = { plugin: "GracePrivateView", method: "openVerificationApp", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 ```

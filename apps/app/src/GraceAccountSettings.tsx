@@ -1,7 +1,8 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
 import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
+import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { useMachine } from "../gen/app__setup.react.ts";
 import { accountDetails, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, showsMailLeaseUpgrade, showsTabletSignIn } from "../gen/app__setup.ts";
 import { AccountActions, type Operation } from "./graceAccount.vibe";
@@ -172,7 +173,10 @@ export function GraceAccountSettings() {
               event.preventDefault();
               const form = event.currentTarget;
               const code = new FormData(form).get("membership-code");
-              if (typeof code === "string") run({ kind: "redeemMembershipCode", code, expectedAccountId: member.accountId }, () => form.reset());
+              if (typeof code === "string") {
+                const secretCode = Schema.decodeUnknownSync(SetupSchemas.SecretRedemptionCode)(code);
+                run({ kind: "redeemMembershipCode", code: secretCode, expectedAccountId: member.accountId }, () => form.reset());
+              }
             }}>
               <label htmlFor={membershipCodeId}>Membership code</label>
               <Input id={membershipCodeId} name="membership-code" autoComplete="off" autoCapitalize="characters" spellCheck={false}

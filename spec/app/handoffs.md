@@ -544,7 +544,7 @@ pure val linkValues = Set(emailLink, "https://elsewhere.example", "")
 
 ### A Home event row opens its own occurrence in Calendar, and a stale row opens nothing
 
-The prototype's Home (`prototype/Grace Prototype.html`, line 2420) opens
+The prototype's Home (`prototype/index.html`, line 2420) opens
 Calendar on the tapped event's detail. A Home event row names the calendar's
 owner, the calendar, the occurrence, its
 revision and the calendar generation it was drawn from. Tapping it while the
@@ -621,7 +621,7 @@ pure val eventRowValues = Set(
 
 ### Close lets the visible app put its own state away before going Home
 
-The prototype's Close (`prototype/Grace Prototype.html`, line 2156) saves a
+The prototype's Close (`prototype/index.html`, line 2156) saves a
 composer that has something in it as a draft, clears the Files preview and the
 Calendar detail and form, and goes Home in one step. Here the app on screen
 puts its state away first, through its own operation, and only then does the

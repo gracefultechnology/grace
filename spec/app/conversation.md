@@ -911,3 +911,13 @@ pure def validConversation(c: Conversation): bool =
   alwaysInterruptionsMarkMessages(c) and alwaysRecognitionRetriesAreBounded(c) and alwaysReadingPositionExists(c) and
   alwaysGenerationsAreNonnegative(c) and alwaysMessagesHaveContent(c) and alwaysTheOutageIsTheTabletsOwn(c)
 ```
+
+### Embedded agent native bridge calls drive only runtime-admitted conversation responses
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val embeddedAgentStatusCall: NativeCall = { plugin: "EmbeddedAgent", method: "getStatus", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val embeddedAgentRequestCall: NativeCall = { plugin: "EmbeddedAgent", method: "request", does: "respond", as: senderName(ConversationRuntime), platforms: Set(Android), permissions: Set(Network), machine: reflected }
+pure val embeddedAgentStreamCall: NativeCall = { plugin: "EmbeddedAgent", method: "requestStream", does: "respond", as: senderName(ConversationRuntime), platforms: Set(Android), permissions: Set(Network), machine: reflected }
+pure val embeddedAgentAbortCall: NativeCall = { plugin: "EmbeddedAgent", method: "abort", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+```

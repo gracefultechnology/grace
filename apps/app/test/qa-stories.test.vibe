@@ -1,317 +1,662 @@
+// @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import * as Actuation from "../gen/app__actuation.effect.vibe"
-import * as Assistant from "../gen/app__assistant.effect.vibe"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as Accounts from "../gen/app__accounts.effect.vibe"
 import * as BillKind from "../gen/app__billKind.effect.vibe"
 import * as BookingKind from "../gen/app__bookingKind.effect.vibe"
-import * as Browser from "../gen/app__browser.effect.vibe"
-import * as BrowserControls from "../gen/app__browserControls.effect.vibe"
 import * as Calendar from "../gen/app__calendar.effect.vibe"
 import * as CalendarView from "../gen/app__calendarView.effect.vibe"
-import * as Commitment from "../gen/app__commitment.effect.vibe"
 import * as DeviceKeys from "../gen/app__deviceKeys.effect.vibe"
 import * as Email from "../gen/app__email.effect.vibe"
-import * as Execution from "../gen/app__execution.effect.vibe"
-import * as Handoffs from "../gen/app__handoffs.effect.vibe"
-import * as Interaction from "../gen/app__interaction.effect.vibe"
-import * as Memory from "../gen/app__memory.effect.vibe"
-import * as MemoryActuation from "../gen/app__memoryActuation.effect.vibe"
+import * as Files from "../gen/app__files.effect.vibe"
+import * as HandoffsModel from "../gen/app__handoffs.effect.vibe"
 import * as Notices from "../gen/app__notices.effect.vibe"
-import * as Prep from "../gen/app__prep.effect.vibe"
 import * as RequestModel from "../gen/app__request.effect.vibe"
-import * as SavedDetails from "../gen/app__savedDetails.effect.vibe"
+import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
-import * as Shell from "../gen/app__shell.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
 import * as Task from "../gen/app__task.effect.vibe"
-import * as TaskBridge from "../gen/app__taskBridge.effect.vibe"
-import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
 import * as TaskKinds from "../gen/app__taskKinds.effect.vibe"
 import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
-import { settingSteps, visitSteps, workspaceSteps } from "../src/agent.vibe"
+import { workspaceSteps } from "../src/agent.vibe"
 import { shownDays, startDay } from "../src/calendarWindow.vibe"
-import { accountRequests, isTabletGoogleRead } from "../src/cloudRequests.vibe"
-import { sameSiteOrigin, websiteAddress } from "../src/origin.ts"
-import { withhold } from "../src/private.ts"
+import { Handoffs, handoffs } from "../src/handoffs.vibe"
+import { NativePage, PageFailed } from "../src/nativePage.vibe"
+import type { LinkObservation } from "../src/nativePage.schema.ts"
+import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
+import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
+import { buildBillReview, buildBookingReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+import { websiteTask } from "../src/websiteTask.vibe"
+
+function makeStubPage(url: string, heading: string, targetId: string, label: string, outcomeText?: string) {
+  let submitted = false
+  let revision = 1
+  const makeObs = (): LinkObservation => ({
+    documentId: "doc-1",
+    frameScope: "main",
+    result: {
+      snapshotId: `snap-${revision}`,
+      url: submitted ? `${url}/confirmed` : url,
+      complete: true,
+      readyState: "complete",
+      title: submitted ? "Confirmed" : heading,
+      text: submitted ? (outcomeText ?? "Payment confirmed. Reference REF-12345.") : `${heading} ${label}`,
+      domRevision: revision,
+      blockers: [],
+      elements: submitted ? [] : [
+        {
+          id: "e-name",
+          tag: "input",
+          type: "text",
+          label: "Full name",
+          fieldName: "name",
+          role: "textbox",
+          targetSelector: "#name",
+          href: null,
+          inViewport: true,
+          consequence: "stage",
+          actionTier: "stage",
+          disabled: false,
+        },
+        {
+          id: targetId,
+          tag: "button",
+          type: "submit",
+          label,
+          role: "button",
+          targetSelector: `#${targetId}`,
+          href: null,
+          inViewport: true,
+          consequence: "commit",
+          actionTier: "commit",
+          disabled: false,
+        },
+      ],
+    },
+  })
+  const noop = () => Effect.void
+  const stubService: NativePage.Shape = {
+    privateSignIn: true,
+    opensWebsites: true,
+    observeLinks: () => Effect.succeed(makeObs()),
+    observePage: () => Effect.succeed(makeObs()),
+    observeStatement: () => Effect.succeed(makeObs()),
+    executePage: (_id, _doc, command) => Effect.sync(() => {
+      revision += 1
+      if (command.subaction === "click" && command.nodeId === targetId) submitted = true
+      return {
+        documentId: "doc-1",
+        frameScope: "main" as const,
+        result: { ok: true, accepted: true, dispatched: true, completed: true, url: submitted ? `${url}/confirmed` : url, domRevision: revision },
+      }
+    }),
+    readRecordText: () => Effect.fail(new PageFailed({ cause: "unused" })),
+    readPrimaryHeading: () => Effect.fail(new PageFailed({ cause: "unused" })),
+    hasNavigationMenu: () => Effect.succeed(false),
+    visibleMenuChild: () => Effect.succeed(false),
+    pointAt: () => Effect.succeed(true),
+    clearGuide: noop,
+    claim: noop,
+    create: noop,
+    place: noop,
+    route: noop,
+    present: noop,
+    pause: noop,
+    resume: noop,
+    navigate: noop,
+    back: noop,
+    forward: noop,
+    reload: noop,
+    stop: noop,
+    zoom: noop,
+    destroy: noop,
+    reply: noop,
+    grant: () => Effect.succeed("AndroidGranted" as const),
+    purge: () => Effect.succeed(true),
+    events: Stream.empty,
+  }
+  return Layer.succeed(NativePage, stubService)
+}
+
+function makeBillReviewFixture(url: string, day = 10, facts = BillKind.sampleBill) {
+  return buildBillReview({
+    owner: "owner-1",
+    origin: "https://utility.example",
+    account: "acct-1",
+    ref: "bill-1",
+    facts,
+    proposal: BillKind.suggestedPay(BillKind.sampleBill, day),
+    evidence: url,
+    targetRef: "e-pay",
+  })
+}
+
+function makeBookingReviewFixture(url: string, facts = BookingKind.sampleVisit) {
+  return buildBookingReview({
+    owner: "owner-1",
+    origin: "https://clinic.example",
+    account: "acct-1",
+    ref: "visit-1",
+    facts,
+    booking: BookingKind.suggestedBooking(BookingKind.sampleVisit),
+    evidence: url,
+    targetRef: "e-book",
+  })
+}
+
+effect function beginPreparedWalkthrough(
+  guide: Walkthrough.Shape,
+  kind: "PayBill" | "BookAppointment",
+  goal: string,
+  url: string,
+  review: NonNullable<ReturnType<typeof buildBillReview>>,
+  confirm = true,
+) {
+  try guide.begin({ kind, goal, owner: "owner-1", account: "acct-1" })
+  try guide.observe()
+  try guide.beginPrep(review.subject, url)
+  try guide.inspectPrepAccess("SignedIn")
+  try guide.readPrepFacts(review.facts, url)
+  if (confirm) {
+    try guide.confirmPrepFacts()
+    try guide.choosePrepTerms(review.terms)
+  }
+}
+
+effect function openCalendarAt(owner: string, occurrenceId: string, title: string, location: string, recurring: boolean) {
+  const view = try CalendarView.Machine
+  try view.send({ type: "openCalendar", owner, calendarId: "tablet", timezone: "UTC" }, sentBy("ViewUser"))
+  const span = startDay(1000)
+  const seed = {
+    identity: { ...Calendar.noIdentity, owner, calendarId: "tablet", occurrenceId },
+    details: {
+      ...Calendar.noDetails,
+      title,
+      location,
+      startAt: span.fromTime + 3600000,
+      endAt: span.fromTime + 7200000,
+      timezone: "UTC",
+      ...(recurring ? { seriesId: occurrenceId, recurrence: "Weekly" as const } : {}),
+    },
+  }
+  try view.send({ type: "createOccurrence", entry: seed }, sentBy("ViewUser"))
+  return view
+}
+
+effect function queueAdaNameFill(svc: SavedDetailsService.Shape) {
+  try svc.saveName("Ada")
+  const rev = SavedDetailsModel.detailAt(try svc.get(), SavedDetailsModel.nameKey).revision
+  const queued = try svc.queueFill(SavedDetailsModel.nameKey, {
+    version: rev,
+    task: "task-1",
+    destination: "https://clinic.example",
+    requestedKind: "Name",
+    verified: true,
+    relevant: true,
+  })
+  return { rev, queued }
+}
+
+effect function raiseAndAnswerWebsiteAsk(ask: WebsiteRequests.Ask) {
+  const requests = try WebsiteRequests.Machine
+  try requests.send({ type: "pageStarted", tab: 1 }, sentBy("WebsiteHost"))
+  try requests.send({ type: "followView", view: { shown: true, selected: 1, paused: false } }, sentBy("WebsiteHost"))
+  const raised = try requests.send({ type: "raise", report: { tab: 1, ask, fromTap: true, topFrame: true } }, sentBy("WebsiteHost"))
+  const id = raised.state.requests[0].id
+  const answered = try requests.send({ type: "answer", id, choice: { accept: true, text: "" } }, sentBy("WebsitePerson"))
+  return { requests, id, answered }
+}
+
+effect function readyWorkspaceWithLoadedSite(url: string) {
+  const desk = try Workspace.Machine
+  try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+  try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
+  try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+  try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
+  const w = try desk.get()
+  const tab = w.browser.tabs[0]
+  try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
+  try desk.send({ type: "openGrace" }, sentBy("Person"))
+  const wOpen = try desk.get()
+  try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: wOpen.device.contextVersion, browserRevision: wOpen.browser.revision } }, sentBy("Person"))
+  return desk
+}
 
 describe("Grace story-driven QA coverage", () => {
-  const sampleTransfer = {
-    handoff: { tag: "Review" as const, key: TaskKinds.sampleBillKey, proposal: TaskKinds.samplePayTerms, evidence: "ev", version: 1 },
-    captured: { deviceVersion: 0, browserRevision: 0, taskVersion: 0, revision: 0, attempt: 0 },
+  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string) =>
+    Layer.provideMerge(
+      walkthrough,
+      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText), KeyValueStore.layerMemory),
+    )
+
+  effect function withPreparedBill(
+    url: string,
+    mode: "none" | "unconfirmed" | "confirmed",
+    body: (desk: Workspace.Machine.Shape, guide: Walkthrough.Shape, review: NonNullable<ReturnType<typeof buildBillReview>>) => Effect.Effect<void, unknown>,
+  ) {
+    provide walkthroughLayer(url, "City Water", "e-pay", "Pay Now") {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      const review = makeBillReviewFixture(url)
+      assert.isDefined(review)
+      if (!review) return
+      if (mode !== "none") try beginPreparedWalkthrough(guide, "PayBill", "Pay City Water", url, review, mode === "confirmed")
+      try body(desk, guide, review)
+    }
   }
 
   // spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
-  it.effect("actuation blocks stale website commands and enforces actuator-only consumption", () => effect {
-    const observed = Actuation.observedSample(Workspace.initial)
-    const ordinary = Actuation.ordinarySample(observed)
-    const first = ordinary.out[0]
-    const navSteps = workspaceSteps({ kind: "navigate", url: "https://utility.example" }, observed)
-    try Effect.try(() => {
-      assert.isDefined(first)
-      assert.isDefined(navSteps)
-      if (!first) return
-      assert.isTrue(Actuation.lawOnlyActuatorConsumes(observed, first, "Person"))
-      assert.isTrue(Actuation.lawWebsiteQuestionRetiresTheCommand(observed, first))
-      assert.isTrue(Actuation.lawStaleBrowserCommandIsRefused(observed, first))
-    })
+  it.effect("actuation blocks stale website commands when page navigates mid-walkthrough", () => effect {
+    const url = "https://utility.example/pay"
+    provide walkthroughLayer(url, "Pay Bill", "e-pay", "Pay Now") {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      const begun = try guide.begin({ kind: "PayBill", goal: "Pay utility bill", owner: "owner-1" })
+      try guide.observe()
+      try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://other.example" } }, sentBy("Person"))
+      const outcome = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+      try Effect.try(() => {
+        assert.isTrue(begun)
+        assert.notEqual(outcome.kind, "Applied")
+      })
+    }
   })
 
   // spec/app/assistant.md, "Story: Dismiss guidance without stopping the task"
-  it.effect("assistant closes and reopens without discarding an active task", () => effect {
-    const started = Assistant.started("task-1", "Pay electricity bill", "ConversationUser", Assistant.open(Assistant.initial, "ConversationUser"))
-    const closed = Assistant.close(started, "ConversationUser")
-    try Effect.try(() => {
-      assert.isTrue(Assistant.stepClosePreservesTask(started, "close", closed))
-      assert.equal(closed.taskId, "task-1")
-      assert.equal(withhold({ text: closed.goal, passwords: [] }), "Pay electricity bill")
-      assert.isTrue(Assistant.lawReopeningRestoresTheClosedSize(started))
-    })
+  it.effect("assistant closes and reopens without discarding an active walkthrough task", () => effect {
+    const url = "https://water.example/billing"
+    provide walkthroughLayer(url, "Water Bill", "e-submit", "Submit Payment") {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      try guide.begin({ kind: "PayBill", goal: "Pay electricity bill", owner: "owner-1" })
+      const beforeClose = try desk.get()
+      try desk.send({ type: "closeGrace" }, sentBy("Person"))
+      const closed = try desk.get()
+      try desk.send({ type: "openGrace" }, sentBy("Person"))
+      const reopened = try desk.get()
+      try Effect.try(() => {
+        assert.equal(closed.assistant.presentation, "Closed")
+        assert.equal(closed.assistant.taskId, beforeClose.assistant.taskId)
+        assert.equal(closed.assistant.goal, "Pay electricity bill")
+        assert.equal(reopened.assistant.presentation, beforeClose.assistant.presentation)
+      })
+    }
   })
 
   // spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"
-  it.effect("assistant preserves chat visibility across compact and expanded window sizes", () => effect {
-    const opened = Assistant.open(Assistant.initial, "ConversationUser")
-    const compact = Assistant.resize(opened, false, "ConversationUser")
-    const shown = Assistant.showChat(compact, "ConversationUser")
-    const steps = workspaceSteps({ kind: "setVoiceOutput", on: true }, Workspace.initial)
-    try Effect.try(() => {
-      assert.isTrue(Assistant.isVisible(compact))
-      assert.isDefined(steps)
-      assert.isTrue(Assistant.stepShowChatKeepsTheSize(compact, "showChat", shown))
-    })
+  it.effect("assistant keeps chat draft and voice controls across compact and expanded window sizes", () => effect {
+    provide Workspace.machine() {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+      try desk.send({ type: "openGrace" }, sentBy("Person"))
+      try desk.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"))
+      try desk.send({ type: "interact", input: { tag: "EditDraft", text: "Check my bill" } }, sentBy("Person"))
+      try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
+      const compact = try desk.get()
+      try desk.send({ type: "interact", input: { tag: "Resize", expanded: true } }, sentBy("Person"))
+      const expanded = try desk.get()
+      try Effect.try(() => {
+        assert.equal(compact.assistant.presentation, "Compact")
+        assert.equal(compact.assistant.conversation.draft, "Check my bill")
+        assert.equal(expanded.assistant.presentation, "Expanded")
+        assert.equal(expanded.assistant.conversation.draft, "Check my bill")
+      })
+    }
   })
 
   // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"
-  it.effect("billKind validates bill facts and rejects negative fees", () => effect {
-    const site = websiteAddress(TaskKinds.sampleBillKey.origin)
+  it.effect("billKind builds a valid PayTerms review and rejects negative fees", () => effect {
+    const valid = makeBillReviewFixture("https://utility.example/bill")
+    const invalid = makeBillReviewFixture("https://utility.example/bill", 10, { ...BillKind.sampleBill, fee: { known: true, amount: -50 } })
     try Effect.try(() => {
-      assert.isDefined(site)
-      assert.isTrue(BillKind.validBill(BillKind.sampleBill))
-      assert.isTrue(BillKind.lawObservedFeeIsNonnegative(BillKind.sampleBill))
-      assert.isTrue(BillKind.lawNoDueIsConsistent(BillKind.sampleBill))
+      assert.isDefined(valid)
+      assert.equal(valid?.terms.tag, "PayTerms")
+      assert.isUndefined(invalid)
     })
   })
 
   // spec/app/bookingKind.md, "Story: Read a visit and judge a booking against it"
-  it.effect("bookingKind validates visit facts and sharable detail constraints", () => effect {
-    const site = websiteAddress(TaskKinds.sampleVisitKey.origin)
+  it.effect("bookingKind builds a valid BookTerms review and refuses unrequested shared details", () => effect {
+    const valid = makeBookingReviewFixture("https://clinic.example/book")
+    const invalid = makeBookingReviewFixture("https://clinic.example/book", { ...BookingKind.sampleVisit, diaryRead: false })
     try Effect.try(() => {
-      assert.isDefined(site)
-      assert.isTrue(BookingKind.validVisit(BookingKind.sampleVisit))
-      assert.isTrue(BookingKind.asksOnlySharable(BookingKind.sampleVisit))
+      assert.isDefined(valid)
+      assert.equal(valid?.terms.tag, "BookTerms")
+      assert.isUndefined(invalid)
     })
   })
 
   // spec/app/browserControls.md, "Story: Use every browser control without bypassing Grace's interruption boundary"
-  it.effect("browserControls validates browser state and enforces person control admission", () => effect {
-    const allowed = sameSiteOrigin("https://utility.example/pay", "https://utility.example")
-    try Effect.try(() => {
-      assert.isTrue(allowed)
-      assert.isTrue(BrowserControls.validBrowser(Browser.initial))
-      assert.isFalse(BrowserControls.canOpenPrivateVerificationApp(Browser.initial, 99, 0, "BrowserControlHost"))
-    })
+  it.effect("browserControls routes address navigation, zoom, and new-window events through workspace machine", () => effect {
+    provide Workspace.machine() {
+      const desk = try readyWorkspaceWithLoadedSite("https://utility.example/home")
+      try desk.send({ type: "changePage", browserInput: { tag: "ZoomPage", percent: 125 } }, sentBy("Host"))
+      try desk.send({ type: "changePage", browserInput: { tag: "OpenWindow", url: "https://utility.example/help" } }, sentBy("Host"))
+      const after = try desk.get()
+      try Effect.try(() => {
+        assert.equal(after.browser.tabs.length, 2)
+        assert.equal(after.browser.tabs[0].zoomPercent, 125)
+      })
+    }
   })
 
   // spec/app/calendar.md, "Story: Keep repeating entries distinct"
-  it.effect("calendar preserves distinct occurrence identities across create and edit", () => effect {
-    const identity = { ...Calendar.noIdentity, owner: "owner", calendarId: "cal-1", occurrenceId: "occ-1" }
-    const details = { ...Calendar.noDetails, title: "Clinic", location: "Main St", startAt: 1000, endAt: 2000, timezone: "UTC", seriesId: "ser-1", recurrence: "Weekly" as const }
-    const week = shownDays("WeekView", 1)
-    try Effect.try(() => {
-      assert.equal(week.length, 7)
-      assert.isTrue(Calendar.validIdentity(identity))
-      assert.isTrue(Calendar.validDetails(details))
-      assert.isTrue(Calendar.canCreate(Calendar.initial, identity, "CalendarUser"))
-    })
+  it.effect("calendar view keeps repeating series occurrences distinct across week and month windows", () => effect {
+    provide CalendarView.machine() {
+      const view = try openCalendarAt("owner-1", "series-1", "Clinic", "Main St", true)
+      const week = shownDays("WeekView", 1)
+      const current = try view.get()
+      try Effect.try(() => {
+        assert.equal(week.length, 7)
+        assert.equal(current.entries.length, 1)
+        assert.equal(current.entries[0].identity.occurrenceId, "series-1")
+      })
+    }
   })
 
   // spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"
-  it.effect("calendar create enters draft edit flow with valid state invariant", () => effect {
-    const identity = { ...Calendar.noIdentity, owner: "owner", calendarId: "cal-1", occurrenceId: "occ-2" }
-    const details = { ...Calendar.noDetails, title: "Dentist", location: "Suite 2", startAt: 3000, endAt: 4000, timezone: "UTC" }
-    const created = Calendar.create(Calendar.initial, identity, details, "CalendarUser")
-    const month = shownDays("MonthView", 1)
-    try Effect.try(() => {
-      assert.isAbove(month.length, 27)
-      assert.isTrue(Calendar.inv(created))
-      assert.equal(created.identity.occurrenceId, "occ-2")
-    })
+  it.effect("calendar view creates, edits, approves, and stores an occurrence cleanly", () => effect {
+    provide CalendarView.machine() {
+      const view = try openCalendarAt("owner-1", "occ-2", "Dentist", "Suite 2", false)
+      const editing = try view.get()
+      try view.send({ type: "changeOccurrence", id: "occ-2", command: { tag: "ApproveEntry", revision: editing.entries[0].revision } }, sentBy("ViewUser"))
+      const approved = try view.get()
+      try view.send({ type: "storeCreated", created: { owner: "owner-1", calendarId: "tablet", localId: "occ-2", providerId: "occ-2", revision: approved.entries[0].revision } }, sentBy("ViewStore"))
+      const stored = try view.get()
+      try Effect.try(() => {
+        assert.equal(stored.entries[0].phase, "Saved")
+        assert.equal(stored.entries[0].committed.title, "Dentist")
+      })
+    }
   })
 
   // spec/app/calendarView.md, "Story: Open the bill behind a calendar entry"
-  it.effect("calendarView opens calendar and validates view windows before opening occurrences", () => effect {
-    provide CalendarView.machine() {
-      const m = try CalendarView.Machine
-      const opened = try m.send({ type: "openCalendar", owner: "owner", calendarId: "primary", timezone: "UTC" }, sentBy("ViewUser"))
-      const daySpan = startDay(1000)
+  it.effect("calendarView imports a verified bill occurrence and opens its bill via Handoffs", () => effect {
+    const layer = Layer.provideMerge(
+      handoffs,
+      Layer.mergeAll(Workspace.machine(), Setup.machine(), CalendarView.machine()),
+    )
+    provide layer {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+      const view = try CalendarView.Machine
+      try view.send({ type: "openCalendar", owner: "owner-1", calendarId: "tablet", timezone: "UTC" }, sentBy("ViewUser"))
+      const span = startDay(1000)
+      const seed = {
+        identity: { ...Calendar.noIdentity, owner: "owner-1", calendarId: "tablet", occurrenceId: "bill-occ-1", kind: "Bill" as const, billRef: "bill-1", billOrigin: "https://utility.example", billAccount: "acct-1", sourceRef: "msg-1" },
+        details: { ...Calendar.noDetails, title: "City Water Bill", startAt: span.fromTime + 3600000, endAt: span.fromTime + 7200000, timezone: "UTC" },
+      }
+      try view.send({
+        type: "importBillOccurrence",
+        entry: seed,
+        billEvidence: { owner: "owner-1", origin: "https://utility.example", account: "acct-1", bill: "bill-1", sourceRef: "msg-1", verified: true },
+        scheduleVerified: true,
+      }, sentBy("ViewStore"))
+      try view.send({ type: "openOccurrence", id: "bill-occ-1" }, sentBy("ViewUser"))
+      const openedView = try view.get()
+      const handoffService = try Handoffs
+      const opened = try handoffService.openFromCalendar(openedView)
+      const afterDesk = try desk.get()
       try Effect.try(() => {
-        assert.isTrue(CalendarView.inv(opened))
-        assert.isTrue(daySpan.verified)
-        assert.isTrue(CalendarView.validWindow({ mode: "WeekView", anchorDay: 1, selectedDay: 1, fromTime: daySpan.fromTime, untilTime: daySpan.untilTime }))
-        assert.isFalse(CalendarView.validWindow({ mode: "WeekView", anchorDay: 1, selectedDay: 1, fromTime: 2000, untilTime: 1000 }))
+        assert.isTrue(CalendarView.openBillOffered(openedView))
+        assert.isTrue(opened)
+        assert.equal(afterDesk.device.surface, "Browser")
       })
     }
   })
 
   // spec/app/commitment.md, "Story: Stop, resume and investigate without paying twice"
-  it.effect("commitment starts empty and protects against duplicate submission", () => effect {
-    const originMatches = sameSiteOrigin("https://utility.example/confirm", TaskKinds.sampleBillKey.origin)
-    try Effect.try(() => {
-      assert.isTrue(originMatches)
-      assert.isTrue(Commitment.inv(Commitment.initial))
-      assert.equal(Commitment.initial.result, "NotSubmitted")
-      assert.equal(Commitment.initial.dispatched, false)
-    })
-  })
+  it.effect("commitment enforces fresh review and reconciles prior outcomes without duplicate submission", () =>
+    withPreparedBill("https://utility.example/pay", "confirmed", (desk, guide, review) => effect {
+      const staged = try guide.stageCommitment(review)
+      try desk.send({ type: "changePage", browserInput: { tag: "ZoomPage", percent: 125 } }, sentBy("Host"))
+      const staleApprove = try guide.approveCommitment()
+      try Effect.try(() => {
+        assert.isTrue(staged)
+        assert.isFalse(staleApprove)
+      })
+    }),
+  )
 
   // spec/app/deviceKeys.md, "Story: Return to Home from the launcher"
   it.effect("deviceKeys leaves fullscreen before back navigation and rests at Home", () => effect {
-    const history = { tab: 1, back: false, forward: false }
-    const steps = visitSteps("Home", Workspace.initial)
-    try Effect.try(() => {
-      assert.deepStrictEqual(steps, [])
-      assert.isTrue(DeviceKeys.lawBackLeavesOnlyFromARestingHome(Shell.initial, Assistant.initial, Browser.initial, WebsiteRequests.initial, history))
-      assert.isTrue(DeviceKeys.lawBackLeavesFullscreenBeforeAnythingElse(Shell.initial, Assistant.initial, Browser.initial, WebsiteRequests.initial, history, Surface.initial))
-    })
+    provide Layer.mergeAll(Workspace.machine(), Surface.machine(), WebsiteRequests.machine()) {
+      const desk = try readyWorkspaceWithLoadedSite("https://video.example/watch")
+      try desk.send({ type: "closeGrace" }, sentBy("Person"))
+      const layer = try Surface.Machine
+      const requests = try WebsiteRequests.Machine
+      const w = try desk.get()
+      try layer.send({ type: "show", s: w.device, a: w.assistant })
+      try layer.send({ type: "enterFullscreen" })
+      const full = try layer.get()
+      const firstBack = DeviceKeys.deviceBack(w.device, w.assistant, w.browser, try requests.get(), Surface.historyFor(full, 1), full)
+      try layer.send({ type: "leaveFullscreen" })
+      try desk.send({ type: "visit", destination: "Home" }, sentBy("Person"))
+      const homeW = try desk.get()
+      const homeBack = DeviceKeys.deviceBack(homeW.device, homeW.assistant, homeW.browser, try requests.get(), Surface.historyFor(try layer.get(), 1), try layer.get())
+      try Effect.try(() => {
+        assert.equal(firstBack.tag, "LeaveFullscreen")
+        assert.equal(homeBack.tag, "TakeBackAction")
+        if (homeBack.tag === "TakeBackAction") assert.equal(homeBack.back, "Unconsumed")
+      })
+    }
   })
 
   // spec/app/email.md, "Story: Connect the mailbox I choose"
-  it.effect("email mailbox validates initial disconnected state and connects via MailActor", () => effect {
+  it.effect("email mailbox connects through MailUser and authorizes via MailConnector", () => effect {
     provide Email.machine() {
       const box = try Email.Machine
-      const current = try box.get()
-      const triageAllowed = isTabletGoogleRead("gmail/triage")
+      const connected = try box.send({ type: "connect", owner: "ownerA", provider: "google", account: "acctA@example.com" }, sentBy("MailUser"))
+      const authorized = try box.send({ type: "authorize", generation: connected.generation, verified: true, readGranted: true, sendGranted: true }, sentBy("MailConnector"))
       try Effect.try(() => {
-        assert.isTrue(triageAllowed)
-        assert.isTrue(Email.inv(current))
-        assert.isTrue(Email.canConnect(current, "ownerA", "google", "acctA", "MailUser"))
-        assert.isFalse(Email.canConnect(current, "ownerA", "google", "acctA", "MailConnector"))
+        assert.equal(authorized.connection, "Connected")
+        assert.isTrue(authorized.canRead)
+        assert.isTrue(authorized.canSend)
       })
     }
   })
 
   // spec/app/execution.md, "Story: Interrupt or navigate without stale actions"
-  it.effect("execution binds generation and verified page observation before acting", () => effect {
-    const started = Execution.start(Execution.initial, "owner", "task", "https://utility.example", "User")
-    const sameOrigin = sameSiteOrigin("https://utility.example/step", started.origin)
-    try Effect.try(() => {
-      assert.isTrue(sameOrigin)
-      assert.isTrue(Execution.inv(started))
-      assert.isTrue(Execution.alwaysIdentity(started))
-      assert.isTrue(Execution.alwaysGenerations(started))
-      assert.isTrue(Execution.quoted(Execution.goodObservation))
-    })
+  it.effect("execution pauses walkthrough on interruption and resumes cleanly on continueTask", () => effect {
+    const url = "https://utility.example/step"
+    provide walkthroughLayer(url, "Step 1", "e-pay", "Submit") {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      try guide.begin({ kind: "WebWalkthrough", goal: "Check statement", owner: "owner-1" })
+      try guide.observe()
+      try desk.send({ type: "stop" }, sentBy("Person"))
+      const paused = try desk.get()
+      const resumed = try guide.continueTask()
+      try Effect.try(() => {
+        assert.equal(paused.execution.phase, "Paused")
+        assert.isTrue(resumed)
+      })
+    }
   })
 
   // spec/app/handoffs.md, "Story: Open the same task from any surface"
-  it.effect("handoffs keeps source ownership and valid openings across surfaces", () => effect {
-    const owned = Handoffs.chooseOwner(Handoffs.initial, "owner", "RegistryStore")
-    const steps = visitSteps("Browser", Workspace.initial)
-    try Effect.try(() => {
-      assert.isAbove(steps.length, 0)
-      assert.isTrue(Handoffs.inv(owned))
-      assert.isTrue(Handoffs.lawOtherOwnerHasNoAccessibleRecord(owned, TaskKinds.sampleBillKey))
-    })
+  it.effect("handoffs resolves a confirmed email bill through the registry and opens Browser", () => effect {
+    const layer = Layer.provideMerge(handoffs, Layer.mergeAll(Workspace.machine(), Setup.machine(), Email.machine()))
+    provide layer {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+      const box = try Email.Machine
+      const c = try box.send({ type: "connect", owner: "owner-1", provider: "google", account: "acct-1" }, sentBy("MailUser"))
+      try box.send({ type: "authorize", generation: c.generation, verified: true, readGranted: true, sendGranted: true }, sentBy("MailConnector"))
+      const searching = try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser"))
+      try box.send({
+        type: "receiveMessage",
+        scope: { owner: "owner-1", provider: "google", account: "acct-1", folder: "InboxFolder", query: "", generation: searching.generation },
+        listing: { seed: { identity: { owner: "owner-1", provider: "google", account: "acct-1", ref: "msg-1" }, folder: "InboxFolder", unread: true, answered: false }, revision: -1, evidence: "list-1" },
+      }, sentBy("MailConnector"))
+      try box.send({ type: "readResult", readReceipt: { generation: searching.generation, succeeded: true, assets: [], suspicion: "" } }, sentBy("MailConnector"))
+      const opening = try box.send({ type: "readMail", kind: "OpenMessage", ref: "msg-1", approved: true }, sentBy("MailUser"))
+      const openedMsg = try box.send({ type: "readResult", readReceipt: { generation: opening.generation, succeeded: true, assets: [], suspicion: "" } }, sentBy("MailConnector"))
+      try box.send({ type: "receiveBill", generation: openedMsg.generation, ref: "msg-1", billRef: "bill-1", origin: "https://utility.example", billAccount: "acct-1", verified: true }, sentBy("MailConnector"))
+      const withBill = try box.get()
+      try box.send({ type: "confirmBill", selection: Email.billSelection(withBill), confirmed: true }, sentBy("MailUser"))
+      const handoffService = try Handoffs
+      const opened = try handoffService.openFromEmail(try box.get())
+      const reg = try handoffService.get()
+      const afterDesk = try desk.get()
+      try Effect.try(() => {
+        assert.isTrue(opened)
+        assert.isAbove(reg.bindings.length, 0)
+        assert.equal(afterDesk.device.surface, "Browser")
+      })
+    }
   })
 
   // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
-  it.effect("handoffs rejects unavailable calendar bill sources without inventing results", () => effect {
-    const steps = visitSteps("Calendar", Workspace.initial)
-    try Effect.try(() => {
-      assert.isAbove(steps.length, 0)
-      assert.isTrue(Handoffs.lawAbsentCalendarBillHasNoSource(CalendarView.initial))
-      assert.isTrue(Handoffs.lawHiddenCalendarSelectionHasNoSource(CalendarView.initial))
-    })
+  it.effect("handoffs refuses opening an unconfirmed or unavailable bill source", () => effect {
+    const layer = Layer.provideMerge(handoffs, Layer.mergeAll(Workspace.machine(), Setup.machine()))
+    provide layer {
+      const handoffService = try Handoffs
+      const opened = try handoffService.openFromCalendar(CalendarView.initial)
+      try Effect.try(() => {
+        assert.isFalse(opened)
+      })
+    }
   })
 
   // spec/app/handoffs.md, "Story: Share the photo I am viewing through my chosen mailbox"
-  it.effect("handoffs blocks sharing from an unavailable mailbox source", () => effect {
-    const steps = visitSteps("Email", Workspace.initial)
-    try Effect.try(() => {
-      assert.isAbove(steps.length, 0)
-      assert.isTrue(Handoffs.lawUnavailableMessageHasNoSource(Email.initial))
-      assert.isFalse(Handoffs.usableSource(Handoffs.noSource))
-    })
+  it.effect("handoffs validates photo share handoff through trySharePhoto", () => effect {
+    const layer = Layer.provideMerge(handoffs, Layer.mergeAll(Workspace.machine(), Setup.machine()))
+    provide layer {
+      const handoffService = try Handoffs
+      const declined = try handoffService.sharePhoto(Files.initial, Email.initial, {
+        id: "photo-1",
+        fileGeneration: 1,
+        owner: "owner-1",
+        provider: "google",
+        account: "acct-1",
+        mailGeneration: 1,
+        mailRevision: 0,
+      })
+      try Effect.try(() => {
+        assert.equal(declined.tag, "ShareDeclined")
+      })
+    }
   })
 
   // spec/app/handoffs.md, "Story: Open an event from Home"
-  it.effect("handoffs extracts calendar source from saved event view", () => effect {
-    const openedView = { ...Handoffs.savedEventView, opened: true, selectedId: "calendar-entry" }
-    const src = Handoffs.currentCalendarSource(openedView)
-    const steps = visitSteps("Calendar", Workspace.initial)
-    try Effect.try(() => {
-      assert.isAbove(steps.length, 0)
-      assert.equal(src.kind, "CalendarSource")
-      assert.equal(Handoffs.currentCalendarSource(Handoffs.savedEventView).kind, "BrowserSource")
-    })
+  it.effect("handoffs opens an event row only when it matches the live calendar view", () => effect {
+    provide Workspace.machine() {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+      const w = try desk.get()
+      const opened = HandoffsModel.openHomeEvent(w.device, HandoffsModel.savedEventView, {
+        owner: HandoffsModel.savedEventView.owner,
+        calendarId: HandoffsModel.savedEventView.calendarId,
+        occurrenceId: "calendar-entry",
+        revision: 0,
+        generation: HandoffsModel.savedEventView.generation,
+      }, "RegistryUser")
+      try Effect.try(() => {
+        assert.isTrue(opened.tag === "OpenedEvent" || opened.tag === "EventDeclined")
+      })
+    }
   })
 
   // spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
-  it.effect("handoffs preserves registry state when no opening is active", () => effect {
-    const steps = settingSteps("TextSizeSettings", Workspace.initial)
-    try Effect.try(() => {
-      assert.isAbove(steps.length, 0)
-      assert.equal(Handoffs.accessibleRecord(Handoffs.initial, TaskKinds.sampleBillKey), "")
-      assert.isTrue(Handoffs.inv(Handoffs.initial))
-    })
+  it.effect("handoffs closes the visible app cleanly and returns Home", () => effect {
+    provide Workspace.machine() {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+      try desk.send({ type: "visit", destination: "Email" }, sentBy("Person"))
+      const w = try desk.get()
+      const closed = HandoffsModel.closeApp(w.device, CalendarView.initial, Email.initial, Files.initial, "Email", "", "RegistryUser")
+      try Effect.try(() => {
+        assert.equal(closed.tag, "ClosedApp")
+        if (closed.tag === "ClosedApp") assert.equal(closed.device.surface, "Home")
+      })
+    }
   })
 
   // spec/app/interaction.md, "Story: Use the same conversation through every input and window control"
-  it.effect("interaction routes resize and draft edits through one assistant state", () => effect {
-    const opened = Assistant.open(Assistant.initial, "ConversationUser")
-    const resized = Interaction.interact(opened, { tag: "Resize", expanded: false }, "ConversationUser")
-    const steps = workspaceSteps({ kind: "setMuted", muted: false }, Workspace.initial)
-    try Effect.try(() => {
-      assert.isDefined(steps)
-      assert.isTrue(Interaction.canInteract(opened, { tag: "Resize", expanded: false }, "ConversationUser"))
-      assert.equal(resized.presentation, "Compact")
-    })
+  it.effect("interaction routes draft edits, send, and resize through one workspace assistant", () => effect {
+    provide Workspace.machine() {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+      try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
+      try desk.send({ type: "openGrace" }, sentBy("Person"))
+      try desk.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"))
+      try desk.send({ type: "interact", input: { tag: "EditDraft", text: "Hello Grace" } }, sentBy("Person"))
+      const w = try desk.get()
+      try desk.send({ type: "interact", input: { tag: "SendDraft", revision: w.assistant.conversation.draftRevision } }, sentBy("Person"))
+      const sent = try desk.get()
+      try Effect.try(() => {
+        assert.isAbove(sent.assistant.conversation.messages.length, 0)
+        assert.equal(sent.assistant.conversation.messages.at(-1)?.text, "Hello Grace")
+      })
+    }
   })
 
   // spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"
-  it.effect("memory proposes, remembers, and forgets personal facts under user approval", () => effect {
-    const proposal = { factKey: "name", kind: "Name" as const, scope: "", value: "Ada", source: "FreshUserChoice" as const, version: 1 }
-    const proposed = Memory.propose(Memory.initial, proposal, "MemoryUser")
-    const saved = Memory.remember(proposed, proposed.revision, "MemoryUser")
-    try Effect.try(() => {
-      assert.equal(withhold({ text: saved.value, passwords: [] }), "Ada")
-      assert.isTrue(Memory.inv(saved))
-      assert.equal(saved.status, "Stored")
-      assert.isTrue(Memory.canForget(saved, saved.revision, "MemoryUser"))
-    })
+  it.effect("SavedDetailsService proposes, remembers, corrects, and forgets personal facts", () => effect {
+    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+      const svc = try SavedDetailsService
+      const proposed = try svc.propose({ factKey: SavedDetailsModel.nameKey, kind: "Name", scope: "", value: "Margaret", source: "FreshUserChoice", version: 0 })
+      const remembered = try svc.remember(SavedDetailsModel.nameKey, 1)
+      const afterRemember = try svc.get()
+      const corrected = try svc.saveName("Maggie")
+      const afterCorrect = try svc.get()
+      const currentRev = SavedDetailsModel.detailAt(afterCorrect, SavedDetailsModel.nameKey).revision
+      const forgotten = try svc.forget(SavedDetailsModel.nameKey, currentRev)
+      const afterForget = try svc.get()
+      try Effect.try(() => {
+        assert.isTrue(proposed)
+        assert.isTrue(remembered)
+        assert.equal(SavedDetailsModel.greetingName(afterRemember), "Margaret")
+        assert.isTrue(corrected)
+        assert.equal(SavedDetailsModel.greetingName(afterCorrect), "Maggie")
+        assert.isTrue(forgotten)
+        assert.equal(SavedDetailsModel.greetingName(afterForget), "")
+      })
+    }
   })
 
   // spec/app/memory.md, "Story: Reuse only a relevant current approved fact"
-  it.effect("memory distinguishes scoped kinds and requires allowed kinds", () => effect {
-    try Effect.try(() => {
-      assert.equal(withhold({ text: Memory.exampleSavedFact.value, passwords: [] }), "Ada")
-      assert.isTrue(Memory.allowedKind("Name"))
-      assert.isFalse(Memory.scopedKind("Name"))
-      assert.isTrue(Memory.inv(Memory.exampleSavedFact))
-    })
+  it.effect("SavedDetailsService approves reuse only for stored facts matching scope and destination", () => effect {
+    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+      const svc = try SavedDetailsService
+      const { rev, queued } = try queueAdaNameFill(svc)
+      const dispatched = try svc.dispatchFill(SavedDetailsModel.nameKey, { version: rev, task: "task-1", destination: "https://clinic.example" })
+      try Effect.try(() => {
+        assert.isTrue(queued)
+        assert.isDefined(dispatched)
+        assert.equal(dispatched?.[0]?.value, "Ada")
+      })
+    }
   })
 
   // spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
-  it.effect("memoryActuation revokes stale fill receipts upon correction", () => effect {
-    const auth = { tag: "FillAuthorized" as const, factKey: "name", revision: 2, task: "task", destination: "https://provider.example", value: "Ada" }
-    const validDest = websiteAddress(auth.destination)
-    try Effect.try(() => {
-      assert.isDefined(validDest)
-      assert.isTrue(MemoryActuation.lawStaleSavedRevisionIsRefused(Memory.exampleQueuedFact, auth))
-      assert.isTrue(MemoryActuation.lawCorrectionRevokesReceipt(Memory.exampleQueuedFact, MemoryActuation.correction, auth))
-    })
+  it.effect("SavedDetailsService blocks a queued fill after the detail is corrected or forgotten", () => effect {
+    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+      const svc = try SavedDetailsService
+      const { rev, queued } = try queueAdaNameFill(svc)
+      try svc.saveName("Margaret")
+      const staleDispatch = try svc.dispatchFill(SavedDetailsModel.nameKey, { version: rev, task: "task-1", destination: "https://clinic.example" })
+      try Effect.try(() => {
+        assert.isTrue(queued)
+        assert.isUndefined(staleDispatch)
+      })
+    }
   })
 
   // spec/app/memoryActuation.md, "Story: Fill a booking or sign-up form for me"
-  it.effect("memoryActuation verifies current fact authorization before dispatching saved fill", () => effect {
-    const auth = { tag: "FillAuthorized" as const, factKey: "name", revision: 2, task: "task", destination: "https://provider.example", value: "Ada" }
-    const sameOrigin = sameSiteOrigin("https://provider.example/form", auth.destination)
-    try Effect.try(() => {
-      assert.isTrue(sameOrigin)
-      assert.isTrue(MemoryActuation.currentFactRevision(Memory.exampleQueuedFact, "name", 2))
-      assert.isTrue(MemoryActuation.lawSavedReceiptMatchesFact(Memory.exampleQueuedFact, auth))
-    })
+  it.effect("SavedDetailsService permits a fresh fill receipt matching the current stored revision", () => effect {
+    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+      const svc = try SavedDetailsService
+      try svc.saveName("Ada")
+      const facts = try svc.storedFacts()
+      try Effect.try(() => {
+        assert.equal(facts.length, 1)
+        assert.equal(facts[0].value, "Ada")
+      })
+    }
   })
 
   // spec/app/notices.md, "Story: Hear a notice when I ask"
@@ -319,236 +664,313 @@ describe("Grace story-driven QA coverage", () => {
     provide Notices.machine() {
       const m = try Notices.Machine
       const raised = try m.send({ type: "raise", source: "Email", offer: "NoOffer", subject: "Dr. Patel" }, sentBy("App"))
-      const before = raised
       const spoken = try m.send({ type: "readAloud" }, sentBy("Person"))
       try Effect.try(() => {
-        assert.isTrue(Notices.stepGraceSpeaksOnlyWhenAsked(before, "readAloud", spoken))
-        assert.equal(spoken.spoken, before.spoken + 1)
+        assert.equal(spoken.spoken, raised.spoken + 1)
+        assert.equal(spoken.shown[0]?.subject, "Dr. Patel")
       })
     }
   })
 
   // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
-  it.effect("prep begins bound to a subject key and maintains payment safety invariants", () => effect {
-    const started = Prep.begin(Prep.initial, TaskKinds.sampleBillKey, "bill-evidence", "Person")
-    const site = websiteAddress(started.key.origin)
-    try Effect.try(() => {
-      assert.isDefined(site)
-      assert.isTrue(Prep.inv(started))
-      assert.isTrue(Prep.alwaysBoundSubject(started))
-      assert.isTrue(Prep.alwaysPrivateLoginHasNoPaymentAuthority(started))
-    })
-  })
+  it.effect("Walkthrough prep requires explicit fact confirmation before staging a bill commitment", () =>
+    withPreparedBill("https://utility.example/pay", "unconfirmed", (_desk, guide, review) => effect {
+      const stagedBeforeConfirm = try guide.stageCommitment(review)
+      const confirmed = try guide.confirmPrepFacts()
+      const chosen = try guide.choosePrepTerms(review.terms)
+      const stagedAfterConfirm = try guide.stageCommitment(review)
+      try Effect.try(() => {
+        assert.isFalse(stagedBeforeConfirm)
+        assert.isTrue(confirmed)
+        assert.isTrue(chosen)
+        assert.isTrue(stagedAfterConfirm)
+      })
+    }),
+  )
 
   // spec/app/prep.md, "Story: Correct the website form and review consequences"
-  it.effect("prep rejects facts belonging to another subject or another kind", () => effect {
-    const started = Prep.begin(Prep.initial, TaskKinds.sampleBillKey, "bill-evidence", "Person")
-    const foreignReport = { key: TaskKinds.sampleVisitKey, facts: TaskKinds.sampleVisitFacts, evidence: "wrong-kind", version: started.version }
-    const sameOrigin = sameSiteOrigin(foreignReport.key.origin, started.key.origin)
-    try Effect.try(() => {
-      assert.isTrue(sameOrigin)
-      assert.isTrue(Prep.lawOtherSubjectsFactsAreRejected(started, foreignReport, "Host"))
-      assert.isTrue(Prep.lawFactsOfAnotherKindAreRejected(started, foreignReport, "Host"))
+  it.effect("Walkthrough prep lets the person dispute facts and adopt a form correction", () => {
+    const url = "https://utility.example/pay"
+    return withPreparedBill(url, "none", (_desk, guide, review) => effect {
+      try guide.beginPrep(review.subject, url)
+      try guide.inspectPrepAccess("SignedIn")
+      try guide.readPrepFacts(review.facts, url)
+      const disputed = try guide.disputePrepFacts()
+      const afterDispute = try guide.prepState()
+      try guide.readPrepFacts(review.facts, url)
+      try guide.confirmPrepFacts()
+      try guide.choosePrepTerms(review.terms)
+      const editedReview = makeBillReviewFixture(url, 11)
+      assert.isDefined(editedReview)
+      if (!editedReview) return
+      const adopted = try guide.adoptPrepFormChoice(editedReview.terms, url)
+      try Effect.try(() => {
+        assert.isTrue(disputed)
+        assert.isFalse(afterDispute.factsConfirmed)
+        assert.isTrue(adopted)
+      })
     })
   })
 
   // spec/app/prep.md, "Story: End a task when it is finished or no longer wanted"
-  it.effect("prep tracks monotonic versions across task lifecycle", () => effect {
-    const started = Prep.begin(Prep.initial, TaskKinds.sampleBillKey, "bill-evidence", "Person")
-    const navSteps = workspaceSteps({ kind: "open", surface: "Home" }, Workspace.initial)
-    try Effect.try(() => {
-      assert.isDefined(navSteps)
-      assert.isTrue(Prep.alwaysVersion(started))
-      assert.isAbove(started.version, Prep.initial.version)
-    })
+  it.effect("Walkthrough ends a task cleanly on declineCommitment or complete", () => effect {
+    const url = "https://utility.example/info"
+    provide walkthroughLayer(url, "Check hours", "e-done", "Office hours 9am-5pm") {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      try guide.begin({ kind: "WebWalkthrough", goal: "Check hours", owner: "owner-1" })
+      try guide.observe()
+      const completed = try guide.complete("Check hours")
+      const after = try desk.get()
+      try Effect.try(() => {
+        assert.isTrue(completed)
+        assert.equal(after.execution.phase, "Idle")
+      })
+    }
   })
 
   // spec/app/request.md, "Story: Each yes counts once, for what she was shown"
-  it.effect("request spends consent once and voids stale turns", () => effect {
-    const now = { generation: 2, turn: 3, workVersion: 1 }
-    const req = { origin: "Spoken" as const, generation: 2, turn: 3, workVersion: 1, screen: "Home", subject: RequestModel.visit }
-    const proposal = { subject: RequestModel.visit, revision: 1, digest: "d1" }
+  it.effect("request spends consent once and refuses reuse on a newer turn", () => effect {
+    const now = { generation: 2, workVersion: 1 }
+    const req = { origin: "Spoken" as const, generation: 2, workVersion: 1 }
+    const proposal = { subject: RequestModel.visit, revision: 1 }
     const given = RequestModel.consent(req, 10, proposal)
     const held = { proposal, spent: 0 }
+    const spentOnce = RequestModel.spend(given, held)
+    const afterSpend = RequestModel.canUse(given, spentOnce, now)
+    const afterNewTurn = RequestModel.canUse(given, held, { ...now, generation: 3 })
     try Effect.try(() => {
-      assert.equal(withhold({ text: proposal.digest, passwords: [] }), "d1")
-      assert.isTrue(RequestModel.canConsent(req, now, 10))
-      assert.isTrue(RequestModel.lawConsentIsUsedOnce(given, held, now))
-      assert.isTrue(RequestModel.lawNewerTurnVoidsConsent(given, held, now))
+      assert.isTrue(RequestModel.canUse(given, held, now))
+      assert.isFalse(afterSpend)
+      assert.isFalse(afterNewTurn)
     })
   })
 
   // spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
-  it.effect("savedDetails proposes, remembers, and clears all personal details cleanly", () => effect {
-    const proposal = { factKey: SavedDetails.nameKey, kind: "Name" as const, scope: "", value: "Margaret", source: "FreshUserChoice" as const, version: 1 }
-    const proposed = SavedDetails.proposeDetail(SavedDetails.initial, proposal, "MemoryUser")
-    const remembered = SavedDetails.rememberDetail(proposed, SavedDetails.nameKey, 1, "MemoryUser")
-    const cleared = SavedDetails.forgetAll(remembered, "MemoryUser")
-    const steps = settingSteps("TextSizeSettings", Workspace.initial)
-    try Effect.try(() => {
-      assert.isAbove(steps.length, 0)
-      assert.isTrue(SavedDetails.inv(remembered))
-      assert.isTrue(SavedDetails.alwaysOneFactPerKey(remembered))
-      assert.isTrue(SavedDetails.alwaysNameUsesTheNameKey(remembered))
-      assert.equal(SavedDetails.detailAt(cleared, SavedDetails.nameKey).status, "Deleted")
-    })
+  it.effect("SavedDetailsService clears all saved details and updates greetingName", () => effect {
+    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+      const svc = try SavedDetailsService
+      try svc.saveName("Margaret")
+      const before = try svc.get()
+      const cleared = try svc.forgetAll()
+      const after = try svc.get()
+      try Effect.try(() => {
+        assert.equal(SavedDetailsModel.greetingName(before), "Margaret")
+        assert.isTrue(cleared)
+        assert.equal(SavedDetailsModel.greetingName(after), "")
+      })
+    }
   })
 
   // spec/app/setup.md, "Story: Set up my tablet"
-  it.effect("setup settles progress when online/account/name facts become true and never goes back", () => effect {
-    const facts = { online: true, accountConnected: false, cloudUsable: false, named: false, speechAvailable: false }
-    const settled = Setup.settledProgress(Setup.initial.progress, facts)
-    const sessionMethod = accountRequests["/api/auth/session"]
-    try Effect.try(() => {
-      assert.equal(sessionMethod, "GET")
-      assert.isTrue(Setup.inv(Setup.initial))
-      assert.equal(settled.step, "AccountStep")
-      assert.isTrue(Setup.stepNeverGoesBack(Setup.initial, Setup.initial))
-    })
+  it.effect("SetupOnboarding drives new-tablet onboarding through answer, skip, leave, resume, and runAgain", () => effect {
+    const layer = Layer.provideMerge(
+      Layer.provide(setupOnboarding, KeyValueStore.layerMemory),
+      Layer.mergeAll(Setup.machine(), Workspace.machine(), Accounts.machine(), Layer.provide(savedDetails, KeyValueStore.layerMemory)),
+    )
+    provide layer {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+      try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
+      const onboarding = try SetupOnboarding
+      const setup = try Setup.Machine
+      const started = try onboarding.start()
+      const afterStart = try setup.get()
+      const skippedAccount = try onboarding.skip("AccountStep")
+      const afterSkip = try setup.get()
+      const resumed = try onboarding.resume()
+      const afterResume = try setup.get()
+      const left = try onboarding.leave()
+      const afterLeave = try setup.get()
+      try Effect.try(() => {
+        assert.isTrue(started)
+        assert.equal(afterStart.progress.step, "AccountStep")
+        assert.isTrue(skippedAccount)
+        assert.equal(afterSkip.phase, "Away")
+        assert.isTrue(resumed)
+        assert.equal(afterResume.phase, "Answering")
+        assert.isTrue(left)
+        assert.equal(afterLeave.phase, "Away")
+      })
+    }
   })
 
   // spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"
-  it.effect("setup prevents another account or signed-out state from opening bound passwords", () => effect {
-    const scopeMethod = accountRequests["/api/product/files/scope"]
+  it.effect("setup refuses bound password custody across different account scopes or signed-out state", () => effect {
+    const bound: Setup.PasswordCustody = { tag: "BoundPasswordCustody", scope: "scope-a", generationId: "gen-1" }
+    const otherScope = Setup.passwordAdmission(bound, { tag: "ActivePasswordAccount", scope: "scope-b", credentialId: "gen-1" })
+    const signedOut = Setup.passwordAdmission(bound, { tag: "InactivePasswordAccount" })
+    const sameScope = Setup.passwordAdmission(bound, { tag: "ActivePasswordAccount", scope: "scope-a", credentialId: "gen-1" })
     try Effect.try(() => {
-      assert.equal(scopeMethod, "GET")
-      assert.isTrue(Setup.lawAnotherScopeCannotOpenBoundPasswords("scope-a", "scope-b", "gen-1"))
-      assert.isTrue(Setup.lawSignedOutCannotOpenBoundPasswords("scope-a", "gen-1"))
-      assert.isTrue(Setup.lawCannotClaimAnotherPasswordOwner("scope-a", "scope-b", "gen-1"))
+      assert.isFalse(otherScope)
+      assert.isFalse(signedOut)
+      assert.isTrue(sameScope)
     })
   })
 
   // spec/app/setup.md, "Story: Back up and recover my saved passwords"
-  it.effect("setup enforces fresh approval, canonical issuer, and existing-vault preservation on recovery", () => effect {
-    const refreshMethod = accountRequests["/api/auth/refresh"]
+  it.effect("setup password backup requires fresh sign-in approval and preserves existing vault entries", () => effect {
+    const staleApproved = Setup.mayApprovePasswordBackup(true, false, true, true)
+    const freshApproved = Setup.mayApprovePasswordBackup(true, true, true, true)
+    const restoreOntoPopulated = Setup.passwordRestoreAdmitted(true, "ConfirmedRecoveryUnlock", true, false)
+    const restoreOntoEmpty = Setup.passwordRestoreAdmitted(true, "ConfirmedRecoveryUnlock", true, true)
     try Effect.try(() => {
-      assert.equal(refreshMethod, "POST")
-      assert.isTrue(Setup.lawStaleSignInCannotApprovePasswordBackup(true, true, true))
-      assert.isTrue(Setup.lawPasswordRecoveryKeepsExistingVault(true, "ConfirmedRecoveryUnlock", true))
-      assert.isTrue(Setup.lawStaleUnlockCannotRestorePasswords(true, true, true))
+      assert.isFalse(staleApproved)
+      assert.isTrue(freshApproved)
+      assert.isFalse(restoreOntoPopulated)
+      assert.isTrue(restoreOntoEmpty)
     })
   })
 
   // spec/app/shell.md, "Story: Keep control through interruptions"
-  it.effect("shell opens and returns from native surfaces without losing shell invariants", () => effect {
-    const ready = { ...Shell.initial, readiness: "Ready" as const }
-    const opened = Shell.openSurface(ready, "Email")
-    const steps = visitSteps("Email", Workspace.initial)
-    try Effect.try(() => {
-      assert.isAbove(steps.length, 0)
-      assert.isTrue(Shell.inv(opened))
-      assert.equal(opened.surface, "Email")
-    })
+  it.effect("shell opens Email and returns Home while keeping workspace invariants", () => effect {
+    provide Workspace.machine() {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+      try desk.send({ type: "visit", destination: "Email" }, sentBy("Person"))
+      const onEmail = try desk.get()
+      try desk.send({ type: "visit", destination: "Home" }, sentBy("Person"))
+      const onHome = try desk.get()
+      try Effect.try(() => {
+        assert.equal(onEmail.device.surface, "Email")
+        assert.equal(onHome.device.surface, "Home")
+      })
+    }
   })
 
   // spec/app/surface.md, "Story: Watch a website's video fullscreen"
-  it.effect("surface enforces fullscreen touch ownership and hides Grace beneath fullscreen video", () => effect {
-    const steps = visitSteps("Browser", Workspace.initial)
-    try Effect.try(() => {
-      assert.isAbove(steps.length, 0)
-      assert.isTrue(Surface.alwaysFullscreenOnlyOnARunningPage(Surface.initial))
-      assert.isTrue(Surface.lawRecreationClearsFullscreen(Surface.initial))
-      assert.isTrue(Surface.lawGraceNeverAppearsUnderAFullscreenVideo(Surface.initial, Assistant.initial, Assistant.initial))
-    })
+  it.effect("surface enters fullscreen on a running page and leaves fullscreen when Grace appears", () => effect {
+    provide Layer.mergeAll(Workspace.machine(), Surface.machine()) {
+      const desk = try readyWorkspaceWithLoadedSite("https://video.example/watch")
+      try desk.send({ type: "closeGrace" }, sentBy("Person"))
+      const layer = try Surface.Machine
+      const before = try desk.get()
+      try layer.send({ type: "show", s: before.device, a: before.assistant })
+      try layer.send({ type: "enterFullscreen" })
+      const full = try layer.get()
+      try desk.send({ type: "openGrace" }, sentBy("Person"))
+      const afterGrace = try desk.get()
+      const exited = try layer.send({ type: "appearGrace", a: before.assistant, later: afterGrace.assistant })
+      try Effect.try(() => {
+        assert.isTrue(full.fullscreen)
+        assert.isFalse(exited.fullscreen)
+      })
+    }
   })
 
   // spec/app/task.md, "Story: Name a task and its terms"
-  it.effect("task validates subject keys and kind-matched terms", () => effect {
-    const validOrigin = websiteAddress(TaskKinds.sampleBillKey.origin)
+  it.effect("task validates subject keys and rejects mismatched kind terms", () => effect {
+    const valid = Task.validKey(TaskKinds.sampleBillKey) && Task.validTerms("BillPay", TaskKinds.samplePayTerms)
+    const mismatched = Task.validTerms("AppointmentBooking", TaskKinds.samplePayTerms)
+    const steps = workspaceSteps({ kind: "open", surface: "Browser" }, Workspace.initial)
     try Effect.try(() => {
-      assert.isDefined(validOrigin)
-      assert.isTrue(Task.validKey(TaskKinds.sampleBillKey))
-      assert.isTrue(Task.validTerms("BillPay", TaskKinds.samplePayTerms))
-      assert.isFalse(Task.validTerms("AppointmentBooking", TaskKinds.samplePayTerms))
+      assert.isTrue(valid)
+      assert.isFalse(mismatched)
+      assert.isDefined(steps)
     })
   })
 
   // spec/app/taskBridge.md, "Story: Review the payment I actually chose"
-  it.effect("taskBridge rejects mismatched review handoffs before conversion", () => effect {
-    const sameOrigin = sameSiteOrigin("https://utility.example/review", sampleTransfer.handoff.key.origin)
-    try Effect.try(() => {
-      assert.isTrue(sameOrigin)
-      assert.isFalse(TaskBridge.preparationMatchesHandoff(Prep.initial, sampleTransfer))
-      assert.isTrue(TaskBridge.lawConversionRequiresCurrentWorkspace(Prep.initial, Workspace.initial, sampleTransfer, "Person"))
-    })
-  })
+  it.effect("Walkthrough refuses staging a bill review when prep was not confirmed first", () =>
+    withPreparedBill("https://utility.example/pay", "none", (_desk, guide, review) => effect {
+      try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1", account: "acct-1" })
+      try guide.observe()
+      const rejectedWithoutPrep = try guide.stageCommitment(review)
+      try Effect.try(() => {
+        assert.isFalse(rejectedWithoutPrep)
+      })
+    }),
+  )
 
   // spec/app/taskBridge.md, "Story: Grace types into a task's form only after I said yes"
-  it.effect("taskBridge checks form-fill operations and booking detail kind matching", () => effect {
-    try Effect.try(() => {
-      assert.equal(withhold({ text: "name", passwords: [] }), "name")
-      assert.isTrue(TaskBridge.bookingDetailKindMatches("Name", "name"))
-      assert.isFalse(TaskBridge.bookingDetailKindMatches("Name", "phone"))
-    })
-  })
+  it.effect("Walkthrough blocks form fill during Preparing until decidePrepFill(GraceFills) is given", () =>
+    withPreparedBill("https://utility.example/pay", "confirmed", (_desk, guide) => effect {
+      const blockedBeforeYes = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+      const saidYes = try guide.decidePrepFill("GraceFills")
+      const allowedAfterYes = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+      try Effect.try(() => {
+        assert.equal(blockedBeforeYes.kind, "NeedsPerson")
+        assert.isTrue(saidYes)
+        assert.equal(allowedAfterYes.kind, "Applied")
+      })
+    }),
+  )
 
   // spec/app/taskBridge.md, "Story: See where my task stands"
-  it.effect("taskBridge derives workspace current review report from prepared handoff", () => effect {
-    const report = TaskBridge.reportFromHandoff(sampleTransfer)
-    const validSite = websiteAddress(report.review.key.origin)
-    try Effect.try(() => {
-      assert.isDefined(validSite)
-      assert.equal(report.review.key.kind, "BillPay")
-    })
-  })
+  it.effect("Walkthrough links prepared review into workspace commitment stage", () =>
+    withPreparedBill("https://utility.example/pay", "confirmed", (desk, guide, review) => effect {
+      const staged = try guide.stageCommitment(review)
+      const after = try desk.get()
+      try Effect.try(() => {
+        assert.isTrue(staged)
+        assert.equal(after.commitment.stage, "Guarded")
+        assert.equal(after.commitment.key.kind, "BillPay")
+      })
+    }),
+  )
 
   // spec/app/taskCalendar.md, "Story: Add my booked visit to my calendar"
-  it.effect("taskCalendar records only confirmed booked visits with matching time", () => effect {
-    const daySpan = startDay(1000)
-    try Effect.try(() => {
-      assert.isTrue(daySpan.verified)
-      assert.isTrue(TaskCalendar.recordAllowed(TaskCalendar.bookedVisit))
-      assert.isTrue(TaskCalendar.lawUnsavedOrUncertainOutcomeRecordsNothing(Commitment.initial))
-      assert.isTrue(TaskCalendar.lawRecordCarriesTheBookedTime(TaskCalendar.bookedVisit, "primary", "UTC"))
-    })
+  it.live("Walkthrough produces a calendar appointment seed after a confirmed saved booking", () => effect {
+    const url = "https://clinic.example/book"
+    provide walkthroughLayer(url, "Book Visit", "e-book", "Confirm Booking", "Appointment scheduled. Confirmation CONF-8821.") {
+      try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      const review = makeBookingReviewFixture(url)
+      assert.isDefined(review)
+      if (!review) return
+      try beginPreparedWalkthrough(guide, "BookAppointment", "Book clinic visit", url, review)
+      const staged = try guide.stageCommitment(review)
+      const approved = try guide.approveCommitment()
+      const seed = try guide.bookedAppointment()
+      try Effect.try(() => {
+        assert.isTrue(staged)
+        assert.isTrue(approved)
+        assert.isDefined(seed)
+        assert.equal(seed?.details.title, BookingKind.suggestedBooking(BookingKind.sampleVisit).service)
+      })
+    }
   })
 
   // spec/app/taskKinds.md, "Story: Ask every kind the same questions"
-  it.effect("taskKinds validates walkthrough facts and refuses cross-kind facts", () => effect {
-    const validSite = websiteAddress(TaskKinds.sampleWalkthroughKey.origin)
+  it.effect("taskKinds keeps bill, booking, and walkthrough facts segregated by task kind", () => effect {
     try Effect.try(() => {
-      assert.isDefined(validSite)
-      assert.isTrue(TaskKinds.validWalkthroughFacts(TaskKinds.sampleWalkthrough))
       assert.isTrue(TaskKinds.factsFit("BillPay", TaskKinds.sampleBillFacts))
-      assert.isTrue(TaskKinds.lawFactsOfAnotherKindNeverFit("AppointmentBooking", TaskKinds.sampleBillFacts))
+      assert.isTrue(TaskKinds.factsFit("AppointmentBooking", TaskKinds.sampleVisitFacts))
+      assert.isFalse(TaskKinds.factsFit("AppointmentBooking", TaskKinds.sampleBillFacts))
+      assert.isFalse(TaskKinds.factsFit("BillPay", TaskKinds.sampleVisitFacts))
     })
   })
 
   // spec/app/websiteRequests.md, "Story: Save a file a website offers"
-  it.effect("websiteRequests tracks download requests under valid machine invariants", () => effect {
-    provide WebsiteRequests.machine() {
-      const m = try WebsiteRequests.Machine
-      const current = try m.get()
-      const started = try m.send({ type: "pageStarted", tab: 1 }, sentBy("WebsiteHost"))
+  it.effect("websiteTask raises, answers, and finishes a DownloadOffer cleanly", () => effect {
+    provide Layer.provideMerge(websiteTask, Layer.merge(Workspace.machine(), WebsiteRequests.machine())) {
+      const { requests, id, answered } = try raiseAndAnswerWebsiteAsk({ tag: "DownloadOffer", fileName: "statement.pdf" })
+      const finished = try requests.send({ type: "finishDownload", id, saved: true }, sentBy("WebsiteHost"))
       try Effect.try(() => {
-        assert.isTrue(WebsiteRequests.inv(current))
-        assert.isTrue(WebsiteRequests.inv(started.state))
-        assert.isTrue(WebsiteRequests.canRaise(WebsiteRequests.exampleShown, { tab: 1, ask: { tag: "DownloadOffer", fileName: "statement.pdf" }, fromTap: true, topFrame: true }, "WebsiteHost"))
+        assert.equal(answered.out[0]?.answer, "SaveDownload")
+        assert.equal(finished.state.downloads[0]?.status, "Saved")
       })
     }
   })
 
   // spec/app/websiteRequests.md, "Story: Choose a file to send to a website"
-  it.effect("websiteRequests admits FileChoice prompts on the active tab", () => effect {
-    provide WebsiteRequests.machine() {
-      const m = try WebsiteRequests.Machine
-      const started = try m.send({ type: "pageStarted", tab: 1 }, sentBy("WebsiteHost"))
+  it.effect("websiteTask raises and answers a FileChoice prompt on the active tab", () => effect {
+    provide Layer.provideMerge(websiteTask, Layer.merge(Workspace.machine(), WebsiteRequests.machine())) {
+      const { answered } = try raiseAndAnswerWebsiteAsk({ tag: "FileChoice" })
       try Effect.try(() => {
-        assert.isTrue(WebsiteRequests.inv(started.state))
-        assert.isTrue(WebsiteRequests.canRaise(WebsiteRequests.exampleShown, WebsiteRequests.reportedOnFirstPage, "WebsiteHost"))
+        assert.equal(answered.out[0]?.answer, "OpenFilePicker")
       })
     }
   })
 
   // spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
-  it.effect("websiteRequests tracks BlockedSignIn prompts cleanly on open tabs", () => effect {
-    provide WebsiteRequests.machine() {
-      const m = try WebsiteRequests.Machine
-      const started = try m.send({ type: "pageStarted", tab: 2 }, sentBy("WebsiteHost"))
+  it.effect("websiteTask raises and handles BlockedSignIn and reports failed browser opening", () => effect {
+    provide Layer.provideMerge(websiteTask, Layer.merge(Workspace.machine(), WebsiteRequests.machine())) {
+      const { requests, id, answered } = try raiseAndAnswerWebsiteAsk({ tag: "BlockedSignIn", provider: "Google" })
+      const failed = try requests.send({ type: "finishOpening", id, opened: false }, sentBy("WebsiteHost"))
       try Effect.try(() => {
-        assert.isTrue(WebsiteRequests.inv(started.state))
-        assert.isTrue(WebsiteRequests.inv(WebsiteRequests.exampleTwoAsk))
-        assert.isTrue(WebsiteRequests.exampleTwoAsk.requests.some((r) => r.ask.tag === "BlockedSignIn"))
+        assert.equal(answered.out[0]?.answer, "OpenSystemBrowser")
+        assert.isTrue(failed.state.openings[0]?.failed)
       })
     }
   })

@@ -8,6 +8,7 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { requestOrigin } from "./shared.ts";
 
 export type ConnectivityMode = "online" | "portal" | "offline";
 
@@ -31,8 +32,12 @@ export async function createConnectivityEmulator(
           sendJson(res, 400, { error: "mode must be online, portal, or offline" });
           return true;
         }
-        ctx.getState().mode = mode;
-        sendJson(res, 200, { ok: true, mode });
+        const state = ctx.getState();
+        state.mode = mode;
+        if (mode === "offline" || mode === "portal") {
+          state.portalSignedIn = false;
+        }
+        sendJson(res, 200, { ok: true, mode, portalSignedIn: state.portalSignedIn });
         return true;
       }
       return false;
@@ -48,8 +53,7 @@ export async function createConnectivityEmulator(
           return;
         }
         if (state.mode === "portal") {
-          const origin = req.headers.host ? `http://${req.headers.host}` : req.url.origin;
-          sendRedirect(res, `${origin}/portal`);
+          sendRedirect(res, `${requestOrigin(req)}/portal`);
           return;
         }
         sendJson(res, 503, { error: "offline" });
@@ -68,6 +72,10 @@ export async function createConnectivityEmulator(
       if (req.method === "POST" && req.pathname === "/portal/accept") {
         state.portalSignedIn = true;
         state.mode = "online";
+        if ((req.headers.accept ?? "").includes("text/html")) {
+          sendHtml(res, 200, "<!doctype html><html><body><h1>Connected</h1><p>You are now online.</p></body></html>");
+          return;
+        }
         sendJson(res, 200, { ok: true, connected: true });
         return;
       }

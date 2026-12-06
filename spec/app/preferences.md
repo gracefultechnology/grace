@@ -233,3 +233,14 @@ pure def sometimesChangedWhileSaving(p: Preferences): bool = p.saving == Saving 
 pure def sometimesRevertedWhileSaving(p: Preferences): bool =
   p.saving == Saving and p.session == p.durable and p.session != p.snapshot
 ```
+
+### Preference and display native bridge calls use only GraceRecords and GraceDevice with admitted steps
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceRecordsReadCall: NativeCall = { plugin: "GraceRecords", method: "read", does: "restart", as: senderName(PreferenceStore), platforms: Set(Android), permissions: Set(Filesystem), machine: reflected }
+pure val graceRecordsWriteCall: NativeCall = { plugin: "GraceRecords", method: "write", does: "saved", as: senderName(PreferenceStore), platforms: Set(Android), permissions: Set(Filesystem), machine: reflected }
+pure val graceDeviceGetCall: NativeCall = { plugin: "GraceDevice", method: "getDevice", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceBrightnessCall: NativeCall = { plugin: "GraceDevice", method: "setBrightness", does: "preview", as: senderName(PreferenceUser), platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceVolumeCall: NativeCall = { plugin: "GraceDevice", method: "setVolume", does: "preview", as: senderName(PreferenceUser), platforms: Set(Android), permissions: Set(None), machine: reflected }
+```

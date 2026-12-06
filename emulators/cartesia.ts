@@ -2,6 +2,7 @@ import {
   acceptWebSocket,
   asRecord,
   asString,
+  asStringArray,
   createEmulatorServer,
   createVoiceTranscriptMap,
   createWavFixture,
@@ -11,12 +12,14 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { stripWavHeaderToPcm } from "./shared.ts";
 
 export interface CartesiaEmulatorState {
   ttsCalls: number;
   sttCalls: number;
   wsSessions: number;
   lastTranscript: string | undefined;
+  scriptedTranscripts: string[];
 }
 
 export interface CartesiaEmulatorOptions extends EmulatorOptions {
@@ -42,7 +45,20 @@ export async function createCartesiaEmulator(
       sttCalls: 0,
       wsSessions: 0,
       lastTranscript: undefined,
+      scriptedTranscripts: [],
     }),
+    onControl: (req, res, ctx) => {
+      if (req.method === "POST" && req.pathname === "/__control/transcript") {
+        const body = asRecord(req.body);
+        const list = asStringArray(body?.transcripts);
+        const single = asString(body?.transcript);
+        const queued = list ?? (single ? [single] : []);
+        ctx.getState().scriptedTranscripts = [...queued];
+        sendJson(res, 200, { ok: true, queued: queued.length });
+        return true;
+      }
+      return false;
+    },
     onRequest: (req, res, ctx) => {
       const state = ctx.getState();
       if (req.method === "GET" && req.pathname === "/voices") {
@@ -70,9 +86,10 @@ export async function createCartesiaEmulator(
       if (req.method === "POST" && req.pathname === "/stt") {
         state.sttCalls += 1;
         const tagged = extractWavTranscriptTag(req.rawBytes);
+        const scripted = !tagged ? state.scriptedTranscripts.shift() : undefined;
         const mapped = transcripts.transcribe(req.rawBytes);
         const body = asRecord(req.body);
-        const text = tagged ?? mapped ?? asString(body?.transcript) ?? "Hello Grace";
+        const text = tagged ?? scripted ?? mapped ?? asString(body?.transcript) ?? "Hello Grace";
         state.lastTranscript = text;
         sendJson(res, 200, { text, language: "en", duration: 0.4 });
         return;
@@ -93,17 +110,20 @@ export async function createCartesiaEmulator(
           if (pathname === "/tts/websocket") {
             let contextId = "ctx-1";
             let transcript = "Hello from Grace.";
+            let container = "wav";
             try {
               const parsed = asRecord(JSON.parse(data) as unknown);
               contextId = asString(parsed?.context_id) ?? contextId;
               transcript = asString(parsed?.transcript) ?? transcript;
+              container = asString(asRecord(parsed?.output_format)?.container) ?? "wav";
             } catch {
               transcript = data;
             }
             state.ttsCalls += 1;
             state.lastTranscript = transcript;
             const wav = createWavFixture({ durationMs: 80, sampleRate: 16000, transcriptTag: transcript });
-            ws.sendText(JSON.stringify({ type: "chunk", context_id: contextId, data: wav.toString("base64"), done: false }));
+            const audio = container === "raw" ? stripWavHeaderToPcm(wav) : wav;
+            ws.sendText(JSON.stringify({ type: "chunk", context_id: contextId, data: audio.toString("base64"), done: false }));
             ws.sendText(JSON.stringify({ type: "done", context_id: contextId, done: true }));
             return;
           }
@@ -124,7 +144,9 @@ export async function createCartesiaEmulator(
         },
         onBinary: (data, ws) => {
           state.sttCalls += 1;
-          const text = extractWavTranscriptTag(data) ?? transcripts.transcribe(data) ?? "Hello Grace";
+          const tagged = extractWavTranscriptTag(data);
+          const scripted = !tagged ? state.scriptedTranscripts.shift() : undefined;
+          const text = tagged ?? scripted ?? transcripts.transcribe(data) ?? "Hello Grace";
           state.lastTranscript = text;
           ws.sendText(JSON.stringify({ type: "transcript", is_final: true, text, language: "en" }));
         },

@@ -771,6 +771,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
       case "/api/auth/providers": return respond({ google: false, email: true, sms: false });
       case "/api/v1/billing/limits": return respond(browserBillingSnapshot());
       case "/api/v1/subscriptions/plans": return respond({ plans: [{ key: "plus_monthly" }] });
+      case "/api/v1/voice/speech/consent": return respond({ consented: true });
       case "/api/v1/voice/speech/session": return respond({}, 503);
       case "/api/v1/eliza/google/status": return !statusAvailable ? respond({}, 503) : respond({
         accountId: person.id, provider: "google", side: "owner", mode: "cloud_managed", configured: connected, connected,

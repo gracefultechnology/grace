@@ -9,9 +9,10 @@ import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSy
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { Turn } from "../gen/app__conversation.ts";
-import { type BackAction, backAction, declineChoice } from "../gen/app__deviceKeys.ts";
+import { type BackAction, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
 import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
-import { managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { greetingName } from "../gen/app__savedDetails.ts";
+import { canResume, managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
@@ -32,6 +33,8 @@ import { Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
 import { Settings } from "./Settings.tsx";
+import { SetupOverlay } from "./SetupOverlay.tsx";
+import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
@@ -40,9 +43,12 @@ import {
   RuntimeContext,
   type Runtime,
   canAskGrace,
+  currentPageLayer,
   homeCalendar,
   homeMail,
+  leaveFullscreenPage,
   managedHomeCalendar,
+  useSavedDetails,
   useSavedPasswords,
   managedHomeMail,
   isRuntimePrimed,
@@ -483,12 +489,16 @@ function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClic
   }
 }
 
-// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"
+const selectResumeSetup = (setup: Setup | undefined) => setup !== undefined && canResume(setup);
+
+// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/setup.md, "Story: Set up my tablet"
 function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
   const { current, send, help } = useWorkspaceActions();
   const owner = useSetupSelector(selectOwner);
+  const canResumeSetup = useSetupSelector(selectResumeSetup);
+  const savedDetailsState = useSavedDetails();
   const cards = useHomeCards();
   const readable = useSetupSelector(selectManagedReadable, sameManagedReadable);
   const files = useFilesHome();
@@ -519,6 +529,7 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
   const ours = owner === "Ours";
   const hour = now.getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const savedName = greetingName(savedDetailsState) || undefined;
   const nowMs = now.getTime();
   const weekday = appointmentWeekday(now);
   const day = now.getDate();
@@ -527,11 +538,16 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
 
   return (
     <OverPage className={cn(lifted, "left-1.5")} style={{ bottom: 6, contain: "layout style" }}>
+      {canResumeSetup && (
+        <div className="absolute top-6 right-8 z-10">
+          <Button variant="prominent" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SetupOnboarding, (onboarding) => onboarding.resume()))}>Carry on setting up</Button>
+        </div>
+      )}
       <WithMailboxes ids={accountIds}>{(boxes) => (
         <WithCalendars keys={calKeys}>{(calendars) => (
           <HomeScreen className="inset-0"
             bottomInset={Math.max(0, bottom - 6)}
-            layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} line="Here’s your day"
+            layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} name={savedName} line="Here’s your day"
             calendar={{
               weekday,
               day,
@@ -719,7 +735,14 @@ function Screen() {
       }
       const now = actions.current();
       const requests = website.current();
-      const action = backAction(now.device, now.assistant, now.browser, requests, actions.privateHistory(now.browser.selected));
+      const layer = currentPageLayer(runtime);
+      const outcome = deviceBack(now.device, now.assistant, now.browser, requests, actions.privateHistory(now.browser.selected), layer);
+      if (outcome.tag === "LeaveFullscreen") {
+        event.preventDefault();
+        void leaveFullscreenPage(runtime);
+        return;
+      }
+      const action = outcome.back;
       if (action === "Unconsumed") return;
       event.preventDefault();
       if (action === "PrivatePageBack") return void actions.stepPrivate(now.browser.selected, "HistoryBack");
@@ -752,6 +775,7 @@ function Screen() {
             {!slice.privateSurface && !slice.sleeping && <div ref={setNoticeLayer} className="group/notices contents"><Notices keyboard={keyboard} /></div>}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
             {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace onHeightChange={setGraceHeight} />}
+            {!slice.privateSurface && !slice.sleeping && <SetupOverlay />}
             {!slice.privateSurface && !slice.sleeping && <GraceHandLayer />}
           </PortalContainerProvider></NoticeLayerContext>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}

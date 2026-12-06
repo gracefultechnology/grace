@@ -18,7 +18,7 @@ shows: the toast first, then the banner.
 
 The prototype's messages are all raised here: "Saved to your calendar" and
 "Deleted" with the event's title from the calendar
-(`prototype/Grace Prototype.html:2173–2176`), "Connected to" with the
+(`prototype/index.html:2173–2176`), "Connected to" with the
 network's name from the Wi-Fi page (`:2035`), "The internet isn't connected.
 Tap Wi-Fi to fix it." when the person opens the internet while offline
 (`:2249–2250`), Email's and Files' own messages, and "Back online" and the
@@ -28,7 +28,7 @@ outgoing message in Outbox. Fresh provider reads and sending need a connection. 
 counterpart in this delivery.
 
 The prototype's toast replaces whatever toast was showing
-(`Grace Prototype.html:1825–1826`), so a second message could wipe an Undo
+(`prototype/index.html:1825–1826`), so a second message could wipe an Undo
 the person was reaching for. Here notices queue instead and show one at a
 time.
 

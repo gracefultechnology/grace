@@ -626,10 +626,12 @@ function inferServiceFromHost(hostname: string, pathname: string, ignoreHosts: r
 }
 
 function inferServiceFromEnv(envVar: string): string {
-  const stripped = envVar.replace(
-    /_(?:API_KEY|BASE_URL|API_URL|SECRET_KEY|WEBHOOK_SECRET|ACCESS_TOKEN|BOT_TOKEN)$/,
-    "",
-  );
+  const stripped = envVar
+    .replace(/^(?:VITE|NEXT_PUBLIC|PUBLIC)_/, "")
+    .replace(
+      /_(?:API_KEY|BASE_URL|API_URL|SECRET_KEY|WEBHOOK_SECRET|ACCESS_TOKEN|BOT_TOKEN)$/,
+      "",
+    );
   return normalizeServiceSlug(stripped);
 }
 

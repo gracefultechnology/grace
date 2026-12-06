@@ -21,6 +21,8 @@ export type RefusedSignInDialogProps = {
   onCancel: () => void;
   /** The explanation is showing; it waits on its own tab. */
   open?: boolean;
+  /** When false, renders inline without a full-screen portal scrim so enclosing browser navigation stays reachable. */
+  modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<RefusedSignInLabels>;
   className?: string;
@@ -39,11 +41,12 @@ const defaultLabels: RefusedSignInLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function RefusedSignInDialog({ provider, site, onContinue, onCancel, open = true, labels: words, className }: RefusedSignInDialogProps) {
+export function RefusedSignInDialog({ provider, site, onContinue, onCancel, open = true, modal = true, labels: words, className }: RefusedSignInDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
     <BrowserDialog
       open={open}
+      modal={modal}
       title={labels.title(provider)}
       icon={<LogIn size={28} strokeWidth={2} />}
       onEscape={onCancel}
