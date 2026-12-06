@@ -1018,10 +1018,12 @@ describe("develop external service and Grace Cloud emulators", () => {
     expect(preflight.headers.get("access-control-allow-origin")).toBe(browserOrigin);
     expect(preflight.headers.get("access-control-allow-credentials")).toBe("true");
     expect(preflight.headers.get("vary")).toBe("Origin");
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("x-eliza-account-id");
     expect(preflight.headers.get("access-control-expose-headers")).toContain("ETag");
-    expect(preflight.headers.get("access-control-expose-headers")).toContain("X-Eliza-Admission");
 
-    const health = (await (await fetch(`${base}/api/health`, { headers: ns })).json()) as { readonly ok: boolean; readonly status: string };
+    const healthRes = await fetch(`${base}/api/health`, { headers: { ...ns, origin: browserOrigin } });
+    expect(healthRes.headers.get("access-control-expose-headers")).toContain("X-Eliza-Admission");
+    const health = (await healthRes.json()) as { readonly ok: boolean; readonly status: string };
     expect(health).toMatchObject({ ok: true, status: "ok" });
 
     const assetlinks = (await (await fetch(`${base}/.well-known/assetlinks.json`, { headers: ns })).json()) as readonly {
