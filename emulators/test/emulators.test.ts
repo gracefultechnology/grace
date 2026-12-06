@@ -1,7 +1,15 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { Option, Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { createEmulatorControlClient, createWavFixture, NAMESPACE_HEADER } from "vibestack/emulate";
+import {
+  signAwsSigV4Headers,
+  verifyAuditChain,
+  type ChainedAuditRecord,
+} from "../grace-enclave-schemas.ts";
 import {
   computeStripeSignatureHeader,
   startAllGraceEmulators,
@@ -1021,7 +1029,34 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(places.places[0]?.primaryType).toBe("plumber");
   });
 
-  test("Telnyx, LiveKit WS, AWS KMS/S3, and Grace Cloud Enclave enforce Zone-1 security, auth, Pass 6 routes, and H-DEK crypto-shred", async () => {
+  async function issueEnclaveSession(email = "margaret@example.invalid"): Promise<{ readonly token: string; readonly accountId: string }> {
+    const cloud = emulators.graceCloud.origin;
+    await fetch(`${cloud}/api/auth/email/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const inbox = (await (await fetch(`${cloud}/api/test/inbox/${encodeURIComponent(email)}`)).json()) as {
+      readonly codes: readonly string[];
+    };
+    return (await (
+      await fetch(`${cloud}/api/auth/email/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, code: inbox.codes[0] }),
+      })
+    ).json()) as { readonly token: string; readonly accountId: string };
+  }
+
+  test("env exports VITE_ENCLAVE_API_ORIGIN, APNS_ORIGIN, and FCM_ORIGIN", () => {
+    expect(emulators.env.VITE_ENCLAVE_API_ORIGIN).toBe(emulators.graceEnclave.origin);
+    expect(emulators.env.GRACE_ENCLAVE_ORIGIN).toBe(emulators.graceEnclave.origin);
+    expect(emulators.env.APNS_ORIGIN).toBe(emulators.push.origin);
+    expect(emulators.env.FCM_ORIGIN).toBe(emulators.push.origin);
+    expect("VITE_GRACE_ENCLAVE_ORIGIN" in emulators.env).toBe(false);
+  });
+
+  test("Telnyx, LiveKit WS, and Grace Cloud Enclave enforce Zone-1 security, auth, and exact enclaveSchemas parity", async () => {
     const auth = { authorization: "Bearer emu-telnyx-key", "content-type": "application/json" };
 
     const dial = (await (
@@ -1061,7 +1096,8 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           targetUrl: `${emulators.graceEnclave.origin}/api/product/enclave/concierge/voice/carrier`,
-          payload: { action: "inbound", householdId: "hh-carrier-test" },
+          householdId: "hh-carrier-test",
+          payload: { action: "inbound", inboundKind: "ColdUnmatchedInbound" },
         }),
       })
     ).json()) as { readonly ok: boolean; readonly status: number; readonly body: { readonly rejected: boolean } };
@@ -1069,30 +1105,33 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(webhookRes.status).toBe(200);
     expect(webhookRes.body.rejected).toBe(true);
 
-    const cloud = emulators.graceCloud.origin;
-    await fetch(`${cloud}/api/auth/email/send`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "margaret@example.invalid" }),
-    });
-    const inbox = (await (await fetch(`${cloud}/api/test/inbox/margaret%40example.invalid`)).json()) as { readonly codes: readonly string[] };
-    const session = (await (
-      await fetch(`${cloud}/api/auth/email/verify`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: "margaret@example.invalid", code: inbox.codes[0] }),
-      })
-    ).json()) as { readonly token: string; readonly accountId: string };
+    const unauth = await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/health`);
+    expect(unauth.status).toBe(401);
+    expect(await unauth.json()).toMatchObject({ error: "authentication_required" });
+
+    const session = await issueEnclaveSession();
     const enclaveAuth = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
 
     const liveness = await fetch(`${emulators.graceEnclave.origin}/health`);
     expect(liveness.status).toBe(200);
-    expect(await liveness.json()).toMatchObject({ status: "ok", zone: "zone-1-hipaa-phi-enclave" });
+    expect(await liveness.json()).toMatchObject({ status: "ok", zone: "zone-1-hipaa-phi-enclave", zoneMode: "two-zone-hipaa" });
+
+    const healthRes = await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/health`, { headers: enclaveAuth });
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toMatchObject({
+      status: "ok",
+      zoneMode: "two-zone-hipaa",
+      enclaveHostZone: "zone-1-aws-alb",
+      hdekStatus: "HdekActive",
+      rlsEnforced: true,
+      wormRetentionMinDays: 2190,
+    });
 
     const cfRejected = await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/health`, {
       headers: { ...enclaveAuth, "cf-ray": "abc123-ORD" },
     });
     expect(cfRejected.status).toBe(403);
+    expect(await cfRejected.json()).toMatchObject({ error: "orange_cloud_proxy_forbidden" });
 
     const emergencyGone = await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/emergency/sos`, {
       method: "POST",
@@ -1100,68 +1139,489 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: "{}",
     });
     expect(emergencyGone.status).toBe(404);
+  });
 
-    const circleRes = (await (
-      await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/circle`, {
+  test("Grace Enclave enforces exact Circle, Calling+LiveKit, Benefits, Documents, Vault, and Companion contracts", async () => {
+    const session = await issueEnclaveSession();
+    const seniorHeaders = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+    const caregiverHeaders = { ...seniorHeaders, "x-grace-actor-role": "PrimaryCaregiver" };
+    const helperHeaders = { ...seniorHeaders, "x-grace-actor-role": "CareHelper" };
+    const base = emulators.graceEnclave.origin;
+
+    const circleGet = (await (await fetch(`${base}/api/product/enclave/circle`, { headers: seniorHeaders })).json()) as {
+      readonly carePlan: string;
+      readonly members: readonly { readonly memberId: string }[];
+      readonly state: { readonly carePlan: string };
+    };
+    expect(circleGet.carePlan).toBe("Collaborative");
+    expect(circleGet.members.length).toBeGreaterThanOrEqual(2);
+    expect(circleGet.state.carePlan).toBe("Collaborative");
+
+    const circlePlan = await fetch(`${base}/api/product/enclave/circle`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ action: "changeCarePlan", targetPlan: "Independent" }),
+    });
+    expect(circlePlan.status).toBe(200);
+    expect(await circlePlan.json()).toMatchObject({ carePlan: "Independent" });
+
+    const circleHazard = await fetch(`${base}/api/product/enclave/circle`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ action: "reportHomeHazard", kind: "GasSmell" }),
+    });
+    expect(circleHazard.status).toBe(200);
+    expect(await circleHazard.json()).toMatchObject({ state: { homeHazard: { kind: "GasSmell", open: true } } });
+
+    const inviteRes = (await (
+      await fetch(`${base}/api/product/enclave/circle`, {
         method: "POST",
-        headers: enclaveAuth,
-        body: JSON.stringify({ action: "reportHomeHazard", kind: "GasOrSmoke" }),
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "invite", memberId: "david", name: "David", role: "FamilyMember" }),
       })
-    ).json()) as { readonly state: { readonly homeHazard: { readonly kind: string } }; readonly auditSeq: number };
-    expect(circleRes.state.homeHazard.kind).toBe("GasOrSmoke");
-    expect(circleRes.auditSeq).toBeGreaterThan(0);
+    ).json()) as { readonly inviteToken: string };
+    expect(inviteRes.inviteToken).toMatch(/^inv_/);
+
+    const inviteLookup = await fetch(
+      `${base}/api/product/enclave/companion/pairing/invite?code=${encodeURIComponent(inviteRes.inviteToken)}`,
+    );
+    expect(inviteLookup.status).toBe(200);
+    expect(await inviteLookup.json()).toMatchObject({
+      code: inviteRes.inviteToken,
+      memberId: "david",
+      firstName: "Margaret",
+      status: "InvitedMember",
+    });
+
+    const callingPlace = (await (
+      await fetch(`${base}/api/product/enclave/calling`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ event: { type: "placeCall", callee: "susan", wantsScreen: false } }),
+      })
+    ).json()) as { readonly state: { readonly phase: string }; readonly livekit: { readonly url: string; readonly roomName: string; readonly token: string } };
+    expect(callingPlace.state.phase).toBe("Ringing");
+    expect(callingPlace.livekit.url).toBe(emulators.livekit.origin);
+    expect(callingPlace.livekit.token.split(".")).toHaveLength(3);
 
     const benefitsRes = (await (
-      await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/benefits`, {
+      await fetch(`${base}/api/product/enclave/benefits`, {
         method: "POST",
-        headers: enclaveAuth,
+        headers: seniorHeaders,
         body: JSON.stringify({ action: "prepareCase", caseId: "case-1", programId: "liheap" }),
       })
-    ).json()) as { readonly glance: { readonly caseCount: number } };
+    ).json()) as { readonly householdId: string; readonly glance: { readonly caseCount: number }; readonly nextQuestion: null; readonly state: Record<string, unknown> };
+    expect(benefitsRes.householdId).toBe(session.accountId);
     expect(benefitsRes.glance.caseCount).toBe(1);
+    expect(benefitsRes.nextQuestion).toBeNull();
 
-    const ridesRes = (await (
-      await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/concierge/rides`, {
-        method: "POST",
-        headers: enclaveAuth,
-        body: JSON.stringify({ action: "book", provider: "UberHealth" }),
-      })
-    ).json()) as { readonly vertical: string; readonly result: { readonly ok: boolean } };
-    expect(ridesRes.vertical).toBe("rides");
-    expect(ridesRes.result.ok).toBe(true);
+    const docIngest = await fetch(`${base}/api/product/enclave/documents`, {
+      method: "POST",
+      headers: caregiverHeaders,
+      body: JSON.stringify({
+        documentId: "doc-ins-1",
+        docCategory: "InsuranceCard",
+        visibilityScope: "SeniorAndCaregiver",
+        ciphertextHex: "aabbccdd",
+      }),
+    });
+    expect(docIngest.status).toBe(201);
+    expect(await docIngest.json()).toMatchObject({
+      stored: true,
+      documentId: "doc-ins-1",
+      docCategory: "InsuranceCard",
+      quarantineStatus: "ExtractedUnverified",
+      ciphertextOnly: true,
+    });
 
-    const companionSync = (await (
-      await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/companion/digest`, {
+    const docDeleteBadQuery = await fetch(`${base}/api/product/enclave/documents?id=doc-ins-1`, {
+      method: "DELETE",
+      headers: caregiverHeaders,
+    });
+    expect(docDeleteBadQuery.status).toBe(400);
+
+    const docDeleteOk = await fetch(`${base}/api/product/enclave/documents?documentId=doc-ins-1`, {
+      method: "DELETE",
+      headers: caregiverHeaders,
+    });
+    expect(docDeleteOk.status).toBe(200);
+    expect(await docDeleteOk.json()).toMatchObject({ deleted: true, documentId: "doc-ins-1" });
+
+    const vaultOk = await fetch(`${base}/api/product/enclave/vault/envelopes`, {
+      method: "POST",
+      headers: caregiverHeaders,
+      body: JSON.stringify({
+        itemId: "item-1",
+        origin: "https://water.example.invalid",
+        epoch: 1,
+        dekIvHex: "a".repeat(24),
+        wrappedDekHex: "b".repeat(32),
+        wrappedDekTagHex: "c".repeat(32),
+        itemIvHex: "d".repeat(24),
+        ciphertextHex: "deadbeef",
+        authTagHex: "e".repeat(32),
+      }),
+    });
+    expect(vaultOk.status).toBe(201);
+
+    const sync1 = (await (
+      await fetch(`${base}/api/product/enclave/companion/digest`, {
         method: "POST",
-        headers: enclaveAuth,
-        body: JSON.stringify({ data: { needsYou: 1 } }),
+        headers: caregiverHeaders,
+        body: JSON.stringify({ expectedRevision: 0, data: { needsYou: 1 } }),
       })
     ).json()) as { readonly revision: number; readonly area: string };
-    expect(companionSync.area).toBe("digest");
-    expect(companionSync.revision).toBe(1);
+    expect(sync1).toMatchObject({ area: "digest", revision: 1 });
 
-    await fetch(`${emulators.awsKmsS3.origin}/grace-phi-enclave/households/${encodeURIComponent(session.accountId)}/note.bin`, {
+    const syncConflict = await fetch(`${base}/api/product/enclave/companion/digest`, {
+      method: "POST",
+      headers: caregiverHeaders,
+      body: JSON.stringify({ expectedRevision: 0, data: { needsYou: 2 } }),
+    });
+    expect(syncConflict.status).toBe(409);
+
+    const helperPairingDenied = await fetch(`${base}/api/product/enclave/companion/pairing`, {
+      method: "POST",
+      headers: helperHeaders,
+      body: JSON.stringify({ data: { paired: true } }),
+    });
+    expect(helperPairingDenied.status).toBe(403);
+    expect(await helperPairingDenied.json()).toMatchObject({ error: "forbidden_actor" });
+
+    const pushTokenRes = await fetch(`${base}/api/product/enclave/companion/push-token`, {
+      method: "POST",
+      headers: caregiverHeaders,
+      body: JSON.stringify({ platform: "apns", token: "a".repeat(64), voip: true }),
+    });
+    expect(pushTokenRes.status).toBe(201);
+  });
+
+  test("Grace Enclave rejects invalid shapes with 400 and unauthorized system/observer actors with 403", async () => {
+    const session = await issueEnclaveSession();
+    const seniorHeaders = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+    const agentHeaders = { ...seniorHeaders, "x-grace-actor-role": "ConciergeAgent" };
+    const systemHeaders = { ...seniorHeaders, "x-grace-system-secret": "emu-system-actor-secret" };
+    const base = emulators.graceEnclave.origin;
+
+    const invalidCases: readonly { readonly path: string; readonly body: unknown }[] = [
+      { path: "/api/product/enclave/circle", body: { action: "reportHomeHazard", kind: "GasOrSmoke" } },
+      { path: "/api/product/enclave/circle", body: { action: "changeCarePlan", carePlan: "Together" } },
+      { path: "/api/product/enclave/circle", body: { action: "changeCarePlan", targetPlan: "Together" } },
+      { path: "/api/product/enclave/concierge/rides", body: { action: "book", provider: "UberHealth" } },
+      { path: "/api/product/enclave/concierge/rides", body: { action: "dispatchTrip", id: "r-1" } },
+      { path: "/api/product/enclave/concierge/rides", body: { action: "cancelTrip", id: "r-1" } },
+      { path: "/api/product/enclave/concierge/rides", body: { action: "setupRideService", provider: "UberHealth" } },
+      { path: "/api/product/enclave/concierge/grocery", body: { action: "submitCart", id: "g-1" } },
+      { path: "/api/product/enclave/concierge/bill-pay", body: { action: "approveBill" } },
+      { path: "/api/product/enclave/concierge/bill-pay", body: { action: "declineBill" } },
+      { path: "/api/product/enclave/calling", body: { action: "incomingCall", who: "susan" } },
+      { path: "/api/product/enclave/companion/digest", body: { needsYou: 1 } },
+      { path: "/api/product/enclave/vault/envelopes", body: { password: "plaintext-not-allowed" } },
+      { path: "/api/product/enclave/vault/envelopes", body: { itemId: "i1", ciphertext: "not-hex-schema" } },
+    ];
+    for (const tc of invalidCases) {
+      const res = await fetch(`${base}${tc.path}`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify(tc.body),
+      });
+      expect(res.status, `${tc.path} ${JSON.stringify(tc.body)}`).toBe(400);
+    }
+
+    const claimedSystem = await fetch(`${base}/api/product/enclave/circle`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ action: "closeHomeHazard", by: "EnclaveSystem" }),
+    });
+    expect(claimedSystem.status).toBe(403);
+    expect(await claimedSystem.json()).toMatchObject({ error: "system_actor_forbidden" });
+
+    const forbiddenActorCases: readonly { readonly path: string; readonly headers: Record<string, string>; readonly body: unknown }[] = [
+      {
+        path: "/api/product/enclave/concierge/human-desk",
+        headers: agentHeaders,
+        body: { action: "verifyAgentPosture", agentId: "ag-1", fido2Ok: true, vdiOk: true },
+      },
+      {
+        path: "/api/product/enclave/concierge/human-desk",
+        headers: agentHeaders,
+        body: { action: "grantJitTaskContext" },
+      },
+      {
+        path: "/api/product/enclave/concierge/medications",
+        headers: seniorHeaders,
+        body: { action: "reportPharmacyResponse", medId: "m1", observedCopay: 500, confirmationRef: "rx-1" },
+      },
+      {
+        path: "/api/product/enclave/concierge/bill-pay",
+        headers: seniorHeaders,
+        body: { action: "confirmBillPayment", confirmationRef: "cb-1" },
+      },
+      {
+        path: "/api/product/enclave/concierge/rides",
+        headers: seniorHeaders,
+        body: { action: "assignDriver", id: "r1", firstName: "Sam", carModel: "Camry", plate: "ABC", etaMin: 5 },
+      },
+      {
+        path: "/api/product/enclave/concierge/grocery",
+        headers: seniorHeaders,
+        body: { action: "confirmGroceryOrder", id: "g1", receiptRef: "ord-1", windowEnd: 60 },
+      },
+      {
+        path: "/api/product/enclave/calling",
+        headers: seniorHeaders,
+        body: { action: "syncCircle" },
+      },
+      {
+        path: "/api/product/enclave/concierge/tasks",
+        headers: seniorHeaders,
+        body: { action: "observeProviderOutcome", taskId: "t1", confirmed: true, confirmationRef: "conf-1" },
+      },
+    ];
+    for (const tc of forbiddenActorCases) {
+      const res = await fetch(`${base}${tc.path}`, {
+        method: "POST",
+        headers: tc.headers,
+        body: JSON.stringify(tc.body),
+      });
+      expect(res.status, `forbidden_actor ${tc.path}`).toBe(403);
+      expect(await res.json()).toMatchObject({ error: "forbidden_actor" });
+    }
+
+    const phiAllowed = await fetch(`${base}/api/product/enclave/phi/route`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ endpoint: "AwsRdsPostgres" }),
+    });
+    expect(phiAllowed.status).toBe(200);
+
+    const phiDenied = await fetch(`${base}/api/product/enclave/phi/route`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ endpoint: "CloudflareOrangeProxy" }),
+    });
+    expect(phiDenied.status).toBe(403);
+
+    const zone2Clean = await fetch(`${base}/api/product/enclave/zone2/dispatch`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ vendor: "StripeVendor", payload: { householdId: session.accountId, planCode: "grace_monthly" } }),
+    });
+    expect(zone2Clean.status).toBe(200);
+
+    const zone2Blocked = await fetch(`${base}/api/product/enclave/zone2/dispatch`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ vendor: "StripeVendor", payload: { householdId: session.accountId, planCode: "lisinopril 10mg" } }),
+    });
+    expect(zone2Blocked.status).toBe(422);
+
+    const validP1Calls: readonly { readonly path: string; readonly headers: Record<string, string>; readonly body: unknown }[] = [
+      { path: "/api/product/enclave/concierge/tasks", headers: systemHeaders, body: { action: "observeProviderOutcome", taskId: "t1", confirmed: true, confirmationRef: "ok-1" } },
+      { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "dial", poolDid: "+15135550194", destinationRef: "+15135550100", brandedReason: "Appointment check" } },
+      { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "enterHoldMonitor" } },
+      { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "advanceHoldTick", minutes: 3 } },
+      { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "resumeFromHold" } },
+      { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "bridgeWarmConference", destinationRef: "susan" } },
+      { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "escalateCallToHuman" } },
+      { path: "/api/product/enclave/concierge/home-services", headers: agentHeaders, body: { action: "placeVendorQuoteCall", jobId: "j1", proId: "p1", poolDid: "+15135550194", destinationRef: "+15135550122" } },
+      { path: "/api/product/enclave/concierge/medications", headers: agentHeaders, body: { action: "requestPharmacyRefill", medId: "m1", fulfilment: "Delivery", ivrCall: { poolDid: "+15135550194", pharmacyRef: "+15135550133" } } },
+      { path: "/api/product/enclave/reminders", headers: seniorHeaders, body: { action: "upsert", reminderId: "rem-1", title: "Take evening walk" } },
+      { path: "/api/product/enclave/wellness", headers: seniorHeaders, body: { action: "setQuietHours", active: true } },
+      { path: "/api/product/enclave/device/hardening", headers: seniorHeaders, body: { action: "enroll", platform: "AndroidTablet" } },
+      { path: "/api/product/enclave/compliance/b2b-questionnaire", headers: seniorHeaders, body: { questionnaireId: "q-intake-1", requestedScored: false } },
+    ];
+    for (const tc of validP1Calls) {
+      const res = await fetch(`${base}${tc.path}`, {
+        method: "POST",
+        headers: tc.headers,
+        body: JSON.stringify(tc.body),
+      });
+      expect(res.status, `P1 ${tc.path}`).toBe(200);
+    }
+
+    const scoredBlocked = await fetch(`${base}/api/product/enclave/compliance/b2b-questionnaire`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ questionnaireId: "q-1", requestedScored: true }),
+    });
+    expect(scoredBlocked.status).toBe(422);
+  });
+
+  test("AWS KMS/S3 SigV4, ListObjectsV2/DeleteObjects, Crypto-Shred CLI parity, and Audit Chain CLI verification", async () => {
+    const s3Origin = emulators.awsKmsS3.origin;
+    const unsignedKms = await fetch(`${s3Origin}/`, {
+      method: "POST",
+      headers: { "content-type": "application/x-amz-json-1.1", "x-amz-target": "TrentService.ScheduleKeyDeletion" },
+      body: JSON.stringify({ KeyId: "alias/grace-hdek-test", PendingWindowInDays: 7 }),
+    });
+    expect(unsignedKms.status).toBe(403);
+
+    const kmsUrl = new URL("/", s3Origin);
+    const badKmsBody = JSON.stringify({ KeyId: "alias/grace-hdek-test", PendingWindowInDays: 7, householdId: "hh-bad" });
+    const badKmsRes = await fetch(kmsUrl, {
+      method: "POST",
+      headers: signAwsSigV4Headers({
+        method: "POST",
+        url: kmsUrl,
+        service: "kms",
+        body: badKmsBody,
+        extraHeaders: { "content-type": "application/x-amz-json-1.1", "x-amz-target": "TrentService.ScheduleKeyDeletion" },
+      }),
+      body: badKmsBody,
+    });
+    expect(badKmsRes.status).toBe(400);
+
+    const session = await issueEnclaveSession();
+    const enclaveAuth = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+    const putUrl = new URL(`/grace-phi-enclave/households/${encodeURIComponent(session.accountId)}/note.bin`, s3Origin);
+    const putRes = await fetch(putUrl, {
       method: "PUT",
+      headers: signAwsSigV4Headers({ method: "PUT", url: putUrl, service: "s3", body: "encrypted-phi" }),
       body: "encrypted-phi",
     });
-    const shredRes = (await (
-      await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/privacy/shred`, {
-        method: "POST",
-        headers: enclaveAuth,
-        body: "{}",
-      })
-    ).json()) as { readonly hdekStatus: string; readonly kmsScheduledDeletion: boolean; readonly s3ObjectsPurged: boolean };
-    expect(shredRes.hdekStatus).toBe("Shredded");
-    expect(shredRes.kmsScheduledDeletion).toBe(true);
-    expect(shredRes.s3ObjectsPurged).toBe(true);
+    expect(putRes.status).toBe(200);
+
+    const listUrl = new URL(`/grace-phi-enclave?list-type=2&prefix=${encodeURIComponent(`households/${session.accountId}/`)}`, s3Origin);
+    const listRes = await fetch(listUrl, {
+      method: "GET",
+      headers: signAwsSigV4Headers({ method: "GET", url: listUrl, service: "s3" }),
+    });
+    expect(listRes.status).toBe(200);
+    const listXml = await listRes.text();
+    expect(listXml).toContain("<ListBucketResult");
+    expect(listXml).toContain(`households/${session.accountId}/note.bin`);
+
+    const shredRes = await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/privacy/shred`, {
+      method: "POST",
+      headers: enclaveAuth,
+      body: JSON.stringify({ confirmHouseholdId: session.accountId }),
+    });
+    expect(shredRes.status).toBe(200);
+    const shredJson = (await shredRes.json()) as unknown;
+
+    const cliShredSchema = Schema.Struct({
+      hdekStatus: Schema.Literal("HdekDestroyed"),
+      activePhiStored: Schema.Literal(false),
+      backupsRecoverable: Schema.Literal(false),
+      identityMapPurged: Schema.Literal(true),
+      wormRetentionDays: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2190)),
+      wormAuditPreserved: Schema.Literal(true),
+      auditRecord: Schema.Struct({
+        seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+        entryHashHex: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+      }),
+    });
+    expect(Option.isSome(Schema.decodeUnknownOption(cliShredSchema)(shredJson))).toBe(true);
+
+    const afterListRes = await fetch(listUrl, {
+      method: "GET",
+      headers: signAwsSigV4Headers({ method: "GET", url: listUrl, service: "s3" }),
+    });
+    expect(await afterListRes.text()).toContain("<KeyCount>0</KeyCount>");
 
     const afterShred = await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/circle`, { headers: enclaveAuth });
     expect(afterShred.status).toBe(403);
+    expect(await afterShred.json()).toMatchObject({ error: "household_shredded", hdekStatus: "HdekDestroyed" });
 
-    const auditChain = (await (
-      await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/audit/chain`, { headers: enclaveAuth })
-    ).json()) as { readonly valid: boolean; readonly length: number };
-    expect(auditChain.valid).toBe(true);
-    expect(auditChain.length).toBeGreaterThanOrEqual(5);
+    const auditRes = await fetch(`${emulators.graceEnclave.origin}/api/product/enclave/audit/chain`, { headers: enclaveAuth });
+    expect(auditRes.status).toBe(200);
+    const auditJson = (await auditRes.json()) as {
+      readonly householdId: string;
+      readonly retentionMinDays: number;
+      readonly verification: { readonly ok: boolean; readonly valid: boolean };
+      readonly records: readonly ChainedAuditRecord[];
+    };
+    expect(auditJson.householdId).toBe(session.accountId);
+    expect(auditJson.retentionMinDays).toBeGreaterThanOrEqual(2190);
+    expect(auditJson.verification.ok).toBe(true);
+    expect(auditJson.verification.valid).toBe(true);
+    expect(verifyAuditChain(auditJson.records).ok).toBe(true);
+  });
+
+  test("APNs and FCM push notification emulator validates auth, tokens, and deliveries", async () => {
+    const pushOrigin = emulators.push.origin;
+    const validApnsToken = "a1b2c3d4".repeat(8);
+
+    const apnsOk = await fetch(`${pushOrigin}/3/device/${validApnsToken}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "apns-topic": "technology.graceful.companion.voip", "apns-push-type": "voip" },
+      body: JSON.stringify({ aps: { alert: "Incoming call" } }),
+    });
+    expect(apnsOk.status).toBe(200);
+    expect(apnsOk.headers.get("apns-id")).toMatch(/^[0-9a-f-]{36}$/);
+
+    const apnsBad = await fetch(`${pushOrigin}/3/device/not-hex`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ aps: { alert: "test" } }),
+    });
+    expect(apnsBad.status).toBe(400);
+
+    const apnsGone = await fetch(`${pushOrigin}/3/device/${"deadbeef".repeat(8)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ aps: { alert: "test" } }),
+    });
+    expect(apnsGone.status).toBe(410);
+
+    const fcmUnauth = await fetch(`${pushOrigin}/v1/projects/grace-prod/messages:send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: { token: "fcm-tok-1" } }),
+    });
+    expect(fcmUnauth.status).toBe(401);
+
+    const fcmOk = await fetch(`${pushOrigin}/v1/projects/grace-prod/messages:send`, {
+      method: "POST",
+      headers: { authorization: "Bearer emu-fcm-oauth-token", "content-type": "application/json" },
+      body: JSON.stringify({ message: { token: "fcm-tok-1", data: { eventId: "evt-1" } } }),
+    });
+    expect(fcmOk.status).toBe(200);
+    const fcmJson = (await fcmOk.json()) as { readonly name: string };
+    expect(fcmJson.name).toMatch(/^projects\/grace-prod\/messages\/emu-fcm-/);
+
+    const fcmUnreg = await fetch(`${pushOrigin}/v1/projects/grace-prod/messages:send`, {
+      method: "POST",
+      headers: { authorization: "Bearer emu-fcm-oauth-token", "content-type": "application/json" },
+      body: JSON.stringify({ message: { token: "unregistered-device-1" } }),
+    });
+    expect(fcmUnreg.status).toBe(404);
+  });
+
+  test("enclave emulator schemas stay aligned with apps/cloud/src/enclaveSchemas.ts and manifest has no broken capturesDir", () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../..");
+    const cloudSchemasSource = fs.readFileSync(path.join(repoRoot, "apps/cloud/src/enclaveSchemas.ts"), "utf8");
+    const emuSchemasSource = fs.readFileSync(path.join(repoRoot, "emulators/grace-enclave-schemas.ts"), "utf8");
+    const actionPattern = /action:\s*Schema\.Literal\("([^"]+)"\)/g;
+    const cloudActions = new Set<string>();
+    for (let match = actionPattern.exec(cloudSchemasSource); match !== null; match = actionPattern.exec(cloudSchemasSource)) {
+      if (match[1]) cloudActions.add(match[1]);
+    }
+    expect(cloudActions.size).toBeGreaterThan(50);
+    for (const action of cloudActions) {
+      expect(emuSchemasSource, `Missing enclave action literal "${action}" in emulators/grace-enclave-schemas.ts`).toContain(
+        `Schema.Literal("${action}")`,
+      );
+    }
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "emulators/manifest.json"), "utf8")) as {
+      readonly entries: readonly { readonly service: string; readonly status: string; readonly capturesDir?: string }[];
+    };
+    const services = new Set(manifest.entries.map((e) => e.service));
+    expect(services.has("apns")).toBe(true);
+    expect(services.has("fcm")).toBe(true);
+    expect(services.has("cerebras")).toBe(true);
+    for (const entry of manifest.entries) {
+      if (entry.capturesDir !== undefined) {
+        expect(entry.capturesDir).not.toContain("/tmp/");
+        expect(entry.capturesDir).not.toContain("/var/folders/");
+        expect(entry.capturesDir.startsWith("emulators/captures/")).toBe(true);
+        expect(fs.existsSync(path.join(repoRoot, entry.capturesDir))).toBe(true);
+      }
+      if (entry.status === "verified") {
+        expect(entry.capturesDir).toBeDefined();
+      }
+    }
   });
 });
