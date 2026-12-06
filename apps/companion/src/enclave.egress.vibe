@@ -1,0 +1,22 @@
+// spec/companion/index.md, "Enclave session tokens stay secret behind the Companion's egress sink"
+import { HttpClientRequest } from "effect/http"
+import {
+  Schemas,
+  declassifyEnclaveSessionTokenPresent,
+  declassifyToEnclaveBearerHeader,
+  type SecretEnclaveSessionToken,
+} from "../gen/companion.effect.vibe"
+
+export function parseEnclaveSessionToken(raw: string | undefined): SecretEnclaveSessionToken | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretEnclaveSessionToken)(trimmed))
+  return decoded !== undefined && declassifyEnclaveSessionTokenPresent(decoded) ? decoded : undefined
+}
+
+export function withEnclaveSessionBearer(
+  request: HttpClientRequest.HttpClientRequest,
+  token: SecretEnclaveSessionToken,
+): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.bearerToken(request, declassifyToEnclaveBearerHeader(token))
+}

@@ -11,7 +11,9 @@ import {
 import { Exit } from "effect";
 import { Video } from "lucide-react";
 import {
+  applicationSheetOf,
   approveNeedsFaceId,
+  billSheetOf,
   hireSheetOf,
   orderSheetOf,
   rideSheetOf,
@@ -19,39 +21,48 @@ import {
   spendingLimits,
   type SheetStatus,
 } from "../../gen/companion__servicesHub.ts";
-import type { Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
-import { askOf, priceCeiling, type Services } from "../../gen/concierge__homeServices.ts";
-import type { Rides } from "../../gen/concierge__ridePlanning.ts";
-import { formatCents, type CoSignTarget } from "../companionTypes.ts";
+import { askOf, priceCeiling } from "../../gen/concierge__homeServices.ts";
+import { programOf } from "../../gen/shared__benefits.ts";
+import { formatCents, formatShortMinute, type CoSignTarget } from "../companionTypes.ts";
 import {
+  selectWhole,
   useActionFeedback,
-  useBillCoSignState,
+  useBenefitsSelector,
+  useBillPaySelector,
   useDeliveriesSelector,
   useRidesSelector,
   useSeniorLabel,
   useServicesSelector,
+  useUiMetaState,
 } from "../useCompanion.ts";
 
-const selectRides = (rides: Rides) => rides;
-const selectDeliveries = (deliveries: Deliveries) => deliveries;
-const selectServices = (services: Services) => services;
-
-function sheetStatusText(status: SheetStatus, ref: string, seniorLabel: string): string {
+function sheetStatusText(
+  status: Exclude<SheetStatus, "NoSheet">,
+  ref: string,
+  seniorLabel: string,
+  options: { readonly windowEnd?: number; readonly isApplication?: boolean } = {},
+): string {
   switch (status) {
     case "NeedsYourOk":
       return "Needs your OK";
     case "Sending":
       return "Sending…";
     case "WaitingForHerTap":
-      return `Waiting for ${seniorLabel || "her"} to check out`;
+      return options.isApplication
+        ? `Waiting for ${seniorLabel || "her"} to finish on the agency site`
+        : `Waiting for ${seniorLabel || "her"} to check out`;
     case "Booked":
       return ref ? `Booked · #${ref}` : "Booked";
-    case "Ordered":
-      return ref ? `Ordered · #${ref}` : "Ordered";
+    case "Ordered": {
+      if (options.isApplication) return "Submitted";
+      if (options.windowEnd !== undefined && options.windowEnd > 0) {
+        const start = Math.max(0, options.windowEnd - 120);
+        return `Ordered · arriving ${formatShortMinute(start)}–${formatShortMinute(options.windowEnd)}`;
+      }
+      return "Ordered · arriving 2–4 pm";
+    }
     case "DidntGoThrough":
       return "Didn't go through · Try again";
-    case "NoSheet":
-      return "Updated";
   }
 }
 
@@ -62,10 +73,12 @@ export function CoSignSheet({
   readonly target: CoSignTarget | null;
   readonly onClose: () => void;
 }) {
-  const rides = useRidesSelector(selectRides);
-  const deliveries = useDeliveriesSelector(selectDeliveries);
-  const services = useServicesSelector(selectServices);
-  const billState = useBillCoSignState();
+  const rides = useRidesSelector(selectWhole);
+  const deliveries = useDeliveriesSelector(selectWhole);
+  const services = useServicesSelector(selectWhole);
+  const billPay = useBillPaySelector(selectWhole);
+  const benefits = useBenefitsSelector(selectWhole);
+  const uiMeta = useUiMetaState();
   const seniorLabel = useSeniorLabel();
   const { error, run } = useActionFeedback();
 
@@ -84,6 +97,7 @@ export function CoSignSheet({
       if (Exit.isSuccess(exit)) onClose();
     });
   };
+
   const callHerBtn = (
     <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={callHer}>
       <Video aria-hidden size={18} />
@@ -95,6 +109,7 @@ export function CoSignSheet({
     const ride = rides.rides.find((item) => item.id === target.id);
     if (!ride) return null;
     const status = rideSheetOf(ride);
+    if (status === "NoSheet") return null;
     const totalCents = ride.quote.fareMaxCents + (ride.returnMode === "NoReturn" ? 0 : ride.quote.returnFareCents);
     const needsFaceId = approveNeedsFaceId("ARide", totalCents, limits);
     return (
@@ -120,7 +135,7 @@ export function CoSignSheet({
             approveLabel="Approve"
             declineLabel="Not now"
             pending={status !== "NeedsYourOk"}
-            onApprove={() => runAndClose((shell) => shell.approveRide(ride.id))}
+            onApprove={() => void run((shell) => shell.approveRide(ride.id))}
             onDecline={() => runAndClose((shell) => shell.declineRide(ride.id))}
           />
           {callHerBtn}
@@ -133,6 +148,7 @@ export function CoSignSheet({
     const order = deliveries.orders.find((item) => item.id === target.id);
     if (!order) return null;
     const status = orderSheetOf(order);
+    if (status === "NoSheet") return null;
     const needsFaceId = approveNeedsFaceId("AnOrder", order.totalCents, limits);
     return (
       <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -140,7 +156,7 @@ export function CoSignSheet({
           <DialogTitle>Delivery for {nameForHer}</DialogTitle>
           {error ? <Alert variant="caution">{error}</Alert> : null}
           <SignalBadge tone={status === "Ordered" ? "ok" : status === "NeedsYourOk" ? "warn" : "info"} size="sm">
-            {sheetStatusText(status, order.receiptRef, nameForHer)}
+            {sheetStatusText(status, order.receiptRef, nameForHer, { windowEnd: order.windowEnd })}
           </SignalBadge>
           <ApprovalCard
             category="grocery"
@@ -156,7 +172,7 @@ export function CoSignSheet({
             approveLabel="Approve"
             declineLabel="Not now"
             pending={status !== "NeedsYourOk"}
-            onApprove={() => runAndClose((shell) => shell.approveOrder(order.id))}
+            onApprove={() => void run((shell) => shell.approveOrder(order.id))}
             onDecline={() => runAndClose((shell) => shell.declineOrder(order.id))}
           />
           {callHerBtn}
@@ -172,6 +188,7 @@ export function CoSignSheet({
     const ask = askOf(services, job.id, proId);
     const totalCents = priceCeiling(ask.priceKind, ask.priceCents, ask.priceHiCents);
     const status = hireSheetOf(job);
+    if (status === "NoSheet") return null;
     const needsFaceId = approveNeedsFaceId("AHire", totalCents, limits);
     const showAddress = sheetShowsAddress(job.phase, job.addressReleased);
     return (
@@ -190,13 +207,15 @@ export function CoSignSheet({
             anomalyLabel={needsFaceId ? "Face ID required" : undefined}
             items={[
               { id: "category", label: job.category, amount: formatCents(totalCents) },
-              ...(showAddress ? [{ id: "addr", label: "Home address", amount: "Shared" }] : []),
+              ...(showAddress
+                ? [{ id: "addr", label: "Home address", amount: uiMeta.serviceHomeAddress || "Released to business" }]
+                : []),
             ]}
             privacyNote={showAddress ? "Address shared with the hired business." : "Her address stays private until approved."}
             approveLabel="Approve"
             declineLabel="Not now"
-            pending={status !== "NeedsYourOk" && job.phase !== "PricesReady"}
-            onApprove={() => runAndClose((shell) => shell.approveHire(job.id, proId))}
+            pending={status !== "NeedsYourOk"}
+            onApprove={() => void run((shell) => shell.approveHire(job.id, proId))}
             onDecline={() => runAndClose((shell) => shell.declineHire(job.id))}
           />
           {callHerBtn}
@@ -205,39 +224,79 @@ export function CoSignSheet({
     );
   }
 
-  const bill = billState.bills.find((item) => item.id === target.id);
-  if (!bill) return null;
-  const needsFaceId = limits.askEveryTime || bill.amountCents > limits.servicesCents;
+  if (target.kind === "application") {
+    const benefitCase = benefits.cases.find((item) => item.caseId === target.caseId);
+    if (!benefitCase) return null;
+    const status = applicationSheetOf(benefitCase);
+    if (status === "NoSheet") return null;
+    const program = programOf(benefits, benefitCase.program);
+    const originHost = URL.parse(benefitCase.listedOrigin)?.host ?? (benefitCase.listedOrigin || "the agency site");
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+        <DialogContent closeLabel="Close request sheet">
+          <DialogTitle>Benefits application for {nameForHer}</DialogTitle>
+          {error ? <Alert variant="caution">{error}</Alert> : null}
+          <SignalBadge tone={status === "Ordered" ? "ok" : status === "NeedsYourOk" ? "warn" : "info"} size="sm">
+            {sheetStatusText(status, "", nameForHer, { isApplication: true })}
+          </SignalBadge>
+          <ApprovalCard
+            category="appointment"
+            title={program.plainName || benefitCase.program}
+            vendor={originHost}
+            amount="No fee"
+            items={[
+              { id: "channel", label: "How it's sent", amount: benefitCase.channel },
+              { id: "origin", label: "Agency site", amount: originHost },
+            ]}
+            privacyNote={`Approving lets ${nameForHer} tap Go to ${originHost} on her tablet.`}
+            approveLabel="Approve"
+            declineLabel="Not now"
+            pending={status !== "NeedsYourOk"}
+            onApprove={() => void run((shell) => shell.approveApplication(benefitCase.caseId))}
+            onDecline={() => runAndClose((shell) => shell.declineApplication(benefitCase.caseId))}
+          />
+          {callHerBtn}
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  const billStatus = billSheetOf(billPay);
+  if (billStatus === "NoSheet") return null;
+  const needsFaceId = billPay.askEveryTime || billPay.serverRecord.amountCents > billPay.householdAutoLimitCents;
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent closeLabel="Close request sheet">
         <DialogTitle>Bill for {nameForHer}</DialogTitle>
         {error ? <Alert variant="caution">{error}</Alert> : null}
+        <SignalBadge tone={billStatus === "Booked" ? "ok" : billStatus === "NeedsYourOk" ? "warn" : "info"} size="sm">
+          {sheetStatusText(billStatus, billPay.serverRecord.confirmationRef, nameForHer)}
+        </SignalBadge>
         <ApprovalCard
           category="bill"
-          title={bill.title}
-          vendor={bill.payee}
-          amount={formatCents(bill.amountCents)}
-          anomalyLabel={needsFaceId ? "Face ID required" : undefined}
-          items={[{ id: "due", label: bill.dueLabel, amount: formatCents(bill.amountCents) }]}
+          title={billPay.serverRecord.payeeRef}
+          vendor={billPay.serverRecord.channel === "OnlinePortal" ? "Online portal" : "Checkbook check"}
+          amount={formatCents(billPay.serverRecord.amountCents)}
+          anomalyLabel={billPay.spikeAnomaly ? "More than 25% above usual" : needsFaceId ? "Face ID required" : undefined}
+          items={[
+            {
+              id: "payee",
+              label: billPay.payeeVerified ? "Verified payee" : "New payee",
+              amount: formatCents(billPay.serverRecord.amountCents),
+            },
+          ]}
+          privacyNote={
+            billPay.serverRecord.channel === "OnlinePortal"
+              ? `Approving lets ${nameForHer} tap Submit payment on her tablet.`
+              : "Checkbook sends the check only after your OK."
+          }
           approveLabel="Approve"
           declineLabel="Not now"
-          pending={bill.status !== "NeedsYourOk"}
-          onApprove={() => {
-            void run((shell) => shell.approveBill(bill.id)).then((exit) => {
-              if (Exit.isSuccess(exit)) onClose();
-            });
-          }}
-          onDecline={() => {
-            void run((shell) => shell.declineBill(bill.id)).then((exit) => {
-              if (Exit.isSuccess(exit)) onClose();
-            });
-          }}
+          pending={billStatus !== "NeedsYourOk"}
+          onApprove={() => void run((shell) => shell.approveBill())}
+          onDecline={() => runAndClose((shell) => shell.declineBill())}
         />
-        <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={callHer}>
-          <Video aria-hidden size={18} />
-          Video call {nameForHer}
-        </Button>
+        {callHerBtn}
       </DialogContent>
     </Dialog>
   );

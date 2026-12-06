@@ -4,9 +4,18 @@ import type {
   AuditResultKind,
   CarePlanMode,
 } from "@repo/shared"
-import { Schemas as CompanionSchemas, type ValidGrants } from "../gen/companion.effect.vibe"
-import { NOT_CONNECTED } from "./companionTypes.ts"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import {
+  Schemas as CompanionSchemas,
+  type SecretEnclaveSessionToken,
+  type ValidGrants,
+} from "../gen/companion.effect.vibe"
+import type { Mobility, RideProvider, RiderPhone, ReturnMode, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
+import type { DeliveryKind, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import type { BillCarePlan } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
+import { NOT_CONNECTED, type CaregiverRole, type CompanionAuditRecord } from "./companionTypes.ts"
+import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 
 export error EnclaveRequestError {
   endpoint: string
@@ -37,11 +46,16 @@ schema EnclaveAuditChainBody {
   readonly records: readonly EnclaveAuditRecordBody[]
 }
 
+const CaregiverRoleBody = Schema.Literals(["PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper"])
+
 const EnclaveInviteBody = Schema.Struct({
   code: Schema.String,
   invitedBy: Schema.String,
   firstName: Schema.String,
   grants: CompanionSchemas.ValidGrants,
+  memberId: Schema.optionalKey(Schema.String),
+  role: Schema.optionalKey(CaregiverRoleBody),
+  householdId: Schema.optionalKey(Schema.String),
 })
 
 schema EnclaveMediaReceiptBody {
@@ -72,13 +86,16 @@ schema EnclaveDigestSummaryBody {
   readonly batteryPct: number
 }
 
-export type EnclaveAuditChainRecord = EnclaveAuditRecordBody
+export type EnclaveAuditChainRecord = CompanionAuditRecord
 
 export interface EnclaveInvitePayload {
   readonly code: string
   readonly invitedBy: string
   readonly firstName: string
   readonly grants: ValidGrants
+  readonly memberId?: string
+  readonly role?: CaregiverRole
+  readonly householdId?: string
 }
 
 export type EnclaveMediaReceipt = EnclaveMediaReceiptBody
@@ -89,6 +106,7 @@ export type EnclaveDigestSnapshot = EnclaveDigestSummaryBody
 export interface EnclaveCircleActionPayload {
   readonly action: string
   readonly memberId?: string
+  readonly inviteToken?: string
   readonly name?: string
   readonly role?: string
   readonly targetPlan?: CarePlanMode
@@ -100,72 +118,93 @@ export interface EnclaveCircleActionPayload {
   readonly number?: number
 }
 
-export interface EnclavePairingActionPayload {
-  readonly action: string
-  readonly inviteCode?: string
-  readonly hash?: string
-  readonly granted?: boolean
+export interface EnclaveCompanionSyncPayload {
+  readonly action?: string
+  readonly data: Readonly<Record<string, unknown>>
 }
 
-export interface EnclaveCallingActionPayload {
-  readonly action: string
-  readonly who: string
-  readonly wantsScreen?: boolean
-  readonly person?: string
-  readonly msgKind?: string
-  readonly viewportEpoch?: number
-}
-
-export interface EnclaveCalendarActionPayload {
-  readonly action: string
-  readonly title?: string
-  readonly kind?: string
-  readonly place?: string
-  readonly way?: string
-  readonly graceTells?: boolean
-  readonly reason?: string
-  readonly provider?: string
-  readonly direction?: string
-}
+export type EnclaveCallingPayload =
+  | { readonly action: "syncCircle" }
+  | { readonly event: CallingEvent }
 
 export interface EnclaveDocumentSwitchPayload {
-  readonly docId: string
-  readonly familyCanSee: boolean
-  readonly graceCanUse: boolean
+  readonly action: "updateScopes"
+  readonly documentId: string
+  readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
+  readonly allowAgentContext: boolean
+  readonly allowExternalCall: boolean
+  readonly highSensitivity: boolean
 }
 
-export interface EnclaveNotificationActionPayload {
-  readonly action: string
-  readonly quiet?: boolean
-  readonly on?: boolean
-  readonly eventId?: string
-  readonly occurrenceId?: string
-  readonly dueMin?: number
-  readonly callId?: string
-}
-
-export interface EnclaveMediaActionPayload {
-  readonly action: string
-  readonly kind: string
+export interface EnclaveMediaSyncData {
   readonly id: string
+  readonly kind: string
   readonly title?: string
   readonly url?: string
   readonly durationSec?: number
 }
 
-export interface EnclaveConciergeActionPayload {
+export interface EnclaveMediaSyncPayload {
   readonly action: string
-  readonly id?: string
-  readonly homeId?: string
-  readonly proId?: string
-  readonly revision?: number
-  readonly provider?: string
-  readonly kind?: string
-  readonly capCents?: number
-  readonly askEveryTime?: boolean
-  readonly destination?: string
-  readonly calendarRef?: string
+  readonly data: EnclaveMediaSyncData
 }
+
+export type EnclaveRidePayload =
+  | { readonly action: "setUpRideVendor"; readonly provider: RideProvider }
+  | {
+      readonly action: "configureRides"
+      readonly fareCapCents: number
+      readonly askEveryTime: boolean
+      readonly mobility: Mobility
+      readonly riderPhone: RiderPhone
+    }
+  | {
+      readonly action: "prepareRide"
+      readonly id: string
+      readonly purpose: TripPurpose
+      readonly destination: string
+      readonly calendarRef: string
+      readonly whenMode: WhenMode
+      readonly whenMin: number
+      readonly travelMin: number
+      readonly returnMode: ReturnMode
+      readonly returnAtMin: number
+      readonly driverNote: string
+    }
+  | { readonly action: "askCaregiverToBook" | "declineRide" | "bookRide" | "cancelRide"; readonly id: string }
+  | { readonly action: "triggerReadyToGoHome"; readonly id: string; readonly homeId: string }
+
+export type EnclaveGroceryPayload =
+  | { readonly action: "setUpStore"; readonly kind: DeliveryKind }
+  | {
+      readonly action: "configureGroceryPolicy"
+      readonly spendCapCents: number
+      readonly askEveryTime: boolean
+      readonly policy: SubstitutionPolicy
+    }
+  | { readonly action: "setStaple"; readonly stapleName: string; readonly everyDays: number }
+  | { readonly action: "approveGroceryCart"; readonly id: string; readonly rev: number }
+  | { readonly action: "declineGroceryCart" | "cancelGroceryOrder" | "requestCoSign" | "settleProblem"; readonly id: string }
+
+export type EnclaveHomeServicePayload =
+  | { readonly action: "setUpServices"; readonly homeAddress: string }
+  | { readonly action: "setServiceCap"; readonly serviceCapCents: number; readonly askEveryTime: boolean }
+  | { readonly action: "addTrustedPro"; readonly proId: string }
+  | { readonly action: "approveVendorQuote" | "releaseAddressAndDispatch" | "requestHireCoSign"; readonly jobId: string; readonly proId: string }
+  | { readonly action: "declineVendorQuote" | "markArrived" | "cancelService"; readonly jobId: string }
+  | { readonly action: "completeService"; readonly jobId: string; readonly invoiceRef: string }
+
+export type EnclaveBillPayPayload =
+  | {
+      readonly action: "configureBillPolicy"
+      readonly autoLimitCents: number
+      readonly askEveryTime: boolean
+      readonly carePlan: BillCarePlan
+    }
+  | { readonly action: "caregiverCoSignBill" | "haltBillPayment" | "dispatchPayment" }
+
+export type EnclaveBenefitsActionPayload =
+  | { readonly action: "openAgencySite" | "recordTap" | "withdrawCase"; readonly caseId: string }
 
 export service EnclaveClient {
   static readonly key = "@repo/companion/EnclaveClient"
@@ -175,23 +214,29 @@ export service EnclaveClient {
   fetchCircle(): EnclaveCircleSnapshot!EnclaveRequestError
   syncCircleAction(payload: EnclaveCircleActionPayload): void!EnclaveRequestError
   lookupInvite(code: string): EnclaveInvitePayload!EnclaveRequestError
-  syncPairing(payload: EnclavePairingActionPayload): void!EnclaveRequestError
+  syncPairing(payload: EnclaveCompanionSyncPayload): void!EnclaveRequestError
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
-  syncCalendar(payload: EnclaveCalendarActionPayload): void!EnclaveRequestError
-  syncCalling(payload: EnclaveCallingActionPayload): void!EnclaveRequestError
+  syncCalendar(payload: EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  syncCalling(payload: EnclaveCallingPayload): void!EnclaveRequestError
   syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload): void!EnclaveRequestError
   fetchBenefits(): EnclaveBenefitsSummary!EnclaveRequestError
-  syncNotifications(payload: EnclaveNotificationActionPayload): void!EnclaveRequestError
-  syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
-  syncRide(payload: EnclaveConciergeActionPayload): void!EnclaveRequestError
-  syncDelivery(payload: EnclaveConciergeActionPayload): void!EnclaveRequestError
-  syncHomeService(payload: EnclaveConciergeActionPayload): void!EnclaveRequestError
-  syncBillDecision(payload: EnclaveConciergeActionPayload): void!EnclaveRequestError
+  syncBenefits(payload: EnclaveBenefitsActionPayload): void!EnclaveRequestError
+  syncNotifications(payload: EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  syncMedia(payload: EnclaveMediaSyncPayload): EnclaveMediaReceipt!EnclaveRequestError
+  syncRide(payload: EnclaveRidePayload): void!EnclaveRequestError
+  syncDelivery(payload: EnclaveGroceryPayload): void!EnclaveRequestError
+  syncHomeService(payload: EnclaveHomeServicePayload): void!EnclaveRequestError
+  syncBillDecision(payload: EnclaveBillPayPayload): void!EnclaveRequestError
 }
 
 function configuredEnclaveOrigin(): string {
   const raw = import.meta.env.VITE_ENCLAVE_API_ORIGIN
   return typeof raw === "string" ? raw.trim() : ""
+}
+
+function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
+  const raw = import.meta.env.VITE_ENCLAVE_SESSION_TOKEN
+  return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
 }
 
 type ParsedOrigin =
@@ -242,6 +287,7 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.calling },
   { method: "POST", path: ROUTE_PATHS.documents },
   { method: "GET", path: ROUTE_PATHS.benefits },
+  { method: "POST", path: ROUTE_PATHS.benefits },
   { method: "POST", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "POST", path: ROUTE_PATHS.rides },
@@ -266,6 +312,7 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncCalling: () => reject(ROUTE_PATHS.calling),
     syncDocumentSwitches: () => reject(ROUTE_PATHS.documents),
     fetchBenefits: () => reject(ROUTE_PATHS.benefits),
+    syncBenefits: () => reject(ROUTE_PATHS.benefits),
     syncNotifications: () => reject(ROUTE_PATHS.notifications),
     syncMedia: () => reject(ROUTE_PATHS.media),
     syncRide: () => reject(ROUTE_PATHS.rides),
@@ -275,14 +322,18 @@ function refusingShape(reason: string): EnclaveClient.Shape {
   }
 }
 
-function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
+function makeRemoteEnclaveLayer(
+  origin: string,
+  sessionToken?: SecretEnclaveSessionToken,
+): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
   return Layer.effect(
     EnclaveClient,
     effect {
       const http = try HttpClient.HttpClient
 
       effect function execute(endpoint: string, request: HttpClientRequest.HttpClientRequest) {
-        const prepared = HttpClientRequest.setHeader(request, "accept", "application/json")
+        const withAccept = HttpClientRequest.setHeader(request, "accept", "application/json")
+        const prepared = sessionToken !== undefined ? withEnclaveSessionBearer(withAccept, sessionToken) : withAccept
         const response = timeout(
           Effect.provideService(
             http.execute(prepared),
@@ -362,7 +413,7 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
             throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected invite payload" })
           }
         },
-        effect syncPairing(payload: EnclavePairingActionPayload) {
+        effect syncPairing(payload: EnclaveCompanionSyncPayload) {
           try postJson(ROUTE_PATHS.pairing, payload)
         },
         effect fetchDigest() {
@@ -373,10 +424,10 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
             throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected digest payload" })
           }
         },
-        effect syncCalendar(payload: EnclaveCalendarActionPayload) {
+        effect syncCalendar(payload: EnclaveCompanionSyncPayload) {
           try postJson(ROUTE_PATHS.calendar, payload)
         },
-        effect syncCalling(payload: EnclaveCallingActionPayload) {
+        effect syncCalling(payload: EnclaveCallingPayload) {
           try postJson(ROUTE_PATHS.calling, payload)
         },
         effect syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload) {
@@ -390,26 +441,29 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
             throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected benefits payload" })
           }
         },
-        effect syncNotifications(payload: EnclaveNotificationActionPayload) {
+        effect syncBenefits(payload: EnclaveBenefitsActionPayload) {
+          try postJson(ROUTE_PATHS.benefits, payload)
+        },
+        effect syncNotifications(payload: EnclaveCompanionSyncPayload) {
           try postJson(ROUTE_PATHS.notifications, payload)
         },
-        effect syncMedia(payload: EnclaveMediaActionPayload) {
+        effect syncMedia(payload: EnclaveMediaSyncPayload) {
           const endpoint = ROUTE_PATHS.media
           const response = try postJson(endpoint, payload)
-          const raw = response.json catch effect () => ({ id: payload.id, tabletReported: false })
+          const raw = response.json catch effect () => ({ id: payload.data.id, tabletReported: false })
           const parsed = Schema.decodeUnknownOption(EnclaveMediaReceiptBody)(raw)
-          return Option.isSome(parsed) ? parsed.value : { id: payload.id, tabletReported: false }
+          return Option.isSome(parsed) ? parsed.value : { id: payload.data.id, tabletReported: false }
         },
-        effect syncRide(payload: EnclaveConciergeActionPayload) {
+        effect syncRide(payload: EnclaveRidePayload) {
           try postJson(ROUTE_PATHS.rides, payload)
         },
-        effect syncDelivery(payload: EnclaveConciergeActionPayload) {
+        effect syncDelivery(payload: EnclaveGroceryPayload) {
           try postJson(ROUTE_PATHS.grocery, payload)
         },
-        effect syncHomeService(payload: EnclaveConciergeActionPayload) {
+        effect syncHomeService(payload: EnclaveHomeServicePayload) {
           try postJson(ROUTE_PATHS.homeServices, payload)
         },
-        effect syncBillDecision(payload: EnclaveConciergeActionPayload) {
+        effect syncBillDecision(payload: EnclaveBillPayPayload) {
           try postJson(ROUTE_PATHS.billPay, payload)
         },
       }
@@ -417,18 +471,24 @@ function makeRemoteEnclaveLayer(origin: string): Layer.Layer<EnclaveClient, neve
   )
 }
 
-export function enclaveClientFromHttp(origin: string): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
+export function enclaveClientFromHttp(
+  origin: string,
+  sessionToken?: SecretEnclaveSessionToken,
+): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
   const parsed = parseEnclaveOrigin(origin)
   return match (parsed) {
     when { kind: "unconfigured" }: Layer.succeed(EnclaveClient, refusingShape(NOT_CONNECTED));
     when { kind: "invalid", let reason }: Layer.succeed(EnclaveClient, refusingShape(reason));
-    when { kind: "valid", let origin }: makeRemoteEnclaveLayer(origin);
+    when { kind: "valid", let origin }: makeRemoteEnclaveLayer(origin, sessionToken);
   }
 }
 
-export function enclaveClientLive(origin: string = configuredEnclaveOrigin()): Layer.Layer<EnclaveClient> {
+export function enclaveClientLive(
+  origin: string = configuredEnclaveOrigin(),
+  sessionToken: SecretEnclaveSessionToken | undefined = configuredSessionToken(),
+): Layer.Layer<EnclaveClient> {
   return Layer.provide(
-    enclaveClientFromHttp(origin),
+    enclaveClientFromHttp(origin, sessionToken),
     Layer.provide(
       FetchHttpClient.layer,
       Layer.succeed(FetchHttpClient.RequestInit, {

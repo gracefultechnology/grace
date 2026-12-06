@@ -1,11 +1,13 @@
 // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Pair VoIP wakes with Margaret's incoming call"
 import {
+  alertsSetQuietHours,
   canAlertPushArrived,
   canEndIncomingCall,
   canFetchUnlockedDetail,
   canFireReminderWatch,
   canReminderAnswered,
   canSendVoipCallPush,
+  canSetDeviceUnlocked,
   canSetMissedReminders,
   canSetQuietHours,
   canSetRideUpdates,
@@ -17,65 +19,103 @@ import {
   canConfirmSusanAlert,
   type Machine as CareCircleMachine,
 } from "../../gen/shared__careCircle.effect.vibe"
-import { sentBy } from "../actors.auth.vibe"
+import {
+  companionUserSender,
+  deviceLockHostSender,
+  primaryAlertReceiptSender,
+  pushArrivalSender,
+  verifiedRelayNotifySender,
+} from "../actors.auth.vibe"
+import { NOT_CONNECTED, type CompanionUiMetaState } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
+import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { recordNotificationsReceipt } from "../receipts.vibe"
-import { bridgeCall, ensureAllowed } from "./session.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
+import { ActionRefused, ensureAllowed, type CompanionSession } from "./session.vibe"
 
 export function makeNotificationActions(
+  sessionSvc: CompanionSession.Shape,
   bridge: CompanionNativeBridge,
   notifications: NotificationsMachine.Shape,
   circle: CareCircleMachine.Shape,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
   enclave: EnclaveClient.Shape,
 ) {
+  effect function requireCompanionUser() {
+    const sender = companionUserSender(try sessionSvc.get())
+    if (sender === undefined) throw new ActionRefused({ reason: NOT_CONNECTED })
+    return sender
+  }
+
   return {
     effect setQuietHours(quiet: boolean) {
+      const by = try requireCompanionUser()
       try ensureAllowed(
-        canSetQuietHours(try notifications.get(), quiet, "CompanionUser"),
+        canSetQuietHours(try notifications.get(), quiet, by),
         quiet ? "Quiet hours are already on." : "Quiet hours are already off.",
       )
-      const set = try bridgeCall("GraceAlerts", () => bridge.alerts.setQuietHours({ active: quiet }))
+      const set = try invokeNativeCall(alertsSetQuietHours, () => bridge.alerts.setQuietHours({ active: quiet }))
       try ensureAllowed(set.active === quiet, "Quiet hours couldn't be changed on this device.")
-      try notifications.send({ type: "setQuietHours", quiet }, sentBy("CompanionUser"))
+      try enclave.syncNotifications({ action: "setQuietHours", data: { quiet } })
+      try notifications.send({ type: "setQuietHours", quiet }, by)
     },
     effect setMissedReminders(on: boolean) {
+      const by = try requireCompanionUser()
       try ensureAllowed(
-        canSetMissedReminders(try notifications.get(), on, "CompanionUser"),
+        canSetMissedReminders(try notifications.get(), on, by),
         on ? "Missed reminder alerts are already on." : "Missed reminder alerts are already off.",
       )
-      try enclave.syncNotifications({ action: "setMissedReminders", on })
-      try notifications.send({ type: "setMissedReminders", on }, sentBy("CompanionUser"))
+      try enclave.syncNotifications({ action: "setMissedReminders", data: { on } })
+      try notifications.send({ type: "setMissedReminders", on }, by)
     },
     effect setRideUpdates(on: boolean) {
+      const by = try requireCompanionUser()
       try ensureAllowed(
-        canSetRideUpdates(try notifications.get(), on, "CompanionUser"),
+        canSetRideUpdates(try notifications.get(), on, by),
         on ? "Ride and delivery alerts are already on." : "Ride and delivery alerts are already off.",
       )
-      try enclave.syncNotifications({ action: "setRideUpdates", on })
-      try notifications.send({ type: "setRideUpdates", on }, sentBy("CompanionUser"))
+      try enclave.syncNotifications({ action: "setRideUpdates", data: { on } })
+      try notifications.send({ type: "setRideUpdates", on }, by)
+    },
+    effect setDeviceUnlocked(unlocked: boolean) {
+      const by = deviceLockHostSender({ source: "DeviceLockHost", unlocked })
+      if (by === undefined) throw new ActionRefused({ reason: "Lock state could not be verified." })
+      try ensureAllowed(
+        canSetDeviceUnlocked(try notifications.get(), unlocked, by),
+        unlocked ? "Device is already unlocked." : "Device is already locked.",
+      )
+      try notifications.send({ type: "setDeviceUnlocked", unlocked }, by)
+      if (!unlocked) {
+        try sync(() => uiMetaStore.update((meta) => ({ ...meta, unlockedAlertDetail: undefined })))
+      }
     },
     effect confirmAlertPushArrived(eventId: string) {
       const trimmed = eventId.trim()
+      const by = pushArrivalSender({ source: "PushArrival", eventId: trimmed })
+      if (by === undefined) throw new ActionRefused({ reason: "No matching alert push is waiting for a receipt." })
       try ensureAllowed(
-        canAlertPushArrived(try notifications.get(), trimmed, "PushArrival"),
+        canAlertPushArrived(try notifications.get(), trimmed, by),
         "No matching alert push is waiting for a receipt.",
       )
-      const step = try notifications.send({ type: "alertPushArrived", eventId: trimmed }, sentBy("PushArrival"))
+      const step = try notifications.send({ type: "alertPushArrived", eventId: trimmed }, by)
       try recordNotificationsReceipt("confirm-alert-arrival", step)
-      for (const eff of step.out) {
-        if (eff.tag === "ConfirmToCircle") {
-          const currentCircle = try circle.get()
-          if (canConfirmSusanAlert(currentCircle, eff.concern, eff.number, "PrimaryCaregiver")) {
-            try enclave.syncCircleAction({
-              action: "confirmSusanAlert",
-              concern: eff.concern,
-              number: eff.number,
-            })
-            try circle.send(
-              { type: "confirmSusanAlert", concern: eff.concern, number: eff.number },
-              sentBy("PrimaryCaregiver"),
-            )
+      const primary = primaryAlertReceiptSender(try sessionSvc.get())
+      if (primary !== undefined) {
+        for (const eff of step.out) {
+          if (eff.tag === "ConfirmToCircle") {
+            const currentCircle = try circle.get()
+            if (canConfirmSusanAlert(currentCircle, eff.concern, eff.number, primary)) {
+              try enclave.syncCircleAction({
+                action: "confirmSusanAlert",
+                concern: eff.concern,
+                number: eff.number,
+              })
+              try circle.send(
+                { type: "confirmSusanAlert", concern: eff.concern, number: eff.number },
+                primary,
+              )
+            }
           }
         }
       }
@@ -83,57 +123,77 @@ export function makeNotificationActions(
     },
     effect watchReminder(occurrenceId: string, dueMin: number) {
       const trimmed = occurrenceId.trim()
+      const by = verifiedRelayNotifySender({ source: "EnclaveNotifier", verifiedByEnclave: true })
+      if (by === undefined) throw new ActionRefused({ reason: "Reminder watch could not be verified." })
       try ensureAllowed(
-        canWatchReminder(try notifications.get(), trimmed, dueMin, "EnclaveNotifier"),
+        canWatchReminder(try notifications.get(), trimmed, dueMin, by),
         "That reminder is already being watched.",
       )
-      try enclave.syncNotifications({ action: "watchReminder", occurrenceId: trimmed, dueMin })
-      try notifications.send({ type: "watchReminder", occurrenceId: trimmed, dueMin }, sentBy("EnclaveNotifier"))
+      try enclave.syncNotifications({ action: "watchReminder", data: { occurrenceId: trimmed, dueMin } })
+      try notifications.send({ type: "watchReminder", occurrenceId: trimmed, dueMin }, by)
     },
     effect markReminderAnswered(occurrenceId: string) {
       const trimmed = occurrenceId.trim()
+      const by = verifiedRelayNotifySender({ source: "TabletReporter", verifiedByEnclave: true })
+      if (by === undefined) throw new ActionRefused({ reason: "Reminder answer could not be verified." })
       try ensureAllowed(
-        canReminderAnswered(try notifications.get(), trimmed, "TabletReporter"),
+        canReminderAnswered(try notifications.get(), trimmed, by),
         "That reminder has already been answered.",
       )
-      try notifications.send({ type: "reminderAnswered", occurrenceId: trimmed }, sentBy("TabletReporter"))
+      try notifications.send({ type: "reminderAnswered", occurrenceId: trimmed }, by)
     },
     effect fireReminderWatch(occurrenceId: string) {
       const trimmed = occurrenceId.trim()
+      const by = verifiedRelayNotifySender({ source: "ServerClock", verifiedByEnclave: true })
+      if (by === undefined) throw new ActionRefused({ reason: "Reminder watch trigger could not be verified." })
       try ensureAllowed(
-        canFireReminderWatch(try notifications.get(), trimmed, "ServerClock"),
+        canFireReminderWatch(try notifications.get(), trimmed, by),
         "That reminder watch isn't due yet.",
       )
-      return try notifications.send({ type: "fireReminderWatch", occurrenceId: trimmed }, sentBy("ServerClock"))
+      return try notifications.send({ type: "fireReminderWatch", occurrenceId: trimmed }, by)
     },
     effect sendVoipCallPush(eventId: string, callId: string) {
       const trimmedEvent = eventId.trim()
       const trimmedCall = callId.trim()
-      if (canStartIncomingCall(try notifications.get(), trimmedCall, "CallSignaler")) {
-        try notifications.send({ type: "startIncomingCall", callId: trimmedCall }, sentBy("CallSignaler"))
+      const by = verifiedRelayNotifySender({ source: "CallSignaler", verifiedByEnclave: true })
+      if (by === undefined) throw new ActionRefused({ reason: "Incoming call wake could not be verified." })
+      if (canStartIncomingCall(try notifications.get(), trimmedCall, by)) {
+        try notifications.send({ type: "startIncomingCall", callId: trimmedCall }, by)
       }
       try ensureAllowed(
-        canSendVoipCallPush(try notifications.get(), trimmedEvent, trimmedCall, "CallSignaler"),
+        canSendVoipCallPush(try notifications.get(), trimmedEvent, trimmedCall, by),
         "No active incoming call matches that wake.",
       )
-      try enclave.syncNotifications({ action: "sendVoipCallPush", eventId: trimmedEvent, callId: trimmedCall })
+      try enclave.syncNotifications({
+        action: "sendVoipCallPush",
+        data: { eventId: trimmedEvent, callId: trimmedCall },
+      })
       const proven = try notifications.send(
         { type: "sendVoipCallPush", eventId: trimmedEvent, callId: trimmedCall },
-        sentBy("CallSignaler"),
+        by,
       )
       try recordNotificationsReceipt("dispatch-voip-push", proven)
       return proven
     },
     effect endVoipIncomingCall() {
-      try ensureAllowed(canEndIncomingCall(try notifications.get(), "CallSignaler"), "No incoming call is ringing.")
-      try notifications.send({ type: "endIncomingCall" }, sentBy("CallSignaler"))
+      const by = verifiedRelayNotifySender({ source: "CallSignaler", verifiedByEnclave: true })
+      if (by === undefined) throw new ActionRefused({ reason: "No incoming call is ringing." })
+      try ensureAllowed(canEndIncomingCall(try notifications.get(), by), "No incoming call is ringing.")
+      try notifications.send({ type: "endIncomingCall" }, by)
     },
     effect fetchUnlockedNotificationDetail() {
+      const by = try requireCompanionUser()
       try ensureAllowed(
-        canFetchUnlockedDetail(try notifications.get(), "CompanionUser"),
+        canFetchUnlockedDetail(try notifications.get(), by),
         "Unlock your phone to view alert details.",
       )
-      try notifications.send({ type: "fetchUnlockedDetail" }, sentBy("CompanionUser"))
+      const digest = try enclave.fetchDigest()
+      try notifications.send({ type: "fetchUnlockedDetail" }, by)
+      const detail = digest.seniorName
+        ? `${digest.seniorName}: ${digest.online ? "tablet online" : "tablet offline"}`
+        : "Household alert details loaded"
+      try sync(() => uiMetaStore.update((meta) => ({ ...meta, unlockedAlertDetail: detail })))
+      return detail
     },
   }
 }

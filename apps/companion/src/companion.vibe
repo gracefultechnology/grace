@@ -1,15 +1,71 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
-import { Machine as PairingMachine, machine as pairingMachine } from "../gen/companion.effect.vibe"
-import { Machine as NotificationsMachine, machine as notificationsMachine } from "../gen/companion__notifications.effect.vibe"
-import { Machine as SharedCalendarMachine, machine as sharedCalendarMachine } from "../gen/companion__sharedCalendar.effect.vibe"
-import { Machine as TodayDigestMachine, machine as todayDigestMachine } from "../gen/companion__todayDigest.effect.vibe"
-import { Machine as VaultManagerMachine, machine as vaultManagerMachine } from "../gen/companion__vaultManager.effect.vibe"
-import { Machine as DeliveriesMachine, machine as deliveriesMachine } from "../gen/concierge__groceryAndErrands.effect.vibe"
-import { Machine as ServicesMachine, machine as servicesMachine } from "../gen/concierge__homeServices.effect.vibe"
-import { Machine as RidesMachine, machine as ridesMachine } from "../gen/concierge__ridePlanning.effect.vibe"
-import { Machine as CallingMachine, machine as callingMachine } from "../gen/shared__calling.effect.vibe"
-import { Machine as CareCircleMachine, machine as careCircleMachine } from "../gen/shared__careCircle.effect.vibe"
-import type { CompanionBillState, CompanionMediaState, HouseholdSession } from "./companionTypes.ts"
+import {
+  Machine as PairingMachine,
+  initial as pairingInitial,
+  machineOver as pairingMachineOver,
+} from "../gen/companion.effect.vibe"
+import {
+  Machine as NotificationsMachine,
+  initial as notificationsInitial,
+  machineOver as notificationsMachineOver,
+} from "../gen/companion__notifications.effect.vibe"
+import {
+  Machine as SharedCalendarMachine,
+  initial as calendarInitial,
+  machineOver as sharedCalendarMachineOver,
+} from "../gen/companion__sharedCalendar.effect.vibe"
+import {
+  Machine as TodayDigestMachine,
+  initial as todayInitial,
+  machineOver as todayDigestMachineOver,
+} from "../gen/companion__todayDigest.effect.vibe"
+import {
+  Machine as VaultManagerMachine,
+  initial as vaultInitial,
+  machineOver as vaultManagerMachineOver,
+} from "../gen/companion__vaultManager.effect.vibe"
+import {
+  Machine as BillPayMachine,
+  initial as billPayInitial,
+  machineOver as billPayMachineOver,
+} from "../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  Machine as DeliveriesMachine,
+  initial as deliveriesInitial,
+  machineOver as deliveriesMachineOver,
+} from "../gen/concierge__groceryAndErrands.effect.vibe"
+import {
+  Machine as ServicesMachine,
+  initial as servicesInitial,
+  machineOver as servicesMachineOver,
+} from "../gen/concierge__homeServices.effect.vibe"
+import {
+  Machine as RidesMachine,
+  initial as ridesInitial,
+  machineOver as ridesMachineOver,
+} from "../gen/concierge__ridePlanning.effect.vibe"
+import {
+  Machine as BenefitsMachine,
+  initial as benefitsInitial,
+  machineOver as benefitsMachineOver,
+} from "../gen/shared__benefits.effect.vibe"
+import {
+  Machine as CallingMachine,
+  initial as callingInitial,
+  machineOver as callingMachineOver,
+} from "../gen/shared__calling.effect.vibe"
+import {
+  Machine as CareCircleMachine,
+  initial as circleInitial,
+  machineOver as careCircleMachineOver,
+} from "../gen/shared__careCircle.effect.vibe"
+import {
+  INITIAL_UI_META,
+  type CompanionActivityLogState,
+  type CompanionMediaState,
+  type CompanionUiMetaState,
+  type HouseholdSession,
+} from "./companionTypes.ts"
 import { makeCalendarActions } from "./domains/calendar.vibe"
 import { makeCallingActions } from "./domains/calling.vibe"
 import { makeCircleActions } from "./domains/circle.vibe"
@@ -17,12 +73,21 @@ import { makeDocumentActions } from "./domains/documents.vibe"
 import { MediaShareStore, makeMediaActions } from "./domains/media.vibe"
 import { makeNotificationActions } from "./domains/notifications.vibe"
 import { makePairingActions } from "./domains/pairing.vibe"
-import { createReactiveStore } from "./domains/reactiveStore.ts"
-import { BillCoSignStore, makeServicesHubActions } from "./domains/servicesHub.vibe"
-import { CompanionSession } from "./domains/session.vibe"
-import { makeVaultActions } from "./domains/vault.vibe"
+import { createReactiveStore, type ReactiveStore } from "./domains/reactiveStore.ts"
+import { makeServicesHubActions } from "./domains/servicesHub.vibe"
+import {
+  CompanionSession,
+  HouseholdResetter,
+  companionSessionLive,
+} from "./domains/session.vibe"
+import { ActivityLogStore, makeVaultActions } from "./domains/vault.vibe"
 import { EnclaveClient, enclaveClientLive } from "./enclaveClient.vibe"
 import { createCompanionNativeBridge, type CompanionNativeBridge } from "./nativePlugins.ts"
+
+export service UiMetaStore {
+  static readonly key = "@repo/companion/UiMetaStore"
+  readonly store: ReactiveStore<CompanionUiMetaState>
+}
 
 export interface CompanionOptions {
   readonly bridge?: CompanionNativeBridge
@@ -47,11 +112,29 @@ export service CompanionShell: CompanionActions {
   static readonly key = "@repo/companion/CompanionShell"
 }
 
+effect function makeResettable<S, M extends { readonly changes: Stream.Stream<S> }>(
+  initial: S,
+  build: (load: () => S!!, keep: (next: S) => void!!) => M!!,
+  resets: Array<() => void!!>,
+): M!! {
+  const ref = try SubscriptionRef.make<S>(initial)
+  const machine = try build(
+    () => SubscriptionRef.get(ref),
+    (next) => SubscriptionRef.set(ref, next),
+  )
+  resets.push(() => SubscriptionRef.set(ref, initial))
+  return {
+    ...machine,
+    changes: SubscriptionRef.changes(ref),
+  }
+}
+
 const companionShellLive = (bridge: CompanionNativeBridge) =>
   Layer.effect(
     CompanionShell,
     effect {
-      const session = (try CompanionSession).current
+      const sessionSvc = try CompanionSession
+      const resetter = try HouseholdResetter
       const enclave = try EnclaveClient
       const pairing = try PairingMachine
       const today = try TodayDigestMachine
@@ -63,41 +146,69 @@ const companionShellLive = (bridge: CompanionNativeBridge) =>
       const rides = try RidesMachine
       const deliveries = try DeliveriesMachine
       const services = try ServicesMachine
+      const billPay = try BillPayMachine
+      const benefits = try BenefitsMachine
       const mediaStore = (try MediaShareStore).store
-      const billStore = (try BillCoSignStore).store
+      const activityLogStore = (try ActivityLogStore).store
+      const uiMetaStore = (try UiMetaStore).store
+      const circleActions = makeCircleActions(sessionSvc, today, circle, uiMetaStore, enclave)
       return {
-        ...makePairingActions(session, pairing, circle, enclave),
-        ...makeCircleActions(session, today, circle, enclave),
-        ...makeCallingActions(session, bridge, calling, enclave),
-        ...makeServicesHubActions(session, bridge, rides, deliveries, services, calendar, billStore, enclave),
-        ...makeMediaActions(session, mediaStore, enclave),
-        ...makeVaultActions(session, bridge, vault, enclave),
-        ...makeDocumentActions(session, vault),
-        ...makeCalendarActions(session, calendar, rides),
-        ...makeNotificationActions(bridge, notifications, circle, enclave),
+        ...makePairingActions(sessionSvc, resetter, bridge, pairing, circle, enclave, circleActions.hydrateHousehold),
+        ...circleActions,
+        ...makeCallingActions(sessionSvc, bridge, calling, enclave),
+        ...makeServicesHubActions(sessionSvc, bridge, rides, deliveries, services, billPay, benefits, calendar, uiMetaStore, enclave),
+        ...makeMediaActions(sessionSvc, mediaStore, enclave),
+        ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, enclave),
+        ...makeDocumentActions(sessionSvc, vault, enclave),
+        ...makeCalendarActions(sessionSvc, calendar, rides, uiMetaStore, enclave),
+        ...makeNotificationActions(sessionSvc, bridge, notifications, circle, uiMetaStore, enclave),
       }
     },
   )
 
 export function companionApplication(options: CompanionOptions = {}) {
   const mediaStore = createReactiveStore<CompanionMediaState>({ items: [], stations: [] })
-  const billStore = createReactiveStore<CompanionBillState>({ bills: [] })
+  const activityLogStore = createReactiveStore<CompanionActivityLogState>({ records: undefined })
+  const uiMetaStore = createReactiveStore<CompanionUiMetaState>(INITIAL_UI_META)
+
+  const resets: Array<() => void!!> = []
+  const resetter: HouseholdResetter.Shape = {
+    effect wipeAll() {
+      for (const reset of resets) {
+        try reset()
+      }
+      try sync(() => {
+        mediaStore.set({ items: [], stations: [] })
+        activityLogStore.set({ records: undefined })
+        uiMetaStore.set(INITIAL_UI_META)
+      })
+    },
+  }
+
+  const domainMachinesLayer = Layer.mergeAll(
+    Layer.effect(PairingMachine, makeResettable(pairingInitial, pairingMachineOver, resets)),
+    Layer.effect(TodayDigestMachine, makeResettable(todayInitial, todayDigestMachineOver, resets)),
+    Layer.effect(SharedCalendarMachine, makeResettable(calendarInitial, sharedCalendarMachineOver, resets)),
+    Layer.effect(VaultManagerMachine, makeResettable(vaultInitial, vaultManagerMachineOver, resets)),
+    Layer.effect(NotificationsMachine, makeResettable(notificationsInitial, notificationsMachineOver, resets)),
+    Layer.effect(CallingMachine, makeResettable(callingInitial, callingMachineOver, resets)),
+    Layer.effect(CareCircleMachine, makeResettable(circleInitial, careCircleMachineOver, resets)),
+    Layer.effect(RidesMachine, makeResettable(ridesInitial, ridesMachineOver, resets)),
+    Layer.effect(DeliveriesMachine, makeResettable(deliveriesInitial, deliveriesMachineOver, resets)),
+    Layer.effect(ServicesMachine, makeResettable(servicesInitial, servicesMachineOver, resets)),
+    Layer.effect(BillPayMachine, makeResettable(billPayInitial, billPayMachineOver, resets)),
+    Layer.effect(BenefitsMachine, makeResettable(benefitsInitial, benefitsMachineOver, resets)),
+    Layer.succeed(HouseholdResetter, resetter),
+  )
+
   return Layer.provideMerge(
     companionShellLive(options.bridge ?? createCompanionNativeBridge()),
     Layer.mergeAll(
-      pairingMachine(),
-      todayDigestMachine(),
-      sharedCalendarMachine(),
-      vaultManagerMachine(),
-      notificationsMachine(),
-      callingMachine(),
-      careCircleMachine(),
-      ridesMachine(),
-      deliveriesMachine(),
-      servicesMachine(),
+      domainMachinesLayer,
       Layer.succeed(MediaShareStore, { store: mediaStore }),
-      Layer.succeed(BillCoSignStore, { store: billStore }),
-      Layer.succeed(CompanionSession, { current: options.session ?? { kind: "NotConnected" } }),
+      Layer.succeed(ActivityLogStore, { store: activityLogStore }),
+      Layer.succeed(UiMetaStore, { store: uiMetaStore }),
+      companionSessionLive(options.session ?? { kind: "NotConnected" }),
       options.enclaveLayer ?? enclaveClientLive(),
     ),
   )
@@ -112,7 +223,7 @@ export function createCompanionRuntime(options: CompanionOptions = {}): Companio
 
 export effect function readCompanion() {
   return try all({
-    session: effect { return (try CompanionSession).current },
+    sessionSvc: effect { return try CompanionSession },
     pairing: effect { return try (try PairingMachine).get() },
     today: effect { return try (try TodayDigestMachine).get() },
     calendar: effect { return try (try SharedCalendarMachine).get() },
@@ -123,15 +234,21 @@ export effect function readCompanion() {
     rides: effect { return try (try RidesMachine).get() },
     deliveries: effect { return try (try DeliveriesMachine).get() },
     services: effect { return try (try ServicesMachine).get() },
+    billPay: effect { return try (try BillPayMachine).get() },
+    benefits: effect { return try (try BenefitsMachine).get() },
     mediaStore: effect { return (try MediaShareStore).store },
-    billStore: effect { return (try BillCoSignStore).store },
+    activityLogStore: effect { return (try ActivityLogStore).store },
+    uiMetaStore: effect { return (try UiMetaStore).store },
   })
 }
 
 export {
-  BillCoSignStore,
+  ActivityLogStore,
+  BenefitsMachine,
+  BillPayMachine,
   CallingMachine,
   CareCircleMachine,
+  CompanionSession,
   DeliveriesMachine,
   MediaShareStore,
   NotificationsMachine,

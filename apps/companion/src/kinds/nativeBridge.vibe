@@ -1,0 +1,41 @@
+// spec/companion/index.md, "Calling, photo and notification permission bridge calls are declared as checked NativeCall instances"; spec/companion/vaultManager.md, "Device attestation and biometric unlock run only through native GraceVault calls"; spec/companion/notifications.md, "Quiet hours updates run through a checked GraceAlerts native call"
+import type { Bound } from "../../gen/_machine.ts"
+import { NativePluginUnavailable } from "../nativePlugins.ts"
+
+export interface NativeCallInstance {
+  readonly plugin: string
+  readonly method: string
+  readonly does: string
+  readonly as: string
+  readonly platforms: readonly string[]
+  readonly permissions: readonly string[]
+  readonly machine: { readonly spec: string }
+}
+
+export error NativeCallError {
+  readonly plugin: string
+  readonly method: string
+  readonly reason: string
+}
+
+export function invokeNativeCall<
+  I extends NativeCallInstance,
+  In,
+  Ev extends { readonly type: string },
+  A,
+>(
+  bound: Bound<I, In, Ev, I["machine"]["spec"]>,
+  run: () => Promise<A>,
+): A!NativeCallError {
+  return tryPromise({
+    try: run,
+    catch: (cause) =>
+      new NativeCallError({
+        plugin: bound.instance.plugin,
+        method: bound.instance.method,
+        reason: cause instanceof NativePluginUnavailable
+          ? "This isn't available on this device."
+          : cause instanceof Error ? cause.message : String(cause),
+      }),
+  })
+}

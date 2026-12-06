@@ -19,7 +19,6 @@ import {
   type TodayDigest,
 } from "../../gen/companion__todayDigest.ts";
 import {
-  accessWordsOnTablet,
   canInviteMember,
   canOfferSeniorPhoto,
   canRequestManagedPlan,
@@ -61,6 +60,18 @@ const ACCESS_OPTIONS: SegmentedOption[] = [
   { value: "SeeScreen", label: "See screen" },
   { value: "HelpOnScreen", label: "Help on screen" },
 ];
+
+function companionAccessWords(access: Access, nameForHer: string): string {
+  const possessive = nameForHer === "her" ? "her" : `${nameForHer}'s`;
+  switch (access) {
+    case "CallOnly":
+      return `Can call ${nameForHer}`;
+    case "SeeScreen":
+      return `Can see ${possessive} screen`;
+    case "HelpOnScreen":
+      return `Can help on ${possessive} screen (after Face ID)`;
+  }
+}
 
 function statusBadgeTone(status: string): "ok" | "info" | "neutral" {
   if (status === "ActiveMember") return "ok";
@@ -136,7 +147,7 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
         className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-bold text-foreground">Care Circle</h2>
+          <h2 className="m-0 text-body font-bold text-foreground">About {nameForHer}</h2>
           {primary !== undefined ? (
             <Button
               variant={inviteOpen ? "outline" : "prominent"}
@@ -229,7 +240,7 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
                 {role !== "SeniorOwner" ? (
                   <div className="flex flex-col gap-2 text-detail text-muted-foreground">
                     <span>
-                      {accessWordsOnTablet(person.access)}
+                      {companionAccessWords(person.access, nameForHer)}
                       {!canEditAccess ? " · she sets this" : ""}
                     </span>
                     <span>Benefits: {person.benefitsAccess ? "Can manage" : "Not granted"}</span>

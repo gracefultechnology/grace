@@ -1,12 +1,20 @@
 // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"
 import { Alert, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import type { CompanionNotifications } from "../../gen/companion__notifications.ts";
-import { useActionFeedback, useNotificationsSelector } from "../useCompanion.ts";
+import { formatLockScreenCopy } from "../companionTypes.ts";
+import {
+  useActionFeedback,
+  useNotificationsSelector,
+  useSeniorLabel,
+  useUiMetaState,
+} from "../useCompanion.ts";
 
 const selectNotifications = (notifications: CompanionNotifications) => notifications;
 
 export function NotificationsSection() {
   const notifications = useNotificationsSelector(selectNotifications);
+  const seniorLabel = useSeniorLabel();
+  const uiMeta = useUiMetaState();
   const { error, run } = useActionFeedback();
 
   return (
@@ -50,6 +58,25 @@ export function NotificationsSection() {
         <p className="m-0 text-detail text-muted-foreground">
           Watching {notifications.watches.length} reminder{notifications.watches.length === 1 ? "" : "s"}.
         </p>
+      ) : null}
+
+      {notifications.queuedPushes.length > 0 ? (
+        <div className="flex flex-col gap-1.5" data-lock-screen-preview="true">
+          <span className="text-detail font-bold text-foreground">Lock-screen preview</span>
+          {notifications.queuedPushes.map((push) => (
+            <div
+              key={push.eventId}
+              data-push-id={push.eventId}
+              className="rounded-tile bg-surface-subtle px-3.5 py-2 text-detail font-semibold text-foreground"
+            >
+              {formatLockScreenCopy(push.category, push.atMin, seniorLabel)}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {notifications.deviceUnlocked && uiMeta.unlockedAlertDetail ? (
+        <Alert variant="info">{uiMeta.unlockedAlertDetail}</Alert>
       ) : null}
     </section>
   );

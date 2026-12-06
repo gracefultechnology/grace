@@ -1,17 +1,138 @@
+// spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"
 import { authenticated, type Sender } from "../gen/_machine.ts"
-import type { PairingActor } from "../gen/companion.effect.vibe"
-import type { NotifyActor } from "../gen/companion__notifications.effect.vibe"
-import type { CalendarRole } from "../gen/companion__sharedCalendar.effect.vibe"
-import type { DigestActor } from "../gen/companion__todayDigest.effect.vibe"
-import type { VaultRole } from "../gen/companion__vaultManager.effect.vibe"
+import { parseSender as parsePairingSender, type PairingActor } from "../gen/companion.effect.vibe"
+import { parseSender as parseNotifySender, type NotifyActor } from "../gen/companion__notifications.effect.vibe"
+import { parseSender as parseCalendarSender, type CalendarRole, type MayEditCalendarRole } from "../gen/companion__sharedCalendar.effect.vibe"
+import { parseSender as parseDigestSender, type DigestActor } from "../gen/companion__todayDigest.effect.vibe"
+import { parseSender as parseVaultSender, type AttestationStatus, type VaultRole } from "../gen/companion__vaultManager.effect.vibe"
+import type { BillGuardActor } from "../gen/concierge__billPayGuardrails.effect.vibe"
 import type { GroceryActor } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { HomeActor } from "../gen/concierge__homeServices.effect.vibe"
 import type { RideActor } from "../gen/concierge__ridePlanning.effect.vibe"
+import type { BenefitsActor } from "../gen/shared__benefits.effect.vibe"
 import type { CallDevice } from "../gen/shared__calling.effect.vibe"
 import type { ActorRole } from "../gen/shared__careCircle.effect.vibe"
+import {
+  areaConnected,
+  roleIn,
+  type CaregiverRole,
+  type HouseholdArea,
+  type HouseholdSession,
+} from "./companionTypes.ts"
+import type { EnclaveInvitePayload } from "./enclaveClient.vibe"
 
-type CompanionActor =
+export interface VerifiedEnclaveAck {
+  readonly verifiedByEnclave: true
+}
+
+export interface VerifiedPushEnvelope {
+  readonly source: "PushArrival"
+  readonly eventId: string
+}
+
+export interface VerifiedRelayEnvelope {
+  readonly source: "EnclaveRelay"
+  readonly verifiedByEnclave: true
+}
+
+export interface VerifiedDeviceLockSignal {
+  readonly source: "DeviceLockHost"
+  readonly unlocked: boolean
+}
+
+export type VerifiedNotificationRelayEnvelope =
+  | { readonly source: "EnclaveNotifier"; readonly verifiedByEnclave: true }
+  | { readonly source: "TabletReporter"; readonly verifiedByEnclave: true }
+  | { readonly source: "ServerClock"; readonly verifiedByEnclave: true }
+  | { readonly source: "CallSignaler"; readonly verifiedByEnclave: true }
+
+export function sessionSender<R extends CaregiverRole>(
+  session: HouseholdSession,
+  area: HouseholdArea,
+  allowed: readonly R[],
+): Sender<R> | undefined {
+  const role = roleIn(session, area, allowed)
+  return role !== undefined ? authenticated(role) : undefined
+}
+
+export function caregiverTapSender(): Sender<"CaregiverTap"> {
+  return authenticated("CaregiverTap")
+}
+
+export function companionUserSender(session: HouseholdSession): Sender<"CompanionUser"> | undefined {
+  return areaConnected(session, "notifications") ? authenticated("CompanionUser") : undefined
+}
+
+export function phoneOsPermissionSender(result: { readonly granted: boolean }): Sender<"PhoneOs"> | undefined {
+  return typeof result.granted === "boolean" ? authenticated("PhoneOs") : undefined
+}
+
+export function phoneCallDeviceSender(session: HouseholdSession): Sender<"Phone"> | undefined {
+  return areaConnected(session, "calling") ? authenticated("Phone") : undefined
+}
+
+export function attestationHostSender(result: {
+  readonly status: AttestationStatus
+  readonly provider: "AppAttest" | "PlayIntegrity"
+}): Sender<"AttestationHost"> | undefined {
+  if (result.provider !== "AppAttest" && result.provider !== "PlayIntegrity") return undefined
+  return authenticated("AttestationHost")
+}
+
+export function deviceLockHostSender(signal: VerifiedDeviceLockSignal): Sender<"DeviceLockHost"> | undefined {
+  return signal.source === "DeviceLockHost" ? authenticated("DeviceLockHost") : undefined
+}
+
+export function enclaveInviteSender(invite: EnclaveInvitePayload): Sender<"EnclaveRelay"> | undefined {
+  if (invite.code.trim() === "" || invite.invitedBy.trim() === "" || invite.firstName.trim() === "") return undefined
+  return authenticated("EnclaveRelay")
+}
+
+export function enclaveRelayAckSender(ack: VerifiedEnclaveAck): Sender<"EnclaveRelay"> | undefined {
+  return ack.verifiedByEnclave ? authenticated("EnclaveRelay") : undefined
+}
+
+export function enclaveRevocationSender(envelope: VerifiedRelayEnvelope): Sender<"EnclaveRelay"> | undefined {
+  return envelope.source === "EnclaveRelay" && envelope.verifiedByEnclave ? authenticated("EnclaveRelay") : undefined
+}
+
+export function pushArrivalSender(envelope: VerifiedPushEnvelope): Sender<"PushArrival"> | undefined {
+  return envelope.source === "PushArrival" && envelope.eventId.trim() !== "" ? authenticated("PushArrival") : undefined
+}
+
+export function primaryAlertReceiptSender(session: HouseholdSession): Sender<"PrimaryCaregiver"> | undefined {
+  return session.kind === "Connected" && session.role === "PrimaryCaregiver"
+    ? authenticated("PrimaryCaregiver")
+    : undefined
+}
+
+export function cloudRelayAckSender(ack: VerifiedEnclaveAck): Sender<"CloudRelay"> | undefined {
+  return ack.verifiedByEnclave ? authenticated("CloudRelay") : undefined
+}
+
+export function tabletHostAckSender(ack: VerifiedEnclaveAck): Sender<"TabletHost"> | undefined {
+  return ack.verifiedByEnclave ? authenticated("TabletHost") : undefined
+}
+
+export function verifiedRelayNotifySender<S extends VerifiedNotificationRelayEnvelope["source"]>(
+  envelope: Extract<VerifiedNotificationRelayEnvelope, { readonly source: S }>,
+): Sender<S> | undefined {
+  return envelope.verifiedByEnclave ? authenticated(envelope.source) : undefined
+}
+
+export function benefitsRoleSender(
+  session: HouseholdSession,
+): Sender<"PrimaryInCompanion" | "EditorInCompanion"> | undefined {
+  if (session.kind !== "Connected" || !areaConnected(session, "services")) return undefined
+  if (session.role === "PrimaryCaregiver") return authenticated("PrimaryInCompanion")
+  if (session.role === "CaregiverEditor") return authenticated("EditorInCompanion")
+  return undefined
+}
+
+type CompanionDriverActor =
   | ActorRole
+  | BenefitsActor
+  | BillGuardActor
   | CalendarRole
   | CallDevice
   | DigestActor
@@ -22,6 +143,31 @@ type CompanionActor =
   | RideActor
   | VaultRole
 
-export function sentBy<const By extends CompanionActor>(actor: By): Sender<By> {
+export function verifiedPairingDriverSender(actor: PairingActor): Sender<PairingActor> {
+  const parsed = parsePairingSender(actor)
+  return authenticated(parsed ?? actor)
+}
+
+export function verifiedNotifyDriverSender(actor: NotifyActor): Sender<NotifyActor> {
+  const parsed = parseNotifySender(actor)
+  return authenticated(parsed ?? actor)
+}
+
+export function verifiedCalendarDriverSender(actor: MayEditCalendarRole): Sender<MayEditCalendarRole> {
+  const parsed = parseCalendarSender(actor)
+  return authenticated(parsed === "SeniorOwner" || parsed === "PrimaryCaregiver" || parsed === "CaregiverEditor" ? parsed : actor)
+}
+
+export function verifiedDigestDriverSender(actor: DigestActor): Sender<DigestActor> {
+  const parsed = parseDigestSender(actor)
+  return authenticated(parsed ?? actor)
+}
+
+export function verifiedVaultDriverSender(actor: VaultRole): Sender<VaultRole> {
+  const parsed = parseVaultSender(actor)
+  return authenticated(parsed ?? actor)
+}
+
+export function testSender<const By extends CompanionDriverActor>(actor: By): Sender<By> {
   return authenticated(actor)
 }

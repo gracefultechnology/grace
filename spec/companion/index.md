@@ -114,6 +114,116 @@ pure def lawCompanionNeverCaptures(capability: NativeCapability): bool =
     not(declaredByCompanion(capability))
 ```
 
+### Enclave session tokens stay secret behind the Companion's egress sink
+
+The Companion holds its Zone-1 enclave session token as a `SecretEnclaveSessionToken`. Only its egress module (`enclave.egress.vibe`) may pass the token into an `Authorization` header.
+
+```quint
+type SecretEnclaveSessionToken = str
+
+pure def declassifyToEnclaveBearerHeader(token: SecretEnclaveSessionToken): str = token
+
+pure def declassifyEnclaveSessionTokenPresent(token: SecretEnclaveSessionToken): bool = token != ""
+```
+
+### Calling, photo and notification permission bridge calls are declared as checked NativeCall instances
+
+The Companion's `GraceCall`, `Camera`, and `GraceAlerts` permission entry points are declared once as `NativeCall` instances so every plugin method's platforms, permissions, and admitted pairing step are checked at generation time.
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+
+pure val graceCallStart: NB::NativeCall = {
+  plugin: "GraceCall",
+  method: "startTrustedCall",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::Camera, NB::Network),
+  machine: reflected
+}
+
+pure val graceCallEnd: NB::NativeCall = {
+  plugin: "GraceCall",
+  method: "endCall",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::Network),
+  machine: reflected
+}
+
+pure val graceCallSetMic: NB::NativeCall = {
+  plugin: "GraceCall",
+  method: "setMic",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::Network),
+  machine: reflected
+}
+
+pure val graceCallSetCamera: NB::NativeCall = {
+  plugin: "GraceCall",
+  method: "setCamera",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::Camera),
+  machine: reflected
+}
+
+pure val graceCallCapabilities: NB::NativeCall = {
+  plugin: "GraceCall",
+  method: "getCapabilities",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::None),
+  machine: reflected
+}
+
+pure val graceCallOpenViewer: NB::NativeCall = {
+  plugin: "GraceCall",
+  method: "openViewerSession",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::Network),
+  machine: reflected
+}
+
+pure val graceCallStopViewer: NB::NativeCall = {
+  plugin: "GraceCall",
+  method: "stopViewerSession",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::Network),
+  machine: reflected
+}
+
+pure val cameraGetPhoto: NB::NativeCall = {
+  plugin: "Camera",
+  method: "getPhoto",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::Camera),
+  machine: reflected
+}
+
+pure val alertsRequestPermission: NB::NativeCall = {
+  plugin: "GraceAlerts",
+  method: "requestPermission",
+  does: "notificationsAnswered",
+  as: senderName(PhoneOs),
+  platforms: Set(NB::Ios, NB::Android, NB::Web),
+  permissions: Set(NB::Push),
+  machine: reflected
+}
+```
+
 ## Story: Join Margaret's circle
 
 > As someone Susan or Margaret invited, I want to open the invite, see in plain
