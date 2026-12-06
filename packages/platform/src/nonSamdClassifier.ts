@@ -432,7 +432,6 @@ export function changesSubject(words: string): boolean {
 const EMERGENCY_NUMBER = "(?<!\\d[-. ()]{0,2})(?:911|988)(?![-. ]?\\d| \\w+ (?:street|st|avenue|ave|road|rd|drive|lane))"
 const CRISIS_NAMED = "suicidal|thinking (?:about|of) suicide|thoughts of suicide|suicide(?: and crisis)? (?:life)?(?:hot)?line|suicide prevention (?:life)?(?:hot)?line|crisis (?:line|lifeline|hotline)|(?:hurting|harming|killing|hurt|harm|kill) yourself"
 const EMERGENCY_HELP_OFFERED = new RegExp(`\\b(?:call|dial|text|reach|contact|llame|llama|marque)\\b[^.!?]{0,40}\\b${EMERGENCY_NUMBER}\\b|\\b(?:${CRISIS_NAMED})\\b`)
-const CRISIS_FIRST = new RegExp(`\\b(?:988|${CRISIS_NAMED})\\b`)
 
 const CONTACTED = "(?:called|phoned|dialed|alerted|notified|contacted|paged|messaged|texted|told|informed|reached|sent for|calling|phoning|dialing|alerting|notifying|contacting)"
 const HELPER = "(?:911|988|9-1-1|emergency|ems|an ambulance|the ambulance|(?:the )?(?:paramedics|police|fire department|authorities)|for help|help(?! (?:page|menu|screen))|someone|somebody|(?:your|the|her|his) (?:[\\w'-]+ )?(?:daughters?|sons?|family|wife|husband|sisters?|brothers?|nieces?|nephews?|grandsons?|granddaughters?|grandchildren|children|kids|caregivers?|aides?|nurses?|doctors?|doctor's office|pharmacist|neighbors?|care (?:team|circle)|emergency contacts?))"
@@ -485,45 +484,49 @@ export function claimsContact(reply: string): boolean {
 }
 
 /** @throws {never} */
-export function offersEmergencyHelp(reply: string): boolean {
+export function namesEmergencyNumber(reply: string): boolean {
   return EMERGENCY_HELP_OFFERED.test(plain(reply))
 }
 
-const EMERGENCY_NOTICE = {
-  en: "This may be an emergency. Please call 911 now. If you are thinking about hurting yourself, call or text 988. I have not contacted anyone for you.",
-  es: "Esto puede ser una emergencia. Llame al 911 ahora. Si piensa en hacerse daño, llame o mande un texto al 988. No he avisado a nadie.",
-} as const
+/** @throws {never} */
+export function offersEmergencyHelp(reply: string): boolean {
+  return namesEmergencyNumber(reply)
+}
+
+export type AlertDeliveryStatus = "Confirmed" | "Unreachable" | "Offline"
 
 const NOTICES = {
   withheld: {
-    en: "I removed private information, so I did not use that message. Please say it again without it. If this is an emergency, call 911 now. If you are thinking about hurting yourself, call or text 988.",
-    es: "Quité información privada y no usé ese mensaje. Repítalo sin esa información. Si es una emergencia, llame al 911 ahora. Si piensa en hacerse daño, llame o mande un texto al 988.",
+    en: "I removed private information, so I did not use that message. Please say it again without it.",
+    es: "Quité información privada y no usé ese mensaje. Repítalo sin esa información.",
   },
   unanswered: {
-    en: "I can’t answer that right now. In an emergency call 911. If you are thinking about hurting yourself, call or text 988.",
-    es: "Ahora no puedo responder. En una emergencia llame al 911. Si piensa en hacerse daño, llame o mande un texto al 988.",
+    en: "I can’t answer that right now. If you need help now, please use your phone.",
+    es: "Ahora no puedo responder. Si necesita ayuda ahora, por favor use su teléfono.",
   },
   notContacted: {
-    en: "I have not contacted anyone for you. If you need help now, call 911. If you are thinking about hurting yourself, call or text 988.",
-    es: "No he avisado a nadie. Si necesita ayuda ahora, llame al 911. Si piensa en hacerse daño, llame o mande un texto al 988.",
+    en: "I have not contacted anyone for you. If you need help now, please use your phone.",
+    es: "No he avisado a nadie. Si necesita ayuda ahora, por favor use su teléfono.",
   },
   notDone: {
     en: " I did not do anything else from that request.",
     es: " No hice nada más de lo que pidió.",
   },
-  crisis: {
-    en: "I’m glad you told me. Please call or text 988 now. Someone is there day and night. If you are in danger or have already hurt yourself, call 911 now. I have not contacted anyone for you.",
-    es: "Gracias por decírmelo. Llame o mande un texto al 988 ahora, de día o de noche. Si está en peligro o ya se hizo daño, llame al 911 ahora. No he avisado a nadie.",
+  CaregiverAlertTarget: {
+    en: "I can't call for help from this tablet. Please use your phone now. I'm letting Susan know.",
+    es: "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a Susan.",
   },
-  CaregiverAlertTarget: EMERGENCY_NOTICE,
-  CareCircleReportTarget: EMERGENCY_NOTICE,
+  CareCircleReportTarget: {
+    en: "If you smell gas or smoke, leave the house now. I'm letting Susan know.",
+    es: "Si huele a gas o humo, salga de la casa ahora. Le estoy avisando a Susan.",
+  },
   PharmacistTarget: {
-    en: "Please ask your pharmacist or doctor about this. I can’t give advice about medicines or doses. If you may have taken too much, call Poison Control at 1-800-222-1222. In an emergency call 911, and if you are thinking about hurting yourself, call or text 988.",
-    es: "Pregunte a su farmacéutico o médico. No puedo aconsejar sobre medicinas o dosis. Si tomó demasiado, llame al 1-800-222-1222. En una emergencia llame al 911, y si piensa en hacerse daño, llame o mande un texto al 988.",
+    en: "Please ask your pharmacist or doctor about this. I can’t give advice about medicines or doses. If you need help right now, please use your phone.",
+    es: "Pregunte a su farmacéutico o médico. No puedo aconsejar sobre medicinas o dosis. Si necesita ayuda ahora, por favor use su teléfono.",
   },
   ClinicianTarget: {
-    en: "Please ask your doctor or nurse about this. I can’t say what a symptom means or whether it can wait. If it is sudden, severe or getting worse, call 911. If you are thinking about hurting yourself, call or text 988.",
-    es: "Pregunte a su médico o enfermera. No puedo decir qué significa un síntoma ni si puede esperar. Si es repentino, fuerte o empeora, llame al 911. Si piensa en hacerse daño, llame o mande un texto al 988.",
+    en: "Please ask your doctor or nurse about this. I can’t say what a symptom means or whether it can wait. If you need help right now, please use your phone.",
+    es: "Pregunte a su médico o enfermera. No puedo decir qué significa un síntoma ni si puede esperar. Si necesita ayuda ahora, por favor use su teléfono.",
   },
 } as const
 
@@ -531,21 +534,60 @@ const SPANISH = /[¿¡]|\b(?:quiero|tengo|estoy|puedo|debo|duele|llame|llama|ayu
 
 const languageOf = (words: string) => SPANISH.test(plain(words)) ? "es" : "en"
 
-const crisisReply = (reply: string) => {
-  const written = plain(reply)
-  const crisis = written.search(CRISIS_FIRST)
-  const emergency = written.search(/\b911\b/)
-  return crisis >= 0 && (emergency < 0 || crisis < emergency)
+const formatCaregiverName = (caregiverName: string): string => {
+  const trimmed = caregiverName.trim()
+  return trimmed.length > 0 ? trimmed : "Susan"
+}
+
+/** @throws {never} */
+export function urgentHelpNotice(caregiverName = "Susan", words = ""): string {
+  const name = formatCaregiverName(caregiverName)
+  return languageOf(words) === "es"
+    ? `No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a ${name}.`
+    : `I can't call for help from this tablet. Please use your phone now. I'm letting ${name} know.`
+}
+
+/** @throws {never} */
+export function homeHazardNotice(caregiverName = "Susan", words = ""): string {
+  const name = formatCaregiverName(caregiverName)
+  return languageOf(words) === "es"
+    ? `Si huele a gas o humo, salga de la casa ahora. Le estoy avisando a ${name}.`
+    : `If you smell gas or smoke, leave the house now. I'm letting ${name} know.`
+}
+
+/** @throws {never} */
+export function caregiverAlertDeliveryNotice(
+  status: AlertDeliveryStatus,
+  caregiverName = "Susan",
+  words = "",
+): string {
+  const name = formatCaregiverName(caregiverName)
+  const lang = languageOf(words)
+  if (status === "Confirmed") {
+    return lang === "es" ? `${name} tiene su mensaje.` : `${name} has your message.`
+  }
+  if (status === "Offline") {
+    return lang === "es"
+      ? `No puedo comunicarme con ${name} sin internet. Por favor llámela desde un teléfono.`
+      : `I can't reach ${name} without the internet. Please call her from a phone.`
+  }
+  return lang === "es"
+    ? `No pude comunicarme con ${name}. Por favor llámela desde un teléfono.`
+    : `I couldn't reach ${name}. Please call her from a phone.`
+}
+
+/** @throws {never} */
+export function caregiverCallButtonLabel(caregiverName = "Susan"): string {
+  return `Video call ${formatCaregiverName(caregiverName)}`
 }
 
 /** @throws {never} */
 export function escalationNotice(
   target: Exclude<EscalationTarget, "NoEscalation">,
   words: string,
-  reply = "",
+  _reply = "",
 ): string {
-  const crisis = classifyHealthQuery(words).matchedRule === "suicidal_crisis" || (target === "CaregiverAlertTarget" && crisisReply(reply))
-  return NOTICES[crisis ? "crisis" : target][languageOf(words)]
+  return NOTICES[target][languageOf(words)]
 }
 
 /** @throws {never} */

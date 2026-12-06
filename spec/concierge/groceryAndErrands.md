@@ -15,6 +15,7 @@ A kind of delivery (groceries or meals) can be ordered, and shows its tile, only
 ```quint
 type SecretClinicalNote = str
 type SecretGroceryApiKey = str
+pure def declassifyClinicalNotePresent(note: SecretClinicalNote): bool = note != ""
 pure def declassifyToGroceryHeader(key: SecretGroceryApiKey): str = key
 type GroceryActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | GroceryAgent | MerchantObserver
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion

@@ -2,6 +2,7 @@
 import { Schemas, type GroceryChannel, type SecretGroceryApiKey, type SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.effect.vibe"
 import {
   type ProviderBoundaryError,
+  requireOptionalZeroPhiField,
   requireZeroPhiField,
   requirePositiveInt,
   requireSealedEndpointConfig,
@@ -18,6 +19,9 @@ export type GroceryCartSubmitRequest = {
   readonly totalCents: number
   readonly deliveryNote: string
   readonly substitution: SubstitutionPolicy
+  readonly householdId?: string
+  readonly deliveryAddress?: string
+  readonly itemSkus?: readonly string[]
   readonly idempotencyKey?: string
 }
 
@@ -32,17 +36,36 @@ export service GroceryMerchantProvider {
   submitCart(req: GroceryCartSubmitRequest): GrocerySubmissionReceipt!ProviderBoundaryError
 }
 
-export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
   return Layer.succeed(GroceryMerchantProvider, {
     effect submitCart(req: GroceryCartSubmitRequest) {
       try requirePositiveInt("GroceryMerchantProvider", "submitCart", "totalCents", req.totalCents)
       const deliveryNote = try requireZeroPhiField("GroceryMerchantProvider", "submitCart", "deliveryNote", req.deliveryNote)
+      const householdId = req.householdId === undefined
+        ? undefined
+        : try requireOptionalZeroPhiField("GroceryMerchantProvider", "submitCart", "householdId", req.householdId)
+      const deliveryAddress = req.deliveryAddress === undefined
+        ? undefined
+        : try requireOptionalZeroPhiField("GroceryMerchantProvider", "submitCart", "deliveryAddress", req.deliveryAddress)
+      const itemSkus = req.itemSkus === undefined
+        ? undefined
+        : try Effect.forEach(req.itemSkus, (sku) =>
+            requireZeroPhiField("GroceryMerchantProvider", "submitCart", "itemSkus", sku),
+          )
       const idempotencyKey = try resolveIdempotencyKey(
         "GroceryMerchantProvider",
         "submitCart",
         req.idempotencyKey,
         "grocery",
-        [req.channel, req.totalCents, deliveryNote, req.substitution],
+        [
+          householdId ?? "",
+          req.channel,
+          req.totalCents,
+          deliveryNote,
+          req.substitution,
+          deliveryAddress ?? "",
+          ...(itemSkus ?? []),
+        ],
       )
       const config = try requireSealedEndpointConfig(
         "GroceryMerchantProvider",
@@ -52,14 +75,22 @@ export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, 
         sealGroceryKey,
         "Grocery merchant HTTPS API URL and API key are required",
       )
+      const payload = {
+        channel: req.channel,
+        totalCents: req.totalCents,
+        deliveryNote,
+        substitution: req.substitution,
+        ...(householdId !== undefined && householdId !== "" ? { householdId } : {}),
+        ...(deliveryAddress !== undefined && deliveryAddress !== "" ? { deliveryAddress } : {}),
+        ...(itemSkus !== undefined ? { itemSkus } : {}),
+      }
       const orderRef = try runProviderHttp("GroceryMerchantProvider", "submitCart", () =>
         sendGroceryOrder(
           config.apiUrl,
           config.apiKey,
-          { channel: req.channel, totalCents: req.totalCents, deliveryNote, substitution: req.substitution },
+          payload,
           idempotencyKey,
           timeoutMs,
-          fetchImpl,
         ),
       )
       return { orderRef, channel: req.channel, totalCents: req.totalCents }

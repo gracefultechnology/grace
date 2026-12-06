@@ -15,6 +15,7 @@ import {
   verify,
 } from "node:crypto"
 import * as ct from "./cryptoTypes.ts"
+import { deriveNodeArgon2Key, sealNodeVaultSecret } from "./nodeVault.egress.ts"
 import { timingSafeEqualStrings } from "./sha256.ts"
 import { zeroize } from "./shamir.ts"
 
@@ -88,6 +89,10 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
         },
       )
     })
+  },
+
+  kdfSealed(passphrase, nonce, profile = ct.STANDARD_ARGON2_PROFILE): Promise<Uint8Array> {
+    return deriveNodeArgon2Key(passphrase, nonce, profile)
   },
 
   sha256Hex(input): string {
@@ -183,6 +188,10 @@ export const nodeCryptoBackend: ct.CryptoBackend = {
         zeroize(itemDek)
       }
     })
+  },
+
+  sealVaultSecret(input): Promise<ct.SealedVaultCiphertext> {
+    return sealNodeVaultSecret(input)
   },
 
   openVaultItem(input): Promise<Uint8Array> {

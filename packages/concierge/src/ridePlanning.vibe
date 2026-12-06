@@ -125,6 +125,7 @@ export service RidePlanningService {
   bookRide(id: string, by: Sender<RideActor>): BookedTripResult!(RidePlanningRejected | ProviderBoundaryError)
   assignDriver(req: AssignDriverRequest): Rides!RidePlanningRejected
   reportRideEvent(id: string, vendorEvent: VendorRideEvent): Rides!RidePlanningRejected
+  reportCancelFee(id: string, feeCents: number): Rides!RidePlanningRejected
   cancelRide(id: string, by: Sender<RideActor>): CancelledRideResult!(RidePlanningRejected | ProviderBoundaryError)
   requoteRide(id: string, whenMin: number): Rides!RidePlanningRejected
   markNoLongerFits(calendarRef: string): Rides!RidePlanningRejected
@@ -212,7 +213,12 @@ export const ridePlanningFromMachine = Layer.effect(
             }
             uninterruptible {
               const receipt = try dispatchLeg(ride, ride.pickupMin)
-              const homeReceipt = homeId === "" ? undefined : try dispatchLeg(ride, ride.returnAtMin)
+              const homeReceipt = homeId === ""
+                ? undefined
+                : dispatchLeg(ride, ride.returnAtMin) catch effect (err) => {
+                    try Effect.ignore(dispatchProvider.cancelTrip(receipt.tripRef))
+                    throw err
+                  }
               const booked = try rides.send<RideEvent>({ type: "bookRide", id, homeId }, by)
               try recordRideReceipt("ride-book", booked)
               const accepted = try rides.send<RideEvent>({ type: "acceptRequest", id, vendorRef: receipt.tripRef }, sentBy("DriverWebhook"))
@@ -230,6 +236,9 @@ export const ridePlanningFromMachine = Layer.effect(
       },
       effect reportRideEvent(id: string, vendorEvent: VendorRideEvent) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "reportRideEvent", id, vendorEvent }, sentBy("DriverWebhook")))
+      },
+      effect reportCancelFee(id: string, feeCents: number) {
+        return try gate.withPermits(1)(rides.send<RideEvent>({ type: "reportCancelFee", id, feeCents }, sentBy("DriverWebhook")))
       },
       effect cancelRide(id: string, by: Sender<RideActor>) {
         return try gate.withPermits(1)(

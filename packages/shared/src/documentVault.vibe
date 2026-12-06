@@ -6,6 +6,7 @@ import {
   Rejected,
   type admits,
   visibleToSeniorPrompt,
+  seniorMayOpen,
   eligibleForAgentRetrieval,
   eligibleForExternalCall,
   existencePointerOnly,
@@ -25,6 +26,7 @@ import { scanForLeakedSecrets, type SecretScanResult } from "./quarantine.ts"
 export {
   Rejected as DocumentVaultRejected,
   visibleToSeniorPrompt,
+  seniorMayOpen,
   eligibleForAgentRetrieval,
   eligibleForExternalCall,
   existencePointerOnly,
@@ -66,6 +68,7 @@ export interface UpdateScopesInput {
 
 export interface DocumentRetrievalFlags {
   readonly visibleToSeniorPrompt: boolean
+  readonly seniorMayOpen: boolean
   readonly eligibleForAgentRetrieval: boolean
   readonly eligibleForExternalCall: boolean
   readonly existencePointerOnly: boolean
@@ -153,6 +156,7 @@ export const documentVaultLive = (start?: DocumentVault) =>
               const current = try m.get()
               return {
                 visibleToSeniorPrompt: visibleToSeniorPrompt(current),
+                seniorMayOpen: seniorMayOpen(current),
                 eligibleForAgentRetrieval: eligibleForAgentRetrieval(current, forSeniorChat),
                 eligibleForExternalCall: eligibleForExternalCall(current),
                 existencePointerOnly: existencePointerOnly(current),

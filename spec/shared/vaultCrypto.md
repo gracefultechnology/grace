@@ -23,6 +23,13 @@ type RecoveryPhase = RecoveryIdle | RecoveryPending72h | RecoveryVetoed | Recove
 type SecretVaultItem = str
 type SecretVaultPassphrase = str
 pure def declassifyToArgon2Kdf(passphrase: SecretVaultPassphrase): str = passphrase
+pure def declassifyToAesGcmSeal(secretItem: SecretVaultItem): str = secretItem
+type ShamirShareCheck = { index: int, byteLength: int, commitmentVerified: bool }
+pure def validShamirShare(share: ShamirShareCheck): bool =
+  (share.index == 1 or share.index == 2) and share.byteLength > 0 and share.commitmentVerified
+type Argon2FloorCheck = { memoryKiB: int, passes: int, parallelism: int, tagLength: int }
+pure def validArgon2Floor(profile: Argon2FloorCheck): bool =
+  profile.memoryKiB >= 65536 and profile.passes >= 3 and profile.parallelism >= 1 and profile.tagLength == 32
 type VaultEffect =
   NativeAutofill({ origin: str, payload: SecretVaultItem })
   | NativeReveal({ payload: SecretVaultItem })

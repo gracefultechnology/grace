@@ -1,18 +1,35 @@
 // spec/concierge/homeServices.md, "Story: Find and hire help"
-import { declassifyToPlacesHeader, type SecretPlacesApiKey } from "../../gen/concierge__homeServices.effect.vibe"
-import { type FetchedPlaceCandidate, postGooglePlacesTextSearch } from "../providerHttp.ts"
+module node {
+  import { declassifyToPlacesHeader, type SecretPlacesApiKey } from "../../gen/concierge__homeServices.ts"
+  import {
+    GOOGLE_PLACES_FIELD_MASK,
+    type FetchedPlaceCandidate,
+    buildProviderUrl,
+    parseGooglePlacesCandidates,
+    parseJsonResponse,
+  } from "../providerHttp.ts"
 
-export function searchGooglePlaces(
-  apiUrl: string,
-  apiKey: SecretPlacesApiKey,
-  query: string,
-  timeoutMs: number,
-  fetchImpl?: typeof fetch,
-): Promise<readonly FetchedPlaceCandidate[]> {
-  return postGooglePlacesTextSearch(
-    { apiUrl, apiKey: declassifyToPlacesHeader(apiKey) },
-    query,
-    timeoutMs,
-    fetchImpl,
-  )
+  /** @throws {never} */
+  export async function searchGooglePlaces(
+    apiUrl: string,
+    apiKey: SecretPlacesApiKey,
+    query: string,
+    timeoutMs: number,
+  ): Promise<readonly FetchedPlaceCandidate[]> {
+    const url = buildProviderUrl(apiUrl, "/v1/places:searchText")
+    const response = await globalThis.fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Goog-Api-Key": declassifyToPlacesHeader(apiKey),
+        "X-Goog-FieldMask": GOOGLE_PLACES_FIELD_MASK,
+      },
+      body: JSON.stringify({ textQuery: query }),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parseGooglePlacesCandidates(await parseJsonResponse(response), query)
+  }
 }
+
+export { searchGooglePlaces } from node

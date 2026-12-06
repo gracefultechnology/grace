@@ -24,7 +24,7 @@ export service PlaceSearchProvider {
   searchCategory(query: string): readonly PlaceCandidate[]!ProviderBoundaryError
 }
 
-export function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+export function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
   return Layer.succeed(PlaceSearchProvider, {
     effect searchCategory(query: string) {
       const clean = try requireZeroPhiField("PlaceSearchProvider", "searchCategory", "query", query)
@@ -37,7 +37,7 @@ export function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, time
         "Google Places New HTTPS API URL and GOOGLE_PLACES_API_KEY are required",
       )
       return try runProviderHttp("PlaceSearchProvider", "searchCategory", () =>
-        searchGooglePlaces(config.apiUrl, config.apiKey, clean, timeoutMs, fetchImpl),
+        searchGooglePlaces(config.apiUrl, config.apiKey, clean, timeoutMs),
       )
     },
   })

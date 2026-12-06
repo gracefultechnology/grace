@@ -71,6 +71,14 @@ export service DeviceHardeningService {
 export const deviceHardeningFromMachine = Layer.effect(DeviceHardeningService, effect {
   const device = try Machine
   const wipeLock = try Semaphore.make(1)
+  effect function issueVerifiedLease(verified: ValidAttestation, by: Sender<HardeningActor>) {
+    const proven = try device.send<Event>(
+      { type: "issueAttestedLease", att: verified.att, avbOk: verified.avbOk },
+      by,
+    )
+    try recordDeviceHardeningReceipt("attestation-verified", proven)
+    return proven
+  }
   return {
     effect state() {
       return try device.get()
@@ -83,11 +91,14 @@ export const deviceHardeningFromMachine = Layer.effect(DeviceHardeningService, e
         const current = try device.get()
         const check: AttestationCheck = { devPlatform: current.platform, att: req.att, avbOk: req.avbOk }
         const verified = verifyAttestationCheck(check)
-        const proven = verified !== undefined
-          ? try device.send<Event>({ type: "issueAttestedLease", att: verified.att, avbOk: verified.avbOk }, req.by)
-          : try device.send<Event>({ type: "issueAttestedLease", att: req.att, avbOk: req.avbOk }, req.by)
-        try recordDeviceHardeningReceipt("attestation-verified", proven)
-        return proven
+        if (verified === undefined) {
+          throw new DeviceHardeningRejected({
+            event: { type: "issueAttestedLease", att: req.att, avbOk: req.avbOk },
+            state: current,
+            by: req.by,
+          })
+        }
+        return try issueVerifiedLease(verified, req.by)
       })
     },
     effect failAttestation(by: Sender<HardeningActor>) {

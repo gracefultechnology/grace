@@ -46,6 +46,23 @@ export effect function requireZeroPhiField(
   return clean
 }
 
+export effect function requireOptionalZeroPhiField(
+  provider: string,
+  operation: string,
+  field: string,
+  value: string,
+) {
+  const clean = value.trim()
+  if (clean !== "" && detectPhiLeak(clean)) {
+    throw new ProviderBoundaryError({
+      provider,
+      operation,
+      reason: `PHI detected in ${field}`,
+    })
+  }
+  return clean
+}
+
 export effect function runProviderHttp<A>(
   provider: string,
   operation: string,
