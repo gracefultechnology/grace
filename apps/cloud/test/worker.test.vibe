@@ -2,12 +2,19 @@ import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Digest } from "effect/crypto"
 import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
-import { Machine, Schemas, declassifyCacheTokenPresent, instances, machine } from "../gen/cloud.effect.vibe"
+import {
+  Machine, Schemas, declassifyCacheTokenPresent, declassifyDatabaseUrlPresent,
+  declassifyRefreshPresent, instances, machine,
+} from "../gen/cloud.effect.vibe"
 import { bindInferenceCache, openInferenceCache } from "../src/cache.egress.vibe"
+import { openDatabaseStore } from "../src/db.egress.vibe"
 import { NotThisSender } from "../src/kinds/endpoint.vibe"
 import { sessionScopeDigest } from "../src/session.egress.vibe"
-import worker, { NoGatewayRoute, admitGatewayRoute, gatewayRoutes, hostedSessionRequest } from "../src/worker.vibe"
-import { stripeWebhookRequest } from "../src/workerRequest.ts"
+import worker, {
+  NoGatewayRoute, admitGatewayRoute, createGatewayWorker, gatewayRoutes, hostedSessionRequest,
+  readOnlyEndpoints, requestActor,
+} from "../src/worker.vibe"
+import { stripeWebhookRequest, stripJsoncComments } from "../src/workerRequest.ts"
 
 schema Vars {
   PUBLIC_API_ORIGIN: string
@@ -53,7 +60,8 @@ function parseAppCloudRoutes(source: string): readonly (readonly [string, string
 
 effect function assetLinks(environment: "staging" | "production") {
   const fs = try FileSystem.FileSystem
-  const file = try fs.readFileString(`${import.meta.dirname}/../wrangler.jsonc`)
+  const rawConfig = try fs.readFileString(`${import.meta.dirname}/../wrangler.jsonc`)
+  const file = try Effect.try(() => stripJsoncComments(rawConfig))
   const vars = (try Schema.decodeUnknownEffect(Schema.fromJsonString(Wrangler))(file)).env[environment].vars
   const env = { ...vars, CLOUD_PROFILE: "", ASSETS: { fetch: async () => HttpServerResponse.toWeb(HttpServerResponse.text("Grace")) } }
   effect function call(url: string) {
@@ -96,6 +104,18 @@ describe('Sign in to Grace and manage my subscription (spec/cloud/index.md, "Sto
       url: origin + "/api/stripe/webhook", original: legacy, method: "POST", signature, contentType: "application/json", payload, unchanged: true
     })
   })
+  it.effect("strips JSONC comments while preserving URLs inside JSON string literals", () => effect {
+    const raw = [
+      "// leading comment",
+      "{",
+      '  "url": "https://api.example.test//keep", /* block comment */',
+      '  "name": "grace" // trailing comment',
+      "}",
+    ].join("\n")
+    const stripped = try Effect.try(() => stripJsoncComments(raw))
+    const parsed = try Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ url: Schema.String, name: Schema.String })))(stripped)
+    assert.deepStrictEqual(parsed, { url: "https://api.example.test//keep", name: "grace" })
+  })
 })
 
 it.effect('Keep the signed-in browser session for chat, voice and membership (spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/setup.md, "A signed-in account with an inactive subscription can redeem a membership code")', () => effect {
@@ -104,13 +124,15 @@ it.effect('Keep the signed-in browser session for chat, voice and membership (sp
   const speech = "/api/v1/voice/speech"
   const chat = "/api/v1/chat/completions"
   const redeem = "/api/v1/subscription/redeem"
+  const decisions = "/api/v1/decisions"
+  const backup = "/api/v1/app-auth/mobile/password-backup"
   const cookie = "__Host-eliza-session=eliza_session_" + "s".repeat(43)
   const browser = { Origin: webOrigin, Cookie: cookie }
   const bearer = "Bearer " + cookie.slice(cookie.indexOf("=") + 1)
-  effect function outbound(method: "GET" | "POST", path: string, headers: Readonly<Record<string, string>> = browser) {
+  effect function outbound(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, headers: Readonly<Record<string, string>> = browser) {
     const url = new URL(api + path)
     const received = HttpClientRequest.make(method)(url, { headers })
-    const request = try HttpClientRequest.toWeb(method === "POST" ? HttpClientRequest.bodyText(received, "{}", "application/json") : received)
+    const request = try HttpClientRequest.toWeb(method === "POST" || method === "PATCH" ? HttpClientRequest.bodyText(received, "{}", "application/json") : received)
     const forwarded = hostedSessionRequest(request, url, webOrigin)
     return [forwarded.headers.get("authorization"), try promise(() => forwarded.text())]
   }
@@ -129,14 +151,23 @@ it.effect('Keep the signed-in browser session for chat, voice and membership (sp
     try outbound("POST", chat, { ...browser, Origin: "https://foreign.example.test" }),
     try outbound("POST", redeem),
     try outbound("POST", redeem, { ...browser, Origin: "https://foreign.example.test" }),
-  ], [[bearer, "{}"], [bearer, "{}"], [bearer, "{}"], [null, ""], [null, ""], [null, "{}"], [null, "{}"], [null, "{}"], ["Bearer explicit", "{}"], [bearer, "{}"], [null, ""], [null, "{}"], [bearer, "{}"], [null, "{}"]])
+    try outbound("POST", decisions),
+    try outbound("POST", backup),
+    try outbound("POST", "/api/v1/eliza/connections/outlook/sessions"),
+    try outbound("PATCH", "/api/v1/eliza/calendar/outlook/events/evt-1"),
+  ], [
+    [bearer, "{}"], [bearer, "{}"], [bearer, "{}"], [null, ""], [null, ""], [null, "{}"],
+    [null, "{}"], [null, "{}"], ["Bearer explicit", "{}"], [bearer, "{}"], [null, ""], [null, "{}"],
+    [bearer, "{}"], [null, "{}"], [bearer, "{}"], [bearer, "{}"], [bearer, "{}"], [bearer, "{}"],
+  ])
 })
 
 describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud (spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud")', () => {
-  it.effect("lowers all declared mutating Endpoint instances and enforces sender admission with receipts", () => effect {
+  it.effect("lowers all declared Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.Endpoint.length, 39)
-      assert.strictEqual(gatewayRoutes.length, 22)
+      assert.strictEqual(readOnlyEndpoints.length, 47)
+      assert.strictEqual(gatewayRoutes.length, 44)
+      assert.strictEqual(instances.Endpoint.length, readOnlyEndpoints.length + gatewayRoutes.length)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
       assert.deepStrictEqual({ step: chat.receipt.step, effect: chat.receipt.effect, chatTurns: chat.proof.chatTurns }, {
         step: "forwardChat", effect: "/api/v1/chat/completions", chatTurns: 1,
@@ -149,6 +180,10 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
       assert.deepStrictEqual({ step: refreshed.receipt.step, effect: refreshed.receipt.effect, sessionActions: refreshed.proof.sessionActions }, {
         step: "refreshSession", effect: "/api/auth/refresh", sessionActions: 1,
       })
+      const backup = try admitGatewayRoute("POST", "/api/v1/app-auth/mobile/password-backup", "SignedInBrowser")
+      assert.deepStrictEqual({ step: backup.receipt.step, effect: backup.receipt.effect, sessionActions: backup.proof.sessionActions }, {
+        step: "approvePasswordBackup", effect: "/api/v1/app-auth/mobile/password-backup", sessionActions: 2,
+      })
       const emailCode = try admitGatewayRoute("POST", "/api/auth/email/send", "PublicCaller")
       assert.deepStrictEqual({ step: emailCode.receipt.step, effect: emailCode.receipt.effect, authChallenges: emailCode.proof.authChallenges }, {
         step: "sendEmailCode", effect: "/api/auth/email/send", authChallenges: 1,
@@ -156,6 +191,14 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
       const googleSend = try admitGatewayRoute("POST", "/api/v1/eliza/google/gmail/send", "SignedInBrowser")
       assert.deepStrictEqual({ step: googleSend.receipt.step, effect: googleSend.receipt.effect, googleActions: googleSend.proof.googleActions }, {
         step: "sendGoogleMail", effect: "/api/v1/eliza/google/gmail/send", googleActions: 1,
+      })
+      const providerSession = try admitGatewayRoute("POST", "/api/v1/eliza/connections/outlook/sessions", "SignedInBrowser")
+      assert.deepStrictEqual({ step: providerSession.receipt.step, effect: providerSession.receipt.effect, providerActions: providerSession.proof.providerActions }, {
+        step: "startProviderSession", effect: "/api/v1/eliza/connections/:provider/sessions", providerActions: 1,
+      })
+      const providerOp = try admitGatewayRoute("POST", "/api/v1/eliza/mail/yahoo/inbox-v1/operations/op-123/dispatch", "SignedInBrowser")
+      assert.deepStrictEqual({ step: providerOp.receipt.step, effect: providerOp.receipt.effect, providerActions: providerOp.proof.providerActions }, {
+        step: "dispatchProviderMailOperation", effect: "/api/v1/eliza/mail/:slug/inbox-v1/operations/:id/dispatch", providerActions: 2,
       })
       const decision = try admitGatewayRoute("POST", "/api/v1/decisions", "SignedInBrowser")
       assert.deepStrictEqual({ step: decision.receipt.step, effect: decision.receipt.effect, decisionCalls: decision.proof.decisionCalls }, {
@@ -176,31 +219,50 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
         authChallenges: finalState.authChallenges,
         sessionActions: finalState.sessionActions,
         googleActions: finalState.googleActions,
+        providerActions: finalState.providerActions,
         decisionCalls: finalState.decisionCalls,
       }, {
         chatTurns: 1,
         speechSessions: 0,
         webhooksDelivered: 1,
         authChallenges: 1,
-        sessionActions: 1,
+        sessionActions: 2,
         googleActions: 1,
+        providerActions: 2,
         decisionCalls: 1,
       })
     }
   })
 
-  it.effect("enforces sender admission inside live worker.fetch before forwarding", () => effect {
+  it.effect("enforces sender admission, checked credential validation, and explicit refusal inside live worker.fetch", () => effect {
+    const okUpstream = async () => HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 }))
+    const isolated = createGatewayWorker(okUpstream)
+    const validCookie = "__Host-eliza-session=eliza_session_" + "s".repeat(43)
+    const validHeaders = { origin: gatewayFixtureEnv.WEB_ORIGIN, cookie: validCookie }
     effect function post(path: string, headers: Readonly<Record<string, string>> = {}) {
       const req = HttpClientRequest.post(gatewayFixtureEnv.PUBLIC_API_ORIGIN + path, { headers }).pipe(HttpClientRequest.bodyText("{}", "application/json"))
       const web = try HttpClientRequest.toWeb(req)
-      const res = try promise(() => worker.fetch(web, gatewayFixtureEnv))
+      const res = try promise(() => isolated.fetch(web, gatewayFixtureEnv))
       return { status: res.status, body: try promise(() => res.json()) }
     }
-    assert.deepStrictEqual(try post("/api/v1/chat/completions"), { status: 401, body: { error: "authentication_required" } })
-    assert.deepStrictEqual(try post("/api/v1/decisions"), { status: 401, body: { error: "authentication_required" } })
-    assert.deepStrictEqual(try post("/api/v1/eliza/google/gmail/send"), { status: 401, body: { error: "authentication_required" } })
-    assert.deepStrictEqual(try post("/api/v1/billing/webhook"), { status: 403, body: { error: "forbidden" } })
-    assert.deepStrictEqual(try post("/api/v1/chat/completions", { "stripe-signature": "t=1,v1=sig" }), { status: 403, body: { error: "forbidden" } })
+    try ensuring(effect {
+      assert.deepStrictEqual(try post("/api/v1/chat/completions"), { status: 401, body: { error: "authentication_required" } })
+      assert.deepStrictEqual(try post("/api/v1/chat/completions", { cookie: "__Host-eliza-session=" }), { status: 401, body: { error: "authentication_required" } })
+      assert.deepStrictEqual(try post("/api/v1/chat/completions", { authorization: "Bearer   " }), { status: 401, body: { error: "authentication_required" } })
+      assert.deepStrictEqual(try post("/api/v1/decisions"), { status: 401, body: { error: "authentication_required" } })
+      assert.deepStrictEqual(try post("/api/v1/app-auth/mobile/password-backup"), { status: 401, body: { error: "authentication_required" } })
+      assert.deepStrictEqual(try post("/api/v1/eliza/google/gmail/send"), { status: 401, body: { error: "authentication_required" } })
+      assert.deepStrictEqual(try post("/api/v1/billing/webhook"), { status: 403, body: { error: "forbidden" } })
+      assert.deepStrictEqual(try post("/api/v1/chat/completions", { "stripe-signature": "t=1,v1=sig" }), { status: 403, body: { error: "forbidden" } })
+      assert.deepStrictEqual(try post("/api/v1/undeclared/mutation", validHeaders), { status: 404, body: { error: "not_found" } })
+      assert.deepStrictEqual(try post("/api/v1/voice/speech/session/00000000-0000-4000-8000-000000000001/revoke", validHeaders), { status: 409, body: { error: "conflict" } })
+      assert.deepStrictEqual(try post("/api/v1/voice/speech/session", validHeaders), { status: 200, body: { ok: true } })
+      assert.deepStrictEqual(try post("/api/v1/voice/speech/session/00000000-0000-4000-8000-000000000001/revoke", validHeaders), { status: 200, body: { ok: true } })
+      const withRefresh = try HttpClientRequest.toWeb(HttpClientRequest.post("https://api.example.test/api/auth/refresh", { headers: { cookie: "__Host-eliza-refresh=refresh_tok" } }))
+      const emptyRefresh = try HttpClientRequest.toWeb(HttpClientRequest.post("https://api.example.test/api/auth/refresh", { headers: { cookie: "__Host-eliza-refresh=" } }))
+      assert.strictEqual(requestActor(withRefresh), "SignedInBrowser")
+      assert.strictEqual(requestActor(emptyRefresh), "PublicCaller")
+    }, promise(() => isolated.dispose()))
   })
 
   it.effect("keeps every app cloudRequests route aligned with spec/cloud/index.md Endpoint instances", () => effect {
@@ -215,12 +277,15 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
         .filter((entry) => !modeled.has(entry))
       assert.deepStrictEqual(missing, [])
       assert.isTrue(modeled.has("POST /api/v1/decisions"))
+      assert.isTrue(modeled.has("POST /api/v1/app-auth/mobile/password-backup"))
+      assert.isTrue(modeled.has("GET /api/health"))
+      assert.isTrue(modeled.has("GET /api/v1/voice/speech/ws"))
     }
   })
 })
 
 describe('Keep browser session tokens secret at the cloud gateway (spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway")', () => {
-  it.effect("derives the exact SHA-256 session scope digest through the egress module", () => effect {
+  it.effect("derives the exact SHA-256 session scope digest through the egress module and validates refresh tokens", () => effect {
     provide Digest.layerWebCrypto {
       const raw = "eliza_session_" + "a".repeat(43)
       const owner = "0".repeat(64)
@@ -231,6 +296,10 @@ describe('Keep browser session tokens secret at the cloud gateway (spec/cloud/in
       const expectedDigest = try (try Digest.Digest).digest(Digest.sha256, expectedBytes)
       const expected = Array.from(expectedDigest, (byte) => byte.toString(16).padStart(2, "0")).join("")
       assert.strictEqual(actual, expected)
+      const refresh = try Schema.decodeUnknownEffect(Schemas.SecretRefreshToken)("refresh_token_fixture")
+      const emptyRefresh = try Schema.decodeUnknownEffect(Schemas.SecretRefreshToken)("")
+      assert.isTrue(declassifyRefreshPresent(refresh))
+      assert.isFalse(declassifyRefreshPresent(emptyRefresh))
     }
   })
 })
@@ -252,5 +321,16 @@ describe('Keep inference cache credentials secret at the cloud gateway (spec/clo
       const opened = openInferenceCache({ ...gatewayFixtureEnv, CLOUD_PROFILE: profile }, "http://127.0.0.1:8080", token)
       assert.isDefined(opened)
     }
+  })
+})
+
+describe('Keep database connection credentials secret at the cloud gateway (spec/cloud/index.md, "Story: Keep database connection credentials secret at the cloud gateway")', () => {
+  it.effect("keeps database connection URLs secret and opens store layers only through db.egress.vibe", () => effect {
+    const dbUrl = try Schema.decodeUnknownEffect(Schemas.SecretDatabaseUrl)("postgres://postgres@127.0.0.1:5432/postgres")
+    const empty = try Schema.decodeUnknownEffect(Schemas.SecretDatabaseUrl)("")
+    assert.isTrue(declassifyDatabaseUrlPresent(dbUrl))
+    assert.isFalse(declassifyDatabaseUrlPresent(empty))
+    const layer = openDatabaseStore(dbUrl)
+    assert.isDefined(layer)
   })
 })

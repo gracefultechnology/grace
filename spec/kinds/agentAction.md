@@ -37,11 +37,31 @@ pure def wfSenderAdmitted(a: AgentAction): Set[(str, str)] =
   else Set((a.does, a.as))
 ```
 
-### Irreversible agent actions never run as an assistant-only sender
+### Irreversible agent actions run only as a person or explicit consent sender
 
 ```quint
+pure val personSenders: Set[str] = Set(
+  "Person",
+  "User",
+  "AccountPerson",
+  "BrowserControlUser",
+  "CalendarUser",
+  "ViewUser",
+  "ViewConsent",
+  "ConversationUser",
+  "MailUser",
+  "MessageUser",
+  "FileUser",
+  "RegistryUser",
+  "PasswordsPerson",
+  "MemoryUser",
+  "PreferenceUser",
+  "WakeUser",
+  "WebsitePerson",
+)
+
 pure def wfNoIrreversibleAssistant(a: AgentAction): Set[(str, str)] =
-  if (a.irreversible and (a.as == "MailAssistant" or a.as == "Grace")) Set((a.name, a.as))
+  if (a.irreversible and not(personSenders.contains(a.as))) Set((a.name, a.as))
   else Set()
 ```
 

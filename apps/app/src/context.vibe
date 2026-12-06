@@ -17,6 +17,7 @@ import { Instances, tablet } from "./instances.vibe"
 import type { GuidedManagedSelection } from "./managedReads.vibe"
 import { namesCode, withhold } from "./private.ts"
 import { Action } from "./reply.schema.ts"
+import { SavedDetailsService } from "./savedDetails.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, sameSiteOrigin, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
 
@@ -31,6 +32,7 @@ export type Scene = {
   readonly pageSummary?: RedactedPageSummary
   readonly walkthroughHistory?: readonly WalkthroughTrajectoryEntry[]
   readonly walkthroughDetails?: readonly NotedPageDetail[]
+  readonly savedDetails?: readonly { readonly kind: string; readonly value: string }[]
 }
 
 export type Shown = { readonly text: string; readonly targets: ReadonlySet<string> }
@@ -44,6 +46,7 @@ export effect function looker() {
   const workspace = try Workspaces
   const chosen = try MailChoiceMachine
   const walkthrough = try Effect.serviceOption(Walkthrough)
+  const savedDetailsService = try Effect.serviceOption(SavedDetailsService)
   return effect (refreshPage = true): Scene!! => {
     const registry = try accounts.get()
     const mail: MailSource[] = []
@@ -71,6 +74,9 @@ export effect function looker() {
     const walkthroughDetails = Option.isSome(walkthrough) && current.execution.phase !== "Idle"
       ? (try walkthrough.value.notedDetails())
       : undefined
+    const savedDetails = Option.isSome(savedDetailsService)
+      ? (try savedDetailsService.value.storedFacts())
+      : undefined
     return {
       workspace: current,
       registry,
@@ -82,6 +88,7 @@ export effect function looker() {
       ...(pageSummary ? { pageSummary } : {}),
       ...(walkthroughHistory && walkthroughHistory.length > 0 ? { walkthroughHistory } : {}),
       ...(walkthroughDetails && walkthroughDetails.length > 0 ? { walkthroughDetails } : {}),
+      ...(savedDetails && savedDetails.length > 0 ? { savedDetails } : {}),
     }
   }
 }
@@ -437,7 +444,7 @@ function browserScreen(s: Scene): Part {
   }
 }
 
-export type Help = "connectEmail" | "mailServers" | "addToCalendar"
+export type Help = "connectEmail" | "mailServers" | "addToCalendar" | "connectWifi"
 
 export function helpWith(need: Help, registry: Registry): string {
   const d = registry.signIn.domain
@@ -445,6 +452,7 @@ export function helpWith(need: Help, registry: Registry): string {
     when "connectEmail": "The person tapped Ask Grace for help connecting their email to the tablet. They sign in themselves on their email company’s own page; you never see or type passwords or codes. Ask which email they use, with answers like Gmail, Outlook or Hotmail, Yahoo and I’m not sure. If they are not sure, ask them to read you the part of their address after the @.";
     when "addToCalendar": "The person tapped Ask Grace to add to your calendar on Home: nothing is planned on their calendar yet. Ask, in one short friendly question, what they would like to add, such as a doctor’s visit, a birthday or lunch with family. Then help them add it, asking for the day and time if they did not say.";
     when "mailServers": `The person tapped Ask Grace while connecting their ${d} email: the tablet could not find its mail server settings. The page shows Incoming mail server and Outgoing mail server, filled with the usual guesses mail.${d} and smtp.${d}. Explain in plain words what they are, that they are not secret, and that their email company lists them on its help page; Look them up on that page looks them up from their address and fills the form for them to check before they tap Connect.`;
+    when "connectWifi": "The person tapped Ask Grace for help connecting to Wi-Fi after the password was not accepted. You never see or type Wi-Fi passwords: reassure them calmly, remind them the password is usually printed on the router label, and help them check upper/lower case letters and similar characters like O and 0.";
   }
 }
 
@@ -563,6 +571,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     ...part.lines,
     ...part.targets.length === 0 ? [] : [`Targets you may point at: ${part.targets.join(", ")}.`],
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
+    ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
     ...legacy && !privateView ? always(s, now) : [],
     ...assistant.activity === "NoTask" ? [] : [`You are helping with: ${assistant.goal}.`],
     ...walkthroughStatusLines(s.workspace, s.walkthroughHistory, s.walkthroughDetails),

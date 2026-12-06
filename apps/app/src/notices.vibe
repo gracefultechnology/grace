@@ -30,6 +30,7 @@ export service NoticeHost {
   act(id: number): void!!
   close(id: number): void!!
   closeBanner(kind: BannerKind): void!!
+  setManagedReviewing(reviewing: boolean): void!!
   reply(reply: Reply): void!!
   readonly replies: Stream.Stream<Reply>
 }
@@ -59,18 +60,31 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   const replies = try PubSub.unbounded<Reply>()
   const lock = try Semaphore.make(1)
   const serial = lock.withPermits(1)
+  const managedReviewing = try SubscriptionRef.make(false)
 
   effect function report(left: readonly Notice[]) {
     try Effect.forEach(left, (notice) => PubSub.publish(replies, Reply.Closed({ notice })))
   }
 
+  effect function mailReviewing() {
+    if (try SubscriptionRef.get(managedReviewing)) return true
+    const registry = try accounts.get()
+    for (const account of registry.accounts) {
+      if (!account.use.mail) continue
+      const box = shelf.mail(account.id) catch () => undefined
+      if (box !== undefined && (try box.get()).sendStatus === "Reviewing") return true
+    }
+    return false
+  }
+
   effect function follow() {
-    const { device, assistant } = try workspace.get()
+    const { device, assistant, commitment } = try workspace.get()
     const n = try notices.get()
     const place: Place = (try sync(webView.hidden)) || device.readiness === "Sleeping" ? "Background" : device.surface === "Home" && assistant.presentation === "Closed" ? "Home" : "OtherScreen"
     const told = assistant.presentation !== "Closed" && assistant.conversation.outage !== ""
     const question = try proposals.get()
-    const blocked = presented(try requests.get()).id !== 0 || (asking(question) && question.agreed === 0)
+    const commitmentReviewing = commitment.stage === "Guarded" || commitment.stage === "Authorized"
+    const blocked = presented(try requests.get()).id !== 0 || (asking(question) && question.agreed === 0) || commitmentReviewing || (try mailReviewing())
     if (place !== n.place) try Effect.orDie(notices.send({ type: "move", place }, sentBy("Host")))
     if (place === "Background" && n.place !== "Background") try report(queued(n))
     if (told !== n.toldInChat) try Effect.orDie(notices.send({ type: "observeChat", told }, sentBy("Host")))
@@ -130,15 +144,32 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   const causes = Stream.changesWith(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : owner === "Hosted" ? hosted : Stream.make({ signIn: "", noEmail: false })), (a, b) => a.signIn === b.signIn && a.noEmail === b.noEmail)
   try fork.scoped Stream.runForEach(causes, ({ signIn, noEmail }) => Effect.orDie(notices.send({ type: "observeAccounts", signIn, noEmail }, sentBy("Host"))))
   const workspaceView = Stream.changesWith(
-    Stream.map(workspace.changes, ({ device, assistant }) => ({ surface: device.surface, readiness: device.readiness, open: assistant.presentation !== "Closed", told: assistant.presentation !== "Closed" && assistant.conversation.outage !== "" })),
-    (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.open === b.open && a.told === b.told
+    Stream.map(workspace.changes, ({ device, assistant, commitment }) => ({
+      surface: device.surface,
+      readiness: device.readiness,
+      open: assistant.presentation !== "Closed",
+      told: assistant.presentation !== "Closed" && assistant.conversation.outage !== "",
+      commitmentBlocked: commitment.stage === "Guarded" || commitment.stage === "Authorized",
+    })),
+    (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.open === b.open && a.told === b.told && a.commitmentBlocked === b.commitmentBlocked
   )
   const requestBlocked = Stream.changes(Stream.map(requests.changes, (r) => presented(r).id !== 0))
   const proposalBlocked = Stream.changes(Stream.map(proposals.changes, (q) => asking(q) && q.agreed === 0))
+  const mailReviewStreams = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(effect {
+    const watching: Stream.Stream<boolean>[] = []
+    for (const account of registry.accounts) {
+      if (!account.use.mail) continue
+      const box = shelf.mail(account.id) catch () => undefined
+      if (box !== undefined) watching.push(Stream.map(box.changes, (m) => m.sendStatus === "Reviewing"))
+    }
+    return watching.length === 0 ? Stream.make(false) : Stream.map(Stream.zipLatestAll(...watching), (flags) => flags.some(Boolean))
+  }))
   const scene = Stream.mergeAll([
     Stream.as(workspaceView, undefined),
     Stream.as(requestBlocked, undefined),
     Stream.as(proposalBlocked, undefined),
+    Stream.as(Stream.changes(mailReviewStreams), undefined),
+    Stream.as(Stream.changes(SubscriptionRef.changes(managedReviewing)), undefined),
     Stream.as(Stream.fromEventListener(webView.document, "visibilitychange"), undefined)
   ], { concurrency: "unbounded" })
   try fork.scoped Stream.runForEach(scene, () => serial(follow()))
@@ -240,6 +271,9 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     },
     effect closeBanner(kind: BannerKind) {
       notices.send({ type: "closeBanner", kind }, sentBy("Person")) catch () => undefined
+    },
+    effect setManagedReviewing(reviewing: boolean) {
+      try SubscriptionRef.set(managedReviewing, reviewing)
     },
     effect reply(reply: Reply) {
       try PubSub.publish(replies, reply)

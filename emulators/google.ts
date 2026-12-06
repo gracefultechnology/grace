@@ -27,10 +27,16 @@ import {
   parseRawRfc822,
   type GoogleEmailMessage,
   type GoogleMessageAttachment,
+  type GoogleMessageSuspicion,
 } from "./google-mime.ts";
+import {
+  createSeedGoogleDrafts,
+  createSeedGoogleEvents,
+  createSeedGoogleMessages,
+} from "./seed-data.ts";
 import { readFormOrJson } from "./shared.ts";
 
-export type { GoogleEmailMessage, GoogleMessageAttachment } from "./google-mime.ts";
+export type { GoogleEmailMessage, GoogleMessageAttachment, GoogleMessageSuspicion } from "./google-mime.ts";
 
 export interface GoogleInjectAttachmentInput {
   readonly filename?: string;
@@ -165,11 +171,6 @@ export interface GoogleEmulatorOptions extends EmulatorOptions {
   readonly seedDefaultMessages?: boolean;
 }
 
-const DEFAULT_PDF_BYTES = Buffer.from(
-  "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF",
-  "utf8",
-);
-
 const SYSTEM_LABELS = ["INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "STARRED", "UNREAD", "IMPORTANT"] as const;
 const HISTORY_ID_RE = /^[1-9][0-9]{0,19}$/;
 
@@ -217,41 +218,22 @@ function normalizeAttachments(
   return out;
 }
 
+function parseSuspicion(raw: unknown): GoogleMessageSuspicion | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const level = asString(rec.level);
+  if (level !== "low" && level !== "medium" && level !== "high") return undefined;
+  return { level, reasons: asStringArray(rec.reasons) ?? [] };
+}
+
 function defaultGoogleState(options: GoogleEmulatorOptions): GoogleEmulatorState {
   const email = options.defaultEmail ?? "member@gmail.example";
   const name = options.defaultName ?? "Grace Member";
   const seedMessages = options.seedDefaultMessages !== false;
-  const seededAt = Date.parse("2026-12-04T15:00:00.000Z");
-  const messages: GoogleEmailMessage[] = seedMessages
-    ? [
-        {
-          id: "msg-1",
-          threadId: "thr-1",
-          historyId: "100",
-          internalDate: String(seededAt),
-          from: "Oakridge Clinic <clinic@oakridge.example>",
-          to: email,
-          subject: "Appointment reminder for Thursday",
-          dateHeader: new Date(seededAt).toUTCString(),
-          messageIdHeader: "<msg-1@mail.google.emu>",
-          snippet: "Hello, your checkup with Dr. Patel is scheduled for Thursday at 10:00 AM.",
-          body: "Hello, your checkup with Dr. Patel is scheduled for Thursday at 10:00 AM.",
-          labelIds: ["INBOX", "UNREAD"],
-          attachments: [
-            {
-              partId: "2",
-              attachmentId: "att-msg-1-1",
-              filename: "Appointment checklist.pdf",
-              mimeType: "application/pdf",
-              size: DEFAULT_PDF_BYTES.byteLength,
-              dataBase64Url: DEFAULT_PDF_BYTES.toString("base64url"),
-            },
-          ],
-        },
-      ]
-    : [];
+  const messages: GoogleEmailMessage[] = seedMessages ? createSeedGoogleMessages(email) : [];
+  const drafts: GoogleDraftRecord[] = seedMessages ? createSeedGoogleDrafts() : [];
   return {
-    seq: 10,
+    seq: 20,
     historyId: 100,
     email,
     name,
@@ -261,26 +243,8 @@ function defaultGoogleState(options: GoogleEmulatorOptions): GoogleEmulatorState
     },
     messages,
     history: [],
-    drafts: [],
-    events: [
-      {
-        id: "evt-1",
-        calendarId: "primary",
-        summary: "Dr. Patel Checkup",
-        description: "Oakridge Clinic",
-        location: "Oakridge Clinic",
-        status: "confirmed",
-        etag: '"1"',
-        eventType: "default",
-        start: { dateTime: "2026-12-10T10:00:00Z", timeZone: "UTC" },
-        end: { dateTime: "2026-12-10T10:45:00Z", timeZone: "UTC" },
-        organizer: { email, displayName: name, self: true },
-        attendees: [{ email: "clinic@oakridge.example", displayName: "Dr. Patel", responseStatus: "accepted", self: false }],
-        created: "2026-12-01T10:00:00.000Z",
-        updated: "2026-12-01T10:00:00.000Z",
-        iCalUID: "evt-1@google.com",
-      },
-    ],
+    drafts,
+    events: createSeedGoogleEvents(email, name),
   };
 }
 
@@ -335,6 +299,7 @@ function insertEmailIntoState(
           size: att.size,
           dataBase64Url: att.dataBase64Url,
         }));
+  const suspicion = parseSuspicion(input.suspicion);
   const historyId = nextHistoryId(state);
   const created: GoogleEmailMessage = {
     id,
@@ -357,6 +322,7 @@ function insertEmailIntoState(
     labelIds,
     attachments,
     ...(parsedRaw?.rawMime ? { rawMime: parsedRaw.rawMime } : {}),
+    ...(suspicion ? { suspicion } : {}),
   };
   state.messages.push(created);
   state.history.push({ id: historyId, messagesAdded: [{ message: historyRef(created) }] });
@@ -922,7 +888,7 @@ function handleCalendarRoutes(req: ParsedRequest, res: ServerResponse, state: Go
         summary: asString(body?.summary) ?? "Untitled event",
         ...(asString(body?.description) !== undefined ? { description: asString(body?.description) } : {}),
         ...(asString(body?.location) !== undefined ? { location: asString(body?.location) } : {}),
-        status: "confirmed",
+        status: asString(body?.status) ?? "confirmed",
         etag,
         eventType: "default",
         start: parseEventTime(body?.start, { dateTime: "2026-12-11T15:00:00Z", timeZone: "UTC" }),
@@ -930,6 +896,7 @@ function handleCalendarRoutes(req: ParsedRequest, res: ServerResponse, state: Go
         organizer: { email: state.email, displayName: state.name, self: true },
         ...(attendees ? { attendees } : {}),
         ...(recurrence ? { recurrence } : {}),
+        ...(asString(body?.recurringEventId) ? { recurringEventId: asString(body?.recurringEventId) } : {}),
         ...(reminders ? { reminders } : {}),
         created: nowIso,
         updated: nowIso,

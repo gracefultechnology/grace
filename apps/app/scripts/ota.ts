@@ -3,12 +3,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { Effect, Schema } from "effect";
-import * as elizaOs from "@elizaos/os";
-import type { UpstreamElizaOsExtensions } from "./eliza-os-upstream.d.ts";
+import {
+  buildApkReleaseManifest,
+  buildOsOtaManifest,
+  hashArtifactFile,
+  otaDoctor,
+  startLocalOtaServer,
+  verifyApkChannel,
+  verifyOsChannel,
+} from "@elizaos/os";
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const channelsPath = path.resolve(appRoot, "aosp/ota-channels.json");
-const osExt: UpstreamElizaOsExtensions = elizaOs;
 
 const OtaChannelsSchema = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -50,14 +56,6 @@ function parseHosts(raw: string | undefined, fallback: readonly string[]): reado
   return raw.split(",").map((entry) => entry.trim()).filter(Boolean);
 }
 
-function requireExtension<K extends keyof UpstreamElizaOsExtensions>(name: K): NonNullable<UpstreamElizaOsExtensions[K]> {
-  const fn = osExt[name];
-  if (!fn) {
-    throw new Error(`@elizaos/os export "${String(name)}" is unavailable in this vendor/eliza checkout`);
-  }
-  return fn;
-}
-
 function writeOutput(outFile: string | undefined, value: unknown): void {
   const rendered = `${JSON.stringify(value, null, 2)}\n`;
   if (outFile) {
@@ -96,8 +94,6 @@ async function buildApkManifestCommand(argv: string[]): Promise<void> {
   const allowedHosts = parseHosts(values.hosts, channelEntry?.allowedHosts ?? []);
   const signerSha256 = (values.signer ?? (values["debug-signer"] ? channels.apk.debugSignerSha256 : channels.apk.releaseSignerSha256)).toLowerCase();
   const versionCode = Number(values["version-code"]);
-  const hashArtifactFile = requireExtension("hashArtifactFile");
-  const buildApkReleaseManifest = requireExtension("buildApkReleaseManifest");
   const hashed = await Effect.runPromise(hashArtifactFile(path.resolve(values.apk)));
   const schema = values.schema ?? channels.apk.releaseSchema;
   const variant = values.variant ?? channels.apk.variant;
@@ -155,8 +151,6 @@ async function buildOsManifestCommand(argv: string[]): Promise<void> {
     throw new Error(`Unknown OS target "${values.target ?? ""}"; pass --product and --device`);
   }
   const allowedHosts = parseHosts(values.hosts, targetEntry?.allowedHosts ?? []);
-  const hashArtifactFile = requireExtension("hashArtifactFile");
-  const buildOsOtaManifest = requireExtension("buildOsOtaManifest");
   const hashed = await Effect.runPromise(hashArtifactFile(path.resolve(values.ota)));
   const manifest = await Effect.runPromise(
     buildOsOtaManifest(
@@ -231,14 +225,13 @@ async function verifyOrDoctorCommand(kindMode: "verify" | "doctor", argv: string
 
   if (kindMode === "verify") {
     const report = values.kind === "os"
-      ? await Effect.runPromise(requireExtension("verifyOsChannel")(buildOsCheck(values["manifest-url"] ?? values["os-manifest-url"] ?? targetEntry?.manifestUrl ?? "")))
-      : await Effect.runPromise(requireExtension("verifyApkChannel")(buildApkCheck(values["manifest-url"] ?? channelEntry?.manifestUrl ?? "")));
+      ? await Effect.runPromise(verifyOsChannel(buildOsCheck(values["manifest-url"] ?? values["os-manifest-url"] ?? targetEntry?.manifestUrl ?? "")))
+      : await Effect.runPromise(verifyApkChannel(buildApkCheck(values["manifest-url"] ?? channelEntry?.manifestUrl ?? "")));
     writeOutput(undefined, report);
     if (!report.ok) process.exitCode = 1;
     return;
   }
 
-  const otaDoctor = requireExtension("otaDoctor");
   const apkUrl = values.kind === "os" ? undefined : (values["manifest-url"] ?? channelEntry?.manifestUrl);
   const osUrl = values.kind === "apk" ? values["os-manifest-url"] : (values["os-manifest-url"] ?? values["manifest-url"] ?? targetEntry?.manifestUrl);
   const report = await Effect.runPromise(
@@ -271,7 +264,6 @@ async function demoServerCommand(argv: string[]): Promise<void> {
   if (!values.apk && !values["os-ota"]) {
     throw new Error("demo-server requires --apk <file> and/or --os-ota <file>");
   }
-  const startLocalOtaServer = requireExtension("startLocalOtaServer");
   const signerSha256 = (values.signer ?? (values["debug-signer"] ? channels.apk.debugSignerSha256 : channels.apk.releaseSignerSha256)).toLowerCase();
   const targetEntry = channels.os.targets[values.target ?? "pixel_tablet"];
   const handle = await Effect.runPromise(
@@ -306,7 +298,6 @@ async function demoServerCommand(argv: string[]): Promise<void> {
 
   if (values["self-check"]) {
     try {
-      const otaDoctor = requireExtension("otaDoctor");
       const report = await Effect.runPromise(
         otaDoctor({
           ...(handle.apkManifestUrl

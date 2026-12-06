@@ -11,19 +11,21 @@ interface AgentActionInstance {
 
 type Sends<I extends AgentActionInstance, Ev extends { readonly type: string }> = Extract<Ev, { readonly type: I["does"] }>
 
-export function dispatchAgentAction<
+export effect function dispatchAgentAction<
   I extends AgentActionInstance,
   Ev extends { readonly type: string },
   Proof extends Accepted<I["machine"]["spec"], Sends<I, Ev>>,
   Failure,
   Needs,
 >(
-  _bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
+  bound: Bound<I, undefined, Ev, I["machine"]["spec"]>,
   event: Sends<I, Ev>,
   by: Sender<I["as"]>,
   send: (event: Sends<I, Ev>, by: Sender<I["as"]>) => Proof!Failure!Needs,
 ): Proof!Failure!Needs {
-  return send(event, by)
+  const proof = try send(event, by)
+  try Effect.orDie(Effect.try({ try: () => bound.receipt(bound.instance.name, proof), catch: (e) => e }))
+  return proof
 }
 
 export function workspaceStep<

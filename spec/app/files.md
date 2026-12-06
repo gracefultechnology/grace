@@ -1,6 +1,6 @@
 # Saved photos and documents
 
-Files is the local library shown in `prototype/Grace Prototype.html`, lines
+Files is the local library shown in `prototype/index.html`, lines
 2041–2059. Photos is the initial tab; Documents contains PDFs. Email attachment
 saves feed this same library, and sharing a photo opens an email draft. This
 model owns the library and its current selection, not email sending or personal
@@ -133,7 +133,7 @@ The grid and document rows select stable IDs, never array positions retained
 across a save or delete. Opening preserves the source file. Photo preview has
 Previous and Next at actual bounds; document preview identifies its filename and
 shows "Page n of N" for the page on screen, as the prototype does
-(`prototype/Grace Prototype.html`, lines 2050 and 2053). The prototype draws
+(`prototype/index.html`, lines 2050 and 2053). The prototype draws
 only page one of documents such as its four-page "Medicare summary.pdf" (line
 2047); here every page is reachable. A document opens at page 1, and the person
 moves to the previous or next page within 1 to its page count. A photo has no
@@ -317,7 +317,7 @@ pure def sometimesWriteFailure(f: Files): bool = f.feedback == WriteFailed
 ### A photo taken or a file chosen on the device has its own local source identity
 
 Email's Attach menu offers Take a photo, Choose from Photos and Choose a file
-(`prototype/Grace Prototype.html`, line 2021); Take a photo shows only on a
+(`prototype/index.html`, line 2021); Take a photo shows only on a
 tablet with a camera. Choose from Photos and Choose a file attach a saved
 Files photo or document with the identity it already has, whichever account
 or message it came from. A new camera photo, or a file Files took from the
@@ -473,4 +473,25 @@ pure val weight_openFile = 3
 pure val weight_contentResult = 4
 pure val weight_saveFiles = 3
 pure val weight_writeResult = 4
+```
+
+### Grace's file search reply action binds only the person-admitted search step
+
+```quint
+import agentAction.* from "../kinds/agentAction"
+pure val findFileAction: AgentAction = { name: "findFile", machine: reflected, does: "findFiles", as: senderName(FileUser), irreversible: false }
+```
+
+### Saved files native bridge calls use only GraceFiles and admitted file steps
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+pure val graceFilesOpenCall: NB::NativeCall = { plugin: "GraceFiles", method: "open", does: "openFiles", as: senderName(FileUser), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesCloseCall: NB::NativeCall = { plugin: "GraceFiles", method: "close", does: "closeFiles", as: senderName(FileUser), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesListCall: NB::NativeCall = { plugin: "GraceFiles", method: "list", does: "loadCatalog", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesPreviewCall: NB::NativeCall = { plugin: "GraceFiles", method: "preview", does: "contentResult", as: senderName(FileHost), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesContentCall: NB::NativeCall = { plugin: "GraceFiles", method: "content", does: "contentResult", as: senderName(FileHost), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesSaveAttachmentsCall: NB::NativeCall = { plugin: "GraceFiles", method: "saveAttachments", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesRemoveCall: NB::NativeCall = { plugin: "GraceFiles", method: "remove", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesCaptureCall: NB::NativeCall = { plugin: "GraceFiles", method: "capture", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
 ```

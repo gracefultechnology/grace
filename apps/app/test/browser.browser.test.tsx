@@ -334,7 +334,7 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
     const asked = count("openExternalLink");
     device.ask("externalLinkRequested", { url: intent, handoff: "view", fallbackUrl });
     await expect.element(question).toBeVisible();
-    await userEvent.click(question.getByRole("button", { name: "Open" }));
+    await userEvent.click(question.getByRole("button", { name: "Continue" }));
     await expect.poll(() => count("openExternalLink")).toBe(asked + 1);
     expect(device.called("openExternalLink").at(-1)?.url).toBe(intent);
   };
@@ -342,7 +342,7 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   device.ask("externalLinkRequested", { url: intent, handoff: "view", fallbackUrl: fallback });
   await expect.element(question).toBeVisible();
   expect(count("navigate")).toBe(before);
-  await userEvent.click(question.getByRole("button", { name: "Open" }));
+  await userEvent.click(question.getByRole("button", { name: "Continue" }));
   await expect.poll(() => device.called("navigate").at(-1)?.url).toBe(fallback);
   expect(device.called("openExternalLink")).toMatchObject([{ url: intent }]);
   device.started(fallback);
@@ -381,7 +381,7 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   device.ask("externalLinkRequested", call);
   await expect.element(question.getByText("Open the phone to call?")).toBeVisible();
   lockTask.active = true;
-  await userEvent.click(question.getByRole("button", { name: "Open" }));
+  await userEvent.click(question.getByRole("button", { name: "Continue" }));
   await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
   expect(count("openExternalLink")).toBe(dialed);
 }, 180_000);

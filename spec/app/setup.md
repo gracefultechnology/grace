@@ -473,6 +473,22 @@ pure def declassifySignInCodeEntered(code: SecretSignInCode): bool = code != ""
 pure def declassifyToAuthVerify(code: SecretSignInCode): str = code
 ```
 
+### Membership redemption codes and device authorization codes are secret
+
+A membership redemption code and a one-time device authorization callback code
+stay branded as secrets in the shell and leave only through their named egress
+sinks.
+
+```quint
+type SecretRedemptionCode = str
+pure def declassifyRedemptionCodeEntered(code: SecretRedemptionCode): bool = code != ""
+pure def declassifyToRedemption(code: SecretRedemptionCode): str = code
+
+type SecretDeviceAuthCode = str
+pure def declassifyDeviceAuthPresent(code: SecretDeviceAuthCode): bool = code != ""
+pure def declassifyToDeviceCallback(code: SecretDeviceAuthCode): str = code
+```
+
 ### Subscription actions belong to the Grace account that is signed in
 
 The acknowledged tablet can keep its delegated mail and calendar access
@@ -1600,4 +1616,27 @@ pure def lawOnlyMatchingRemovalAcknowledgementClearsCopy(stores: PasswordStores,
       else result == { stores: stores, removal: removal }
     | NoPasswordRemoval => result == { stores: stores, removal: removal }
   }
+```
+
+### Account and password native bridge calls use only registered plugins and admitted steps
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceAccountStatusCall: NativeCall = { plugin: "GraceAccount", method: "status", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountBeginSignInCall: NativeCall = { plugin: "GraceAccount", method: "beginSignIn", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountSignOutCall: NativeCall = { plugin: "GraceAccount", method: "signOut", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountCleanupLegacyCall: NativeCall = { plugin: "GraceAccount", method: "cleanupLegacySignIn", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountConnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "connectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountDisconnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "disconnectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountSendSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "sendSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "verifySignInCode", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network, Keychain), machine: reflected }
+pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", method: "readGoogle", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountStopSpeechCall: NativeCall = { plugin: "GraceAccount", method: "stopSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val passwordsUnlockCall: NativeCall = { plugin: "ElizaPasswords", method: "unlock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
+pure val passwordsLockCall: NativeCall = { plugin: "ElizaPasswords", method: "lock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val passwordsListCall: NativeCall = { plugin: "ElizaPasswords", method: "list", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val passwordsRevealCall: NativeCall = { plugin: "ElizaPasswords", method: "reveal", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
+pure val passwordsOpenEditorCall: NativeCall = { plugin: "ElizaPasswords", method: "openEditor", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 ```

@@ -8,12 +8,19 @@ import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Effect, type Layer, Schema } from "effect";
-import * as elizaOs from "@elizaos/os";
+import {
+  enrollUpdater,
+  stageVerifiedBoot,
+  type VerifiedBootTarget,
+  writeDefaultLocationMode,
+  writeImageCapability,
+  writeImageProvisioningOverlay,
+  writeLauncherAccess,
+} from "@elizaos/os";
 import { isAndroidExecutableForAbi } from "@elizaos/os/android/android-runtime-inventory.mjs";
 import { createDevelopmentLauncherDescriptor, stageLauncher, validateDescriptor } from "@elizaos/os/aosp/stage-launcher-overlay.ts";
 import { buildTool as tool, checkedApk, identity as capacitor, readApkEntries, readApkSignerDigest, releaseSignerSha256 } from "./android.ts";
 import { loadOtaChannels } from "./ota.ts";
-import type { UpstreamElizaOsExtensions, UpstreamVerifiedBootTarget } from "./eliza-os-upstream.d.ts";
 
 const { appId, appName } = capacitor;
 const identity = { brand: appName.toLowerCase(), moduleName: appName, packageName: appId };
@@ -130,8 +137,6 @@ const Arguments = Schema.Struct({
   "aosp-source": Schema.optional(Schema.NonEmptyString),
 });
 
-const osExt: UpstreamElizaOsExtensions = elizaOs;
-
 async function loadNodeServicesLayer(): Promise<Layer.Layer<unknown>> {
   const upstreamPkg = path.resolve(appRoot, "../../vendor/eliza/packages/os/package.json");
   const resolver = createRequire(pathToFileURL(upstreamPkg).href);
@@ -140,8 +145,8 @@ async function loadNodeServicesLayer(): Promise<Layer.Layer<unknown>> {
   return mod.layer;
 }
 
-async function runWithNodeServices<A>(eff: Effect.Effect<A, unknown, unknown>, nodeLayer: Layer.Layer<unknown>): Promise<A> {
-  return Effect.runPromise(Effect.provide(eff, nodeLayer));
+async function runWithNodeServices<A, E, R>(eff: Effect.Effect<A, E, R>, nodeLayer: Layer.Layer<unknown>): Promise<A> {
+  return Effect.runPromise(Effect.provide(eff, nodeLayer as Layer.Layer<R>));
 }
 
 function copyTreeFiltered(source: string, destination: string, transform?: (relPath: string, content: string) => { path: string; content: string }): void {
@@ -247,65 +252,6 @@ function renderAndroidProducts(target: TargetConfig): string {
   ].join("\n");
 }
 
-function writePowerSaveFallback(pending: string): void {
-  const file = `launcher-access-${appId}.xml`;
-  const dir = path.join(pending, "launcher-access/sysconfig");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, file),
-    `<?xml version="1.0" encoding="utf-8"?>\n<config>\n    <allow-in-power-save package="${appId}" />\n</config>\n`,
-  );
-  fs.appendFileSync(
-    path.join(pending, "product.mk"),
-    `\nlauncher_access_dir := $(patsubst %/,%,$(dir $(lastword $(filter %/product.mk,$(MAKEFILE_LIST)))))/launcher-access\nPRODUCT_COPY_FILES += $(launcher_access_dir)/sysconfig/${file}:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/${file}\n`,
-  );
-}
-
-function writeImageCapabilityFallback(pending: string): void {
-  const feature = `${appId}.aosp_image`;
-  const dir = path.join(pending, "image-capability");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, `${feature}.xml`),
-    `<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n    <feature name="${feature}" version="1" />\n</permissions>\n`,
-  );
-  fs.appendFileSync(
-    path.join(pending, "product.mk"),
-    `\nimage_capability_dir := $(patsubst %/,%,$(dir $(lastword $(filter %/product.mk,$(MAKEFILE_LIST)))))/image-capability\nPRODUCT_COPY_FILES += $(image_capability_dir)/${feature}.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/${feature}.xml\n`,
-  );
-}
-
-function writeImageProvisioningFallback(pending: string): void {
-  const dir = path.join(pending, "image-capabilities");
-  fs.mkdirSync(path.join(dir, "res/values"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "Android.bp"),
-    `runtime_resource_overlay {\n    name: "GraceImageProvisioningOverlay",\n    product_specific: true,\n    sdk_version: "current",\n}\n`,
-  );
-  fs.writeFileSync(
-    path.join(dir, "AndroidManifest.xml"),
-    `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="${appId}.imagecapabilities">\n    <overlay android:targetPackage="${appId}" android:targetName="GraceAospImageCapability" android:isStatic="true" android:priority="10" />\n    <application android:hasCode="false" />\n</manifest>\n`,
-  );
-  fs.writeFileSync(
-    path.join(dir, "res/values/capabilities.xml"),
-    `<?xml version="1.0" encoding="utf-8"?>\n<resources><bool name="grace_aosp_image_capability">true</bool></resources>\n`,
-  );
-  fs.appendFileSync(path.join(pending, "product.mk"), "\nPRODUCT_PACKAGES += GraceImageProvisioningOverlay\n");
-}
-
-function writeLocationDefaultFallback(pending: string): void {
-  const dir = path.join(pending, "location-defaults/overlay/frameworks/base/packages/SettingsProvider/res/values");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "defaults.xml"),
-    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <integer name="def_location_mode">3</integer>\n</resources>\n`,
-  );
-  fs.appendFileSync(
-    path.join(pending, "product.mk"),
-    "\nlocation_defaults_dir := $(patsubst %/,%,$(dir $(lastword $(filter %/product.mk,$(MAKEFILE_LIST)))))/location-defaults\nPRODUCT_PACKAGE_OVERLAYS += $(location_defaults_dir)/overlay\n",
-  );
-}
-
 async function run(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -374,43 +320,25 @@ async function run(): Promise<void> {
 
     const manifestTree = execFileSync(tool("aapt"), ["dump", "xmltree", path.join(pending, "Launcher.apk"), "AndroidManifest.xml"], { encoding: "utf8" });
 
-    if (osExt.writeLauncherAccess) {
-      await runWithNodeServices(
-        osExt.writeLauncherAccess(pending, appId, manifestTree, { listener: "", dndAccess: false, powerSaveExempt: true }),
-        nodeLayer,
-      );
-    } else {
-      writePowerSaveFallback(pending);
-    }
-
-    if (osExt.writeImageCapability) {
-      await runWithNodeServices(osExt.writeImageCapability(pending, appId), nodeLayer);
-    } else {
-      writeImageCapabilityFallback(pending);
-    }
-
-    if (osExt.writeDefaultLocationMode) {
-      await runWithNodeServices(osExt.writeDefaultLocationMode(pending, 3), nodeLayer);
-    } else {
-      writeLocationDefaultFallback(pending);
-    }
+    await runWithNodeServices(
+      writeLauncherAccess(pending, appId, manifestTree, { listener: "", dndAccess: false, powerSaveExempt: true }),
+      nodeLayer,
+    );
+    await runWithNodeServices(writeImageCapability(pending, appId), nodeLayer);
+    await runWithNodeServices(writeDefaultLocationMode(pending, 3), nodeLayer);
 
     if (!args.development) {
       const hostValues = fs.readFileSync(capabilitiesValuesPath, "utf8");
-      if (osExt.writeImageProvisioningOverlay) {
-        await runWithNodeServices(
-          osExt.writeImageProvisioningOverlay(pending, appId, {
-            mode: "StageProduction",
-            hostValues,
-            module: "GraceImageProvisioningOverlay",
-            overlayable: "GraceAospImageCapability",
-            resource: "grace_aosp_image_capability",
-          }),
-          nodeLayer,
-        );
-      } else {
-        writeImageProvisioningFallback(pending);
-      }
+      await runWithNodeServices(
+        writeImageProvisioningOverlay(pending, appId, {
+          mode: "StageProduction",
+          hostValues,
+          module: "GraceImageProvisioningOverlay",
+          overlayable: "GraceAospImageCapability",
+          resource: "grace_aosp_image_capability",
+        }),
+        nodeLayer,
+      );
     }
 
     const hasBrowser = args.browser !== undefined;
@@ -440,10 +368,10 @@ async function run(): Promise<void> {
 
     if (target.isPixel) {
       stagePixelDeviceTree(target, pending);
-      if (args["aosp-source"] && osExt.stageVerifiedBoot) {
+      if (args["aosp-source"]) {
         const vb = await runWithNodeServices(
-          osExt.stageVerifiedBoot(args["aosp-source"], pending, {
-            target: target.target as UpstreamVerifiedBootTarget,
+          stageVerifiedBoot(args["aosp-source"], pending, {
+            target: target.target as VerifiedBootTarget,
             vendorDirectory: identity.brand,
             productName: target.productName,
             aosp: upstreamAospDir,
@@ -477,7 +405,6 @@ async function run(): Promise<void> {
         : [...targetChannel.allowedHosts];
       const certBytes = fs.readFileSync(args["ota-cert"]);
       const certSha256 = new X509Certificate(certBytes).fingerprint256.replaceAll(":", "").toLowerCase();
-      if (!osExt.enrollUpdater) throw new Error("enrollUpdater is unavailable in this @elizaos/os checkout");
       const enrollCheckout = path.join(scratch, "enroll-checkout");
       const enrollVendor = path.join(enrollCheckout, "vendor", identity.brand);
       fs.mkdirSync(path.dirname(enrollVendor), { recursive: true });
@@ -486,7 +413,7 @@ async function run(): Promise<void> {
       const makefileSha = createHash("sha256").update(fs.readFileSync(makefilePath)).digest("hex");
       const receiptPath = path.join(enrollVendor, "system-update-enrollment-receipt.json");
       await runWithNodeServices(
-        osExt.enrollUpdater({
+        enrollUpdater({
           checkout: enrollCheckout,
           descriptor: path.join(productDir, target.descriptorFile),
           channel: {

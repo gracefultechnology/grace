@@ -1,12 +1,13 @@
-// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"
+// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
-import { Alert, Button, Dialog, DialogContent, DialogTitle, EmptyState, ListRow, PageText, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsTextSize, SettingsVoice, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
+import { Alert, Button, Dialog, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsTextSize, SettingsVoice, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { CircleAlert, Download, RefreshCw, ShieldCheck, Trash, X } from "lucide-react";
 import { type ComponentProps, useState } from "react";
 import { voiceDisclosure } from "../gen/app__conversation.ts";
 import { brightnessChoice, type DisplayPreferences, type Pace, type TextSize } from "../gen/app__preferences.ts";
-import { isSetUp, type Setup } from "../gen/app__setup.ts";
+import { greetingName } from "../gen/app__savedDetails.ts";
+import { canRunAgain, isSetUp, type Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { allowsSilentInstall, showsOsUpdates } from "../gen/app__updates.ts";
 import { enabled } from "../gen/app__workspace.ts";
@@ -17,8 +18,10 @@ import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.t
 import { SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
+import { SavedDetailsService } from "./savedDetails.vibe";
+import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
-import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useRuntime, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
+import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
@@ -35,23 +38,11 @@ const textSizeOptions = Object.values(textSizes);
 const paceOptions: readonly Pace[] = ["Slower", "Normal", "Faster"];
 const sleepDevice = { type: "changeLifecycle", lifecycle: "SleepDevice" } as const;
 const speedOptions = paceOptions.map((pace) => ({ value: pace, label: pace }));
-const genericLocal = /^(?:owner|user|admin|test|info|mail|hello|support|noreply)$/i;
-
-function firstNameFromEmail(email: string | undefined): string | undefined {
-  if (!email) return undefined;
-  const head = email.split("@")[0]?.split(/[._+-]/)[0]?.trim() ?? "";
-  if (!/^[A-Za-z]{2,}$/.test(head) || genericLocal.test(head)) return undefined;
-  return head[0].toUpperCase() + head.slice(1).toLowerCase();
-}
 
 const selectSettingsSetup = (setup: Setup | undefined) => ({
   owner: surfaceOwner(setup, window.location.hash),
   setUp: setup === undefined || isSetUp(setup.graceAccount),
-  accountEmail: setup?.graceAccount.tag === "GraceSignedIn" && setup.graceAccount.email
-    ? setup.graceAccount.email
-    : setup?.googleLink.tag === "GoogleLinkConnected" && setup.googleLink.email
-      ? setup.googleLink.email
-      : undefined,
+  canRerunSetup: setup !== undefined && canRunAgain(setup),
 });
 
 function EmailCalendarSettingsPage({ frame, choose }: { frame: Omit<SettingsAppProps, "children">; choose: (name: PageName) => void }) {
@@ -205,9 +196,13 @@ function SystemUpdateRow({ view }: { view: UpdateView }) {
   );
 }
 
-function AboutSettingsPage() {
+function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
+  const runtime = useRuntime();
   const website = useWebsiteRequests();
   const updateView = useUpdates();
+  const saved = useSavedDetails();
+  const [removing, setRemoving] = useState<{ readonly factKey: string; readonly version: number } | "all">();
+  const stored = saved.facts.filter((fact) => fact.status === "Stored");
   const clear = (confirmed: boolean) => {
     const event = { type: "answerClearBrowsingData", confirmed } as const;
     if (website.can(event)) void website.send(event);
@@ -217,6 +212,46 @@ function AboutSettingsPage() {
       <SettingsAbout device={deviceSummary(updateView)} status={updateStatusSummary(updateView)} />
       <UpdateControlRow view={updateView} />
       <SystemUpdateRow view={updateView} />
+      {canRerunSetup && (
+        <Button variant="tinted" size="pill" className="mt-4" onClick={() => void runtime.runPromise(Effect.flatMap(SetupOnboarding, (onboarding) => onboarding.runAgain()))}>
+          Run set-up again
+        </Button>
+      )}
+      <PageHeading level="section" className="mt-6 mb-2.5">Saved details</PageHeading>
+      {stored.length === 0 ? (
+        <EmptyState title="Nothing saved yet." className="py-2" />
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          {stored.map((fact) => (
+            <ListRow
+              key={fact.factKey}
+              title={fact.factKey === "name" ? "Name" : fact.factKey}
+              subtitle={fact.scope ? `${fact.value} · ${fact.scope}` : fact.value}
+              trailing={
+                <Button variant="tinted" size="pill" className="h-13" onClick={() => setRemoving({ factKey: fact.factKey, version: fact.revision })}>
+                  Remove
+                </Button>
+              }
+            />
+          ))}
+          <Button variant="tinted-warn" size="pill" className="mt-2 self-start" onClick={() => setRemoving("all")}>Clear all</Button>
+        </div>
+      )}
+      <Dialog open={removing !== undefined} onOpenChange={(open) => { if (!open) setRemoving(undefined); }}>
+        <DialogContent className="gap-0">
+          <DialogTitle>{removing === "all" ? "Remove every saved detail?" : "Remove this saved detail?"}</DialogTitle>
+          <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">Grace won’t offer it after that.</p>
+          <div className="mt-6 flex flex-col gap-3">
+            <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => {
+              const target = removing;
+              setRemoving(undefined);
+              if (target === "all") void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forgetAll()));
+              else if (target) void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forget(target.factKey, target.version)));
+            }}>Yes, remove it</Button>
+            <Button variant="tinted" size="pill" className="w-full" onClick={() => setRemoving(undefined)}>Keep it</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <ListRow className="mt-6" title="Clear browsing data" leading={<Trash size={26} strokeWidth={2} aria-hidden />}
         onClick={() => { if (website.can({ type: "requestClearBrowsingData" })) void website.send({ type: "requestClearBrowsingData" }); }} />
       {website.requests?.clearing === "ClearFailed" && (
@@ -274,12 +309,13 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
 export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"div">, "inert" | "aria-hidden"> & { hostedAppointment?: HostedAppointment }) {
   const { workspace, can, current, send, guide } = useWorkspace();
   const runtime = useRuntime();
-  const { owner, accountEmail, setUp } = useSetupSelector(selectSettingsSetup, shallowEqual);
-  const { accounts } = useAccounts();
+  const { owner, setUp, canRerunSetup } = useSetupSelector(selectSettingsSetup, shallowEqual);
+  const savedDetailsState = useSavedDetails();
   if (!workspace) return null;
   const page = workspace.device.settingsPage;
   const preferences = workspace.preferences.session;
-  const personName = firstNameFromEmail(accountEmail ?? accounts?.accounts[0]?.address);
+  const personName = greetingName(savedDetailsState) || undefined;
+  const canUndoSetting = can({ type: "undoPreferences" });
   const preview = (settings: DisplayPreferences) => {
     const event = { type: "changePreferences", settings } as const;
     if (can(event)) void send(event);
@@ -309,6 +345,11 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
   return (
     <SettingsApp {...frame}>
       {workspace.preferences.saving === "SaveFailed" && <RetryNotice onRetry={() => void runtime.runPromise(retryPreferences())}>Your settings weren’t saved.</RetryNotice>}
+      {canUndoSetting && (page === "TextSizeSettings" || page === "BrightnessSettings" || page === "VoiceSettings") && (
+        <div className="mb-4">
+          <Button variant="tinted" size="pill" onClick={() => void send({ type: "undoPreferences" })}>Undo last change</Button>
+        </div>
+      )}
       {page === "AccountSettings" ? <GraceAccountSettings /> : page === "TextSizeSettings" ? (
         <TextSizePanel personName={personName} owner={owner} hostedAppointment={hostedAppointment} value={textSizes[preferences.textSize]}
           onChange={(value) => {
@@ -329,7 +370,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
           {can(sleepDevice) && <Button variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
         </>
       ) : page === "AboutSettings" ? (
-        <AboutSettingsPage />
+        <AboutSettingsPage canRerunSetup={canRerunSetup} />
       ) : <EmptyState title="Nothing here yet." />}
     </SettingsApp>
   );

@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"; spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { Schemas as ConversationSchemas, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, unclearSpokenAnswer, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, unclearSpokenAnswer, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -9,7 +9,7 @@ import { resolveApiOrigin } from "./graceAccount.vibe"
 import { echoes, spokenAnswer } from "./heard.ts"
 import { gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
 import { Passwords } from "./passwords.vibe"
-import { recordConversationDebt } from "./receipts.vibe"
+import { recordConversationReceipt } from "./receipts.vibe"
 import { sendSpeechHello } from "./speech.egress.vibe"
 import { activeAccountPlugin, desktopHost, webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
@@ -73,11 +73,11 @@ export service SpeechActions {
 
 // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
 export function talkNeedsInternet(state: Workspace) {
-  return !privateSurfaceActive(state) && state.device.surface !== "Browser" && state.device.connectivity !== "Online"
+  return !privateSurfaceActive(state) && state.device.connectivity !== "Online"
 }
 
 export function mayOfferTalk(state: Workspace) {
-  return !privateSurfaceActive(state) && state.device.surface !== "Browser" && state.device.reasoningAvailable && state.device.connectivity === "Online"
+  return !privateSurfaceActive(state) && state.device.reasoningAvailable && state.device.connectivity === "Online"
 }
 
 function outputVolume(prefs: Workspace["preferences"]["session"]) {
@@ -148,7 +148,7 @@ effect function checkedLease(native: boolean): Lease!unknown {
 function speechWanted(workspace: Workspace) {
   const { assistant, device } = workspace
   return !privateSurfaceActive(workspace) && assistant.presentation !== "Closed" && device.reasoningAvailable && device.connectivity === "Online" &&
-    ((assistant.conversation.voice && device.surface !== "Browser") || assistant.conversation.turn === "Speaking" || assistant.conversation.turn === "Paused")
+    (assistant.conversation.voice || assistant.conversation.turn === "Speaking" || assistant.conversation.turn === "Paused")
 }
 
 effect function wire(socket: WebSocket, payload: object) {
@@ -193,7 +193,9 @@ function speechEvents(socket: WebSocket) {
 
 effect function speechConnection(native: boolean) {
   const lease = try acquireRelease(checkedLease(native), (leased) => revoke(native, leased))
-  try recordConversationDebt("speech-socket-open")
+  const speechProof = applyConversation(initialConversation, { type: "talk" }, sentBy("ConversationUser")) catch () => undefined
+  if (speechProof === undefined) throw new SpeechEnded()
+  try recordConversationReceipt("speech-socket-open", speechProof)
   const socket = try acquireRelease(Effect.try(() => openSpeechSocket(lease.wsUrl)),
     (connected) => Effect.ignore(timeout(tryPromise((signal) => releaseSpeechSocket(connected, signal)), "2 seconds")))
   return { lease, socket }
@@ -611,7 +613,7 @@ effect function keepSpeechReady(workspace: Workspaces.Shape) {
   try Effect.forever(effect {
     if (try canPrepare()) {
       const scope = try deviceVoiceNoticeScope()
-      if (scope && (try noticeFor("talk", scope.storageScope)) === undefined && (try canPrepare())) {
+      if (scope && (try noticeFor(true, "talk", scope.storageScope)) === undefined && (try canPrepare())) {
         try Effect.ignore(timeout(tryPromise(() => prepare({ voiceDisclosureScope: scope.voiceDisclosureScope })), "20 seconds"))
       }
     }
@@ -636,14 +638,15 @@ function eligibleWake(state: Workspace, status: WakeStatus) {
     assistant.conversation.turn !== "Speaking" && assistant.conversation.turn !== "Paused"
 }
 
-effect function noticeFor(use: Exclude<VoiceUse, "wake">, scope: string | undefined, acknowledged?: VoiceNotice) {
+effect function noticeFor(native: boolean, use: Exclude<VoiceUse, "wake">, scope: string | undefined, acknowledged?: VoiceNotice) {
   const key = scope === undefined ? undefined : "grace/voice-disclosure/" + scope + (use === "talk" ? "" : "/" + use)
   if (acknowledged !== undefined && (acknowledged.scope !== scope || acknowledged.use !== use)) return { scope, use }
   if (acknowledged === undefined) {
     const saved = key === undefined ? null : (Effect.try(() => webView.window.localStorage.getItem(key)) catch () => null)
     if (saved !== voiceDisclosure) return { scope, use }
-  } else if (key !== undefined) {
-    Effect.try(() => webView.window.localStorage.setItem(key, voiceDisclosure)) catch () => undefined
+  } else {
+    if (key !== undefined) Effect.try(() => webView.window.localStorage.setItem(key, voiceDisclosure)) catch () => undefined
+    if (!native) cloudPost(route + "/consent", { consent: true }) catch () => undefined
   }
   return undefined
 }
@@ -860,7 +863,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
       return undefined
     }
-    const notice = try noticeFor(guide ? "command" : "talk", scope, acknowledged)
+    const notice = try noticeFor(native, guide ? "command" : "talk", scope, acknowledged)
     if (notice) return onOpen === undefined ? notice : undefined
     const pending = guide ? (views.send({ type: "startGuideMic" }, sentBy("PasswordsPerson")) catch () => undefined) : undefined
     if (guide && pending === undefined) return undefined

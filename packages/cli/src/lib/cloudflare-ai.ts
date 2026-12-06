@@ -43,6 +43,7 @@ export type CloudflareRunModel = (
 
 export type CloudflareClientOptions = {
   readonly rootDir?: string;
+  readonly baseUrl?: string;
   readonly accountId?: string;
   readonly apiToken?: string;
   readonly wranglerConfigPath?: string;
@@ -197,6 +198,11 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 45_000;
   const maxRetries = Math.max(0, options.maxRetries ?? 2);
+  const apiBase = (
+    options.baseUrl ??
+    process.env.CLOUDFLARE_API_BASE_URL ??
+    "https://api.cloudflare.com/client/v4"
+  ).replace(/\/+$/u, "");
   let cachedCreds: CloudflareCredentials | null = null;
   let cachedAccountId = "";
   let totalCalls = 0;
@@ -292,7 +298,7 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
       cachedAccountId = creds.accountId;
       return cachedAccountId;
     }
-    const payload = await requestJson("https://api.cloudflare.com/client/v4/accounts?per_page=5", "GET");
+    const payload = await requestJson(`${apiBase}/accounts?per_page=5`, "GET");
     const accounts = Array.isArray(payload.result) ? payload.result : [];
     for (const item of accounts) {
       if (isRecord(item) && typeof item.id === "string" && item.id.trim().length > 0) {
@@ -305,13 +311,13 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
 
   const runModel: CloudflareRunModel = async (modelId, payload) => {
     const accountId = await resolveAccountId();
-    const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${modelId}`;
+    const url = `${apiBase}/accounts/${accountId}/ai/run/${modelId}`;
     return requestJson(url, "POST", payload);
   };
 
   const createOpenAiEndpoint = async (): Promise<string> => {
     const accountId = await resolveAccountId();
-    return `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`;
+    return `${apiBase}/accounts/${accountId}/ai/v1/chat/completions`;
   };
 
   const fetchOpenAiChat = async (url: string, init?: RequestInit): Promise<Response> => {

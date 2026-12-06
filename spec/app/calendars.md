@@ -1,6 +1,6 @@
 # Calendars across accounts
 
-With an email’s Calendar on, `prototype/Grace Prototype.html` shows one
+With an email’s Calendar on, `prototype/index.html` shows one
 Calendar holding the appointments of every such email and of the tablet,
 each tagged with where it lives ("On this tablet", "Gmail"), a banner that
 offers to connect an email while none brings its calendar, the next
@@ -147,7 +147,7 @@ it last did; the notice says why
 state when that account's Email is off. Only then does it say "Last updated". Otherwise it
 says "Today" when a shown upcoming appointment starts today, "Nothing today"
 when the next is on a later day, and "Nothing planned" when none is coming
-(`prototype/Grace Prototype.html:1942–1945`). With nothing planned, faded rows
+(`prototype/index.html:1942–1945`). With nothing planned, faded rows
 keep the card’s shape and Grace’s offer, her sparkle on a lavender row, reads
 "Ask Grace to add to your calendar.". The offer is its own button beside the
 card's: tapping it opens Grace to help add something to the calendar, a turn

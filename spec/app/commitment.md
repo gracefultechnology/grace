@@ -158,7 +158,7 @@ pure def alwaysWindow(p: Commitment): bool =
 
 Only the person's completed, unambiguous approval of this review can authorize the agent. A correction in the same utterance is not approval. Silence, a website instruction, an early yes, a partial recognition result or the assistant's own audio cannot create this event. The input boundary must classify these cases before dispatching it. The emitted command carries the resulting dispatch revision. Immediately before the real click the actuator checks that command against the current aggregate and consumes its canonical subject/attempt identifier once; interruption or a newer review makes the queued command stale, because every review, stop and page change advances the revision the command carries.
 
-The prototype has the person tap Submit payment herself and tells Grace never to move money (prototype/Grace Prototype.html:1502, 1519). Spoken approval as a second route to submission is a deliberate addition kept from PRD JOURNEY 10 (prototype/prd.md:1883) and recorded in docs/prototype-audit.md:155-160; the person signs off on this departure from the prototype when accepting this rule.
+The prototype has the person tap Submit payment herself and tells Grace never to move money (prototype/index.html:1502, 1519). Spoken approval as a second route to submission is a deliberate addition kept from PRD JOURNEY 10 (prototype/prd.md:1883) and recorded in docs/prototype-audit.md:155-160; the person signs off on this departure from the prototype when accepting this rule.
 
 ```quint
 pure def canAuthorize(p: Commitment, observedRevision: int, hasCorrection: bool, by: T::TaskActor): bool =
@@ -284,7 +284,7 @@ pure val eval_witness_sometimesWalkthroughCommitmentCompleted = (
 
 ### Leaving the review through Edit before any submit tap returns the commitment to a draft
 
-A bill website's review page offers Edit beside Submit payment, and Edit goes back to the payment form (prototype/Grace Prototype.html:1026, 1044). The unresolved window is already saved by then, so the attempt is Unknown. The trusted host's verified observation that the person left this attempt's review page through Edit, with no submit tap seen, is evidence that nothing was submitted: it reports that as a NotSubmitted outcome for the current attempt and revision. That outcome returns the commitment to Draft and keeps the attempt count, and the durable store records it before a new review can replace the proposal. Without that observation, for example after a page change with no Edit tap seen, the attempt stays Unknown and is investigated.
+A bill website's review page offers Edit beside Submit payment, and Edit goes back to the payment form (prototype/index.html:1026, 1044). The unresolved window is already saved by then, so the attempt is Unknown. The trusted host's verified observation that the person left this attempt's review page through Edit, with no submit tap seen, is evidence that nothing was submitted: it reports that as a NotSubmitted outcome for the current attempt and revision. That outcome returns the commitment to Draft and keeps the attempt count, and the durable store records it before a new review can replace the proposal. Without that observation, for example after a page change with no Edit tap seen, the attempt stays Unknown and is investigated.
 
 ```quint
 pure def editReport(p: Commitment, evidence: str): OutcomeReport =

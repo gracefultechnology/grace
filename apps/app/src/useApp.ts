@@ -51,11 +51,15 @@ import { type Board, Mail } from "./mail.vibe";
 import { PageHost } from "./page.vibe";
 import { type GraceHand, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
+import { SavedDetailsService } from "./savedDetails.vibe";
+import type { SavedDetails } from "../gen/app__savedDetails.ts";
+import type { SetupOnboarding } from "./setupOnboarding.vibe";
+import type { Handoffs } from "./handoffs.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -265,6 +269,7 @@ const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => Su
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
+const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
 const setupStores = new WeakMap<Runtime, ValueStore<SetupState | undefined>>();
@@ -285,6 +290,7 @@ const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
+const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
@@ -315,6 +321,23 @@ function heardStoreFor(runtime: Runtime) {
 
 function spokenStoreFor(runtime: Runtime) {
   return createReadStreamStore(spokenStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.spoken))), spokenChanges);
+}
+
+function savedDetailsStoreFor(runtime: Runtime) {
+  return createReadStreamStore(savedDetailsStores, runtime, () => runtime.runSync(Effect.flatMap(SavedDetailsService, (details) => details.get())), savedDetailsChanges);
+}
+
+export function useSavedDetails(): SavedDetails {
+  const store = savedDetailsStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function currentPageLayer(runtime: Runtime): PageLayer {
+  return runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
+}
+
+export function leaveFullscreenPage(runtime: Runtime): Promise<unknown> {
+  return runtime.runPromiseExit(Effect.flatMap(Effect.service(PageLayers), (m) => m.send({ type: "leaveFullscreen" })));
 }
 
 function fileLibraryStoreFor(runtime: Runtime) {
@@ -387,6 +410,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
     managedSnapshot,
     managedHome,
     replyOffer,
+    details,
   ] = await runtime.runPromise(
     Effect.all([
       Effect.flatMap(Effect.service(Workspaces), (m) => m.get()),
@@ -407,6 +431,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
       Effect.flatMap(ManagedReads, (reads) => reads.get()),
       Effect.flatMap(ManagedReads, (reads) => reads.homeCards()),
       Effect.flatMap(ReplyControls, (controls) => controls.get()),
+      Effect.flatMap(SavedDetailsService, (svc) => svc.get()),
     ]),
   );
   pageHostCache.set(runtime, pageHost);
@@ -428,6 +453,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   managedReadsStoreFor(runtime).seed(managedSnapshot);
   managedHomeStoreFor(runtime).seed(managedHome);
   replyOfferStoreFor(runtime).seed(replyOffer);
+  savedDetailsStoreFor(runtime).seed(details);
   primedRuntimes.add(runtime);
 }
 
@@ -909,6 +935,7 @@ type MailActions = {
   readonly nameOf: Mail["Service"]["nameOf"];
   readonly reply: (id: number) => Promise<void>;
   readonly confirmSend: (id: number, revision: number) => Promise<void>;
+  readonly retrySendSave: (id: number) => Promise<void>;
   readonly closeUndo: (id: number, target: MessageTarget) => Promise<void>;
   readonly moveDraft: (from: number, to: number) => Promise<void>;
   readonly save: (id: number, refs: readonly string[]) => Promise<void>;
@@ -933,6 +960,7 @@ function mailActionsFor(runtime: Runtime, resolved?: Mail["Service"]): MailActio
     nameOf: mail.nameOf,
     reply: (id: number) => runtime.runPromise(mail.reply(id)),
     confirmSend: (id: number, revision: number) => runtime.runPromise(mail.confirmSend(id, revision)),
+    retrySendSave: (id: number) => runtime.runPromise(mail.retrySendSave(id)),
     closeUndo: (id: number, target: MessageTarget) => runtime.runPromise(mail.closeUndo(id, target)),
     moveDraft: (from: number, to: number) => runtime.runPromise(mail.moveDraft(from, to)),
     save: (id: number, refs: readonly string[]) => runtime.runPromise(mail.save(id, refs)),
@@ -955,6 +983,7 @@ export function useMail() {
     nameOf: actions.nameOf,
     reply: actions.reply,
     confirmSend: actions.confirmSend,
+    retrySendSave: actions.retrySendSave,
     closeUndo: actions.closeUndo,
     moveDraft: actions.moveDraft,
     save: actions.save,

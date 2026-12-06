@@ -7,6 +7,8 @@ export const options: Options = {
   receipts: {
     savePreferences: ["save-preferences"],
     submitCommitment: ["submit-commitment"],
+    approveCommitment: ["approveCommitment"],
+    approveSpokenCommitment: ["approveSpokenCommitment"],
   },
 };
 

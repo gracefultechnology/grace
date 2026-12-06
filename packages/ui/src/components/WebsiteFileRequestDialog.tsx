@@ -22,6 +22,8 @@ export type WebsiteFileRequestDialogProps = {
   onCancel: () => void;
   /** The request is showing. */
   open?: boolean;
+  /** When false, renders inline without a full-screen portal scrim so enclosing browser navigation stays reachable. */
+  modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<WebsiteFileRequestLabels>;
   className?: string;
@@ -42,11 +44,12 @@ const defaultLabels: WebsiteFileRequestLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function WebsiteFileRequestDialog({ site, accept = "any", onChoose, onCancel, open = true, labels: words, className }: WebsiteFileRequestDialogProps) {
+export function WebsiteFileRequestDialog({ site, accept = "any", onChoose, onCancel, open = true, modal = true, labels: words, className }: WebsiteFileRequestDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
     <BrowserDialog
       open={open}
+      modal={modal}
       title={labels.title(site, accept)}
       icon={<FileUp size={28} strokeWidth={2} />}
       onEscape={onCancel}

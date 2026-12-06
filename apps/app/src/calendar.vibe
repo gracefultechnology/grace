@@ -150,7 +150,7 @@ function repetitions(v: CalendarView, span: Reach): Published[] {
       const id = place === 0 ? d.seriesId : `${d.seriesId}@${place}`
       const { startAt, endAt } = repeatedOn(d, n)
       if (startAt >= span.untilTime || endAt <= span.fromTime || v.cancelledIds.includes(id) || v.entries.some((m) => m.identity.occurrenceId === id)) return []
-      return [{ incoming: savedEntry(v, id, { ...d, startAt, endAt }), seriesVersion: version, scheduleVerified: dayOf(startAt) === n && endAt > startAt }]
+      return [{ incoming: savedEntry(v, id, { ...d, startAt, endAt }), seriesVersion: version, scheduleVerified: dayOf(startAt) === n && minutesOf(startAt) === minutesOf(d.startAt) && endAt > startAt }]
     })
   })
 }
