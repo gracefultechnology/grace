@@ -468,7 +468,7 @@ runs:
         for (const file of [path.resolve("node_modules/vibestack/package.json"), path.resolve("package.json")]) {
           if (!fs.existsSync(file)) continue;
           try {
-            const { QUINT_EVALUATOR_VERSION } = createRequire(file)("@informalsystems/quint/dist/src/rust/binaryManager.js");
+            const { QUINT_EVALUATOR_VERSION } = createRequire(fs.realpathSync(file))("@informalsystems/quint/dist/src/rust/binaryManager.js");
             if (QUINT_EVALUATOR_VERSION) { process.stdout.write(QUINT_EVALUATOR_VERSION); process.exit(0); }
           } catch {}
         }
@@ -517,7 +517,7 @@ runs:
           if (!fs.existsSync(file)) continue;
           for (const mod of ["playwright/package.json", "playwright-core/package.json"]) {
             try {
-              const pkg = createRequire(file)(mod);
+              const pkg = createRequire(fs.realpathSync(file))(mod);
               if (pkg?.version) { process.stdout.write(pkg.version); process.exit(0); }
             } catch {}
           }
