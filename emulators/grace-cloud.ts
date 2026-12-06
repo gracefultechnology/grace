@@ -850,7 +850,6 @@ function handleGraceCloudControl(
   if (handleScriptControl(req, res, ctx)) return true;
   const state = ctx.getState();
   const body = asRecord(req.body);
-
   if (req.method === "POST" && req.pathname === "/__control/decision") {
     if (Array.isArray(body?.decisions)) {
       const queued: GraceCloudScriptedDecision[] = [];

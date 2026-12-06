@@ -7,6 +7,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock } from "effect/testing"
 import { auditEnclaveService } from "../../src/callers.auth.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
+import { jsonResponse } from "../../src/enclaveRequest.ts"
 import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
 import { MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../../src/enclaveSchemas.ts"
 import { type EnclaveFetchOptions, enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
@@ -120,30 +121,45 @@ module node {
     return `http://127.0.0.1:${String(typeof addr === "object" && addr !== null ? addr.port : 0)}`
   }
 
-  function upstreamReplyFor(method: string, rawUrl: string, targetHeader: unknown): readonly [number, unknown] {
+  function upstreamReplyFor(method: string, rawUrl: string, targetHeader: unknown): readonly [number, string, string] {
     if (method === "POST" && rawUrl === "/" && targetHeader === "TrentService.ScheduleKeyDeletion") {
-      return [200, { KeyState: "PendingDeletion" }]
+      return [200, "application/json", JSON.stringify({ KeyState: "PendingDeletion" })]
     }
-    if (method === "DELETE" && rawUrl.includes("/households/")) return [200, { purged: true }]
-    if (rawUrl === "/v1/trips") return [200, { trip_id: "enclave-ride-trip-1" }]
-    if (rawUrl.startsWith("/v1/trips/") && rawUrl.endsWith("/cancel")) return [200, { cancelled: true }]
-    if (rawUrl === "/v1/orders") return [200, { order_id: "enclave-grocery-ord-1" }]
+    if (method === "GET" && rawUrl.includes("list-type=2")) {
+      return [
+        200,
+        "application/xml",
+        `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>households/hh_alpha/blob-1</Key></Contents></ListBucketResult>`,
+      ]
+    }
+    if (method === "POST" && rawUrl.includes("?delete")) {
+      return [
+        200,
+        "application/xml",
+        `<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>households/hh_alpha/blob-1</Key></Deleted></DeleteResult>`,
+      ]
+    }
+    if (rawUrl === "/v1/customers") return [200, "application/json", JSON.stringify({ id: "cus_enclave_1" })]
+    if (rawUrl === "/twirp/livekit.RoomService/CreateRoom") return [200, "application/json", JSON.stringify({ sid: "RM_1", name: "grace-call-hh_alpha" })]
+    if (rawUrl === "/v1/trips") return [200, "application/json", JSON.stringify({ trip_id: "enclave-ride-trip-1" })]
+    if (rawUrl.startsWith("/v1/trips/") && rawUrl.endsWith("/cancel")) return [200, "application/json", JSON.stringify({ cancelled: true })]
+    if (rawUrl === "/v1/orders") return [200, "application/json", JSON.stringify({ order_id: "enclave-grocery-ord-1" })]
     if (rawUrl.startsWith("/REST/rxcui/") && rawUrl.endsWith("/properties.json")) {
-      return [200, { properties: { rxcui: "314076", name: "lisinopril 10 MG Oral Tablet" } }]
+      return [200, "application/json", JSON.stringify({ properties: { rxcui: "314076", name: "lisinopril 10 MG Oral Tablet" } })]
     }
     if (rawUrl.startsWith("/drug/label.json")) {
-      return [200, { results: [{ openfda: { generic_name: ["LISINOPRIL"] }, indications_and_usage: ["Indicated for hypertension."], storage_and_handling: ["Store at room temperature."] }] }]
+      return [200, "application/json", JSON.stringify({ results: [{ openfda: { generic_name: ["LISINOPRIL"] }, indications_and_usage: ["Indicated for hypertension."], storage_and_handling: ["Store at room temperature."] }] })]
     }
-    if (rawUrl === "/v3/payment/portal") return [200, { paymentRef: "enclave-portal-pay-1" }]
-    if (rawUrl === "/v3/check/digital") return [200, { check_id: "enclave-digital-chk-1" }]
-    if (rawUrl === "/v3/check/physical") return [200, { check_id: "enclave-physical-chk-1" }]
-    if (rawUrl === "/v1/rolling-average") return [200, { rolling_average_cents: 10000 }]
+    if (rawUrl === "/v3/payment/portal") return [200, "application/json", JSON.stringify({ paymentRef: "enclave-portal-pay-1" })]
+    if (rawUrl === "/v3/check/digital") return [200, "application/json", JSON.stringify({ check_id: "enclave-digital-chk-1" })]
+    if (rawUrl === "/v3/check/physical") return [200, "application/json", JSON.stringify({ check_id: "enclave-physical-chk-1" })]
+    if (rawUrl === "/v1/rolling-average") return [200, "application/json", JSON.stringify({ rolling_average_cents: 10000 })]
     if (rawUrl === "/v1/places:searchText") {
-      return [200, { places: [{ id: "enclave-place-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] }]
+      return [200, "application/json", JSON.stringify({ places: [{ id: "enclave-place-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] })]
     }
-    if (rawUrl === "/v2/calls") return [200, { data: { call_control_id: "enclave-voice-call-1" } }]
-    if (rawUrl.startsWith("/v2/calls/")) return [200, { data: { result: "ok" } }]
-    return [404, { error: "not_found" }]
+    if (rawUrl === "/v2/calls") return [200, "application/json", JSON.stringify({ data: { call_control_id: "enclave-voice-call-1" } })]
+    if (rawUrl.startsWith("/v2/calls/")) return [200, "application/json", JSON.stringify({ data: { result: "ok" } })]
+    return [404, "application/json", JSON.stringify({ error: "not_found" })]
   }
 
   /** @throws {never} */
@@ -160,8 +176,8 @@ module node {
         if (method === "POST" && rawUrl === "/v2/calls" && chunks.length > 0) {
           try { telnyxCalls.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>) } catch (err) { void err }
         }
-        const [status, body] = upstreamReplyFor(method, rawUrl, req.headers["x-amz-target"])
-        res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body))
+        const [status, contentType, body] = upstreamReplyFor(method, rawUrl, req.headers["x-amz-target"])
+        res.writeHead(status, { "content-type": contentType }).end(body)
       })
     })
     const url = await listenLoopback(server)
@@ -182,12 +198,14 @@ import { enclaveRequest, postOversizedBody, startElizaAnswering, startLoopbackEn
 const enclaveOrigin = "https://api.graceforseniors.com"
 const webOriginDefault = "https://app.graceforseniors.com"
 const carrierSecret = "carrier-webhook-secret-test-32bytes"
+const systemSecret = "enclave-system-actor-secret-test-32bytes"
 const defaultEnclaveEnv: EnclaveEnv = {
   ENCLAVE_ZONE_MODE: "two-zone-hipaa",
   WEB_ORIGIN: webOriginDefault,
   PUBLIC_API_ORIGIN: enclaveOrigin,
   ZONE1_BAA_EXECUTED: "true",
   CARRIER_WEBHOOK_SECRET: carrierSecret,
+  ENCLAVE_SYSTEM_SECRET: systemSecret,
 }
 
 const rlsTables = [
@@ -205,6 +223,10 @@ const rlsTables = [
   "grace_benefits_state",
   "grace_concierge_verticals",
   "grace_companion_sync",
+  "grace_reminders_state",
+  "grace_wellness_state",
+  "grace_device_hardening_state",
+  "grace_push_tokens",
 ] as const
 
 const sessionTokens: Readonly<Record<string, string>> = {
@@ -499,6 +521,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0206_grace_household_creation_closed.sql",
         "0207_grace_pass6_enclave.sql",
         "0208_drop_legacy_break_glass.sql",
+        "0208_grace_pass7_hardening.sql",
       ])
       try expectDeep(appliedSecond, [])
 
@@ -750,7 +773,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql"])
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")
@@ -1019,13 +1042,30 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try expectDeep(phiCrossTenant.status, 403)
       try expectDeep(phiCrossTenant.body.reason, "CrossTenantRlsMismatch")
 
-      const zone2Clean = try callEnclave("POST", "/api/product/enclave/zone2/dispatch", {
-        vendor: "StripeVendor",
-        payload: { householdId: "hh_opaque_alpha", planCode: "grace_care_plus" },
-        zoneOnePhi: "SECRET-ONCOLOGY-CONTEXT-DO-NOT-ECHO",
-      })
+      const zone2StripeCalls: string[] = []
+      const zone2Clean = try callEnclave(
+        "POST",
+        "/api/product/enclave/zone2/dispatch",
+        {
+          vendor: "StripeVendor",
+          payload: { householdId: "hh_opaque_alpha", planCode: "grace_care_plus" },
+          zoneOnePhi: "SECRET-ONCOLOGY-CONTEXT-DO-NOT-ECHO",
+        },
+        {
+          env: { ...defaultEnclaveEnv, STRIPE_API_URL: "https://stripe.example.test", STRIPE_API_KEY: "sk_test_1" },
+          deps: {
+            externalFetch: async (input) => {
+              zone2StripeCalls.push(input instanceof URL ? input.toString() : String(input))
+              return jsonResponse(200, { id: "cus_1" })
+            },
+          },
+        },
+      )
       try expectDeep(zone2Clean.status, 200)
       try expectDeep(zone2Clean.body.dispatched, true)
+      try expectDeep(zone2Clean.body.status, 200)
+      try expectDeep(zone2Clean.body.target, "https://stripe.example.test/v1/customers")
+      try expectDeep(zone2StripeCalls, ["https://stripe.example.test/v1/customers"])
       try expectDeep(zone2Clean.body.decision, "DispatchedClean")
       try expectDeep(JSON.stringify(zone2Clean.body).includes("SECRET-ONCOLOGY-CONTEXT-DO-NOT-ECHO"), false)
       try expectDeep("zoneOnePhiContext" in (zone2Clean.body.state as Record<string, unknown>), false)
@@ -2352,7 +2392,16 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
       const circleAfter = try callEnclave("GET", "/api/product/enclave/circle")
       try expectDeep(circleAfter.status, 200)
 
-      const syncedCall = try callEnclave("POST", "/api/product/enclave/calling", { action: "syncCircle" })
+      const syncCircleForbidden = try callEnclave("POST", "/api/product/enclave/calling", { action: "syncCircle" })
+      try expectDeep(syncCircleForbidden.status, 403)
+      try expectDeep(syncCircleForbidden.body.error, "forbidden_actor")
+
+      const syncedCall = try callEnclave(
+        "POST",
+        "/api/product/enclave/calling",
+        { action: "syncCircle" },
+        { headers: { "x-grace-system-secret": systemSecret } },
+      )
       try expectDeep(syncedCall.status, 200)
       const placedCall = try callEnclave(
         "POST",
@@ -2415,20 +2464,22 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
           GROCERY_API_URL: upstreams.url,
           GROCERY_API_KEY: "grocery-key",
           CHECKBOOK_API_URL: upstreams.url,
-          CHECKBOOK_API_KEY: "checkbook-key",
+          CHECKBOOK_API_KEY: "checkbook-key:checkbook-secret",
           PLAID_API_URL: upstreams.url,
           PLAID_API_KEY: "plaid-key",
           GOOGLE_PLACES_API_URL: upstreams.url,
           GOOGLE_PLACES_API_KEY: "places-key",
           KMS_ENDPOINT_URL: upstreams.url,
           S3_ENDPOINT_URL: upstreams.url,
+          AWS_ACCESS_KEY_ID: "AKIATESTLOOPBACK",
+          AWS_SECRET_ACCESS_KEY: "aws-secret-test-loopback",
           S3_PHI_BUCKET: "grace-phi-test",
         }
 
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "setUpRideVendor", provider: "UberHealth" }, { env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "configureRides", fareCapCents: 5000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, { env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "prepareRide", id: "r1", purpose: "Errand", destination: "Market", calendarRef: "", whenMode: "Now", whenMin: 600, travelMin: 15, returnMode: "NoReturn", returnAtMin: 0, driverNote: "Front door" }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
-        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "quoteRide", id: "r1", provider: "UberHealth", fareCents: 1800, fareMaxCents: 2200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 1000 }, { env: loopbackEnv })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "quoteRide", id: "r1", provider: "UberHealth", fareCents: 1800, fareMaxCents: 2200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 1000 }, { account: "acc_alpha_concierge", env: loopbackEnv })).status, 200)
         const bookedRide = try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "bookRide", id: "r1" }, { account: "acc_alpha_senior", env: loopbackEnv })
         try expectDeep(bookedRide.status, 200)
         try expectDeep((try callEnclave("GET", "/api/product/enclave/concierge/rides", undefined, { env: loopbackEnv })).status, 200)
@@ -2453,8 +2504,8 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
 
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/home-services", { action: "setUpServices", homeAddress: "123 Oak St" }, { env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/home-services", { action: "askForHelp", jobId: "j1", category: "Plumber", summary: "Leaky sink" }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
-        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/home-services", { action: "checkTrustedPros", jobId: "j1" }, { env: loopbackEnv })).status, 200)
-        const searchedPlaces = try callEnclave("POST", "/api/product/enclave/concierge/home-services", { action: "searchGooglePlaces", jobId: "j1", categoryQuery: "plumber" }, { env: loopbackEnv })
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/home-services", { action: "checkTrustedPros", jobId: "j1" }, { account: "acc_alpha_concierge", env: loopbackEnv })).status, 200)
+        const searchedPlaces = try callEnclave("POST", "/api/product/enclave/concierge/home-services", { action: "searchGooglePlaces", jobId: "j1", categoryQuery: "plumber" }, { account: "acc_alpha_concierge", env: loopbackEnv })
         try expectDeep(searchedPlaces.status, 200)
         try expectDeep((try callEnclave("GET", "/api/product/enclave/concierge/home-services", undefined, { env: loopbackEnv })).status, 200)
 
@@ -2470,7 +2521,8 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
         try expectDeep(shreddedViaHttp.status, 200)
         try expectDeep(shreddedViaHttp.body.externalShred, { kmsScheduledDeletion: true, s3ObjectsPurged: true })
         try expectDeep(upstreams.requests.includes("POST /"), true)
-        try expectDeep(upstreams.requests.includes("DELETE /grace-phi-test/households/hh_alpha"), true)
+        try expectDeep(upstreams.requests.some((r) => r.startsWith("GET /grace-phi-test?list-type=2")), true)
+        try expectDeep(upstreams.requests.includes("POST /grace-phi-test?delete"), true)
       }, Effect.sync(() => upstreams.close()))
     }
   })

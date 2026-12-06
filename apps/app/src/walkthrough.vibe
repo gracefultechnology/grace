@@ -1,4 +1,4 @@
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"; spec/app/taskCalendar.md, "Story: Add my booked visit to my calendar"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"; spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
@@ -43,9 +43,9 @@ import { appointmentFor, recordAllowed } from "../gen/app__taskCalendar.effect.v
 import { factsFit, standing, termsFit, validWalkthroughFacts, type ValidWalkthroughFacts, type WalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import {
   Machine as Workspaces,
-  approveCommitmentAction,
   beginTaskAction,
   canConfirmCommitment,
+  confirmCommitmentAction,
   canBeginOnCurrentPage,
   canContinueTask,
   canObserve,
@@ -1670,9 +1670,9 @@ effect function approveTaskCommitment(deps: WalkthroughDeps): boolean!! {
   const tokens = commitmentTokensOf(w0)
   const confirmed = canConfirmCommitment(w0, tokens, false, "Person")
     ? (dispatchAgentAction(
-        approveCommitmentAction,
-        { type: approveCommitmentAction.instance.does, commitmentTokens: tokens, hasCorrection: false },
-        sentBy(approveCommitmentAction.instance.as),
+        confirmCommitmentAction,
+        { type: confirmCommitmentAction.instance.does, commitmentTokens: tokens, hasCorrection: false },
+        sentBy(confirmCommitmentAction.instance.as),
         (event, by) => deps.workspace.send(event, by),
       ) catch () => undefined)
     : undefined

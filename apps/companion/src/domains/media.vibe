@@ -78,7 +78,7 @@ export function makeMediaActions(
       const current = try sync(() => mediaStore.get())
       try ensureAllowed(
         roomForStation(current.stations.length),
-        `You can keep at most ${maxStations} favourite radio stations.`,
+        `You can keep at most ${maxStations} favorite radio stations.`,
       )
       const id = `station-${newId()}`
       const receipt = try enclave.syncMedia({

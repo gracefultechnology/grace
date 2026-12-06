@@ -114,6 +114,14 @@ export function tabletHostAckSender(ack: VerifiedEnclaveAck): Sender<"TabletHost
   return ack.verifiedByEnclave ? authenticated("TabletHost") : undefined
 }
 
+export function callServerAckSender(ack: VerifiedEnclaveAck): Sender<"CallServer"> | undefined {
+  return ack.verifiedByEnclave ? authenticated("CallServer") : undefined
+}
+
+export function seniorOwnerAckSender(ack: VerifiedEnclaveAck): Sender<"SeniorOwner"> | undefined {
+  return ack.verifiedByEnclave ? authenticated("SeniorOwner") : undefined
+}
+
 export function verifiedRelayNotifySender<S extends VerifiedNotificationRelayEnvelope["source"]>(
   envelope: Extract<VerifiedNotificationRelayEnvelope, { readonly source: S }>,
 ): Sender<S> | undefined {

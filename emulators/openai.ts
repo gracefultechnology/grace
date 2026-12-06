@@ -8,10 +8,10 @@ import {
   type RunningEmulator,
 } from "vibestack/emulate";
 import {
+  checkOptionalBearer,
   formatEmulatedReply,
-  handleModelsList,
+  handleOpenAiModelsList,
   handleScriptControl,
-  requireBearerAuth,
   sendChatCompletionResponse,
 } from "./shared.ts";
 

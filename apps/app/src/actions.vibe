@@ -25,7 +25,6 @@ import { FileLibrary } from "./fileLibrary.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import { Mail } from "./mail.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
-import { NativePage } from "./nativePage.vibe"
 import { websiteAddress } from "./origin.ts"
 import { type CareAction, type Remind, tapOnlyCareActions } from "./reply.schema.ts"
 import { careStep, isCareAction } from "./replyControls.vibe"
@@ -489,7 +488,6 @@ effect function performDirectAction(deps: {
   readonly workspace: Workspaces.Shape
   readonly shelf: Instances.Shape
   readonly files: Option.Option<FileLibrary.Shape>
-  readonly nativePage: Option.Option<NativePage.Shape>
   readonly sent: <A, E>(action: A!E) => Outcome!!
 }): (Done | undefined)!! {
   const { action, s, request, stamp, workspace, shelf, files, sent } = deps
@@ -572,7 +570,6 @@ export const agent = Layer.effect(Agent, effect {
   const helper = try Effect.serviceOption(Mail)
   const care = try CarePlatform
   const files = try Effect.serviceOption(FileLibrary)
-  const nativePage = try Effect.serviceOption(NativePage)
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const look = try looker()
 
@@ -697,7 +694,7 @@ export const agent = Layer.effect(Agent, effect {
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(setup, workspace, action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
     const walked = try performWalkthroughAction(workspace, setup, walkthrough, action, s, request, hasExplicitStage, beginOnly)
     if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }
-    const direct = try performDirectAction({ action, s, request, stamp, workspace, shelf, files, nativePage, sent })
+    const direct = try performDirectAction({ action, s, request, stamp, workspace, shelf, files, sent })
     if (direct !== undefined) return direct
     const refusedGuide = refuseRoutineWalkthroughGuide(action, s, request)
     if (refusedGuide !== undefined) return refusedGuide

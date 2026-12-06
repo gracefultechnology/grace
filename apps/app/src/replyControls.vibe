@@ -16,7 +16,7 @@ import { websiteAddress } from "./origin.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { withhold } from "./private.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
-import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable } from "./carePlatform.vibe"
+import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { FileLibrary } from "./fileLibrary.vibe"
 import { buildWalkthroughReview, Walkthrough } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
@@ -102,9 +102,11 @@ const careActionStep = (
 
 const careActionKinds: ReadonlySet<string> = new Set([
   "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
-  "playMusic", "placeCall", "reportHomeHazard", "askSusanForHelp", "addReminder",
+  "playMusic", "pauseMusic", "placeCall", "callFamily",
+  "reportHomeHazard", "askSusanForHelp", "askFamilyForHelp", "addReminder",
 ])
 
+const urgentHelpActions: ReadonlySet<string> = new Set(["reportHomeHazard", "askSusanForHelp", "askFamilyForHelp"])
 export function isCareAction(action: Suggested): action is CareAction {
   return careActionKinds.has(action.kind)
 }
@@ -139,19 +141,24 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
   const canCheckIn =
     s.wellness.checkInStatus === "CheckInPrompted" ||
     ((s.wellness.checkInStatus === "CheckInIdle" || s.wellness.checkInStatus === "CheckInCompleted") && canOfferCheckIn)
+  const helperName = primaryHelperNameOf(s.circle)
   return match (action) {
     when { kind: "morningCheckIn", let mood }: careActionStep("Reminders", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn });
     when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.sharePhase === "ShareAsked" });
     when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.sharePhase) });
-    when { kind: "playMusic", let station }: (() => {
-      const matched = matchStation(station, s)
+    when { kind: "playMusic" }: (() => {
+      const requested = action.station ?? action.stationId
+      const matched = requested !== undefined
+        ? matchStation(requested, s)
+        : s.music.stations.find((st) => st.id === (s.music.station || s.music.stations[0]?.id))
       return careActionStep(
         "Music",
-        matched ? "Play " + matched.name : "Play music",
+        matched ? "Play " + matched.name : "Play radio",
         (care) => matched ? care.playMusic(matched.id) : care.snapshot(),
         { available: matched !== undefined && s.music.radioList === "Reached" && !s.music.inCall && !s.music.videoPlaying },
       )
     })();
+    when { kind: "pauseMusic" }: careActionStep("Music", "Pause radio", (care) => care.pauseMusic(), { openSurface: false, available: s.music.playback === "Playing" });
     when { kind: "placeCall", let callee }: (() => {
       const target = matchCallable(callee, s)
       return careActionStep(
@@ -159,6 +166,15 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
         caregiverCallButtonLabel(target?.name ?? callee),
         (care) => target ? care.placeCall(target.id) : care.snapshot(),
         { available: target !== undefined && s.remote.phase !== "Live" },
+      )
+    })();
+    when { kind: "callFamily", let who }: (() => {
+      const targetId = resolveCircleMemberId(s.circle, who) ?? who
+      return careActionStep(
+        "VideoCalling",
+        caregiverCallButtonLabel(personOf(s.circle, targetId).name || who),
+        (care) => care.placeCall(targetId),
+        { available: s.remote.callable.includes(targetId) && s.remote.phase !== "Live" },
       )
     })();
     when { kind: "reportHomeHazard", let hazard }: careActionStep(
@@ -169,7 +185,13 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
     );
     when { kind: "askSusanForHelp" }: careActionStep(
       "Services",
-      "Let Susan know",
+      "Let " + helperName + " know",
+      (care) => care.askSusanForHelp(true),
+      { openSurface: false, urgent: true },
+    );
+    when { kind: "askFamilyForHelp" }: careActionStep(
+      "Services",
+      "Ask " + helperName + " for help",
       (care) => care.askSusanForHelp(true),
       { openSurface: false, urgent: true },
     );
@@ -389,7 +411,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     if (message?.author !== "GraceMessage") return
     const bound = (scope: ReplyScope): Bound => ({ scope, binding: replyOffer(w), messageIndex, messageText: message.text })
     const lasting = ((try SubscriptionRef.get(active))?.offered ?? []).filter((item) => item.bound.scope === "UntilSheMovesOn" && holds(w, item.bound))
-    const latest = controls.map((control): Offered => ({ control, bound: bound("ForThisExchange") }))
+    const latest = controls.map((control): Offered => ({ control, bound: bound(control.kind === "care" && urgentHelpActions.has(control.action.kind) ? "UntilSheMovesOn" : "ForThisExchange") }))
     const offered = [...new Map([...lasting, ...latest].map((item) => [item.control.title, item] as const)).values()]
     try keep(offered, blocked ? bound("ForThisExchange") : undefined)
   }
@@ -414,7 +436,9 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   }
 
   effect function showCareSurface(planned: CareStep) {
-    if ((try desk.get()).device.surface !== planned.surface) try desk.send({ type: "visit", destination: planned.surface }, sentBy("Person"))
+    if ((try desk.get()).device.surface !== planned.surface) {
+      try desk.send({ type: "visit", destination: planned.surface }, sentBy("Person"))
+    }
   }
 
   effect function choose(id: number, index: number) {

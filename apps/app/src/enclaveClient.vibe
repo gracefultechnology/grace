@@ -24,6 +24,7 @@ const decodeJsonObject = Schema.decodeUnknownEffect(JsonObjectResponse)
 export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
 export type EnclavePayload = Schema.Schema.Type<typeof JsonObjectResponse>
 export type EnclaveConciergeVertical = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk" | "voice"
+export type EnclaveCompanionArea = "digest" | "calendar" | "services" | "notifications" | "pairing" | "media"
 
 const ENCLAVE_CONCIERGE_VERTICALS: readonly EnclaveConciergeVertical[] = [
   "rides",
@@ -42,8 +43,10 @@ const APP_ENCLAVE_PATHS = {
   calling: "/api/product/enclave/calling",
   benefits: "/api/product/enclave/benefits",
   documents: "/api/product/enclave/documents",
-  companionCalendar: "/api/product/enclave/companion/calendar",
-  companionMedia: "/api/product/enclave/companion/media",
+  reminders: "/api/product/enclave/reminders",
+  wellness: "/api/product/enclave/wellness",
+  deviceHardening: "/api/product/enclave/device/hardening",
+  companion: (area: EnclaveCompanionArea) => `/api/product/enclave/companion/${area}`,
   concierge: (vertical: EnclaveConciergeVertical) => `/api/product/enclave/concierge/${vertical}`,
 } as const
 
@@ -59,10 +62,16 @@ export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST" |
   { method: "GET", path: APP_ENCLAVE_PATHS.documents },
   { method: "POST", path: APP_ENCLAVE_PATHS.documents },
   { method: "DELETE", path: APP_ENCLAVE_PATHS.documents },
-  { method: "GET", path: APP_ENCLAVE_PATHS.companionCalendar },
-  { method: "POST", path: APP_ENCLAVE_PATHS.companionCalendar },
-  { method: "GET", path: APP_ENCLAVE_PATHS.companionMedia },
-  { method: "POST", path: APP_ENCLAVE_PATHS.companionMedia },
+  { method: "GET", path: APP_ENCLAVE_PATHS.reminders },
+  { method: "POST", path: APP_ENCLAVE_PATHS.reminders },
+  { method: "GET", path: APP_ENCLAVE_PATHS.wellness },
+  { method: "POST", path: APP_ENCLAVE_PATHS.wellness },
+  { method: "GET", path: APP_ENCLAVE_PATHS.deviceHardening },
+  { method: "POST", path: APP_ENCLAVE_PATHS.deviceHardening },
+  { method: "GET", path: APP_ENCLAVE_PATHS.companion("calendar") },
+  { method: "POST", path: APP_ENCLAVE_PATHS.companion("calendar") },
+  { method: "GET", path: APP_ENCLAVE_PATHS.companion("media") },
+  { method: "POST", path: APP_ENCLAVE_PATHS.companion("media") },
   ...ENCLAVE_CONCIERGE_VERTICALS.flatMap((vertical) => [
     { method: "GET" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
     { method: "POST" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
@@ -86,6 +95,7 @@ export type EnclaveFetcher = (input: RequestInfo | URL, init?: RequestInit) => P
 export type EnclaveSyncClient = {
   readonly configured: boolean
   readonly origin: string
+  setSessionToken(token: string | undefined): void
   checkHealth(): (EnclaveHealth | undefined)!unknown
   appendAudit(body: EnclaveAuditInput): boolean!unknown
   getCircle(): (EnclavePayload | undefined)!unknown
@@ -97,6 +107,14 @@ export type EnclaveSyncClient = {
   getDocuments(): (EnclavePayload | undefined)!unknown
   postDocuments(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   deleteDocument(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getReminders(): (EnclavePayload | undefined)!unknown
+  postReminders(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getWellness(): (EnclavePayload | undefined)!unknown
+  postWellness(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getDeviceHardening(): (EnclavePayload | undefined)!unknown
+  postDeviceHardening(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getCompanion(area: EnclaveCompanionArea): (EnclavePayload | undefined)!unknown
+  postCompanion(area: EnclaveCompanionArea, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getCompanionCalendar(): (EnclavePayload | undefined)!unknown
   postCompanionCalendar(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getCompanionMedia(): (EnclavePayload | undefined)!unknown
@@ -116,7 +134,6 @@ function normalizeEnclaveOrigin(raw: string | undefined): string {
 }
 
 const configuredEnclaveOrigin = normalizeEnclaveOrigin(import.meta.env.VITE_ENCLAVE_API_ORIGIN)
-
 function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
   const raw = import.meta.env.VITE_ENCLAVE_SESSION_TOKEN
   return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
@@ -137,10 +154,20 @@ const enclaveHttpLayer = Layer.mergeAll(
 export function createEnclaveClient(
   originOverride?: string,
   fetcher?: EnclaveFetcher,
-  sessionToken: SecretEnclaveSessionToken | undefined = configuredSessionToken(),
+  initialToken?: string | (() => string | undefined),
 ): EnclaveSyncClient {
   const origin = originOverride === undefined ? configuredEnclaveOrigin : normalizeEnclaveOrigin(originOverride)
   const configured = origin !== ""
+  let dynamicToken: SecretEnclaveSessionToken | undefined = typeof initialToken === "string"
+    ? parseEnclaveSessionToken(initialToken)
+    : configuredSessionToken()
+  const tokenReader = typeof initialToken === "function" ? initialToken : undefined
+
+  function currentSessionToken(): SecretEnclaveSessionToken | undefined {
+    const raw = tokenReader?.()
+    return raw !== undefined ? parseEnclaveSessionToken(raw) : dynamicToken
+  }
+
   const transportLayer = fetcher === undefined
     ? enclaveHttpLayer
     : Layer.mergeAll(
@@ -158,10 +185,9 @@ export function createEnclaveClient(
   ): A!unknown {
     provide transportLayer {
       const http = try HttpClient.HttpClient
+      const token = path === APP_ENCLAVE_PATHS.health ? undefined : currentSessionToken()
       const withAccept = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
-      const withAuth = sessionToken !== undefined && path !== APP_ENCLAVE_PATHS.health
-        ? withEnclaveSessionBearer(withAccept, sessionToken)
-        : withAccept
+      const withAuth = token !== undefined ? withEnclaveSessionBearer(withAccept, token) : withAccept
       const request = body === undefined ? withAuth : HttpClientRequest.bodyJsonUnsafe(withAuth, body)
       const response = try timeout(http.execute(request), "10 seconds")
       if (response.status < 200 || response.status >= 300) {
@@ -187,9 +213,18 @@ export function createEnclaveClient(
     return try sendJson(path, "DELETE", decodeJsonObject, body)
   }
 
+  function companionBody(body: Record<string, unknown>): Record<string, unknown> {
+    if (typeof body.data === "object" && body.data !== null && !Array.isArray(body.data)) return body
+    const action = typeof body.action === "string" && body.action.trim() !== "" ? body.action.trim() : undefined
+    return action === undefined ? { data: body } : { action, data: body }
+  }
+
   return {
     configured,
     origin,
+    setSessionToken: (token) => {
+      dynamicToken = parseEnclaveSessionToken(token)
+    },
     checkHealth: () => effect {
       if (!configured) return undefined
       return try sendJson(APP_ENCLAVE_PATHS.health, "GET", decodeHealth)
@@ -208,10 +243,18 @@ export function createEnclaveClient(
     getDocuments: () => getObject(APP_ENCLAVE_PATHS.documents),
     postDocuments: (body) => postObject(APP_ENCLAVE_PATHS.documents, body),
     deleteDocument: (body) => deleteObject(APP_ENCLAVE_PATHS.documents, body),
-    getCompanionCalendar: () => getObject(APP_ENCLAVE_PATHS.companionCalendar),
-    postCompanionCalendar: (body) => postObject(APP_ENCLAVE_PATHS.companionCalendar, body),
-    getCompanionMedia: () => getObject(APP_ENCLAVE_PATHS.companionMedia),
-    postCompanionMedia: (body) => postObject(APP_ENCLAVE_PATHS.companionMedia, body),
+    getReminders: () => getObject(APP_ENCLAVE_PATHS.reminders),
+    postReminders: (body) => postObject(APP_ENCLAVE_PATHS.reminders, body),
+    getWellness: () => getObject(APP_ENCLAVE_PATHS.wellness),
+    postWellness: (body) => postObject(APP_ENCLAVE_PATHS.wellness, body),
+    getDeviceHardening: () => getObject(APP_ENCLAVE_PATHS.deviceHardening),
+    postDeviceHardening: (body) => postObject(APP_ENCLAVE_PATHS.deviceHardening, body),
+    getCompanion: (area) => getObject(APP_ENCLAVE_PATHS.companion(area)),
+    postCompanion: (area, body) => postObject(APP_ENCLAVE_PATHS.companion(area), companionBody(body)),
+    getCompanionCalendar: () => getObject(APP_ENCLAVE_PATHS.companion("calendar")),
+    postCompanionCalendar: (body) => postObject(APP_ENCLAVE_PATHS.companion("calendar"), companionBody(body)),
+    getCompanionMedia: () => getObject(APP_ENCLAVE_PATHS.companion("media")),
+    postCompanionMedia: (body) => postObject(APP_ENCLAVE_PATHS.companion("media"), companionBody(body)),
     getConcierge: (vertical) => getObject(APP_ENCLAVE_PATHS.concierge(vertical)),
     postConcierge: (vertical, body) => postObject(APP_ENCLAVE_PATHS.concierge(vertical), body),
   }

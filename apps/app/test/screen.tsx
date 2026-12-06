@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, expect, onTestFinished } from "vitest"
 import { commands, page, userEvent } from "vitest/browser";
 import { type Accounts, allowedUse, chooseProvider, initial, type Provider, sheetResult } from "../gen/app__accounts.ts";
 import { Machine as Setup, signedInTablet } from "../gen/app__setup.effect.vibe";
-import { type Event, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { sentBy } from "../src/actors.auth.vibe";
@@ -207,7 +207,7 @@ export async function emergencyJourney(runtime: Runtime, model: { answer: (said:
   const workspace = await runtime.runPromise(Workspaces);
   const now = () => runtime.runSync(workspace.get());
   const conversation = () => now().assistant.conversation;
-  const send = (event: Event, by: "Person" | "Host") => act(() => runtime.runPromise(Effect.asVoid(workspace.send(event, sentBy(by)))));
+  const send = (event: WorkspaceEvent, by: "Person" | "Host") => act(() => runtime.runPromise(Effect.asVoid(workspace.send(event, sentBy(by)))));
   const host = (input: (token: number) => Interaction) => send({ type: "interact", input: input(conversation().generation) }, "Host");
   const type = async (text: string) => {
     await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(text));
@@ -220,7 +220,7 @@ export async function emergencyJourney(runtime: Runtime, model: { answer: (said:
     const { generation } = (yield* workspace.get()).assistant.conversation;
     yield* said.hear({ tag: "Hear", token: generation, text, owner: "HumanAudio" });
   })));
-  const microphone = (allowed: boolean): Event => {
+  const microphone = (allowed: boolean): WorkspaceEvent => {
     const { connectivity, reasoningAvailable, observationAllowed } = now().device;
     return { type: "setAvailability", availability: { connection: connectivity, reasoning: reasoningAvailable, observation: observationAllowed, microphone: allowed } };
   };

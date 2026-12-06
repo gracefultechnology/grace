@@ -3,6 +3,7 @@ import {
   asNumber,
   asRecord,
   asString,
+  bearerToken,
   createEmulatorServer,
   sendJson,
   type EmulatorOptions,
@@ -13,7 +14,6 @@ import {
   idempotencyFingerprint,
   readIdempotencyKey,
   replayIdempotentRecord,
-  requireBearerAndList,
   type IdempotentRecordEntry,
 } from "./shared.ts";
 
@@ -99,7 +99,14 @@ export async function createCheckbookPlaidEmulator(
     },
     onRequest: (req, res, ctx) => {
       const state = ctx.getState();
-      if (requireBearerAndList(req, res, requireAuth, "/v3/payments", "payments", state.payments)) {
+      const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization.trim() : "";
+      const hasCheckbookKeySecret = /^[^:\s]+:[^:\s]+$/.test(authHeader);
+      if (requireAuth && !bearerToken(req.headers) && !hasCheckbookKeySecret) {
+        sendJson(res, 401, { error: "unauthorized", message: "Authorization header required" });
+        return;
+      }
+      if (req.method === "GET" && req.pathname === "/v3/payments") {
+        sendJson(res, 200, { payments: Object.values(state.payments) });
         return;
       }
 

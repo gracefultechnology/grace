@@ -1,5 +1,5 @@
 import type { CaregiverRole, HouseholdSession } from "../src/companionTypes.ts";
-import { FULL_HOUSEHOLD_AREAS } from "../src/companionTypes.ts";
+import { ALL_HOUSEHOLD_AREAS } from "../src/companionTypes.ts";
 import { createCompanionNativeBridge, type CompanionNativeBridge } from "../src/nativePlugins.ts";
 
 /** @throws {never} */
@@ -7,7 +7,8 @@ export function connectedAs(role: CaregiverRole): HouseholdSession {
   return {
     kind: "Connected",
     role,
-    areas: FULL_HOUSEHOLD_AREAS,
+    areas: ALL_HOUSEHOLD_AREAS,
+    sessionToken: "eliza_session_test_token_12345",
   };
 }
 
@@ -24,13 +25,18 @@ export function permissiveNativeBridge(): CompanionNativeBridge {
     },
     alerts: {
       setQuietHours: ({ active }) => Promise.resolve({ active }),
-      requestPermission: () => Promise.resolve({ granted: true }),
+      requestPermission: () =>
+        Promise.resolve({ granted: true, pushToken: "apns-token-test-1", platform: "ios" as const }),
     },
     camera: {
       getPhoto: () => {
         photoCounter += 1;
         return Promise.resolve({ photoRef: `photo-picked-${photoCounter}` });
       },
+    },
+    scanner: {
+      capturePhoto: () =>
+        Promise.resolve({ photoHash: "sha256:captured-test-photo", mimeType: "image/jpeg", label: "Test photo" }),
     },
   };
 }

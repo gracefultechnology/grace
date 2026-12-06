@@ -5,6 +5,7 @@ import {
   Schemas,
   carrierVoiceWebhookRoute,
   circlePostRoute,
+  companionPairingInviteRoute,
   declassifyEnclaveSessionPresent,
   livenessHealthRoute,
   type SecretEnclaveSessionToken,
@@ -15,6 +16,7 @@ import {
   type EnclaveDependencies,
   type EnclaveSession,
   handleCarrierEnclaveWebhook,
+  handleCompanionPairingInviteLookup,
   handleEnclaveRequest,
 } from "./enclaveRoutes.vibe"
 import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isElizaRefusal, isUrgentHomeAlert } from "./enclaveSchemas.ts"
@@ -40,6 +42,8 @@ error NotTheElizaCloud {
 const ENCLAVE_PATH = "/api/product/enclave/"
 const REQUESTS_PER_MINUTE = 120
 const HELP_CALLS_PER_MINUTE = 30
+const INVITE_LOOKUPS_PER_MINUTE = 20
+const LOOPBACK_ORIGIN_PATTERN = /^http:\/\/(?:localhost|127\.0\.0\.1):\d{1,5}$/
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
@@ -66,7 +70,20 @@ function responseJson(status: number, payload: unknown, requestId: string, extra
 }
 
 function buildAllowedOrigins(env: EnclaveEnv): ReadonlySet<string> {
-  return new Set([env.WEB_ORIGIN, env.PUBLIC_API_ORIGIN])
+  const origins = new Set<string>([
+    env.WEB_ORIGIN,
+    env.PUBLIC_API_ORIGIN,
+    "capacitor://localhost",
+    "https://localhost",
+    "http://localhost",
+  ])
+  if (env.APP_ORIGIN !== undefined) origins.add(env.APP_ORIGIN)
+  if (env.COMPANION_ORIGIN !== undefined) origins.add(env.COMPANION_ORIGIN)
+  return origins
+}
+
+function isOriginAllowed(origin: string, allowedOrigins: ReadonlySet<string>): boolean {
+  return allowedOrigins.has(origin) || LOOPBACK_ORIGIN_PATTERN.test(origin)
 }
 
 function corsHeadersFor(
@@ -74,7 +91,7 @@ function corsHeadersFor(
   allowedOrigins: ReadonlySet<string>,
 ): { readonly foreign: boolean; readonly headers: Record<string, string> } {
   const origin = request.headers.get("origin")
-  const foreign = origin !== null && !allowedOrigins.has(origin)
+  const foreign = origin !== null && !isOriginAllowed(origin, allowedOrigins)
   const headers: Record<string, string> = {
     vary: "Origin",
     ...SECURITY_HEADERS,
@@ -85,7 +102,8 @@ function corsHeadersFor(
   }
   if (request.method === "OPTIONS") {
     headers["access-control-allow-methods"] = "GET, POST, DELETE, OPTIONS"
-    headers["access-control-allow-headers"] = "Authorization, Content-Type, Idempotency-Key, X-Request-Id"
+    headers["access-control-allow-headers"] =
+      "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-System-Actor, X-Grace-System-Secret, X-Grace-System-Signature, X-Grace-System-Timestamp"
   }
   return { foreign, headers }
 }
@@ -197,6 +215,30 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
     if (targetHousehold.length === 0) return responseJson(400, { error: "missing_carrier_household_id" }, requestId, cors)
     const webhookResponse = try promise(() => handleCarrierEnclaveWebhook(request, env, db, targetHousehold))
     return attachHeaders(webhookResponse, requestId, cors)
+  }
+
+  if (matchesEnclaveEndpoint(companionPairingInviteRoute.instance, request.method, url.pathname)) {
+    const rateKey = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "anon-invite-lookup"
+    const limiter = try RateLimiter.RateLimiter
+    const retryAfter: string | undefined = effect {
+      try limiter.consume({
+        algorithm: "token-bucket",
+        window: "1 minute",
+        limit: INVITE_LOOKUPS_PER_MINUTE,
+        key: `invite:${rateKey}`,
+      })
+      return undefined
+    } catch (failure) => {
+      if (failure instanceof RateLimiter.RateLimiterError && failure.reason._tag === "RateLimitExceeded") {
+        return String(Math.max(1, Math.ceil(Duration.toSeconds(failure.reason.retryAfter))))
+      }
+      return "60"
+    }
+    if (retryAfter !== undefined) {
+      return responseJson(429, { error: "too_many_requests" }, requestId, { ...cors, "retry-after": retryAfter })
+    }
+    const lookupResponse = try promise(() => handleCompanionPairingInviteLookup(url, db))
+    return attachHeaders(lookupResponse, requestId, cors)
   }
 
   const token = parseEnclaveSessionToken(request)

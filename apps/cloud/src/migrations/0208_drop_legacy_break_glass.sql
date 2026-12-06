@@ -1,3 +1,5 @@
+DELETE FROM grace_care_circle_members WHERE actor_role = 'EmergencyResponder';
+
 DO $$
 DECLARE
   v_con RECORD;

@@ -1,9 +1,11 @@
 // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"
-import { Alert, SettingsSwitchRow, SignalBadge } from "@repo/ui";
+import { Alert, Button, Input, Label, SettingsSwitchRow, SignalBadge } from "@repo/ui";
+import { useState } from "react";
 import type { CompanionNotifications } from "../../gen/companion__notifications.ts";
 import { formatLockScreenCopy } from "../companionTypes.ts";
 import {
   useActionFeedback,
+  useNotificationPrefs,
   useNotificationsSelector,
   useSeniorLabel,
   useUiMetaState,
@@ -15,7 +17,13 @@ export function NotificationsSection() {
   const notifications = useNotificationsSelector(selectNotifications);
   const seniorLabel = useSeniorLabel();
   const uiMeta = useUiMetaState();
-  const { error, run } = useActionFeedback();
+  const prefs = useNotificationPrefs();
+  const { error, busy, run } = useActionFeedback();
+  const [fromDraft, setFromDraft] = useState<string | undefined>(undefined);
+  const [toDraft, setToDraft] = useState<string | undefined>(undefined);
+
+  const quietFrom = fromDraft ?? prefs.quietFrom;
+  const quietTo = toDraft ?? prefs.quietTo;
 
   return (
     <section
@@ -40,6 +48,40 @@ export function NotificationsSection() {
           checked={notifications.quietHoursActive}
           onCheckedChange={(checked) => void run((shell) => shell.setQuietHours(checked))}
         />
+        <div className="grid grid-cols-1 gap-3 rounded-tile bg-surface-subtle p-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="quiet-hours-from">Quiet hours from</Label>
+            <Input
+              id="quiet-hours-from"
+              type="time"
+              value={quietFrom}
+              onChange={(event) => setFromDraft(event.currentTarget.value)}
+              className="h-12 px-4 text-detail"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="quiet-hours-to">Quiet hours to</Label>
+            <Input
+              id="quiet-hours-to"
+              type="time"
+              value={quietTo}
+              onChange={(event) => setToDraft(event.currentTarget.value)}
+              className="h-12 px-4 text-detail"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <Button
+              variant="outline"
+              size="sm"
+              loading={busy}
+              disabled={busy}
+              className="min-h-11 rounded-full"
+              onClick={() => void run((shell) => shell.setQuietHoursWindow(quietFrom, quietTo))}
+            >
+              Save quiet hours
+            </Button>
+          </div>
+        </div>
         <SettingsSwitchRow
           title="Missed reminders"
           subtitle="Tell you when she hasn't answered a watched reminder"

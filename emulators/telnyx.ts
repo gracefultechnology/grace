@@ -100,7 +100,7 @@ export async function createTelnyxEmulator(
           headers: {
             "content-type": "application/json",
             "x-grace-carrier-secret": secret,
-            "x-grace-household-id": householdId,
+            ...(householdId ? { "x-grace-household-id": householdId } : {}),
           },
           body: JSON.stringify(payload),
         });

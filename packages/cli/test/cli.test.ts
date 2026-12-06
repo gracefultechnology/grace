@@ -176,7 +176,6 @@ function discoverExpectedWorkspacePackages(rootDir: string): readonly string[] {
       if (entry.isDirectory()) dirs.push(`${container}/${entry.name}`);
     }
   }
-  if (fs.existsSync(path.join(rootDir, "vibestack/studio/package.json"))) dirs.push("vibestack/studio");
   const names: string[] = [];
   for (const rel of dirs.sort((a, b) => a.localeCompare(b))) {
     const manifestPath = path.join(rootDir, rel, "package.json");
@@ -372,9 +371,9 @@ describe("project CLI", () => {
         "@repo/platform",
         "@repo/shared",
         "@repo/ui",
-        "vibestack-studio",
       ]),
     );
+    expect(packageNames).not.toContain("vibestack-studio");
 
     const filtered = await runRecorded(["status", "-p", "@repo/app", "--json"]);
     expect(filtered.exitCode).toBe(0);
@@ -2995,6 +2994,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(generatedCss).toContain(darkMediaSlice);
       const afterDarkMedia = generatedCss.slice(generatedCss.indexOf(darkMediaSlice) + darkMediaSlice.length);
       expect(afterDarkMedia).toContain(".light {");
+      expect(afterDarkMedia).toContain(".dark {");
       expect(afterDarkMedia).toContain("--shadow-field-focus:");
       expect(afterDarkMedia).toContain("--shadow-field-error:");
       expect(afterDarkMedia).toContain("--shadow-guide-ok:");
@@ -3072,6 +3072,21 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       );
       writeFileSync(path.join(scratch, "prototype/grace.css"), "body { font-family: var(--font-sans); }\n", "utf8");
       writeFileSync(path.join(scratch, "prototype/grace.js"), "const state = { view: 'home' };\n", "utf8");
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree"><script>localStorage.getItem("k")</script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Redesign Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree"><script>localStorage.getItem("k")</script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Full Platform Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree">\n',
+        "utf8",
+      );
 
       const cleanCheck = createRecorder();
       expect(

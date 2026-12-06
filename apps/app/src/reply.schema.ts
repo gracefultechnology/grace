@@ -30,10 +30,13 @@ const careActions = [
   action("morningCheckIn", { mood: Schema.Literals(["Feeling Well", "A Little Tired", "Need Check-In"]) }),
   action("approveRemoteHelp", {}),
   action("stopRemoteSharing", {}),
-  action("playMusic", { station: Words }),
+  action("playMusic", { station: Schema.optionalKey(Words), stationId: Schema.optionalKey(Words) }),
+  action("pauseMusic", {}),
   action("placeCall", { callee: Words }),
+  action("callFamily", { who: Words }),
   action("reportHomeHazard", { hazard: Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"]) }),
   action("askSusanForHelp", {}),
+  action("askFamilyForHelp", {}),
   action("addReminder", {
     title: Words,
     category: Schema.optionalKey(Schema.Literals(["Medicine", "Water", "Meal", "Walk", "Custom"])),
@@ -48,6 +51,10 @@ export type CareAction = (typeof careActions)[number]["Type"]
 export const tapOnlyCareActions = [
   "approveRemoteHelp",
   "placeCall",
+  "callFamily",
+  "reportHomeHazard",
+  "askSusanForHelp",
+  "askFamilyForHelp",
 ] as const satisfies readonly CareAction["kind"][]
 
 export const Action = Schema.Union([

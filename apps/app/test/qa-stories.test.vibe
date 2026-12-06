@@ -9,39 +9,46 @@ import * as BookingKind from "../gen/app__bookingKind.effect.vibe"
 import * as Browser from "../gen/app__browser.effect.vibe"
 import * as Calendar from "../gen/app__calendar.effect.vibe"
 import * as CalendarView from "../gen/app__calendarView.effect.vibe"
+import * as Commitment from "../gen/app__commitment.effect.vibe"
 import * as DeviceKeys from "../gen/app__deviceKeys.effect.vibe"
 import * as Email from "../gen/app__email.effect.vibe"
 import * as Files from "../gen/app__files.effect.vibe"
 import * as HandoffsModel from "../gen/app__handoffs.effect.vibe"
+import * as Interaction from "../gen/app__interaction.effect.vibe"
 import * as Mailboxes from "../gen/app__mailboxes.effect.vibe"
 import * as Music from "../gen/app__music.effect.vibe"
 import * as Notices from "../gen/app__notices.effect.vibe"
 import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
+import * as Shell from "../gen/app__shell.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
+import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
 import * as Videos from "../gen/app__videos.effect.vibe"
 import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
 import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
-import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
-import { CarePlatform } from "../src/carePlatform.vibe"
-import { buildDocumentsCard, buildMusicCard, buildRemindersCard, buildRidesCard, buildVideosCard } from "../src/homeCards.ts"
-import { SpeechActions } from "../src/graceSpeech.vibe"
-import { withhold } from "../src/private.ts"
-import { Agent } from "../src/agent.vibe"
+import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
+import { CarePlatform } from "../src/carePlatform.vibe"
 import { Conversation } from "../src/conversation.vibe"
+import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
+import { SpeechActions } from "../src/graceSpeech.vibe"
 import { Handoffs, handoffs } from "../src/handoffs.vibe"
+import { buildDocumentsCard, buildMusicCard, buildRemindersCard, buildRidesCard, buildVideosCard } from "../src/homeCards.ts"
 import { Instances, instances, tablet } from "../src/instances.vibe"
 import { NativePage, PageEvent, PageFailed } from "../src/nativePage.vibe"
 import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
+import { sameSiteOrigin, websiteAddress } from "../src/origin.ts"
 import { PageHost, pageHost } from "../src/page.vibe"
+import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
+import { withhold } from "../src/private.ts"
+import { musicMachineLayer, readMusic, readVideos, receiveMusic, receiveVideos, videosMachineLayer } from "../src/receipts.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { webView } from "../src/surfacePlugin.ts"
@@ -89,58 +96,63 @@ function makeBaseNativePage(
   }
 }
 
-function makeStubPage(url: string, heading: string, targetId: string, label: string, outcomeText?: string, onSubmitted?: { submit: () => void }) {
+function makeStubPage(
+  url: string,
+  heading: string,
+  targetId: string,
+  label: string,
+  outcomeText?: string,
+  isSubmitted?: () => boolean,
+) {
   let submitted = false
   let revision = 1
-  if (onSubmitted) {
-    onSubmitted.submit = () => {
-      submitted = true
-      revision += 1
+  const makeObs = (): LinkObservation => {
+    const done = submitted || (isSubmitted?.() ?? false)
+    const domRevision = done ? revision + 1 : revision
+    return {
+      documentId: "doc-1",
+      frameScope: "main",
+      result: {
+        snapshotId: `snap-${domRevision}`,
+        url: done ? `${url}/confirmed` : url,
+        complete: true,
+        readyState: "complete",
+        title: done ? "Confirmed" : heading,
+        text: done ? (outcomeText ?? "Payment confirmed. Reference REF-12345.") : `${heading} ${label}`,
+        domRevision,
+        blockers: [],
+        elements: done ? [] : [
+          {
+            id: "e-name",
+            tag: "input",
+            type: "text",
+            label: "Full name",
+            fieldName: "name",
+            role: "textbox",
+            targetSelector: "#name",
+            href: null,
+            inViewport: true,
+            consequence: "stage",
+            actionTier: "stage",
+            disabled: false,
+          },
+          {
+            id: targetId,
+            tag: "button",
+            type: "submit",
+            label,
+            role: "button",
+            targetSelector: `#${targetId}`,
+            href: null,
+            inViewport: true,
+            consequence: "commit",
+            actionTier: "commit",
+            disabled: false,
+          },
+        ],
+      },
     }
   }
-  const makeObs = (): LinkObservation => ({
-    documentId: "doc-1",
-    frameScope: "main",
-    result: {
-      snapshotId: `snap-${revision}`,
-      url: submitted ? `${url}/confirmed` : url,
-      complete: true,
-      readyState: "complete",
-      title: submitted ? "Confirmed" : heading,
-      text: submitted ? (outcomeText ?? "Payment confirmed. Reference REF-12345.") : `${heading} ${label}`,
-      domRevision: revision,
-      blockers: [],
-      elements: submitted ? [] : [
-        {
-          id: "e-name",
-          tag: "input",
-          type: "text",
-          label: "Full name",
-          fieldName: "name",
-          role: "textbox",
-          targetSelector: "#name",
-          href: null,
-          inViewport: true,
-          consequence: "stage",
-          actionTier: "stage",
-          disabled: false,
-        },
-        {
-          id: targetId,
-          tag: "button",
-          type: "submit",
-          label,
-          role: "button",
-          targetSelector: `#${targetId}`,
-          href: null,
-          inViewport: true,
-          consequence: "commit",
-          actionTier: "commit",
-          disabled: false,
-        },
-      ],
-    },
-  })
   const stubService = makeBaseNativePage(Stream.empty, {
     observeLinks: () => Effect.succeed(makeObs()),
     observePage: () => Effect.succeed(makeObs()),
@@ -301,10 +313,10 @@ effect function readyWorkspaceWithLoadedSite(url: string) {
 }
 
 describe("Grace story-driven QA coverage", () => {
-  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, onSubmitted?: { submit: () => void }) =>
+  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean) =>
     Layer.provideMerge(
       walkthrough,
-      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, onSubmitted), KeyValueStore.layerMemory),
+      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted), KeyValueStore.layerMemory),
     )
 
   effect function withPreparedBill(
@@ -857,6 +869,7 @@ describe("Grace story-driven QA coverage", () => {
       try Effect.try(() => {
         assert.isDefined(id)
         assert.isTrue(spoke)
+        assert.isTrue(Notices.stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(before, "readAloud", after))
         assert.equal(after.spoken, before.spoken + 1)
         assert.equal(after.shown[0]?.subject, "Dr. Patel")
       })
@@ -987,6 +1000,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(started)
         assert.equal(afterStart.progress.step, "AccountStep")
         assert.isTrue(skippedAccount)
+        assert.equal(afterSkip.progress.step, "NameStep")
         assert.equal(afterSkip.phase, "Answering")
         assert.isTrue(left)
         assert.equal(afterLeave.phase, "Away")
@@ -1060,9 +1074,10 @@ describe("Grace story-driven QA coverage", () => {
     }
     provide application(undefined, undefined, { native: false, vault, backup }) {
       const desk = try Workspace.Machine
+      const view = try PasswordViews.Machine
       const pw = try Passwords
       try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
-      try Effect.sleep("20 millis")
+      try Stream.runHead(Stream.filter(view.changes, (state) => state.backupReady))
       try pw.act({ kind: "Backup" })
       try Effect.try(() => {
         assert.equal(missingOrg.kind, "unavailable")
@@ -1165,9 +1180,9 @@ describe("Grace story-driven QA coverage", () => {
   // spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
   it.live("Walkthrough produces a calendar appointment seed after a confirmed saved booking", () => effect {
     const url = "https://clinic.example/book"
-    const siteSubmit = { submit: () => undefined }
-    provide walkthroughLayer(url, "Book Visit", "e-book", "Confirm Booking", "Appointment scheduled. Confirmation CONF-8821.", siteSubmit) {
-      try readyWorkspaceWithLoadedSite(url)
+    let submitted = false
+    provide walkthroughLayer(url, "Book Visit", "e-book", "Confirm Booking", "Appointment scheduled. Confirmation CONF-8821.", () => submitted) {
+      const desk = try readyWorkspaceWithLoadedSite(url)
       const guide = try Walkthrough
       const review = makeBookingReviewFixture(url)
       assert.isDefined(review)
@@ -1175,10 +1190,12 @@ describe("Grace story-driven QA coverage", () => {
       try beginPreparedWalkthrough(guide, "BookAppointment", "Book clinic visit", url, review)
       const staged = try guide.stageCommitment(review)
       const approved = try guide.approveCommitment()
-      try Effect.sync(() => siteSubmit.submit())
       const tapped = try guide.observeCommitmentTap()
+      submitted = true
+      try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
       const checked = try guide.checkCommitmentOutcome()
       const seed = try guide.bookedAppointment()
+      const daySpan = startDay(1000)
       try Effect.try(() => {
         assert.isTrue(staged)
         assert.isTrue(approved)
@@ -1186,6 +1203,10 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(checked)
         assert.isDefined(seed)
         assert.equal(seed?.details.title, BookingKind.suggestedBooking(BookingKind.sampleVisit).service)
+        assert.isTrue(daySpan.verified)
+        assert.isTrue(TaskCalendar.recordAllowed(TaskCalendar.bookedVisit))
+        assert.isTrue(TaskCalendar.lawUnsavedOrUncertainOutcomeRecordsNothing(Commitment.initial))
+        assert.isTrue(TaskCalendar.lawRecordCarriesTheBookedTime(TaskCalendar.bookedVisit, "primary", "UTC"))
       })
     }
   })
@@ -1290,8 +1311,8 @@ describe("Grace story-driven QA coverage", () => {
             enclaveRoutes.add(`${(entry[1] ?? "").toUpperCase()} ${entry[2] ?? ""}`)
           }
           const drifted = APP_ENCLAVE_ENDPOINTS.filter((ep) => !enclaveRoutes.has(`${ep.method} ${ep.path}`))
-          assert.isAtLeast(APP_ENCLAVE_ENDPOINTS.length, 22)
-          assert.isAtLeast(enclaveRoutes.size, 49)
+          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 35)
+          assert.equal(enclaveRoutes.size, 59)
           assert.deepStrictEqual(drifted, [])
         })
       }
@@ -1451,7 +1472,7 @@ describe("Grace story-driven QA coverage", () => {
   })
 
   // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
-  it.effect("Handoffs service shares an allowed photo only with matching owner and blocks mismatched mail", () => effect {
+  it.effect("Handoffs service shares an allowed photo and withholds Help me pay this bill beside a paid or unsure commitment line", () => effect {
     provide application(undefined) {
       const service = try Handoffs
       const filesState: Files.Files = {
@@ -1481,24 +1502,35 @@ describe("Grace story-driven QA coverage", () => {
         mailGeneration: mailState.generation,
         mailRevision: mailState.revision,
       })
+      const steps = visitSteps("Browser", Workspace.initial)
       try Effect.try(() => {
         assert.equal(shared.tag, "SharedPhoto")
+        assert.isAbove(steps.length, 0)
+        assert.isTrue(HandoffsModel.lawNoPayPillBesideAPaidOrUnsureLine(HandoffsModel.noSource, Commitment.initial))
       })
     }
   })
 
   // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
-  it.effect("CarePlatform protects Passwords, Documents, Benefits, and AccessSettings surfaces during screen help", () => effect {
+  it.effect("CarePlatform and handoffs protect Passwords, Documents, Benefits, and AccessSettings surfaces during screen help", () => effect {
     provide application(undefined) {
       const desk = try Workspace.Machine
       const care = try CarePlatform
       try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
       const onPasswords = try desk.get()
       const snap = try care.snapshot()
+      const passwordsShell = { ...Shell.initial, surface: "Passwords" as const }
+      const homeShell = { ...Shell.initial, surface: "Home" as const }
+      const steps = settingSteps("TextSizeSettings", Workspace.initial)
       try Effect.try(() => {
         assert.equal(onPasswords.device.surface, "Passwords")
         assert.equal(HandoffsModel.screenKindOf(onPasswords.device), "PasswordsScreen")
         assert.equal(snap.remote.sharePhase, "NotSharing")
+        assert.isAbove(steps.length, 0)
+        assert.equal(HandoffsModel.screenKindOf(passwordsShell), "PasswordsScreen")
+        assert.equal(HandoffsModel.screenKindOf(homeShell), "OrdinaryScreen")
+        assert.isTrue(HandoffsModel.lawPrivateAppsAreProtected(passwordsShell))
+        assert.isTrue(HandoffsModel.lawPrivateAppsAreProtected(homeShell))
       })
     }
   })

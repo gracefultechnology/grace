@@ -2,20 +2,48 @@
 import { timingSafeEqualStrings } from "@repo/shared"
 import {
   declassifySystemSecretPresent,
-  declassifyToSystemVerify,
-  type SecretSystemAuthoritySecret,
+  declassifyToSystemActorVerify,
+  type SecretEnclaveSystemSecret,
 } from "../../gen/cloud__enclave.effect.vibe"
 
-export function verifySystemAuthoritySecret(
-  configured: SecretSystemAuthoritySecret,
-  presented: SecretSystemAuthoritySecret,
+module node {
+  import { createHmac } from "node:crypto"
+
+  /** @throws {never} */
+  export function computeSystemActorHmacHex(secret: string, message: string): string {
+    return createHmac("sha256", secret).update(message, "utf8").digest("hex")
+  }
+}
+
+import { computeSystemActorHmacHex } from node
+
+export function verifyEnclaveSystemSecret(
+  configured: SecretEnclaveSystemSecret,
+  presented: SecretEnclaveSystemSecret,
 ): boolean {
   return (
     declassifySystemSecretPresent(configured) &&
     declassifySystemSecretPresent(presented) &&
     timingSafeEqualStrings(
-      declassifyToSystemVerify(configured),
-      declassifyToSystemVerify(presented),
+      declassifyToSystemActorVerify(configured),
+      declassifyToSystemActorVerify(presented),
     )
   )
+}
+
+export function verifyEnclaveSystemSignature(
+  configured: SecretEnclaveSystemSecret,
+  actorHeader: string,
+  timestampHeader: string,
+  presentedSignature: string,
+): boolean {
+  if (!declassifySystemSecretPresent(configured) || actorHeader.length === 0) return false
+  const normalized = presentedSignature.startsWith("sha256=")
+    ? presentedSignature.slice("sha256=".length).toLowerCase()
+    : presentedSignature.toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(normalized)) return false
+  const secret = declassifyToSystemActorVerify(configured)
+  const payload = timestampHeader.length > 0 ? `${actorHeader}:${timestampHeader}` : actorHeader
+  const expected = computeSystemActorHmacHex(secret, payload)
+  return timingSafeEqualStrings(expected, normalized)
 }

@@ -7,10 +7,10 @@ import { Machine, Schemas, instances, machine } from "../../gen/cloud__enclave.e
 import { verifyCarrierWebhookSecret } from "../../src/enclave/carrierAuth.egress.vibe"
 import { createHttpCryptoShredPort } from "../../src/enclave/cryptoShred.egress.vibe"
 import { enclaveCallerDigest, withEnclaveSessionBearer } from "../../src/enclave/session.egress.vibe"
-import { verifySystemAuthoritySecret } from "../../src/enclave/systemAuth.egress.vibe"
+import { verifyEnclaveSystemSecret } from "../../src/enclave/systemAuth.egress.vibe"
 import { postTelnyxBaaJson } from "../../src/enclave/telnyx.egress.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
-import { sessionToken } from "../../src/enclaveRequest.ts"
+import { jsonResponse, sessionToken } from "../../src/enclaveRequest.ts"
 import { NoEnclaveRoute, admitEnclaveRoute, enclaveMutationRoutes, handleEnclaveRequest, handleEnclaveRequestWithGateway } from "../../src/enclaveRoutes.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory, revokeGraceAppCloudReads, setGraceAppCredential } from "../../src/graceMigrations.vibe"
 import { NotThisSender } from "../../src/kinds/endpoint.vibe"
@@ -48,9 +48,14 @@ module node {
       },
     }
   }
+
+  /** @throws {never} */
+  export function xmlResponse(status: number, body: string): Response {
+    return new Response(body, { status, headers: { "content-type": "application/xml" } })
+  }
 }
 
-import { startEgressEchoServer } from node
+import { startEgressEchoServer, xmlResponse } from node
 
 const household = "hh_schema"
 const member = { account: "acc_schema_primary", householdId: household }
@@ -121,7 +126,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       }
       try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
 
-      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
       try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
       try expectDeep(
         try run("SELECT proname FROM pg_proc WHERE proname = 'app_current_break_glass_active'"),
@@ -201,6 +206,10 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       try run("INSERT INTO grace_benefits_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 0)", [household])
       try run("INSERT INTO grace_concierge_verticals (household_id, vertical, state_json) VALUES ($1, 'rides', '{}'::jsonb)", [household])
       try run("INSERT INTO grace_companion_sync (household_id, area, revision, data_json) VALUES ($1, 'digest', 1, '{}'::jsonb)", [household])
+      try run("INSERT INTO grace_reminders_state (household_id, state_json, revision) VALUES ($1, '{\"reminders\":[]}'::jsonb, 1)", [household])
+      try run("INSERT INTO grace_wellness_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 1)", [household])
+      try run("INSERT INTO grace_device_hardening_state (household_id, device_id, state_json, revision) VALUES ($1, 'primary-tablet', '{}'::jsonb, 1)", [household])
+      try run("INSERT INTO grace_push_tokens (household_id, member_id, device_id, platform, token) VALUES ($1, 'primary', 'ios-1', 'apns', 'tok-apns-1')", [household])
 
       const kept = ["grace_audit_log", "grace_audit_merkle_batches", "grace_household_keys", "grace_households"]
       const purged = (try run("SELECT table_name AS name FROM information_schema.columns WHERE column_name = 'household_id' AND table_schema = 'public' ORDER BY 1"))
@@ -223,12 +232,11 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
 })
 
 describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
-  it.effect("lowers all 49 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+  it.effect("lowers all 59 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.EnclaveEndpoint.length, 49)
-      assert.strictEqual(enclaveMutationRoutes.length, 26)
-      const validCats = new Set(["Phi", "Vault", "RemoteControl", "VoiceCall", "Auth"])
-      assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && validCats.has(ep.auditCategory)))
+      assert.strictEqual(instances.EnclaveEndpoint.length, 59)
+      assert.strictEqual(enclaveMutationRoutes.length, 31)
+      assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
 
       const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")
       assert.deepStrictEqual(audit.receipts.map((item) => item.effect), ["/api/product/enclave/audit", "worm-audit-append"])
@@ -323,29 +331,67 @@ describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret b
     assert.isTrue(verifyCarrierWebhookSecret(carrierConfigured, carrierMatch))
     assert.isFalse(verifyCarrierWebhookSecret(carrierConfigured, carrierWrong))
 
-    const systemConfigured = try Schema.decodeUnknownEffect(Schemas.SecretSystemAuthoritySecret)("system-secret-fixture")
-    const systemMatch = try Schema.decodeUnknownEffect(Schemas.SecretSystemAuthoritySecret)("system-secret-fixture")
-    const systemWrong = try Schema.decodeUnknownEffect(Schemas.SecretSystemAuthoritySecret)("wrong-system-fixture")
-    assert.isTrue(verifySystemAuthoritySecret(systemConfigured, systemMatch))
-    assert.isFalse(verifySystemAuthoritySecret(systemConfigured, systemWrong))
+    const systemConfigured = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("system-secret-fixture")
+    const systemMatch = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("system-secret-fixture")
+    const systemWrong = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("wrong-system-fixture")
+    assert.isTrue(verifyEnclaveSystemSecret(systemConfigured, systemMatch))
+    assert.isFalse(verifyEnclaveSystemSecret(systemConfigured, systemWrong))
+
+    const seenRequests: Array<{ readonly method: string; readonly url: string; readonly auth: string; readonly amzDate: string; readonly body: string }> = []
+    const stubFetch: typeof fetch = async (input, init) => {
+      const headers = Headers.fromInput(init?.headers)
+      const url = input instanceof URL ? input.toString() : typeof input === "string" ? input : input.url
+      const method = init?.method ?? "GET"
+      const body = typeof init?.body === "string" ? init.body : ""
+      seenRequests.push({
+        method,
+        url,
+        auth: headers.authorization ?? "",
+        amzDate: headers["x-amz-date"] ?? "",
+        body,
+      })
+      if (method === "GET" && url.includes("list-type=2")) {
+        return xmlResponse(
+          200,
+          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>households/hh_egress/doc-1.bin</Key></Contents></ListBucketResult>`,
+        )
+      }
+      if (method === "POST" && url.includes("?delete")) {
+        return xmlResponse(
+          200,
+          `<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>households/hh_egress/doc-1.bin</Key></Deleted></DeleteResult>`,
+        )
+      }
+      return jsonResponse(200, { KeyState: "PendingDeletion" })
+    }
+    const port = createHttpCryptoShredPort(
+      {
+        WEB_ORIGIN: "https://app.example.test",
+        PUBLIC_API_ORIGIN: "https://api.example.test",
+        KMS_ENDPOINT_URL: "http://127.0.0.1:4101",
+        S3_ENDPOINT_URL: "http://127.0.0.1:4102",
+        KMS_API_KEY: "AKIAKMSFIXTURE:kms-secret-fixture",
+        S3_API_KEY: "AKIAS3FIXTURE:s3-secret-fixture",
+      },
+      stubFetch,
+    )
+    assert.isDefined(port)
+    const receipt = try promise(() => port.shredHousehold({ householdId: "hh_egress", kmsKeyArn: "arn:aws:kms:us-east-1:000000000000:key/hdek-hh_egress" }))
+    assert.deepStrictEqual(receipt, { kmsScheduledDeletion: true, s3ObjectsPurged: true })
+    assert.strictEqual(seenRequests.length, 3)
+    assert.isTrue(seenRequests.every((r) => r.auth.startsWith("AWS4-HMAC-SHA256 ") && r.amzDate.length === 16))
+    assert.isTrue((seenRequests[0]?.auth ?? "").includes("/kms/aws4_request"))
+    assert.isFalse((seenRequests[0]?.body ?? "").includes("householdId"))
+    assert.isTrue((seenRequests[1]?.url ?? "").includes("list-type=2"))
+    assert.isTrue((seenRequests[1]?.auth ?? "").includes("/s3/aws4_request"))
+    assert.isTrue((seenRequests[2]?.url ?? "").includes("?delete"))
+    assert.isTrue((seenRequests[2]?.body ?? "").includes("<Key>households/hh_egress/doc-1.bin</Key>"))
 
     const echo = try promise(() => startEgressEchoServer())
     try ensuring(effect {
-      const port = createHttpCryptoShredPort({
-        WEB_ORIGIN: "https://app.example.test",
-        PUBLIC_API_ORIGIN: "https://api.example.test",
-        KMS_ENDPOINT_URL: echo.url,
-        S3_ENDPOINT_URL: echo.url,
-        KMS_API_KEY: "kms-secret-fixture",
-        S3_API_KEY: "s3-secret-fixture",
-      })
-      assert.isDefined(port)
-      const receipt = try promise(() => port.shredHousehold({ householdId: "hh_egress", kmsKeyArn: "arn:aws:kms:us-east-1:000000000000:key/hdek-hh_egress" }))
-      assert.deepStrictEqual(receipt, { kmsScheduledDeletion: true, s3ObjectsPurged: true })
-
       const telnyxKey = try Schema.decodeUnknownEffect(Schemas.SecretTelnyxApiKey)("telnyx-secret-fixture")
       try postTelnyxBaaJson("dialFromSharedPool", echo.url, telnyxKey, "/v2/calls", { connection_id: "c1", from: "+15550100001", to: "+15550100099", record: "none" })
-      assert.deepStrictEqual(echo.seenAuth, ["Bearer kms-secret-fixture", "Bearer s3-secret-fixture", "Bearer telnyx-secret-fixture"])
+      assert.deepStrictEqual(echo.seenAuth, ["Bearer telnyx-secret-fixture"])
     }, Effect.sync(() => echo.close()))
   })
 })

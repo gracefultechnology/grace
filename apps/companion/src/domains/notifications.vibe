@@ -26,7 +26,11 @@ import {
   pushArrivalSender,
   verifiedRelayNotifySender,
 } from "../actors.auth.vibe"
-import { NOT_CONNECTED, type CompanionUiMetaState } from "../companionTypes.ts"
+import {
+  NOT_CONNECTED,
+  type CompanionNotificationPrefs,
+  type CompanionUiMetaState,
+} from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
@@ -34,12 +38,18 @@ import { recordNotificationsReceipt } from "../receipts.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import { ActionRefused, ensureAllowed, type CompanionSession } from "./session.vibe"
 
+export service NotificationPrefsStore {
+  static readonly key = "@repo/companion/NotificationPrefsStore"
+  readonly store: ReactiveStore<CompanionNotificationPrefs>
+}
+
 export function makeNotificationActions(
   sessionSvc: CompanionSession.Shape,
   bridge: CompanionNativeBridge,
   notifications: NotificationsMachine.Shape,
   circle: CareCircleMachine.Shape,
   uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  notifPrefsStore: ReactiveStore<CompanionNotificationPrefs>,
   enclave: EnclaveClient.Shape,
 ) {
   effect function requireCompanionUser() {
@@ -59,6 +69,20 @@ export function makeNotificationActions(
       try ensureAllowed(set.active === quiet, "Quiet hours couldn't be changed on this device.")
       try enclave.syncNotifications({ action: "setQuietHours", data: { quiet } })
       try notifications.send({ type: "setQuietHours", quiet }, by)
+    },
+    effect setQuietHoursWindow(quietFrom: string, quietTo: string) {
+      try requireCompanionUser()
+      const fromTrimmed = quietFrom.trim()
+      const toTrimmed = quietTo.trim()
+      try ensureAllowed(fromTrimmed !== "" && toTrimmed !== "", "Choose both start and end times for quiet hours.")
+      try enclave.syncNotifications({ action: "setQuietHoursWindow", data: { quietFrom: fromTrimmed, quietTo: toTrimmed } })
+      try sync(() =>
+        notifPrefsStore.update((prev) => ({
+          ...prev,
+          quietFrom: fromTrimmed,
+          quietTo: toTrimmed,
+        })),
+      )
     },
     effect setMissedReminders(on: boolean) {
       const by = try requireCompanionUser()

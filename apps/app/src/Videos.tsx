@@ -1,17 +1,11 @@
 // spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Captions are on unless she turns them off"; spec/app/videos.md, "The end screen's Next names the video that comes next, and there is none after the last"
 import { personOf } from "@repo/shared";
-import { Alert, AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
-import { Clapperboard, Pause, Play, RotateCcw, Subtitles, Video, WifiOff, X } from "lucide-react";
-import { useMemo } from "react";
-import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
-
-type ClipInfo = {
-  readonly title: string;
-  readonly sender: string;
-  readonly senderId: string;
-  readonly duration: string;
-  readonly src?: string;
-};
+import { AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
+import { Film, Pause, Play, RotateCcw, Subtitles, Video, X } from "lucide-react";
+import { useCallback, useMemo } from "react";
+import { resolveCircleMemberId, type VideoClipInfo } from "./carePlatform.vibe";
+import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { type Covered, useCareSurface, useFileLibrarySnapshot } from "./useApp.ts";
 
 const rawMediaOrigin: unknown = import.meta.env.VITE_MEDIA_ORIGIN;
 const mediaOrigin = typeof rawMediaOrigin === "string" ? rawMediaOrigin.trim().replace(/\/+$/, "") : "";
@@ -20,177 +14,28 @@ function clipStreamUrl(id: string): string | undefined {
   return mediaOrigin ? `${mediaOrigin}/clips/${encodeURIComponent(id)}.mp4` : undefined;
 }
 
-const fallbackClips: Readonly<Record<string, ClipInfo>> = {
-  "clip-leo-recital": { title: "Leo’s piano recital", sender: "Susan", senderId: "primary", duration: "2 min", src: clipStreamUrl("clip-leo-recital") },
-  "clip-garden-tour": { title: "Backyard roses", sender: "David", senderId: "david", duration: "1 min", src: clipStreamUrl("clip-garden-tour") },
-};
-
 function showStreamUrl(id: string): string | undefined {
   return mediaOrigin ? `${mediaOrigin}/shows/${encodeURIComponent(id)}.mp4` : undefined;
 }
 
-function VideoPlaybackView({
-  title,
-  src,
-  videos,
-  nextId,
-  nextTitle,
-  currentClip,
-  canCallSender,
-  online,
-  onClose,
-  run,
-  send,
-  ...cover
-}: Covered & {
-  title: string;
-  src?: string;
-  videos: ReturnType<typeof useCarePlatform>["videos"];
-  nextId?: string;
-  nextTitle?: string;
-  currentClip?: ClipInfo;
-  canCallSender: boolean;
-  online: boolean;
-  onClose: () => void;
-  run: ReturnType<typeof useCarePlatformActions>["run"];
-  send: ReturnType<typeof useWorkspaceActions>["send"];
-}) {
-  const ended = videos.playback === "VideoEnded";
-  const playing = videos.playback === "VideoPlaying";
-  return (
-    <AppWindow
-      {...cover}
-      title={title}
-      backLabel="Videos"
-      onBack={() => void run((care) => care.closeVideo())}
-      onClose={onClose}
-    >
-      <div className="flex flex-col gap-5 pb-6">
-        {ended ? (
-          <Panel className="flex flex-col items-center gap-5 py-10 text-center">
-            <PageHeading level="title">Finished watching {title}</PageHeading>
-            <div className="flex flex-wrap justify-center gap-3">
-              <Button variant="prominent" size="pill" onClick={() => void run((care) => care.resumeVideo())}>
-                <RotateCcw size={22} aria-hidden />
-                Watch again
-              </Button>
-              {nextId && nextTitle ? (
-                <Button variant="tinted" size="pill" onClick={() => void run((care) => care.playVideo(nextId))}>
-                  <Play size={22} aria-hidden />
-                  Next: {nextTitle}
-                </Button>
-              ) : null}
-              {canCallSender && currentClip ? (
-                <Button
-                  variant="tinted"
-                  size="pill"
-                  disabled={!online}
-                  onClick={() => {
-                    void run((care) => care.closeVideo());
-                    void run((care) => care.placeCall(currentClip.senderId));
-                    void send({ type: "visit", destination: "VideoCalling" });
-                  }}
-                >
-                  <Video size={22} aria-hidden />
-                  Video call {currentClip.sender}
-                </Button>
-              ) : null}
-            </div>
-          </Panel>
-        ) : (
-          <Panel className="flex flex-col gap-5 p-6">
-            <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-row bg-surface-subtle p-6 text-center">
-              <video
-                key={videos.current}
-                aria-label={title}
-                data-video-id={videos.current}
-                src={src}
-                controls
-                autoPlay={videos.playback === "VideoLoading" || videos.playback === "VideoPlaying"}
-                playsInline
-                preload="metadata"
-                className="max-h-[340px] w-full rounded-row bg-shade"
-                onPlaying={() => {
-                  if (videos.playback === "VideoLoading") void run((care) => care.reportVideoPlaying());
-                }}
-                onEnded={() => {
-                  if (videos.playback === "VideoPlaying") void run((care) => care.endVideo());
-                }}
-                onError={() => {
-                  if (videos.playback === "VideoLoading" || videos.playback === "VideoPlaying") {
-                    void run((care) => care.reportVideoFailed());
-                  }
-                }}
-              >
-                <track kind="captions" label="English" default={videos.captions} />
-              </video>
-              <PageHeading level="title">{title}</PageHeading>
-              <PageText tone="secondary">
-                {videos.playback === "VideoLoading"
-                  ? "Loading video…"
-                  : videos.playback === "VideoPaused"
-                    ? videos.inCall
-                      ? "Paused for a call"
-                      : "Paused"
-                    : videos.playback === "VideoFailed"
-                      ? "This video couldn’t play."
-                      : "Playing now"}
-              </PageText>
-              {videos.captions ? (
-                <div className="mt-1 rounded-row bg-card px-4 py-2 text-body font-semibold text-foreground shadow-tile">
-                  Captions on
-                </div>
-              ) : null}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              {playing ? (
-                <Button variant="tinted" size="pill" onClick={() => void run((care) => care.pauseVideo())}>
-                  <Pause size={22} aria-hidden />
-                  Pause
-                </Button>
-              ) : videos.playback === "VideoPaused" ? (
-                <Button variant="prominent" size="pill" disabled={videos.inCall} onClick={() => void run((care) => care.resumeVideo())}>
-                  <Play size={22} aria-hidden />
-                  Play
-                </Button>
-              ) : videos.playback === "VideoFailed" ? (
-                <Button variant="prominent" size="pill" disabled={videos.inCall} onClick={() => void run((care) => care.playVideo(videos.current))}>
-                  <RotateCcw size={22} aria-hidden />
-                  Try again
-                </Button>
-              ) : null}
-              <Button
-                variant="tinted"
-                size="pill"
-                onClick={() => void run((care) => care.setVideoCaptions(!videos.captions))}
-              >
-                <Subtitles size={22} aria-hidden />
-                {videos.captions ? "Captions on" : "Captions off"}
-              </Button>
-              <Button variant="plain" size="pill" className="ml-auto" onClick={() => void run((care) => care.closeVideo())}>
-                <X size={22} aria-hidden />
-                Close video
-              </Button>
-            </div>
-          </Panel>
-        )}
-      </div>
-    </AppWindow>
-  );
+function videoTitle(
+  id: string,
+  clipsMeta: Readonly<Record<string, VideoClipInfo>>,
+  shows: readonly { id: string; title: string; addedBy: string }[],
+): string {
+  const clip = clipsMeta[id];
+  if (clip) return clip.title;
+  return shows.find((s) => s.id === id)?.title ?? id;
 }
 
 export function Videos({ onClose, ...cover }: Covered & { onClose: () => void }) {
-  const snapshot = useCarePlatform();
-  const { run } = useCarePlatformActions();
-  const { send } = useWorkspaceActions();
-  const online = useWorkspaceSelector(selectOnline);
+  const { snapshot, run, send, online } = useCareSurface();
   const fileSnapshot = useFileLibrarySnapshot();
 
   const { videos, circle, remote } = snapshot;
 
-  const clipMeta = useMemo<Readonly<Record<string, ClipInfo>>>(() => {
-    const merged: Record<string, ClipInfo> = { ...fallbackClips };
+  const clipsMeta = useMemo<Readonly<Record<string, VideoClipInfo>>>(() => {
+    const merged: Record<string, VideoClipInfo> = { ...snapshot.clipsMeta };
     if (fileSnapshot.kind === "ready") {
       for (const entry of fileSnapshot.model.entries) {
         if (entry.kind !== "Video") continue;
@@ -201,37 +46,148 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
           sender: senderName,
           senderId,
           duration: "Family clip",
-          src: clipStreamUrl(entry.contentRef || entry.id),
+          url: clipStreamUrl(entry.contentRef || entry.id),
         };
       }
     }
     return merged;
-  }, [fileSnapshot, circle]);
-
-  const videoTitle = (id: string) => clipMeta[id]?.title ?? videos.shows.find((s) => s.id === id)?.title ?? id;
+  }, [snapshot.clipsMeta, fileSnapshot, circle]);
 
   const orderedIds = [...videos.clips, ...videos.shows.map((s) => s.id)];
   const currentIndex = orderedIds.indexOf(videos.current);
   const nextId = currentIndex >= 0 && currentIndex + 1 < orderedIds.length ? orderedIds[currentIndex + 1] : undefined;
-  const currentClip = videos.current ? clipMeta[videos.current] : undefined;
-  const canCallSender = currentClip !== undefined && currentClip.senderId !== "" && remote.callable.includes(currentClip.senderId);
+  const currentClip = videos.current ? clipsMeta[videos.current] : undefined;
+
+  const isPlaying = videos.playback === "VideoPlaying" || videos.playback === "VideoLoading";
+  const bindVideo = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return;
+    for (const track of Array.from(el.textTracks)) {
+      track.mode = videos.captions ? "showing" : "hidden";
+    }
+    if (isPlaying) {
+      const p = el.play();
+      if (p !== undefined) void p.catch(() => undefined);
+    } else {
+      el.pause();
+    }
+  }, [isPlaying, videos.captions]);
 
   if (videos.playback !== "VideoIdle" && videos.current !== "") {
+    const title = videoTitle(videos.current, clipsMeta, videos.shows);
+    const ended = videos.playback === "VideoEnded";
+    const playing = videos.playback === "VideoPlaying";
+    const resolvedSenderId = currentClip
+      ? (resolveCircleMemberId(circle, currentClip.senderId) ?? resolveCircleMemberId(circle, currentClip.sender) ?? (currentClip.senderId || undefined))
+      : undefined;
+    const canCallSender = resolvedSenderId !== undefined && remote.callable.includes(resolvedSenderId);
+    const src = currentClip?.url ?? (currentClip ? clipStreamUrl(videos.current) : showStreamUrl(videos.current));
     return (
-      <VideoPlaybackView
+      <AppWindow
         {...cover}
-        title={videoTitle(videos.current)}
-        src={currentClip?.src ?? showStreamUrl(videos.current)}
-        videos={videos}
-        nextId={nextId}
-        nextTitle={nextId ? videoTitle(nextId) : undefined}
-        currentClip={currentClip}
-        canCallSender={canCallSender}
-        online={online}
+        title={title}
+        backLabel="Videos"
+        closeLabel="Close Videos"
+        onBack={() => void run((care) => care.closeVideo())}
         onClose={onClose}
-        run={run}
-        send={send}
-      />
+      >
+        <div className="flex flex-col gap-5 pb-6">
+          {ended ? (
+            <Panel className="flex flex-col items-center gap-5 py-10 text-center">
+              <PageHeading level="title">Finished watching {title}</PageHeading>
+              <div className="flex flex-wrap justify-center gap-3">
+                <Button variant="prominent" size="pill" onClick={() => void run((care) => care.resumeVideo())}>
+                  <RotateCcw size={22} aria-hidden />
+                  Watch again
+                </Button>
+                {nextId ? (
+                  <Button variant="tinted" size="pill" onClick={() => void run((care) => care.playVideo(nextId))}>
+                    <Play size={22} aria-hidden />
+                    Next: {videoTitle(nextId, clipsMeta, videos.shows)}
+                  </Button>
+                ) : null}
+                {currentClip && canCallSender && resolvedSenderId ? (
+                  <Button
+                    variant="tinted"
+                    size="pill"
+                    disabled={!online}
+                    onClick={() => {
+                      void run((care) => care.closeVideo());
+                      void run((care) => care.placeCall(resolvedSenderId));
+                      void send({ type: "visit", destination: "VideoCalling" });
+                    }}
+                  >
+                    <Video size={22} aria-hidden />
+                    Video call {currentClip.sender}
+                  </Button>
+                ) : null}
+              </div>
+            </Panel>
+          ) : (
+            <Panel className="flex flex-col gap-5 p-6">
+              <div className="flex flex-col items-center gap-3 rounded-row bg-surface-subtle p-4 text-center">
+                <video
+                  key={videos.current}
+                  ref={bindVideo}
+                  data-video-id={videos.current}
+                  src={src}
+                  controls
+                  playsInline
+                  aria-label={title}
+                  className="h-[320px] w-full rounded-row bg-card object-contain"
+                  onPlaying={() => void run((care) => care.reportVideoPlaying())}
+                  onEnded={() => void run((care) => care.endVideo())}
+                  onError={() => void run((care) => care.reportVideoFailed())}
+                >
+                  <track kind="captions" src={currentClip?.captionsUrl} label="English" default={videos.captions} />
+                </video>
+                <PageText tone="secondary">
+                  {videos.playback === "VideoLoading"
+                    ? "Loading video…"
+                    : videos.playback === "VideoPaused"
+                      ? videos.inCall
+                        ? "Paused for a call"
+                        : "Paused"
+                      : videos.playback === "VideoFailed"
+                        ? "This video couldn’t play."
+                        : "Playing now"}
+                </PageText>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {playing ? (
+                  <Button variant="prominent" size="pill" onClick={() => void run((care) => care.pauseVideo())}>
+                    <Pause size={22} aria-hidden />
+                    Pause
+                  </Button>
+                ) : videos.playback === "VideoFailed" ? (
+                  <Button variant="prominent" size="pill" disabled={videos.inCall} onClick={() => void run((care) => care.playVideo(videos.current))}>
+                    <RotateCcw size={22} aria-hidden />
+                    Try again
+                  </Button>
+                ) : (
+                  <Button variant="prominent" size="pill" disabled={videos.inCall} onClick={() => void run((care) => care.resumeVideo())}>
+                    <Play size={22} aria-hidden />
+                    Play
+                  </Button>
+                )}
+                <Button
+                  variant="tinted"
+                  size="pill"
+                  aria-pressed={videos.captions}
+                  onClick={() => void run((care) => care.setVideoCaptions(!videos.captions))}
+                >
+                  <Subtitles size={22} aria-hidden />
+                  {videos.captions ? "Captions on" : "Captions off"}
+                </Button>
+                <Button variant="plain" size="pill" className="ml-auto" onClick={() => void run((care) => care.closeVideo())}>
+                  <X size={22} aria-hidden />
+                  Close video
+                </Button>
+              </div>
+            </Panel>
+          )}
+        </div>
+      </AppWindow>
     );
   }
 
@@ -239,16 +195,12 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
     <AppWindow
       {...cover}
       title="Videos"
-      icon={<Clapperboard size={26} strokeWidth={2} aria-hidden />}
+      icon={<Film size={26} strokeWidth={2} aria-hidden />}
       closeLabel="Close Videos"
       onClose={onClose}
     >
       <div className="flex flex-col gap-6 pb-6">
-        {!online ? (
-          <Alert variant="caution" icon={<WifiOff size={24} aria-hidden />}>
-            Shows need the internet. Saved family clips can still play on this tablet.
-          </Alert>
-        ) : null}
+        <OfflineSurfaceBanner line="Shows need the internet. Saved family clips can still play on this tablet." />
 
         {!videos.configured ? (
           <EmptyState title="Videos isn’t set up yet">
@@ -265,19 +217,19 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                 <PageHeading level="title">From family</PageHeading>
                 <div className="flex flex-col gap-2.5">
                   {videos.clips.map((id) => {
-                    const meta = clipMeta[id];
+                    const meta = clipsMeta[id];
                     const watched = videos.watched.includes(id);
                     return (
                       <ListRow
                         key={id}
                         title={meta?.title ?? id}
-                        subtitle={meta ? `From ${meta.sender} · ${meta.duration}` : "Family clip"}
+                        subtitle={meta ? `From ${meta.sender}${meta.duration ? ` · ${meta.duration}` : ""}` : "Family clip"}
                         trailing={
                           <div className="flex items-center gap-2">
                             {!watched ? <SignalBadge tone="info" size="sm">New</SignalBadge> : null}
                             <Button
-                              variant="prominent"
-                              size="compact"
+                              variant="tinted"
+                              size="pill"
                               disabled={videos.inCall}
                               onClick={() => void run((care) => care.playVideo(id))}
                             >
@@ -305,7 +257,7 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                       trailing={
                         <Button
                           variant="tinted"
-                          size="compact"
+                          size="pill"
                           disabled={!online || videos.inCall}
                           onClick={() => void run((care) => care.playVideo(show.id))}
                         >

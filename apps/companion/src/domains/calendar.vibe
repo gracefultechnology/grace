@@ -20,11 +20,21 @@ import {
   rideForEvent,
   type Machine as RidesMachine,
 } from "../../gen/concierge__ridePlanning.effect.vibe"
-import { EDITOR_ROLES, type CompanionUiMetaState } from "../companionTypes.ts"
+import {
+  EDITOR_ROLES,
+  newId,
+  type CompanionCalendarMeta,
+  type CompanionUiMetaState,
+} from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import { recordSharedCalendarReceipt } from "../receipts.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
+
+export service CalendarMetaStore {
+  static readonly key = "@repo/companion/CalendarMetaStore"
+  readonly store: ReactiveStore<CompanionCalendarMeta>
+}
 
 interface CreateCalendarEventInput {
   readonly kind: EventKind
@@ -36,6 +46,8 @@ interface CreateCalendarEventInput {
   readonly category?: ReminderCategory
   readonly repeats?: Recurrence
   readonly days?: readonly number[]
+  readonly date?: string
+  readonly time?: string
 }
 
 export function makeCalendarActions(
@@ -43,13 +55,23 @@ export function makeCalendarActions(
   calendar: SharedCalendarMachine.Shape,
   rides: RidesMachine.Shape,
   uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   enclave: EnclaveClient.Shape,
 ) {
   effect function recordCreated<E extends SharedCalendarEvent>(
     proven: Accepted<"companion__sharedCalendar", E>,
     whenMin: number | undefined,
+    eventDate: string,
+    eventTime: string,
   ) {
-    try sync(() => uiMetaStore.update((meta) => ({ ...meta, calendarEventWhenMin: whenMin })))
+    try sync(() => {
+      uiMetaStore.update((meta) => ({ ...meta, calendarEventWhenMin: whenMin }))
+      calendarMetaStore.update((meta) => ({
+        ...meta,
+        activeDate: eventDate,
+        activeTime: eventTime,
+      }))
+    })
     try recordSharedCalendarReceipt("create-calendar-event", proven)
   }
 
@@ -57,7 +79,49 @@ export function makeCalendarActions(
     effect createCalendarEvent(input: CreateCalendarEventInput) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const title = input.title.trim()
+      try ensureAllowed(title !== "", "Enter a title for the event.")
       const current = try calendar.get()
+      const eventDate = input.date?.trim() ?? ""
+      const eventTime = input.time?.trim() ?? ""
+      const place = input.place.trim()
+      const way = input.way ?? "NotChosen"
+
+      if (current.phase !== "NoEvent") {
+        const extraId = `cal-${newId()}`
+        const kind = input.kind === "Reminder" ? "Reminder" : input.kind === "FamilyVisit" ? "FamilyVisit" : "Appointment"
+        try enclave.syncCalendar({
+          action: "addAdditionalEvent",
+          data: {
+            title,
+            kind,
+            place,
+            way,
+            graceTells: input.graceTells,
+            ...(eventDate !== "" ? { date: eventDate } : {}),
+            ...(eventTime !== "" ? { time: eventTime } : {}),
+            ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
+          },
+        })
+        try sync(() =>
+          calendarMetaStore.update((meta) => ({
+            ...meta,
+            extraEvents: [
+              ...meta.extraEvents,
+              {
+                id: extraId,
+                kind,
+                title,
+                place,
+                date: eventDate,
+                time: eventTime,
+                author: by,
+                graceTells: input.graceTells,
+              },
+            ],
+          })),
+        )
+        return
+      }
       if (input.kind === "Reminder") {
         const repeats = input.repeats ?? "Daily"
         const days = repeats === "OnDays" ? [...(input.days ?? [])] : []
@@ -74,6 +138,8 @@ export function makeCalendarActions(
             repeats,
             days,
             graceTells: input.graceTells,
+            ...(eventDate !== "" ? { date: eventDate } : {}),
+            ...(eventTime !== "" ? { time: eventTime } : {}),
             ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
           },
         })
@@ -81,11 +147,9 @@ export function makeCalendarActions(
           { type: "createReminder", title, category, repeats, days, graceTells: input.graceTells },
           by,
         )
-        try recordCreated(proven, input.whenMin)
+        try recordCreated(proven, input.whenMin, eventDate, eventTime)
         return
       }
-      const place = input.place.trim()
-      const way = input.way ?? "NotChosen"
       try ensureAllowed(
         canCreateSharedEvent(current, input.kind, title, place, way, input.graceTells, by),
         "Enter a title for this event.",
@@ -98,6 +162,8 @@ export function makeCalendarActions(
           place,
           way,
           graceTells: input.graceTells,
+          ...(eventDate !== "" ? { date: eventDate } : {}),
+          ...(eventTime !== "" ? { time: eventTime } : {}),
           ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
         },
       })
@@ -105,7 +171,17 @@ export function makeCalendarActions(
         { type: "createSharedEvent", kind: input.kind, title, place, way, graceTells: input.graceTells },
         by,
       )
-      try recordCreated(proven, input.whenMin)
+      try recordCreated(proven, input.whenMin, eventDate, eventTime)
+    },
+    effect removeExtraCalendarEvent(eventId: string) {
+      try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
+      try enclave.syncCalendar({ action: "deleteAdditionalEvent", data: { title: eventId } })
+      try sync(() =>
+        calendarMetaStore.update((meta) => ({
+          ...meta,
+          extraEvents: meta.extraEvents.filter((item) => item.id !== eventId),
+        })),
+      )
     },
     effect setGettingThere(way: GettingThere, eventRef?: string) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)

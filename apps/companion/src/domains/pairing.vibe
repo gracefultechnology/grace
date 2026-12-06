@@ -31,18 +31,24 @@ import {
 } from "../actors.auth.vibe"
 import {
   ALL_CAREGIVER_ROLES,
-  FULL_HOUSEHOLD_AREAS,
+  ALL_HOUSEHOLD_AREAS,
+  callerIdForRole,
   memberIdForRole,
+  resolveMemberId,
   type CaregiverRole,
+  type CompanionNotificationPrefs,
+  type HouseholdSession,
 } from "../companionTypes.ts"
-import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { EnclaveClient, EnclaveInvitePayload } from "../enclaveClient.vibe"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { recordPairingReceipt } from "../receipts.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
 import {
   ActionRefused,
   actorFor,
   ensureAllowed,
+  persistSession,
   type CompanionSession,
   type HouseholdResetter,
 } from "./session.vibe"
@@ -62,9 +68,10 @@ effect function syncCallsHerIfGiven(
   const trimmedWord = callsHerWord?.trim() ?? ""
   const session = try sessionSvc.get()
   if (trimmedWord === "" || session.kind !== "Connected") return
-  const memberId = memberIdForRole(session.role)
+  const currentCircle = try circle.get()
+  const memberId = resolveMemberId(session, currentCircle)
   const by = try actorFor(sessionSvc, "circle", ALL_CAREGIVER_ROLES)
-  if (canChooseCallsHer(try circle.get(), memberId, trimmedWord, by)) {
+  if (canChooseCallsHer(currentCircle, memberId, trimmedWord, by)) {
     try enclave.syncCircleAction({ action: "chooseCallsHer", memberId, word: trimmedWord })
     try circle.send({ type: "chooseCallsHer", memberId, word: trimmedWord }, by)
   }
@@ -79,9 +86,10 @@ effect function syncPendingPhotoIfGiven(
   const trimmed = photoHash?.trim() ?? ""
   const session = try sessionSvc.get()
   if (trimmed === "" || session.kind !== "Connected") return
-  const memberId = memberIdForRole(session.role)
+  const currentCircle = try circle.get()
+  const memberId = resolveMemberId(session, currentCircle)
   const by = try actorFor(sessionSvc, "circle", ALL_CAREGIVER_ROLES)
-  if (canSetPhoto(try circle.get(), memberId, trimmed, by)) {
+  if (canSetPhoto(currentCircle, memberId, trimmed, by)) {
     try enclave.syncCircleAction({ action: "setPhoto", memberId, hash: trimmed })
     try circle.send({ type: "setPhoto", memberId, hash: trimmed }, by)
   }
@@ -93,24 +101,65 @@ export function makePairingActions(
   bridge: CompanionNativeBridge,
   pairing: PairingMachine.Shape,
   circle: CareCircleMachine.Shape,
+  notifPrefsStore: ReactiveStore<CompanionNotificationPrefs>,
   enclave: EnclaveClient.Shape,
   hydrateHousehold: () => void!!,
 ) {
   let pendingMeta: PendingPairingMeta = { role: "PrimaryCaregiver" }
+  let activeInvite: EnclaveInvitePayload | undefined = undefined
 
   effect function finalizeConnectedPairing(callsHerWord?: string) {
     const currentSession = try sessionSvc.get()
     if (currentSession.kind !== "Connected") {
-      try sessionSvc.set({
+      const nextSession: HouseholdSession = {
         kind: "Connected",
         role: pendingMeta.role,
-        areas: FULL_HOUSEHOLD_AREAS,
-      })
+        areas: ALL_HOUSEHOLD_AREAS,
+        memberId: pendingMeta.memberId ?? memberIdForRole(pendingMeta.role),
+        callerId: callerIdForRole(pendingMeta.role),
+        ...(activeInvite?.householdId ? { householdId: activeInvite.householdId } : {}),
+      }
+      try sessionSvc.set(nextSession)
+      try sync(() => persistSession(nextSession))
     }
     try syncCallsHerIfGiven(sessionSvc, circle, enclave, callsHerWord)
     try syncPendingPhotoIfGiven(sessionSvc, circle, enclave, pendingMeta.pendingPhotoHash)
     pendingMeta = { role: pendingMeta.role }
     try hydrateHousehold()
+  }
+
+  effect function completeNotificationDecision(
+    granted: boolean,
+    callsHerWord: string | undefined,
+    pushToken: string | undefined,
+    platform: "ios" | "android" | "web",
+  ) {
+    const current = try pairing.get()
+    const sender = phoneOsPermissionSender({ granted })
+    if (sender === undefined) throw new ActionRefused({ reason: "Notification permission could not be checked." })
+    try ensureAllowed(
+      canNotificationsAnswered(current, granted, sender),
+      "Finish waiting for her yes first.",
+    )
+    const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
+    try enclave.syncPairing({
+      action: "notificationsAnswered",
+      data: { inviteCode: current.inviteCode, inviteToken, granted },
+    })
+    try pairing.send({ type: "notificationsAnswered", granted }, sender)
+    try finalizeConnectedPairing(callsHerWord)
+    const tokenTrimmed = pushToken?.trim() ?? ""
+    const registered = granted && tokenTrimmed !== ""
+    if (registered) {
+      enclave.registerPushToken({ token: tokenTrimmed, platform }) catch effect () => undefined
+    }
+    try sync(() =>
+      notifPrefsStore.update((prev) => ({
+        ...prev,
+        pushPermission: granted ? "granted" : "denied",
+        pushTokenRegistered: registered ? true : prev.pushTokenRegistered,
+      })),
+    )
   }
 
   return {
@@ -131,6 +180,7 @@ export function makePairingActions(
         role: invite.role ?? "PrimaryCaregiver",
         ...(invite.memberId !== undefined ? { memberId: invite.memberId } : {}),
       }
+      activeInvite = invite
       try pairing.send(
         {
           type: "openInvite",
@@ -146,14 +196,15 @@ export function makePairingActions(
       const current = try pairing.get()
       const by = caregiverTapSender()
       try ensureAllowed(canJoinCircle(current, by), "Open an invite first.")
+      const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
       if (pendingMeta.memberId !== undefined && pendingMeta.memberId !== "") {
         try enclave.syncCircleAction({
           action: "accept",
           memberId: pendingMeta.memberId,
-          inviteToken: current.inviteCode,
+          inviteToken,
         })
       }
-      try enclave.syncPairing({ action: "joinCircle", data: { inviteCode: current.inviteCode } })
+      try enclave.syncPairing({ action: "joinCircle", data: { inviteCode: current.inviteCode, inviteToken } })
       const proven = try pairing.send({ type: "joinCircle" }, by)
       try recordPairingReceipt("join-circle", proven)
     },
@@ -168,9 +219,10 @@ export function makePairingActions(
       const sender = enclaveRelayAckSender({ verifiedByEnclave: true })
       if (sender === undefined) throw new ActionRefused({ reason: "Your photo couldn't be verified." })
       try ensureAllowed(canPhotoStored(current, sender), "Your photo is already saved.")
+      const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
       try enclave.syncPairing({
         action: "photoStored",
-        data: { inviteCode: current.inviteCode, hash: trimmed },
+        data: { inviteCode: current.inviteCode, inviteToken, hash: trimmed },
       })
       try pairing.send({ type: "photoStored" }, sender)
       const session = try sessionSvc.get()
@@ -191,54 +243,53 @@ export function makePairingActions(
       const current = try pairing.get()
       const by = caregiverTapSender()
       try ensureAllowed(canAskAgain(current, by), "You can only ask again once.")
-      try enclave.syncPairing({ action: "askAgain", data: { inviteCode: current.inviteCode } })
+      const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
+      try enclave.syncPairing({ action: "askAgain", data: { inviteCode: current.inviteCode, inviteToken } })
       try pairing.send({ type: "askAgain" }, by)
     },
     effect cancelPairing() {
       const current = try pairing.get()
       const by = caregiverTapSender()
       try ensureAllowed(canCancelPairing(current, by), "There is no pairing in progress.")
-      try enclave.syncPairing({ action: "cancelPairing", data: { inviteCode: current.inviteCode } })
+      const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
+      try enclave.syncPairing({ action: "cancelPairing", data: { inviteCode: current.inviteCode, inviteToken } })
       pendingMeta = { role: "PrimaryCaregiver" }
+      activeInvite = undefined
       try pairing.send({ type: "cancelPairing" }, by)
     },
     effect requestPairingNotifications(callsHerWord?: string) {
-      const current = try pairing.get()
       const permission = try invokeNativeCall(alertsRequestPermission, () => bridge.alerts.requestPermission())
-      const sender = phoneOsPermissionSender(permission)
-      if (sender === undefined) throw new ActionRefused({ reason: "Notification permission could not be checked." })
-      try ensureAllowed(
-        canNotificationsAnswered(current, permission.granted, sender),
-        "Finish waiting for her yes first.",
+      try completeNotificationDecision(
+        permission.granted,
+        callsHerWord,
+        permission.pushToken,
+        permission.platform ?? "web",
       )
-      try enclave.syncPairing({
-        action: "notificationsAnswered",
-        data: { inviteCode: current.inviteCode, granted: permission.granted },
-      })
-      try pairing.send({ type: "notificationsAnswered", granted: permission.granted }, sender)
-      try finalizeConnectedPairing(callsHerWord)
       return permission.granted
     },
-    effect finishPairingNotifications(granted: boolean, callsHerWord?: string) {
-      const current = try pairing.get()
-      const sender = phoneOsPermissionSender({ granted })
-      if (sender === undefined) throw new ActionRefused({ reason: "Finish waiting for her yes first." })
-      try ensureAllowed(
-        canNotificationsAnswered(current, granted, sender),
-        "Finish waiting for her yes first.",
+    effect finishPairingNotifications(
+      granted: boolean,
+      callsHerWord?: string,
+      pushToken?: string,
+      platform: "ios" | "android" | "web" = "web",
+    ) {
+      try completeNotificationDecision(granted, callsHerWord, pushToken, platform)
+    },
+    effect requestAndFinishPairingNotifications(callsHerWord?: string) {
+      const permission = try invokeNativeCall(alertsRequestPermission, () => bridge.alerts.requestPermission())
+      try completeNotificationDecision(
+        permission.granted,
+        callsHerWord,
+        permission.pushToken,
+        permission.platform ?? "web",
       )
-      try enclave.syncPairing({
-        action: "notificationsAnswered",
-        data: { inviteCode: current.inviteCode, granted },
-      })
-      try pairing.send({ type: "notificationsAnswered", granted }, sender)
-      try finalizeConnectedPairing(callsHerWord)
     },
     effect skipPairingNotifications(callsHerWord?: string) {
       const current = try pairing.get()
       const by = caregiverTapSender()
       try ensureAllowed(canSkipNotifications(current, by), "Finish waiting for her yes first.")
-      try enclave.syncPairing({ action: "skipNotifications", data: { inviteCode: current.inviteCode } })
+      const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
+      try enclave.syncPairing({ action: "skipNotifications", data: { inviteCode: current.inviteCode, inviteToken } })
       try pairing.send({ type: "skipNotifications" }, by)
       try finalizeConnectedPairing(callsHerWord)
     },
@@ -246,11 +297,14 @@ export function makePairingActions(
       const current = try pairing.get()
       const by = caregiverTapSender()
       try ensureAllowed(canRemoveThisPhone(current, by), "This phone isn't paired yet.")
-      try enclave.syncPairing({ action: "removeThisPhone", data: { inviteCode: current.inviteCode } })
+      const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
+      try enclave.syncPairing({ action: "removeThisPhone", data: { inviteCode: current.inviteCode, inviteToken } })
       const proven = try pairing.send({ type: "removeThisPhone" }, by)
       try recordPairingReceipt("remove-phone", proven)
       pendingMeta = { role: "PrimaryCaregiver" }
+      activeInvite = undefined
       try sessionSvc.set({ kind: "NotConnected" })
+      try sync(() => persistSession({ kind: "NotConnected" }))
       try resetter.wipeAll()
     },
     effect revokeSession(envelope: VerifiedRelayEnvelope = { source: "EnclaveRelay", verifiedByEnclave: true }) {
@@ -260,7 +314,9 @@ export function makePairingActions(
       try ensureAllowed(canRevokeSession(current, sender), "This phone isn't paired yet.")
       try pairing.send({ type: "revokeSession" }, sender)
       pendingMeta = { role: "PrimaryCaregiver" }
+      activeInvite = undefined
       try sessionSvc.set({ kind: "NotConnected" })
+      try sync(() => persistSession({ kind: "NotConnected" }))
       try resetter.wipeAll()
     },
   }

@@ -6,7 +6,8 @@ import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
-import { canConfirmCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { canConfirmCommitment, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -111,28 +112,6 @@ function tokensOf(w: Workspace) {
     revision: w.commitment.revision,
     attempt: w.commitment.attempt,
   }
-}
-
-effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProgress" | "CommitmentProgress", destination: string) {
-  const w = try desk.get()
-  const { execution, assistant, device, browser, commitment } = w
-  const progress = {
-    kind,
-    destination,
-    owner: execution.owner,
-    task: assistant.taskId,
-    deviceVersion: device.contextVersion,
-    browserRevision: browser.revision,
-    taskVersion: assistant.workVersion,
-    generation: execution.generation,
-    observation: execution.observation,
-    commitmentRevision: commitment.revision,
-    attempt: commitment.attempt,
-  }
-  if (!canReceiveProgress(w, progress, "Host")) return
-  const moved = try Effect.orDie(desk.send({ type: "receiveProgress", progress }, sentBy("Host")))
-  const tab = activeTab(moved.state.browser)
-  try Effect.orDie(desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host")))
 }
 
 it.live("Get help on the website I chose: walkthrough enforces consequence tiers, dark-pattern flags, person-only handoff, and her yes only lets Grace point", () => effect {

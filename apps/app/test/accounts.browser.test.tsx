@@ -35,7 +35,7 @@ const unanswered: (() => void)[] = [];
 const grace = { signedIn: true };
 const settingsWeb = ({ hostname, pathname }: URL) => {
   if (hostname === "autoconfig.thunderbird.net") return pathname === "/v1.1/riverview.net" ? new Response(riverviewSettings, { headers: { "content-type": "text/xml" } }) : new Response(null, { status: 404 });
-  return hostname === "dns.google" || hostname.endsWith("riverview.net") ? new Response(null, { status: 404 }) : undefined;
+  return hostname === "dns.google" || hostname === "riverview.net" || hostname.endsWith(".riverview.net") ? new Response(null, { status: 404 }) : undefined;
 };
 const providerPages: string[] = [];
 const toasts: string[] = [];

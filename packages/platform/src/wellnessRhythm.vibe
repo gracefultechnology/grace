@@ -17,6 +17,7 @@ import {
   canAttachCallOverlayWidget,
   canBlockUnapprovedInjection,
   decodeEvent,
+  decodeState as decodeWellnessRhythmState,
   initial as wellnessRhythmInitial,
   isModuleEnabled,
   machine,
@@ -43,6 +44,7 @@ export {
   type EnrichmentStep,
   type WellnessEnrichment,
   WellnessRhythmRejected,
+  decodeWellnessRhythmState,
   isModuleEnabled,
   wellnessRhythmInitial,
 }

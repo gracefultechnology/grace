@@ -652,7 +652,7 @@ effect function makePageHost() {
       const updated = try website({ type: "followView", view }, "WebsiteHost")
       if (updated !== undefined) currentR = updated.state
     }
-    if ((currentW.device.surface !== "DeviceSettings" || currentW.device.settingsPage !== "RememberedSettings") && currentR.clearing === "ConfirmingClear") {
+    if ((currentW.device.surface !== "DeviceSettings" || (currentW.device.settingsPage !== "RememberedSettings" && currentW.device.settingsPage !== "AboutSettings")) && currentR.clearing === "ConfirmingClear") {
       try website({ type: "settingsClosed" }, "WebsiteHost")
     }
   }

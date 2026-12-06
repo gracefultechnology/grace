@@ -1,5 +1,6 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/shared/benefits.md, "Story: Let my caregiver help with benefits"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
 import { Button, SignalBadge } from "@repo/ui";
+import { HeartHandshake } from "lucide-react";
 import {
   benefitsGlance,
   programOf,
@@ -8,7 +9,12 @@ import {
   type BenefitsGlance,
 } from "../../gen/shared__benefits.ts";
 import type { CoSignTarget } from "../companionTypes.ts";
-import { useBenefitsSelector, useUiMetaState } from "../useCompanion.ts";
+import {
+  useBenefitsSelector,
+  useBenefitsState,
+  useBillCoSignState,
+  useUiMetaState,
+} from "../useCompanion.ts";
 
 const selectBenefits = (benefits: Benefits) => benefits;
 
@@ -55,25 +61,40 @@ function casePhaseLabel(phase: BenefitCase["phase"]): string {
 
 export function BenefitsSection({
   seniorLabel,
+  hasAccess = false,
   onOpenCoSign,
 }: {
   readonly seniorLabel: string;
+  readonly hasAccess?: boolean;
   readonly onOpenCoSign: (target: CoSignTarget) => void;
 }) {
   const benefits = useBenefitsSelector(selectBenefits);
+  const benefitsSummary = useBenefitsState();
+  const billState = useBillCoSignState();
   const uiMeta = useUiMetaState();
   const glance = benefitsGlance(benefits);
+  const connected = hasAccess || benefitsSummary.connected || uiMeta.benefitsConnected || benefits.cases.length > 0;
+  const pendingApps = billState.applications.filter(
+    (item) => item.status === "NeedsYourOk" && !benefits.cases.some((c) => c.caseId === item.caseId),
+  );
 
   return (
     <section aria-label="Benefits" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="m-0 text-control font-bold text-foreground">Benefits</h3>
-        <SignalBadge tone={uiMeta.benefitsConnected || benefits.cases.length > 0 ? "ok" : "neutral"} size="sm">
-          {uiMeta.benefitsConnected || benefits.cases.length > 0 ? "Connected" : "Not set up"}
+        <h3 className="m-0 flex items-center gap-2 text-control font-bold text-foreground">
+          <HeartHandshake aria-hidden size={18} />
+          Benefits
+        </h3>
+        <SignalBadge tone={connected ? "ok" : "neutral"} size="sm">
+          {connected ? "Connected" : "Not set up"}
         </SignalBadge>
       </div>
 
       <p className="m-0 text-detail text-muted-foreground">{glanceLine(glance, seniorLabel)}</p>
+
+      {benefitsSummary.nextQuestion ? (
+        <p className="m-0 text-detail font-semibold text-foreground">Next question: {benefitsSummary.nextQuestion}</p>
+      ) : null}
 
       {benefits.cases.length > 0 ? (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -109,6 +130,36 @@ export function BenefitsSection({
             );
           })}
         </ul>
+      ) : benefitsSummary.programs.length > 0 ? (
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+          {benefitsSummary.programs.map((program) => (
+            <li
+              key={program.id}
+              className="flex items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3 py-2 text-detail"
+            >
+              <span className="font-semibold text-foreground">{program.name}</span>
+              <SignalBadge tone="info" size="sm">
+                {program.status}
+              </SignalBadge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {pendingApps.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {pendingApps.map((app) => (
+            <Button
+              key={app.caseId}
+              variant="outline"
+              size="sm"
+              className="min-h-11 rounded-full"
+              onClick={() => onOpenCoSign({ kind: "application", caseId: app.caseId })}
+            >
+              Review {app.programName}
+            </Button>
+          ))}
+        </div>
       ) : null}
     </section>
   );

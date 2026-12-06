@@ -12696,7 +12696,7 @@ function meta(doc) {
   if (!metas.has(doc.name)) {
     const fromSub = /^From (.+?) ·/.exec(doc.sub || '');
     const base = PAPERS[doc.name] || { from: fromSub ? fromSub[1] : '', gist: null, pages: null, spoken: null, seen: false };
-    metas.set(doc.name, { kind: 'PDF', seen: true, sharedWith: [], ...base, sharedWith: [...(base.sharedWith || [])] });
+    metas.set(doc.name, { kind: 'PDF', seen: true, ...base, sharedWith: [...(base.sharedWith || [])] });
   }
   return metas.get(doc.name);
 }

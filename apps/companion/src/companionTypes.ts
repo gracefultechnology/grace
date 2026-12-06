@@ -1,5 +1,6 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
 import type { DigestActor } from "../gen/companion__todayDigest.ts";
+import type { CareCircle } from "../gen/shared__careCircle.ts";
 
 export type CaregiverRole = Exclude<DigestActor, "SeniorOwner" | "TabletHost" | "CloudRelay">;
 
@@ -14,7 +15,7 @@ export type HouseholdArea =
   | "media"
   | "notifications";
 
-export const FULL_HOUSEHOLD_AREAS: readonly HouseholdArea[] = [
+export const ALL_HOUSEHOLD_AREAS: readonly HouseholdArea[] = [
   "today",
   "circle",
   "vault",
@@ -32,6 +33,10 @@ export type HouseholdSession =
       readonly kind: "Connected";
       readonly role: CaregiverRole;
       readonly areas: readonly HouseholdArea[];
+      readonly memberId?: string;
+      readonly callerId?: string;
+      readonly householdId?: string;
+      readonly sessionToken?: string;
     };
 
 export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";
@@ -73,6 +78,94 @@ export interface CompanionActivityLogState {
   readonly records: readonly CompanionAuditRecord[] | undefined;
 }
 
+export type BillCoSignStatus = "NeedsYourOk" | "Approved" | "Declined";
+
+export interface BillCoSignItem {
+  readonly id: string;
+  readonly payee: string;
+  readonly title: string;
+  readonly amountCents: number;
+  readonly dueLabel: string;
+  readonly status: BillCoSignStatus;
+}
+
+export type ApplicationCoSignStatus = "NeedsYourOk" | "WaitingForHerTap" | "Submitted" | "Declined";
+
+export interface ApplicationCoSignItem {
+  readonly caseId: string;
+  readonly programId: string;
+  readonly programName: string;
+  readonly agencyName: string;
+  readonly summary: string;
+  readonly status: ApplicationCoSignStatus;
+}
+
+export interface CompanionBillState {
+  readonly bills: readonly BillCoSignItem[];
+  readonly applications: readonly ApplicationCoSignItem[];
+  readonly billLimitCents: number;
+  readonly askNewPayee: boolean;
+}
+
+export interface BenefitProgramSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly status: string;
+}
+
+export interface CompanionBenefitsState {
+  readonly connected: boolean;
+  readonly activeCases: number;
+  readonly eligibleCount: number;
+  readonly nextQuestion: string;
+  readonly programs: readonly BenefitProgramSummary[];
+}
+
+export interface CompanionAboutHerState {
+  readonly homeAddress: string;
+  readonly phoneNumber: string;
+  readonly doctorName: string;
+  readonly doctorPhone: string;
+  readonly pharmacyName: string;
+  readonly pharmacyPhone: string;
+  readonly allergies: string;
+}
+
+export interface CompanionNotificationPrefs {
+  readonly quietFrom: string;
+  readonly quietTo: string;
+  readonly pushPermission: "default" | "granted" | "denied";
+  readonly pushTokenRegistered: boolean;
+}
+
+export interface CalendarScheduleItem {
+  readonly id: string;
+  readonly kind: "Appointment" | "FamilyVisit" | "Reminder";
+  readonly title: string;
+  readonly place: string;
+  readonly date: string;
+  readonly time: string;
+  readonly author: string;
+  readonly graceTells: boolean;
+}
+
+export interface CompanionCalendarMeta {
+  readonly activeDate: string;
+  readonly activeTime: string;
+  readonly extraEvents: readonly CalendarScheduleItem[];
+}
+
+export interface LiveKitConnection {
+  readonly url: string;
+  readonly roomName: string;
+  readonly token: string;
+}
+
+export interface CompanionCallMediaState {
+  readonly livekit: LiveKitConnection | null;
+  readonly lastCoords: { readonly x: number; readonly y: number } | null;
+}
+
 export interface CompanionUiMetaState {
   readonly calendarEventWhenMin: number | undefined;
   readonly entryTitles: Readonly<Record<number, string>>;
@@ -95,7 +188,7 @@ export type CoSignTarget =
   | { readonly kind: "ride"; readonly id: string }
   | { readonly kind: "order"; readonly id: string }
   | { readonly kind: "hire"; readonly jobId: string; readonly proId: string }
-  | { readonly kind: "bill" }
+  | { readonly kind: "bill"; readonly id?: string }
   | { readonly kind: "application"; readonly caseId: string };
 
 export const NOT_CONNECTED = "Not connected to a household yet.";
@@ -145,6 +238,34 @@ export function callerIdForRole(role: CaregiverRole): string {
     case "CareHelper":
       return "eve";
   }
+}
+
+/** @throws {never} */
+export function resolveMemberId(session: HouseholdSession, circle?: CareCircle): string {
+  if (session.kind !== "Connected") return "";
+  if (session.memberId !== undefined && session.memberId.trim() !== "") return session.memberId.trim();
+  if (circle !== undefined) {
+    const matched = circle.knownIds.find(
+      (id) =>
+        id !== "senior" &&
+        id !== "graceHelp" &&
+        circle.roles[id] === session.role &&
+        circle.statuses[id] === "ActiveMember",
+    );
+    if (matched !== undefined) return matched;
+  }
+  return memberIdForRole(session.role);
+}
+
+/** @throws {never} */
+export function resolveCallerId(session: HouseholdSession, circle?: CareCircle): string {
+  if (session.kind !== "Connected") return "";
+  if (session.callerId !== undefined && session.callerId.trim() !== "") return session.callerId.trim();
+  if (session.memberId !== undefined && session.memberId.trim() !== "") {
+    const known = circle?.knownIds.includes(session.memberId.trim()) ?? false;
+    if (known) return session.memberId.trim();
+  }
+  return callerIdForRole(session.role);
 }
 
 /** @throws {never} */
@@ -222,6 +343,48 @@ export function isYoutubeUrl(raw: string): boolean {
   return host === "youtube.com" || host === "www.youtube.com" || host === "m.youtube.com" || host === "youtu.be";
 }
 
+/** @throws {never} */
+export function formatDocumentTitle(docId: string): string {
+  const trimmed = docId.trim();
+  if (trimmed === "") return "Document";
+  return trimmed
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+/** @throws {never} */
+export function formatVendorChannel(channel: string): string {
+  switch (channel) {
+    case "KrogerCart":
+      return "Kroger";
+    case "InstacartList":
+      return "Instacart";
+    case "MealSite":
+      return "Meal delivery";
+    default:
+      return channel;
+  }
+}
+
+/** @throws {never} */
+export function formatServiceCategory(category: string): string {
+  switch (category) {
+    case "YardWork":
+      return "Yard work";
+    default:
+      return category;
+  }
+}
+
+/** @throws {never} */
+export function formatProName(proId: string): string {
+  const trimmed = proId.trim();
+  if (trimmed === "") return "Service provider";
+  return trimmed
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
 const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   doc_switches_changed: "Document sharing changed",
   "documents.updateScopes": "Document sharing changed",
@@ -236,9 +399,43 @@ const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "calling.event": "Updated call state",
   "services.approve": "Approved a request",
   "services.decline": "Said not now to a request",
+  "privacy.hdek.crypto_shred": "Household encryption key shredded",
+};
+
+const AUDIT_ACTOR_LABELS: Readonly<Record<string, string>> = {
+  AuditSenior: "Tablet owner",
+  AuditPrimaryCaregiver: "Primary caregiver",
+  AuditCaregiverEditor: "Caregiver",
+  AuditFamilyMember: "Family member",
+  AuditCareHelper: "Care helper",
+  AuditConcierge: "Concierge",
+  AuditEnclaveService: "Grace Enclave",
 };
 
 /** @throws {never} */
 export function formatAuditAction(actionCode: string): string {
-  return AUDIT_ACTION_LABELS[actionCode] ?? actionCode.replaceAll("_", " ");
+  return AUDIT_ACTION_LABELS[actionCode] ?? actionCode.replaceAll("_", " ").replaceAll(".", " · ");
+}
+
+/** @throws {never} */
+export function formatAuditActor(actor: string): string {
+  return AUDIT_ACTOR_LABELS[actor] ?? actor;
+}
+
+/** @throws {never} */
+export function formatIsoTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/** @throws {never} */
+export function hashPhotoFile(file: { readonly name: string; readonly size: number; readonly lastModified: number }): string {
+  const clean = file.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "photo";
+  return `photo-${clean}-${file.size}-${file.lastModified}`;
 }

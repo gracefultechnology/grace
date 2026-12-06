@@ -2,7 +2,15 @@
 import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
 import { decodeEvent as decodePairingEvent, machine as pairingMachine, Machine as PairingMachine, type Event as PairingEvent, type PairingActor } from "../gen/companion.effect.vibe"
 import { decodeEvent as decodeNotificationsEvent, machine as notificationsMachine, Machine as NotificationsMachine, type Event as NotificationsEvent, type NotifyActor } from "../gen/companion__notifications.effect.vibe"
-import { decodeEvent as decodeSharedCalendarEvent, machine as sharedCalendarMachine, Machine as SharedCalendarMachine, mayEdit as mayEditSharedCalendar, Rejected as SharedCalendarRejected, type CalendarRole, type Event as SharedCalendarEvent } from "../gen/companion__sharedCalendar.effect.vibe"
+import {
+  decodeEvent as decodeSharedCalendarEvent,
+  machine as sharedCalendarMachine,
+  Machine as SharedCalendarMachine,
+  mayEdit as mayEditSharedCalendar,
+  Rejected as SharedCalendarRejected,
+  type CalendarRole,
+  type Event as SharedCalendarEvent,
+} from "../gen/companion__sharedCalendar.effect.vibe"
 import { decodeEvent as decodeTodayDigestEvent, machine as todayDigestMachine, Machine as TodayDigestMachine, type DigestActor, type Event as TodayDigestEvent } from "../gen/companion__todayDigest.effect.vibe"
 import { decodeEvent as decodeVaultManagerEvent, machine as vaultManagerMachine, Machine as VaultManagerMachine, type Event as VaultManagerEvent, type VaultRole } from "../gen/companion__vaultManager.effect.vibe"
 import {

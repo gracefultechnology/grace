@@ -258,7 +258,7 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
         role: "FamilyMember",
       });
     case "mutateCalling":
-      return makeJson("POST", "/api/product/enclave/calling", { action: "syncCircle" });
+      return makeJson("POST", "/api/product/enclave/calling", { action: "syncCircle" }, { "x-grace-system-secret": DRIVER_SYSTEM_SECRET });
     case "mutateBenefits":
       return makeJson("POST", "/api/product/enclave/benefits", {
         action: "setFact",
@@ -394,6 +394,39 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
       return makeJson("POST", "/api/product/enclave/companion/pairing", { action: "save", data: { seq } });
     case "syncCompanionMedia":
       return makeJson("POST", "/api/product/enclave/companion/media", { action: "save", data: { id: `m_${String(seq)}`, tabletReported: false } });
+    case "syncCompanionPushToken":
+      return makeJson("POST", "/api/product/enclave/companion/push-token", {
+        deviceId: "drv-dev",
+        platform: "apns",
+        token: `drv-tok-${String(seq)}`,
+      });
+    case "mutateReminders":
+      return makeJson("POST", "/api/product/enclave/reminders", {
+        action: "upsert",
+        reminder: {
+          id: `rem_${String(seq)}`,
+          title: "Morning walk",
+          timeIso: "2026-12-06T09:00:00Z",
+        },
+      });
+    case "mutateWellness":
+      return makeJson("POST", "/api/product/enclave/wellness", {
+        action: "setQuietHours",
+        active: seq % 2 === 0,
+      });
+    case "mutateDeviceHardening":
+      return makeJson("POST", "/api/product/enclave/device/hardening", {
+        action: "enroll",
+        deviceId: `tablet-${String(seq)}`,
+        platform: "AospGraceTablet",
+      });
+    case "mutateComplianceB2b":
+      return makeJson(
+        "POST",
+        "/api/product/enclave/compliance/b2b-questionnaire",
+        { action: "setChannel", channel: "ConsumerD2c" },
+        { "x-grace-system-secret": DRIVER_SYSTEM_SECRET },
+      );
   }
 }
 
@@ -426,6 +459,11 @@ const knownEventTypes = new Set<string>([
   "syncCompanionNotifications",
   "syncCompanionPairing",
   "syncCompanionMedia",
+  "syncCompanionPushToken",
+  "mutateReminders",
+  "mutateWellness",
+  "mutateDeviceHardening",
+  "mutateComplianceB2b",
 ]);
 
 function parseDriverEvent(payload: unknown): Event | undefined {
@@ -513,6 +551,11 @@ export const options: Options = {
     syncCompanionNotifications: ["/api/product/enclave/companion/notifications"],
     syncCompanionPairing: ["/api/product/enclave/companion/pairing"],
     syncCompanionMedia: ["/api/product/enclave/companion/media"],
+    syncCompanionPushToken: ["/api/product/enclave/companion/push-token"],
+    mutateReminders: ["/api/product/enclave/reminders"],
+    mutateWellness: ["/api/product/enclave/wellness"],
+    mutateDeviceHardening: ["/api/product/enclave/device/hardening"],
+    mutateComplianceB2b: ["/api/product/enclave/compliance/b2b-questionnaire"],
   },
 };
 

@@ -23,6 +23,7 @@ import { createLiveKitEmulator, type LiveKitEmulatorState } from "./livekit.ts";
 import { createLyftHealthcareEmulator, type LyftHealthcareEmulatorState } from "./lyft-healthcare.ts";
 import { createMailProvidersEmulator, type MailProvidersEmulatorState } from "./mail-providers.ts";
 import { createOpenAiEmulator, type OpenAiEmulatorState } from "./openai.ts";
+import { createPushEmulator, type PushEmulatorState } from "./push.ts";
 import { createRedisRestEmulator, type RedisRestEmulatorState } from "./redis-rest.ts";
 import { createRxNormOpenFdaEmulator, type RxNormOpenFdaEmulatorState } from "./rxnorm-openfda.ts";
 import { buildSeedGuide, type EmulatorSeedGuide } from "./seed-data.ts";
@@ -119,6 +120,13 @@ export {
 } from "./mail-providers.ts";
 export { createOpenAiEmulator, type OpenAiEmulatorOptions, type OpenAiEmulatorState } from "./openai.ts";
 export {
+  createPushEmulator,
+  type ApnsDeliveryRecord,
+  type FcmDeliveryRecord,
+  type PushEmulatorOptions,
+  type PushEmulatorState,
+} from "./push.ts";
+export {
   armRedisCommandFault,
   createRedisRestEmulator,
   type RedisCommandFault,
@@ -201,6 +209,7 @@ export interface AllGraceEmulators extends DevelopEmulators {
   readonly checkbookPlaid: RunningEmulator<CheckbookPlaidEmulatorState>;
   readonly googlePlaces: RunningEmulator<GooglePlacesEmulatorState>;
   readonly awsKmsS3: RunningEmulator<AwsKmsS3EmulatorState>;
+  readonly push: RunningEmulator<PushEmulatorState>;
   readonly graceEnclave: RunningEmulator<GraceEnclaveEmulatorState>;
 }
 
@@ -348,6 +357,7 @@ export async function startAllGraceEmulators(
     checkbookPlaid,
     googlePlaces,
     awsKmsS3,
+    push,
   ] = await Promise.all([
     startDevelopEmulators(options),
     createUberHealthEmulator(),
@@ -359,6 +369,7 @@ export async function startAllGraceEmulators(
     createCheckbookPlaidEmulator(),
     createGooglePlacesEmulator(),
     createAwsKmsS3Emulator(),
+    createPushEmulator(),
   ]);
 
   const graceEnclave = await createGraceEnclaveEmulator({
@@ -376,6 +387,8 @@ export async function startAllGraceEmulators(
     googlePlacesOrigin: googlePlaces.origin,
     telnyxOrigin: telnyx.origin,
     livekitOrigin: livekit.origin,
+    apnsOrigin: push.origin,
+    fcmOrigin: push.origin,
   });
 
   const phase2: readonly RunningEmulator<unknown>[] = [
@@ -388,6 +401,7 @@ export async function startAllGraceEmulators(
     checkbookPlaid,
     googlePlaces,
     awsKmsS3,
+    push,
     graceEnclave,
   ];
 
@@ -420,10 +434,11 @@ export async function startAllGraceEmulators(
     S3_ENDPOINT_URL: awsKmsS3.origin,
     S3_API_KEY: "emu-s3-key",
     S3_PHI_BUCKET: "grace-phi-enclave",
+    APNS_ORIGIN: push.origin,
+    FCM_ORIGIN: push.origin,
     GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
     GRACE_ENCLAVE_URL: graceEnclave.origin,
     VITE_ENCLAVE_API_ORIGIN: graceEnclave.origin,
-    VITE_GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
   };
 
   const seedInfo = buildSeedGuide({
@@ -460,6 +475,7 @@ export async function startAllGraceEmulators(
     checkbookPlaid,
     googlePlaces,
     awsKmsS3,
+    push,
     graceEnclave,
     seedInfo,
     env,

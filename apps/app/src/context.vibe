@@ -184,10 +184,9 @@ export function sendable(c: Conversation) {
   const history = sentHistory(c)
   const offset = c.messages.length - history.length
   return history.map(({ author, text }, index) => {
-    if (author === "HumanMessage" && classifyHealthQuery(text).target !== "NoEscalation") {
-      return { role: "user", content: divertedWords }
-    }
-    const clean = withhold({ text, passwords: [] })
+    const clean = author === "HumanMessage" && classifyHealthQuery(text).target !== "NoEscalation"
+      ? divertedWords
+      : withhold({ text, passwords: [] })
     const cut = author === "GraceMessage" ? c.interrupted.findLast((item) => item.message === offset + index) : undefined
     const content = cut !== undefined && cut.spoken < clean.length
       ? `${clean.slice(0, cut.spoken)} [interrupted before finishing; the person did not hear: ${clean.slice(cut.spoken)}]`
@@ -297,7 +296,7 @@ function viewing(s: Scene, account: number, m: Mailbox): Part {
   const file = m.assets.find((a) => a.sourceRef === m.attachmentRef)
   const what = file === undefined ? "an attachment from it is open" : file.kind === "Photo"
     ? `a photo is open full size, ${photoPosition(m) + 1} of ${photoAssets(m).length}`
-    : `${quoted(cleaned(file.name))} is open, with Save to Files`
+    : `${quoted(cleaned(file.name))} is open, with Save to Documents`
   return { lines: [`Email is showing ${sender(s, account, m.messageRef)}: ${what}. Back returns to the email.`], targets: [] }
 }
 

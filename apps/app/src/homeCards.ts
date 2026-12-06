@@ -3,7 +3,7 @@ import { benefitsGlance, homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { musicGlance } from "../gen/app__music.ts";
 import { videoGlance } from "../gen/app__videos.ts";
-import type { CarePlatformSnapshot } from "./carePlatform.vibe";
+import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { reminderTabletStatus } from "./care/reminders.ts";
 import type { FileHome } from "./fileLibrary.vibe";
 
@@ -43,7 +43,6 @@ export function buildVideoCallingCard(
       badge: "On call",
       badgeTone: "ok",
       rows: [{ id: "live", label: name, detail: "Tap to return to your call", badge: "Live", badgeTone: "ok" }],
-      actionLabel: "Return to call",
       ...open,
     };
   }
@@ -56,7 +55,6 @@ export function buildVideoCallingCard(
       badge: "Missed",
       badgeTone: "signal",
       rows: [{ id: remote.missedFrom, label: name, detail: "Tap to call back" }],
-      actionLabel: "Call back",
       ...open,
     };
   }
@@ -72,7 +70,6 @@ export function buildVideoCallingCard(
       label: name,
       detail: "Tap to video call",
     })),
-    actionLabel: names.length > 0 ? "Call" : undefined,
     ...open,
   };
 }
@@ -81,6 +78,7 @@ export function buildRemindersCard(
   snapshot: CarePlatformSnapshot,
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
+  const helperName = primaryHelperNameOf(snapshot.circle);
   const doneCount = snapshot.reminders.filter((r) => r.outcome === "Done").length;
   const due = snapshot.reminders.filter((r) => r.outcome === "Reminded");
   const lowMeds = snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7);
@@ -94,7 +92,7 @@ export function buildRemindersCard(
     rows: snapshot.reminders.slice(0, 2).map((r) => ({
       id: r.id,
       label: r.title,
-      detail: reminderTabletStatus(r),
+      detail: reminderTabletStatus(r, helperName),
       badge: r.outcome === "Done" ? "Done" : r.outcome === "Reminded" ? "Due" : undefined,
       badgeTone: r.outcome === "Done" ? "ok" : "warn",
     })),
@@ -137,7 +135,7 @@ export function buildMusicCard(
       title: "Music",
       status: station?.name ?? "Radio",
       detail: "Starting…",
-      playing: false,
+      playing: true,
       toggleDisabled: true,
       onClick: open.onClick,
       onTogglePlay,
@@ -179,7 +177,7 @@ export function buildVideosCard(
   online: boolean,
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
-  const { videos } = snapshot;
+  const { videos, clipsMeta } = snapshot;
   const glance = videoGlance(videos);
   if (glance.tag === "VideosNotSetUp") {
     return { title: "Videos", status: "Not set up", rows: [], ...open };
@@ -193,14 +191,15 @@ export function buildVideosCard(
     };
   }
   if (glance.tag === "LatestVideo") {
-    const label = glance.clip.replace(/^clip-/, "").replace(/-/g, " ");
-    const display = label.charAt(0).toUpperCase() + label.slice(1);
+    const info = clipsMeta[glance.clip];
+    const fallbackLabel = glance.clip.replace(/^clip-/, "").replace(/-/g, " ");
+    const display = info?.title ?? (fallbackLabel.charAt(0).toUpperCase() + fallbackLabel.slice(1));
     return {
       title: "Videos",
       status: glance.isNew ? "New from family" : display,
       badge: glance.isNew ? "New" : undefined,
       badgeTone: "info",
-      rows: [{ id: glance.clip, label: display, detail: "Family clip" }],
+      rows: [{ id: glance.clip, label: display, detail: info?.sender ? `From ${info.sender}` : "Family clip" }],
       ...open,
     };
   }
@@ -228,8 +227,12 @@ export function buildDocumentsCard(
 
 export function buildBenefitsCard(
   snapshot: CarePlatformSnapshot,
+  online: boolean,
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
+  if (!online) {
+    return { title: "Benefits", status: "Needs the internet", rows: [], ...open };
+  }
   const glance = benefitsGlance(snapshot.benefits);
   if (glance.tag === "BenefitsNotSetUp") {
     return { title: "Benefits", status: "Not set up", rows: [], ...open };
@@ -280,48 +283,46 @@ export function buildBenefitsCard(
   return { title: "Benefits", status: "All checked", rows: [], ...open };
 }
 
+type OpenCard = { readonly disabled: boolean; readonly onClick: () => void };
+
+function offlineServiceCard(title: string, open: OpenCard): HomeServiceCardProps {
+  return { title, status: "Needs the internet", rows: [], ...open };
+}
+
 export function buildRidesCard(
   snapshot: CarePlatformSnapshot,
   online: boolean,
-  open: { readonly disabled: boolean; readonly onClick: () => void },
+  open: OpenCard,
 ): HomeServiceCardProps {
-  if (!online) {
-    return { title: "Rides", status: "Last updated a few minutes ago", rows: [], ...open };
-  }
+  if (!online) return offlineServiceCard("Rides", open);
+  const helperName = primaryHelperNameOf(snapshot.circle);
   const active = snapshot.rides.rides.find((r) => r.phase !== "Cancelled" && r.phase !== "Arrived");
   if (active) {
     return {
       title: "Rides",
       status: `To ${active.destination}`,
-      badge: active.phase === "AwaitingCoSign" ? "Waiting for Susan" : "Booked",
+      badge: active.phase === "AwaitingCoSign" ? `Waiting for ${helperName}` : "Booked",
       badgeTone: active.phase === "AwaitingCoSign" ? "warn" : "ok",
       rows: [{ id: active.id, label: active.destination, detail: active.driver.firstName ? `Driver: ${active.driver.firstName}` : "Ride planned" }],
       ...open,
     };
   }
-  return {
-    title: "Rides",
-    status: "Where to?",
-    rows: [],
-    actionLabel: "Get a ride",
-    ...open,
-  };
+  return { title: "Rides", status: "Where to?", rows: [], ...open };
 }
 
 export function buildDeliveryCard(
   snapshot: CarePlatformSnapshot,
   online: boolean,
-  open: { readonly disabled: boolean; readonly onClick: () => void },
+  open: OpenCard,
 ): HomeServiceCardProps {
-  if (!online) {
-    return { title: "Delivery", status: "Last updated a few minutes ago", rows: [], ...open };
-  }
+  if (!online) return offlineServiceCard("Delivery", open);
+  const helperName = primaryHelperNameOf(snapshot.circle);
   const activeOrder = snapshot.deliveries.orders.find((o) => o.phase !== "Cancelled" && o.phase !== "Delivered" && o.phase !== "Settled");
   const lowMeds = snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7);
   if (activeOrder) {
     return {
       title: "Delivery",
-      status: activeOrder.phase === "AwaitingCoSign" ? "Waiting for Susan" : `${activeOrder.kind} order placed`,
+      status: activeOrder.phase === "AwaitingCoSign" ? `Waiting for ${helperName}` : `${activeOrder.kind} order placed`,
       badge: activeOrder.phase === "AwaitingCoSign" ? "Waiting" : "Active",
       badgeTone: activeOrder.phase === "AwaitingCoSign" ? "warn" : "ok",
       rows: [],
@@ -354,7 +355,7 @@ export function buildServicesCard(
     };
   }
   if (!online) {
-    return { title: "Services", status: "Last updated a few minutes ago", rows: [], ...open };
+    return { title: "Services", status: "Needs the internet", rows: [], ...open };
   }
   const openJob = snapshot.services.jobs.find((j) => j.phase !== "Cancelled" && j.phase !== "Done");
   if (openJob) {

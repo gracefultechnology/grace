@@ -71,15 +71,15 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   /** Asks for another page: an arrow or a dot was tapped, or Home was swiped sideways. False refuses it, and a swipe settles back. */
   onPageChange?: (page: HomePage) => boolean | undefined;
   /** The pager's accessible names. */
-  pager?: Pick<HomePagerProps, "nextLabel" | "backLabel" | "pageLabel">;
+  pager?: Pick<HomePagerProps, "nextLabel" | "backLabel" | "pageLabel" | "pageLabels">;
 };
 
-type SlotRect = { x: number; top: number; w: number; h: number; col: number; row: "full" | "top" | "bottom" };
+type SlotRect = { x: number; top: number; w: number; h: number };
 
 const VIEW = 1042;
 const PAGE_STEP = 990;
 const COLUMN_GAP = 20;
-const COLUMNS_IN_VIEW = 2;
+const COLUMNS_IN_VIEW = 3;
 const SWIPE = { threshold: 6, overscroll: 60, flick: 0.5, stale: 80 };
 const DRUM_HIDE_PAST = 420;
 const RADIUS = 400;
@@ -88,23 +88,48 @@ const LEFT_FADE = { gone: 24, fade: 120 };
 const STAGE = { width: 1268, height: 788, rail: 138 };
 
 const slots = {
-  calendar: { x: 0, top: 0, w: 480, h: 560, col: 0, row: "full" },
-  email: { x: 500, top: 0, w: 470, h: 290, col: 1, row: "top" },
-  internet: { x: 500, top: 310, w: 470, h: 250, col: 1, row: "bottom" },
-  videoCalling: { x: PAGE_STEP, top: 0, w: 480, h: 560, col: 2, row: "full" },
-  reminders: { x: PAGE_STEP + 500, top: 0, w: 470, h: 560, col: 3, row: "full" },
-  photos: { x: PAGE_STEP * 2, top: 0, w: 480, h: 560, col: 4, row: "full" },
-  music: { x: PAGE_STEP * 2 + 500, top: 0, w: 470, h: 270, col: 5, row: "top" },
-  videos: { x: PAGE_STEP * 2 + 500, top: 290, w: 470, h: 270, col: 5, row: "bottom" },
-  documents: { x: PAGE_STEP * 3, top: 0, w: 480, h: 270, col: 6, row: "top" },
-  benefits: { x: PAGE_STEP * 3, top: 290, w: 480, h: 270, col: 6, row: "bottom" },
-  rides: { x: PAGE_STEP * 3 + 500, top: 0, w: 470, h: 560, col: 7, row: "full" },
-  delivery: { x: PAGE_STEP * 4, top: 0, w: 480, h: 270, col: 8, row: "top" },
-  services: { x: PAGE_STEP * 4, top: 290, w: 480, h: 270, col: 8, row: "bottom" },
-  passwords: { x: PAGE_STEP * 4 + 500, top: 0, w: 470, h: 290, col: 9, row: "top" },
+  calendar: { x: 0, top: 0, w: 480, h: 560 },
+  email: { x: 500, top: 0, w: 470, h: 290 },
+  internet: { x: 500, top: 310, w: 470, h: 250 },
+  videoCalling: { x: PAGE_STEP, top: 0, w: 480, h: 560 },
+  reminders: { x: PAGE_STEP + 500, top: 0, w: 470, h: 560 },
+  photos: { x: PAGE_STEP * 2, top: 0, w: 480, h: 560 },
+  music: { x: PAGE_STEP * 2 + 500, top: 0, w: 470, h: 290 },
+  videos: { x: PAGE_STEP * 2 + 500, top: 310, w: 470, h: 250 },
+  documents: { x: PAGE_STEP * 3, top: 0, w: 480, h: 290 },
+  benefits: { x: PAGE_STEP * 3, top: 310, w: 480, h: 250 },
+  rides: { x: PAGE_STEP * 3 + 500, top: 0, w: 470, h: 560 },
+  delivery: { x: PAGE_STEP * 4, top: 0, w: 480, h: 290 },
+  services: { x: PAGE_STEP * 4, top: 310, w: 480, h: 250 },
+  passwords: { x: PAGE_STEP * 4 + 500, top: 0, w: 470, h: 290 },
 } satisfies Record<string, SlotRect>;
 
 type Slot = keyof typeof slots;
+
+const pageSlots: Record<HomePage, readonly Slot[]> = {
+  MainCards: ["calendar", "email", "internet"],
+  CallsAndReminders: ["videoCalling", "reminders"],
+  PhotosAndMusic: ["photos", "music", "videos"],
+  DocumentsAndRides: ["documents", "benefits", "rides"],
+  DeliveryAndPasswords: ["delivery", "services", "passwords"],
+};
+
+const slotPage: Record<Slot, HomePage> = {
+  calendar: "MainCards",
+  email: "MainCards",
+  internet: "MainCards",
+  videoCalling: "CallsAndReminders",
+  reminders: "CallsAndReminders",
+  photos: "PhotosAndMusic",
+  music: "PhotosAndMusic",
+  videos: "PhotosAndMusic",
+  documents: "DocumentsAndRides",
+  benefits: "DocumentsAndRides",
+  rides: "DocumentsAndRides",
+  delivery: "DeliveryAndPasswords",
+  services: "DeliveryAndPasswords",
+  passwords: "DeliveryAndPasswords",
+};
 
 const allSlots: readonly Slot[] = [
   "calendar",
@@ -410,9 +435,19 @@ export function HomeScreen({
   const frameOf = (slot: Slot): CardFrame => {
     const rect = slots[slot];
     if (full) return { left: rect.x, top: rect.top, width: rect.w, height: rect.h };
-    const top = rect.row === "bottom" ? "calc(50% + 6px)" : 0;
-    const height = rect.row === "full" ? "100%" : "calc(50% - 6px)";
-    return { left: rect.col * columnStep, top, width: columnStep - COLUMN_GAP, height };
+    const pageKey = slotPage[slot];
+    const pageIndex = pages.indexOf(pageKey);
+    const pageCards = pageKey === "DeliveryAndPasswords" && !passwords
+      ? pageSlots[pageKey].filter((entry) => entry !== "passwords")
+      : pageSlots[pageKey];
+    const order = Math.max(0, pageCards.indexOf(slot));
+    const width = (viewWidth - COLUMN_GAP * (pageCards.length - 1)) / pageCards.length;
+    return {
+      left: pageIndex * COLUMNS_IN_VIEW * columnStep + order * (width + COLUMN_GAP),
+      top: 0,
+      width,
+      height: "100%",
+    };
   };
   return (
     <div

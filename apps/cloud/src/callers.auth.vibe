@@ -2,12 +2,8 @@
 import { conciergeSentBy } from "@repo/concierge"
 import { type ZoneTwoVendor, platformSentBy } from "@repo/platform"
 import { type ActorRole, sentBy } from "@repo/shared"
-import {
-  Schemas as EnclaveSchemas,
-  type SecretCarrierWebhookSecret,
-} from "../gen/cloud__enclave.effect.vibe"
+import type { SecretCarrierWebhookSecret } from "../gen/cloud__enclave.effect.vibe"
 import { verifyCarrierWebhookSecret } from "./enclave/carrierAuth.egress.vibe"
-import { verifySystemAuthoritySecret } from "./enclave/systemAuth.egress.vibe"
 import {
   resolveBenefitsActor,
   resolveBillActor,
@@ -22,7 +18,7 @@ import {
   resolveRideActor,
   resolveVaultActor,
 } from "./enclaveRoutesShared.vibe"
-import { type EnclaveEnv, brokerForZoneTwoVendor } from "./enclaveSchemas.ts"
+import { brokerForZoneTwoVendor } from "./enclaveSchemas.ts"
 import type { ResolvedCaller } from "./enclaveStore.vibe"
 
 export error SenderNotAdmitted {
@@ -105,6 +101,19 @@ export function deskSender(caller: ResolvedCaller) {
   return actor === undefined ? undefined : conciergeSentBy(actor)
 }
 
+export const voiceCarrierSystem = conciergeSentBy("CarrierSystem")
+
+export function voiceBridgeSender(callerRole: ActorRole) {
+  return match (callerRole) {
+    when "SeniorOwner": conciergeSentBy("SeniorOwner");
+    when "PrimaryCaregiver": conciergeSentBy("PrimaryCaregiver");
+    when "ConciergeAgent": undefined;
+    when "CaregiverEditor": undefined;
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
 export function voiceEndSender(callerRole: ActorRole) {
   return match (callerRole) {
     when "ConciergeAgent": conciergeAi;
@@ -127,74 +136,32 @@ export function carrierSender(
     : undefined
 }
 
-export function hasVerifiedSystemAuthority(request: Request, env: EnclaveEnv): boolean {
-  const configuredSystem = Option.getOrUndefined(
-    Schema.decodeUnknownOption(EnclaveSchemas.SecretSystemAuthoritySecret)(env.ENCLAVE_SYSTEM_SECRET?.trim() ?? ""),
-  )
-  const presentedSystem = Option.getOrUndefined(
-    Schema.decodeUnknownOption(EnclaveSchemas.SecretSystemAuthoritySecret)(request.headers.get("x-grace-system-secret")?.trim() ?? ""),
-  )
-  if (
-    configuredSystem !== undefined &&
-    presentedSystem !== undefined &&
-    verifySystemAuthoritySecret(configuredSystem, presentedSystem)
-  ) {
-    return true
-  }
-  const configuredCarrier = Option.getOrUndefined(
-    Schema.decodeUnknownOption(EnclaveSchemas.SecretCarrierWebhookSecret)(env.CARRIER_WEBHOOK_SECRET?.trim() ?? ""),
-  )
-  const presentedCarrier = Option.getOrUndefined(
-    Schema.decodeUnknownOption(EnclaveSchemas.SecretCarrierWebhookSecret)(request.headers.get("x-grace-carrier-secret")?.trim() ?? ""),
-  )
-  return (
-    configuredCarrier !== undefined &&
-    presentedCarrier !== undefined &&
-    verifyCarrierWebhookSecret(configuredCarrier, presentedCarrier)
-  )
-}
-
-export function verifiedCallServerSender(request: Request, env: EnclaveEnv) {
-  return hasVerifiedSystemAuthority(request, env) ? callServerSender : undefined
-}
-
-export function verifiedPharmacyObserverSender(request: Request, env: EnclaveEnv) {
-  return hasVerifiedSystemAuthority(request, env) ? pharmacyObserver : undefined
-}
-
-export function verifiedBillProviderObserverSender(request: Request, env: EnclaveEnv) {
-  return hasVerifiedSystemAuthority(request, env) ? billProviderObserver : undefined
-}
-
-export function verifiedOrchestrationObserverSender(request: Request, env: EnclaveEnv) {
-  return hasVerifiedSystemAuthority(request, env) ? orchestrationProviderObserver : undefined
-}
-
-export function verifiedCarrierSystemSender(request: Request, env: EnclaveEnv) {
-  return hasVerifiedSystemAuthority(request, env) ? conciergeSentBy("CarrierSystem") : undefined
-}
-
-export function verifiedDeskAuthority(request: Request, env: EnclaveEnv) {
-  return hasVerifiedSystemAuthority(request, env)
-    ? { identityProvider: deskIdentityProvider, ticketRouter: deskTicketRouter }
-    : undefined
-}
-
 export function zoneTwoBroker(vendor: ZoneTwoVendor) {
   return platformSentBy(brokerForZoneTwoVendor(vendor))
 }
 
 export const conciergeAi = conciergeSentBy("ConciergeAi")
 export const conciergeHuman = conciergeSentBy("ConciergeHuman")
+export const conciergeProviderObserver = conciergeSentBy("ProviderObserver")
 export const calleeParty = conciergeSentBy("CalleeParty")
-const orchestrationProviderObserver = conciergeSentBy("ProviderObserver")
-const pharmacyObserver = conciergeSentBy("PharmacyObserver")
-const billProviderObserver = conciergeSentBy("ProviderObserver")
-const deskIdentityProvider = conciergeSentBy("IdentityProvider")
-const deskTicketRouter = conciergeSentBy("TicketRouter")
+export const pharmacyObserver = conciergeSentBy("PharmacyObserver")
+export const billProviderObserver = conciergeSentBy("ProviderObserver")
+export const deskIdentityProvider = conciergeSentBy("IdentityProvider")
+export const deskTicketRouter = conciergeSentBy("TicketRouter")
 export const zoneOneStagingBroker = platformSentBy("ConciergeBroker")
 export const enclaveSystem = platformSentBy("EnclaveSystem")
+export const wellnessSeniorSender = platformSentBy("SeniorParticipant")
+export const wellnessPrimaryAdminSender = platformSentBy("PrimaryAdmin")
+export const wellnessSchedulerSender = platformSentBy("ProactiveScheduler")
+export const wellnessUpdaterSender = platformSentBy("ReleaseUpdater")
+export const deviceOwnerAgentSender = platformSentBy("DeviceOwnerAgent")
+export const devicePrimaryAdminSender = platformSentBy("PrimaryAdmin")
+export const deviceEnclaveAttesterSender = platformSentBy("EnclaveAttester")
+export const deviceTheftSupportSender = platformSentBy("TheftSupport")
+export const nonSamdGraceRuntimeSender = platformSentBy("GraceRuntime")
+export const nonSamdB2bAdminSender = platformSentBy("B2bProgramAdmin")
 export const documentPipeline = sentBy("DocEnclavePipeline")
 export const auditEnclaveService = sentBy("AuditEnclaveService")
 export const callServerSender = sentBy("CallServer")
+export const callTabletSender = sentBy("Tablet")
 export const benefitsEnclaveSender = sentBy("BenefitsEnclave")

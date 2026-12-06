@@ -47,9 +47,10 @@ function encodeJwt(payload: Record<string, unknown>, secret: string): string {
 
 function decodeJwtPayload(token: string): Record<string, unknown> | undefined {
   const parts = token.split(".");
-  if (parts.length !== 3 || !parts[1]) return undefined;
+  const payloadB64 = parts.length === 3 ? (parts[1] ?? "") : token;
+  if (!payloadB64) return undefined;
   try {
-    const raw = Buffer.from(parts[1], "base64url").toString("utf8");
+    const raw = Buffer.from(payloadB64, "base64url").toString("utf8");
     return asRecord(JSON.parse(raw) as unknown);
   } catch {
     return undefined;
@@ -220,7 +221,6 @@ export async function createLiveKitEmulator(
         asString(tokenClaims?.identity) ??
         url.searchParams.get("identity") ??
         `peer-${String(state.wsSessions)}`;
-
       let room = state.rooms[roomName];
       if (!room) {
         state.seq += 1;
@@ -256,6 +256,28 @@ export async function createLiveKitEmulator(
           } catch {
             kind = "raw";
           }
+          if (kind === "offer") {
+            sock.sendText(
+              JSON.stringify({
+                type: "answer",
+                sdp: "v=0\r\no=- 0 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n",
+                room: room.name,
+                identity,
+              }),
+            );
+            sock.sendText(
+              JSON.stringify({
+                type: "trickle",
+                candidate: {
+                  candidate: "candidate:1 1 udp 2122260223 127.0.0.1 50000 typ host",
+                  sdpMid: "0",
+                  sdpMLineIndex: 0,
+                },
+                target: 0,
+              }),
+            );
+            return;
+          }
           sock.sendText(JSON.stringify({ type: "ack", receivedType: kind, room: room.name, identity }));
           const currentPeers = roomPeers.get(roomKey);
           if (currentPeers) {
@@ -284,6 +306,7 @@ export async function createLiveKitEmulator(
           type: "join",
           room: { sid: room.sid, name: room.name },
           participant: { identity },
+          iceServers: [{ urls: "stun:127.0.0.1:3478" }],
         }),
       );
     },

@@ -488,7 +488,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
       : "Grace couldn’t save that reminder choice." });
     else if (!Exit.isSuccess(result) || !result.value) setFailed({
       key: projection, retry: command.kind === "mailFolder" ? command : undefined,
-      text: command.kind === "saveAttachment" || command.kind === "savePhotos" ? "Grace couldn’t save that to Files. Try again." : "Grace couldn’t open that. Try again.",
+      text: command.kind === "saveAttachment" || command.kind === "savePhotos" ? "Grace couldn’t save that. Try again." : "Grace couldn’t open that. Try again.",
     });
     else setFailed(undefined);
   });
@@ -591,9 +591,9 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
               openLabel="Open original" onOpen={() => run({ kind: "openAttachment", partId: part.partId })} />
           ))}
           {photos.length > 1 && selected.historyId && !isAndroid() && (snapshot.photosSaved
-            ? <PageText role="status">{snapshot.photosSaved} photos saved to Files</PageText>
+            ? <PageText role="status">{snapshot.photosSaved} photos saved to Photos</PageText>
             : <Button variant="tinted" size="pill" disabled={pending || photos.some((part) => !part.supported || part.size > 5 * 1024 * 1024)}
-                onClick={() => run({ kind: "savePhotos" })}>Save all photos to Files</Button>)}
+                onClick={() => run({ kind: "savePhotos" })}>Save all photos to Photos</Button>)}
           {snapshot.attachment && <section aria-label="Original attachment" className="flex flex-col items-start gap-3">
             <PageHeading>{snapshot.attachment.name}</PageHeading>
             {snapshot.attachment.mimeType.startsWith("image/") &&
@@ -611,11 +611,11 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
                 <a href={snapshot.attachment.url} download={snapshot.attachment.name}>Download original</a>
               </Button>
               {snapshot.attachment.file && !isAndroid() && (snapshot.attachment.file.saved
-                ? <PageText role="status">Saved to Files</PageText>
-                : <Button variant="tinted" size="pill" disabled={pending} onClick={() => run({ kind: "saveAttachment" })}>Save to Files</Button>)}
+                ? <PageText role="status">{snapshot.attachment.mimeType.startsWith("image/") ? "Saved to Photos" : "Saved to Documents"}</PageText>
+                : <Button variant="tinted" size="pill" disabled={pending} onClick={() => run({ kind: "saveAttachment" })}>{snapshot.attachment.mimeType.startsWith("image/") ? "Save to Photos" : "Save to Documents"}</Button>)}
               {snapshot.attachment.deviceTransfer && isAndroid() &&
                 <Button variant="tinted" size="pill" asChild>
-                  <a href={`${webOrigin}/android/files/import#${snapshot.attachment.deviceTransfer}`} referrerPolicy="no-referrer">Save to Grace Files</a>
+                  <a href={`${webOrigin}/android/files/import#${snapshot.attachment.deviceTransfer}`} referrerPolicy="no-referrer">{snapshot.attachment.mimeType.startsWith("image/") ? "Save to Photos" : "Save to Documents"}</a>
                 </Button>}
               <Button variant="tinted" size="pill" onClick={() => run({ kind: "closeAttachment" })}>Close attachment</Button>
             </div>

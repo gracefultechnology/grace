@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { LlmAuditCall } from "./app-sim-host.ts";
 import { isRecord } from "./guards.ts";
@@ -269,7 +269,6 @@ export function updateLlmAuditWithGrade(
     readonly gmailAudit?: GmailAuditSummary;
   },
 ): void {
-  if (!existsSync(args.auditPath)) return;
   try {
     const raw: unknown = JSON.parse(readFileSync(args.auditPath, "utf8"));
     if (!isRecord(raw)) return;
@@ -280,7 +279,9 @@ export function updateLlmAuditWithGrade(
       ...(args.gmailAudit ? { gmailAudit: args.gmailAudit } : {}),
       ...pickWebArenaGradeFields(args),
     };
-    writeFileSync(args.auditPath, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
+    const tempPath = `${args.auditPath}.${String(process.pid)}.${String(Date.now())}.tmp`;
+    writeFileSync(tempPath, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
+    renameSync(tempPath, args.auditPath);
   } catch {
     return;
   }

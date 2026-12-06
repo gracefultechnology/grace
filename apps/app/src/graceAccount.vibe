@@ -289,8 +289,8 @@ effect function connectGoogle(transport: Transport, expectedEmail: string) {
     ...googlePermissions, expectedEmail,
   })
   const { authorizeUrl } = try decode(response, GoogleAuthorization)
-  const url = try Effect.try(() => new URL(authorizeUrl))
-  if (url.origin !== allowedOrigin(googleAuthOrigin) || url.pathname !== "/o/oauth2/v2/auth" || url.username !== "" || url.password !== "") throw new AccountRequestFailed()
+  const url = URL.parse(authorizeUrl)
+  if (url === null || url.origin !== allowedOrigin(googleAuthOrigin) || url.pathname !== "/o/oauth2/v2/auth" || url.username !== "" || url.password !== "") throw new AccountRequestFailed()
   try transport.openExternal(url)
 }
 
@@ -298,9 +298,9 @@ effect function openBilling(transport: Transport, operation: "checkout" | "porta
   const url = operation === "portal"
     ? (try decode(try accepted(transport, "/api/v1/subscriptions/portal", "POST"), Destination)).url
     : (try checkoutUrl(transport))
-  const destination = try Effect.try(() => new URL(url))
+  const destination = URL.parse(url)
   const origin = allowedOrigin(operation === "checkout" ? stripeCheckoutOrigin : stripePortalOrigin)
-  if (destination.origin !== origin || destination.username !== "" || destination.password !== "") throw new AccountRequestFailed()
+  if (destination === null || destination.origin !== origin || destination.username !== "" || destination.password !== "") throw new AccountRequestFailed()
   try transport.openExternal(destination)
 }
 
@@ -375,6 +375,7 @@ effect function readTabletGoogleFor(native: boolean, plugin: AccountBridge | und
   const { status, body } = try Schema.decodeUnknownEffect(DeviceResponse)(raw)
   return try Effect.try(() => accountReadResponse(status, body))
 }
+
 export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin: AccountBridge | undefined = activeAccountPlugin()) => Layer.effect(AccountActions, effect {
   const setup = try Setup
   const workspace = try Workspaces

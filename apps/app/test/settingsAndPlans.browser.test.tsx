@@ -266,6 +266,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Garden.jpg");
   await tap("Delete");
+  await tap("Delete photo");
   await expect.element(page.getByText("This photo wasn’t deleted.")).toBeVisible();
   await expect.element(page.getByRole("img", { name: photo.name })).toBeVisible();
   await tap("Try again");

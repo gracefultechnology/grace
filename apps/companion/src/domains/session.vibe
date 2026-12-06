@@ -8,9 +8,12 @@ import {
   type HouseholdArea,
   type HouseholdSession,
 } from "../companionTypes.ts"
-import { createReactiveStore } from "./reactiveStore.ts"
+import { loadPersistedSession, persistSession } from "../nativePlugins.ts"
+import { createReactiveStore, type ReactiveStore } from "./reactiveStore.ts"
 
 export error ActionRefused { reason: string }
+
+export { loadPersistedSession, persistSession }
 
 export service CompanionSession {
   static readonly key = "@repo/companion/CompanionSession"
@@ -26,12 +29,14 @@ export service HouseholdResetter {
   wipeAll(): void!!
 }
 
-export function companionSessionLive(initial: HouseholdSession = { kind: "NotConnected" }) {
+export function companionSessionLive(
+  initial: HouseholdSession = { kind: "NotConnected" },
+  mirror: ReactiveStore<HouseholdSession> = createReactiveStore<HouseholdSession>(initial),
+) {
   return Layer.effect(
     CompanionSession,
     effect {
       const ref = try SubscriptionRef.make<HouseholdSession>(initial)
-      const mirror = createReactiveStore<HouseholdSession>(initial)
       return {
         get: () => SubscriptionRef.get(ref),
         effect set(next: HouseholdSession) {

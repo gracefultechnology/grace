@@ -1,15 +1,9 @@
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "One sound at a time: a video pauses the radio, and the radio stays paused after it"; spec/app/music.md, "Story: See the radio on Home"
-import { Alert, AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
-import { Music as MusicIcon, Pause, Play, Radio, Square, WifiOff } from "lucide-react";
+import { AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
+import { Music as MusicIcon, Pause, Play, Radio, RotateCcw, Square } from "lucide-react";
 import { musicGlance, type Music as MusicState } from "../gen/app__music.ts";
-import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
-
-const rawRadioStreamOrigin: unknown = import.meta.env.VITE_RADIO_STREAM_ORIGIN;
-const radioStreamOrigin = typeof rawRadioStreamOrigin === "string" ? rawRadioStreamOrigin.trim().replace(/\/+$/, "") : "";
-
-function streamUrlFor(stationId: string): string | undefined {
-  return radioStreamOrigin ? `${radioStreamOrigin}/${encodeURIComponent(stationId)}.mp3` : undefined;
-}
+import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { type Covered, useCareSurface } from "./useApp.ts";
 
 function playbackLine(music: MusicState): string {
   const glance = musicGlance(music);
@@ -33,42 +27,14 @@ function playbackLine(music: MusicState): string {
   }
 }
 
-export function RadioAudioPlayer() {
-  const snapshot = useCarePlatform();
-  const { run } = useCarePlatformActions();
-  const { music } = snapshot;
-  const active = music.station !== "" && (music.playback === "Loading" || music.playback === "Playing");
-  if (!active) return null;
-  return (
-    <audio
-      key={music.station}
-      aria-label="Radio audio player"
-      data-station-id={music.station}
-      src={streamUrlFor(music.station)}
-      autoPlay
-      preload="none"
-      onPlaying={() => {
-        if (music.playback === "Loading") void run((care) => care.reportMusicPlaying());
-      }}
-      onError={() => {
-        if (music.playback === "Loading" || music.playback === "Playing") {
-          void run((care) => care.reportMusicFailed());
-        }
-      }}
-    />
-  );
-}
-
 export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) {
-  const snapshot = useCarePlatform();
-  const { run } = useCarePlatformActions();
-  const online = useWorkspaceSelector(selectOnline);
-
+  const { snapshot, run, online, helperName } = useCareSurface();
   const { music } = snapshot;
   const activeStation = music.stations.find((s) => s.id === music.station);
   const isPlaying = music.playback === "Playing";
   const isLoading = music.playback === "Loading";
-  const isPaused = music.playback === "Paused" || music.playback === "PausedForCall" || music.playback === "PausedForVideo" || music.playback === "StreamFailed";
+  const isFailed = music.playback === "StreamFailed";
+  const isPaused = music.playback === "Paused" || music.playback === "PausedForCall" || music.playback === "PausedForVideo";
   const canResume = isPaused && !music.inCall && !music.videoPlaying && online && music.radioList === "Reached";
 
   return (
@@ -80,11 +46,7 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
       onClose={onClose}
     >
       <div className="flex flex-col gap-5 pb-6">
-        {!online ? (
-          <Alert variant="caution" icon={<WifiOff size={24} aria-hidden />}>
-            Radio needs the internet.
-          </Alert>
-        ) : null}
+        <OfflineSurfaceBanner line="Radio needs the internet." />
 
         {music.radioList === "CantReach" ? (
           <RetryNotice onRetry={() => void run((care) => care.tryRadioListAgain())}>
@@ -105,9 +67,14 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
 
           <div className="flex flex-wrap items-center gap-3">
             {isPlaying ? (
-              <Button variant="tinted" size="pill" onClick={() => void run((care) => care.pauseMusic())}>
+              <Button variant="prominent" size="pill" onClick={() => void run((care) => care.pauseMusic())}>
                 <Pause size={22} aria-hidden />
                 Pause
+              </Button>
+            ) : isFailed && activeStation ? (
+              <Button variant="prominent" size="pill" disabled={!online || music.inCall} onClick={() => void run((care) => care.playMusic(activeStation.id))}>
+                <RotateCcw size={22} aria-hidden />
+                Try again
               </Button>
             ) : canResume ? (
               <Button variant="prominent" size="pill" onClick={() => void run((care) => care.resumeMusic())}>
@@ -130,7 +97,10 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
         </Panel>
 
         <section aria-label="Stations" className="flex flex-col gap-3">
-          <PageHeading level="title">Stations</PageHeading>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <PageHeading level="title">Stations</PageHeading>
+            <PageText tone="secondary">Chosen by {helperName} in the Companion app.</PageText>
+          </div>
           {music.stations.length === 0 ? (
             <EmptyState title="No stations available" />
           ) : (
@@ -148,8 +118,9 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
                       {current && isPlaying ? <SignalBadge tone="ok" size="sm">Playing</SignalBadge> : starting ? <SignalBadge tone="info" size="sm">Starting…</SignalBadge> : null}
                     </div>
                     <Button
-                      variant={current && isPlaying ? "tinted" : "prominent"}
-                      size="compact"
+                      variant="tinted"
+                      size="pill"
+                      className={current && isPlaying ? "ring-2 ring-primary" : undefined}
                       disabled={!online || music.radioList !== "Reached" || music.inCall}
                       onClick={() => void run((care) => (current && isPlaying ? care.pauseMusic() : care.playMusic(station.id)))}
                     >

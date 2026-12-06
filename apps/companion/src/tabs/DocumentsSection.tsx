@@ -5,24 +5,23 @@ import {
   type CompanionVaultManager,
   type DocumentShare,
 } from "../../gen/companion__vaultManager.ts";
-import { PRIMARY_ROLES, areaConnected, roleIn } from "../companionTypes.ts";
+import { PRIMARY_ROLES, areaConnected, formatDocumentTitle, roleIn } from "../companionTypes.ts";
 import { useActionFeedback, useSession, useVaultManagerSelector } from "../useCompanion.ts";
 
 const selectVault = (vault: CompanionVaultManager) => vault;
 
-function docStatusLabel(
-  status: DocumentShare["status"],
-): { readonly label: string; readonly tone: "ok" | "warn" | "info" } {
+function docStatusBadge(status: DocumentShare["status"]): { readonly label: string; readonly tone: "ok" | "warn" | "destructive" } {
   switch (status) {
     case "VerifiedDoc":
       return { label: "Verified", tone: "ok" };
     case "QuarantinedSecret":
-      return { label: "Quarantined", tone: "warn" };
+      return { label: "Quarantined · holds secret", tone: "destructive" };
     case "ArchivedDoc":
-      return { label: "Archived", tone: "info" };
-    case "ExtractedUnverified":
+      return { label: "Archived", tone: "warn" };
     case "PendingOcr":
-      return { label: "Unverified", tone: "info" };
+      return { label: "Reading document", tone: "warn" };
+    case "ExtractedUnverified":
+      return { label: "Unverified · needs review", tone: "warn" };
   }
 }
 
@@ -38,16 +37,16 @@ function DocumentRow({
   const session = useSession();
   const { error, run } = useActionFeedback();
   const owner = roleIn(session, "documents", PRIMARY_ROLES);
-  const badge = docStatusLabel(doc.status);
   const canSet = (familyCanSee: boolean, graceCanUse: boolean) =>
     owner !== undefined && canSetDocumentSwitches(vault, doc.docId, familyCanSee, graceCanUse, owner);
   const set = (familyCanSee: boolean, graceCanUse: boolean) =>
     void run((shell) => shell.setDocumentSwitches({ docId: doc.docId, familyCanSee, graceCanUse }));
+  const badge = docStatusBadge(doc.status);
 
   return (
     <li className="flex flex-col gap-2 rounded-row border border-border bg-card px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-control font-bold text-foreground">{doc.docId}</span>
+        <span className="text-control font-bold text-foreground">{formatDocumentTitle(doc.docId)}</span>
         <SignalBadge tone={badge.tone} size="sm">
           {badge.label}
         </SignalBadge>

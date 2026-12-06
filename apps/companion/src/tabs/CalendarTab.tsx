@@ -3,8 +3,6 @@ import {
   Alert,
   Avatar,
   Button,
-  CalendarMonth,
-  CalendarWeekStrip,
   Checkbox,
   Dialog,
   DialogActions,
@@ -15,13 +13,23 @@ import {
   Panel,
   SegmentedControl,
   SignalBadge,
-  Textarea,
-  type CalendarMonthDay,
-  type CalendarWeekDay,
   type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { Bell, CalendarCheck2, Car, CheckCircle2, ChevronDown, ChevronUp, MapPin, Plus, Trash2 } from "lucide-react";
+import {
+  CalendarCheck2,
+  Car,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  MapPin,
+  Pill,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import type { GettingThere, Recurrence, ReminderCategory } from "../../gen/app__calendar.ts";
 import { companionMayStart } from "../../gen/companion__servicesHub.ts";
@@ -52,6 +60,7 @@ import {
 import { NotConnected } from "../NotConnected.tsx";
 import {
   useActionFeedback,
+  useCalendarMeta,
   useCalendarSelector,
   useCareCircleSelector,
   useRidesSelector,
@@ -88,29 +97,23 @@ const REMINDER_REPEAT_OPTIONS: SegmentedOption[] = [
   { value: "Once", label: "Once" },
 ];
 
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
+const CALENDAR_VIEW_OPTIONS: SegmentedOption[] = [
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
 ];
+
+const DELETE_REASON_PRESETS = [
+  "Rescheduled with clinic",
+  "No longer needed",
+  "Added by mistake",
+  "Other",
+] as const;
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 
 const selectCalendarMain = (calendar: SharedCalendar) => calendar;
 const selectRides = (rides: Rides) => rides;
 const selectCircle = (circle: CareCircle) => circle;
-
-function toDateKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
 
 function parseTimeInput(raw: string): number | undefined {
   const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
@@ -121,52 +124,15 @@ function parseTimeInput(raw: string): number | undefined {
   return hours * 60 + minutes;
 }
 
-function buildWeekDays(anchor: Date, selectedKey: string, todayKey: string, hasEventToday: boolean): CalendarWeekDay[] {
-  const mondayOffset = (anchor.getDay() + 6) % 7;
-  const monday = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - mondayOffset);
-  return Array.from({ length: 7 }, (_, index) => {
-    const current = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index);
-    const key = toDateKey(current);
-    return {
-      key,
-      weekday: WEEKDAYS[index] ?? "Mon",
-      day: String(current.getDate()),
-      month: MONTH_NAMES[current.getMonth()],
-      today: key === todayKey,
-      selected: key === selectedKey,
-      busy: hasEventToday && key === todayKey,
-    };
-  });
-}
-
-function buildMonthDays(anchor: Date, selectedKey: string, todayKey: string, eventTitle: string): CalendarMonthDay[] {
-  const firstOfMonth = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
-  const startOffset = (firstOfMonth.getDay() + 6) % 7;
-  const gridStart = new Date(anchor.getFullYear(), anchor.getMonth(), 1 - startOffset);
-  return Array.from({ length: 35 }, (_, index) => {
-    const current = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + index);
-    const key = toDateKey(current);
-    return {
-      key,
-      day: String(current.getDate()),
-      month: MONTH_NAMES[current.getMonth()],
-      outside: current.getMonth() !== anchor.getMonth(),
-      today: key === todayKey,
-      selected: key === selectedKey,
-      event: key === todayKey && eventTitle !== "" ? eventTitle : undefined,
-    };
-  });
-}
-
 function receiptLabel(receipt: GraceReceipt, receiptAtMin: number, seniorLabel: string): string {
-  const atSuffix = receiptAtMin > 0 ? ` · ${formatMinuteOfDay(receiptAtMin)}` : "";
+  const timeSuffix = receiptAtMin > 0 ? ` · ${formatMinuteOfDay(receiptAtMin)}` : "";
   switch (receipt) {
     case "SheSawIt":
-      return `${seniorLabel} saw it${atSuffix}`;
+      return `${seniorLabel} saw it${timeSuffix}`;
     case "GraceWillTell":
       return `Grace will tell ${seniorLabel}`;
     case "SheTookItOff":
-      return `${seniorLabel} took it off${atSuffix}`;
+      return `${seniorLabel} took it off${timeSuffix}`;
     case "ReceiptNone":
       return "On calendar only";
   }
@@ -233,6 +199,25 @@ function gettingThereLabel(shown: GettingThereShown, pickupMin?: number): string
   }
 }
 
+function formatDateIso(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function addDays(base: Date, delta: number): Date {
+  const next = new Date(base.getTime());
+  next.setDate(next.getDate() + delta);
+  return next;
+}
+
+function startOfWeekMonday(date: Date): Date {
+  const day = date.getDay();
+  const offset = day === 0 ? -6 : 1 - day;
+  return addDays(date, offset);
+}
+
 function GettingThereRow({
   calendar,
   rides,
@@ -244,7 +229,7 @@ function GettingThereRow({
   readonly author: CalendarRole | undefined;
   readonly eventWhenMin: number | undefined;
 }) {
-  const { error, run } = useActionFeedback();
+  const { error, busy, run } = useActionFeedback();
   if (calendar.phase !== "ActiveEvent" || calendar.kind === "Reminder") return null;
 
   const eventRef = calendar.title;
@@ -279,7 +264,7 @@ function GettingThereRow({
               key={way}
               variant={calendar.gettingThere === way ? "prominent" : "outline"}
               size="sm"
-              disabled={!canSetGettingThere(calendar, way, false, author)}
+              disabled={busy || !canSetGettingThere(calendar, way, false, author)}
               className="min-h-11 rounded-full"
               onClick={() => void run((shell) => shell.setGettingThere(way, eventRef))}
             >
@@ -294,6 +279,8 @@ function GettingThereRow({
           <Button
             variant="prominent"
             size="sm"
+            loading={busy}
+            disabled={busy}
             className="min-h-11 rounded-full font-bold"
             onClick={() =>
               void run((shell) =>
@@ -314,6 +301,7 @@ function GettingThereRow({
           <Button
             variant="outline"
             size="sm"
+            disabled={busy}
             className="min-h-11 rounded-full border-destructive/35 text-destructive"
             onClick={() => void run((shell) => shell.cancelRide(linkedRide.id))}
           >
@@ -329,18 +317,21 @@ function SharedEventComposer({
   calendar,
   author,
   seniorLabel,
+  defaultDate,
   onSaved,
 }: {
   readonly calendar: SharedCalendar;
   readonly author: CalendarRole;
   readonly seniorLabel: string;
+  readonly defaultDate: string;
   readonly onSaved: () => void;
 }) {
-  const { error, run } = useActionFeedback();
+  const { error, busy, run } = useActionFeedback();
   const [eventKind, setEventKind] = useState<EventKind>("Appointment");
   const [title, setTitle] = useState("");
-  const [timeText, setTimeText] = useState("10:00");
   const [place, setPlace] = useState("");
+  const [eventDate, setEventDate] = useState(defaultDate);
+  const [eventTime, setEventTime] = useState("10:00");
   const [way, setWay] = useState<GettingThere>("NotChosen");
   const [category, setCategory] = useState<ReminderCategory>("Medicine");
   const [repeats, setRepeats] = useState<Recurrence>("Daily");
@@ -348,11 +339,13 @@ function SharedEventComposer({
   const [graceTells, setGraceTells] = useState(true);
 
   const selectedDays = repeats === "OnDays" ? days : [];
-  const parsedWhenMin = parseTimeInput(timeText);
+  const parsedWhenMin = parseTimeInput(eventTime);
   const canCreate =
-    eventKind === "Reminder"
-      ? canCreateReminder(calendar, title.trim(), category, repeats, selectedDays, graceTells, author)
-      : canCreateSharedEvent(calendar, eventKind, title.trim(), place.trim(), way, graceTells, author);
+    calendar.phase !== "NoEvent"
+      ? title.trim() !== ""
+      : eventKind === "Reminder"
+        ? canCreateReminder(calendar, title.trim(), category, repeats, selectedDays, graceTells, author)
+        : canCreateSharedEvent(calendar, eventKind, title.trim(), place.trim(), way, graceTells, author);
 
   const toggleDay = (dayIndex: number) => {
     setDays((prev) =>
@@ -389,15 +382,27 @@ function SharedEventComposer({
         />
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="cal-event-time">Time</Label>
-        <Input
-          id="cal-event-time"
-          type="time"
-          value={timeText}
-          onChange={(event) => setTimeText(event.currentTarget.value)}
-          className="h-12 text-detail"
-        />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="cal-event-date">Date</Label>
+          <Input
+            id="cal-event-date"
+            type="date"
+            value={eventDate}
+            onChange={(event) => setEventDate(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="cal-event-time">Time</Label>
+          <Input
+            id="cal-event-time"
+            type="time"
+            value={eventTime}
+            onChange={(event) => setEventTime(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
       </div>
 
       {eventKind === "Reminder" ? (
@@ -479,7 +484,8 @@ function SharedEventComposer({
       <Button
         variant="prominent"
         size="md"
-        disabled={!canCreate}
+        loading={busy}
+        disabled={busy || !canCreate}
         className="min-h-12 rounded-full text-control font-bold"
         onClick={() => {
           void run((shell) =>
@@ -493,6 +499,8 @@ function SharedEventComposer({
               category,
               repeats,
               days: selectedDays,
+              date: eventDate,
+              time: eventTime,
             }),
           ).then((exit) => {
             if (Exit.isSuccess(exit)) {
@@ -509,33 +517,236 @@ function SharedEventComposer({
   );
 }
 
+function CalendarRangeHeader({
+  viewMode,
+  onViewModeChange,
+  anchorDate,
+  onAnchorChange,
+  selectedIso,
+  onSelectIso,
+}: {
+  readonly viewMode: "week" | "month";
+  readonly onViewModeChange: (next: "week" | "month") => void;
+  readonly anchorDate: Date;
+  readonly onAnchorChange: (next: Date) => void;
+  readonly selectedIso: string;
+  readonly onSelectIso: (iso: string) => void;
+}) {
+  const weekStart = startOfWeekMonday(anchorDate);
+  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+  const monthTitle = anchorDate.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const daysInMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0).getDate();
+  const monthDays = Array.from(
+    { length: daysInMonth },
+    (_, idx) => new Date(anchorDate.getFullYear(), anchorDate.getMonth(), idx + 1),
+  );
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={viewMode === "month" ? "Previous month" : "Previous week"}
+            className="min-h-11 min-w-11 rounded-full"
+            onClick={() =>
+              onAnchorChange(
+                viewMode === "month"
+                  ? new Date(anchorDate.getFullYear(), anchorDate.getMonth() - 1, 1)
+                  : addDays(anchorDate, -7),
+              )
+            }
+          >
+            <ChevronLeft aria-hidden size={16} />
+          </Button>
+          <span className="px-2 text-control font-bold text-foreground">{monthTitle}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={viewMode === "month" ? "Next month" : "Next week"}
+            className="min-h-11 min-w-11 rounded-full"
+            onClick={() =>
+              onAnchorChange(
+                viewMode === "month"
+                  ? new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 1)
+                  : addDays(anchorDate, 7),
+              )
+            }
+          >
+            <ChevronRight aria-hidden size={16} />
+          </Button>
+        </div>
+        <SegmentedControl
+          aria-label="Calendar range"
+          size="sm"
+          value={viewMode}
+          onValueChange={(next) => {
+            if (next === "week" || next === "month") onViewModeChange(next);
+          }}
+          options={CALENDAR_VIEW_OPTIONS}
+        />
+      </div>
+
+      <div
+        role="group"
+        aria-label={viewMode === "month" ? "Month days" : "Week days"}
+        className="grid grid-cols-7 gap-1"
+      >
+        {(viewMode === "month" ? monthDays : weekDays).map((day) => {
+          const iso = formatDateIso(day);
+          const selected = iso === selectedIso;
+          return (
+            <button
+              key={iso}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => onSelectIso(iso)}
+              className={`flex min-h-11 cursor-pointer flex-col items-center justify-center rounded-tile border text-detail font-semibold ${
+                selected
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-panel text-foreground"
+              }`}
+            >
+              {viewMode === "week" ? (
+                <span className="text-mark">{WEEKDAYS[(day.getDay() + 6) % 7]}</span>
+              ) : null}
+              <span>{day.getDate()}</span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function CalendarDeleteConfirmDialog({
+  open,
+  onOpenChange,
+  linkedRideId,
+  needsDeleteReason,
+  selectedPreset,
+  onSelectPreset,
+  customReason,
+  onCustomReasonChange,
+  canConfirmDelete,
+  busy,
+  onConfirm,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly linkedRideId: string;
+  readonly needsDeleteReason: boolean;
+  readonly selectedPreset: string;
+  readonly onSelectPreset: (preset: string) => void;
+  readonly customReason: string;
+  readonly onCustomReasonChange: (value: string) => void;
+  readonly canConfirmDelete: boolean;
+  readonly busy: boolean;
+  readonly onConfirm: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent closeLabel="Close delete dialog">
+        <DialogTitle>Remove Shared Event</DialogTitle>
+        {linkedRideId !== "" ? (
+          <Alert variant="caution">
+            A ride is linked to this event. Cancel the linked ride too so a driver isn&rsquo;t dispatched.
+          </Alert>
+        ) : null}
+        {needsDeleteReason ? (
+          <>
+            <p className="m-0 text-detail text-muted-foreground">
+              Choose a reason so family knows why this changed.
+            </p>
+            <div role="radiogroup" aria-label="Reason for removal" className="flex flex-col gap-2">
+              {DELETE_REASON_PRESETS.map((preset) => (
+                <label
+                  key={preset}
+                  className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile border border-border bg-panel px-3.5 py-2 text-detail font-semibold text-foreground"
+                >
+                  <Input
+                    type="radio"
+                    name="cal-delete-reason"
+                    value={preset}
+                    checked={selectedPreset === preset}
+                    onChange={() => onSelectPreset(preset)}
+                    className="h-5 w-5 shrink-0 p-0"
+                  />
+                  <span>{preset}</span>
+                </label>
+              ))}
+            </div>
+            {selectedPreset === "Other" ? (
+              <div className="mt-2 flex flex-col gap-1.5">
+                <Label htmlFor="cal-delete-reason-other">Other reason</Label>
+                <Input
+                  id="cal-delete-reason-other"
+                  placeholder="Clinic moved visit to Friday"
+                  value={customReason}
+                  onChange={(event) => onCustomReasonChange(event.currentTarget.value)}
+                  className="h-12 text-detail"
+                />
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        <DialogActions>
+          <Button
+            variant="destructive"
+            size="md"
+            loading={busy}
+            disabled={busy || (needsDeleteReason && !canConfirmDelete)}
+            className="min-h-12 rounded-full text-control font-bold"
+            onClick={onConfirm}
+          >
+            Confirm Delete
+          </Button>
+          <Button
+            variant="outline"
+            size="md"
+            className="min-h-12 rounded-full"
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </Button>
+        </DialogActions>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function CalendarTab() {
   const session = useSession();
   const calendar = useCalendarSelector(selectCalendarMain);
+  const calendarMeta = useCalendarMeta();
   const rides = useRidesSelector(selectRides);
   const circle = useCareCircleSelector(selectCircle);
   const uiMeta = useUiMetaState();
   const seniorLabel = useSeniorLabel();
-  const { error, run } = useActionFeedback();
+  const { error, busy, run } = useActionFeedback();
 
-  const [today] = useState(() => new Date());
-  const todayKey = toDateKey(today);
-  const [selectedDayKey, setSelectedDayKey] = useState(todayKey);
-  const [monthOpen, setMonthOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"week" | "month">("week");
+  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
+  const [selectedIso, setSelectedIso] = useState<string>(() => formatDateIso(new Date()));
   const [composerOpen, setComposerOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [deleteReason, setDeleteReason] = useState("");
+  const [selectedPreset, setSelectedPreset] = useState<string>("");
+  const [customReason, setCustomReason] = useState("");
 
   const author = roleIn(session, "calendar", EDITOR_ROLES);
   const needsDeleteReason = calendar.phase === "ActiveEvent" && calendar.author !== author;
-  const canConfirmDelete = author !== undefined && canDeleteSharedEvent(calendar, deleteReason.trim(), author);
+  const linkedRideId = calendar.phase === "ActiveEvent" ? rideForEvent(rides, calendar.title) : "";
+  const effectiveReason = selectedPreset === "Other" ? customReason.trim() : selectedPreset.trim();
+  const canConfirmDelete = author !== undefined && canDeleteSharedEvent(calendar, effectiveReason, author);
   const canToggleGraceTells =
     author !== undefined && canSetGraceTells(calendar, !calendar.graceTells, author);
 
   const handleDeleteClick = () => {
-    if (needsDeleteReason) {
-      setDeleteReason("");
+    if (needsDeleteReason || linkedRideId !== "") {
+      setSelectedPreset("");
+      setCustomReason("");
       setDeleteDialogOpen(true);
       return;
     }
@@ -545,24 +756,23 @@ export function CalendarTab() {
   if (!areaConnected(session, "calendar")) {
     return (
       <div data-companion-tab="calendar" className="flex flex-col gap-4">
+        <h1 className="m-0 text-title-sm font-bold text-foreground">Calendar</h1>
         <NotConnected />
       </div>
     );
   }
 
-  const activeRemindersCount = calendar.phase === "ActiveEvent" && calendar.kind === "Reminder" ? 1 : 0;
-  const activeAppointmentsCount = calendar.phase === "ActiveEvent" && calendar.kind !== "Reminder" ? 1 : 0;
-  const hasReminderSummaryRow = reminderRowsForDay(activeRemindersCount) === 1;
-  const totalDayRows = dayRows(activeRemindersCount, activeAppointmentsCount);
+  const reminderItems = [
+    ...(calendar.phase === "ActiveEvent" && calendar.kind === "Reminder" ? [{ id: "active-rem", title: calendar.title, time: calendarMeta.activeTime }] : []),
+    ...calendarMeta.extraEvents.filter((item) => item.kind === "Reminder"),
+  ];
+
+  const appointmentItems = calendarMeta.extraEvents.filter((item) => item.kind !== "Reminder");
+  const activeAppointmentsCount =
+    (calendar.phase === "ActiveEvent" && calendar.kind !== "Reminder" ? 1 : 0) + appointmentItems.length;
+  const hasReminderSummaryRow = reminderRowsForDay(reminderItems.length) === 1;
+  const totalDayRows = dayRows(reminderItems.length, activeAppointmentsCount);
   const activeAuthor = authorProfile(circle, calendar.author, seniorLabel);
-  const monthHeading = `${MONTH_NAMES[today.getMonth()] ?? "Month"} ${today.getFullYear()}`;
-  const weekDays = buildWeekDays(today, selectedDayKey, todayKey, calendar.phase === "ActiveEvent");
-  const monthDays = buildMonthDays(
-    today,
-    selectedDayKey,
-    todayKey,
-    calendar.phase === "ActiveEvent" ? calendar.title : "",
-  );
 
   return (
     <div data-companion-tab="calendar" className="flex flex-col gap-4">
@@ -570,58 +780,53 @@ export function CalendarTab() {
 
       <section aria-label="Schedule" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="m-0 text-body font-bold text-foreground">Shared Schedule</h2>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="min-h-11 rounded-full font-bold"
-              onClick={() => setMonthOpen((open) => !open)}
-            >
-              {monthHeading}
-              {monthOpen ? <ChevronUp aria-hidden size={15} /> : <ChevronDown aria-hidden size={15} />}
-            </Button>
-          </div>
-          {calendar.phase === "NoEvent" && author !== undefined ? (
+          <h1 className="m-0 text-title-sm font-bold text-foreground">Shared Schedule</h1>
+          {author !== undefined ? (
             <Button
               variant={composerOpen ? "outline" : "prominent"}
               size="sm"
               className="min-h-11 rounded-full"
               onClick={() => setComposerOpen((open) => !open)}
             >
-              <Plus aria-hidden size={16} />
+              {composerOpen ? <X aria-hidden size={16} /> : <Plus aria-hidden size={16} />}
               {composerOpen ? "Close" : "Add Event"}
             </Button>
           ) : null}
         </div>
 
-        {monthOpen ? (
-          <CalendarMonth weekdays={WEEKDAYS} days={monthDays} onSelect={setSelectedDayKey} />
-        ) : (
-          <CalendarWeekStrip days={weekDays} onSelect={setSelectedDayKey} />
-        )}
+        <CalendarRangeHeader
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          anchorDate={anchorDate}
+          onAnchorChange={setAnchorDate}
+          selectedIso={selectedIso}
+          onSelectIso={setSelectedIso}
+        />
 
-        {calendar.phase === "NoEvent" && author !== undefined && composerOpen ? (
+        {author !== undefined && composerOpen ? (
           <SharedEventComposer
             calendar={calendar}
             author={author}
             seniorLabel={seniorLabel}
+            defaultDate={selectedIso}
             onSaved={() => setComposerOpen(false)}
           />
         ) : null}
 
+        {hasReminderSummaryRow ? (
+          <div className="flex items-center justify-between gap-2 rounded-row border border-border bg-surface-subtle px-4 py-3">
+            <span className="flex items-center gap-2 text-control font-bold text-foreground">
+              <Pill aria-hidden size={16} />
+              Reminders ({reminderItems.length})
+            </span>
+            <span className="text-detail text-muted-foreground">
+              {reminderItems.map((item) => item.title).join(", ")}
+            </span>
+          </div>
+        ) : null}
+
         {calendar.phase === "ActiveEvent" ? (
           <div className="flex flex-col gap-2.5" data-day-rows={totalDayRows}>
-            {hasReminderSummaryRow ? (
-              <div className="flex items-center justify-between rounded-row border border-border bg-surface-subtle px-4 py-2.5">
-                <span className="flex items-center gap-2 text-detail font-bold text-foreground">
-                  <Bell aria-hidden size={15} />
-                  Reminders ({activeRemindersCount})
-                </span>
-                <span className="text-detail text-muted-foreground">{calendar.title}</span>
-              </div>
-            ) : null}
-
             <div className="flex flex-col gap-2.5 rounded-row border border-border bg-panel px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-col gap-0.5">
@@ -634,7 +839,11 @@ export function CalendarTab() {
                   >
                     {calendar.title}
                   </span>
-                  {uiMeta.calendarEventWhenMin !== undefined ? (
+                  {calendarMeta.activeDate || calendarMeta.activeTime ? (
+                    <span className="text-detail text-muted-foreground tabular-nums">
+                      {[calendarMeta.activeDate, calendarMeta.activeTime].filter(Boolean).join(" · ")}
+                    </span>
+                  ) : uiMeta.calendarEventWhenMin !== undefined ? (
                     <span className="text-detail text-muted-foreground">
                       {formatMinuteOfDay(uiMeta.calendarEventWhenMin)}
                     </span>
@@ -678,6 +887,7 @@ export function CalendarTab() {
                   <Button
                     variant="outline"
                     size="sm"
+                    disabled={busy}
                     className="min-h-11 rounded-full border-destructive/35 text-destructive"
                     onClick={handleDeleteClick}
                   >
@@ -688,8 +898,46 @@ export function CalendarTab() {
               </div>
             </div>
           </div>
-        ) : calendar.phase === "NoEvent" ? (
+        ) : appointmentItems.length === 0 && reminderItems.length === 0 && calendar.phase === "NoEvent" ? (
           <Alert variant="info">No shared events yet.</Alert>
+        ) : null}
+
+        {appointmentItems.length > 0 ? (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {appointmentItems.map((item) => (
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-panel px-4 py-3"
+              >
+                <div className="flex flex-col gap-0.5">
+                  <span
+                    className={
+                      item.kind === "FamilyVisit"
+                        ? "text-control font-bold text-visit"
+                        : "text-control font-bold text-foreground"
+                    }
+                  >
+                    {item.title}
+                  </span>
+                  <span className="text-detail text-muted-foreground">
+                    {[item.date, item.time, item.place].filter(Boolean).join(" · ")}
+                  </span>
+                </div>
+                {author !== undefined ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Remove ${item.title}`}
+                    className="min-h-11 rounded-full border-destructive/35 text-destructive"
+                    onClick={() => void run((shell) => shell.removeExtraCalendarEvent(item.id))}
+                  >
+                    <Trash2 aria-hidden size={15} />
+                    Remove
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
         ) : null}
 
         {calendar.phase === "DeletedEvent" ? (
@@ -733,46 +981,23 @@ export function CalendarTab() {
         ) : null}
       </section>
 
-      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <DialogContent closeLabel="Close delete dialog">
-          <DialogTitle>Remove Shared Event</DialogTitle>
-          <p className="m-0 text-detail text-muted-foreground">
-            Add a short note so family knows why this changed.
-          </p>
-          <div className="mt-2 flex flex-col gap-2">
-            <Label htmlFor="cal-delete-reason">Reason for removal</Label>
-            <Textarea
-              id="cal-delete-reason"
-              placeholder="Rescheduled with clinic"
-              value={deleteReason}
-              onChange={(event) => setDeleteReason(event.currentTarget.value)}
-            />
-          </div>
-          <DialogActions>
-            <Button
-              variant="destructive"
-              size="md"
-              disabled={!canConfirmDelete}
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={() => {
-                void run((shell) => shell.deleteCalendarEvent(deleteReason)).then((exit) => {
-                  if (Exit.isSuccess(exit)) setDeleteDialogOpen(false);
-                });
-              }}
-            >
-              Confirm Delete
-            </Button>
-            <Button
-              variant="outline"
-              size="md"
-              className="min-h-12 rounded-full"
-              onClick={() => setDeleteDialogOpen(false)}
-            >
-              Cancel
-            </Button>
-          </DialogActions>
-        </DialogContent>
-      </Dialog>
+      <CalendarDeleteConfirmDialog
+        open={deleteDialogOpen}
+        onOpenChange={setDeleteDialogOpen}
+        linkedRideId={linkedRideId}
+        needsDeleteReason={needsDeleteReason}
+        selectedPreset={selectedPreset}
+        onSelectPreset={setSelectedPreset}
+        customReason={customReason}
+        onCustomReasonChange={setCustomReason}
+        canConfirmDelete={canConfirmDelete}
+        busy={busy}
+        onConfirm={() => {
+          void run((shell) => shell.deleteCalendarEvent(needsDeleteReason ? effectiveReason : "")).then((exit) => {
+            if (Exit.isSuccess(exit)) setDeleteDialogOpen(false);
+          });
+        }}
+      />
     </div>
   );
 }

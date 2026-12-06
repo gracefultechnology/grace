@@ -940,7 +940,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
         try Effect.ignore(timeout(tryPromise(() => armRemoteStop({ active: false })), wakeShutdownTimeout))
         nativeRemoteStop = false
       }
-      try Effect.ignore(timeout(tryPromise(() => wake.configure({ generation: null })), wakeShutdownTimeout))
+      try Effect.ignore(timeout(runNativeCall(graceWakeConfigureCall.instance, nativePlatformFor(graceWakeConfigureCall.instance), () => tryPromise(() => wake.configure({ generation: null }))), wakeShutdownTimeout))
     })
     try fork.scoped Effect.ignore(Stream.runForEach(wakeUpdates(wake, workspace, care, resetWake), (update) => opening.withPermits(1)(effect {
       if (update.kind === "status") try updateWakeStatus(update.value)

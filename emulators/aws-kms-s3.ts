@@ -2,11 +2,11 @@ import {
   asNumber,
   asRecord,
   asString,
-  bearerToken,
   createEmulatorServer,
   sendBytes,
   sendJson,
   type EmulatorOptions,
+  type ParsedRequest,
   type RunningEmulator,
 } from "vibestack/emulate";
 import { SEED_PHASE2 } from "./seed-data.ts";
@@ -35,7 +35,188 @@ export interface AwsKmsS3EmulatorState {
 }
 
 export interface AwsKmsS3EmulatorOptions extends EmulatorOptions {
-  readonly requireAuth?: boolean;
+  readonly requireSigV4?: boolean;
+}
+
+const SIGV4_AUTH_PATTERN =
+  /^AWS4-HMAC-SHA256\s+Credential=[^/,\s]+\/\d{8}\/[^/,\s]+\/(?:kms|s3)\/aws4_request,\s*SignedHeaders=[^,\s]+,\s*Signature=[0-9a-f]{64}$/;
+const AMZ_DATE_PATTERN = /^\d{8}T\d{6}Z$/;
+const ALLOWED_SCHEDULE_DELETION_KEYS = new Set(["KeyId", "PendingWindowInDays"]);
+
+function hasValidSigV4(req: ParsedRequest): boolean {
+  const auth = typeof req.headers.authorization === "string" ? req.headers.authorization.trim() : "";
+  const amzDate = typeof req.headers["x-amz-date"] === "string" ? req.headers["x-amz-date"].trim() : "";
+  return SIGV4_AUTH_PATTERN.test(auth) && AMZ_DATE_PATTERN.test(amzDate);
+}
+
+const XML_ESCAPES: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&apos;",
+};
+
+function escapeXml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => XML_ESCAPES[ch] ?? ch);
+}
+
+function parseDeleteKeys(xml: string): string[] {
+  const keys: string[] = [];
+  const pattern = /<Key>([^<]+)<\/Key>/g;
+  for (let match = pattern.exec(xml); match !== null; match = pattern.exec(xml)) {
+    const raw = match[1]?.trim();
+    if (raw) {
+      keys.push(
+        raw
+          .replaceAll("&lt;", "<")
+          .replaceAll("&gt;", ">")
+          .replaceAll("&quot;", '"')
+          .replaceAll("&apos;", "'")
+          .replaceAll("&amp;", "&"),
+      );
+    }
+  }
+  return keys;
+}
+
+function sendS3Xml(
+  res: Parameters<typeof sendBytes>[0],
+  status: number,
+  xml: string,
+): void {
+  sendBytes(res, status, Buffer.from(xml, "utf8"), "application/xml");
+}
+
+function handleKmsRequest(
+  req: ParsedRequest,
+  res: Parameters<typeof sendJson>[0],
+  state: AwsKmsS3EmulatorState,
+  amzTarget: string,
+): void {
+  state.kmsRequests += 1;
+  const body = asRecord(req.body);
+  if (amzTarget === "TrentService.ScheduleKeyDeletion") {
+    if (!body) {
+      sendJson(res, 400, { __type: "SerializationException", message: "Request body must be a JSON object" });
+      return;
+    }
+    for (const key of Object.keys(body)) {
+      if (!ALLOWED_SCHEDULE_DELETION_KEYS.has(key)) {
+        sendJson(res, 400, { __type: "SerializationException", message: `Unknown field: ${key}` });
+        return;
+      }
+    }
+    const keyId = asString(body.KeyId);
+    if (!keyId) {
+      sendJson(res, 400, { __type: "ValidationException", message: "KeyId is required" });
+      return;
+    }
+    const pendingDays = asNumber(body.PendingWindowInDays) ?? 7;
+    if (!Number.isInteger(pendingDays) || pendingDays < 7 || pendingDays > 30) {
+      sendJson(res, 400, { __type: "ValidationException", message: "PendingWindowInDays must be between 7 and 30" });
+      return;
+    }
+    const deletionDate = new Date(1764000000000 + pendingDays * 86_400_000).toISOString();
+    state.keys[keyId] = {
+      keyId,
+      keyState: "PendingDeletion",
+      pendingWindowInDays: pendingDays,
+      deletionDate,
+    };
+    sendJson(res, 200, {
+      KeyId: keyId,
+      KeyState: "PendingDeletion",
+      PendingWindowInDays: pendingDays,
+      DeletionDate: deletionDate,
+    });
+    return;
+  }
+  if (amzTarget === "TrentService.DescribeKey") {
+    const keyId = asString(body?.KeyId) ?? "";
+    const existing = state.keys[keyId] ?? { keyId, keyState: "Enabled" as const };
+    sendJson(res, 200, { KeyMetadata: existing });
+    return;
+  }
+  if (amzTarget === "TrentService.CreateKey") {
+    const keyId = asString(body?.KeyId) ?? `arn:aws:kms:us-east-1:000000000000:key/hdek-${String(state.kmsRequests)}`;
+    const created: KmsKeyState = { keyId, keyState: "Enabled" };
+    state.keys[keyId] = created;
+    sendJson(res, 200, { KeyMetadata: created });
+    return;
+  }
+  sendJson(res, 400, { __type: "InvalidAction", message: `Unsupported KMS target: ${amzTarget}` });
+}
+
+function handleS3BucketOperations(
+  req: ParsedRequest,
+  res: Parameters<typeof sendBytes>[0],
+  state: AwsKmsS3EmulatorState,
+  bucket: string,
+): boolean {
+  if (req.method === "GET" && req.query["list-type"] === "2") {
+    state.s3Requests += 1;
+    const prefix = req.query.prefix ?? "";
+    const maxKeysRaw = req.query["max-keys"] ? Number(req.query["max-keys"]) : 1000;
+    const maxKeys = Number.isInteger(maxKeysRaw) && maxKeysRaw > 0 ? Math.min(maxKeysRaw, 1000) : 1000;
+    const startIndex = req.query["continuation-token"] ? Number(req.query["continuation-token"]) : 0;
+    const offset = Number.isInteger(startIndex) && startIndex >= 0 ? startIndex : 0;
+    const bucketPrefix = `${bucket}/`;
+    const matching = Object.entries(state.objects)
+      .filter(([fullKey]) => fullKey.startsWith(bucketPrefix))
+      .map(([fullKey, b64]) => ({ key: fullKey.slice(bucketPrefix.length), size: Buffer.from(b64, "base64").byteLength }))
+      .filter((item) => item.key.startsWith(prefix))
+      .sort((a, b) => a.key.localeCompare(b.key));
+    const page = matching.slice(offset, offset + maxKeys);
+    const isTruncated = offset + page.length < matching.length;
+    const nextTokenXml = isTruncated ? `<NextContinuationToken>${String(offset + page.length)}</NextContinuationToken>` : "";
+    const contentsXml = page
+      .map(
+        (item) =>
+          `<Contents><Key>${escapeXml(item.key)}</Key><LastModified>2026-12-05T00:00:00.000Z</LastModified><ETag>"emu-${String(item.size)}"</ETag><Size>${String(item.size)}</Size><StorageClass>STANDARD</StorageClass></Contents>`,
+      )
+      .join("");
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` +
+      `<Name>${escapeXml(bucket)}</Name>` +
+      `<Prefix>${escapeXml(prefix)}</Prefix>` +
+      `<KeyCount>${String(page.length)}</KeyCount>` +
+      `<MaxKeys>${String(maxKeys)}</MaxKeys>` +
+      `<IsTruncated>${isTruncated ? "true" : "false"}</IsTruncated>` +
+      nextTokenXml +
+      contentsXml +
+      `</ListBucketResult>`;
+    sendS3Xml(res, 200, xml);
+    return true;
+  }
+
+  if (req.method === "POST" && req.url.searchParams.has("delete")) {
+    state.s3Requests += 1;
+    const keys = parseDeleteKeys(req.rawBody);
+    const deletedXml: string[] = [];
+    const householdsTouched = new Set<string>();
+    for (const objectKey of keys) {
+      const fullKey = `${bucket}/${objectKey}`;
+      if (isObjectWormLocked(state.objectMeta[fullKey])) continue;
+      delete state.objects[fullKey];
+      delete state.objectMeta[fullKey];
+      deletedXml.push(`<Deleted><Key>${escapeXml(objectKey)}</Key></Deleted>`);
+      const hhMatch = /^households\/([^/]+)\//.exec(objectKey);
+      if (hhMatch?.[1]) householdsTouched.add(hhMatch[1]);
+    }
+    for (const householdId of householdsTouched) {
+      state.purgedHouseholds[householdId] = (state.purgedHouseholds[householdId] ?? 0) + 1;
+    }
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` +
+      deletedXml.join("") +
+      `</DeleteResult>`;
+    sendS3Xml(res, 200, xml);
+    return true;
+  }
+  return false;
 }
 
 function isObjectWormLocked(meta: S3ObjectMeta | undefined): boolean {
@@ -49,7 +230,7 @@ function isObjectWormLocked(meta: S3ObjectMeta | undefined): boolean {
 export async function createAwsKmsS3Emulator(
   options: AwsKmsS3EmulatorOptions = {},
 ): Promise<RunningEmulator<AwsKmsS3EmulatorState>> {
-  const requireAuth = options.requireAuth ?? false;
+  const requireSigV4 = options.requireSigV4 ?? true;
 
   return createEmulatorServer<AwsKmsS3EmulatorState>({
     options,
@@ -83,81 +264,57 @@ export async function createAwsKmsS3Emulator(
       };
     },
     onRequest: (req, res, ctx) => {
-      if (requireAuth && !bearerToken(req.headers)) {
-        sendJson(res, 401, { error: "unauthorized" });
-        return;
-      }
       const state = ctx.getState();
       const amzTargetHeader = req.headers["x-amz-target"];
       const amzTarget = typeof amzTargetHeader === "string" ? amzTargetHeader : undefined;
 
-      if (req.method === "POST" && req.pathname === "/" && amzTarget) {
-        state.kmsRequests += 1;
-        const body = asRecord(req.body);
-        if (amzTarget === "TrentService.ScheduleKeyDeletion") {
-          const keyId = asString(body?.KeyId);
-          if (!keyId) {
-            sendJson(res, 400, { __type: "ValidationException", message: "KeyId is required" });
-            return;
-          }
-          const pendingDays = asNumber(body?.PendingWindowInDays) ?? 7;
-          const householdId = asString(body?.householdId);
-          const deletionDate = new Date(1764000000000 + pendingDays * 86_400_000).toISOString();
-          state.keys[keyId] = {
-            keyId,
-            ...(householdId ? { householdId } : {}),
-            keyState: "PendingDeletion",
-            pendingWindowInDays: pendingDays,
-            deletionDate,
-          };
-          sendJson(res, 200, {
-            KeyId: keyId,
-            KeyState: "PendingDeletion",
-            PendingWindowInDays: pendingDays,
-            DeletionDate: deletionDate,
+      if (requireSigV4 && !hasValidSigV4(req)) {
+        if (amzTarget) {
+          sendJson(res, 403, {
+            __type: "InvalidSignatureException",
+            message: "AWS SigV4 Authorization and X-Amz-Date headers are required",
           });
-          return;
+        } else {
+          sendS3Xml(
+            res,
+            403,
+            `<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code><Message>AWS SigV4 Authorization and X-Amz-Date headers are required</Message></Error>`,
+          );
         }
-        if (amzTarget === "TrentService.DescribeKey") {
-          const keyId = asString(body?.KeyId) ?? "";
-          const existing = state.keys[keyId] ?? { keyId, keyState: "Enabled" as const };
-          sendJson(res, 200, { KeyMetadata: existing });
-          return;
-        }
-        if (amzTarget === "TrentService.CreateKey") {
-          const keyId = asString(body?.KeyId) ?? `arn:aws:kms:us-east-1:000000000000:key/hdek-${String(state.kmsRequests)}`;
-          const created: KmsKeyState = { keyId, keyState: "Enabled" };
-          state.keys[keyId] = created;
-          sendJson(res, 200, { KeyMetadata: created });
-          return;
-        }
-        sendJson(res, 400, { __type: "InvalidAction", message: `Unsupported KMS target: ${amzTarget}` });
         return;
       }
 
-      const listBucketMatch = /^\/([^/]+)\/?$/.exec(req.pathname);
-      if (req.method === "GET" && listBucketMatch && listBucketMatch[1]) {
-        state.s3Requests += 1;
-        const bucket = decodeURIComponent(listBucketMatch[1]);
-        const prefix = req.query.prefix ?? "";
-        const bucketPrefix = `${bucket}/`;
-        const contents = Object.entries(state.objects)
-          .filter(([fullKey]) => fullKey.startsWith(bucketPrefix))
-          .map(([fullKey, base64Body]) => {
-            const key = fullKey.slice(bucketPrefix.length);
-            const meta = state.objectMeta[fullKey];
-            return {
-              key,
-              size: Buffer.from(base64Body, "base64").byteLength,
-              etag: meta?.etag ?? '"emu"',
-              ...(meta?.lockMode ? { lockMode: meta.lockMode } : {}),
-              ...(meta?.retainUntilDate ? { retainUntilDate: meta.retainUntilDate } : {}),
-            };
-          })
-          .filter((item) => item.key.startsWith(prefix))
-          .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-        sendJson(res, 200, { bucket, prefix, contents });
+      if (req.method === "POST" && req.pathname === "/" && amzTarget) {
+        handleKmsRequest(req, res, state, amzTarget);
         return;
+      }
+
+      const bucketMatch = /^\/([^/]+)\/?$/.exec(req.pathname);
+      if (bucketMatch?.[1]) {
+        const bucket = decodeURIComponent(bucketMatch[1]);
+        if (handleS3BucketOperations(req, res, state, bucket)) return;
+        if (req.method === "GET") {
+          state.s3Requests += 1;
+          const prefix = req.query.prefix ?? "";
+          const bucketPrefix = `${bucket}/`;
+          const contents = Object.entries(state.objects)
+            .filter(([fullKey]) => fullKey.startsWith(bucketPrefix))
+            .map(([fullKey, base64Body]) => {
+              const key = fullKey.slice(bucketPrefix.length);
+              const meta = state.objectMeta[fullKey];
+              return {
+                key,
+                size: Buffer.from(base64Body, "base64").byteLength,
+                etag: meta?.etag ?? '"emu"',
+                ...(meta?.lockMode ? { lockMode: meta.lockMode } : {}),
+                ...(meta?.retainUntilDate ? { retainUntilDate: meta.retainUntilDate } : {}),
+              };
+            })
+            .filter((item) => item.key.startsWith(prefix))
+            .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+          sendJson(res, 200, { bucket, prefix, contents });
+          return;
+        }
       }
 
       const purgeMatch = /^\/([^/]+)\/households\/([^/]+)$/.exec(req.pathname);
@@ -185,7 +342,7 @@ export async function createAwsKmsS3Emulator(
       }
 
       const objectMatch = /^\/([^/]+)\/(.+)$/.exec(req.pathname);
-      if (objectMatch && objectMatch[1] && objectMatch[2]) {
+      if (objectMatch?.[1] && objectMatch[2]) {
         state.s3Requests += 1;
         const bucket = decodeURIComponent(objectMatch[1]);
         const objectKey = decodeURIComponent(objectMatch[2]);
@@ -215,19 +372,21 @@ export async function createAwsKmsS3Emulator(
             ...(lockMode ? { lockMode } : {}),
             ...(retainUntilDate ? { retainUntilDate } : {}),
           };
-          sendJson(res, 200, {
-            bucket,
-            key: objectKey,
+          sendBytes(res, 200, Buffer.alloc(0), "application/octet-stream", {
             etag,
-            ...(lockMode ? { lockMode } : {}),
-            ...(retainUntilDate ? { retainUntilDate } : {}),
+            ...(lockMode ? { "x-amz-object-lock-mode": lockMode } : {}),
+            ...(retainUntilDate ? { "x-amz-object-lock-retain-until-date": retainUntilDate } : {}),
           });
           return;
         }
         if (req.method === "GET") {
           const stored = state.objects[fullKey];
           if (stored === undefined) {
-            sendJson(res, 404, { error: "NoSuchKey", key: objectKey });
+            sendS3Xml(
+              res,
+              404,
+              `<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchKey</Code><Key>${escapeXml(objectKey)}</Key></Error>`,
+            );
             return;
           }
           const meta = state.objectMeta[fullKey];
@@ -250,7 +409,7 @@ export async function createAwsKmsS3Emulator(
           }
           delete state.objects[fullKey];
           delete state.objectMeta[fullKey];
-          sendJson(res, 200, { bucket, key: objectKey, deleted: true });
+          sendBytes(res, 204, Buffer.alloc(0), "application/octet-stream");
           return;
         }
       }

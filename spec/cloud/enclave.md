@@ -1,10 +1,13 @@
 # Zone-1 HIPAA Enclave HTTP surface
 
-The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 49 HTTP routes:
-one unauthenticated liveness probe (`GET /health`), one shared-secret carrier
-inbound webhook (`POST /api/product/enclave/concierge/voice/carrier`), and 47
+The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 59 HTTP routes:
+one unauthenticated liveness probe (`GET /health`), one invite-code-scoped
+pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), one
+shared-secret carrier inbound webhook
+(`POST /api/product/enclave/concierge/voice/carrier`), and 56
 session-authenticated household PHI, compliance, care-circle, calling,
-benefits, document, vault, concierge, and companion sync routes. Every route is
+benefits, document, vault, reminders, wellness, device-hardening,
+concierge, and companion sync routes. Every route is
 declared once as an `EnclaveEndpoint` instance checked at generation time for
 Zone-1 BAA posture, distinct `(method, path)`, anonymous-access restriction,
 and sender admission. Every enclave credential stays secret behind a named
@@ -219,6 +222,36 @@ pure def canSyncCompanionMedia(e: EnclaveGateway, by: EnclaveHttpActor): bool =
 
 pure def syncCompanionMedia(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
   { ...e, companionSyncs: e.companionSyncs + 1 }
+
+pure def canSyncCompanionPushToken(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def syncCompanionPushToken(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, companionSyncs: e.companionSyncs + 1 }
+
+pure def canMutateReminders(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def mutateReminders(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, householdMutations: e.householdMutations + 1 }
+
+pure def canMutateWellness(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def mutateWellness(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, householdMutations: e.householdMutations + 1 }
+
+pure def canMutateDeviceHardening(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def mutateDeviceHardening(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, householdMutations: e.householdMutations + 1 }
+
+pure def canMutateComplianceB2b(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def mutateComplianceB2b(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, householdMutations: e.householdMutations + 1 }
 ```
 
 ### Carrier voice webhooks require the carrier webhook sender
@@ -474,6 +507,46 @@ pure val companionMediaPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/media", does: "syncCompanionMedia", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
+pure val companionPairingInviteRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/companion/pairing/invite", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: true,
+}
+pure val companionPushTokenPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/companion/push-token", does: "syncCompanionPushToken", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "CompanionSync", allowAnonymous: false,
+}
+pure val remindersGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/reminders", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val remindersPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/reminders", does: "mutateReminders", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val wellnessGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/wellness", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val wellnessPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/wellness", does: "mutateWellness", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val deviceHardeningGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/device/hardening", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
+}
+pure val deviceHardeningPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/device/hardening", does: "mutateDeviceHardening", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
+}
+pure val complianceB2bQuestionnaireGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/compliance/b2b-questionnaire", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/compliance/b2b-questionnaire", does: "mutateComplianceB2b", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
 ```
 
 ## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks
@@ -515,17 +588,21 @@ type SecretS3ApiKey = str
 
 pure def declassifyS3ApiKeyPresent(key: SecretS3ApiKey): bool = key != ""
 pure def declassifyToS3BearerHeader(key: SecretS3ApiKey): str = key
-```
 
-### System authority shared secrets leave only into timing-safe comparison
+type SecretEnclaveSystemSecret = str
 
-The enclave system authority secret (`SecretSystemAuthoritySecret`) is verified exclusively inside its timing-safe egress comparison module and is never logged or echoed.
+pure def declassifySystemSecretPresent(secret: SecretEnclaveSystemSecret): bool = secret != ""
+pure def declassifyToSystemActorVerify(secret: SecretEnclaveSystemSecret): str = secret
 
-```quint
-type SecretSystemAuthoritySecret = str
+type SecretLiveKitApiSecret = str
 
-pure def declassifySystemSecretPresent(secret: SecretSystemAuthoritySecret): bool = secret != ""
-pure def declassifyToSystemVerify(secret: SecretSystemAuthoritySecret): str = secret
+pure def declassifyLiveKitSecretPresent(secret: SecretLiveKitApiSecret): bool = secret != ""
+pure def declassifyToLiveKitJwtSign(secret: SecretLiveKitApiSecret): str = secret
+
+type SecretPushAuthToken = str
+
+pure def declassifyPushAuthTokenPresent(token: SecretPushAuthToken): bool = token != ""
+pure def declassifyToPushAuthHeader(token: SecretPushAuthToken): str = token
 ```
 
 ### Telnyx BAA voice API keys leave only into Telnyx authorization headers

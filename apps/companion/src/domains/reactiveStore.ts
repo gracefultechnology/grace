@@ -1,8 +1,12 @@
 // spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
 export interface ReactiveStore<T> {
+  /** @throws {never} */
   readonly get: () => T;
+  /** @throws {never} */
   readonly set: (next: T) => void;
+  /** @throws {never} */
   readonly update: (fn: (current: T) => T) => T;
+  /** @throws {never} */
   readonly subscribe: (listener: () => void) => () => void;
 }
 

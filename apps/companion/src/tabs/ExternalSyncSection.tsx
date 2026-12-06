@@ -22,9 +22,7 @@ import {
   type SyncDirection,
 } from "../../gen/companion__sharedCalendar.ts";
 import { EDITOR_ROLES, roleIn } from "../companionTypes.ts";
-import { useActionFeedback, useCalendarSelector, useSession } from "../useCompanion.ts";
-
-const selectCalendar = (calendar: SharedCalendar) => calendar;
+import { selectWhole, useActionFeedback, useCalendarSelector, useSession } from "../useCompanion.ts";
 
 const SYNC_DIRECTION_OPTIONS: SegmentedOption[] = [
   { value: "BothWays", label: "Both ways" },
@@ -50,15 +48,21 @@ function providerLabel(provider: ExternalProvider): string {
   }
 }
 
-export function ExternalSyncSection() {
+export function ExternalSyncSection({
+  calendar: calendarProp,
+  author: authorProp,
+}: {
+  readonly calendar?: SharedCalendar;
+  readonly author?: CalendarRole | undefined;
+} = {}) {
   const session = useSession();
-  const calendar = useCalendarSelector(selectCalendar);
-  const { error, run } = useActionFeedback();
+  const calendarFromStore = useCalendarSelector(selectWhole);
+  const calendar = calendarProp ?? calendarFromStore;
+  const author: CalendarRole | undefined = authorProp ?? roleIn(session, "calendar", EDITOR_ROLES);
+  const { error, busy, run } = useActionFeedback();
   const [direction, setDirection] = useState<SyncDirection>("BothWays");
   const [extId, setExtId] = useState("");
   const [visibility, setVisibility] = useState<ExternalVisibility>("CaregiverPersonal");
-
-  const author: CalendarRole | undefined = roleIn(session, "calendar", EDITOR_ROLES);
 
   return (
     <section
@@ -93,6 +97,7 @@ export function ExternalSyncSection() {
                 key={provider}
                 variant="outline"
                 size="sm"
+                disabled={busy}
                 className="min-h-11 rounded-full"
                 onClick={() => void run((shell) => shell.connectExternalCalendar(provider, direction))}
               >
@@ -127,7 +132,7 @@ export function ExternalSyncSection() {
           <Button
             variant="outline"
             size="sm"
-            disabled={!canSyncExternalItem(calendar, extId.trim(), visibility, author)}
+            disabled={busy || !canSyncExternalItem(calendar, extId.trim(), visibility, author)}
             className="min-h-11 self-start rounded-full"
             onClick={() => {
               void run((shell) => shell.syncExternalCalendarItem(extId, visibility)).then((exit) => {

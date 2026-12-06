@@ -12,7 +12,8 @@
     ],
     "types": [
       "node",
-      "vite/client"
+      "vite/client",
+      "@vitest/browser-playwright"
     ],
     "rootDir": "../..",
     "rootDirs": [

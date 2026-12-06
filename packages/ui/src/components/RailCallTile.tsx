@@ -31,7 +31,7 @@ export function RailCallTile({
       type={type}
       className={cn(
         focusRing,
-        "flex w-[116px] cursor-pointer flex-col items-center gap-1.5 rounded-xl bg-ok-soft px-2 py-2.5 text-center font-sans text-foreground shadow-raised transition-colors duration-press ease-css-default active:scale-96",
+        "flex w-[116px] cursor-pointer flex-col items-center gap-1.5 rounded-xl bg-ok-soft px-2 py-2.5 text-center font-sans text-foreground shadow-raised transition-colors duration-press ease-css-default active:scale-96 motion-reduce:transition-none motion-reduce:active:scale-100",
         className,
       )}
       {...props}
@@ -44,7 +44,7 @@ export function RailCallTile({
         </span>
       </span>
       <span className="max-w-full truncate text-label leading-5 font-bold text-chrome">{name}</span>
-      <span aria-hidden className="text-detail leading-4 font-semibold text-ok">{status}</span>
+      <span aria-hidden className="text-control leading-5 font-semibold text-ok">{status}</span>
     </button>
   );
 }
