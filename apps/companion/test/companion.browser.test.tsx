@@ -122,7 +122,8 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
     }),
   fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
   syncConciergeVoice: () => Effect.succeed({ ok: true }),
-  fetchHumanDesk: () => Effect.succeed({ phase: "Idle" }),
+  simulateCarrierInbound: () => Effect.succeed({ ok: true, rejected: true, coldInboundRejected: 1 }),
+  fetchHumanDesk: () => Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
   syncHumanDesk: () => Effect.succeed({ ok: true }),
   shredHousehold: () => Effect.succeed({ hdekStatus: "HdekDestroyed", wormAuditPreserved: true }),
 });

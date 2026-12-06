@@ -175,6 +175,12 @@ function makeOperatorAndHydrationActions(
     effect syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload) {
       return try enclave.syncConciergeVoice(payload)
     },
+    effect simulateCarrierInbound(payload: {
+      readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
+      readonly householdId?: string
+    }) {
+      return try enclave.simulateCarrierInbound(payload)
+    },
     effect fetchHumanDesk() {
       return try enclave.fetchHumanDesk()
     },

@@ -21,6 +21,7 @@ import {
   benefitsEnclaveSender,
   benefitsSender,
   callServerSender,
+  callTabletSender,
   callingSender,
 } from "./callers.auth.vibe"
 import { isLiveKitCallingConfigured, provisionLiveKitCallGrant } from "./enclave/livekit.egress.vibe"
@@ -100,6 +101,130 @@ export effect function handleCallingGet(db: EnclaveDbClient, account: string) {
   })
 }
 
+function callingParticipantFor(caller: { readonly actorRole: ActorRole; readonly memberId: string }): string {
+  if (caller.actorRole === "SeniorOwner") return "senior"
+  if (caller.actorRole === "ConciergeAgent") return "graceHelp"
+  return caller.memberId
+}
+
+effect function provisionCallingLiveKitGrant(
+  env: EnclaveEnv,
+  householdId: string,
+  memberId: string,
+  deps: EnclaveDependencies,
+): (
+  | { readonly ok: true; readonly grant: { readonly url: string; readonly roomName: string; readonly token: string } | undefined }
+  | { readonly ok: false; readonly reason: string }
+)!! {
+  if (!isLiveKitCallingConfigured(env)) {
+    return { ok: true as const, grant: undefined }
+  }
+  return (effect {
+    const grant = try tryPromise({
+      try: () =>
+        provisionLiveKitCallGrant({
+          env,
+          householdId,
+          identity: memberId,
+          ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
+        }),
+      catch: (cause) => cause instanceof Error ? cause.message : String(cause),
+    })
+    return { ok: true as const, grant }
+  }) catch (reason) => ({ ok: false as const, reason })
+}
+
+effect function handleCallingJoinPost(
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const who = callingParticipantFor(caller)
+    const current = try loadCallingState(tx, caller.householdId)
+    if ((current.phase !== "Ringing" && current.phase !== "Live") || !current.people.includes(who)) {
+      const response = try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.joinCall.rejected", "AuditEnclaveService", 403, {
+        error: "calling_rejected",
+      })
+      return { kind: "responded" as const, response }
+    }
+    return {
+      kind: "ok" as const,
+      householdId: caller.householdId,
+      memberId: caller.memberId,
+      who,
+    }
+  })
+  if (prepared.kind === "responded") {
+    return prepared.response
+  }
+
+  const provisioned = try provisionCallingLiveKitGrant(env, prepared.householdId, prepared.memberId, deps)
+  if (!provisioned.ok) {
+    return enclaveJson(503, {
+      householdId: prepared.householdId,
+      error: "livekit_unavailable",
+      detail: provisioned.reason,
+    })
+  }
+  const livekit = provisioned.grant
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const who = callingParticipantFor(caller)
+    const fresh = try loadCallingState(tx, caller.householdId)
+    if ((fresh.phase !== "Ringing" && fresh.phase !== "Live") || !fresh.people.includes(who)) {
+      return try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.joinCall.rejected", "AuditEnclaveService", 403, {
+        error: "calling_rejected",
+      })
+    }
+    provide callingLive(fresh) {
+      const calls = try CallingService
+      return effect {
+        let latest = fresh
+        const out: unknown[] = []
+        if (who === "senior" && latest.phase === "Ringing" && latest.caller !== "senior" && !latest.seniorAnswered) {
+          const answered = try calls.send({ type: "answerCall" }, callTabletSender)
+          latest = answered.state
+          out.push(...answered.out)
+        }
+        if (who !== "senior" && latest.seniorAnswered && latest.people.includes("senior") && !latest.joined.includes("senior")) {
+          const seniorJoined = try calls.send({ type: "sfuJoined", who: "senior" }, callServerSender)
+          latest = seniorJoined.state
+          out.push(...seniorJoined.out)
+        }
+        if (!latest.joined.includes(who) && (who !== "senior" || latest.seniorAnswered)) {
+          const joined = try calls.send({ type: "sfuJoined", who }, callServerSender)
+          latest = joined.state
+          out.push(...joined.out)
+        }
+        try persistCallingState(tx, caller.householdId, latest)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "RemoteControl",
+          resultKind: "AllowAudit",
+          actionCode: "calling.joinCall",
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          glance: callingGlance(latest, ""),
+          state: latest,
+          out,
+          auditSeq: audit.record.seq,
+          ...(livekit === undefined ? {} : { livekit }),
+        })
+      } catch effect (err) => {
+        if (err instanceof CallingRejected) {
+          return try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.joinCall.rejected", "AuditEnclaveService", 403, {
+            error: "calling_rejected",
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
 export effect function handleCallingPost(
   request: Request,
   env: EnclaveEnv,
@@ -108,6 +233,9 @@ export effect function handleCallingPost(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeCallingBody)
+  if ("action" in body && body.action === "joinCall") {
+    return try handleCallingJoinPost(env, db, account, deps)
+  }
   const trustedSystem = hasTrustedSystemActor(request, env)
   const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const eventType = "event" in body ? rawCallingEventType(body.event) : undefined
@@ -207,20 +335,8 @@ export effect function handleCallingPost(
   }
 
   let livekit: { readonly url: string; readonly roomName: string; readonly token: string } | undefined
-  if (committed.needsLiveKit && isLiveKitCallingConfigured(env)) {
-    const provisioned = effect {
-      const grant = try tryPromise({
-        try: () =>
-          provisionLiveKitCallGrant({
-            env,
-            householdId: committed.householdId,
-            identity: committed.memberId,
-            ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
-          }),
-        catch: (cause) => cause instanceof Error ? cause.message : String(cause),
-      })
-      return { ok: true as const, grant }
-    } catch (reason) => ({ ok: false as const, reason })
+  if (committed.needsLiveKit) {
+    const provisioned = try provisionCallingLiveKitGrant(env, committed.householdId, committed.memberId, deps)
     if (!provisioned.ok) {
       return enclaveJson(503, {
         ...committed.payload,

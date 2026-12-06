@@ -1,10 +1,20 @@
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"
+import { connectLiveKitRoom, type LiveKitRoomSession } from "@repo/shared";
 import type { LiveKitConnection } from "./companionTypes.ts";
 
 export interface CallMediaSession {
   readonly detach: () => void;
   readonly applyTrackState: (micMuted: boolean, camOff: boolean) => void;
 }
+
+interface SharedRemoteSession {
+  readonly session: LiveKitRoomSession;
+  refCount: number;
+  videoEl: HTMLVideoElement | null;
+  audioEl: HTMLAudioElement | null;
+}
+
+const activeRemoteSessions = new Map<string, SharedRemoteSession>();
 
 /** @throws {never} */
 export function attachLocalPreview(
@@ -64,34 +74,49 @@ export function attachRemoteLiveKitSession(
   remoteVideoEl: HTMLVideoElement | null,
   remoteAudioEl: HTMLAudioElement | null,
 ): () => void {
-  if (connection === null || typeof RTCPeerConnection === "undefined") {
+  if (connection === null) {
     return () => undefined;
   }
-  let pc: RTCPeerConnection | null = null;
-  try {
-    pc = new RTCPeerConnection();
-    pc.ontrack = (event) => {
-      const [remoteStream] = event.streams;
-      if (!remoteStream) return;
-      if (event.track.kind === "video" && remoteVideoEl !== null) {
-        remoteVideoEl.srcObject = remoteStream;
-        void remoteVideoEl.play().catch(() => undefined);
-      }
-      if (event.track.kind === "audio" && remoteAudioEl !== null) {
-        remoteAudioEl.srcObject = remoteStream;
-        void remoteAudioEl.play().catch(() => undefined);
-      }
+  const key = `${connection.url}|${connection.roomName}|${connection.token}`;
+  let entry = activeRemoteSessions.get(key);
+  if (entry === undefined) {
+    const session = connectLiveKitRoom({
+      connection,
+      remoteVideoEl,
+      remoteAudioEl,
+    });
+    entry = {
+      session,
+      refCount: 0,
+      videoEl: remoteVideoEl,
+      audioEl: remoteAudioEl,
     };
-  } catch {
-    return () => undefined;
+    activeRemoteSessions.set(key, entry);
+  } else {
+    if (remoteVideoEl !== null) entry.videoEl = remoteVideoEl;
+    if (remoteAudioEl !== null) entry.audioEl = remoteAudioEl;
+    entry.session.attachElements(entry.videoEl, entry.audioEl);
   }
+  entry.refCount += 1;
+  let released = false;
 
   return () => {
-    if (pc !== null) {
-      pc.close();
-      pc = null;
+    if (released) return;
+    released = true;
+    const current = activeRemoteSessions.get(key);
+    if (current === undefined) return;
+    if (remoteVideoEl !== null && current.videoEl === remoteVideoEl) {
+      current.videoEl = null;
     }
-    if (remoteVideoEl !== null) remoteVideoEl.srcObject = null;
-    if (remoteAudioEl !== null) remoteAudioEl.srcObject = null;
+    if (remoteAudioEl !== null && current.audioEl === remoteAudioEl) {
+      current.audioEl = null;
+    }
+    current.refCount -= 1;
+    if (current.refCount <= 0) {
+      activeRemoteSessions.delete(key);
+      current.session.disconnect();
+    } else {
+      current.session.attachElements(current.videoEl, current.audioEl);
+    }
   };
 }

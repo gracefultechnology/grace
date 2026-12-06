@@ -558,7 +558,7 @@ effect function finishCoSignVertical<S>(
 }
 
 const RIDE_WEBHOOK_ACTIONS: ReadonlySet<string> = new Set(["assignDriver", "reportRideEvent", "riderSaidReady"])
-const RIDE_ORCHESTRATOR_ACTIONS: ReadonlySet<string> = new Set(["quoteRide", "requoteRide", "markNoLongerFits", "advanceRideClock"])
+const RIDE_ORCHESTRATOR_ACTIONS: ReadonlySet<string> = new Set(["requoteRide", "markNoLongerFits", "advanceRideClock"])
 const GROCERY_OBSERVER_ACTIONS: ReadonlySet<string> = new Set([
   "confirmGroceryOrder",
   "observeOnTheWay",
@@ -570,6 +570,7 @@ const HOME_AGENT_ACTIONS: ReadonlySet<string> = new Set([
   "checkTrustedPros",
   "searchGooglePlaces",
   "placeVendorQuoteCall",
+  "recordVendorQuote",
   "markNoneFound",
   "recordBookingResult",
   "recordCancelResult",
@@ -592,6 +593,62 @@ export effect function handleConciergeRidesGet(db: EnclaveDbClient, account: str
   })
 }
 
+function buildExternalHomeDepsLayer(
+  phiLoaded: { readonly state: Parameters<typeof phiEnclaveLive>[0] } | undefined,
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+) {
+  const phiLayer = phiLoaded !== undefined ? phiEnclaveLive(phiLoaded.state) : undefined
+  const baseLayer = Layer.mergeAll(
+    verticalProvidersLayer(env, deps),
+    platformLive(),
+    auditLogLive(),
+    ...(phiLayer === undefined ? [] : [phiLayer]),
+  )
+  return Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
+}
+
+effect function loadFreshHomeOrDeny(
+  tx: Parameters<typeof loadConciergeVerticalState>[0],
+  householdId: string,
+  action: string,
+  snapshotJson: string,
+  externalOutcome: { readonly ok: true } | { readonly ok: false; readonly error: unknown },
+) {
+  if (!externalOutcome.ok) {
+    const denied = try denyHomeBoundaryOrCommon(tx, householdId, action, externalOutcome.error)
+    if (denied !== undefined) return { kind: "responded" as const, response: denied }
+    throw externalOutcome.error
+  }
+  const fresh = try loadConciergeVerticalState(tx, householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
+  if (JSON.stringify(fresh) !== snapshotJson) {
+    const response = try denyVerticalConflict(tx, householdId, `concierge.home_services.${action}`, "home-services", action)
+    return { kind: "responded" as const, response }
+  }
+  return { kind: "ok" as const, fresh }
+}
+
+effect function prepareRideStateForAction(
+  db: EnclaveDbClient,
+  account: string,
+  action: string,
+  allowAgentFallback: boolean,
+  gateCheck?: (role: Parameters<typeof resolveAuditActor>[0]) => boolean,
+) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (gateCheck !== undefined && !gateCheck(caller.actorRole)) {
+      const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.rides.${action}.role_denied`, action, "RideOrchestrator")
+      return { kind: "responded" as const, response }
+    }
+    const by = rideSender(caller) ?? (allowAgentFallback ? rideSender({ ...caller, actorRole: "ConciergeAgent" }) : undefined)
+    if (by === undefined) {
+      return try denyVerticalRole(tx, caller.householdId, `concierge.rides.${action}`, "concierge_rides_denied", action)
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    return makePreparedRun(caller, by, current)
+  })
+}
+
 export effect function handleConciergeRidesPost(
   request: Request,
   env: EnclaveEnv,
@@ -601,17 +658,55 @@ export effect function handleConciergeRidesPost(
 ) {
   const body = try decodeBodyWith(request, decodeConciergeRidesBody)
   const trustedSystem = hasTrustedSystemActor(request, env)
+
+  if (body.action === "quoteRide") {
+    const prepared = try prepareRideStateForAction(
+      db,
+      account,
+      "quoteRide",
+      trustedSystem,
+      (role) => role === "SeniorOwner" || role === "PrimaryCaregiver" || role === "ConciergeAgent" || trustedSystem,
+    )
+    if (prepared.kind === "responded") return prepared.response
+
+    const resolvedQuote = {
+      id: body.id,
+      provider: body.provider,
+      fareCents: body.fareCents,
+      fareMaxCents: Math.max(body.fareCents, body.fareMaxCents),
+      returnFareCents: body.returnFareCents,
+      pickupEtaMin: body.pickupEtaMin,
+      quoteRef: body.quoteRef,
+      expiresAt: body.expiresAt,
+    }
+
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      const fresh = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+      if (JSON.stringify(fresh) !== prepared.snapshotJson) {
+        return try denyVerticalConflict(tx, caller.householdId, "concierge.rides.quoteRide", "rides", "quoteRide")
+      }
+      provide Layer.provideMerge(ridePlanningLive(fresh), replayRideDispatchLayer({})) {
+        const rides = try RidePlanningService
+        return effect {
+          const next = try rides.quoteRide(resolvedQuote)
+          const auditSeq = try persistAndAuditVertical(tx, caller, "rides", "concierge.rides.quoteRide", next)
+          return verticalOkJson(caller.householdId, "rides", "quoteRide", next, { quote: resolvedQuote }, auditSeq, {
+            glance: rideGlance(next),
+            quote: resolvedQuote,
+          })
+        } catch effect (err) => {
+          const denied = try denyRideError(tx, caller.householdId, "quoteRide", err)
+          if (denied !== undefined) return denied
+          throw err
+        }
+      }
+    })
+  }
+
   const isExternalAction = body.action === "bookRide" || body.action === "cancelRide"
 
   if (isExternalAction) {
-    const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-      const by = rideSender(caller)
-      if (by === undefined) {
-        return try denyVerticalRole(tx, caller.householdId, `concierge.rides.${body.action}`, "concierge_rides_denied", body.action)
-      }
-      const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-      return makePreparedRun(caller, by, current)
-    })
+    const prepared = try prepareRideStateForAction(db, account, body.action, false)
     if (prepared.kind === "responded") return prepared.response
 
     const externalOutcome = try captureExternalOutcome(effect {
@@ -716,18 +811,6 @@ export effect function handleConciergeRidesPost(
               medicalNote: ("medicalNote" in body ? body.medicalNote : undefined) ?? "",
               by: actor,
             });
-          when {
-            action: "quoteRide",
-            let id,
-            let provider,
-            let fareCents,
-            let fareMaxCents,
-            let returnFareCents,
-            let pickupEtaMin,
-            let quoteRef,
-            let expiresAt,
-          }:
-            try rides.quoteRide({ id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt });
           when { action: "askCaregiverToBook", let id }: try rides.askCaregiverToBook(id, actor);
           when { action: "declineRide", let id }: try rides.declineRide(id, actor);
           when { action: "assignDriver", let id, let firstName, let carModel, let plate, let etaMin }:
@@ -1472,15 +1555,7 @@ effect function handleHomeServicesExternalPost(
     if (prepared.kind === "responded") return prepared.response
 
     const externalOutcome = try captureExternalOutcome(effect {
-      const phiLayer = prepared.phiLoaded !== undefined ? phiEnclaveLive(prepared.phiLoaded.state) : undefined
-      const baseLayer = Layer.mergeAll(
-        verticalProvidersLayer(env, deps),
-        platformLive(),
-        auditLogLive(),
-        ...(phiLayer === undefined ? [] : [phiLayer]),
-      )
-      const fullDeps = Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
-      provide Layer.provideMerge(homeServicesLive(prepared.current), fullDeps) {
+      provide Layer.provideMerge(homeServicesLive(prepared.current), buildExternalHomeDepsLayer(prepared.phiLoaded, env, deps)) {
         const home = try HomeServicesService
         if (body.action === "searchGooglePlaces") {
           const searched = try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.categoryQuery })
@@ -1494,15 +1569,10 @@ effect function handleHomeServicesExternalPost(
     })
 
     return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-      if (!externalOutcome.ok) {
-        const denied = try denyHomeBoundaryOrCommon(tx, caller.householdId, body.action, externalOutcome.error)
-        if (denied !== undefined) return denied
-        throw externalOutcome.error
-      }
-      const fresh = try loadConciergeVerticalState(tx, caller.householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
-      if (JSON.stringify(fresh) !== prepared.snapshotJson) {
-        return try denyVerticalConflict(tx, caller.householdId, `concierge.home_services.${body.action}`, "home-services", body.action)
-      }
+      const loaded = try loadFreshHomeOrDeny(tx, caller.householdId, body.action, prepared.snapshotJson, externalOutcome)
+      if (loaded.kind === "responded") return loaded.response
+      if (!externalOutcome.ok) throw externalOutcome.error
+      const fresh = loaded.fresh
       const auditSink = createAuditPersistenceSink()
       const fullDeps = buildPhiAuditDeps(
         tx,
@@ -1550,6 +1620,186 @@ effect function handleHomeServicesExternalPost(
     })
 }
 
+effect function handleHomeServicesRequestQuotesPost(
+  body: Extract<
+    ReturnType<typeof decodeConciergeHomeServicesBody> extends Option.Option<infer T> ? T : never,
+    { readonly action: "requestQuotes" }
+  >,
+  trustedSystem: boolean,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const by = homeServiceSender(caller) ?? (trustedSystem ? homeServiceSender({ ...caller, actorRole: "ConciergeAgent" }) : undefined)
+    if (by === undefined) {
+      return try denyVerticalRole(tx, caller.householdId, "concierge.home_services.requestQuotes", "concierge_home_services_denied", "requestQuotes")
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
+    const phiLoaded = try loadPhiEnclaveState(tx, caller.householdId, env)
+    return { kind: "run" as const, caller, by, current, snapshotJson: JSON.stringify(current), phiLoaded }
+  })
+  if (prepared.kind === "responded") return prepared.response
+
+  const agentActor = homeServiceSender({ ...prepared.caller, actorRole: "ConciergeAgent" })
+  if (agentActor === undefined) {
+    return enclaveJson(500, { error: "concierge_home_services_unavailable" })
+  }
+  const hasVoiceProvider =
+    deps.voiceProvider !== undefined ||
+    deps.conciergeProviders !== undefined ||
+    (env.TELNYX_BAA_API_URL?.trim() ?? "") !== ""
+  const hasPlacesProvider =
+    deps.conciergeProviders !== undefined ||
+    (env.GOOGLE_PLACES_API_URL?.trim() ?? "") !== ""
+  const poolDid = env.TELNYX_VOICE?.trim() || "+18005550100"
+
+  const externalOutcome = try captureExternalOutcome(effect {
+    provide Layer.provideMerge(homeServicesLive(prepared.current), buildExternalHomeDepsLayer(prepared.phiLoaded, env, deps)) {
+      const home = try HomeServicesService
+      try home.askForHelp({ jobId: body.jobId, category: body.category, summary: body.summary, by: prepared.by })
+      const afterTrusted = try home.checkTrustedPros(body.jobId)
+      const requestedProId = body.proId?.trim()
+      const requestedIsTrusted = requestedProId !== undefined && afterTrusted.trustedPros.includes(requestedProId)
+      const defaultTrusted = requestedProId === undefined ? afterTrusted.trustedPros[0] : undefined
+      let candidates: readonly PlaceCandidate[] = []
+      let searchedPlaces = false
+      let chosenProId: string | undefined = requestedIsTrusted ? requestedProId : defaultTrusted
+      let chosenSource: "TrustedPro" | "PlacesSearch" = "TrustedPro"
+
+      if (chosenProId === undefined && hasPlacesProvider) {
+        const searched = try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.category })
+        candidates = searched.candidates
+        searchedPlaces = true
+        chosenProId = requestedProId ?? candidates[0]?.vendorId
+        chosenSource = "PlacesSearch"
+      }
+
+      let dialReceipt: OutboundDialReceipt | undefined
+      let recordedQuote:
+        | {
+            readonly proId: string
+            readonly priceKind: "FixedPrice" | "PriceRange" | "VisitFee"
+            readonly priceCents: number
+            readonly priceHiCents: number
+            readonly slot: number
+          }
+        | undefined
+
+      if (chosenProId !== undefined && hasVoiceProvider) {
+        const called = try home.placeVendorQuoteCall({
+          jobId: body.jobId,
+          proId: chosenProId,
+          source: chosenSource,
+          householdId: prepared.caller.householdId,
+          enclaveHouseholdId: prepared.phiLoaded?.state.ownerHousehold ?? 0,
+          kmsHouseholdId: kmsHouseholdForPhi(prepared.phiLoaded),
+          baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
+          poolDid,
+          destinationRef: chosenProId,
+          by: agentActor,
+        })
+        dialReceipt = called.call.receipt
+        if (body.priceCents !== undefined && body.priceCents > 0) {
+          const priceKind = body.priceKind ?? "PriceRange"
+          const priceHiCents = priceKind === "PriceRange" ? body.priceCents + 2500 : body.priceCents
+          const slot = body.slot ?? 1
+          try home.recordVendorQuote({
+            jobId: body.jobId,
+            proId: chosenProId,
+            priceKind,
+            priceCents: body.priceCents,
+            priceHiCents,
+            slot,
+            by: agentActor,
+          })
+          recordedQuote = { proId: chosenProId, priceKind, priceCents: body.priceCents, priceHiCents, slot }
+        }
+      }
+
+      return { candidates, searchedPlaces, chosenProId, chosenSource, dialReceipt, recordedQuote }
+    }
+  })
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const loaded = try loadFreshHomeOrDeny(tx, caller.householdId, "requestQuotes", prepared.snapshotJson, externalOutcome)
+    if (loaded.kind === "responded") return loaded.response
+    if (!externalOutcome.ok) throw externalOutcome.error
+    const fresh = loaded.fresh
+    const ext = externalOutcome.value
+    const auditSink = createAuditPersistenceSink()
+    const fullDeps = buildPhiAuditDeps(
+      tx,
+      caller.householdId,
+      auditSink,
+      prepared.phiLoaded,
+      ext.searchedPlaces ? replayPlaceSearchLayer(ext.candidates) : replayPlaceSearchLayer(),
+      ext.dialReceipt !== undefined ? replayOutboundVoiceLayer(ext.dialReceipt) : replayOutboundVoiceLayer(),
+    )
+    provide Layer.provideMerge(homeServicesLive(fresh), fullDeps) {
+      const home = try HomeServicesService
+      return effect {
+        try home.askForHelp({ jobId: body.jobId, category: body.category, summary: body.summary, by: prepared.by })
+        let next = try home.checkTrustedPros(body.jobId)
+        if (ext.searchedPlaces) {
+          next = (try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.category })).state
+        }
+        if (ext.dialReceipt !== undefined && ext.chosenProId !== undefined) {
+          next = (try home.placeVendorQuoteCall({
+            jobId: body.jobId,
+            proId: ext.chosenProId,
+            source: ext.chosenSource,
+            householdId: caller.householdId,
+            enclaveHouseholdId: prepared.phiLoaded?.state.ownerHousehold ?? 0,
+            kmsHouseholdId: kmsHouseholdForPhi(prepared.phiLoaded),
+            baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
+            poolDid,
+            destinationRef: ext.chosenProId,
+            by: agentActor,
+          })).state
+        }
+        if (ext.recordedQuote !== undefined) {
+          next = try home.recordVendorQuote({
+            jobId: body.jobId,
+            proId: ext.recordedQuote.proId,
+            priceKind: ext.recordedQuote.priceKind,
+            priceCents: ext.recordedQuote.priceCents,
+            priceHiCents: ext.recordedQuote.priceHiCents,
+            slot: ext.recordedQuote.slot,
+            by: agentActor,
+          })
+        }
+        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+        const auditSeq = try persistAndAuditVertical(tx, caller, "home-services", "concierge.home_services.requestQuotes", next)
+        return verticalOkJson(
+          caller.householdId,
+          "home-services",
+          "requestQuotes",
+          next,
+          {
+            candidates: ext.candidates,
+            ...(ext.dialReceipt === undefined ? {} : { call: { receipt: ext.dialReceipt } }),
+            ...(ext.recordedQuote === undefined ? {} : { quote: ext.recordedQuote }),
+          },
+          auditSeq,
+          {
+            glance: servicesGlance(next),
+            candidates: ext.candidates,
+            ...(ext.dialReceipt === undefined ? {} : { call: { receipt: ext.dialReceipt } }),
+            ...(ext.recordedQuote === undefined ? {} : { quote: ext.recordedQuote }),
+          },
+        )
+      } catch effect (err) => {
+        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+        const denied = try denyHomeBoundaryOrCommon(tx, caller.householdId, "requestQuotes", err)
+        if (denied !== undefined) return denied
+        throw err
+      }
+    }
+  })
+}
+
 export effect function handleConciergeHomeServicesPost(
   request: Request,
   env: EnclaveEnv,
@@ -1559,6 +1809,9 @@ export effect function handleConciergeHomeServicesPost(
 ) {
   const body = try decodeBodyWith(request, decodeConciergeHomeServicesBody)
   const trustedSystem = hasTrustedSystemActor(request, env)
+  if (body.action === "requestQuotes") {
+    return try handleHomeServicesRequestQuotesPost(body, trustedSystem, env, db, account, deps)
+  }
   if (body.action === "searchGooglePlaces" || body.action === "placeVendorQuoteCall") {
     return try handleHomeServicesExternalPost(body, trustedSystem, env, db, account, deps)
   }

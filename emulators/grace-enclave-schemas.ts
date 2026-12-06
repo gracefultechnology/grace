@@ -287,6 +287,7 @@ export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
 export const CallingBodySchema = Schema.Union([
   bare("syncCircle"),
   act("sfuJoined", { who: NonBlankText }),
+  bare("joinCall"),
   act("tickRing", { elapsedSec: PositiveInt }),
   bare("confirmMissedPush"),
   Schema.Struct({ event: Schema.Struct({ type: NonBlankText }) }),
@@ -482,6 +483,15 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   act("setServiceCap", { serviceCapCents: NonNegativeInt, askEveryTime: Schema.Boolean }),
   act("addTrustedPro", { proId: NonBlankText }),
   act("askForHelp", { jobId: NonBlankText, category: HomeServiceCategorySchema, summary: NonBlankText }),
+  act("requestQuotes", {
+    jobId: NonBlankText,
+    category: HomeServiceCategorySchema,
+    summary: NonBlankText,
+    proId: opt(NonBlankText),
+    priceKind: opt(PriceKindSchema),
+    priceCents: opt(NonNegativeInt),
+    slot: opt(PositiveInt),
+  }),
   act("checkTrustedPros", { jobId: NonBlankText }),
   act("searchGooglePlaces", { jobId: NonBlankText, categoryQuery: NonBlankText }),
   act("placeVendorQuoteCall", { jobId: NonBlankText, proId: NonBlankText, source: opt(ProSourceSchema), poolDid: NonBlankText, destinationRef: NonBlankText }),

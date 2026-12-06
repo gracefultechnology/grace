@@ -107,7 +107,7 @@ export function makeCallingActions(
         )
         try ensureAllowed(started.accepted, "Couldn't answer the video call on this device.")
       }
-      const synced = try enclave.syncCalling({ action: "sfuJoined", who: me })
+      const synced = try enclave.syncCalling({ action: "joinCall" })
       if (synced.livekit !== undefined) {
         const lk = synced.livekit
         try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))

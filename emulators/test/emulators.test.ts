@@ -1084,10 +1084,13 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       })
     ).json()) as { readonly token: string };
     expect(tokenRes.token.length).toBeGreaterThan(10);
-    const livekitWsUrl = emulators.livekit.origin.replace(/^http/, "ws") + "/rtc?room=grace-family-room&identity=margaret";
-    const lkMessages = await wsRoundTrip(livekitWsUrl, JSON.stringify({ type: "offer", sdp: "v=0" }), 2);
-    expect(JSON.parse(lkMessages[0] ?? "{}")).toMatchObject({ type: "join" });
-    expect(JSON.parse(lkMessages[1] ?? "{}")).toMatchObject({ type: "ack", receivedType: "offer" });
+    const livekitWsUrl =
+      emulators.livekit.origin.replace(/^http/, "ws") +
+      `/rtc?access_token=${encodeURIComponent(tokenRes.token)}&protocol=12&auto_subscribe=1`;
+    const lkMessages = await wsRoundTrip(livekitWsUrl, JSON.stringify({ type: "offer", sdp: "v=0" }), 3);
+    expect(JSON.parse(lkMessages[0] ?? "{}")).toMatchObject({ type: "join", room: { name: "grace-family-room" } });
+    expect(JSON.parse(lkMessages[1] ?? "{}")).toMatchObject({ type: "answer", room: "grace-family-room", identity: "margaret" });
+    expect(JSON.parse(lkMessages[2] ?? "{}")).toMatchObject({ type: "trickle", target: 0 });
 
     const webhookRes = (await (
       await fetch(`${emulators.telnyx.origin}/__control/inbound-webhook`, {
@@ -1202,6 +1205,59 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(callingPlace.state.phase).toBe("Ringing");
     expect(callingPlace.livekit.url).toBe(emulators.livekit.origin);
     expect(callingPlace.livekit.token.split(".")).toHaveLength(3);
+
+    const callingJoinRes = await fetch(`${base}/api/product/enclave/calling`, {
+      method: "POST",
+      headers: caregiverHeaders,
+      body: JSON.stringify({ action: "joinCall" }),
+    });
+    expect(callingJoinRes.status).toBe(200);
+    const callingJoin = (await callingJoinRes.json()) as {
+      readonly state: { readonly phase: string };
+      readonly livekit: { readonly url: string; readonly token: string };
+    };
+    expect(callingJoin.state.phase).toBe("Live");
+    expect(callingJoin.livekit.url).toBe(emulators.livekit.origin);
+
+    const seniorRideQuoteRes = await fetch(`${base}/api/product/enclave/concierge/rides`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({
+        action: "quoteRide",
+        id: "emu-ride-1",
+        provider: "UberHealth",
+        fareCents: 1900,
+        fareMaxCents: 2200,
+        returnFareCents: 0,
+        pickupEtaMin: 5,
+        quoteRef: "q-emu-1",
+        expiresAt: 120,
+      }),
+    });
+    expect(seniorRideQuoteRes.status).toBe(200);
+
+    const seniorHomeQuotesRes = await fetch(`${base}/api/product/enclave/concierge/home-services`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({
+        action: "requestQuotes",
+        jobId: "emu-job-1",
+        category: "Plumber",
+        summary: "Kitchen faucet leak",
+        proId: "plumber-1",
+        priceKind: "PriceRange",
+        priceCents: 12000,
+        slot: 1,
+      }),
+    });
+    expect(seniorHomeQuotesRes.status).toBe(200);
+
+    const seniorForbiddenCheck = await fetch(`${base}/api/product/enclave/concierge/home-services`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ action: "checkTrustedPros", jobId: "emu-job-1" }),
+    });
+    expect(seniorForbiddenCheck.status).toBe(403);
 
     const benefitsRes = (await (
       await fetch(`${base}/api/product/enclave/benefits`, {

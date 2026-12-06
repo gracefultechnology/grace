@@ -751,6 +751,22 @@ async function emulatorTarget(avd: string): Promise<Target> {
 const Reply = Schema.Struct({ id: Schema.optional(Schema.Number), result: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.Struct({ message: Schema.String })) });
 const Nothing = Schema.Struct({});
 const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optional(Schema.Unknown) }) });
+const ExceptionDetails = Schema.Struct({
+  text: Schema.String,
+  exception: Schema.optional(Schema.Struct({
+    objectId: Schema.optional(Schema.NonEmptyString),
+    value: Schema.optional(Schema.Unknown),
+    description: Schema.optional(Schema.String),
+  })),
+});
+const CompiledScript = Schema.Struct({
+  scriptId: Schema.optional(Schema.NonEmptyString),
+  exceptionDetails: Schema.optional(ExceptionDetails),
+});
+const RunScriptOutcome = Schema.Struct({
+  result: Schema.Struct({ value: Schema.optional(Schema.Unknown) }),
+  exceptionDetails: Schema.optional(ExceptionDetails),
+});
 const RemoteObject = Schema.Struct({ result: Schema.Struct({ objectId: Schema.NonEmptyString }) });
 const Document = Schema.Struct({ root: Schema.Struct({ nodeId: Schema.Number }) });
 const AXNode = Schema.Struct({ ignored: Schema.Boolean, role: Schema.optional(Schema.Struct({ value: Schema.Unknown })), name: Schema.optional(Schema.Struct({ value: Schema.String })), backendDOMNodeId: Schema.optional(Schema.Number) });
@@ -780,6 +796,54 @@ const Touches = Schema.NullOr(Schema.Struct({ pointerdown: Schema.Number, click:
 const armTouches = `(() => { const seen = globalThis.graceTouches ??= Object.fromEntries(["pointerdown", "click"].map((type) => (addEventListener(type, (event) => { if (event.isTrusted) seen[type]++; }, true), [type, 0]))); seen.pointerdown = seen.click = 0; return true; })()`;
 const MainFrame = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.NonEmptyString, loaderId: Schema.NonEmptyString, url: Schema.NonEmptyString }) }) });
 const GraceReadback = Schema.Struct({ address: Schema.NullOr(Schema.String), visible: Schema.NullOr(Schema.String) });
+
+type DevToolsSender = <S extends Schema.ConstraintDecoder<unknown>>(call: { method: string; params: object; schema: S; signal: AbortSignal }) => Promise<S["Type"]>;
+
+async function evaluateStepExpression(send: DevToolsSender, expression: string, signal: AbortSignal): Promise<{ returns: unknown } | { rejects: string }> {
+  const readException = async (details: typeof ExceptionDetails.Type) => {
+    const objectId = details.exception?.objectId;
+    if (objectId !== undefined) {
+      try {
+        const { result } = await send({
+          method: "Runtime.callFunctionOn",
+          params: {
+            objectId,
+            functionDeclaration: "function() { return String(this?.code ?? this); }",
+            returnByValue: true,
+          },
+          schema: Evaluated,
+          signal,
+        });
+        return String(result.value);
+      } finally {
+        await send({ method: "Runtime.releaseObject", params: { objectId }, schema: Nothing, signal: AbortSignal.timeout(5_000) }).catch(() => {});
+      }
+    }
+    const rawVal = details.exception?.value;
+    if (typeof rawVal === "string" || typeof rawVal === "number" || typeof rawVal === "boolean") return String(rawVal);
+    return details.exception?.description ?? details.text;
+  };
+  const compiled = await send({
+    method: "Runtime.compileScript",
+    params: { expression, sourceURL: "grace-exercise-step.js", persistScript: true },
+    schema: CompiledScript,
+    signal,
+  });
+  if (compiled.exceptionDetails !== undefined || compiled.scriptId === undefined) {
+    return {
+      rejects: compiled.exceptionDetails !== undefined ? await readException(compiled.exceptionDetails) : "compile_failed",
+    };
+  }
+  const executed = await send({
+    method: "Runtime.runScript",
+    params: { scriptId: compiled.scriptId, awaitPromise: true, returnByValue: true },
+    schema: RunScriptOutcome,
+    signal,
+  });
+  return executed.exceptionDetails !== undefined
+    ? { rejects: await readException(executed.exceptionDetails) }
+    : { returns: executed.result.value ?? null };
+}
 
 async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudProfile = standaloneProfile) {
   signal.throwIfAborted();
@@ -961,9 +1025,7 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
         return;
       }
       if ("evaluate" in step) {
-        const expression = `Promise.resolve().then(() => (${step.evaluate})).then((value) => JSON.stringify({ returns: value ?? null }), (error) => JSON.stringify({ rejects: String(error?.code ?? error) }))`;
-        const { result } = await send({ method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true }, schema: Evaluated, signal });
-        const outcome: unknown = JSON.parse(String(result.value));
+        const outcome = await evaluateStepExpression(send, step.evaluate, signal);
         const expected = "returns" in step ? { returns: step.returns } : { rejects: step.rejects };
         if (!isDeepStrictEqual(outcome, expected)) throw new Error(`${step.evaluate} gave ${JSON.stringify(outcome)}`);
         return;

@@ -855,6 +855,18 @@ function buildLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSession
   return { url, roomName, token };
 }
 
+async function ensureLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSessionInfo, options: GraceEnclaveEmulatorOptions) {
+  const livekit = buildLiveKitMetadata(hh, session, options);
+  if (livekit && options.livekitOrigin) {
+    await fetch(new URL("/twirp/livekit.RoomService/CreateRoom", options.livekitOrigin), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: livekit.roomName }),
+    }).catch(() => undefined);
+  }
+  return livekit;
+}
+
 function callingGlanceFor(calling: Record<string, unknown>) {
   const phase = asString(calling.phase) ?? "NoCall";
   const withWhom = asString(calling.withWhom) ?? "";
@@ -952,6 +964,27 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
         return true;
       };
       if ("action" in body) {
+        if (body.action === "joinCall") {
+          const phase = asString(hh.calling.phase);
+          if (phase !== "Ringing" && phase !== "Live") {
+            return auditedDeny(ctx, "RemoteControl", "calling.joinCall.rejected", 403, { error: "calling_rejected" });
+          }
+          const who = session.actorRole === "SeniorOwner"
+            ? "senior"
+            : session.actorRole === "ConciergeAgent"
+              ? "graceHelp"
+              : session.memberId;
+          const joined = Array.isArray(hh.calling.joined) ? [...(hh.calling.joined as string[])] : [];
+          if (who !== "senior" && (hh.calling.seniorAnswered === true || hh.calling.caller === "senior") && !joined.includes("senior")) {
+            joined.push("senior");
+          }
+          if (!joined.includes(who)) joined.push(who);
+          hh.calling.joined = joined;
+          if (who === "senior") hh.calling.seniorAnswered = true;
+          hh.calling.phase = "Live";
+          const livekit = await ensureLiveKitMetadata(hh, session, options);
+          return replyCallingState(resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "calling.joinCall", livekit);
+        }
         if (session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "RemoteControl", `calling.${body.action}.role_denied`, 403, {
             error: "forbidden_actor",
@@ -980,6 +1013,8 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
       if (eventType === "placeCall" || eventType === "ringFromPhone") {
         hh.calling.callId = (typeof hh.calling.callId === "number" ? hh.calling.callId : 0) + 1;
         hh.calling.phase = "Ringing";
+        hh.calling.caller = eventType === "placeCall" ? "senior" : (asString(rawEvent?.who) ?? session.memberId);
+        hh.calling.seniorAnswered = eventType === "placeCall";
         hh.calling.withWhom = asString(rawEvent?.callee) ?? asString(rawEvent?.who) ?? "susan";
         hh.calling.wantsScreen = rawEvent?.wantsScreen === true;
       } else if (eventType === "answerCall") {
@@ -993,14 +1028,7 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
       } else if (eventType === "stopSharing" || eventType === "seniorKillSwitch") {
         hh.calling.sharePhase = "NotSharing";
       }
-      const livekit = buildLiveKitMetadata(hh, session, options);
-      if (livekit && options.livekitOrigin) {
-        await fetch(new URL("/twirp/livekit.RoomService/CreateRoom", options.livekitOrigin), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: livekit.roomName }),
-        }).catch(() => undefined);
-      }
+      const livekit = await ensureLiveKitMetadata(hh, session, options);
       return replyCallingState(resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "calling.event", livekit);
     }
   }
@@ -1359,12 +1387,17 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
 }
 
 const SYSTEM_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  rides: new Set(["assignDriver", "reportRideEvent"]),
+  rides: new Set(["assignDriver", "reportRideEvent", "riderSaidReady"]),
   grocery: new Set(["confirmGroceryOrder", "observeOnTheWay", "observeDelivered", "markUnobserved", "observeOrderCancelled"]),
   medications: new Set(["reportPharmacyResponse"]),
   "bill-pay": new Set(["confirmBillPayment"]),
   "home-services": new Set(["recordBookingResult", "recordCancelResult", "observeHomeProblem"]),
   "human-desk": new Set(["verifyAgentPosture", "grantJitTaskContext", "reassignTicket", "revokePosture"]),
+};
+
+const CONCIERGE_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  rides: new Set(["requoteRide", "markNoLongerFits", "advanceRideClock"]),
+  "home-services": new Set(["checkTrustedPros", "searchGooglePlaces", "placeVendorQuoteCall", "recordVendorQuote", "markNoneFound"]),
 };
 
 function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly action: string; readonly raw: Record<string, unknown> } | undefined {
@@ -1551,6 +1584,15 @@ export function handleConciergeRoutes(ctx: RouteContext): boolean {
           actorRole: session.actorRole,
         });
       }
+      const conciergeOnly = CONCIERGE_ONLY_VERTICAL_ACTIONS[vertical];
+      if (conciergeOnly?.has(decoded.action) && session.actorRole !== "ConciergeAgent" && session.actorRole !== "SystemService") {
+        return auditedDeny(ctx, "Phi", `concierge.${vertical}.${decoded.action}.role_denied`, 403, {
+          error: "forbidden_actor",
+          vertical,
+          action: decoded.action,
+          actorRole: session.actorRole,
+        });
+      }
       if (
         vertical === "medications" &&
         decoded.action === "resolveEscalatedRefill" &&
@@ -1580,12 +1622,27 @@ export function handleConciergeRoutes(ctx: RouteContext): boolean {
       vState.lastAction = decoded.action;
       vState.lastPayload = decoded.raw;
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.${vertical}.${decoded.action}`);
+      const extra: Record<string, unknown> = {};
+      if (vertical === "rides" && decoded.action === "quoteRide") {
+        extra.quote = decoded.raw;
+      } else if (vertical === "home-services" && decoded.action === "requestQuotes") {
+        const jobId = asString(decoded.raw.jobId) ?? "job-1";
+        const proId = asString(decoded.raw.proId) ?? `${(asString(decoded.raw.category) ?? "pro").toLowerCase()}-1`;
+        const priceCents = typeof decoded.raw.priceCents === "number" ? decoded.raw.priceCents : 12000;
+        const priceKind = asString(decoded.raw.priceKind) ?? "PriceRange";
+        const priceHiCents = priceKind === "PriceRange" ? priceCents + 2500 : priceCents;
+        const slot = typeof decoded.raw.slot === "number" ? decoded.raw.slot : 1;
+        extra.candidates = [{ vendorId: proId, displayName: proId, category: asString(decoded.raw.category) ?? "Plumber", ratingTenths: 48 }];
+        extra.call = { receipt: { callRef: `emu-quote-${jobId}`, poolDid: "+18005550100", attestation: "StirShakenA", brandedReason: "Home Service Quote Request" } };
+        extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
+      }
       reply(200, {
         householdId,
         vertical,
         action: decoded.action,
         state: vState,
-        result: { ok: true },
+        result: { ok: true, ...extra },
+        ...extra,
         auditSeq: record.seq,
       });
       return true;

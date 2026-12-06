@@ -388,6 +388,7 @@ export const ConciergeVoiceBodySchema = Schema.Union([
 export const CallingBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("syncCircle") }),
   Schema.Struct({ action: Schema.Literal("sfuJoined"), who: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("joinCall") }),
   Schema.Struct({ action: Schema.Literal("tickRing"), elapsedSec: PositiveInt }),
   Schema.Struct({ action: Schema.Literal("confirmMissedPush") }),
   Schema.Struct({ event: Schema.Unknown }),
@@ -634,6 +635,16 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("setServiceCap"), serviceCapCents: NonNegativeInt, askEveryTime: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("addTrustedPro"), proId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("askForHelp"), jobId: NonBlankText, category: HomeServiceCategorySchema, summary: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("requestQuotes"),
+    jobId: NonBlankText,
+    category: HomeServiceCategorySchema,
+    summary: NonBlankText,
+    proId: Schema.optionalKey(NonBlankText),
+    priceKind: Schema.optionalKey(PriceKindSchema),
+    priceCents: Schema.optionalKey(NonNegativeInt),
+    slot: Schema.optionalKey(PositiveInt),
+  }),
   Schema.Struct({ action: Schema.Literal("checkTrustedPros"), jobId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("searchGooglePlaces"), jobId: NonBlankText, categoryQuery: NonBlankText }),
   Schema.Struct({

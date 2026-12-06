@@ -735,10 +735,16 @@ export function ConciergeConsole() {
               });
             }}
             onColdInbound={() => {
-              void run((shell) => shell.syncConciergeVoice({ action: "inbound", inboundKind: "ColdUnmatchedInbound" })).then((exit) => {
+              void run((shell) =>
+                shell.simulateCarrierInbound({
+                  inboundKind: "ColdUnmatchedInbound",
+                  householdId: confirmHouseholdId.trim() || "household-1",
+                }),
+              ).then((exit) => {
                 if (Exit.isSuccess(exit)) {
-                  setColdInboundRejected((count) => count + 1);
-                  appendVoiceLine("Carrier Edge", "Rejected cold unmatched inbound PSTN call (SIP 603).", true);
+                  const countFromServer = typeof exit.value.coldInboundRejected === "number" ? exit.value.coldInboundRejected : undefined;
+                  setColdInboundRejected((count) => (countFromServer !== undefined ? countFromServer : count + 1));
+                  appendVoiceLine("Carrier Edge", "Rejected cold unmatched inbound PSTN call via /voice/carrier (SIP 603).", true);
                 }
               });
             }}
@@ -752,17 +758,38 @@ export function ConciergeConsole() {
             tickets={tickets}
             busy={busy}
             onVerifyPosture={() => {
-              void run((shell) => shell.syncHumanDesk({ action: "verifyAgentPosture", agentId: agentId.trim() || "navigator-14", fido2Ok: true, vdiOk: true })).then((exit) => {
+              void run((shell) => shell.fetchHumanDesk()).then((exit) => {
                 if (Exit.isSuccess(exit)) {
-                  setPostureVerified(true);
-                  setStatusNotice(`Verified FIDO2 + VDI posture for ${agentId.trim() || "navigator-14"}.`);
+                  const deskState =
+                    typeof exit.value.state === "object" && exit.value.state !== null && !Array.isArray(exit.value.state)
+                      ? (exit.value.state as Record<string, unknown>)
+                      : exit.value;
+                  const fido2Ok = deskState.fido2Verified === true;
+                  const vdiOk = deskState.vdiVerified === true;
+                  const verified = fido2Ok && vdiOk;
+                  setPostureVerified(verified);
+                  setStatusNotice(
+                    verified
+                      ? `Verified FIDO2 + VDI posture for ${agentId.trim() || "navigator-14"}.`
+                      : `Checked IdentityProvider posture for ${agentId.trim() || "navigator-14"} (awaiting FIDO2 + VDI attestation).`,
+                  );
                 }
               });
             }}
             onClaimTicket={(ticketId) => {
               void run((shell) => shell.syncHumanDesk({ action: "claimEscalatedTicket", ticketId })).then((exit) => {
                 if (Exit.isSuccess(exit)) {
-                  void run((shell) => shell.syncHumanDesk({ action: "grantJitTaskContext" }));
+                  void run((shell) => shell.fetchHumanDesk()).then((deskExit) => {
+                    if (Exit.isSuccess(deskExit)) {
+                      const deskState =
+                        typeof deskExit.value.state === "object" && deskExit.value.state !== null && !Array.isArray(deskExit.value.state)
+                          ? (deskExit.value.state as Record<string, unknown>)
+                          : deskExit.value;
+                      if (deskState.jitGranted === true) {
+                        setStatusNotice(`TicketRouter granted JIT task context for ${ticketId}.`);
+                      }
+                    }
+                  });
                   setTickets((prev) =>
                     prev.map((tk) => (tk.id === ticketId ? { ...tk, status: "Open", claimedBy: `${agentId.trim() || "navigator-14"} (FIDO2 + VDI)` } : tk)),
                   );

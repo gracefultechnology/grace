@@ -177,6 +177,7 @@ export effect function wireWorkspaceAndKillListeners(
   refresh: RefreshCare,
   inbound: Stream.Stream<RemoteHelpRequest>,
   pollIntervalMs: number,
+  recordSyncDegraded?: (area: string | null) => void!!,
 ) {
   const workspace = try Workspaces
   let mirroredScreen: ScreenKind = "OrdinaryScreen"
@@ -212,8 +213,22 @@ export effect function wireWorkspaceAndKillListeners(
   }))
   if (enclave.configured && pollIntervalMs > 0) {
     try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => gate.withPermits(1)(effect {
-      const payload = enclave.getCalling() catch () => undefined
-      if (try applyRemoteCallingPayload(remote, livekitRef, payload)) {
+      const polled = Effect.map(enclave.getCalling(), (payload) => ({ ok: true as const, payload })) catch () => ({
+        ok: false as const,
+        payload: undefined,
+      })
+      if (!polled.ok) {
+        if (recordSyncDegraded !== undefined) {
+          try recordSyncDegraded("calling")
+          try refresh()
+        }
+        return
+      }
+      const changed = try applyRemoteCallingPayload(remote, livekitRef, polled.payload)
+      if (recordSyncDegraded !== undefined) {
+        try recordSyncDegraded(null)
+        try refresh()
+      } else if (changed) {
         try refresh()
       }
     }))

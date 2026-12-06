@@ -55,6 +55,8 @@ export type CarePlatformSnapshot = {
   readonly deviceHardening: DeviceHardening
   readonly morningMood: string | null
   readonly lastNotice: string | null
+  readonly syncDegraded: boolean
+  readonly syncError: string | null
 }
 
 export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!

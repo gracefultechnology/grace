@@ -128,6 +128,26 @@ export function fakeEnclave(
           { status },
         );
       }
+      if (parsedBody.action === "requestQuotes") {
+        const jobId = str(parsedBody.jobId, "job");
+        const proId = str(parsedBody.proId, "pro-1");
+        const category = str(parsedBody.category, "Plumber");
+        const priceCents = typeof parsedBody.priceCents === "number" ? parsedBody.priceCents : 12000;
+        const priceKind = str(parsedBody.priceKind, "PriceRange");
+        const priceHiCents = priceKind === "PriceRange" ? priceCents + 2500 : priceCents;
+        const slot = typeof parsedBody.slot === "number" ? parsedBody.slot : 1;
+        return Response.json(
+          {
+            ok: true,
+            householdId: 1,
+            auditSeq,
+            candidates: [{ vendorId: proId, displayName: proId, category, ratingTenths: 48 }],
+            call: { receipt: { callRef: `voice-${jobId}`, poolDid: "+18005550100" } },
+            quote: { proId, priceKind, priceCents, priceHiCents, slot },
+          },
+          { status },
+        );
+      }
       if (parsedBody.action === "cancelService") {
         return Response.json({ ok: true, householdId: 1, auditSeq, confirmed: true }, { status });
       }

@@ -1,8 +1,8 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"
-import { personOf } from "@repo/shared";
+import { connectLiveKitRoom, personOf } from "@repo/shared";
 import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { type CarePlatformSnapshot, isRemoteStopPillVisible } from "./carePlatform.vibe";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { OverPage } from "./PageLayer.tsx";
@@ -36,6 +36,7 @@ function LiveCallStage({
 }) {
   const { run } = useCarePlatformActions();
   const { remote, livekit } = snapshot;
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const micMuted = remote.micOff.includes("senior");
   const camOff = remote.camOff.includes("senior");
   const sharing = isRemoteStopPillVisible(remote.sharePhase);
@@ -71,10 +72,16 @@ function LiveCallStage({
     if (!el || !livekit) return;
     el.setAttribute("data-livekit-room", livekit.roomName);
     el.setAttribute("data-livekit-url", livekit.url);
+    const session = connectLiveKitRoom({
+      connection: livekit,
+      remoteVideoEl: el,
+      remoteAudioEl: remoteAudioRef.current,
+      attachLocalMedia: !camOff,
+    });
     return () => {
-      el.srcObject = null;
+      session.disconnect();
     };
-  }, [livekit]);
+  }, [livekit, camOff]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -103,7 +110,7 @@ function LiveCallStage({
             aria-label={`Video from ${activeWithName}`}
             className="h-[260px] w-full rounded-row bg-surface-subtle object-cover"
           />
-          <audio autoPlay aria-label={`Audio from ${activeWithName}`} />
+          <audio ref={remoteAudioRef} autoPlay aria-label={`Audio from ${activeWithName}`} />
           <div className="absolute right-6 bottom-6 w-[160px] overflow-hidden rounded-row border border-border bg-card shadow-tile">
             {camOff ? (
               <div className="flex h-[108px] flex-col items-center justify-center gap-1 p-2 text-center">

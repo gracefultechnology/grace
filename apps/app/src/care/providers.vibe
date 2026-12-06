@@ -36,6 +36,12 @@ export type ConciergeDispatchContext = {
   nextOrderAddress?: string
   nextOrderSkus?: readonly string[]
   nextJobId?: string
+  serverHomeQuote?: {
+    readonly jobId: string
+    readonly candidates: readonly PlaceCandidate[]
+    readonly callRef: string
+    readonly poolDid: string
+  }
 }
 
 export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: ConciergeDispatchContext = {}) {
@@ -176,6 +182,9 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
         })
       }
       const jobId = (context.nextJobId ?? "lookup").trim() || "lookup"
+      if (context.serverHomeQuote !== undefined && context.serverHomeQuote.jobId === jobId) {
+        return context.serverHomeQuote.candidates
+      }
       const response = try postVertical("TabletPlaceSearchProvider", "searchCategory", "home-services", {
         action: "searchGooglePlaces",
         jobId,
@@ -235,7 +244,7 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
     },
   })
 
-  return Layer.mergeAll(rides, grocery, drugs, places, billPay, voiceProviderLayer(postVertical))
+  return Layer.mergeAll(rides, grocery, drugs, places, billPay, voiceProviderLayer(postVertical, context))
 }
 
 type PostVertical = (
@@ -245,9 +254,17 @@ type PostVertical = (
   body: Record<string, unknown>,
 ) => EnclavePayload!ProviderBoundaryError
 
-function voiceProviderLayer(postVertical: PostVertical) {
+function voiceProviderLayer(postVertical: PostVertical, context: ConciergeDispatchContext) {
   return Layer.succeed(OutboundVoiceProvider, {
     effect dialFromSharedPool(req) {
+      if (context.serverHomeQuote !== undefined && context.serverHomeQuote.jobId === context.nextJobId) {
+        return {
+          callRef: context.serverHomeQuote.callRef,
+          poolDid: context.serverHomeQuote.poolDid,
+          attestation: req.attestation,
+          brandedReason: req.brandedReason,
+        }
+      }
       const response = try postVertical("TabletOutboundVoiceProvider", "dialFromSharedPool", "voice", {
         action: "dial",
         poolDid: req.poolDid,
@@ -273,15 +290,14 @@ function voiceProviderLayer(postVertical: PostVertical) {
     },
     effect setHoldMonitor(callRef, active) {
       try postVertical("TabletOutboundVoiceProvider", "setHoldMonitor", "voice", {
-        action: "consent",
-        consentChoice: active ? "ConsentGranted" : "ConsentPending",
+        action: active ? "enterHoldMonitor" : "resumeFromHold",
       })
       return { callRef, holdMonitorActive: active }
     },
     effect bridgeConference(callRef, participantRef) {
       try postVertical("TabletOutboundVoiceProvider", "bridgeConference", "voice", {
-        action: "consent",
-        consentChoice: "ConsentGranted",
+        action: "bridgeWarmConference",
+        participantRef,
       })
       return { callRef, participantRef, bridged: true as const }
     },

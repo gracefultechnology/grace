@@ -917,7 +917,7 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 29)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 30)
             assert.strictEqual(declaredRoutes.size, 59)
             assert.deepStrictEqual(missingRoutes, [])
           })
@@ -938,6 +938,7 @@ const ParitySyncBodySchema = Schema.Struct({
 const ParityCallingBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("syncCircle") }),
   Schema.Struct({ action: Schema.Literal("sfuJoined"), who: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("joinCall") }),
   Schema.Struct({ action: Schema.Literal("tickRing"), elapsedSec: ParityPositiveInt }),
   Schema.Struct({ action: Schema.Literal("confirmMissedPush") }),
   Schema.Struct({ event: Schema.Unknown }),
@@ -1209,6 +1210,7 @@ it.effect(
 
         try shell.syncConciergeVoice({ action: "dial", poolDid: "+15135550194", destinationRef: "clinic", brandedReason: "Scheduling" })
         try shell.syncConciergeVoice({ action: "end" })
+        try shell.simulateCarrierInbound({ inboundKind: "ColdUnmatchedInbound", householdId: "hh-1" })
         try shell.syncHumanDesk({ action: "verifyAgentPosture", agentId: "nav-1", fido2Ok: true, vdiOk: true })
         try shell.syncHumanDesk({ action: "requestPasswordVaultAccess" })
         try shell.shredHousehold("hh-1")
@@ -1221,8 +1223,11 @@ it.effect(
         try Effect.try(() => {
           assert.strictEqual(captured.length > 20, true)
           for (const call of captured) {
-            if (call.path.endsWith("/companion/pairing/invite")) {
+            if (call.path.endsWith("/companion/pairing/invite") || call.path.endsWith("/concierge/voice/carrier")) {
               assert.strictEqual(call.auth, undefined)
+              if (call.path.endsWith("/concierge/voice/carrier")) {
+                assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityVoiceBodySchema)(call.body)), true)
+              }
               continue
             }
             assert.strictEqual(call.auth, "Bearer eliza_session_parity_token")

@@ -101,6 +101,35 @@ effect function expectDeep(actual: unknown, expected: unknown, label?: string) {
   try Effect.try(() => assert.deepStrictEqual(actual, expected, label))
 }
 
+function createTrackedTxDb(baseDb: EnclaveDbClient) {
+  let txDepth = 0
+  const observedDepths: number[] = []
+  const trackedDb: EnclaveDbClient = {
+    query: (text, values) => baseDb.query(text, values),
+    withTransaction: async (fn) => {
+      txDepth += 1
+      try {
+        return await baseDb.withTransaction(fn)
+      } finally {
+        txDepth -= 1
+      }
+    },
+  }
+  return {
+    trackedDb,
+    observedDepths,
+    recordDepth: () => {
+      observedDepths.push(txDepth)
+    },
+  }
+}
+
+effect function setupTrackedPass7() {
+  try seedPass7Household()
+  const store = try Store
+  return createTrackedTxDb(createStoreEnclaveDbClient(store))
+}
+
 effect function seedPass7Household() {
   try applyGraceMigrations(1795650000000, graceMigrationsDirectory())
   const store = try Store
@@ -201,11 +230,12 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         ["/api/product/enclave/concierge/bill-pay", { action: "confirmBillPayment", confirmationRef: "pay1" }, "acc_p7_concierge"],
         ["/api/product/enclave/concierge/rides", { action: "assignDriver", id: "r1", firstName: "Sam", carModel: "Camry", plate: "ABC", etaMin: 5 }, "acc_p7_senior"],
         ["/api/product/enclave/concierge/rides", { action: "reportRideEvent", id: "r1", vendorEvent: "PickedUp" }, "acc_p7_primary"],
-        ["/api/product/enclave/concierge/rides", { action: "quoteRide", id: "r1", provider: "UberHealth", fareCents: 1000, fareMaxCents: 1200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 999 }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/rides", { action: "requoteRide", id: "r1", whenMin: 120 }, "acc_p7_senior"],
         ["/api/product/enclave/concierge/grocery", { action: "confirmGroceryOrder", id: "g1", receiptRef: "rc1", windowEnd: 900 }, "acc_p7_senior"],
         ["/api/product/enclave/concierge/grocery", { action: "observeDelivered", id: "g1", missingItems: 0 }, "acc_p7_helper"],
         ["/api/product/enclave/concierge/home-services", { action: "observeHomeProblem", kind: "GasSmell", open: true }, "acc_p7_senior"],
         ["/api/product/enclave/concierge/home-services", { action: "checkTrustedPros", jobId: "j1" }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/home-services", { action: "recordVendorQuote", jobId: "j1", proId: "p1", priceKind: "FixedPrice", priceCents: 12000, priceHiCents: 12000, slot: 1 }, "acc_p7_senior"],
         ["/api/product/enclave/concierge/tasks", { action: "observeProviderOutcome", taskId: "t1", confirmed: true, confirmationRef: "ok" }, "acc_p7_concierge"],
         ["/api/product/enclave/calling", { action: "syncCircle" }, "acc_p7_senior"],
         ["/api/product/enclave/calling", { action: "sfuJoined", who: "primary" }, "acc_p7_family"],
@@ -431,24 +461,9 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
 
   it.effect("completes concierge lifecycle, releases DB locks before vertical external HTTP, and wires reminders, wellness, device hardening, and B2B questionnaire routes", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
-      try seedPass7Household()
-      const store = try Store
-      let txDepth = 0
-      const observedDepths: number[] = []
-      const baseDb = createStoreEnclaveDbClient(store)
-      const trackedDb: EnclaveDbClient = {
-        query: (text, values) => baseDb.query(text, values),
-        withTransaction: async (fn) => {
-          txDepth += 1
-          try {
-            return await baseDb.withTransaction(fn)
-          } finally {
-            txDepth -= 1
-          }
-        },
-      }
+      const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
       const lockCheckFetch: typeof fetch = async (input) => {
-        observedDepths.push(txDepth)
+        recordDepth()
         const url = input instanceof URL ? input.toString() : String(input)
         if (url.includes("/REST/rxcui/")) {
           return jsonResponse(200, { properties: { rxcui: "314076", name: "lisinopril 10 MG" } })
@@ -660,6 +675,125 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const bridged = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "bridgeWarmConference", participantRef: "participant-senior-1" }, account: "acc_p7_senior", env: voiceEnv, deps: voiceHoldDeps })
       try expectDeep([bridged.status, bridged.body.error], [200, undefined], "voice.bridged")
       try expectDeep((bridged.body.state as Record<string, unknown>).phase, "WarmConference")
+    }
+  })
+
+  it.effect("allows household members to joinCall with LiveKit and SeniorOwner to quoteRide and requestQuotes outside DB lock", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
+      const externalFetch: typeof fetch = async (input) => {
+        recordDepth()
+        const url = String(input)
+        if (url.includes("/twirp/livekit.RoomService/CreateRoom")) {
+          return jsonResponse(200, { sid: "RM_join_1", name: "grace-call-hh_pass7" })
+        }
+        if (url.includes("places")) {
+          return jsonResponse(200, { places: [{ id: "plumber-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] })
+        }
+        if (url.includes("telnyx")) {
+          return jsonResponse(200, { data: { call_control_id: "telnyx-rq-1" } })
+        }
+        return jsonResponse(200, { ok: true })
+      }
+      const fullEnv = baseEnv({
+        LIVEKIT_BAA_URL: "https://livekit.graceforseniors.com",
+        LIVEKIT_API_KEY: "lk_key_wave2",
+        LIVEKIT_API_SECRET: "lk_secret_wave2_32bytes_minimum_ok",
+        GOOGLE_PLACES_API_URL: "https://places.googleapis.com",
+        GOOGLE_PLACES_API_KEY: "places_test_key",
+        TELNYX_BAA_API_URL: "https://api.telnyx.com",
+        TELNYX_BAA_API_KEY: "telnyx_test_key",
+        TELNYX_CONNECTION_ID: "conn_wave2",
+      })
+      const postCalling = (body: unknown, opts: { readonly account?: string; readonly headers?: Record<string, string> }) =>
+        invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/calling",
+          body,
+          env: fullEnv,
+          deps: { externalFetch },
+          dbOverride: trackedDb,
+          ...opts,
+        })
+
+      try expectDeep((try postCalling({ action: "syncCircle" }, { headers: { "x-grace-system-secret": systemSecret } })).status, 200, "syncCircle")
+      const placed = try postCalling({ event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } }, { account: "acc_p7_senior" })
+      try expectDeep([placed.status, placed.body.error], [200, undefined], "placeCall")
+
+      const uninvitedJoin = try postCalling({ action: "joinCall" }, { account: "acc_p7_helper" })
+      try expectDeep(uninvitedJoin.status, 403, "uninvited helper cannot joinCall")
+
+      const joined = try postCalling({ action: "joinCall" }, { account: "acc_p7_primary" })
+      try expectDeep([joined.status, joined.body.error], [200, undefined], "primary joinCall")
+      const joinedState = joined.body.state as Record<string, unknown>
+      const joinedLk = joined.body.livekit as Record<string, unknown>
+      try expectDeep(joinedState.phase, "Live")
+      try expectDeep(typeof joinedLk.token === "string" && joinedLk.token.split(".").length === 3, true)
+      try expectDeep(joinedLk.roomName, "grace-call-hh_pass7")
+
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "setUpRideVendor", provider: "UberHealth" }, account: "acc_p7_primary" })).status, 200)
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "configureRides", fareCapCents: 6000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, account: "acc_p7_primary" })).status, 200)
+      try expectDeep((try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/rides",
+        body: {
+          action: "prepareRide",
+          id: "ride-senior-1",
+          purpose: "Errand",
+          destination: "Oak Library",
+          calendarRef: "",
+          whenMode: "Now",
+          whenMin: 600,
+          travelMin: 15,
+          returnMode: "NoReturn",
+          returnAtMin: 0,
+          driverNote: "Front porch pickup",
+        },
+        account: "acc_p7_senior",
+      })).status, 200, "senior prepareRide")
+      const seniorQuoted = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/rides",
+        body: {
+          action: "quoteRide",
+          id: "ride-senior-1",
+          provider: "UberHealth",
+          fareCents: 1850,
+          fareMaxCents: 2150,
+          returnFareCents: 0,
+          pickupEtaMin: 6,
+          quoteRef: "quote-ride-senior-1",
+          expiresAt: 1000,
+        },
+        account: "acc_p7_senior",
+      })
+      try expectDeep([seniorQuoted.status, seniorQuoted.body.error], [200, undefined], "senior quoteRide")
+      try expectDeep((seniorQuoted.body.quote as Record<string, unknown>).fareCents, 1850)
+
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" }, account: "acc_p7_primary" })).status, 200)
+      const seniorHomeQuotes = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/home-services",
+        body: {
+          action: "requestQuotes",
+          jobId: "job-senior-1",
+          category: "Plumber",
+          summary: "Kitchen sink is dripping",
+          proId: "plumber-1",
+          priceKind: "PriceRange",
+          priceCents: 12500,
+          slot: 1,
+        },
+        account: "acc_p7_senior",
+        env: fullEnv,
+        deps: { externalFetch },
+        dbOverride: trackedDb,
+      })
+      try expectDeep([seniorHomeQuotes.status, seniorHomeQuotes.body.error], [200, undefined], "senior requestQuotes")
+      const jobs = ((seniorHomeQuotes.body.state as Record<string, unknown>).jobs ?? []) as ReadonlyArray<Record<string, unknown>>
+      try expectDeep(jobs[0]?.phase, "PricesReady")
+      try expectDeep(Array.isArray(seniorHomeQuotes.body.candidates) && seniorHomeQuotes.body.candidates.length > 0, true)
+      try expectDeep(observedDepths.length >= 3 && observedDepths.every((d) => d === 0), true)
     }
   })
 })

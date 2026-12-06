@@ -136,6 +136,7 @@ export interface EnclavePairingActionPayload {
 export type EnclaveCallingActionPayload =
   | { readonly action: "syncCircle" }
   | { readonly action: "sfuJoined"; readonly who: string }
+  | { readonly action: "joinCall" }
   | { readonly action: "tickRing"; readonly elapsedSec: number }
   | { readonly action: "confirmMissedPush" }
   | { readonly event: Readonly<Record<string, unknown>> }
@@ -334,6 +335,10 @@ export service EnclaveClient {
   fetchB2bQuestionnaire(): EnclaveComplianceQuestionnaire!EnclaveRequestError
   fetchConciergeVoice(): Readonly<Record<string, unknown>>!EnclaveRequestError
   syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
+  simulateCarrierInbound(payload: {
+    readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
+    readonly householdId?: string
+  }): Readonly<Record<string, unknown>>!EnclaveRequestError
   fetchHumanDesk(): Readonly<Record<string, unknown>>!EnclaveRequestError
   syncHumanDesk(payload: EnclaveHumanDeskActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
   shredHousehold(confirmHouseholdId?: string): Readonly<Record<string, unknown>>!EnclaveRequestError
@@ -346,6 +351,11 @@ function configuredEnclaveOrigin(): string {
 
 function configuredDevSessionToken(): string {
   const raw = import.meta.env.VITE_ENCLAVE_SESSION_TOKEN
+  return typeof raw === "string" ? raw.trim() : ""
+}
+
+function configuredCarrierWebhookSecret(): string {
+  const raw = (import.meta.env as Record<string, unknown>).VITE_CARRIER_WEBHOOK_SECRET
   return typeof raw === "string" ? raw.trim() : ""
 }
 
@@ -390,6 +400,7 @@ const ROUTE_PATHS = {
   billPay: "/api/product/enclave/concierge/bill-pay",
   medications: "/api/product/enclave/concierge/medications",
   conciergeVoice: "/api/product/enclave/concierge/voice",
+  conciergeVoiceCarrier: "/api/product/enclave/concierge/voice/carrier",
   humanDesk: "/api/product/enclave/concierge/human-desk",
   b2bQuestionnaire: "/api/product/enclave/compliance/b2b-questionnaire",
 } as const
@@ -421,6 +432,7 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.medications },
   { method: "GET", path: ROUTE_PATHS.conciergeVoice },
   { method: "POST", path: ROUTE_PATHS.conciergeVoice },
+  { method: "POST", path: ROUTE_PATHS.conciergeVoiceCarrier },
   { method: "GET", path: ROUTE_PATHS.humanDesk },
   { method: "POST", path: ROUTE_PATHS.humanDesk },
   { method: "GET", path: ROUTE_PATHS.b2bQuestionnaire },
@@ -458,6 +470,7 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     fetchB2bQuestionnaire: () => reject(ROUTE_PATHS.b2bQuestionnaire),
     fetchConciergeVoice: () => reject(ROUTE_PATHS.conciergeVoice),
     syncConciergeVoice: () => reject(ROUTE_PATHS.conciergeVoice),
+    simulateCarrierInbound: () => reject(ROUTE_PATHS.conciergeVoiceCarrier),
     fetchHumanDesk: () => reject(ROUTE_PATHS.humanDesk),
     syncHumanDesk: () => reject(ROUTE_PATHS.humanDesk),
     shredHousehold: () => reject(ROUTE_PATHS.privacyShred),
@@ -859,6 +872,26 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const endpoint = ROUTE_PATHS.conciergeVoice
           const response = try postJson(endpoint, payload)
           return asRecord(try readJson(endpoint, response, "concierge voice"))
+        },
+        effect simulateCarrierInbound(payload: {
+          readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
+          readonly householdId?: string
+        }) {
+          const endpoint = ROUTE_PATHS.conciergeVoiceCarrier
+          let request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}${endpoint}`), {
+            action: "inbound",
+            inboundKind: payload.inboundKind,
+          })
+          const carrierSecret = configuredCarrierWebhookSecret()
+          if (carrierSecret !== "") {
+            request = HttpClientRequest.setHeader(request, "x-grace-carrier-secret", carrierSecret)
+          }
+          const householdId = payload.householdId?.trim() ?? ""
+          if (householdId !== "") {
+            request = HttpClientRequest.setHeader(request, "x-grace-household-id", householdId)
+          }
+          const response = try execute(endpoint, request, false)
+          return asRecord(try readJson(endpoint, response, "carrier inbound"))
         },
         effect fetchHumanDesk() {
           const endpoint = ROUTE_PATHS.humanDesk
