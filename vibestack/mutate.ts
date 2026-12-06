@@ -7,10 +7,11 @@ import path from "node:path";
 import { act, type Input } from "./action.ts";
 import type { Memory } from "./cache.ts";
 import { compileScratchSpecs, copyLocalImports } from "./compare.ts";
+import { loadConfig } from "./config.ts";
 import { emitDafnyBundle, escapeDafny } from "./gen/dafny.ts";
 import { generated } from "./units.ts";
 import type { Json } from "./gen/types.ts";
-import { codeOf, modules, type Spec } from "./parse.ts";
+import { codeOf, isStd, modules, type Spec } from "./parse.ts";
 import { LIB_FILE, prove, type Unit } from "./prove.ts";
 import { harnessFiles, simulate } from "./simulate.ts";
 import { allDone } from "./util.ts";
@@ -214,6 +215,51 @@ async function runWithConcurrency<T, R>(items: readonly T[], limit: number, work
   return results;
 }
 
+function relativeWithin(parentDir: string, childFile: string): string | undefined {
+  const rel = path.relative(parentDir, childFile);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
+  return rel.split(path.sep).join("/");
+}
+
+function resolveScratchRelPath(resolvedSpec: string, cwd: string, specText: string): string {
+  let configuredSpecDir = "spec";
+  try {
+    configuredSpecDir = loadConfig(cwd).spec.dir;
+  } catch { /* fallback to default "spec" */ }
+  const fromCwdSpec = relativeWithin(path.resolve(cwd, configuredSpecDir), resolvedSpec);
+  if (fromCwdSpec) return fromCwdSpec;
+
+  for (let cur = path.dirname(resolvedSpec); ; cur = path.dirname(cur)) {
+    if (path.basename(cur) === "spec") {
+      const rel = relativeWithin(cur, resolvedSpec);
+      if (rel) return rel;
+    }
+    if (fs.existsSync(path.join(cur, "vibestack.json"))) {
+      let ancestorSpecDir = "spec";
+      try {
+        ancestorSpecDir = loadConfig(cur).spec.dir;
+      } catch { /* ignore */ }
+      const rel = relativeWithin(path.resolve(cur, ancestorSpecDir), resolvedSpec);
+      if (rel) return rel;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+  }
+
+  let maxParentDepth = 0;
+  for (const m of specText.matchAll(/\bimport\s+[\w.*]+(?:\s+as\s+\w+)?\s+from\s+"([^"]+)"/g)) {
+    const target = m[1];
+    if (isStd(target) || target.startsWith("std/")) continue;
+    let depth = 0;
+    for (const seg of target.split("/")) {
+      if (seg === "..") depth++;
+      else if (seg !== ".") break;
+    }
+    if (depth > maxParentDepth) maxParentDepth = depth;
+  }
+  return `${"sub/".repeat(maxParentDepth)}${path.basename(resolvedSpec)}`;
+}
+
 export async function mutateSpec(specPath: string, opts: MutateOptions = {}): Promise<MutateResult> {
   const cwd = opts.cwd ?? process.cwd();
   const samples = opts.samples ?? 2000;
@@ -226,15 +272,17 @@ export async function mutateSpec(specPath: string, opts: MutateOptions = {}): Pr
     throw new Error(`spec not found: ${specPath}`);
   }
   const specText = fs.readFileSync(resolved, "utf8");
-  const baseName = path.basename(resolved, ".md");
 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-mutate-"));
   try {
     const specDir = path.join(scratch, "spec");
     fs.mkdirSync(specDir, { recursive: true });
-    copyLocalImports(specText, path.dirname(resolved), specDir);
-    const relFile = `spec/${baseName}.md`;
-    fs.writeFileSync(path.join(scratch, relFile), specText);
+    const relInsideSpec = resolveScratchRelPath(resolved, cwd, specText);
+    const relFile = `spec/${relInsideSpec}`;
+    const destFile = path.join(scratch, relFile);
+    fs.mkdirSync(path.dirname(destFile), { recursive: true });
+    fs.writeFileSync(destFile, specText);
+    copyLocalImports(specText, path.dirname(resolved), path.dirname(destFile), new Set([resolved]), specDir);
 
     const { specs, models } = await compileScratchSpecs(scratch);
 

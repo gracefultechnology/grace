@@ -448,7 +448,7 @@ it('Approve the shown account before returning to the tablet (spec/app/setup.md,
     await act(() => Promise.resolve(root.unmount()));
     element.remove();
   });
-  await act(() => Promise.resolve(root.render(<PasswordBackupConsent approval={approval} account={{ id: "owner", email: "owner@example.test" }} />)));
+  await act(() => Promise.resolve(root.render(<PasswordBackupConsent approval={approval} account={{ id: "owner", email: "owner@example.test", organizationId: "org-1" }} />)));
   expect(requests).toEqual([]);
   await act(async () => { await page.getByRole("button", { name: "Approve" }).click(); });
   await expect.element(page.getByRole("link", { name: "Return to Grace" })).toHaveAttribute("href", returned.href);
@@ -471,7 +471,7 @@ it('Refresh an email-only sign-in before approving a password backup (spec/app/s
       calls.push(pathname);
       return Response.json({});
     }
-    if (pathname === "/api/auth/session") return Response.json({ account: { id: "owner", email: "owner@example.test" } });
+    if (pathname === "/api/auth/session") return Response.json({ account: { id: "owner", email: "owner@example.test", organizationId: "org-1" } });
     if (pathname !== "/api/v1/app-auth/mobile/password-backup") return network(input, init);
     calls.push(pathname);
     if (++approves === 1) return new Response(null, { status: 401 });
@@ -483,7 +483,7 @@ it('Refresh an email-only sign-in before approving a password backup (spec/app/s
     await act(() => Promise.resolve(root.unmount()));
     element.remove();
   });
-  await act(() => Promise.resolve(root.render(<PasswordBackupConsent approval={approval} account={{ id: "owner", email: "owner@example.test" }}
+  await act(() => Promise.resolve(root.render(<PasswordBackupConsent approval={approval} account={{ id: "owner", email: "owner@example.test", organizationId: "org-1" }}
     providers={{ google: false, email: true, sms: false }} />)));
   await act(async () => { await page.getByRole("button", { name: "Approve" }).click(); });
   await act(async () => { await page.getByRole("button", { name: "Use email" }).click(); });
@@ -700,6 +700,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
       case "/api/auth/providers": return respond({ google: false, email: true, sms: false });
       case "/api/v1/billing/limits": return respond(browserBillingSnapshot());
       case "/api/v1/subscriptions/plans": return respond({ plans: [{ key: "plus_monthly" }] });
+      case "/api/v1/voice/speech/consent": return respond({ consented: true });
       case "/api/v1/voice/speech/session": return respond({}, 503);
       case "/api/v1/eliza/google/status": return !statusAvailable ? respond({}, 503) : respond({
         accountId: person.id, provider: "google", side: "owner", mode: "cloud_managed", configured: connected, connected,

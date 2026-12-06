@@ -26,6 +26,7 @@ interface ChatCompletionPayload {
   readonly prompt: string;
   readonly extraFields?: Readonly<Record<string, unknown>>;
   readonly extraUsage?: Readonly<Record<string, unknown>>;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
 }
 
 export function requestOrigin(req: ParsedRequest): string {
@@ -58,34 +59,19 @@ export function formatEmulatedReply(reply: string, responseFormat: unknown): str
   return JSON.stringify({ text: reply, isQuestion: trimmed.endsWith("?"), answers: [], actions: [] });
 }
 
-export function handleScriptControl(req: ParsedRequest, res: ServerResponse, state: ScriptableState): boolean {
+export function handleScriptControl(
+  req: ParsedRequest,
+  res: ServerResponse,
+  ctx: { getState(): ScriptableState },
+): boolean {
   if (req.pathname !== "/__control/script" || req.method !== "POST") return false;
   const body = asRecord(req.body);
   const replies = Array.isArray(body?.replies)
     ? body.replies.filter((item): item is string => typeof item === "string")
     : [];
-  state.scriptedReplies = [...replies];
+  ctx.getState().scriptedReplies = [...replies];
   sendJson(res, 200, { ok: true, queued: replies.length });
   return true;
-}
-
-export function checkOptionalBearer(
-  req: ParsedRequest,
-  res: ServerResponse,
-  requireAuth: boolean | undefined,
-  unauthorizedBody: unknown,
-): boolean {
-  if (!requireAuth || bearerToken(req.headers)) return true;
-  sendJson(res, 401, unauthorizedBody);
-  return false;
-}
-
-export function handleOpenAiModelsList(
-  req: ParsedRequest,
-  res: ServerResponse,
-  models: ReadonlyArray<{ readonly id: string; readonly owned_by: string }>,
-): boolean {
-  return handleModelsList(req, res, models.map((m) => ({ id: m.id, ownedBy: m.owned_by })));
 }
 
 export async function sendChatCompletionResponse(res: ServerResponse, payload: ChatCompletionPayload): Promise<void> {
@@ -119,24 +105,32 @@ export async function sendChatCompletionResponse(res: ServerResponse, payload: C
         choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
       },
     });
-    await sendSseStream(res, frames, { doneSentinel: true });
+    await sendSseStream(res, frames, {
+      doneSentinel: true,
+      ...(payload.extraHeaders ? { extraHeaders: payload.extraHeaders } : {}),
+    });
     return;
   }
 
-  sendJson(res, 200, {
-    id,
-    object: "chat.completion",
-    created,
-    model,
-    choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
-    usage: {
-      prompt_tokens: Math.max(1, prompt.length),
-      completion_tokens: Math.max(1, reply.length),
-      total_tokens: Math.max(2, prompt.length + reply.length),
-      ...payload.extraUsage,
+  sendJson(
+    res,
+    200,
+    {
+      id,
+      object: "chat.completion",
+      created,
+      model,
+      choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+      usage: {
+        prompt_tokens: Math.max(1, prompt.length),
+        completion_tokens: Math.max(1, reply.length),
+        total_tokens: Math.max(2, prompt.length + reply.length),
+        ...payload.extraUsage,
+      },
+      ...payload.extraFields,
     },
-    ...payload.extraFields,
-  });
+    payload.extraHeaders,
+  );
 }
 
 export function readFormOrJson(json: unknown, rawBody: string): Record<string, string> {
@@ -226,7 +220,7 @@ export function requireBearerAndList<T>(
   listKey: string,
   records: Record<string, T>,
 ): boolean {
-  if (!checkOptionalBearer(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
+  if (requireBearerAuth(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
     return true;
   }
   if (req.method === "GET" && req.pathname === listPath) {
@@ -303,4 +297,43 @@ export async function createRideDispatchEmulator(
       sendJson(res, 404, { error: `Unhandled ${config.label} route: ${req.method} ${req.pathname}` });
     },
   });
+}
+
+export function stripWavHeaderToPcm(wavBytes: Buffer, alignEven = false): Buffer {
+  let payload = wavBytes;
+  if (wavBytes.byteLength >= 44 && wavBytes.subarray(0, 4).toString("ascii") === "RIFF") {
+    let offset = 12;
+    while (offset + 8 <= wavBytes.byteLength) {
+      const id = wavBytes.subarray(offset, offset + 4).toString("ascii");
+      const size = wavBytes.readUInt32LE(offset + 4);
+      const start = offset + 8;
+      if (id === "data") {
+        payload = wavBytes.subarray(start, Math.min(wavBytes.byteLength, start + size));
+        break;
+      }
+      offset = start + size + (size % 2);
+    }
+  }
+  if (alignEven && payload.byteLength % 2 !== 0) {
+    return payload.subarray(0, payload.byteLength - 1);
+  }
+  return payload;
+}
+
+export async function readResponseJsonOrText(
+  response: Response,
+): Promise<{ readonly status: number; readonly ok: boolean; readonly data: unknown }> {
+  if (response.status === 204) {
+    return { status: 204, ok: true, data: null };
+  }
+  const text = await response.text();
+  let data: unknown = null;
+  if (text.trim() !== "") {
+    try {
+      data = JSON.parse(text) as unknown;
+    } catch {
+      data = text;
+    }
+  }
+  return { status: response.status, ok: response.ok, data };
 }

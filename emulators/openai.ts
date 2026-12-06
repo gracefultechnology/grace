@@ -7,7 +7,13 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { checkOptionalBearer, handleOpenAiModelsList, handleScriptControl, sendChatCompletionResponse } from "./shared.ts";
+import {
+  formatEmulatedReply,
+  handleModelsList,
+  handleScriptControl,
+  requireBearerAuth,
+  sendChatCompletionResponse,
+} from "./shared.ts";
 
 export interface OpenAiEmulatorState {
   requests: number;
@@ -52,12 +58,12 @@ export async function createOpenAiEmulator(
   return createEmulatorServer<OpenAiEmulatorState>({
     options,
     createInitial: () => ({ requests: 0, scriptedReplies: [] }),
-    onControl: (req, res, ctx) => handleScriptControl(req, res, ctx.getState()),
+    onControl: handleScriptControl,
     onRequest: async (req, res, ctx) => {
-      if (!checkOptionalBearer(req, res, options.requireAuth, { error: { message: "Unauthorized", type: "invalid_request_error" } })) {
+      if (requireBearerAuth(req, res, options.requireAuth, { error: { message: "Unauthorized", type: "invalid_request_error" } })) {
         return;
       }
-      if (handleOpenAiModelsList(req, res, [{ id: defaultModel, owned_by: "openai" }, { id: "qwen3:8b", owned_by: "ollama" }])) {
+      if (handleModelsList(req, res, [{ id: defaultModel, ownedBy: "openai" }, { id: "qwen3:8b", ownedBy: "ollama" }])) {
         return;
       }
       if (req.method === "GET" && req.pathname === "/api/tags") {
@@ -69,7 +75,8 @@ export async function createOpenAiEmulator(
       if (req.method === "POST" && (req.pathname === "/v1/chat/completions" || req.pathname === "/chat/completions")) {
         state.requests += 1;
         const prompt = extractPrompt(body);
-        const reply = state.scriptedReplies.shift() ?? `OpenAI emulated reply: ${prompt}`;
+        const rawReply = state.scriptedReplies.shift() ?? `OpenAI emulated reply: ${prompt}`;
+        const reply = formatEmulatedReply(rawReply, body?.response_format);
         await sendChatCompletionResponse(res, {
           id: `chatcmpl-openai-${String(state.requests)}`,
           model: asString(body?.model) ?? defaultModel,

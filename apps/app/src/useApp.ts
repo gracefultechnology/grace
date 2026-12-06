@@ -32,6 +32,7 @@ import { ManagedReads, type HomeCards, type ManagedSnapshot } from "./managedRea
 import type { AccountActions } from "./graceAccount.vibe";
 import { ReplyControls, type ReplyOffer } from "./replyControls.vibe";
 import { SpeechActions, type Heard, type Spoken, type WakeStatus } from "./graceSpeech.vibe";
+import { Updates, type UpdateView } from "./updates.vibe";
 import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
 import { Passwords } from "./passwords.vibe";
@@ -47,13 +48,19 @@ import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe";
 import { PageHost } from "./page.vibe";
-import { type GraceHand, Walkthrough } from "./walkthrough.vibe";
+import type { PriorReport } from "../gen/app__commitment.ts";
+import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
+import { type GraceHand, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
+import { SavedDetailsService } from "./savedDetails.vibe";
+import type { SavedDetails } from "../gen/app__savedDetails.ts";
+import type { SetupOnboarding } from "./setupOnboarding.vibe";
+import type { Handoffs } from "./handoffs.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | AccountActions | ManagedReads | FileLibrary | SpeechActions | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -259,10 +266,13 @@ const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => 
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
+const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
+const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
+const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
 const setupStores = new WeakMap<Runtime, ValueStore<SetupState | undefined>>();
@@ -279,10 +289,13 @@ const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
+const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
+const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
+const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
@@ -304,12 +317,33 @@ function wakeStatusStoreFor(runtime: Runtime) {
   return createReadStreamStore(wakeStatusStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))), wakeStatusChanges);
 }
 
+function updatesViewStoreFor(runtime: Runtime) {
+  return createReadStreamStore(updatesViewStores, runtime, () => runtime.runSync(Effect.flatMap(Updates, (service) => SubscriptionRef.get(service.view))), updatesViewChanges);
+}
+
 function heardStoreFor(runtime: Runtime) {
   return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
 }
 
 function spokenStoreFor(runtime: Runtime) {
   return createReadStreamStore(spokenStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.spoken))), spokenChanges);
+}
+
+function savedDetailsStoreFor(runtime: Runtime) {
+  return createReadStreamStore(savedDetailsStores, runtime, () => runtime.runSync(Effect.flatMap(SavedDetailsService, (details) => details.get())), savedDetailsChanges);
+}
+
+export function useSavedDetails(): SavedDetails {
+  const store = savedDetailsStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function currentPageLayer(runtime: Runtime): PageLayer {
+  return runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
+}
+
+export function leaveFullscreenPage(runtime: Runtime): Promise<unknown> {
+  return runtime.runPromiseExit(Effect.flatMap(Effect.service(PageLayers), (m) => m.send({ type: "leaveFullscreen" })));
 }
 
 function fileLibraryStoreFor(runtime: Runtime) {
@@ -330,6 +364,10 @@ function managedHomeStoreFor(runtime: Runtime) {
 
 function graceHandStoreFor(runtime: Runtime) {
   return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
+}
+
+function walkthroughPrepStoreFor(runtime: Runtime) {
+  return createReadStreamStore(walkthroughPrepStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.prepState())), walkthroughPrepChanges);
 }
 
 function replyOfferStoreFor(runtime: Runtime) {
@@ -388,12 +426,14 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
     instances,
     libraryFiles,
     wakeStatus,
+    updatesView,
     fileSnapshot,
     fileHome,
     managedSnapshot,
     managedHome,
     replyOffer,
     careService,
+    details,
   ] = await runtime.runPromise(
     Effect.all([
       Effect.flatMap(Effect.service(Workspaces), (m) => m.get()),
@@ -408,12 +448,14 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
       Effect.service(Instances),
       Effect.flatMap(Library, (library) => library.get()),
       Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus)),
+      Effect.flatMap(Updates, (service) => SubscriptionRef.get(service.view)),
       Effect.flatMap(FileLibrary, (files) => files.get()),
       Effect.flatMap(FileLibrary, (files) => files.getHome()),
       Effect.flatMap(ManagedReads, (reads) => reads.get()),
       Effect.flatMap(ManagedReads, (reads) => reads.homeCards()),
       Effect.flatMap(ReplyControls, (controls) => controls.get()),
       Effect.service(CarePlatform),
+      Effect.flatMap(SavedDetailsService, (svc) => svc.get()),
     ]),
   );
   pageHostCache.set(runtime, pageHost);
@@ -430,11 +472,13 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   accountsStoreFor(runtime).seed(accounts);
   filesStoreFor(runtime).seed(libraryFiles);
   wakeStatusStoreFor(runtime).seed(wakeStatus);
+  updatesViewStoreFor(runtime).seed(updatesView);
   fileLibraryStoreFor(runtime).seed(fileSnapshot);
   fileLibraryHomeStoreFor(runtime).seed(fileHome);
   managedReadsStoreFor(runtime).seed(managedSnapshot);
   managedHomeStoreFor(runtime).seed(managedHome);
   replyOfferStoreFor(runtime).seed(replyOffer);
+  savedDetailsStoreFor(runtime).seed(details);
   primedRuntimes.add(runtime);
 }
 
@@ -584,6 +628,14 @@ type WorkspaceActions = {
   readonly continueWalkthrough: () => Promise<boolean>;
   readonly approveWalkthroughCommitment: () => Promise<boolean>;
   readonly declineWalkthroughCommitment: () => Promise<boolean>;
+  readonly observeCommitmentTap: () => Promise<boolean>;
+  readonly reconcilePriorCommitment: (prior: PriorReport) => Promise<boolean>;
+  readonly completeWalkthrough: (evidence: string) => Promise<boolean>;
+  readonly confirmPrepFacts: () => Promise<boolean>;
+  readonly disputePrepFacts: () => Promise<boolean>;
+  readonly choosePrepTerms: (terms: ValidatedTerms, clashConsent?: ClashConsent) => Promise<boolean>;
+  readonly decidePrepFill: (fillBy: FillBy) => Promise<boolean>;
+  readonly adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => Promise<boolean>;
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
   readonly opensWebsites: boolean;
@@ -625,6 +677,14 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
     approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.approveCommitment())),
     declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.declineCommitment())),
+    observeCommitmentTap: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.observeCommitmentTap())),
+    reconcilePriorCommitment: (prior: PriorReport) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.reconcilePriorCommitment(prior))),
+    completeWalkthrough: (evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.complete(evidence))),
+    confirmPrepFacts: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.confirmPrepFacts())),
+    disputePrepFacts: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.disputePrepFacts())),
+    choosePrepTerms: (terms: ValidatedTerms, clashConsent?: ClashConsent) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.choosePrepTerms(terms, clashConsent))),
+    decidePrepFill: (fillBy: FillBy) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.decidePrepFill(fillBy))),
+    adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.adoptPrepFormChoice(proposal, evidence))),
     checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
     opensWebsites: pageHostFor(runtime).opensWebsites,
@@ -663,6 +723,14 @@ export function useWorkspace() {
       continueWalkthrough: actions.continueWalkthrough,
       approveWalkthroughCommitment: actions.approveWalkthroughCommitment,
       declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
+      observeCommitmentTap: actions.observeCommitmentTap,
+      reconcilePriorCommitment: actions.reconcilePriorCommitment,
+      completeWalkthrough: actions.completeWalkthrough,
+      confirmPrepFacts: actions.confirmPrepFacts,
+      disputePrepFacts: actions.disputePrepFacts,
+      choosePrepTerms: actions.choosePrepTerms,
+      decidePrepFill: actions.decidePrepFill,
+      adoptPrepFormChoice: actions.adoptPrepFormChoice,
       checkCommitmentOutcome: actions.checkCommitmentOutcome,
       retryCommitmentSave: actions.retryCommitmentSave,
       opensWebsites: actions.opensWebsites,
@@ -805,6 +873,11 @@ export function useWakeStatus(): WakeStatus {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useUpdates(): UpdateView {
+  const store = updatesViewStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useHeard(): Heard {
   const store = heardStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -850,6 +923,11 @@ export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
 
 export function useGraceHand(): GraceHand | undefined {
   const store = graceHandStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useWalkthroughPrep(): Prep {
+  const store = walkthroughPrepStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
@@ -942,6 +1020,7 @@ type MailActions = {
   readonly nameOf: Mail["Service"]["nameOf"];
   readonly reply: (id: number) => Promise<void>;
   readonly confirmSend: (id: number, revision: number) => Promise<void>;
+  readonly retrySendSave: (id: number) => Promise<void>;
   readonly closeUndo: (id: number, target: MessageTarget) => Promise<void>;
   readonly moveDraft: (from: number, to: number) => Promise<void>;
   readonly save: (id: number, refs: readonly string[]) => Promise<void>;
@@ -966,6 +1045,7 @@ function mailActionsFor(runtime: Runtime, resolved?: Mail["Service"]): MailActio
     nameOf: mail.nameOf,
     reply: (id: number) => runtime.runPromise(mail.reply(id)),
     confirmSend: (id: number, revision: number) => runtime.runPromise(mail.confirmSend(id, revision)),
+    retrySendSave: (id: number) => runtime.runPromise(mail.retrySendSave(id)),
     closeUndo: (id: number, target: MessageTarget) => runtime.runPromise(mail.closeUndo(id, target)),
     moveDraft: (from: number, to: number) => runtime.runPromise(mail.moveDraft(from, to)),
     save: (id: number, refs: readonly string[]) => runtime.runPromise(mail.save(id, refs)),
@@ -988,6 +1068,7 @@ export function useMail() {
     nameOf: actions.nameOf,
     reply: actions.reply,
     confirmSend: actions.confirmSend,
+    retrySendSave: actions.retrySendSave,
     closeUndo: actions.closeUndo,
     moveDraft: actions.moveDraft,
     save: actions.save,

@@ -6,12 +6,14 @@ import { useMemo, useState } from "react";
 import type { Accounts, Event as AccountEvent } from "../gen/app__accounts.ts";
 import type { Calendar as Entry, EntryDetails, GettingThere, Recurrence } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, connectBanner, dayRows, openSelected, overlaps, rowTag, tabletKey, upcoming } from "../gen/app__calendars.ts";
-import { type Event as CalendarEvent, type FormPicker, keepsRepetition, selectedOccurrence, shownPicker } from "../gen/app__calendarView.ts";
+import { type Event as CalendarEvent, type FormPicker, keepsRepetition, openBillOffered, selectedOccurrence, shownPicker } from "../gen/app__calendarView.ts";
 import type { Pending } from "../gen/app__proposal.ts";
 import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
 import { adding, CalendarNews, dayOf, editingPlan, hour, instant, midnight, minutesOf, navigation, shownDays, timeLabel } from "./calendar.vibe";
 import { calendarGrid, emptyMonth, emptyWeek, formatLongDate, formatRelative, shortDay, shortMonthDay } from "./calendarDisplay.ts";
 import { createDayStarts } from "./calendarWindow.vibe";
+import { Handoffs } from "./handoffs.vibe";
+import { site } from "./origin.ts";
 import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
@@ -29,7 +31,7 @@ const lead = (minutes: number) => minutes === 24 * 60 ? "day" : minutes % (24 * 
 const leadLabel = (leadTime: number) => reminders.find(([, at]) => at === leadTime)?.[0] ?? (leadTime === 0 ? "When it starts" : `${lead(Math.round(leadTime / 60_000))} before`);
 const reminderLine = (d: EntryDetails) => (!d.reminderEnabled ? "No reminder" : d.leadTime === 0 ? "Reminder when it starts" : `Reminder ${lead(Math.round(d.leadTime / 60_000))} before`);
 const withKept = (offered: number[], kept: number[]) => [...new Set([...offered, ...kept])].sort((x, y) => x - y);
-const span = (d: EntryDetails) => `${timeLabel(d.startAt)} to ${timeLabel(d.endAt)}`;
+const span = (d: EntryDetails) => (d.allDay ? "All day" : `${timeLabel(d.startAt)} to ${timeLabel(d.endAt)}`);
 
 const offer = (box: CalendarInstance, event: CalendarEvent) => (box.can(event) ? () => void box.send(event) : undefined);
 
@@ -89,6 +91,7 @@ type ShownProps = Covered & {
 };
 
 function Shown({ registry, canAccount, sendAccount, pending, views, now, ...props }: ShownProps) {
+  const runtime = useRuntime();
   const { workspace, can, send, guide: graceGuide } = useWorkspace();
   const care = useCarePlatform();
   const [gettingChoice, setGettingChoice] = useState<Readonly<Record<string, GettingThere>>>({});
@@ -115,7 +118,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
       id: `${r.key}/${r.identity.occurrenceId}`,
       title: r.details.title,
       dayLabel: shortDay(dayOf(r.details.startAt), today),
-      startLabel: timeLabel(r.details.startAt),
+      startLabel: r.details.allDay ? "All day" : timeLabel(r.details.startAt),
       who: r.details.participant || undefined,
       where: r.details.location || undefined,
       important: r.details.important,
@@ -203,6 +206,9 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
             ) : undefined,
             notice: entry.storageError === "ChangedElsewhere" ? `${calendarName} has a newer version of this appointment, so the tablet didn’t change it. This is how it is now.` : undefined,
             onEdit: actions && editingPlan(open.state, id) ? () => actions.edit(open.key, id) : undefined, onDelete: offer(open, { type: "requestDeletion" }),
+            bill: openBillOffered(open.state)
+              ? { company: d.title, site: site(entry.identity.billOrigin), onOpen: () => void runtime.runPromise(Effect.flatMap(Handoffs, (h) => h.openFromCalendar(open.state))) }
+              : undefined,
           }} />
         <CalendarDeleteDialog open={deletion !== "NoDeletion"} title={`Delete ${d.title}?`}
           description={d.recurrence === "Once" ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.` : `It repeats ${repeats[d.recurrence].toLowerCase()}.`}
@@ -326,7 +332,9 @@ function Form({ box, entry, today, closeProps, uncertain }: {
   const startOn = (day: number, minute: number) => {
     if (dayOf(d.startAt) === day && minutesOf(d.startAt) === minute) return d.startAt;
     if (committedStartAt !== undefined && dayOf(committedStartAt) === day && minutesOf(committedStartAt) === minute) return committedStartAt;
-    return instant(day, minute);
+    const candidate = instant(day, minute);
+    if (minutesOf(candidate) === minute) return candidate;
+    return instant(day, minute + 60);
   };
 
   const dayChoices = useMemo(() => {

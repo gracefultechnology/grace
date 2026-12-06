@@ -3693,6 +3693,13 @@ pure val weight_followWebsite = 8
 ### Grace's routed workspace actions bind only admitted host steps
 
 ```quint
+pure val beginTaskAction: AgentAction = { name: "beginTask", machine: reflected, does: "begin", as: senderName(Person), irreversible: false }
+pure val walkthroughStepAction: AgentAction = { name: "walkthroughStep", machine: reflected, does: "prepare", as: senderName(Host), irreversible: false }
+pure val dismissBlockerAction: AgentAction = { name: "dismissBlocker", machine: reflected, does: "prepare", as: senderName(Host), irreversible: false }
+pure val fillAction: AgentAction = { name: "fill", machine: reflected, does: "prepare", as: senderName(Host), irreversible: false }
+pure val stageCommitmentAction: AgentAction = { name: "stageCommitment", machine: reflected, does: "reviewCommitment", as: senderName(Host), irreversible: false }
+pure val approveCommitmentAction: AgentAction = { name: "approveCommitment", machine: reflected, does: "confirmCommitment", as: senderName(Person), irreversible: true }
+pure val declineCommitmentAction: AgentAction = { name: "declineCommitment", machine: reflected, does: "abandonTask", as: senderName(Person), irreversible: false }
 pure val publishGuidanceAction: AgentAction = { name: "publishGuidance", machine: reflected, does: "publishGuidance", as: senderName(Host), irreversible: false }
 pure val offerReadReviewAction: AgentAction = { name: "offerReadReview", machine: reflected, does: "offerReadReview", as: senderName(Host), irreversible: false }
 ```

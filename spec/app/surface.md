@@ -357,3 +357,18 @@ pure val speakingAssistant: A::Assistant =
 pure val laterValues = Set(A::initial, { ...A::initial, presentation: A::Compact }, speakingAssistant,
   { ...A::initial, presentation: A::Expanded })
 ```
+
+### Surface native bridge calls use only ElizaSurfaceManager and admitted page-layer steps
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val surfaceReconcileOwnerCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "reconcileOwner", does: "recreate", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val surfaceCreateCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "createSurface", does: "show", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val surfaceSetBoundsCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "setBounds", does: "place", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val surfaceSetOcclusionRectsCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "setOcclusionRects", does: "draw", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val surfacePresentCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "presentSurface", does: "show", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val surfaceNavigateCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "navigate", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val surfaceDestroyCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "destroySurface", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val surfaceControlPageCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "controlPage", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val surfaceReadPageCall: NativeCall = { plugin: "ElizaSurfaceManager", method: "readPage", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+```

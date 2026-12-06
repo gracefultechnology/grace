@@ -63,7 +63,7 @@ export function resolveLlmConfig(options: {
     const spec = resolveCloudflareClefModel(options.model ?? process.env.GRACE_LLM_MODEL);
     return {
       provider,
-      baseUrl: (options.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
+      baseUrl: (options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
       apiKey: Redacted.make(""),
       model: spec.modelId,
       maxTokens: options.maxTokens ?? 1024,
@@ -75,7 +75,7 @@ export function resolveLlmConfig(options: {
     const model = options.model ?? process.env.GRACE_LLM_MODEL ?? "@cf/qwen/qwen3.8-27b";
     return {
       provider,
-      baseUrl: (options.baseUrl ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
+      baseUrl: (options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
       apiKey: Redacted.make(""),
       model,
       maxTokens: options.maxTokens ?? 1024,

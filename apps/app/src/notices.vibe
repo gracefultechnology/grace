@@ -11,7 +11,10 @@ import { Machine as Accounts, type Accounts as Registry } from "../gen/app__acco
 import { homeSignIn, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { homeCalendarSignIn, type CalendarSource } from "../gen/app__calendars.effect.vibe"
 import { Instances } from "./instances.vibe"
-import { surfaceOwner } from "./managedReads.vibe"
+import { managedMailMissing, surfaceOwner } from "./managedReads.vibe"
+import { graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
+import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
+import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
 
 export data Reply {
@@ -27,6 +30,8 @@ export service NoticeHost {
   raise(notice: Omit<Notice, "id">, observed: boolean): (number | undefined)!Rejected
   act(id: number): void!!
   close(id: number): void!!
+  readAloud(): boolean!!
+  setManagedReviewing(reviewing: boolean): void!!
   reply(reply: Reply): void!!
   readonly replies: Stream.Stream<Reply>
 }
@@ -52,18 +57,31 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   const replies = try PubSub.unbounded<Reply>()
   const lock = try Semaphore.make(1)
   const serial = lock.withPermits(1)
+  const managedReviewing = try SubscriptionRef.make(false)
 
   effect function report(left: readonly Notice[]) {
     try Effect.forEach(left, (notice) => PubSub.publish(replies, Reply.Closed({ notice })))
   }
 
+  effect function mailReviewing() {
+    if (try SubscriptionRef.get(managedReviewing)) return true
+    const registry = try accounts.get()
+    for (const account of registry.accounts) {
+      if (!account.use.mail) continue
+      const box = shelf.mail(account.id) catch () => undefined
+      if (box !== undefined && (try box.get()).sendStatus === "Reviewing") return true
+    }
+    return false
+  }
+
   effect function follow() {
-    const { device, assistant } = try workspace.get()
+    const { device, assistant, commitment } = try workspace.get()
     const n = try notices.get()
     const place: Place = (try sync(webView.hidden)) ? "Background" : device.readiness === "Sleeping" ? "Asleep" : device.surface === "Home" ? "Home" : "OtherScreen"
     const expanded = assistant.presentation === "Expanded"
     const question = try proposals.get()
-    const blocked = presented(try requests.get()).id !== 0 || (asking(question) && question.agreed === 0)
+    const commitmentReviewing = commitment.stage === "Guarded" || commitment.stage === "Authorized"
+    const blocked = presented(try requests.get()).id !== 0 || (asking(question) && question.agreed === 0) || commitmentReviewing || (try mailReviewing())
     if (place !== n.place) try Effect.orDie(notices.send({ type: "move", place }, sentBy("Host")))
     if ((place === "Background" || place === "Asleep") && (n.place === "Home" || n.place === "OtherScreen")) try report(queued(n))
     if (expanded !== n.expanded) try Effect.orDie(notices.send({ type: "expand", expanded }, sentBy("Host")))
@@ -114,15 +132,33 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   const causes = Stream.changes(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : Stream.make("")))
   try fork.scoped Stream.runForEach(causes, (signIn) => Effect.orDie(notices.send({ type: "observeAccounts", signIn }, sentBy("Host"))))
   const workspaceView = Stream.changesWith(
-    Stream.map(workspace.changes, ({ device, assistant }) => ({ surface: device.surface, readiness: device.readiness, expanded: assistant.presentation === "Expanded" })),
-    (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.expanded === b.expanded
+    Stream.map(workspace.changes, ({ device, assistant, commitment }) => ({
+      surface: device.surface,
+      readiness: device.readiness,
+      expanded: assistant.presentation === "Expanded",
+      open: assistant.presentation !== "Closed",
+      told: assistant.presentation !== "Closed" && assistant.conversation.outage !== "",
+      commitmentBlocked: commitment.stage === "Guarded",
+    })),
+    (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.expanded === b.expanded && a.open === b.open && a.told === b.told && a.commitmentBlocked === b.commitmentBlocked
   )
   const requestBlocked = Stream.changes(Stream.map(requests.changes, (r) => presented(r).id !== 0))
   const proposalBlocked = Stream.changes(Stream.map(proposals.changes, (q) => asking(q) && q.agreed === 0))
+  const mailReviewStreams = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(effect {
+    const watching: Stream.Stream<boolean>[] = []
+    for (const account of registry.accounts) {
+      if (!account.use.mail) continue
+      const box = shelf.mail(account.id) catch () => undefined
+      if (box !== undefined) watching.push(Stream.map(box.changes, (m) => m.sendStatus === "Reviewing"))
+    }
+    return watching.length === 0 ? Stream.make(false) : Stream.map(Stream.zipLatestAll(...watching), (flags) => flags.some(Boolean))
+  }))
   const scene = Stream.mergeAll([
     Stream.as(workspaceView, undefined),
     Stream.as(requestBlocked, undefined),
     Stream.as(proposalBlocked, undefined),
+    Stream.as(Stream.changes(mailReviewStreams), undefined),
+    Stream.as(Stream.changes(SubscriptionRef.changes(managedReviewing)), undefined),
     Stream.as(Stream.fromEventListener(webView.document, "visibilitychange"), undefined)
   ], { concurrency: "unbounded" })
   try fork.scoped Stream.runForEach(scene, () => serial(follow()))
@@ -155,7 +191,8 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       })
       if (!active) return
       const received = timeout(effect {
-        return try Schema.decodeUnknownEffect(DueReminders)(try tryPromise(() => port.managedDue()))
+        const raw = try queryNativeCall(graceRemindersDueCall.instance, nativePlatformFor(graceRemindersDueCall.instance), () => tryPromise(() => port.managedDue()))
+        return try Schema.decodeUnknownEffect(DueReminders)(raw)
       }, reminderTimeout) catch () => undefined
       if (!received) return
       try serial(effect {
@@ -194,10 +231,11 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       })
       if (id === undefined) return
       if (reply._tag === "SeeDetails") {
-        try timeout(tryPromise(() => port.openManagedDue({ id })), reminderTimeout)
+        try timeout(runNativeCall(graceRemindersOpenCall.instance, nativePlatformFor(graceRemindersOpenCall.instance), () => tryPromise(() => port.openManagedDue({ id }))), reminderTimeout)
       } else {
         const receipt = try timeout(effect {
-          return try Schema.decodeUnknownEffect(DismissedReminder)(try tryPromise(() => port.dismissManagedDue({ id })))
+          const raw = try queryNativeCall(graceRemindersDismissCall.instance, nativePlatformFor(graceRemindersDismissCall.instance), () => tryPromise(() => port.dismissManagedDue({ id })))
+          return try Schema.decodeUnknownEffect(DismissedReminder)(raw)
         }, reminderTimeout)
         if (receipt.id === id) {
           try serial(effect {
@@ -220,6 +258,13 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       const notice = try serial(ended({ type: "closeToast", id }))
       if (notice !== undefined) try report([notice])
     },
+    effect readAloud() {
+      const spoken = notices.send({ type: "readAloud" }, sentBy("Person")) catch () => undefined
+      return spoken !== undefined
+    },
+    effect setManagedReviewing(reviewing: boolean) {
+      try SubscriptionRef.set(managedReviewing, reviewing)
+    },
     effect reply(reply: Reply) {
       try PubSub.publish(replies, reply)
     },
@@ -229,7 +274,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
 
 effect function connected(wifi: WiFiPlugin | undefined): boolean!! {
   if (wifi === undefined) return try webView.online
-  const c = tryPromise(() => wifi.getConnectivity()) catch () => undefined
+  const c = runNativeCall(elizaWifiStateCall.instance, nativePlatformFor(elizaWifiStateCall.instance), () => tryPromise(() => wifi.getConnectivity())) catch () => undefined
   return c === undefined ? try webView.online : c.validated && !c.captivePortal
 }
 

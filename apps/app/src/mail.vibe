@@ -2,15 +2,16 @@
 import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
-import { type admits as mailAdmits, canEditDraft, currentDraft, draftStoreBusy, emptyContent, enabled, type Event as MailEvent, type Machine as MailMachine, mayExportAttachments, type MessageTarget, replyable, terminalUnsaved, type DraftContent, type Mailbox, type QueuedSend, type ReplyHeader } from "../gen/app__email.effect.vibe"
+import { type admits as mailAdmits, canEditDraft, canPersistSendResult, canReceiveBill, currentDraft, draftStoreBusy, emptyContent, enabled, type Event as MailEvent, type Machine as MailMachine, mayExportAttachments, type MessageTarget, replyable, terminalUnsaved, type DraftContent, type Mailbox, type QueuedSend, type ReplyHeader } from "../gen/app__email.effect.vibe"
 import { recordMailSendReceipt } from "./receipts.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import { validMessageRecord, type MessageChange, type MessageRecord, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
-import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, told, undoable } from "../gen/app__mailboxes.effect.vibe"
+import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, sendsFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Connector, sendableAttachment, sendableAttachments, type Contact, type MailConnection, type NeedsSignIn, type SendOutcome, type Unsendable } from "./connector.vibe"
 import { Library } from "./files.vibe"
 import { type Held, followAccounts, Instances, nudges } from "./instances.vibe"
+import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
 
 type MailNoticeSource = Readonly<Pick<Mailbox, "owner" | "provider" | "account"> & { id: number }>
@@ -32,12 +33,14 @@ export type Boards = { readonly subscribe: (listener: () => void) => () => void;
 export service Mail {
   reply(id: number): void!!
   confirmSend(id: number, revision: number): void!!
+  retrySendSave(id: number): void!!
   closeUndo(id: number, target: MessageTarget): void!!
   moveDraft(from: number, to: number): void!!
   save(id: number, refs: readonly string[]): void!!
   attach(id: number, asset: SavedFile): boolean!!
   capture(id: number): boolean!!
   readonly camera: boolean
+  shareTarget(photo: SavedFile): (Mailbox | undefined)!!
   share(photo: SavedFile): boolean!!
   contacts(): readonly Contact[]!!
   readonly hush: (id: number) => void
@@ -158,8 +161,10 @@ effect function failedOnSignIn(sent: SendOutcome!NeedsSignIn): { readonly result
 type BareHostMailAction = Bare<SentBy<MailEvent, typeof mailAdmits, "MailHost">>
 type BareUserMailAction = Bare<SentBy<MailEvent, typeof mailAdmits, "MailUser">>
 
-effect function settleSend(box: MailMachine.Shape, operationId: string, result: SendOutcome) {
-  const settled = box.send({ type: "sendResult", operationId, ...result, persisted: true }, sentBy("MailConnector")) catch () => undefined
+effect function settleSend(box: MailMachine.Shape, operationId: string, result: SendOutcome, canPersist: boolean) {
+  const settled = canPersist
+    ? (box.send({ type: "sendResult", operationId, ...result, persisted: true }, sentBy("MailConnector")) catch () => undefined)
+    : undefined
   if (settled === undefined) box.send({ type: "sendResult", operationId, ...result, persisted: false }, sentBy("MailConnector")) catch () => undefined
 }
 
@@ -185,7 +190,7 @@ effect function attemptOf(account: Account, m: Mailbox, reach: Reach) {
   return reach.attempt.operationId
 }
 
-effect function dispatch(account: Account, mail: MailConnection, library: Library.Shape, box: MailMachine.Shape, m: Mailbox, online: boolean, reach: Reach) {
+effect function dispatch(account: Account, mail: MailConnection, library: Library.Shape, box: MailMachine.Shape, m: Mailbox, online: boolean, reach: Reach, canPersist: boolean) {
   const operationId = try attemptOf(account, m, reach)
   const recipientValid = recipientsValid(m.draft)
   const approved = (now: Mailbox) => now.sendStatus === "Reviewing" && now.approvedRevision === m.revision && now.revision === m.revision
@@ -201,26 +206,31 @@ effect function dispatch(account: Account, mail: MailConnection, library: Librar
   const ready = online ? try mail.prepare(operationId, draft, try library.contents(draft.attachments)) : undefined
   if (!approved(try box.get())) return Dispatched.Superseded()
   if (ready === undefined) {
-    const queued = box.send({ type: "queueSend", operationId, recipientValid, persisted: true, reachable: false }, sentBy("MailHost"), approved) catch () => undefined
+    const queued = box.send({ type: "queueSend", operationId, recipientValid, persisted: canPersist, reachable: false }, sentBy("MailHost"), approved) catch () => undefined
     if (queued !== undefined) return Dispatched.Queued()
     if (!approved(try box.get())) return Dispatched.Superseded()
     return (try stop()) ? Dispatched.Unkept() : Dispatched.Superseded()
   }
-  const begun = box.send({ type: "sendDraft", operationId, recipientValid, persisted: true }, sentBy("MailHost"), approved) catch () => undefined
+  const begun = box.send({ type: "sendDraft", operationId, recipientValid, persisted: canPersist }, sentBy("MailHost"), approved) catch () => undefined
   if (begun === undefined) {
     if (!approved(try box.get())) return Dispatched.Superseded()
     return (try stop()) ? Dispatched.Unkept() : Dispatched.Superseded()
   }
   try recordMailSendReceipt(begun)
   const sent = try failedOnSignIn(ready.send)
-  try settleSend(box, operationId, sent.result)
+  try settleSend(box, operationId, sent.result, canPersist)
   if (sent.expired) try expired(box)
   return Dispatched.Started()
 }
 
-effect function flush(box: MailMachine.Shape, mail: MailConnection, library: Library.Shape, m: Mailbox, reach: Reach, nudged: boolean) {
+effect function flush(box: MailMachine.Shape, mail: MailConnection, library: Library.Shape, m: Mailbox, reach: Reach, nudged: boolean, canPersist: boolean) {
   const triesOf = (q: QueuedSend) => reach.tries.get(q.operationId) ?? 0
-  const answered = effect (q: QueuedSend, result: SendOutcome) => box.send({ type: "queuedResult", operationId: q.operationId, ...result, persisted: true }, sentBy("MailConnector")) catch () => undefined
+  const answered = effect (q: QueuedSend, result: SendOutcome) => {
+    const settled = canPersist
+      ? (box.send({ type: "queuedResult", operationId: q.operationId, ...result, persisted: true }, sentBy("MailConnector")) catch () => undefined)
+      : undefined
+    if (settled === undefined) box.send({ type: "queuedResult", operationId: q.operationId, ...result, persisted: false }, sentBy("MailConnector")) catch () => undefined
+  }
   for (const q of m.outbox.toSorted((a, b) => triesOf(a) - triesOf(b))) {
     if (q.status === "Waiting") {
       const refusals = reach.refusals.get(q.operationId) ?? 0
@@ -384,6 +394,73 @@ effect function confirmSend(shelf: Instances.Shape, id: number, revision: number
   if (!(try confirmed(shelf, id, revision))) unkept(id, revision)
 }
 
+const billMessagePattern = /\b(?:bill|invoice|statement|amount\s+due|payment\s+due|balance\s+due|pay\s+(?:your\s+)?bill)\b/iu
+
+function detectBillInMessage(content: { readonly ref: string; readonly fromAddress: string; readonly subject: string; readonly body: string }, accountAddress: string) {
+  if (!content.ref || !billMessagePattern.test(`${content.subject}\n${content.body}`)) return undefined
+  const parts = messageLinkParts(content.body)
+  for (const part of parts) {
+    if (typeof part === "string" || !part.href) continue
+    const parsed = URL.parse(part.href)
+    if (parsed !== null && parsed.protocol === "https:" && !parsed.username && !parsed.password) {
+      return { billRef: content.ref, origin: parsed.origin, billAccount: accountAddress || content.fromAddress }
+    }
+  }
+  return undefined
+}
+
+effect function findShareTarget(
+  registry: Accounts.Shape,
+  shelf: Instances.Shape,
+  photo: SavedFile,
+) {
+  if (!sendableAttachments([photo])) return undefined
+  const a = try registry.get()
+  const sources = try Effect.forEach(a.accounts.filter((account) => account.use.mail), effect (account) => {
+    const box = shelf.mail(account.id) catch () => undefined
+    return box === undefined ? [] : [{ account: account.id, mailbox: try box.get() }]
+  })
+  const visible = sources.flat()
+  if (visible.some((source) => source.mailbox.composeVisible)) return undefined
+  const open = visible.filter((source) => sendsFrom(source.mailbox) && enabled(source.mailbox, { type: "startDraft", reply: false }, "MailUser"))
+  return open.find((source) => source.mailbox.provider === photo.origin && source.mailbox.account === photo.account) ?? open[0]
+}
+
+effect function sharePhotoOn(
+  registry: Accounts.Shape,
+  shelf: Instances.Shape,
+  quiet: Set<number>,
+  photo: SavedFile,
+) {
+  const from = try findShareTarget(registry, shelf, photo)
+  if (from === undefined) return false
+  const id = from.account
+  const box = shelf.mail(id) catch () => undefined
+  if (box === undefined) return false
+  const placed = place(box, { ...emptyContent, subject: "A photo" }, [photo]) catch () => false
+  if (!placed) {
+    quiet.add(id)
+    box.send({ type: "discardDraft", confirmed: true }, sentBy("MailUser")) catch () => quiet.delete(id)
+  }
+  return placed
+}
+
+effect function detectAndReceiveBill(shelf: Instances.Shape, account: Account, box: MailMachine.Shape, after: Mailbox) {
+  if (after.view !== "Message" || after.readStatus !== "ReadIdle" || after.bill.ref !== "" || after.warning.evidence !== "") return
+  const openedContent = shelf.content(account.id, after.messageRef)
+  const detected = openedContent ? detectBillInMessage(openedContent, account.address) : undefined
+  if (detected === undefined || !canReceiveBill(after, after.generation, after.messageRef, detected.billRef, detected.origin, detected.billAccount, true, "MailConnector")) return
+  box.send({
+    type: "receiveBill",
+    generation: after.generation,
+    ref: after.messageRef,
+    billRef: detected.billRef,
+    origin: detected.origin,
+    billAccount: detected.billAccount,
+    verified: true,
+  }, sentBy("MailConnector")) catch () => undefined
+}
+
 export const mailing = Layer.effect(Mail, effect {
   const registry = try Accounts
   const shelf = try Instances
@@ -435,6 +512,7 @@ export const mailing = Layer.effect(Mail, effect {
     const opened = after.view === "Message" && (before.view !== "Message" || before.messageRef !== after.messageRef || before.generation !== after.generation)
     if (opened && replyable(after) && headerFor(board, shelf.held(account.id, after.messageRef), account.id, after) === undefined) try fork.in(scope) prepareReply(account.id, mail, box, after)
     if (opened && after.folder === "DraftsFolder") try fork.in(scope) reopen(mail, box, after)
+    try detectAndReceiveBill(shelf, account, box, after)
     const changes = settled(before, after)
     const source = noticeSource(account.id, after)
     const news = told(account.id, before, after).news
@@ -483,9 +561,13 @@ export const mailing = Layer.effect(Mail, effect {
   }
 
   effect function drive(account: Account, mail: MailConnection, box: MailMachine.Shape, reach: Reach, nudged: boolean) {
+    const canPersist = shelf.isPersisted(account.id)
     let m = try box.get()
     if (terminalUnsaved(m)) {
-      box.send({ type: "persistSendResult", operationId: m.operationId, persisted: true }, sentBy("MailHost")) catch () => undefined
+      const saved = canPersist
+        ? (box.send({ type: "persistSendResult", operationId: m.operationId, persisted: true }, sentBy("MailHost")) catch () => undefined)
+        : undefined
+      if (saved === undefined) box.send({ type: "persistSendResult", operationId: m.operationId, persisted: false }, sentBy("MailHost")) catch () => undefined
       m = try box.get()
     }
     const needsOnlineWork = m.connection === "Connected" && (
@@ -497,7 +579,7 @@ export const mailing = Layer.effect(Mail, effect {
     if (!needsOnlineWork && !needsStore) return
     const online = needsOnlineWork ? try reachable() : false
     if (m.connection === "Connected" && m.sendStatus === "Reviewing" && m.approvedRevision === m.revision && !draftStoreBusy(m)) {
-      const dispatched = try dispatch(account, mail, library, box, m, online && !reach.failed, reach)
+      const dispatched = try dispatch(account, mail, library, box, m, online && !reach.failed, reach, canPersist)
       unkept(account.id, dispatched._tag === "Unkept" ? m.revision : undefined)
       if (dispatched._tag === "Queued" && online) reach.failed = true
       m = try box.get()
@@ -514,11 +596,11 @@ export const mailing = Layer.effect(Mail, effect {
     if ((m.sendStatus === "SendUnknown" || m.sendStatus === "Sending") && m.operationId !== "") {
       const found = try outcome(box, mail.lookup(m.operationId))
       if (found !== undefined && found.resultStatus !== "SendUnknown") {
-        try settleSend(box, m.operationId, found)
+        try settleSend(box, m.operationId, found, canPersist)
         m = try box.get()
       }
     }
-    if (!reach.failed && m.outbox.some((q) => q.status !== "DispatchFailed")) try flush(box, mail, library, m, reach, nudged)
+    if (!reach.failed && m.outbox.some((q) => q.status !== "DispatchFailed")) try flush(box, mail, library, m, reach, nudged, canPersist)
   }
 
   effect function watch(account: Account, box: MailMachine.Shape) {
@@ -584,27 +666,7 @@ export const mailing = Layer.effect(Mail, effect {
     return photo !== undefined && (try attachTo(owned.box, owned.m, photo, library))
   }
 
-  effect function share(photo: SavedFile) {
-    if (!sendableAttachments([photo])) return false
-    const a = try registry.get()
-    const sources = try Effect.forEach(a.accounts, effect (account) => {
-      const box = shelf.mail(account.id) catch () => undefined
-      return box === undefined ? [] : [{ account: account.id, mailbox: try box.get() }]
-    })
-    if (sources.flat().some((source) => source.mailbox.composeVisible)) return false
-    const open = sources.flat().filter((source) => enabled(source.mailbox, { type: "startDraft", reply: false }, "MailUser"))
-    const from = open.find((source) => source.mailbox.provider === photo.origin && source.mailbox.account === photo.account) ?? open[0]
-    if (from === undefined) return false
-    const id = from.account
-    const box = shelf.mail(id) catch () => undefined
-    if (box === undefined) return false
-    const placed = place(box, { ...emptyContent, subject: "A photo" }, [photo]) catch () => false
-    if (!placed) {
-      quiet.add(id)
-      box.send({ type: "discardDraft", confirmed: true }, sentBy("MailUser")) catch () => quiet.delete(id)
-    }
-    return placed
-  }
+  const share = (photo: SavedFile) => sharePhotoOn(registry, shelf, quiet, photo)
 
   effect function save(id: number, refs: readonly string[]) {
     const owned = try ownedMailbox(id)
@@ -629,15 +691,29 @@ export const mailing = Layer.effect(Mail, effect {
   const traced = try HttpClient.TracerPropagationEnabled
   const asBuilt = <A>(work: A!!) => Effect.provideService(work, HttpClient.TracerPropagationEnabled, traced)
 
+  effect function retrySendSave(id: number) {
+    const owned = try ownedMailbox(id)
+    if (!owned) return
+    const { box, m } = owned
+    if (canPersistSendResult(m, m.operationId, "MailHost")) {
+      const saved = shelf.isPersisted(id)
+        ? (box.send({ type: "persistSendResult", operationId: m.operationId, persisted: true }, sentBy("MailHost")) catch () => undefined)
+        : undefined
+      if (saved === undefined) box.send({ type: "persistSendResult", operationId: m.operationId, persisted: false }, sentBy("MailHost")) catch () => undefined
+    }
+  }
+
   return {
     reply: (id) => asBuilt(reply(id)),
     confirmSend: (id, revision) => asBuilt(confirmSend(shelf, id, revision, unkept)),
+    retrySendSave: (id) => asBuilt(retrySendSave(id)),
     closeUndo: (id, target) => asBuilt(closeUndoOf(shelf, id, target)),
     moveDraft: (from, to) => asBuilt(moveDraft(from, to)),
     save: (id, refs) => asBuilt(save(id, refs)),
     attach: (id, asset) => asBuilt(attach(id, asset)),
     capture: (id) => asBuilt(capture(id)),
     camera: library.camera,
+    shareTarget: (photo) => asBuilt(Effect.map(findShareTarget(registry, shelf, photo), (found) => found?.mailbox)),
     share: (photo) => asBuilt(share(photo)),
     contacts: () => asBuilt(people()),
     hush: (id) => { quiet.add(id) },

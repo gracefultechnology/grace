@@ -1,0 +1,104 @@
+# Native bridge
+
+A call across a native bridge from Grace's UI or shell to a host Capacitor
+plugin, adopting Vibestack's `NativeCall` kind (`vibestack/std/kinds/nativeBridge.md`)
+and restricting plugin names to Grace's 17 registered Capacitor plugins (11 on the
+tablet and 6 on the Companion). Each
+owning machine spec declares its bridge calls as instances via
+`import nativeBridge.* from "../kinds/nativeBridge"`, and gen checks every
+instance against the rules below before emitting code.
+
+## A native call
+
+### A native call names a registered plugin method, the step and sender it drives, and its platforms and permissions
+
+`plugin` and `method` identify the Capacitor bridge entry point. `does` names
+the transition the call drives and `as` who sends it; a read-only device query
+drives no step and has no sender, both empty. `platforms` lists where the call
+is available, and `permissions` lists the host capabilities it requires.
+
+```quint
+import machine.* from "../machine"
+type Platform = Ios | Android | Desktop | Web
+type Permission = Camera | Location | Biometrics | Push | Filesystem | Keychain | Network | None
+type NativeCall = {
+  plugin: str,
+  method: str,
+  does: str,
+  as: str,
+  platforms: Set[Platform],
+  permissions: Set[Permission],
+  machine: MachineRef
+}
+pure val gracePlugins: Set[str] = Set(
+  "GraceAccount",
+  "GraceReminders",
+  "EmbeddedAgent",
+  "GraceFiles",
+  "GraceRecords",
+  "GraceDevice",
+  "GracePrivateView",
+  "GraceWake",
+  "ElizaSurfaceManager",
+  "ElizaPasswords",
+  "ElizaWiFi",
+  "GraceCall",
+  "GraceVoip",
+  "GraceRtc",
+  "GraceVault",
+  "GraceAlerts",
+  "Camera",
+)
+```
+
+### Every native call targets one of Grace's 17 registered Capacitor plugins
+
+```quint
+pure def wfKnownPlugin(c: NativeCall): Set[(str, str)] =
+  if (gracePlugins.contains(c.plugin)) Set()
+  else Set((c.plugin, c.method))
+```
+
+### Every native call has a non-empty method name
+
+```quint
+pure def wfMethodNamed(c: NativeCall): Set[str] =
+  if (c.method != "") Set()
+  else Set(c.plugin)
+```
+
+### A native call with a non-empty step drives a step of its machine
+
+```quint
+pure def wfDrives(c: NativeCall): Set[str] =
+  if (c.does == "") Set()
+  else if (c.machine.steps.contains(c.does)) Set()
+  else Set(c.does)
+```
+
+### A native call's sender is admitted by its step's guard, or empty where it drives no step or its machine names no sender
+
+```quint
+pure def wfSenderAdmitted(c: NativeCall): Set[(str, str)] =
+  if (c.does == "") (if (c.as == "") Set() else Set((c.does, c.as)))
+  else if (c.machine.senders.size() == 0) (if (c.as == "") Set() else Set((c.does, c.as)))
+  else if (c.machine.admits.contains((c.does, c.as))) Set()
+  else Set((c.does, c.as))
+```
+
+### Every native call targets at least one platform
+
+```quint
+pure def wfPlatformsNonEmpty(c: NativeCall): Set[(str, str)] =
+  if (c.platforms.size() > 0) Set()
+  else Set((c.plugin, c.method))
+```
+
+### No two native calls of the project share a plugin and a method
+
+```quint
+pure def wfAllDistinct(cs: List[NativeCall]): Set[(str, str)] =
+  cs.indices()
+    .filter(i => cs.indices().exists(j => i != j and cs.nth(i).plugin == cs.nth(j).plugin and cs.nth(i).method == cs.nth(j).method))
+    .map(i => (cs.nth(i).plugin, cs.nth(i).method))
+```

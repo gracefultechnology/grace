@@ -1,14 +1,16 @@
 // spec/app/browser.md, "Story: Sign in on the website I am on"; spec/app/workspace.md, "Only a current observation of the next outcome advances the plan"
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/websiteRequests.md, "Allow asks Android, and a website gets a device only when Android allows it too"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/websiteRequests.md, "A website's request is held only for the current page of the tab I am looking at"; spec/app/websiteRequests.md, "Looking away from a page ends what it asked, and never accepts it"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "While Grace is pinned, a website's link opens no other app"
-import type { Rect } from "../gen/app__surface.effect.vibe"
+import { graceDeviceGetCall } from "../gen/app__preferences.effect.vibe"
+import { surfaceControlPageCall, surfaceCreateCall, surfaceDestroyCall, surfaceNavigateCall, surfacePresentCall, surfaceReadPageCall, surfaceReconcileOwnerCall, surfaceSetBoundsCall, surfaceSetOcclusionRectsCall, type Rect } from "../gen/app__surface.effect.vibe"
+import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { allowsLimitedGuidedEvidence, ordinaryGuidedPage, type GuidedEvidenceUse, type GuidedPageField } from "../gen/app__workspace.effect.vibe"
 import type { Load } from "../gen/app__browser.effect.vibe"
 import { offeredHandoff, type AndroidOutcome, type Answer, type AppHandoff, type Ask, type MessageKind } from "../gen/app__websiteRequests.effect.vibe"
 import type { PreferenceDevice } from "./preferencesPlugin.ts"
 import { type SurfacePlugin, identity } from "./surfacePlugin.ts"
 import {
-  AppUnavailable, DialogRequested, DownloadFinished, DownloadRequested, ExternalLinkRequested, FileChooserRequested, IdentityProviderRequested,
-  LinkObservation, PageActionResult, VisibleTextRead, NavigationChanged, PageStarted, type PageActionCommand, type PageId, PermissionClosed, PointResult, PurgeResult, RequestKey, SecurePage, SitePermissionAnswer, SitePermissionRequested,
+  AppUnavailable, DialogRequested, DownloadFinished, DownloadRequested, ExternalLinkRequested, FileChooserRequested, FullscreenChanged, IdentityProviderRequested,
+  LinkObservation, NewWindowRequested, PageActionResult, VisibleTextRead, NavigationChanged, PageStarted, type PageActionCommand, type PageId, PermissionClosed, PointResult, PurgeResult, RequestKey, SecurePage, SitePermissionAnswer, SitePermissionRequested,
   SitePermissionWithdrawn, SurfaceCrashed, type Url
 } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./walkthrough.schema.ts"
@@ -124,7 +126,8 @@ schema LockTaskStatus { lockTaskActive: boolean }
 export type LockTaskDevice = Pick<PreferenceDevice, "getDevice">
 
 export effect function lockTaskActive(device: LockTaskDevice) {
-  const status = try Schema.decodeUnknownEffect(LockTaskStatus)(try tryPromise(() => device.getDevice()))
+  const raw = try queryNativeCall(graceDeviceGetCall.instance, nativePlatformFor(graceDeviceGetCall.instance), () => tryPromise(() => device.getDevice()))
+  const status = try Schema.decodeUnknownEffect(LockTaskStatus)(raw)
   return status.lockTaskActive
 }
 
@@ -137,6 +140,8 @@ export data PageEvent {
   Changed { id: PageId; url: Url | undefined; loading: boolean; result: Load; secure: boolean; back: boolean; forward: boolean }
   Crashed { id: PageId }
   Started { id: PageId; url: Url | undefined }
+  NewWindow { id: PageId; url: Url }
+  Fullscreen { id: PageId; fullscreen: boolean }
   Asked { id: PageId; key: RequestKey; ask: Ask; topFrame: boolean; said: string }
   Downloaded { id: PageId; key: RequestKey; saved: boolean }
   Withdrawn { id: PageId; key: RequestKey }
@@ -184,6 +189,7 @@ export service NativePage {
   forward(id: PageId): void!PageFailed
   reload(id: PageId): void!PageFailed
   stop(id: PageId): void!PageFailed
+  zoom(id: PageId, percent: number): void!PageFailed
   destroy(id: PageId): void!PageFailed
   reply(reply: Reply): void!PageFailed
   grant(id: PageId, key: RequestKey): AndroidOutcome!PageFailed
@@ -192,7 +198,7 @@ export service NativePage {
 }
 
 const messages: Record<typeof DialogRequested.Type["kind"], MessageKind> = { alert: "AlertMessage", confirm: "ConfirmMessage", prompt: "PromptMessage", beforeunload: "LeavePageMessage" }
-const handoffs: Record<typeof ExternalLinkRequested.Type["handoff"], AppHandoff> = { "send-to": "SendToApp", dial: "DialApp", view: "ViewInApp", refuse: "RefusedLink" }
+const handoffs: Record<typeof ExternalLinkRequested.Type["handoff"], AppHandoff> = { "send-to": "SendToApp", dial: "DialApp", view: "ViewInApp", "compose-email": "ComposeEmail", refuse: "RefusedLink" }
 const providers: Record<typeof IdentityProviderRequested.Type["provider"], string> = { google: "Google", facebook: "Facebook" }
 const outcomes: Record<typeof SitePermissionAnswer.Type["outcome"], AndroidOutcome> = { granted: "AndroidGranted", denied: "AndroidEnded", "android-refused": "AndroidRefused", ended: "AndroidEnded" }
 
@@ -266,12 +272,23 @@ function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined
         ask: { tag: "SitePermission", origin: e.origin ?? "", kinds: { camera: e.kinds.includes("camera"), microphone: e.kinds.includes("microphone"), location: e.kinds.includes("location") } }
       }))),
       plugin.addListener("sitePermissionWithdrawn", hear(queue, SitePermissionWithdrawn, (e) => PageEvent.Withdrawn({ id: e.id, key: e.requestId }))),
-      plugin.addListener("externalLinkRequested", hear(queue, ExternalLinkRequested, (e) => PageEvent.Asked({
-        id: e.id, key: RequestKey.make(e.url), topFrame: true, said: e.url,
-        ask: { tag: "OtherApp", handoff: handoffs[e.handoff], fallback: Schema.is(SecurePage)(e.fallbackUrl) ? e.fallbackUrl : "" }
-      }))),
+      plugin.addListener("externalLinkRequested", hear(queue, ExternalLinkRequested, (e) => {
+        const handoff: AppHandoff = e.handoff === "send-to" && /^mailto:/iu.test(e.url) ? "ComposeEmail" : handoffs[e.handoff]
+        return PageEvent.Asked({
+          id: e.id, key: RequestKey.make(e.url), topFrame: true, said: e.url,
+          ask: { tag: "OtherApp", handoff, fallback: Schema.is(SecurePage)(e.fallbackUrl) ? e.fallbackUrl : "" }
+        })
+      })),
       plugin.addListener("identityProviderRequested", hear(queue, IdentityProviderRequested, (e) =>
-        PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "BlockedSignIn", provider: providers[e.provider] }, topFrame: true, said: "" })))
+        PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "BlockedSignIn", provider: providers[e.provider] }, topFrame: true, said: "" }))),
+      (plugin as { addListener(event: string, listener: (e: unknown) => void): Promise<{ remove(): Promise<void> }> }).addListener(
+        "newWindowRequested",
+        hear(queue, NewWindowRequested, (e) => PageEvent.NewWindow({ id: e.id, url: e.url })),
+      ),
+      (plugin as { addListener(event: string, listener: (e: unknown) => void): Promise<{ remove(): Promise<void> }> }).addListener(
+        "fullscreenChanged",
+        hear(queue, FullscreenChanged, (e) => PageEvent.Fullscreen({ id: e.id, fullscreen: e.fullscreen })),
+      )
     ]))),
     (handles) => promise(() => Promise.all(handles.map((h) => h.remove())))
   ))
@@ -280,8 +297,13 @@ function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined
 
 function devicePage(plugin: SurfacePlugin, device: LockTaskDevice | undefined) {
   const call = (run: (p: SurfacePlugin) => Promise<unknown>) => Effect.asVoid(tryPromise({ try: () => run(plugin), catch: (cause) => new PageFailed({ cause }) }))
+  const callSpec = <I extends Parameters<typeof runNativeCall>[0]>(spec: I, run: (p: SurfacePlugin) => Promise<unknown>) =>
+    Effect.asVoid(runNativeCall(spec, nativePlatformFor(spec), () => tryPromise({ try: () => run(plugin), catch: (cause) => new PageFailed({ cause }) })))
   const ask = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, run: (p: SurfacePlugin) => Promise<unknown>) =>
     Effect.flatMap(tryPromise({ try: () => run(plugin), catch: (cause) => new PageFailed({ cause }) }),
+      (answer) => Effect.mapError(Schema.decodeUnknownEffect(schema)(answer), (cause) => new PageFailed({ cause })))
+  const askSpec = <I extends Parameters<typeof queryNativeCall>[0], S extends Schema.ConstraintDecoder<unknown>>(spec: I, schema: S, run: (p: SurfacePlugin) => Promise<unknown>) =>
+    Effect.flatMap(queryNativeCall(spec, nativePlatformFor(spec), () => tryPromise({ try: () => run(plugin), catch: (cause) => new PageFailed({ cause }) })),
       (answer) => Effect.mapError(Schema.decodeUnknownEffect(schema)(answer), (cause) => new PageFailed({ cause })))
   const own = (id: PageId) => ({ ...identity, id })
   const observablePages = new Set<PageId>()
@@ -291,55 +313,59 @@ function devicePage(plugin: SurfacePlugin, device: LockTaskDevice | undefined) {
   return Layer.succeed(NativePage, {
     privateSignIn: true,
     opensWebsites: true,
-    observeLinks: (id) => observe(id, () => ask(LinkObservation, (p) => p.controlPage({ ...own(id), command: { subaction: "snapshot" } }))),
-    observePage: (id) => observe(id, () => ask(LinkObservation, (p) => p.controlPage({ ...own(id), command: structuredSnapshot }))),
-    observeStatement: (id, documentId) => observe(id, () => ask(LinkObservation, (p) =>
+    observeLinks: (id) => observe(id, () => askSpec(surfaceControlPageCall.instance, LinkObservation, (p) => p.controlPage({ ...own(id), command: { subaction: "snapshot" } }))),
+    observePage: (id) => observe(id, () => askSpec(surfaceControlPageCall.instance, LinkObservation, (p) => p.controlPage({ ...own(id), command: structuredSnapshot }))),
+    observeStatement: (id, documentId) => observe(id, () => askSpec(surfaceControlPageCall.instance, LinkObservation, (p) =>
       p.controlPage({ ...own(id), documentId, command: { subaction: "snapshot", statementRegions: true } }))),
-    executePage: (id, documentId, command) => observe(id, () => ask(PageActionResult, (p) =>
+    executePage: (id, documentId, command) => observe(id, () => askSpec(surfaceControlPageCall.instance, PageActionResult, (p) =>
       p.controlPage({ ...own(id), documentId, command }))),
-    readRecordText: (id, selector) => observe(id, () => ask(VisibleTextRead, (p) => p.readPage({ ...own(id), selector }))),
+    readRecordText: (id, selector) => observe(id, () => askSpec(surfaceReadPageCall.instance, VisibleTextRead, (p) => p.readPage({ ...own(id), selector }))),
     readPrimaryHeading: (id, outsideLink) => observe(id, () => {
-      const heading = (selector: string) => ask(VisibleTextRead, (p) => p.readPage({ ...own(id), selector: outsideLink ? selector + outsideLinks : selector }))
+      const heading = (selector: string) => askSpec(surfaceReadPageCall.instance, VisibleTextRead, (p) => p.readPage({ ...own(id), selector: outsideLink ? selector + outsideLinks : selector }))
       return Effect.catch(heading(mainHeading), () => heading(pageHeading))
     }),
-    hasNavigationMenu: (id, selector, url) => Effect.orElseSucceed(observe(id, () => Effect.map(ask(VisibleTextRead, (p) =>
+    hasNavigationMenu: (id, selector, url) => Effect.orElseSucceed(observe(id, () => Effect.map(askSpec(surfaceReadPageCall.instance, VisibleTextRead, (p) =>
       p.readPage({ ...own(id), selector: `:is(${selector}):is([aria-haspopup="true"],[aria-haspopup="menu"])` })), (reply) => reply.url === url)), () => false),
     visibleMenuChild: (id, parent, child, url) => Effect.orElseSucceed(observe(id, () => {
       const menu = ':is(ul,ol,[role="menu"],[role="group"])'
       const item = ':is(li,[role="menuitem"],[role="none"],[role="presentation"])'
       const selector = `${item}:has(> :is(${parent})) > ${menu} :is(${child}), :is(${parent}) + ${menu} :is(${child})`
-      return Effect.map(ask(VisibleTextRead, (p) => p.readPage({ ...own(id), selector })), (reply) => reply.url === url)
+      return Effect.map(askSpec(surfaceReadPageCall.instance, VisibleTextRead, (p) => p.readPage({ ...own(id), selector })), (reply) => reply.url === url)
     }), () => false),
-    pointAt: (id, documentId, guidance) => observe(id, () => Effect.map(ask(PointResult, (p) =>
+    pointAt: (id, documentId, guidance) => observe(id, () => Effect.map(askSpec(surfaceControlPageCall.instance, PointResult, (p) =>
       p.controlPage({ ...own(id), documentId, command: { subaction: "guide", guidance } })), (reply) => reply.result.accepted === true)),
     clearGuide: effect (id) => {
-      if (observablePages.has(id)) try call((p) => p.controlPage({ ...own(id), command: { subaction: "guide", guidance: { kind: "hide" } } }))
+      if (observablePages.has(id)) try callSpec(surfaceControlPageCall.instance, (p) => p.controlPage({ ...own(id), command: { subaction: "guide", guidance: { kind: "hide" } } }))
     },
     claim: effect () => {
       observablePages.clear()
-      try call((p) => p.reconcileOwner({ ...identity, desiredIds: [] }))
+      try callSpec(surfaceReconcileOwnerCall.instance, (p) => p.reconcileOwner({ ...identity, desiredIds: [] }))
     },
     create: effect (id, url, manualSignIn) => {
       observablePages.delete(id)
       const options = { ...own(id), url, process: "isolated", storage: "isolated", layer: "below-host" } as const
-      try call((p) => manualSignIn
+      try callSpec(surfaceCreateCall.instance, (p) => manualSignIn
         ? p.createSurface({ ...options, purpose: "manual-sign-in" })
         : p.createSurface({ ...options, profileKey, answersRequests: true }))
       if (!manualSignIn) observablePages.add(id)
     },
-    place: (id, page, corners) => call((p) => p.setBounds({ ...own(id), ...page, outerClip: { ...page, cornerRadii: corners } })),
-    route: (id, rects) => call((p) => p.setOcclusionRects({ ...own(id), rects: rects.map((r) => ({ ...r, cornerRadius: 0 })) })),
-    present: (id) => call((p) => p.presentSurface({ ...identity, id })),
+    place: (id, page, corners) => callSpec(surfaceSetBoundsCall.instance, (p) => p.setBounds({ ...own(id), ...page, outerClip: { ...page, cornerRadii: corners } })),
+    route: (id, rects) => callSpec(surfaceSetOcclusionRectsCall.instance, (p) => p.setOcclusionRects({ ...own(id), rects: rects.map((r) => ({ ...r, cornerRadius: 0 })) })),
+    present: (id) => callSpec(surfacePresentCall.instance, (p) => p.presentSurface({ ...identity, id })),
     pause: (id) => call((p) => p.pauseSurface(own(id))),
     resume: (id) => call((p) => p.resumeSurface(own(id))),
-    navigate: (id, url) => call((p) => p.navigate({ ...own(id), url })),
+    navigate: (id, url) => callSpec(surfaceNavigateCall.instance, (p) => p.navigate({ ...own(id), url })),
     back: (id) => call((p) => p.goBack(own(id))),
     forward: (id) => call((p) => p.goForward(own(id))),
     reload: (id) => call((p) => p.reloadSurface(own(id))),
     stop: (id) => call((p) => p.stopLoading(own(id))),
+    zoom: (id, percent) => call((p) => {
+      const fn = Reflect.get(p, "setTextZoom") ?? Reflect.get(p, "setZoom")
+      return typeof fn === "function" ? Promise.resolve(fn.call(p, { ...own(id), zoomPercent: percent })) : Promise.resolve()
+    }),
     destroy: effect (id) => {
       observablePages.delete(id)
-      try call((p) => p.destroySurface(own(id)))
+      try callSpec(surfaceDestroyCall.instance, (p) => p.destroySurface(own(id)))
     },
     reply: effect (reply) => {
       if (reply.ask.tag === "OtherApp" && reply.answer === "OpenOtherApp" && offeredHandoff(try pinned(device), reply.ask.handoff) === "RefusedLink")

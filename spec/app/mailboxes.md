@@ -1,6 +1,6 @@
 # Email across accounts
 
-With more than one email on the tablet, `prototype/Grace Prototype.html`
+With more than one email on the tablet, `prototype/index.html`
 shows one Email: "All inboxes" with a row for each account and its unread
 count, each email tagged with where it came from, Outbox, a banner for an
 account that needs her to sign in again, a "Getting your … email…" row while
@@ -78,7 +78,7 @@ added yet, each was removed, or each one’s Email switch is off, Email shows
 "Get your email on this tablet" with two choices only: Connect your email,
 which opens Settings › Email & calendar, and Ask Grace to help. It has no
 Write, no search and no folders
-(`prototype/Grace Prototype.html:2122–2123`). Switching off the Email of the
+(`prototype/index.html:2122–2123`). Switching off the Email of the
 last account that had it on brings this screen, and as soon as one account
 has Email on, Email shows its folders and Write again.
 
@@ -111,7 +111,7 @@ it say "Last updated". Otherwise it shows "N new", the unread count of the
 shown accounts’ inboxes, or "All caught up". Its rows come from what Grace is
 shown of the inboxes: the unread ones when there are any, else every inbox
 row; the shell shows the first two in the list’s newest-first order
-(`prototype/Grace Prototype.html:1946–1949`). A hidden account’s unread email
+(`prototype/index.html:1946–1949`). A hidden account’s unread email
 is never counted and never shown. Tapping the card while offline is the
 notices’ concern, not this card’s. The first shown account that needs her to
 sign in again is the one Home’s banner names.

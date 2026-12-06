@@ -114,6 +114,7 @@ export function webPage() {
       forward: (id) => step(id, 1),
       reload: (id) => step(id, 0),
       stop: (id) => on(id, () => undefined),
+      zoom: (id) => on(id, () => undefined),
       destroy: (id) => sync(() => remove(id)),
       reply: unasked,
       grant: unasked,

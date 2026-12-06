@@ -1,4 +1,5 @@
 import {
+  asBoolean,
   asNumber,
   asRecord,
   asString,
@@ -8,36 +9,12 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
+import { createSeedDnsDomains, type SeedDomainMailConfig } from "./seed-data.ts";
 
-export interface DomainMailConfig {
-  readonly domain: string;
-  readonly imapHost: string;
-  readonly imapPort: number;
-  readonly smtpHost: string;
-  readonly smtpPort: number;
-}
+export type DomainMailConfig = SeedDomainMailConfig;
 
 export interface DnsAutoconfigEmulatorState {
   domains: Record<string, DomainMailConfig>;
-}
-
-function defaultDomains(): Record<string, DomainMailConfig> {
-  return {
-    "riverview.net": {
-      domain: "riverview.net",
-      imapHost: "imap.riverview.net",
-      imapPort: 993,
-      smtpHost: "smtp.riverview.net",
-      smtpPort: 587,
-    },
-    "comcast.net": {
-      domain: "comcast.net",
-      imapHost: "imap.comcast.net",
-      imapPort: 993,
-      smtpHost: "smtp.comcast.net",
-      smtpPort: 587,
-    },
-  };
 }
 
 function buildAutoconfigXml(cfg: DomainMailConfig): string {
@@ -76,13 +53,18 @@ export async function createDnsAutoconfigEmulator(
 ): Promise<RunningEmulator<DnsAutoconfigEmulatorState>> {
   return createEmulatorServer<DnsAutoconfigEmulatorState>({
     options,
-    createInitial: () => ({ domains: defaultDomains() }),
+    createInitial: () => ({ domains: createSeedDnsDomains() }),
     onControl: (req, res, ctx) => {
-      if (req.pathname === "/__control/domain" && req.method === "POST") {
+      if (req.pathname === "/__control/domain" && (req.method === "POST" || req.method === "DELETE")) {
         const body = asRecord(req.body);
-        const domain = asString(body?.domain)?.toLowerCase();
+        const domain = (asString(body?.domain) ?? req.query.domain ?? "").trim().toLowerCase();
         if (!domain) {
           sendJson(res, 400, { error: "domain is required" });
+          return true;
+        }
+        if (req.method === "DELETE" || asBoolean(body?.delete) === true) {
+          delete ctx.getState().domains[domain];
+          sendJson(res, 200, { ok: true, deleted: domain });
           return true;
         }
         ctx.getState().domains[domain] = {
@@ -91,6 +73,7 @@ export async function createDnsAutoconfigEmulator(
           imapPort: asNumber(body?.imapPort) ?? 993,
           smtpHost: asString(body?.smtpHost) ?? `smtp.${domain}`,
           smtpPort: asNumber(body?.smtpPort) ?? 587,
+          autoconfigXml: asBoolean(body?.autoconfigXml) ?? true,
         };
         sendJson(res, 200, { ok: true, domain });
         return true;
@@ -140,7 +123,7 @@ export async function createDnsAutoconfigEmulator(
         const domain = matchDomainFromXmlPath(req.pathname);
         if (domain) {
           const cfg = state.domains[domain];
-          if (!cfg) {
+          if (!cfg || cfg.autoconfigXml === false) {
             sendJson(res, 404, { error: `No autoconfig for ${domain}` });
             return;
           }

@@ -180,7 +180,7 @@ it("Use the website under Grace's controls", async () => {
   await native.ask("sitePermissionRequested", { id: "tab-1", requestId: "camera-1", origin: "https://example.com", kinds: ["camera"], topFrame: true, androidPermissions: [] });
   await expect.poll(native.unanswered).toBe(1);
   expect(native.calls("answerSitePermission")).toEqual([]);
-  await native.route();
+  await expect.poll(async () => { await native.route(); return shown(page.getByRole("button", { name: "Allow" })); }).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Allow" })));
   // spec/app/websiteRequests.md, "Only the website I am on can ask, and my answer holds for that website and those devices until Close browser"
   await expect.poll(() => native.calls("answerSitePermission")).toMatchObject([{ id: "tab-1", requestId: "camera-1", grant: true }]);
@@ -195,7 +195,7 @@ it("Use the website under Grace's controls", async () => {
   const microphone = (requestId: string) => native.ask("sitePermissionRequested", { id: "tab-1", requestId, origin: "https://example.com", kinds: ["microphone"], topFrame: true, androidPermissions: ["android.permission.RECORD_AUDIO"] });
   await microphone("microphone-1");
   await expect.poll(native.unanswered).toBe(1);
-  await native.route();
+  await expect.poll(async () => { await native.route(); return shown(page.getByRole("button", { name: "Allow" })); }).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Allow" })));
   // The notice is drawn once the host routes its new rect.
   await expect.poll(async () => { await native.route(); return shown(page.getByText("Android didn't allow your microphone.")); }).toBe(true);
@@ -243,13 +243,14 @@ it("Use the website under Grace's controls", async () => {
   expect(tab(1).load).not.toBe("SecurityBlocked");
   await native.route();
   await expect.poll(() => tab(1).load).toBe("SecurityBlocked");
-  // Grace's own view takes the page's place once the host routes its rect; its Reload asks again.
+  // Grace's own blocked view takes the page's place with Back (never a bypass), and toolbar Reload asks again.
   const failure = async (title: string) => {
     await expect.poll(async () => { await native.route(); return shown(page.getByText(title)); }).toBe(true);
     return page.getByText(title).element().parentElement!.querySelector("button")!;
   };
-  const reload = await failure("This page isn't safe to open.");
-  await act(() => userEvent.click(reload));
+  const blockedAction = await failure("This page isn't safe to open.");
+  expect(blockedAction.textContent?.trim()).toBe("Back");
+  await act(() => userEvent.click(page.getByRole("button", { name: "Reload" })));
   await expect.poll(() => native.calls("reloadSurface")).toHaveLength(2);
   // This time the page does not open.
   await native.report("tab-1", "https://example.com/", 100, { pageError: "net::ERR_CONNECTION_RESET" });

@@ -3,7 +3,7 @@ import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, E
 import { Effect } from "effect";
 import { Camera, FileText, Folder, Image as ImageIcon, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { deviceOrigin, enabled, type Event, fileAt, type Files as Library, highlightedFile, type SavedFile } from "../gen/app__files.ts";
+import { enabled, type Event, fileAt, type Files as Library, highlightedFile, type SavedFile } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { WindowNotice } from "./Notices.tsx";
 import { canImport, FileLibrary, type FileSnapshot } from "./fileLibrary.vibe";
@@ -280,6 +280,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const runtime = useRuntime();
   const account = useSetupSelector(selectFilesAccount);
   const [query, setQuery] = useState("");
+  const [syncedQuery, setSyncedQuery] = useState("");
   const [failed, setFailed] = useState(false);
   const [unshared, setUnshared] = useState<string>();
   const [seenDocs, setSeenDocs] = useState<ReadonlySet<string>>(() => new Set());
@@ -295,6 +296,11 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
       : <Folder size={26} strokeWidth={2} aria-hidden />;
 
   const readySnapshot = snapshot.kind === "ready" && snapshot.owner === account ? snapshot : undefined;
+  const remoteQuery = readySnapshot?.model.query ?? "";
+  if (remoteQuery !== syncedQuery) {
+    setSyncedQuery(remoteQuery);
+    setQuery(remoteQuery);
+  }
   const effectiveTab = mode === "photos" ? "Photos" : mode === "documents" ? "Documents" : readySnapshot?.model.tab;
   const entries = readySnapshot?.model.entries;
   const listedAt = readySnapshot?.listedAt;

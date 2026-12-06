@@ -309,7 +309,7 @@ describe("the documents name what exists", () => {
         "//#build", "//#gen:eliza", "//#lint:css", "//#selftest:docs",
         "//#selftest:examples:assistant", "//#selftest:examples:dashboard", "//#selftest:examples:fullstack", "//#selftest:examples:order",
         "//#selftest:tools:a", "//#selftest:tools:b", "//#selftest:tools:c", "//#selftest:tools:d", "//#selftest:tools:e", "//#selftest:tools:f", "//#selftest:tools:rest",
-        "@repo/design-system#build", "@repo/ui#typecheck",
+        "@repo/cli#test", "@repo/cli#typecheck", "@repo/design-system#build", "@repo/ui#typecheck",
         "vibestack-studio#build", "vibestack-studio#dev", "vibestack-studio#test", "vibestack-studio#typecheck",
       ],
       analyzeWaitsFor: ["//#gen", "@repo/design-system#build", "@repo/ui#gen", "vibestack-studio#gen"],

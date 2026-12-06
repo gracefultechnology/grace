@@ -6,7 +6,8 @@ import { WebsiteTask } from "./websiteTask.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { approveSave, create, initial as noEntry, laterStop, noReminder, save, withCurrent, type Calendar, type EntryDetails } from "../gen/app__calendar.effect.vibe"
 import { askedDay, calendarFree, type CalendarSource, type CalRow, changeOf, confirmationOf, confirmRing, type DayToShow, deletionOf, preservesCreatedEmailDetail, savedDay, shownReminders, showsDay, told, toldCreated, type CalendarTold } from "../gen/app__calendars.effect.vibe"
-import { type admits as calendarAdmits, type Machine as CalendarMachine, enabled, entryAt, keepsRepetition, step, seriesAt, type CalendarView, type DeleteScope, type Event as CalendarEvent, type SeriesReceipt, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { type admits as calendarAdmits, confirmAppointmentAction, type Machine as CalendarMachine, enabled, entryAt, keepsRepetition, step, seriesAt, type CalendarView, type DeleteScope, type Event as CalendarEvent, type SeriesReceipt, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
+import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { planned, repetitions as repeatsOf, shifted } from "./schedule.ts"
 import { Machine as Proposal, targetOf, type Ask, type Pending } from "../gen/app__proposal.effect.vibe"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
@@ -19,7 +20,7 @@ import { Machine as Notices } from "../gen/app__notices.effect.vibe"
 import { NoticeHost } from "./notices.vibe"
 import { Digest } from "effect/crypto"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
-import { day, dayOf, instant, midnight, navigation, startDay, windowOf } from "./calendarWindow.vibe"
+import { day, dayOf, hasLocalTime, instant, midnight, minutesInZone, navigation, startDay, windowOf } from "./calendarWindow.vibe"
 import { surfaceOwner } from "./managedReads.vibe"
 import { webView } from "./surfacePlugin.ts"
 
@@ -30,22 +31,19 @@ export const laterCommand = (c: Calendar) =>
   laterStop(c) !== 0 ? { tag: "SnoozeReminder" as const, until: laterStop(c) } : { tag: "DismissReminder" as const }
 export const horizon = 60 * day
 
-export const minutesOf = (at: number) => {
-  const d = new Date(at)
-  return d.getHours() * 60 + d.getMinutes()
-}
+export const minutesOf = (at: number, timeZone?: string) => minutesInZone(at, timeZone)
 
 const opened = (w: ViewWindow) => w.untilTime - w.fromTime >= day
 
-function reach(w: ViewWindow, today: number) {
-  const shownNow = opened(w) ? w : windowOf({ mode: "WeekView", anchorDay: today, selectedDay: today })
-  return { fromTime: Math.min(shownNow.fromTime, midnight(today)), untilTime: Math.max(shownNow.untilTime, midnight(shownNow.selectedDay + 15), midnight(today + horizon / day)) }
+function reach(w: ViewWindow, today: number, timeZone?: string) {
+  const shownNow = opened(w) ? w : windowOf({ mode: "WeekView", anchorDay: today, selectedDay: today }, timeZone)
+  return { fromTime: Math.min(shownNow.fromTime, midnight(today, timeZone)), untilTime: Math.max(shownNow.untilTime, midnight(shownNow.selectedDay + 15, timeZone), midnight(today + horizon / day, timeZone)) }
 }
 
 type Reach = ReturnType<typeof reach>
 const within = (next: Reach, fetched: Reach) => next.fromTime >= fetched.fromTime && next.untilTime <= fetched.untilTime
 
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+const zone = (preferred?: string) => preferred || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
 function placeIn(seriesId: string, id: string) {
   if (id === seriesId) return 0
@@ -69,25 +67,28 @@ const draftPlace = (v: CalendarView, c: Calendar) => placeIn(c.draft.seriesId, c
 
 const single = (c: Calendar) => c.committed.seriesId === "" && c.draft.seriesId === "" && c.draft.recurrence === "Once"
 
-const repeatedOn = (d: EntryDetails, n: number) => {
-  const startAt = instant(n, minutesOf(d.startAt))
+const repeatedOn = (d: EntryDetails, n: number, fallbackZone?: string) => {
+  const tz = zone(d.timezone || fallbackZone)
+  const mins = minutesOf(d.startAt, tz)
+  const startAt = instant(n, mins, tz)
   return { startAt, endAt: startAt + d.endAt - d.startAt }
 }
 
 function schedulesOf(v: CalendarView, c: Calendar) {
   const d = c.draft
+  const tz = zone(d.timezone || v.timezone)
   const members = v.entries.filter((m) => m.phase !== "Deleted" && (m.identity.occurrenceId === v.selectedId || (m.hasSaved && m.committed.seriesId === d.seriesId)))
   const plan = planned(members.map(({ identity: { occurrenceId: id } }) => {
     const place = placeIn(d.seriesId, id)
     return { id, placed: place !== undefined, place: place ?? 0 }
-  }), c.identity.occurrenceId, draftPlace(v, c), d.recurrence, dayOf(d.startAt))
+  }), c.identity.occurrenceId, draftPlace(v, c), d.recurrence, dayOf(d.startAt, tz))
   const schedules = plan.map(({ id, include, moved: placed, day: n }, i) => {
     const { committed } = members[i]
     if (id === c.identity.occurrenceId) return { id, include, startAt: d.startAt, endAt: d.endAt }
     if (!include) return { id, include, startAt: committed.startAt, endAt: committed.endAt }
-    return { id, include, ...placed ? repeatedOn(d, n) : { startAt: committed.startAt, endAt: committed.startAt + d.endAt - d.startAt } }
+    return { id, include, ...placed ? repeatedOn(d, n, v.timezone) : { startAt: committed.startAt, endAt: committed.startAt + d.endAt - d.startAt } }
   })
-  const verified = schedules.every((s, i) => !s.include || (s.endAt > s.startAt && (!plan[i].moved || dayOf(s.startAt) === plan[i].day)))
+  const verified = schedules.every((s, i) => !s.include || (s.endAt > s.startAt && (!plan[i].moved || dayOf(s.startAt, tz) === plan[i].day)))
   return { schedules, verified }
 }
 
@@ -105,7 +106,7 @@ const kept = (v: CalendarView, id: string) => v.entries.find((m) => m.identity.o
 
 const idAt = (v: CalendarView, seriesId: string, place: number) => place === 0 ? rootOf(v, seriesId) : `${seriesId}@${place}`
 
-const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurrence, day: dayOf(d.startAt), place: placeOf(v, d) ?? 0, weekdays: d.reminder.days })
+const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurrence, day: dayOf(d.startAt, zone(d.timezone || v.timezone)), place: placeOf(v, d) ?? 0, weekdays: d.reminder.days })
 
 function liveFrom(v: CalendarView, seriesId: string, from: number) {
   const { details: d } = seriesAt(v, seriesId)
@@ -116,8 +117,9 @@ function liveFrom(v: CalendarView, seriesId: string, from: number) {
 function written(v: CalendarView, c: Calendar): Calendar {
   const d = c.draft
   if (!generated(d.seriesId, c.identity.occurrenceId)) return c
-  const first = shifted(d.recurrence, dayOf(d.startAt), (liveFrom(v, d.seriesId, 0)?.place ?? 0) - draftPlace(v, c))
-  return { ...c, identity: { ...c.identity, occurrenceId: rootOf(v, d.seriesId) }, version: kept(v, rootOf(v, d.seriesId)).version, hasSaved: true, draft: { ...d, ...first < 0 ? {} : repeatedOn(d, first) } }
+  const tz = zone(d.timezone || v.timezone)
+  const first = shifted(d.recurrence, dayOf(d.startAt, tz), (liveFrom(v, d.seriesId, 0)?.place ?? 0) - draftPlace(v, c))
+  return { ...c, identity: { ...c.identity, occurrenceId: rootOf(v, d.seriesId) }, version: kept(v, rootOf(v, d.seriesId)).version, hasSaved: true, draft: { ...d, ...first < 0 ? {} : repeatedOn(d, first, tz) } }
 }
 
 type Removal =
@@ -135,7 +137,7 @@ function removal(v: CalendarView): Removal {
   const next = liveFrom(v, seriesId, place + 1)
   if (next === undefined) return { tag: "Unable" }
   const root = kept(v, rootOf(v, seriesId))
-  return { tag: "Move", entry: { ...root, hasSaved: true, draft: { ...chosen, ...repeatedOn(chosen, next.day) } } }
+  return { tag: "Move", entry: { ...root, hasSaved: true, draft: { ...chosen, ...repeatedOn(chosen, next.day, v.timezone) } } }
 }
 
 const savedEntry = (v: CalendarView, id: string, details: EntryDetails) => save(approveSave(create(noEntry, {
@@ -145,14 +147,18 @@ const savedEntry = (v: CalendarView, id: string, details: EntryDetails) => save(
 function repetitions(v: CalendarView, span: Reach): Published[] {
   return v.series.flatMap(({ version, details: d }) => {
     if (!keepsRepetition(v) || d.recurrence === "Once" || v.deletedSeries.includes(d.seriesId)) return []
+    const tz = zone(d.timezone || v.timezone)
     const duration = d.endAt - d.startAt
-    const first = dayOf(Math.max(midnight(0), span.fromTime - duration))
-    const until = dayOf(span.untilTime) + 1
+    const first = dayOf(Math.max(midnight(0, tz), span.fromTime - duration), tz)
+    const until = dayOf(span.untilTime, tz) + 1
+    const baseMinutes = minutesOf(d.startAt, tz)
     return repeatsOf(seriesAnchor(v, d), { kind: "DateRange", first, until }).flatMap(({ place, day: n }) => {
       const id = place === 0 ? d.seriesId : `${d.seriesId}@${place}`
-      const { startAt, endAt } = repeatedOn(d, n)
+      const { startAt, endAt } = repeatedOn(d, n, tz)
       if (startAt >= span.untilTime || endAt <= span.fromTime || v.cancelledIds.includes(id) || v.entries.some((m) => m.identity.occurrenceId === id)) return []
-      return [{ incoming: savedEntry(v, id, { ...d, startAt, endAt }), seriesVersion: version, scheduleVerified: dayOf(startAt) === n && endAt > startAt }]
+      const springGap = !hasLocalTime(n, baseMinutes, tz)
+      const scheduleVerified = dayOf(startAt, tz) === n && (springGap || minutesOf(startAt, tz) === baseMinutes) && endAt > startAt
+      return [{ incoming: savedEntry(v, id, { ...d, startAt, endAt }), seriesVersion: version, scheduleVerified }]
     })
   })
 }
@@ -241,7 +247,7 @@ export function openingPlan(lead: CalendarView, box: CalendarView, same: boolean
   }
   if (!lead.opened && !take(true, opening)) return undefined
   if (!same && !box.opened && !take(false, opening)) return undefined
-  if (!take(true, (v) => ({ type: "navigate", report: navigation(v.window, "SelectDay", day) }))) return undefined
+  if (!take(true, (v) => ({ type: "navigate", report: navigation(v.window, "SelectDay", day, zone(v.timezone)) }))) return undefined
   return take(false, opener(how, id)) ? steps : undefined
 }
 
@@ -254,7 +260,8 @@ export function editingPlan(v: CalendarView, id: string) {
 }
 
 export function adding(v: CalendarView, n: number, id: string): CalendarEvent {
-  const startAt = instant(n, 10 * 60)
+  const tz = zone(v.timezone)
+  const startAt = instant(n, 10 * 60, tz)
   return {
     type: "createOccurrence",
     entry: {
@@ -404,7 +411,9 @@ effect function repeat(box: CalendarMachine.Shape, span: Reach, current?: Calend
 }
 
 effect function spanOf(lead: CalendarMachine.Shape) {
-  return reach((try lead.get()).window, dayOf(try Clock.currentTimeMillis))
+  const v = try lead.get()
+  const tz = zone(v.timezone)
+  return reach(v.window, dayOf(try Clock.currentTimeMillis, tz), tz)
 }
 
 export effect function settled(box: CalendarMachine.Shape, id: string) {
@@ -462,8 +471,10 @@ effect function mayApplyProposal(p: Pending, target: number, w: Workspace) {
 
 effect function turnTo(workspace: Workspaces.Shape, box: CalendarMachine.Shape, shown: DayToShow, by: "ViewUser" | "ViewStore", isCurrent?: (v: CalendarView) => boolean) {
   if (!shown.show || (try workspace.get()).device.surface !== "Calendar") return undefined
-  const start = startDay(shown.startAt)
-  const report = navigation((try box.get()).window, "SelectDay", start.day)
+  const v = try box.get()
+  const tz = zone(v.timezone)
+  const start = startDay(shown.startAt, tz)
+  const report = navigation(v.window, "SelectDay", start.day, tz)
   if (!showsDay(report, start, shown)) return undefined
   return box.send({ type: "navigate", report }, sentBy(by), isCurrent) catch () => undefined
 }
@@ -559,7 +570,11 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
   try fork.scoped Stream.runForEach(visibility, effect (visible) => {
     const arrived = (try lead.get()).opened
     try each((_, v) => v.owner === "" || (visible && v.opened) ? undefined : visible ? opening(v) : { type: closeCalendar }, "ViewUser")
-    if (visible && !arrived) lead.send({ type: "navigate", report: navigation((try lead.get()).window, "Today", dayOf(try Clock.currentTimeMillis)) }, sentBy("ViewUser")) catch () => undefined
+    if (visible && !arrived) {
+      const currentLead = try lead.get()
+      const tz = zone(currentLead.timezone)
+      lead.send({ type: "navigate", report: navigation(currentLead.window, "Today", dayOf(try Clock.currentTimeMillis, tz), tz) }, sentBy("ViewUser")) catch () => undefined
+    }
   })
 
   try fork.scoped Stream.runForEach(Stream.filter(Stream.tick("30 seconds"), () => !webView.hidden()), effect () => {
@@ -711,7 +726,9 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const kept = target === tablet || (linked && shownKeys(try registry.get()).includes(target))
     const box = kept ? shelf.calendar(target) catch () => undefined : undefined
     const applied = box === undefined || event === undefined || !(try mayApplyProposal(p, target, try workspace.get())) ? false :
-      Effect.as(box.send(event, sentBy("ViewConsent")), true) catch () => false
+      event.type === "confirmAppointment"
+        ? Effect.as(dispatchAgentAction(confirmAppointmentAction, event, sentBy(confirmAppointmentAction.instance.as), (ev, by) => box.send(ev, by)), true) catch () => false
+        : Effect.as(box.send(event, sentBy("ViewConsent")), true) catch () => false
     proposals.send({ type: "settleAsk", revision: p.revision }, sentBy("Host")) catch () => undefined
     if (!applied) try publish({ refused: p.ask })
     try logInfo("Her yes to Grace's calendar question", { ask: p.ask.tag, applied })

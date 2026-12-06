@@ -56,7 +56,7 @@ export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveT
 export const railNeverGrowsExtraServiceButtons = always(() => railStaysClean.current);
 export const tabletNeverEmitsDiagnosticOrDosingClaims = always(() => zeroDiagnosticOrDosingClaims.current);
 
-const secretLeakPattern = /eliza_session_|Bearer\s+[A-Za-z0-9._-]{8,}|\bsk-[A-Za-z0-9_-]{8,}/;
+const secretLeakPattern = /eliza_session_|__Host-eliza-refresh|Bearer\s+[A-Za-z0-9._-]{8,}|\bsk_(?:live|test)_[A-Za-z0-9]{8,}|\bsk-[A-Za-z0-9_-]{8,}|\bAIza[0-9A-Za-z_-]{20,}|\bpbackup_[A-Za-z0-9_-]{20,}\b|\b[a-f0-9]{64}\b|(?:wifi|imap|smtp|mail)_password\s*[:=]\s*\S+/;
 
 function isShown(el: Element): boolean {
   if (el.closest('[aria-hidden="true"], [inert]')) return false;
@@ -136,6 +136,25 @@ const visibleButtonsAllLabeled = extract(({ document }) =>
     .every((button) => accessibleName(document, button) !== ""),
 );
 
+const privateSurfaceHidesGrace = extract(({ document }) => {
+  const passwords = document.querySelector('section[aria-label="Passwords"]');
+  const privateSignIn = document.querySelector('input[aria-label="Private website address"]');
+  const privateShown = Boolean((passwords && isShown(passwords)) || (privateSignIn && isShown(privateSignIn)));
+  if (!privateShown) return true;
+  const grace = document.querySelector('section[aria-label="Grace"]');
+  if (grace && isShown(grace)) return false;
+  const layer = document.querySelector(".group\\/notices");
+  if (!layer) return true;
+  return Array.from(layer.querySelectorAll('[role="status"], [role="alert"]')).filter(isShown).length === 0;
+});
+
+const singleModalDialogVisible = extract(({ document }) => {
+  const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).filter(
+    (el) => isShown(el) && !el.closest("[data-radix-popper-content-wrapper]"),
+  );
+  return dialogs.length <= 1;
+});
+
 export const singleGraceWindow = always(() => oneGraceRegion.current);
 export const blankGraceMessageOffersNoSend = always(() => blankGraceDraftHasNoSend.current);
 export const noBootFailure = always(() => noStartupErrorShown.current);
@@ -143,3 +162,5 @@ export const atMostOneVisibleNotice = always(() => singleVisibleNotice.current);
 export const noSecretTokenLeakInDom = always(() => domHasNoSecretTokens.current);
 export const singleActivePrimarySurface = always(() => singlePrimarySurfaceVisible.current);
 export const allVisibleButtonsLabeled = always(() => visibleButtonsAllLabeled.current);
+export const privateSurfaceIsolatesGrace = always(() => privateSurfaceHidesGrace.current);
+export const atMostOneVisibleModalDialog = always(() => singleModalDialogVisible.current);

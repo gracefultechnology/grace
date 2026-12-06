@@ -16,6 +16,8 @@ export type BrowserDialogProps = {
   onEscape?: () => void;
   /** The dialog is showing. */
   open?: boolean;
+  /** When false, renders inline as a page-scoped alertdialog without a full-screen portal scrim so enclosing controls stay reachable. */
+  modal?: boolean;
   /** What is said between the title and the buttons. */
   children?: ReactNode;
   /** The buttons, the one next step first, each the dialog's full width. */
@@ -29,16 +31,34 @@ export type BrowserDialogProps = {
  * website's requests.
  * @design packages/design-system/design.md#windows
  */
-export function BrowserDialog({ title, icon, tone = "plain", onEscape, open = true, children, actions, className }: BrowserDialogProps) {
+export function BrowserDialog({ title, icon, tone = "plain", onEscape, open = true, modal = true, children, actions, className }: BrowserDialogProps) {
+  const badge = icon ? (
+    <span aria-hidden className={cn("flex size-14 flex-none items-center justify-center rounded-xl", tone === "caution" ? "bg-caution text-destructive inset-ring-[1.5px] inset-ring-destructive/22" : "bg-panel text-primary")}>
+      {icon}
+    </span>
+  ) : null;
+  if (!modal) {
+    if (!open) return null;
+    return (
+      <div
+        role="alertdialog"
+        aria-label={title}
+        className={cn("box-border flex w-full max-w-[624px] flex-col gap-0 rounded-screen bg-card p-8 text-foreground shadow-dialog outline-none", className)}
+      >
+        <div className="flex items-center gap-3.5">
+          {badge}
+          <h2 className="m-0 text-title leading-[34px] font-bold text-chrome">{title}</h2>
+        </div>
+        {children}
+        <DialogActions>{actions}</DialogActions>
+      </div>
+    );
+  }
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onEscape?.()}>
       <DialogContent className={cn("gap-0", className)} onPointerDownOutside={(event) => event.preventDefault()}>
         <div className="flex items-center gap-3.5">
-          {icon ? (
-            <span aria-hidden className={cn("flex size-14 flex-none items-center justify-center rounded-xl", tone === "caution" ? "bg-caution text-destructive inset-ring-[1.5px] inset-ring-destructive/22" : "bg-panel text-primary")}>
-              {icon}
-            </span>
-          ) : null}
+          {badge}
           <DialogTitle className="text-title leading-[34px]">{title}</DialogTitle>
         </div>
         {children}

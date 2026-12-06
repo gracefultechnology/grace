@@ -961,4 +961,38 @@ describe.concurrent("Studio through its server, its files and a browser", () => 
       nonLoopbackServing: "rejected",
     }))
   }) } })
+
+  it.live('runs configured studio.check and studio.dev commands with inline ENV=VAL prefixes (spec/index.md, "Story: Preview the app")', effect () => { provide services { try scoped(effect {
+    const root = try scratch({
+      "spec/index.md": "# Door\n",
+      "check-runner.mjs": 'console.log("custom-check:" + process.env.CHECK_TOKEN)\n',
+      "dev-runner.mjs": 'console.log("Local: http://127.0.0.1:43210/ (" + process.env.PYTHONPATH + ")")\nsetInterval(() => {}, 1000)\n',
+      "vibestack.json": JSON.stringify({
+        studio: {
+          check: `CHECK_TOKEN="ok-42" "${NODE}" check-runner.mjs`,
+          dev: `PYTHONPATH=.:src "${NODE}" dev-runner.mjs`,
+        },
+      }),
+    })
+    const { post, settled, project } = try studioOn(root)
+    try post("check", {})
+    const afterCheck = try settled()
+    try post("app", { start: true })
+    const afterApp = try until(project, (s) => Boolean(s.app.url), (s) => s.app)
+    try post("app", { start: false })
+
+    try check(() => assert.deepStrictEqual({
+      verdict: afterCheck.session.verdict,
+      checkPassed: afterCheck.jobs.check?.status,
+      checkLogHasEnv: afterCheck.jobs.check?.log.some((l) => l.includes("custom-check:ok-42")),
+      appUrl: afterApp.app.url,
+      appLogHasEnv: afterApp.app.log.some((l) => l.includes(".:src")),
+    }, {
+      verdict: "Green",
+      checkPassed: "passed",
+      checkLogHasEnv: true,
+      appUrl: "http://127.0.0.1:43210/",
+      appLogHasEnv: true,
+    }))
+  }) } })
 })

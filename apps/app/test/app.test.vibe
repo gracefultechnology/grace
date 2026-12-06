@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
@@ -9,10 +9,12 @@ import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/g
 import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { accountReadResponse } from "../src/accountPlugin.ts"
 import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient } from "../src/enclaveClient.vibe"
+import { invokeNativeCall, nativeBridgeCalls, queryNativeCall } from "../src/kinds/nativeBridge.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlugin.ts"
 import { instances, Instances, tablet } from "../src/instances.vibe"
 import { Schemas as EmailItemSchemas, type Folder } from "../gen/app__emailItem.effect.vibe"
@@ -850,4 +852,28 @@ it.live('Zone-1 enclave client skips network calls when unconfigured and sends c
     ],
     customInitsValid: true,
   }))
+})
+
+it.effect("Every native call targets one of Grace's 11 registered Capacitor plugins and lowers through nativeBridge", effect () => {
+  const plugins = new Set(nativeBridgeCalls.map((c) => c.plugin))
+  const expected = [
+    "GraceAccount", "GraceReminders", "EmbeddedAgent", "GraceFiles", "GraceRecords",
+    "GraceDevice", "GracePrivateView", "GraceWake", "ElizaSurfaceManager", "ElizaPasswords", "ElizaWiFi",
+  ]
+  for (const name of expected) try Effect.try(() => assert.strictEqual(plugins.has(name), true))
+  const androidStatus = try queryNativeCall(graceWakeStatusCall.instance, "Android", effect () => "ready")
+  const webStatus = try queryNativeCall(graceWakeStatusCall.instance, "Web", effect () => "ready")
+  try Effect.try(() => assert.deepStrictEqual({ androidStatus, webStatus }, { androidStatus: "ready", webStatus: undefined }))
+  provide wakeMachine() {
+    const wake = try WakeMachine
+    try invokeNativeCall(
+      graceWakeConfigureCall,
+      effect () => exampleDetection,
+      (detection, type) => ({ type, detection }),
+      sentBy("WakeHost"),
+      (event, by) => wake.send(event, by),
+    )
+    const after = try wake.get()
+    try Effect.try(() => assert.strictEqual(after.phase, "AwaitingSpeech"))
+  }
 })

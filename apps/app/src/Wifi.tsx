@@ -1,5 +1,5 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
-import { Button, PageText, SettingsApp, type SettingsAppProps, WifiHelpPage, WifiJoinForm, WifiNetworkList, WifiNetworkPage, type WifiCurrent, type WifiNetwork, type WifiStatus } from "@repo/ui";
+import { Button, GraceOffer, PageText, SettingsApp, type SettingsAppProps, WifiHelpPage, WifiJoinForm, WifiNetworkList, WifiNetworkPage, type WifiCurrent, type WifiNetwork, type WifiStatus } from "@repo/ui";
 import { Effect, Exit, Schema } from "effect";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { Machine, Schemas, type SecretWifiPassword } from "../gen/app__network.effect.vibe";
@@ -112,13 +112,16 @@ const selectWifiWorkspace = (workspace: Workspace | undefined) => ({
 
 export function Wifi({ frame }: { frame: WifiFrame }) {
   const { online, noInternet } = useWorkspaceSelector(selectWifiWorkspace, shallowEqual);
-  const { current, send } = useWorkspaceActions();
+  const { current, send, help } = useWorkspaceActions();
   const device = useSyncExternalStore(deviceWifiStore.subscribe, deviceWifiStore.get, deviceWifiStore.get);
   const name = useSyncExternalStore(networkName.subscribe, networkName.get, networkName.get);
   const onGetHelp = useCallback(() => {
-    const help = networkStepEvent(current().device.connectivity);
-    if (enabled(current(), help, "Person")) void send(help);
+    const helpEvent = networkStepEvent(current().device.connectivity);
+    if (enabled(current(), helpEvent, "Person")) void send(helpEvent);
   }, [current, send]);
+  const onAskGrace = useCallback(() => {
+    void help("connectWifi");
+  }, [help]);
   const onSignIn = useCallback(() => {
     if (!enabled(current(), showBrowser, "Person")) return;
     void send(showBrowser).then((exit) => {
@@ -128,7 +131,7 @@ export function Wifi({ frame }: { frame: WifiFrame }) {
   }, [current, send]);
   if (!wifiPlugin || !graceWifi) return <SettingsApp {...frame}><PageText role="status">{online ? "Connected" : noInternet ? "Connected, but no internet" : "No internet connection"}</PageText></SettingsApp>;
   if (!device) return <SettingsApp {...frame}>{null}</SettingsApp>;
-  return <WifiNetworks runtime={device} online={online} onSignIn={onSignIn} noInternet={noInternet ? { name: name ?? "Your Wi-Fi" } : undefined} onGetHelp={onGetHelp} frame={frame} />;
+  return <WifiNetworks runtime={device} online={online} onSignIn={onSignIn} noInternet={noInternet ? { name: name ?? "Your Wi-Fi" } : undefined} onGetHelp={onGetHelp} onAskGrace={onAskGrace} frame={frame} />;
 }
 
 /** @model spec/app/shell.md */
@@ -138,9 +141,9 @@ export function WifiHelp({ frame, onBack }: { frame: WifiFrame; onBack: () => vo
   const recheck = () => {
     if (!wifiPlugin) return;
     setCheck("checking");
-    void wifiPlugin.getConnectivity().then(() => {
+    void wifiPlugin.getConnectivity().then((status) => {
       window.dispatchEvent(new Event("android-network-changed"));
-      setCheck("still");
+      setCheck(status.validated ? undefined : "still");
     }, () => { setCheck("still"); });
   };
   return (
@@ -157,22 +160,27 @@ function failure(n: NetworkJoin) {
   return n.selected.authentication === "SharedPassword" ? `${n.explanation} ${fixSteps}` : `${n.explanation} Move closer to the internet box and try again.`;
 }
 
-function PrivateEntry({ n, person, join }: { n: NetworkJoin; person: (event: NetworkEvent) => void; join: (password: SecretWifiPassword) => void }) {
+function PrivateEntry({ n, person, join, onAskGrace }: { n: NetworkJoin; person: (event: NetworkEvent) => void; join: (password: SecretWifiPassword) => void; onAskGrace?: () => void }) {
   const [password, setPassword] = useState("");
   return (
-    <WifiJoinForm network={ssidOf(n)} password={password} showPassword={n.privateVisible}
-      onPasswordChange={(typed) => {
-        setPassword(typed);
-        if ((typed !== "") !== n.entryReady) person({ type: "reportEntry", version: n.version, ready: typed !== "" });
-      }}
-      onShowPasswordChange={(visible) => person({ type: "showPrivate", visible })}
-      error={n.explanation && (helpOffered(n) ? `${n.explanation} ${fixSteps}` : n.explanation)}
-      onJoin={() => { setPassword(""); join(Schema.decodeUnknownSync(Schemas.SecretWifiPassword)(password)); }} />
+    <>
+      <WifiJoinForm network={ssidOf(n)} password={password} showPassword={n.privateVisible}
+        onPasswordChange={(typed) => {
+          setPassword(typed);
+          if ((typed !== "") !== n.entryReady) person({ type: "reportEntry", version: n.version, ready: typed !== "" });
+        }}
+        onShowPasswordChange={(visible) => person({ type: "showPrivate", visible })}
+        error={n.explanation && (helpOffered(n) ? `${n.explanation} ${fixSteps}` : n.explanation)}
+        onJoin={() => { setPassword(""); join(Schema.decodeUnknownSync(Schemas.SecretWifiPassword)(password)); }} />
+      {helpOffered(n) && onAskGrace && (
+        <GraceOffer layout="row" className="mt-4 w-full" message="Still won’t join? Ask Grace to help." onAction={onAskGrace} />
+      )}
+    </>
   );
 }
 
 /** @model spec/app/network.md */
-export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp, frame }: { runtime: WifiRuntime; online: boolean; onSignIn: () => void; noInternet?: WifiNetwork; onGetHelp?: () => void; frame: WifiFrame }) {
+export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp, onAskGrace, frame }: { runtime: WifiRuntime; online: boolean; onSignIn: () => void; noInternet?: WifiNetwork; onGetHelp?: () => void; onAskGrace?: () => void; frame: WifiFrame }) {
   const { state: n, can, send } = useMachine(runtime);
   const pageStore = wifiPageStoreFor(runtime);
   const page = useSyncExternalStore(pageStore.subscribe, pageStore.getPage, pageStore.getPage);
@@ -187,7 +195,7 @@ export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp,
   if (n.phase === "PrivateEntry") {
     return (
       <SettingsApp {...frame} pageTitle={`Join ${name}`} backLabel="Wi-Fi" onBack={() => person({ type: "cancel" })}>
-        <PrivateEntry key={n.version} n={n} person={person} join={(password) => attempt(page.join(password))} />
+        <PrivateEntry key={n.version} n={n} person={person} join={(password) => attempt(page.join(password))} onAskGrace={onAskGrace} />
       </SettingsApp>
     );
   }

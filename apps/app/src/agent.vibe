@@ -35,6 +35,7 @@ export function workspaceSteps(action: GraceAction, w: Workspace): readonly Step
     when { kind: "setVoiceOutput", let on }: [workspaceStep(setVoiceOutputAction, (type) => ({ type, settings: { ...session, voiceOutput: on } }))];
     when { kind: "undoSetting" }: [workspaceStep(undoSettingAction, (type) => ({ type }))];
     when { kind: "navigate", let url }: openWebsite(url, w);
+    when { kind: "browse", let control }: w.device.surface === "Browser" ? [asPerson({ type: "changePage", browserInput: { tag: control } })] : undefined;
     default: undefined;
   }
 }
