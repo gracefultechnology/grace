@@ -576,9 +576,8 @@ export const agent = Layer.effect(Agent, effect {
     const planned = careStep(action, try care.snapshot())
     if (!planned.available) return "OwnerRefused"
     if (planned.openSurface) {
-      const visited = try run(visitSteps("Home", s.workspace))
+      const visited = try run(visitSteps(planned.workspaceSurface, s.workspace))
       if (visited !== "Applied") return visited
-      try care.openServiceSurface(planned.surface)
     }
     const after = try planned.run(care)
     return after.lastNotice === null ? "Applied" : "OwnerRefused"

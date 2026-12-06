@@ -20,7 +20,8 @@ const decodeJsonObject = Schema.decodeUnknownEffect(JsonObjectResponse)
 
 export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
 export type EnclavePayload = Schema.Schema.Type<typeof JsonObjectResponse>
-export type EnclaveConciergeVertical = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk"
+export type EnclaveConciergeVertical = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk" | "voice"
+export type EnclaveCompanionArea = "digest" | "calendar" | "services" | "notifications" | "pairing" | "media"
 
 const ENCLAVE_CONCIERGE_VERTICALS: readonly EnclaveConciergeVertical[] = [
   "rides",
@@ -29,6 +30,7 @@ const ENCLAVE_CONCIERGE_VERTICALS: readonly EnclaveConciergeVertical[] = [
   "bill-pay",
   "home-services",
   "human-desk",
+  "voice",
 ]
 
 const APP_ENCLAVE_PATHS = {
@@ -38,6 +40,10 @@ const APP_ENCLAVE_PATHS = {
   calling: "/api/product/enclave/calling",
   benefits: "/api/product/enclave/benefits",
   documents: "/api/product/enclave/documents",
+  reminders: "/api/product/enclave/companion/calendar",
+  wellness: "/api/product/enclave/companion/digest",
+  deviceHardening: "/api/product/enclave/companion/pairing",
+  companion: (area: EnclaveCompanionArea) => `/api/product/enclave/companion/${area}`,
   concierge: (vertical: EnclaveConciergeVertical) => `/api/product/enclave/concierge/${vertical}`,
 } as const
 
@@ -52,6 +58,14 @@ export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST"; 
   { method: "POST", path: APP_ENCLAVE_PATHS.benefits },
   { method: "GET", path: APP_ENCLAVE_PATHS.documents },
   { method: "POST", path: APP_ENCLAVE_PATHS.documents },
+  { method: "GET", path: APP_ENCLAVE_PATHS.reminders },
+  { method: "POST", path: APP_ENCLAVE_PATHS.reminders },
+  { method: "GET", path: APP_ENCLAVE_PATHS.wellness },
+  { method: "POST", path: APP_ENCLAVE_PATHS.wellness },
+  { method: "GET", path: APP_ENCLAVE_PATHS.deviceHardening },
+  { method: "POST", path: APP_ENCLAVE_PATHS.deviceHardening },
+  { method: "GET", path: APP_ENCLAVE_PATHS.companion("media") },
+  { method: "POST", path: APP_ENCLAVE_PATHS.companion("media") },
   ...ENCLAVE_CONCIERGE_VERTICALS.flatMap((vertical) => [
     { method: "GET" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
     { method: "POST" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
@@ -75,6 +89,7 @@ export type EnclaveFetcher = (input: RequestInfo | URL, init?: RequestInit) => P
 export type EnclaveSyncClient = {
   readonly configured: boolean
   readonly origin: string
+  setSessionToken(token: string | undefined): void
   checkHealth(): (EnclaveHealth | undefined)!unknown
   appendAudit(body: EnclaveAuditInput): boolean!unknown
   getCircle(): (EnclavePayload | undefined)!unknown
@@ -85,6 +100,14 @@ export type EnclaveSyncClient = {
   postBenefits(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getDocuments(): (EnclavePayload | undefined)!unknown
   postDocuments(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getReminders(): (EnclavePayload | undefined)!unknown
+  postReminders(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getWellness(): (EnclavePayload | undefined)!unknown
+  postWellness(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getDeviceHardening(): (EnclavePayload | undefined)!unknown
+  postDeviceHardening(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getCompanion(area: EnclaveCompanionArea): (EnclavePayload | undefined)!unknown
+  postCompanion(area: EnclaveCompanionArea, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getConcierge(vertical: EnclaveConciergeVertical): (EnclavePayload | undefined)!unknown
   postConcierge(vertical: EnclaveConciergeVertical, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
 }
@@ -100,6 +123,7 @@ function normalizeEnclaveOrigin(raw: string | undefined): string {
 }
 
 const configuredEnclaveOrigin = normalizeEnclaveOrigin(import.meta.env.VITE_ENCLAVE_API_ORIGIN)
+const configuredSessionToken = (import.meta.env.VITE_ENCLAVE_SESSION_TOKEN ?? "").trim()
 const enclaveHttpLayer = Layer.provide(
   FetchHttpClient.layer,
   Layer.succeed(FetchHttpClient.RequestInit, {
@@ -112,9 +136,19 @@ const enclaveHttpLayer = Layer.provide(
 export function createEnclaveClient(
   originOverride?: string,
   fetcher?: EnclaveFetcher,
+  initialToken?: string | (() => string | undefined),
 ): EnclaveSyncClient {
   const origin = originOverride === undefined ? configuredEnclaveOrigin : normalizeEnclaveOrigin(originOverride)
   const configured = origin !== ""
+  let dynamicToken: string | undefined = typeof initialToken === "string"
+    ? initialToken.trim() || undefined
+    : configuredSessionToken || undefined
+  const tokenReader = typeof initialToken === "function" ? initialToken : undefined
+
+  function currentBearer(): string | undefined {
+    const raw = (tokenReader?.() ?? dynamicToken ?? "").trim()
+    return raw === "" ? undefined : `Bearer ${raw}`
+  }
 
   effect function sendJson<A>(
     path: string,
@@ -122,16 +156,20 @@ export function createEnclaveClient(
     decoder: (input: unknown) => A!unknown,
     body?: Record<string, unknown>,
   ): A!unknown {
+    const auth = path === APP_ENCLAVE_PATHS.health ? undefined : currentBearer()
     if (fetcher !== undefined) {
       const hasBody = body !== undefined
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        ...(hasBody ? { "Content-Type": "application/json" } : {}),
+        ...(auth !== undefined ? { Authorization: auth } : {}),
+      }
       const requestInit: RequestInit = {
         method,
         credentials: "include",
         cache: "no-store",
         redirect: "error",
-        headers: hasBody
-          ? { "Content-Type": "application/json", Accept: "application/json" }
-          : { Accept: "application/json" },
+        headers,
         ...(hasBody ? { body: JSON.stringify(body) } : {}),
       }
       const response = try timeout(
@@ -144,7 +182,10 @@ export function createEnclaveClient(
     }
     provide enclaveHttpLayer, HttpClient.TracerPropagationEnabled = false {
       const http = try HttpClient.HttpClient
-      const base = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
+      let base = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
+      if (auth !== undefined) {
+        base = HttpClientRequest.setHeader(base, "Authorization", auth)
+      }
       const request = body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, body)
       const response = try timeout(http.execute(request), "10 seconds")
       if (response.status < 200 || response.status >= 300) {
@@ -165,9 +206,18 @@ export function createEnclaveClient(
     return try sendJson(path, "POST", decodeJsonObject, body)
   }
 
+  function companionBody(body: Record<string, unknown>): Record<string, unknown> {
+    if (typeof body.data === "object" && body.data !== null && !Array.isArray(body.data)) return body
+    const action = typeof body.action === "string" && body.action.trim() !== "" ? body.action.trim() : undefined
+    return action === undefined ? { data: body } : { action, data: body }
+  }
+
   return {
     configured,
     origin,
+    setSessionToken: (token) => {
+      dynamicToken = token?.trim() || undefined
+    },
     checkHealth: () => effect {
       if (!configured) return undefined
       return try sendJson(APP_ENCLAVE_PATHS.health, "GET", decodeHealth)
@@ -185,6 +235,14 @@ export function createEnclaveClient(
     postBenefits: (body) => postObject(APP_ENCLAVE_PATHS.benefits, body),
     getDocuments: () => getObject(APP_ENCLAVE_PATHS.documents),
     postDocuments: (body) => postObject(APP_ENCLAVE_PATHS.documents, body),
+    getReminders: () => getObject(APP_ENCLAVE_PATHS.reminders),
+    postReminders: (body) => postObject(APP_ENCLAVE_PATHS.reminders, companionBody(body)),
+    getWellness: () => getObject(APP_ENCLAVE_PATHS.wellness),
+    postWellness: (body) => postObject(APP_ENCLAVE_PATHS.wellness, companionBody(body)),
+    getDeviceHardening: () => getObject(APP_ENCLAVE_PATHS.deviceHardening),
+    postDeviceHardening: (body) => postObject(APP_ENCLAVE_PATHS.deviceHardening, companionBody(body)),
+    getCompanion: (area) => getObject(APP_ENCLAVE_PATHS.companion(area)),
+    postCompanion: (area, body) => postObject(APP_ENCLAVE_PATHS.companion(area), companionBody(body)),
     getConcierge: (vertical) => getObject(APP_ENCLAVE_PATHS.concierge(vertical)),
     postConcierge: (vertical, body) => postObject(APP_ENCLAVE_PATHS.concierge(vertical), body),
   }

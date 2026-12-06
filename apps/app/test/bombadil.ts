@@ -1,4 +1,4 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure"; spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/setup.md, "Sign-in verification codes are secret and leave only to verify sign-in"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/surface.md, "The page shows only on the ready browser surface while Grace is not expanded"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/shell.md, "Startup distinguishes a usable shell from a recoverable startup failure"; spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/setup.md, "Sign-in verification codes are secret and leave only to verify sign-in"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/surface.md, "The page shows only on the ready browser surface while Grace is not expanded"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/files.md, "Story: Save, share and remove the chosen file"
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
 
@@ -28,10 +28,11 @@ const noLegacyEmergencyOrSosControls = extract(({ document }) => {
 
 const stopInkExclusiveToSafeZone = extract(({ document, window }) => {
   const controls = Array.from(document.querySelectorAll<HTMLElement>("button, a, [role='button'], [role='tab']"));
+  const rootStop = window.getComputedStyle(document.documentElement).getPropertyValue("--stop-ink").trim();
   for (const control of controls) {
     if (control.hasAttribute("data-safe-zone") || control.closest("[data-safe-zone]")) continue;
     const bg = window.getComputedStyle(control).backgroundColor;
-    if (bg === "rgb(20, 20, 20)" || bg === "oklch(0.191 0 0)") return false;
+    if (bg !== "" && (bg === rootStop || bg === "rgb(20, 20, 20)" || bg === "oklch(0.191 0 0)")) return false;
   }
   return true;
 });
@@ -50,11 +51,41 @@ const zeroDiagnosticOrDosingClaims = extract(({ document }) => {
   return !/\b(?:DiagnosticScore|MMSE|MoCA|PHQ-9|GAD-7|increase your dose|change your dosage|clinical diagnosis)\b/i.test(text);
 });
 
+const noDemoShortcuts = extract(({ document }) => {
+  const buttons = Array.from(document.querySelectorAll<HTMLElement>("button, [role='button']"));
+  for (const button of buttons) {
+    const label = `${button.getAttribute("aria-label") ?? ""} ${button.textContent ?? ""}`.trim();
+    if (/^(?:Answer preview|Finish video)$/i.test(label)) return false;
+  }
+  return true;
+});
+
+const noLegacySaveToFiles = extract(({ document }) => {
+  const buttons = Array.from(document.querySelectorAll<HTMLElement>("button, [role='button']"));
+  for (const button of buttons) {
+    const label = `${button.getAttribute("aria-label") ?? ""} ${button.textContent ?? ""}`.trim();
+    if (/\bSave(?: all)? to Files\b/i.test(label)) return false;
+  }
+  return true;
+});
+
+const privateSurfaceHidesGraceAndIsUnobservable = extract(({ document }) => {
+  const passwordsRegion = document.querySelector('section[aria-label="Passwords"]');
+  if (!passwordsRegion || !isShown(passwordsRegion)) return true;
+  const shell = document.querySelector("[data-benchmark-observable]");
+  const observable = shell?.getAttribute("data-benchmark-observable");
+  const graceOpen = document.querySelector('section[aria-label="Grace"]');
+  return observable !== "true" && (graceOpen === null || !isShown(graceOpen));
+});
+
 export const fiveHomePagesWhenHomeVisible = always(() => homePagerHasFivePages.current);
 export const neverShowsLegacySosButtons = always(() => noLegacyEmergencyOrSosControls.current);
 export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveToSafeZone.current);
 export const railNeverGrowsExtraServiceButtons = always(() => railStaysClean.current);
 export const tabletNeverEmitsDiagnosticOrDosingClaims = always(() => zeroDiagnosticOrDosingClaims.current);
+export const noDemoAnswerPreviewOrFinishVideoButtons = always(() => noDemoShortcuts.current);
+export const noLegacySaveToFilesCopy = always(() => noLegacySaveToFiles.current);
+export const privateScreensProtectedFromGrace = always(() => privateSurfaceHidesGraceAndIsUnobservable.current);
 
 const secretLeakPattern = /eliza_session_|Bearer\s+[A-Za-z0-9._-]{8,}|\bsk-[A-Za-z0-9_-]{8,}/;
 

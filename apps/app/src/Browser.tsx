@@ -1,10 +1,12 @@
 // spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"
 // spec/app/browser.md, "Story: Browse and return to the page I left"; spec/app/browser.md, "Opened offline, the browser shows the offline page, never a blank page"; spec/app/browserControls.md, "Story: Use every browser control without bypassing Grace's interruption boundary"; spec/app/browser.md, "Typed text that is not a web address searches with the default provider"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"
-import { AddressBar, BrowserPageState, BrowserTabStrip, BrowserToolbar, BrowserWindow, NewTabPage } from "@repo/ui";
+import { AddressBar, BrowserPageState, BrowserTabStrip, BrowserToolbar, BrowserWindow, Button, NewTabPage } from "@repo/ui";
+import { Calendar, KeyRound } from "lucide-react";
 import { type ComponentProps, useMemo, useRef, useState } from "react";
 import type { BrowserInput } from "../gen/app__browserControls.ts";
 import { type Load, type Tab, type TypedAddress, activeTab, addressDestination, overflowTabs, pageView, showsSecureIndicator, tabUrl, visibleTabs } from "../gen/app__browser.ts";
 import { parseBrowserAddressInput } from "@elizaos/os-bridges";
+import { WindowNotice } from "./Notices.tsx";
 import { networkStepEvent } from "./noInternet.ts";
 import { OverPage, PageArea } from "./PageLayer.tsx";
 import { useWatch } from "./pageWatch.ts";
@@ -70,6 +72,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const [address, setAddress] = useDraft(browser?.editingAddress ? browser.addressDraft : active ? tabUrl(active) : "", browser?.editingAddress ?? false);
   const fieldRef = useRef<HTMLInputElement>(null);
   const [listingTabs, setListingTabs] = useState(false);
+  const [dateCopied, setDateCopied] = useState(false);
 
   const visible = useMemo(() => (browser ? visibleTabs(browser).map(tabItem) : []), [browser]);
   const overflow = useMemo(() => (browser ? overflowTabs(browser).map(tabItem) : []), [browser]);
@@ -93,8 +96,10 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const secureAddress = showsSecureIndicator(browser) ? activeUrl : undefined;
   const failure = failures[active.load];
   const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
+  const isSecurePage = secureOrigin(activeUrl) !== "";
+  const showFillHelpers = guide === "FillPasswordGuide" && isSecurePage;
   const fillNotice = guide === "FillPasswordGuide"
-    ? secureOrigin(activeUrl) === "" ? "Open a secure website first." : "Ask Grace to use a saved password."
+    ? !isSecurePage ? "Open a secure website first." : "Ask Grace to use a saved password."
     : undefined;
 
   return (
@@ -108,7 +113,37 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       toolbar={(
         <BrowserToolbar className="pointer-events-auto" canGoBack={offered({ tag: "Back" })} canGoForward={offered({ tag: "Forward" })} canGo={offered(going)}
           reloadable={activeUrl !== ""} onReload={() => edit({ tag: "Reload" })}
-          onBack={() => edit({ tag: "Back" })} onForward={() => edit({ tag: "Forward" })} goLabel={goWord} onGo={go}>
+          onBack={() => edit({ tag: "Back" })} onForward={() => edit({ tag: "Forward" })} goLabel={goWord} onGo={go}
+          trailing={showFillHelpers ? (
+            <div className="flex items-center gap-2">
+              <Button
+                variant="prominent"
+                size="compact"
+                onClick={() => {
+                  if (can({ type: "visit", destination: "Passwords" })) {
+                    void send({ type: "visit", destination: "Passwords" });
+                  } else if (can({ type: "openGrace" })) {
+                    void send({ type: "openGrace" });
+                  }
+                }}
+              >
+                <KeyRound size={20} aria-hidden />
+                Fill my saved password
+              </Button>
+              <Button
+                variant="capsule"
+                size="compact"
+                onClick={() => {
+                  const todayLabel = new Intl.DateTimeFormat("en-US", { month: "2-digit", day: "2-digit", year: "numeric" }).format(new Date());
+                  void navigator.clipboard?.writeText(todayLabel).catch(() => undefined);
+                  setDateCopied(true);
+                }}
+              >
+                <Calendar size={20} aria-hidden />
+                Fill today’s date
+              </Button>
+            </div>
+          ) : undefined}>
           <AddressBar ref={fieldRef} value={hand?.typed ?? address} guided={hand?.typed !== undefined} secureAddress={secureAddress} enterKeyHint="go" aria-invalid={browser.emptyAddressNotice || undefined} notice={browser.emptyAddressNotice ? emptyAddress : fillNotice}
             onValueChange={(text) => {
               const input: BrowserInput = { tag: "EditAddress", text };
@@ -143,6 +178,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
         </OverPage>
       )}
       <WebsiteRequests />
+      {dateCopied ? <WindowNotice onClose={() => setDateCopied(false)}>Today’s date is ready to paste.</WindowNotice> : null}
     </BrowserWindow>
   );
 }

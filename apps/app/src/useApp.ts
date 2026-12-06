@@ -45,7 +45,7 @@ import { Conversation, type PersonTurn } from "./conversation.vibe";
 import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
-import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe";
+import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { PageHost } from "./page.vibe";
 import { type GraceHand, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
@@ -1253,4 +1253,13 @@ export function mailThumbnail(file: Pick<SavedFile, "id" | "kind" | "name">): Ma
   if (thumbnailCache.size > 200) thumbnailCache.clear();
   thumbnailCache.set(key, photo);
   return photo;
+}
+
+export function useCareSurface() {
+  const snapshot = useCarePlatform();
+  const { run } = useCarePlatformActions();
+  const { send } = useWorkspaceActions();
+  const online = useWorkspaceSelector(selectOnline);
+  const connectivity = useWorkspaceSelector((w) => w?.device.connectivity ?? "Offline");
+  return { snapshot, run, send, online, connectivity, helperName: primaryHelperNameOf(snapshot.circle) };
 }

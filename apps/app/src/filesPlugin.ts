@@ -31,3 +31,14 @@ export interface FilesPort {
 export type FilesClient = FilesPort;
 
 export const filesPlugin = Capacitor.isPluginAvailable("GraceFiles") ? registerPlugin<FilesPort>("GraceFiles") : undefined;
+
+export function speakFileText(text: string): void {
+  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+  if (!synth || typeof SpeechSynthesisUtterance !== "function") return;
+  synth.cancel();
+  synth.speak(new SpeechSynthesisUtterance(text));
+}
+
+export function cancelFileSpeech(): void {
+  if (typeof window !== "undefined") window.speechSynthesis?.cancel();
+}

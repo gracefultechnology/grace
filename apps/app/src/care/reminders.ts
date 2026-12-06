@@ -32,73 +32,6 @@ export type NewReminderInput = {
 
 export const maxReminderSnoozes = 2;
 
-export const defaultTabletReminders: readonly TabletReminder[] = [
-  {
-    id: "rem-morning-pills",
-    planId: "plan-morning-pills",
-    title: "Morning pills",
-    category: "Medicine",
-    timeLabel: "8:00 am",
-    recurrence: "Daily",
-    days: [],
-    medIds: ["lisinopril-10mg"],
-    tellFamily: true,
-    outcome: "Reminded",
-    snoozes: 0,
-    snoozedUntilLabel: "",
-    doneAtLabel: "",
-    markedByCaregiver: false,
-  },
-  {
-    id: "rem-water",
-    planId: "plan-water",
-    title: "Glass of water",
-    category: "Water",
-    timeLabel: "11:00 am",
-    recurrence: "Daily",
-    days: [],
-    medIds: [],
-    tellFamily: false,
-    outcome: "Upcoming",
-    snoozes: 0,
-    snoozedUntilLabel: "",
-    doneAtLabel: "",
-    markedByCaregiver: false,
-  },
-  {
-    id: "rem-walk",
-    planId: "plan-walk",
-    title: "Short walk",
-    category: "Walk",
-    timeLabel: "3:00 pm",
-    recurrence: "OnDays",
-    days: [1, 3, 5],
-    medIds: [],
-    tellFamily: false,
-    outcome: "Upcoming",
-    snoozes: 0,
-    snoozedUntilLabel: "",
-    doneAtLabel: "",
-    markedByCaregiver: false,
-  },
-  {
-    id: "rem-evening-pills",
-    planId: "plan-evening-pills",
-    title: "Evening pills",
-    category: "Medicine",
-    timeLabel: "8:00 pm",
-    recurrence: "Daily",
-    days: [],
-    medIds: ["atorvastatin-20mg"],
-    tellFamily: true,
-    outcome: "Upcoming",
-    snoozes: 0,
-    snoozedUntilLabel: "",
-    doneAtLabel: "",
-    markedByCaregiver: false,
-  },
-];
-
 export function reminderOffersDone(reminder: TabletReminder): boolean {
   return reminder.outcome === "Reminded" || reminder.outcome === "Snoozed" || reminder.outcome === "Missed";
 }
@@ -111,7 +44,7 @@ export function reminderCanSnooze(reminder: TabletReminder): boolean {
   return reminder.outcome === "Reminded" && reminder.snoozes < maxReminderSnoozes;
 }
 
-export function reminderTabletStatus(reminder: TabletReminder): string {
+export function reminderTabletStatus(reminder: TabletReminder, helperName = "your family"): string {
   switch (reminder.outcome) {
     case "Upcoming":
       return reminder.timeLabel;
@@ -120,7 +53,7 @@ export function reminderTabletStatus(reminder: TabletReminder): string {
     case "Snoozed":
       return reminder.snoozedUntilLabel ? `Asks again at ${reminder.snoozedUntilLabel}` : "Asks again in 15 min";
     case "Done":
-      return reminder.markedByCaregiver ? "Done · Susan marked it" : `Done ${reminder.doneAtLabel || "just now"}`;
+      return reminder.markedByCaregiver ? `Done · ${helperName} marked it` : `Done ${reminder.doneAtLabel || "just now"}`;
     case "Skipped":
       return "Skipped today";
     case "Missed":

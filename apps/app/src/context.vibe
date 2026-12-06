@@ -281,7 +281,7 @@ function viewing(s: Scene, account: number, m: Mailbox): Part {
   const file = m.assets.find((a) => a.sourceRef === m.attachmentRef)
   const what = file === undefined ? "an attachment from it is open" : file.kind === "Photo"
     ? `a photo is open full size, ${photoPosition(m) + 1} of ${photoAssets(m).length}`
-    : `${quoted(cleaned(file.name))} is open, with Save to Files`
+    : `${quoted(cleaned(file.name))} is open, with Save to Documents`
   return { lines: [`Email is showing ${sender(s, account, m.messageRef)}: ${what}. Back returns to the email.`], targets: [] }
 }
 

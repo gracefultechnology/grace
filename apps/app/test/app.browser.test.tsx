@@ -315,13 +315,13 @@ it("Use the website under Grace's controls", async () => {
     await expect.poll(async () => { await native.route(); return shown(page.getByRole("button", { name })); }).toBe(true);
     await act(() => userEvent.click(page.getByRole("button", { name })));
   };
+  // The host answers each routing request, as a page under Grace waits for while Grace's controls change.
   const openAbout = async () => {
     await act(() => userEvent.click(page.getByRole("button", { name: "Settings" })));
-    await tapRouted("About this tablet");
+    await tapRouted("What Grace remembers");
   };
-  // The host answers each routing request, as a page under Grace waits for while Grace's controls change.
   const askToClear = async () => {
-    await act(() => userEvent.click(page.getByRole("button", { name: "Clear browsing data" })));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Sign out of all websites" })));
     await expect.poll(async () => { await native.route(); return page.getByRole("dialog").query() !== null; }).toBe(true);
   };
   await openAbout();
@@ -352,13 +352,13 @@ it("Use the website under Grace's controls", async () => {
   await native.report("tab-1", "https://example.com/away", 100);
   await expect.poll(() => tab(1)).toMatchObject({ history: ["", "https://example.com/", "https://example.com/away"], load: "Loaded" });
   await askToClear();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Clear", exact: true })));
+  await act(() => userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Sign out of all websites", exact: true })));
   await expect.poll(() => native.calls("purgeProfiles")).toMatchObject([{ profileKey: "grace" }]);
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await native.route();
   const purging = native.log().length;
   await native.purged(false);
-  await expect.element(page.getByRole("alert")).toHaveTextContent("Your browsing data wasn't cleared.");
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Your browsing data wasn’t cleared.");
   // The page the failed purge may have left is destroyed before the tab's new one starts.
   await expect.poll(() => native.log().slice(purging).filter(([method]) => method === "destroySurface" || method === "createSurface"))
     .toEqual([["destroySurface", "tab-1"], ["createSurface", "tab-1"]]);
@@ -376,7 +376,7 @@ it("Use the website under Grace's controls", async () => {
   // A clean purge closes the page, which opens again only once the purge has ended.
   await openAbout();
   await askToClear();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Clear", exact: true })));
+  await act(() => userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Sign out of all websites", exact: true })));
   await expect.poll(() => native.calls("purgeProfiles")).toHaveLength(2);
   await native.route();
   expect(native.calls("createSurface")).toHaveLength(3);
@@ -454,8 +454,8 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   if (button("Expand").query()) await tap("Expand");
   await tap("Settings");
   await expect.element(button("Expand")).toBeVisible();
-  await tap("About this tablet");
-  await tap("Clear browsing data");
+  await tap("What Grace remembers");
+  await tap("Sign out of all websites");
   await expect.element(page.getByRole("dialog")).toBeVisible();
   await tap("Cancel");
 
@@ -1310,21 +1310,21 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     const android = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
     try {
       await act(() => openOriginal.nth(2).click());
-      await expect.element(original.getByRole("link", { name: "Save to Grace Files" })).toHaveAttribute("href", `https://app.graceforseniors.com/android/files/import#${ticket}`);
+      await expect.element(original.getByRole("link", { name: "Save to Documents" })).toHaveAttribute("href", `https://app.graceforseniors.com/android/files/import#${ticket}`);
       const pdfUrl = original.getByRole("link", { name: "Open PDF" }).element().getAttribute("href") ?? "";
       expect(await fetch(pdfUrl).then((response) => response.text())).toBe(pdfBytes);
       await act(() => original.getByRole("button", { name: "Close attachment" }).click());
     } finally { android.mockRestore(); }
     await act(() => openOriginal.nth(2).click());
     filesScope = "8".repeat(64);
-    await tap("Save to Files");
-    const failedSave = page.getByText("Grace couldn’t save that to Files. Try again.", { exact: true });
+    await tap("Save to Documents");
+    const failedSave = page.getByText("Grace couldn’t save that. Try again.", { exact: true });
     await expect.element(failedSave).toBeVisible();
     filesScope = filesOwner;
-    await tap("Save to Files");
-    await expect.element(original.getByRole("status")).toHaveTextContent("Saved to Files");
+    await tap("Save to Documents");
+    await expect.element(original.getByRole("status")).toHaveTextContent("Saved to Documents");
     await tap("Close attachment");
-    await tap("Save all photos to Files");
+    await tap("Save all photos to Photos");
     await expect.element(failedSave).toBeVisible();
     const storage = await runtime.runPromise(Effect.map(FileStorage, (files) => files.port));
     if (!storage) throw new Error("Browser Files is unavailable");
@@ -1334,8 +1334,8 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
       expect(catalog.entries.map((entry) => entry.name)).toEqual([pdf.name]);
     } finally { await storage.close(lease); }
     badPhoto = false;
-    await tap("Save all photos to Files");
-    await expect.element(page.getByText("3 photos saved to Files", { exact: true })).toBeVisible();
+    await tap("Save all photos to Photos");
+    await expect.element(page.getByText("3 photos saved to Photos", { exact: true })).toBeVisible();
     expect(Array.from(document.querySelectorAll("strong")).some((node) => node.textContent === "This stays plain text.")).toBe(false);
 
     await tap("Reply");

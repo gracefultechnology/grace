@@ -1,21 +1,24 @@
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
-import { type Access, personOf, roleOf, statusOf } from "@repo/shared";
+import { type Access, accessRank, personOf, roleOf, statusOf } from "@repo/shared";
 import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { Check, CircleAlert, KeyRound, Trash, X } from "lucide-react";
 import { type ComponentProps, useState } from "react";
 import { voiceDisclosure } from "../gen/app__conversation.ts";
+import type { PersonalFact } from "../gen/app__memory.ts";
 import { brightnessChoice, type DisplayPreferences, type Pace, type TextSize } from "../gen/app__preferences.ts";
 import { isSetUp, type Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { enabled } from "../gen/app__workspace.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
+import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
+import { WindowNotice } from "./Notices.tsx";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useRuntime, useSetupSelector, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
@@ -61,6 +64,33 @@ const accessChoices: readonly { readonly value: Access; readonly label: string }
   { value: "SeeScreen", label: "Can see my screen" },
   { value: "HelpOnScreen", label: "Can help on my screen" },
 ];
+
+const knownFactLabels: Readonly<Record<string, string>> = {
+  name: "Your name",
+  phone: "Phone number",
+  email: "Email address",
+  address: "Home address",
+  birthday: "Birthday",
+  dob: "Birthday",
+  doctor: "Doctor",
+  pharmacy: "Pharmacy",
+};
+
+function factKeyLabel(factKey: string, kind: PersonalFact["kind"]): string {
+  const lower = factKey.trim().toLowerCase();
+  const known = knownFactLabels[lower];
+  if (known) return known;
+  if (kind === "Name") return "Your name";
+  if (kind === "Phone") return "Phone number";
+  if (kind === "ContactEmail") return "Email address";
+  if (kind === "Address") return "Home address";
+  const words = factKey
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : "Saved detail";
+}
 
 function firstNameFromEmail(email: string | undefined): string | undefined {
   if (!email) return undefined;
@@ -131,10 +161,19 @@ function TextSizePanel({ personName, owner, hostedAppointment, value, onChange }
 function PeopleWhoHelpPage() {
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
-  const [confirmHelpFor, setConfirmHelpFor] = useState<{ id: string; name: string } | null>(null);
+  const [confirmAccessFor, setConfirmAccessFor] = useState<{ readonly id: string; readonly name: string; readonly target: Access } | null>(null);
   const { circle } = care;
+  const helperName = primaryHelperNameOf(circle);
   const activeMembers = circle.knownIds
     .filter((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
+    .map((id) => ({
+      id,
+      role: roleOf(circle, id),
+      person: personOf(circle, id),
+    }))
+    .filter((entry) => entry.person.name !== "");
+  const invitedMembers = circle.knownIds
+    .filter((id) => id !== "senior" && statusOf(circle, id) === "InvitedMember")
     .map((id) => ({
       id,
       role: roleOf(circle, id),
@@ -148,9 +187,11 @@ function PeopleWhoHelpPage() {
         Choose who can call you and whether they can see or help on your screen during a video call.
       </PageText>
 
-      {activeMembers.length === 0 ? (
+      {activeMembers.length === 0 && invitedMembers.length === 0 ? (
         <EmptyState title="No one added yet" />
-      ) : (
+      ) : null}
+
+      {activeMembers.length > 0 ? (
         <div className="flex flex-col gap-4">
           {activeMembers.map(({ id, role, person }) => (
             <Panel key={id} className="flex flex-col gap-4">
@@ -173,12 +214,13 @@ function PeopleWhoHelpPage() {
                       key={choice.value}
                       role="radio"
                       aria-checked={selected}
-                      variant={selected ? "prominent" : "tinted"}
-                      size="compact"
+                      variant="tinted"
+                      size="pill"
+                      className={selected ? "ring-2 ring-primary" : undefined}
                       onClick={() => {
                         if (selected) return;
-                        if (choice.value === "HelpOnScreen") {
-                          setConfirmHelpFor({ id, name: person.name });
+                        if (accessRank(choice.value) > accessRank(person.access)) {
+                          setConfirmAccessFor({ id, name: person.name, target: choice.value });
                         } else {
                           void run((service) => service.setCircleAccess(id, choice.value));
                         }
@@ -201,44 +243,67 @@ function PeopleWhoHelpPage() {
             </Panel>
           ))}
         </div>
-      )}
+      ) : null}
+
+      {invitedMembers.length > 0 ? (
+        <section aria-label="Pending invitations" className="flex flex-col gap-3">
+          <PageHeading level="section">Waiting to join</PageHeading>
+          <div className="flex flex-col gap-2.5">
+            {invitedMembers.map(({ id, role, person }) => (
+              <ListRow
+                key={id}
+                leading={<Avatar name={person.name} size={48} />}
+                title={person.name}
+                subtitle={role === "PrimaryCaregiver" ? "Primary caregiver" : role === "CaregiverEditor" ? "Family helper" : "Family member"}
+                trailing={<SignalBadge tone="info" size="sm">Invited</SignalBadge>}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {circle.proposedSeniorPhoto !== "" ? (
         <Panel className="flex flex-col gap-3">
           <PageHeading level="section">New calling photo suggested</PageHeading>
-          <PageText tone="secondary">Susan offered a calling photo for your tablet.</PageText>
+          <PageText tone="secondary">{helperName} offered a calling photo for your tablet.</PageText>
           <div className="flex flex-wrap gap-3">
-            <Button variant="prominent" size="compact" onClick={() => void run((service) => service.answerSeniorPhoto(true))}>
+            <Button variant="prominent" size="pill" onClick={() => void run((service) => service.answerSeniorPhoto(true))}>
               <Check size={20} aria-hidden />
               Use this photo
             </Button>
-            <Button variant="tinted" size="compact" onClick={() => void run((service) => service.answerSeniorPhoto(false))}>
+            <Button variant="tinted" size="pill" onClick={() => void run((service) => service.answerSeniorPhoto(false))}>
               Not now
             </Button>
           </div>
         </Panel>
       ) : null}
 
-      <Dialog open={confirmHelpFor !== null} onOpenChange={(open) => { if (!open) setConfirmHelpFor(null); }}>
+      <Dialog open={confirmAccessFor !== null} onOpenChange={(open) => { if (!open) setConfirmAccessFor(null); }}>
         <DialogContent className="gap-4">
-          <DialogTitle>Let {confirmHelpFor?.name} help on your screen?</DialogTitle>
+          <DialogTitle>
+            {confirmAccessFor?.target === "SeeScreen"
+              ? `Let ${confirmAccessFor.name} see your screen?`
+              : `Let ${confirmAccessFor?.name} help on your screen?`}
+          </DialogTitle>
           <PageText tone="secondary">
-            During a video call, {confirmHelpFor?.name} will be able to tap on your screen when you share it. Passwords, Documents, Benefits, and these settings stay hidden, and you can tap Stop Sharing at any time.
+            {confirmAccessFor?.target === "SeeScreen"
+              ? `During a video call, ${confirmAccessFor.name} will be able to see your screen when you share it. Passwords, Documents, Benefits, and these settings stay hidden, and you can tap Stop Sharing at any time.`
+              : `During a video call, ${confirmAccessFor?.name} will be able to tap on your screen when you share it. Passwords, Documents, Benefits, and these settings stay hidden, and you can tap Stop Sharing at any time.`}
           </PageText>
           <DialogActions>
             <Button
               variant="prominent"
               size="pill"
               onClick={() => {
-                if (confirmHelpFor) {
-                  void run((service) => service.setCircleAccess(confirmHelpFor.id, "HelpOnScreen"));
+                if (confirmAccessFor) {
+                  void run((service) => service.setCircleAccess(confirmAccessFor.id, confirmAccessFor.target));
                 }
-                setConfirmHelpFor(null);
+                setConfirmAccessFor(null);
               }}
             >
               Allow
             </Button>
-            <Button variant="tinted" size="pill" onClick={() => setConfirmHelpFor(null)}>Cancel</Button>
+            <Button variant="tinted" size="pill" onClick={() => setConfirmAccessFor(null)}>Cancel</Button>
           </DialogActions>
         </DialogContent>
       </Dialog>
@@ -253,6 +318,8 @@ function RememberedSettingsPage() {
   const { send } = useWorkspace();
   const [nameInput, setNameInput] = useState("");
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
+  const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
+  const [forgottenFact, setForgottenFact] = useState<PersonalFact | null>(null);
 
   const facts = care.savedDetails.facts;
   const storedFacts = facts.filter((f) => f.status === "Stored");
@@ -260,6 +327,22 @@ function RememberedSettingsPage() {
   const clear = (confirmed: boolean) => {
     const event = { type: "answerClearBrowsingData", confirmed } as const;
     if (website.can(event)) void website.send(event);
+  };
+
+  const saveFactValue = (factKey: string, kind: PersonalFact["kind"], scope: string, value: string) => {
+    const existing = facts.find((f) => f.factKey === factKey);
+    const version = existing?.revision ?? 0;
+    void run((s) => s.proposeSavedDetail({
+      factKey,
+      kind,
+      scope,
+      value,
+      source: "FreshUserChoice",
+      version,
+    })).then((updated) => {
+      const nextRev = updated.savedDetails.facts.find((f) => f.factKey === factKey)?.revision ?? version + 1;
+      return run((s) => s.rememberSavedDetail(factKey, nextRev));
+    });
   };
 
   return (
@@ -274,14 +357,14 @@ function RememberedSettingsPage() {
           {proposedFacts.map((fact) => (
             <Panel key={fact.factKey} className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-body-lg font-bold text-foreground">{fact.factKey === "name" ? "Your name" : fact.factKey}</div>
+                <div className="text-body-lg font-bold text-foreground">{factKeyLabel(fact.factKey, fact.kind)}</div>
                 <div className="text-body text-muted-foreground">{fact.proposal}</div>
               </div>
               <div className="flex gap-2.5">
-                <Button variant="prominent" size="compact" onClick={() => void run((s) => s.rememberSavedDetail(fact.factKey, fact.revision))}>
+                <Button variant="tinted" size="pill" onClick={() => void run((s) => s.rememberSavedDetail(fact.factKey, fact.revision))}>
                   Keep
                 </Button>
-                <Button variant="tinted" size="compact" onClick={() => void run((s) => s.declineSavedDetail(fact.factKey, fact.revision))}>
+                <Button variant="tinted" size="pill" onClick={() => void run((s) => s.declineSavedDetail(fact.factKey, fact.revision))}>
                   Not now
                 </Button>
               </div>
@@ -299,10 +382,10 @@ function RememberedSettingsPage() {
             {storedFacts.map((fact) => (
               <ListRow
                 key={fact.factKey}
-                title={fact.factKey === "name" ? "Your name" : fact.factKey}
+                title={factKeyLabel(fact.factKey, fact.kind)}
                 subtitle={fact.value}
                 trailing={
-                  <Button variant="tinted-warn" size="compact" onClick={() => void run((s) => s.forgetSavedDetail(fact.factKey, fact.revision))}>
+                  <Button variant="tinted-warn" size="pill" onClick={() => setConfirmForgetFact(fact)}>
                     Forget this
                   </Button>
                 }
@@ -328,17 +411,8 @@ function RememberedSettingsPage() {
             size="pill"
             disabled={nameInput.trim() === ""}
             onClick={() => {
-              const existing = facts.find((f) => f.factKey === "name");
-              const version = existing?.revision ?? 0;
               const value = nameInput.trim();
-              void run((s) => s.proposeSavedDetail({
-                factKey: "name",
-                kind: "Name",
-                scope: "",
-                value,
-                source: "FreshUserChoice",
-                version,
-              })).then(() => run((s) => s.rememberSavedDetail("name", version + 1)));
+              saveFactValue("name", "Name", "", value);
               setNameInput("");
             }}
           >
@@ -346,7 +420,7 @@ function RememberedSettingsPage() {
           </Button>
         </Panel>
 
-        {facts.length > 0 ? (
+        {storedFacts.length > 0 || proposedFacts.length > 0 ? (
           <div>
             <Button variant="tinted-warn" size="pill" onClick={() => setConfirmForgetAll(true)}>
               <Trash size={20} aria-hidden />
@@ -360,10 +434,12 @@ function RememberedSettingsPage() {
         <PageHeading level="section">Websites</PageHeading>
         <ListRow
           title="Sign out of all websites"
-          subtitle="Clears saved website sign-ins and browser permissions."
           leading={<Trash size={24} strokeWidth={2} aria-hidden />}
           onClick={() => { if (website.can({ type: "requestClearBrowsingData" })) void website.send({ type: "requestClearBrowsingData" }); }}
         />
+        <PageText tone="secondary">
+          Clears saved website sign-ins and browser permissions. Your passwords stay in Passwords.
+        </PageText>
         {website.requests?.clearing === "ClearFailed" ? (
           <Alert variant="destructive" icon={<CircleAlert />} className="flex items-center gap-4 text-body font-bold">
             <span className="flex-1">Your browsing data wasn’t cleared.</span>
@@ -382,6 +458,32 @@ function RememberedSettingsPage() {
         onClick={() => void send({ type: "visit", destination: "Passwords" })}
       />
 
+      <Dialog open={confirmForgetFact !== null} onOpenChange={(open) => { if (!open) setConfirmForgetFact(null); }}>
+        <DialogContent className="gap-4">
+          <DialogTitle>Forget {confirmForgetFact ? factKeyLabel(confirmForgetFact.factKey, confirmForgetFact.kind) : "this detail"}?</DialogTitle>
+          <PageText tone="secondary">
+            Grace will no longer remember {confirmForgetFact ? `“${confirmForgetFact.value}”` : "this detail"}.
+          </PageText>
+          <DialogActions>
+            <Button
+              variant="tinted-warn"
+              size="pill"
+              onClick={() => {
+                if (confirmForgetFact) {
+                  const target = confirmForgetFact;
+                  setConfirmForgetFact(null);
+                  setForgottenFact(target);
+                  void run((s) => s.forgetSavedDetail(target.factKey, target.revision));
+                }
+              }}
+            >
+              Forget this
+            </Button>
+            <Button variant="tinted" size="pill" onClick={() => setConfirmForgetFact(null)}>Keep</Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={confirmForgetAll} onOpenChange={setConfirmForgetAll}>
         <DialogContent className="gap-4">
           <DialogTitle>Forget everything?</DialogTitle>
@@ -394,6 +496,7 @@ function RememberedSettingsPage() {
               size="pill"
               onClick={() => {
                 setConfirmForgetAll(false);
+                setForgottenFact(null);
                 void run((s) => s.forgetAllSavedDetails());
               }}
             >
@@ -405,6 +508,20 @@ function RememberedSettingsPage() {
       </Dialog>
 
       <ClearBrowsingDialog open={website.requests?.clearing === "ConfirmingClear"} title="Sign out of all websites?" onAnswer={clear} />
+
+      {forgottenFact ? (
+        <WindowNotice
+          key={`${forgottenFact.factKey}-${forgottenFact.revision}`}
+          onUndo={() => {
+            const toRestore = forgottenFact;
+            setForgottenFact(null);
+            saveFactValue(toRestore.factKey, toRestore.kind, toRestore.scope, toRestore.value);
+          }}
+          onClose={() => setForgottenFact(null)}
+        >
+          {`Forgot ${factKeyLabel(forgottenFact.factKey, forgottenFact.kind)}`}
+        </WindowNotice>
+      ) : null}
     </div>
   );
 }
@@ -414,9 +531,11 @@ function ClearBrowsingDialog({ open, title, onAnswer }: { open: boolean; title: 
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onAnswer(false); }}>
       <DialogContent className="gap-0">
         <DialogTitle>{title}</DialogTitle>
-        <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">You will be signed out of every website.</p>
+        <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">
+          You will be signed out of every website. Your passwords stay in Passwords.
+        </p>
         <div className="mt-6 flex flex-col gap-3">
-          <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => onAnswer(true)}>Clear</Button>
+          <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => onAnswer(true)}>Sign out of all websites</Button>
           <Button variant="tinted" size="pill" className="w-full" onClick={() => onAnswer(false)}>Cancel</Button>
         </div>
       </DialogContent>
@@ -425,25 +544,7 @@ function ClearBrowsingDialog({ open, title, onAnswer }: { open: boolean; title: 
 }
 
 function AboutSettingsPage() {
-  const website = useWebsiteRequests();
-  const clear = (confirmed: boolean) => {
-    const event = { type: "answerClearBrowsingData", confirmed } as const;
-    if (website.can(event)) void website.send(event);
-  };
-  return (
-    <>
-      <SettingsAbout device="Grace tablet · version 0.1" />
-      <ListRow className="mt-6" title="Clear browsing data" leading={<Trash size={26} strokeWidth={2} aria-hidden />}
-        onClick={() => { if (website.can({ type: "requestClearBrowsingData" })) void website.send({ type: "requestClearBrowsingData" }); }} />
-      {website.requests?.clearing === "ClearFailed" && (
-        <Alert variant="destructive" icon={<CircleAlert />} className="mt-4 flex items-center gap-4 text-body font-bold">
-          <span className="flex-1">Your browsing data wasn't cleared.</span>
-          <Button variant="plain" size="compact-icon" aria-label="Close" onClick={() => { if (website.can({ type: "dismissClearFailed" })) void website.send({ type: "dismissClearFailed" }); }}><X aria-hidden /></Button>
-        </Alert>
-      )}
-      <ClearBrowsingDialog open={website.requests?.clearing === "ConfirmingClear"} title="Clear browsing data?" onAnswer={clear} />
-    </>
-  );
+  return <SettingsAbout device="Grace tablet · version 0.1" />;
 }
 
 function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {

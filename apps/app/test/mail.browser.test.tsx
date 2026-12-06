@@ -385,26 +385,26 @@ it("See all my email in one place", async () => {
   const unsaved = page.getByRole("alert");
   const blocking = await library(libraryOwner, 2);
   try {
-    await click(page.getByRole("button", { name: "Save to Files" }));
+    await click(page.getByRole("button", { name: "Save to Photos" }));
     await expect.element(unsaved).toBeVisible();
     await expect.element(unsaved.getByRole("button", { name: "Try again" })).toBeVisible();
     await click(page.getByRole("button", { name: "Next photo" }));
     await expect.element(page.getByRole("heading", { name: "Photo 3 of 3" })).toBeVisible();
     await expect.element(unsaved).not.toBeInTheDocument();
-    await click(page.getByRole("button", { name: "Save to Files" }));
+    await click(page.getByRole("button", { name: "Save to Photos" }));
     await expect.element(unsaved).toBeVisible();
   } finally {
     blocking.close();
   }
   await forgotten(libraryOwner);
   await click(page.getByRole("button", { name: "Try again" }));
-  await expect.element(page.getByText("Saved to Files").first()).toBeVisible();
+  await expect.element(page.getByText("Saved to Photos").first()).toBeVisible();
   await click(page.getByRole("button", { name: "Previous photo" }));
   await expect.element(page.getByRole("heading", { name: "Photo 2 of 3" })).toBeVisible();
   await expect.element(unsaved).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Ruth’s email" }));
-  await click(page.getByRole("button", { name: "Save all to Files" }));
-  await expect.element(page.getByText("3 photos saved to Files")).toBeVisible();
+  await click(page.getByRole("button", { name: "Save all to Photos" }));
+  await expect.element(page.getByText("3 photos saved to Photos")).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
   await expect.element(row("Gmail 3")).toBeVisible();
   // spec/app/email.md, "Each search or content read needs current access and the user's choice"
@@ -416,8 +416,8 @@ it("See all my email in one place", async () => {
   await expect.element(page.getByRole("heading", { name: "Visit form.pdf" })).toBeVisible();
   await expect.poll(() => document.querySelector("object[type='application/pdf']")?.getAttribute("data")).toMatch(/^data:application\/pdf;base64,JVBERi/);
   await expect.element(page.getByText("2 pages")).toBeVisible();
-  await click(page.getByRole("button", { name: "Save to Files" }));
-  await expect.element(page.getByText("Saved to Files").first()).toBeVisible();
+  await click(page.getByRole("button", { name: "Save to Documents" }));
+  await expect.element(page.getByText("Saved to Documents").first()).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Main St Clinic’s email" }));
   await expect.element(page.getByText("Visit form.pdf")).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
@@ -1042,6 +1042,11 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(3);
   await expect.poll(() => state()?.outbox, { timeout: 15_000 }).toEqual([]);
   await host("Offline");
+  const sentNotice = page.getByRole("status").filter({ hasText: "was sent" }).getByRole("button", { name: "Close", exact: true });
+  if (sentNotice.query()) await click(sentNotice);
+  const offlineNotice = page.getByRole("status").filter({ hasText: "Not connected to the internet" }).getByRole("button", { name: "Close", exact: true });
+  await expect.element(offlineNotice).toBeVisible();
+  await click(offlineNotice);
   await replyAgain("This one is refused.");
   await click(send);
   await writeTo("Susan");
