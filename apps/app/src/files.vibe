@@ -1,7 +1,12 @@
 // spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/files.md, "Opening and retrying load the authoritative local library"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/files.md, "A photo taken or a file chosen on the device has its own local source identity"
 import type { Accepted } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState, initial, Machine as Files, machine, sameAsset, type SavedFile, validCatalog, type ValidCatalog, validFile, type ValidFile } from "../gen/app__files.effect.vibe"
+import {
+  canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState,
+  graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesSaveAttachmentsCall,
+  initial, Machine as Files, machine, sameAsset, type SavedFile, validCatalog, type ValidCatalog, validFile, type ValidFile,
+} from "../gen/app__files.effect.vibe"
+import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
@@ -85,21 +90,21 @@ export const library = Layer.effect(Library, effect {
     if (!owner) throw new FilesUnavailable()
     const actual = port
     const { lease } = try acquireRelease(
-      tryPromise(() => actual.open()) |> Effect.flatMap(%, Schema.decodeUnknownEffect(FileLease)),
-      (opened) => Effect.ignore(tryPromise(() => actual.close(opened))))
+      runNativeCall(graceFilesOpenCall.instance, nativePlatformFor(graceFilesOpenCall.instance), () => tryPromise(() => actual.open())) |> Effect.flatMap(%, Schema.decodeUnknownEffect(FileLease)),
+      (opened) => Effect.ignore(runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => actual.close(opened)))))
     return { port: actual, owner, lease }
   }
 
   effect function saved(keep: (file: SavedFile) => boolean) {
     const { port: actual, owner, lease } = try leased()
-    const catalog = try Schema.decodeUnknownEffect(FileCatalog)(try tryPromise(() => actual.list({ lease })))
+    const catalog = try Schema.decodeUnknownEffect(FileCatalog)(try runNativeCall(graceFilesListCall.instance, nativePlatformFor(graceFilesListCall.instance), () => tryPromise(() => actual.list({ lease }))))
     const kept = catalog.entries.flatMap((entry) => {
       const file = savedFile(entry, owner, lease)
       return keep(file) ? [{ entry, file }] : []
     })
     return try Effect.forEach([...kept].sort((a, b) => b.entry.savedAt - a.entry.savedAt), effect ({ entry, file }) => {
       if (entry.kind !== "photo") return { file }
-      const preview = Schema.decodeUnknownEffect(Preview)(try tryPromise(() => actual.preview({ lease, id: entry.id, page: 0, small: true }))) catch () => undefined
+      const preview = Schema.decodeUnknownEffect(Preview)(try runNativeCall(graceFilesPreviewCall.instance, nativePlatformFor(graceFilesPreviewCall.instance), () => tryPromise(() => actual.preview({ lease, id: entry.id, page: 0, small: true })))) catch () => undefined
       return { file, src: preview?.id === entry.id ? preview.image : undefined }
     }, { concurrency: 3 })
   }
@@ -109,11 +114,23 @@ export const library = Layer.effect(Library, effect {
     if (!canLoadForSave(try files.get(), lease, "FileHost")) return "WriteFailed" as const
     try files.send({ type: "loadForSave", owner: lease }, sentBy("FileHost"))
     const loading = try files.get()
-    const catalog = Schema.decodeUnknownEffect(FileCatalog)(try tryPromise(() => actual.list({ lease }))) catch () => undefined
-    const candidate = catalog?.entries.map((entry) => entry.source ?? deviceFile(entry, owner, lease)) ?? []
-    const checked: ValidCatalog | undefined = validCatalog(candidate) ? candidate : undefined
-    try files.send({ type: "loadCatalog", catalogReport: { owner: lease, generation: loading.generation,
-      entries: checked ?? [], succeeded: catalog !== undefined && checked !== undefined, evidence: catalog && checked ? lease : "" } }, sentBy("FileStore"))
+    try invokeNativeCall(
+      graceFilesListCall,
+      () => Effect.orElseSucceed(
+        Effect.flatMap(
+          runNativeCall(graceFilesListCall.instance, nativePlatformFor(graceFilesListCall.instance), () => tryPromise(() => actual.list({ lease }))),
+          (raw) => Schema.decodeUnknownEffect(FileCatalog)(raw),
+        ),
+        () => undefined,
+      ),
+      (catalog, type) => {
+        const candidate = catalog?.entries.map((entry) => entry.source ?? deviceFile(entry, owner, lease)) ?? []
+        const checked: ValidCatalog | undefined = validCatalog(candidate) ? candidate : undefined
+        return { type, catalogReport: { owner: lease, generation: loading.generation, entries: checked ?? [], succeeded: catalog !== undefined && checked !== undefined, evidence: catalog && checked ? lease : "" } }
+      },
+      sentBy("FileStore"),
+      (event, by) => files.send(event, by),
+    )
     const library = try files.get()
     if (!library.loaded) return library.feedback
     const validEntries: ValidFile[] = []
@@ -126,8 +143,13 @@ export const library = Layer.effect(Library, effect {
     const savedProof = try files.send({ type: "saveFiles", fileImport }, sentBy("FileHost"))
     const writing = try files.get()
     try SubscriptionRef.set(status, writing)
-    const stored = try commitSavedFiles(write, savedProof)
-    try files.send({ type: "writeResult", fileReceipt: { owner: lease, generation: writing.generation, id: "", succeeded: stored, evidence: stored ? lease : "" } }, sentBy("FileStore"))
+    try invokeNativeCall(
+      graceFilesSaveAttachmentsCall,
+      () => commitSavedFiles(write, savedProof),
+      (stored, type) => ({ type, fileReceipt: { owner: lease, generation: writing.generation, id: "", succeeded: stored, evidence: stored ? lease : "" } }),
+      sentBy("FileStore"),
+      (event, by) => files.send(event, by),
+    )
     const after = try files.get()
     if (filesAccount((try setup.get()).graceAccount) !== owner) return "WriteFailed" as const
     try SubscriptionRef.set(status, after)
@@ -140,11 +162,11 @@ export const library = Layer.effect(Library, effect {
     if (!owner) return "WriteFailed" as const
     const actual = port
     const { lease } = try acquireRelease(
-      tryPromise(() => actual.open(expectedOwner ? { owner: expectedOwner } : undefined)) |> Effect.flatMap(%, Schema.decodeUnknownEffect(FileLease)),
-      (opened) => Effect.ignore(tryPromise(() => actual.close(opened))))
+      runNativeCall(graceFilesOpenCall.instance, nativePlatformFor(graceFilesOpenCall.instance), () => tryPromise(() => actual.open(expectedOwner ? { owner: expectedOwner } : undefined))) |> Effect.flatMap(%, Schema.decodeUnknownEffect(FileLease)),
+      (opened) => Effect.ignore(runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => actual.close(opened)))))
     return try recorded(actual, lease, owner, chosen, authorization, effect {
       const attachments = try Effect.forEach(chosen, effect (file) => ({ file, data: (try content(file)).data, version, ...about }))
-      const receipt = try Schema.decodeUnknownEffect(FileCatalog)(try tryPromise(() => actual.saveAttachments({ lease, attachments })))
+      const receipt = try Schema.decodeUnknownEffect(FileCatalog)(try runNativeCall(graceFilesSaveAttachmentsCall.instance, nativePlatformFor(graceFilesSaveAttachmentsCall.instance), () => tryPromise(() => actual.saveAttachments({ lease, attachments }))))
       return chosen.every((source) => receipt.entries.some((entry) => entry.source?.id === source.id &&
         entry.source.account === source.account && entry.source.origin === source.origin && entry.source.contentRef === source.contentRef))
     })
@@ -154,7 +176,8 @@ export const library = Layer.effect(Library, effect {
     const { port: actual, owner, lease } = try leased()
     const { capture: take, commit } = actual
     if (!take || !commit) return undefined
-    const entry = try Schema.decodeUnknownEffect(FileEntry)(try tryPromise(() => take({ lease })))
+    const raw = try queryNativeCall(graceFilesCaptureCall.instance, nativePlatformFor(graceFilesCaptureCall.instance), () => tryPromise(() => take({ lease })))
+    const entry = try Schema.decodeUnknownEffect(FileEntry)(raw)
     const file = savedFile(entry, owner, lease)
     const committed = effect {
       const done = try completion(try tryPromise(() => commit({ lease, id: entry.id })))
@@ -165,10 +188,10 @@ export const library = Layer.effect(Library, effect {
 
   effect function contents(files: readonly SavedFile[]) {
     const { port: actual, lease } = try leased()
-    const catalog = try Schema.decodeUnknownEffect(FileCatalog)(try tryPromise(() => actual.list({ lease })))
+    const catalog = try Schema.decodeUnknownEffect(FileCatalog)(try runNativeCall(graceFilesListCall.instance, nativePlatformFor(graceFilesListCall.instance), () => tryPromise(() => actual.list({ lease }))))
     const kept = new Set(catalog.entries.map((entry) => entry.id))
     const held = try Effect.forEach(files.filter((file) => kept.has(file.id)), effect (file) => {
-      const got = try Schema.decodeUnknownEffect(Content)(try tryPromise(() => actual.content({ lease, id: file.id })))
+      const got = try Schema.decodeUnknownEffect(Content)(try runNativeCall(graceFilesContentCall.instance, nativePlatformFor(graceFilesContentCall.instance), () => tryPromise(() => actual.content({ lease, id: file.id }))))
       if (got.id !== file.id) throw new FilesUnavailable()
       return [file.id, { mimeType: got.mimeType, data: got.data }] as const
     })

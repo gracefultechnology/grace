@@ -105,6 +105,8 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
     start: effect () => {
       const current = try setup.get()
       if (current.phase !== "Unstarted") return false
+      const alreadyDone = Option.isSome(kv) && ((kv.value.get(setupDoneKey) catch () => undefined) === "1")
+      if (alreadyDone) return false
       const w = try workspace.get()
       const a = try accounts.get()
       const online = w.device.connectivity === "Online"

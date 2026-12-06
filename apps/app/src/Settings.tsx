@@ -98,6 +98,7 @@ function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
   const saved = useSavedDetails();
   const [removing, setRemoving] = useState<{ readonly factKey: string; readonly version: number } | "all">();
   const stored = saved.facts.filter((fact) => fact.status === "Stored");
+  const proposed = saved.facts.filter((fact) => fact.proposed);
   const clear = (confirmed: boolean) => {
     const event = { type: "answerClearBrowsingData", confirmed } as const;
     if (website.can(event)) void website.send(event);
@@ -111,6 +112,27 @@ function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
         </Button>
       )}
       <PageHeading level="section" className="mt-6 mb-2.5">Saved details</PageHeading>
+      {proposed.length > 0 && (
+        <div className="mb-3 flex flex-col gap-2.5">
+          {proposed.map((fact) => (
+            <ListRow
+              key={`proposed-${fact.factKey}`}
+              title={`Save ${fact.factKey === "name" ? "Name" : fact.factKey}?`}
+              subtitle={fact.proposal}
+              trailing={
+                <div className="flex gap-2">
+                  <Button variant="prominent" size="pill" className="h-13" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
+                    Remember
+                  </Button>
+                  <Button variant="tinted" size="pill" className="h-13" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.decline(fact.factKey, fact.revision)))}>
+                    Not now
+                  </Button>
+                </div>
+              }
+            />
+          ))}
+        </div>
+      )}
       {stored.length === 0 ? (
         <EmptyState title="Nothing saved yet." className="py-2" />
       ) : (

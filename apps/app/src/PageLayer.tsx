@@ -3,11 +3,13 @@ import tokens from "@repo/design-system/tokens.json" with { type: "json" };
 import { cn, settles } from "@repo/ui";
 import { Effect } from "effect";
 import { type ComponentProps, type ReactNode, memo, useMemo, useSyncExternalStore } from "react";
+import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { PageLayer } from "../gen/app__surface.ts";
+import type { Workspace } from "../gen/app__workspace.ts";
 import { PageHost, Part } from "./page.vibe";
 import { type Watch, WatchContext, useWatch } from "./pageWatch.ts";
 import { androidHost } from "./surfacePlugin.ts";
-import { type Runtime, usePageLayerSelector } from "./useApp.ts";
+import { type Runtime, usePageLayerSelector, useWorkspaceSelector } from "./useApp.ts";
 import { websites } from "./webPage.vibe";
 
 export function PageMeasurer({ runtime, children }: { runtime: Runtime; children: ReactNode }) {
@@ -55,14 +57,20 @@ const r = parseFloat(tokens.rounded.window);
 
 const adopt = (element: HTMLDivElement | null) => { element?.append(websites); };
 
+const selectHasAddress = (workspace: Workspace | undefined): boolean =>
+  workspace !== undefined && tabUrl(activeTab(workspace.browser)) !== "";
+
 const selectHole = (layer: PageLayer | undefined): string | undefined => {
   const page = androidHost && layer?.shown ? layer.page : undefined;
-  if (!page) return undefined;
-  return `M${page.x} ${page.y}H${page.x + page.width}V${page.y + page.height - r}A${r} ${r} 0 0 1 ${page.x + page.width - r} ${page.y + page.height}H${page.x + r}A${r} ${r} 0 0 1 ${page.x} ${page.y + page.height - r}Z`;
+  if (!page || page.width <= 0 || page.height <= 0) return undefined;
+  const radius = Math.min(r, page.width / 2, page.height / 2);
+  return `M${page.x} ${page.y}H${page.x + page.width}V${page.y + page.height - radius}A${radius} ${radius} 0 0 1 ${page.x + page.width - radius} ${page.y + page.height}H${page.x + radius}A${radius} ${radius} 0 0 1 ${page.x} ${page.y + page.height - radius}Z`;
 };
 
 export const PageBackdrop = memo(function PageBackdrop({ className }: { className?: string }) {
-  const hole = usePageLayerSelector(selectHole);
+  const hasAddress = useWorkspaceSelector(selectHasAddress);
+  const rawHole = usePageLayerSelector(selectHole);
+  const hole = hasAddress ? rawHole : undefined;
   return (
     <>
       <div aria-hidden className={className} style={hole ? { clipPath: `path(evenodd, "M0 0H100000V100000H0Z${hole}")` } : undefined} />

@@ -2,7 +2,9 @@
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
 import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, unclearSpokenAnswer, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
-import { Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
+import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
+import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall } from "../gen/app__wake.effect.vibe"
+import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Conversation, noInternetText, tellNoInternet } from "./conversation.vibe"
 import { resolveApiOrigin } from "./graceAccount.vibe"
@@ -111,7 +113,13 @@ effect function mint(native: boolean) {
     const plugin = activeAccountPlugin()
     const start = plugin?.startSpeech?.bind(plugin)
     if (start === undefined) throw busy()
-    return try Schema.decodeUnknownEffect(RawLease)(try tryPromise(start))
+    const raw = try queryNativeCall(
+      graceAccountStartSpeechCall.instance,
+      nativePlatformFor(graceAccountStartSpeechCall.instance),
+      () => tryPromise(start),
+    )
+    if (raw === undefined) throw busy()
+    return try Schema.decodeUnknownEffect(RawLease)(raw)
   }
   return try Schema.decodeUnknownEffect(RawLease)(try cloudPost(route + "/session", { consent: true }))
 }
@@ -120,7 +128,11 @@ function revoke(native: boolean, lease: { readonly sessionId: string }) {
   const plugin = native ? activeAccountPlugin() : undefined
   const stop = plugin?.stopSpeech?.bind(plugin)
   if (stop !== undefined) {
-    return Effect.ignore(timeout(tryPromise(() => stop({ sessionId: lease.sessionId })), "3 seconds"))
+    return Effect.ignore(timeout(queryNativeCall(
+      graceAccountStopSpeechCall.instance,
+      nativePlatformFor(graceAccountStopSpeechCall.instance),
+      () => tryPromise(() => stop({ sessionId: lease.sessionId })),
+    ), "3 seconds"))
   }
   return Effect.ignore(timeout(cloudPost(route + "/session/" + encodeURIComponent(lease.sessionId) + "/revoke", {}), "3 seconds"))
 }
@@ -400,7 +412,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       refreshMicGate()
       if (wake && current.wake.phase === "AwaitingSpeech" && latestWorkspace.wake.generation === current.wake.generation) {
         if (latestWorkspace.preferences.session.volume > 0 && !latestWorkspace.preferences.session.muted)
-          try Effect.ignore(timeout(tryPromise(() => wake.chime()), "1 second"))
+          try Effect.ignore(timeout(queryNativeCall(graceWakeChimeCall.instance, nativePlatformFor(graceWakeChimeCall.instance), () => tryPromise(() => wake.chime())), "1 second"))
       }
       latestWorkspace = try workspace.get()
       refreshMicGate()
@@ -435,8 +447,12 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     }
     if (event.type === "start-of-turn" || words !== "") try Ref.set(heardIn, token)
     if (conversation.turn === "Speaking" && words !== "") {
+      const progress = try Effect.orElseSucceed(Effect.try(() => speaker.progress()), () => ({ played: 0, total: 0 }))
+      const spokenChars = speaking !== null && progress.total > 0
+        ? Math.min(speaking.text.length, Math.max(0, Math.round((progress.played / progress.total) * speaking.text.length)))
+        : 0
       try stopPlayback()
-      workspace.send({ type: "interact", input: { tag: "BargeIn", token, spoken: 0, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
+      workspace.send({ type: "interact", input: { tag: "BargeIn", token, spoken: spokenChars, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
     }
     if (event.type === "end-of-turn") {
       try SubscriptionRef.set(heard, undefined)
@@ -686,21 +702,21 @@ effect function watchSpeechSessions<R>(workspace: Workspaces.Shape, start: (curr
 
 function wakeUpdates(wake: WakePort, workspace: Workspaces.Shape) {
   const nativeUpdates = Stream.callback<WakeUpdate>((queue) => Effect.ignore(effect {
-    try tryPromise(() => wake.configure({ generation: null }))
+    try runNativeCall(graceWakeConfigureCall.instance, nativePlatformFor(graceWakeConfigureCall.instance), () => tryPromise(() => wake.configure({ generation: null })))
     for (const [event, kind] of [["wakeDetected", "detection"], ["wakeStatus", "status"]] as const) {
       try acquireRelease(
         tryPromise(() => wake.addListener(event, (value) => { Queue.offerUnsafe(queue, { kind, value }) })),
         (handle) => Effect.ignore(tryPromise(() => handle.remove())),
       )
     }
-    const value = tryPromise(() => wake.status()) catch () => undefined
+    const value = queryNativeCall(graceWakeStatusCall.instance, nativePlatformFor(graceWakeStatusCall.instance), () => tryPromise(() => wake.status())) catch () => undefined
     Queue.offerUnsafe(queue, { kind: "status", value })
   }))
   return Stream.mergeAll([
     nativeUpdates,
     Stream.map(workspace.changes, (): WakeUpdate => ({ kind: "reconcile" })),
     Stream.mapEffect(Stream.fromEventListener(webView.document, "visibilitychange"), effect (): WakeUpdate!! => {
-      const value = tryPromise(() => wake.status()) catch () => undefined
+      const value = queryNativeCall(graceWakeStatusCall.instance, nativePlatformFor(graceWakeStatusCall.instance), () => tryPromise(() => wake.status())) catch () => undefined
       return { kind: "status", value }
     }),
   ], { concurrency: "unbounded" })
@@ -744,7 +760,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   effect function pauseWake() {
     if (!wake || !arm) return true
     try SubscriptionRef.update(wakeStatus, (status) => ({ ...status, armed: false }))
-    const stopped = (tryPromise(() => wake.configure({ generation: null })) |> Effect.as(%, true)) catch () => false
+    const stopped = (runNativeCall(graceWakeConfigureCall.instance, nativePlatformFor(graceWakeConfigureCall.instance), () => tryPromise(() => wake.configure({ generation: null }))) |> Effect.as(%, true)) catch () => false
     if (stopped) arm = undefined
     return stopped
   }
@@ -759,7 +775,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     if (arm?.interaction === state.wake.generation) return
     const lease = { generation: ++nextArm, interaction: state.wake.generation }
     arm = lease
-    const started = (tryPromise(() => wake.configure({ generation: lease.generation })) |> Effect.as(%, true)) catch () => false
+    const started = (runNativeCall(graceWakeConfigureCall.instance, nativePlatformFor(graceWakeConfigureCall.instance), () => tryPromise(() => wake.configure({ generation: lease.generation }))) |> Effect.as(%, true)) catch () => false
     if (!started) arm = undefined
     try SubscriptionRef.update(wakeStatus, (current) => ({ ...current, armed: started }))
   }
@@ -810,7 +826,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       if (update.kind === "detection") try startWake(update.value)
       try syncWake()
     })))
-    try addFinalizer(() => Effect.ignore(tryPromise(() => wake.configure({ generation: null }))))
+    try addFinalizer(() => Effect.ignore(runNativeCall(graceWakeConfigureCall.instance, nativePlatformFor(graceWakeConfigureCall.instance), () => tryPromise(() => wake.configure({ generation: null })))))
   }
   try fork.scoped watchWakeTimers(workspace, connected, heardIn)
   try fork.scoped watchSpeechSessions(workspace, effect (current) => {
@@ -915,7 +931,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
         const saved = Effect.try(() => { webView.window.localStorage.setItem(wakeDisclosureKey, voiceDisclosure); return true }) catch () => false
         if (!saved) return { use: "wake", scope: undefined }
       }
-      const value = tryPromise(() => wake.requestPermission()) catch () => undefined
+      const value = queryNativeCall(graceWakeRequestPermissionCall.instance, nativePlatformFor(graceWakeRequestPermissionCall.instance), () => tryPromise(() => wake.requestPermission())) catch () => undefined
       try opening.withPermits(1)(effect {
         try updateWakeStatus(value)
         try syncWake()
