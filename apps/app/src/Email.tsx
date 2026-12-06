@@ -119,7 +119,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const { workspace, can, send, guide, askGrace } = useWorkspace();
   const runtime = useRuntime();
   const [unopenedLink, setUnopenedLink] = useState<string>();
-  const [searchDraft, setSearchDraft] = useState<{ readonly value: string; readonly folder: Folder; readonly source: string; readonly inflight: number }>();
+  const [searchDraft, setSearchDraft] = useState<{ readonly value: string; readonly folder: Folder; readonly generation: number; readonly inflight: number }>();
   const read = useMailContent();
   const kept = useMailHeld();
   const held = useMailFile();
@@ -307,10 +307,10 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     return Promise.resolve();
   };
   const remoteQuery = lead?.query ?? "";
+  const generation = lead?.generation ?? 0;
   const activeSearchDraft = searchDraft && searchDraft.folder === folder && (
-    searchDraft.inflight > 0 || (remoteQuery === searchDraft.source && remoteQuery !== searchDraft.value)
+    searchDraft.inflight > 0 || (searchDraft.generation === generation && remoteQuery !== searchDraft.value)
   ) ? searchDraft : undefined;
-  if (searchDraft !== activeSearchDraft) setSearchDraft(activeSearchDraft);
   const shownQuery = activeSearchDraft?.value ?? remoteQuery;
   const visibleMessages = outbox ? waiting : listed;
   const onScreen = new Set(visibleMessages.map((r) => r.id));
@@ -330,7 +330,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
         setSearchDraft((prev) => ({
           value: next,
           folder,
-          source: prev && prev.folder === folder ? prev.source : remoteQuery,
+          generation,
           inflight: (prev && prev.folder === folder ? prev.inflight : 0) + 1,
         }));
         void Promise.all(shown.map((b) => replace(b, search(next)))).finally(() => {
@@ -376,7 +376,7 @@ function Attachment({ box, held, saver, sender, subject, toast, frame }: Attachm
   if (file.kind === "Pdf")
     return (
       <>
-        <PdfViewer title={file.name} pageLabel={`Page 1 of ${file.pages}`} savable={save.onSave !== undefined || save.saveStatus !== undefined} {...save} onRetryAction={save.onSave} {...leave}>
+        <PdfViewer title={file.name} pageLabel={pages(file.pages)} savable={save.onSave !== undefined || save.saveStatus !== undefined} {...save} onRetryAction={save.onSave} {...leave}>
           {shown ? <object data={dataUrl(shown)} type={shown.mimeType} aria-label={file.name} className="h-[640px] w-full">{unrendered}</object> : unrendered}
         </PdfViewer>
         {toast}

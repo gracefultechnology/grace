@@ -643,7 +643,11 @@ pure def sometimesFlaggedLinkHeld(m: Mailbox): bool = m.link.status == LinkHeld
 The draft belongs to a chosen mailbox, including while that mailbox is offline;
 an unbound mailbox cannot create or persist a draft. The draft contains
 sanitized message content, never credentials or tokens.
-Switching screens or disconnecting does not discard it. A hidden draft may be
+Switching screens or disconnecting does not discard it. Once she has tapped
+Send or approved the draft, it stays exactly as she approved it until the send
+starts, waits in Outbox or is called off: editing it, going Back, closing or
+discarding cannot withdraw an approved send she was not told about (she may
+still edit or discard an unapproved draft under review). A hidden draft may be
 replaced only after its exact contents are durably saved; a failed or unsaved
 hidden draft remains recoverable and cannot be silently overwritten. `startDraft`
 opens only a new, unaddressed message; a reply opens only through
@@ -675,7 +679,7 @@ pure def canStartDraft(m: Mailbox, reply: bool, by: MailActor): bool =
 pure def startDraft(m: Mailbox, reply: bool, by: MailActor): Mailbox = { ...openComposer("", m), choosing: PickNewEmail }
 pure def canEditDraft(m: Mailbox, by: MailActor): bool =
   (by == MailUser) and not(terminalUnsaved(m)) and not(draftStoreBusy(m)) and m.composeVisible and
-  (m.sendStatus == Composing or m.sendStatus == Reviewing or m.sendStatus == SendFailed)
+  (m.sendStatus == Composing or (m.sendStatus == Reviewing and m.approvedRevision == -1) or m.sendStatus == SendFailed)
 pure def editDraft(m: Mailbox, content: DraftContent, by: MailActor): Mailbox =
   { ...m, draft: content,
     choosing: if (pickingRecipient(m.choosing) and not(sameRecipients(content, m.draft))) NoChoice else m.choosing,
@@ -692,7 +696,7 @@ pure def approveDraft(m: Mailbox, revision: int, by: MailActor): Mailbox =
   { ...m, approvedRevision: revision }
 pure def canDiscardDraft(m: Mailbox, confirmed: bool, by: MailActor): bool =
   (by == MailUser) and not(terminalUnsaved(m)) and not(draftStoreBusy(m)) and m.composeVisible and
-  (m.sendStatus == Composing or m.sendStatus == Reviewing or m.sendStatus == SendFailed) and confirmed
+  (m.sendStatus == Composing or (m.sendStatus == Reviewing and m.approvedRevision == -1) or m.sendStatus == SendFailed) and confirmed
 pure def discardDraft(m: Mailbox, confirmed: bool, by: MailActor): Mailbox =
   { ...m,
     draft: if (m.draftId == "") emptyContent else m.draft,
@@ -914,7 +918,15 @@ that approved draft in Outbox and closes the composer, which is free for
 another email. Queueing needs the same current approval as sending, so a draft
 changed after Send must be approved again, and the queued snapshot is never
 edited. Being offline is not a connection state: the account is still
-connected, and only the host knows whether the provider is reachable.
+connected, and only the host knows whether the provider is reachable: a Wi-Fi
+that says it is online but cannot reach her email company is not. The host
+therefore hands the email over for review first, which sends nothing, and only
+then starts the send; when it cannot reach her email company to do so, the
+email waits in Outbox, and one already waiting there stays waiting. An answer
+that the company cannot take this email now is not being out of reach: an email
+just sent is reported as not sent, and one waiting in Outbox is tried a few
+more times, without holding up the others, and then marked failed so that she
+can reopen it.
 
 When the tablet is online again the host dispatches each waiting entry
 (`dispatchQueued`), and only the connector's answer for that same operation
