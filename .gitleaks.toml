@@ -14,3 +14,11 @@ regexes = [
   '''SECRET-PHI-PATIENT-DIAGNOSIS-991''',
   '''concierge-rejected-secret-9921''',
 ]
+
+[[allowlists]]
+description = "Synthetic redaction test fixtures in Vibestack emulate, qa, and tooling audit tests"
+paths = [
+  '''^(?:packages/vibestack/src|vibestack)/(?:emulate|qa)/test/.*\.test\.ts$''',
+  '''^vibestack/testing/test/core-tooling-audit\.test\.ts$''',
+  '''^vibestack/selftests/emulate-qa\.ts$''',
+]
