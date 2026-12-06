@@ -15,13 +15,16 @@ export interface EnclaveDbClient extends EnclaveDbQueryable {
 
 const ExecutedBaa = Schema.Literals(["true", "false"])
 const ServiceOrigin = Schema.String.check(
-  Schema.isPattern(/^(?:https:\/\/[a-z0-9.-]+|http:\/\/(?:localhost|127\.0\.0\.1))(?::\d{1,5})?$/),
+  Schema.isPattern(/^(?:https:\/\/[a-z0-9.-]+|http:\/\/(?:localhost|127\.0\.0\.1)|capacitor:\/\/localhost)(?::\d{1,5})?$/),
 )
 
 export const EnclaveEnvSchema = Schema.Struct({
   ENCLAVE_ZONE_MODE: Schema.optionalKey(Schema.String),
   WEB_ORIGIN: ServiceOrigin,
   PUBLIC_API_ORIGIN: ServiceOrigin,
+  APP_ORIGIN: Schema.optionalKey(ServiceOrigin),
+  COMPANION_ORIGIN: Schema.optionalKey(ServiceOrigin),
+  ENCLAVE_SYSTEM_SECRET: Schema.optionalKey(Schema.String),
   ZONE1_BAA_EXECUTED: Schema.optionalKey(ExecutedBaa),
   TELNYX_BAA_EXECUTED: Schema.optionalKey(ExecutedBaa),
   TELNYX_BAA_API_URL: Schema.optionalKey(Schema.String),
@@ -29,15 +32,28 @@ export const EnclaveEnvSchema = Schema.Struct({
   TELNYX_CONNECTION_ID: Schema.optionalKey(Schema.String),
   TELNYX_VOICE: Schema.optionalKey(Schema.String),
   LIVEKIT_BAA_URL: Schema.optionalKey(Schema.String),
+  LIVEKIT_API_KEY: Schema.optionalKey(Schema.String),
+  LIVEKIT_API_SECRET: Schema.optionalKey(Schema.String),
   CARRIER_WEBHOOK_SECRET: Schema.optionalKey(Schema.String),
   AWS_REGION: Schema.optionalKey(Schema.String),
   AWS_ACCOUNT_ID: Schema.optionalKey(Schema.String),
+  AWS_ACCESS_KEY_ID: Schema.optionalKey(Schema.String),
+  AWS_SECRET_ACCESS_KEY: Schema.optionalKey(Schema.String),
+  AWS_SESSION_TOKEN: Schema.optionalKey(Schema.String),
   KMS_HDEK_ALIAS_PREFIX: Schema.optionalKey(Schema.String),
   KMS_ENDPOINT_URL: Schema.optionalKey(Schema.String),
   KMS_API_KEY: Schema.optionalKey(Schema.String),
   S3_ENDPOINT_URL: Schema.optionalKey(Schema.String),
   S3_API_KEY: Schema.optionalKey(Schema.String),
   S3_PHI_BUCKET: Schema.optionalKey(Schema.String),
+  STRIPE_API_URL: Schema.optionalKey(Schema.String),
+  STRIPE_API_KEY: Schema.optionalKey(Schema.String),
+  APNS_ORIGIN: Schema.optionalKey(Schema.String),
+  APNS_AUTH_TOKEN: Schema.optionalKey(Schema.String),
+  APNS_BUNDLE_ID: Schema.optionalKey(Schema.String),
+  FCM_ORIGIN: Schema.optionalKey(Schema.String),
+  FCM_PROJECT_ID: Schema.optionalKey(Schema.String),
+  FCM_AUTH_TOKEN: Schema.optionalKey(Schema.String),
   RXNAV_BASE_URL: Schema.optionalKey(Schema.String),
   OPENFDA_BASE_URL: Schema.optionalKey(Schema.String),
   OPENFDA_API_KEY: Schema.optionalKey(Schema.String),
@@ -152,11 +168,17 @@ const ZoneTwoVendorSchema = Schema.Literals([
   "ApnsFcmVendor",
 ])
 
+export const PushPlatformSchema = Schema.Literals(["apns", "fcm", "apns_voip"])
+export type PushPlatform = typeof PushPlatformSchema.Type
+
 export const ZoneTwoDispatchBodySchema = Schema.Struct({
   vendor: ZoneTwoVendorSchema,
   payload: Schema.Unknown,
   attachedPhi: Schema.optionalKey(Schema.String),
   zoneOnePhi: Schema.optionalKey(Schema.String),
+  targetPath: Schema.optionalKey(NonBlankText),
+  pushToken: Schema.optionalKey(NonBlankText),
+  pushPlatform: Schema.optionalKey(PushPlatformSchema),
 })
 
 export const PrivacyShredBodySchema = Schema.Struct({
@@ -298,6 +320,12 @@ export const ConciergeTaskBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("approveQuote"), taskId: NonBlankText, rev: PositiveInt }),
   Schema.Struct({ action: Schema.Literal("submitApprovedTask"), taskId: NonBlankText, rev: PositiveInt }),
   Schema.Struct({ action: Schema.Literal("escalateToHuman"), taskId: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("observeProviderOutcome"),
+    taskId: NonBlankText,
+    confirmed: Schema.Boolean,
+    confirmationRef: Schema.String,
+  }),
   Schema.Struct({ action: Schema.Literal("cancelTask"), taskId: NonBlankText }),
 ])
 
@@ -326,6 +354,23 @@ export const ConciergeVoiceBodySchema = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("consent"),
     consentChoice: ConsentStateSchema,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("enterHoldMonitor"),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("advanceHoldTick"),
+    minutes: PositiveInt,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("resumeFromHold"),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("bridgeWarmConference"),
+    participantRef: NonBlankText,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("escalateCallToHuman"),
   }),
   Schema.Struct({
     action: Schema.Literal("inbound"),
@@ -535,7 +580,17 @@ export const ConciergeMedicationsBodySchema = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("lookupDrugInfo"), queryRxCui: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("advanceDaysSupply"), medId: NonBlankText, daysElapsed: PositiveInt }),
-  Schema.Struct({ action: Schema.Literal("requestPharmacyRefill"), medId: NonBlankText, fulfilment: FulfilmentSchema }),
+  Schema.Struct({
+    action: Schema.Literal("requestPharmacyRefill"),
+    medId: NonBlankText,
+    fulfilment: FulfilmentSchema,
+    ivrCall: Schema.optionalKey(
+      Schema.Struct({
+        poolDid: NonBlankText,
+        pharmacyRef: NonBlankText,
+      }),
+    ),
+  }),
   Schema.Struct({
     action: Schema.Literal("reportPharmacyResponse"),
     medId: NonBlankText,
@@ -581,6 +636,14 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("askForHelp"), jobId: NonBlankText, category: HomeServiceCategorySchema, summary: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("checkTrustedPros"), jobId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("searchGooglePlaces"), jobId: NonBlankText, categoryQuery: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("placeVendorQuoteCall"),
+    jobId: NonBlankText,
+    proId: NonBlankText,
+    source: Schema.Literals(["TrustedPro", "PlacesSearch", "DeskFound"]),
+    poolDid: NonBlankText,
+    destinationRef: NonBlankText,
+  }),
   Schema.Struct({
     action: Schema.Literal("recordVendorQuote"),
     jobId: NonBlankText,
@@ -633,8 +696,118 @@ export type CompanionSyncArea = typeof CompanionSyncAreaSchema.Type
 
 export const CompanionSyncBodySchema = Schema.Struct({
   action: Schema.optionalKey(NonBlankText),
+  expectedRevision: Schema.optionalKey(NonNegativeInt),
   data: Schema.Record(Schema.String, Schema.Unknown),
 })
+
+export const CompanionPushTokenBodySchema = Schema.Struct({
+  deviceId: NonBlankText,
+  platform: PushPlatformSchema,
+  token: NonBlankText,
+})
+
+export const ReminderItemSchema = Schema.Struct({
+  id: NonBlankText,
+  title: NonBlankText,
+  timeIso: NonBlankText,
+  kind: Schema.optionalKey(NonBlankText),
+  done: Schema.optionalKey(Schema.Boolean),
+  snoozedUntilIso: Schema.optionalKey(Schema.String),
+})
+export type ReminderItem = typeof ReminderItemSchema.Type
+
+const RemindersStateDocSchema = Schema.Struct({
+  reminders: Schema.Array(ReminderItemSchema),
+})
+export const decodeRemindersStateDoc = Schema.decodeUnknownOption(RemindersStateDocSchema)
+
+export const RemindersBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("upsert"),
+    reminder: ReminderItemSchema,
+    expectedRevision: Schema.optionalKey(NonNegativeInt),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("complete"),
+    id: NonBlankText,
+    expectedRevision: Schema.optionalKey(NonNegativeInt),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("snooze"),
+    id: NonBlankText,
+    snoozedUntilIso: NonBlankText,
+    expectedRevision: Schema.optionalKey(NonNegativeInt),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("remove"),
+    id: NonBlankText,
+    expectedRevision: Schema.optionalKey(NonNegativeInt),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("replaceAll"),
+    reminders: Schema.Array(ReminderItemSchema),
+    expectedRevision: Schema.optionalKey(NonNegativeInt),
+  }),
+])
+
+const EnrichmentCarePlanTierSchema = Schema.Literals(["IndependentTier", "CollaborativeTier", "ManagedMemorySupport"])
+const EnrichmentModuleSchema = Schema.Literals([
+  "GamesModule",
+  "RadioAndMusicModule",
+  "AudiobooksAndPodcastsModule",
+  "LifeStoryMemoirModule",
+  "UtilityToolboxModule",
+])
+
+export const WellnessBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("setQuietHours"), active: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("setProactiveOptOut"), optedOut: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("offerCheckIn") }),
+  Schema.Struct({ action: Schema.Literal("snoozeCheckIn") }),
+  Schema.Struct({ action: Schema.Literal("completeCheckIn") }),
+  Schema.Struct({ action: Schema.Literal("resetDailyCheckIns") }),
+  Schema.Struct({ action: Schema.Literal("setCarePlanTier"), tier: EnrichmentCarePlanTierSchema }),
+  Schema.Struct({ action: Schema.Literal("toggleModule"), modKind: EnrichmentModuleSchema, enable: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("openModule"), modKind: EnrichmentModuleSchema }),
+  Schema.Struct({ action: Schema.Literal("closeModule") }),
+  Schema.Struct({ action: Schema.Literal("applyApprovedTileChange"), nextCount: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("attemptCallOverlay"), modKind: EnrichmentModuleSchema }),
+])
+
+const DevicePlatformSchema = Schema.Literals(["StockAndroidTablet", "AospGraceTablet", "CompanionIos", "CompanionAndroid"])
+const AttestationKindSchema = Schema.Literals([
+  "AttestNone",
+  "PlayIntegrityVerified",
+  "AppleAppAttestVerified",
+  "AospKeyAttestAvbVerified",
+  "AttestFailed",
+])
+
+export const DeviceHardeningBodySchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("enroll"), deviceId: Schema.optionalKey(NonBlankText), platform: DevicePlatformSchema }),
+  Schema.Struct({ action: Schema.Literal("issueAttestedLease"), deviceId: Schema.optionalKey(NonBlankText), att: AttestationKindSchema, avbOk: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("failAttestation"), deviceId: Schema.optionalKey(NonBlankText) }),
+  Schema.Struct({ action: Schema.Literal("unlockVault"), deviceId: Schema.optionalKey(NonBlankText) }),
+  Schema.Struct({ action: Schema.Literal("startRemoteControl"), deviceId: Schema.optionalKey(NonBlankText) }),
+  Schema.Struct({ action: Schema.Literal("advanceIdle"), deviceId: Schema.optionalKey(NonBlankText), deltaSec: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("recordActivity"), deviceId: Schema.optionalKey(NonBlankText) }),
+  Schema.Struct({ action: Schema.Literal("remoteLockStolen"), deviceId: Schema.optionalKey(NonBlankText), offlineSpan: NonNegativeInt }),
+  Schema.Struct({ action: Schema.Literal("destroyHardwareKeystore"), deviceId: Schema.optionalKey(NonBlankText) }),
+  Schema.Struct({ action: Schema.Literal("eraseLocalFiles"), deviceId: Schema.optionalKey(NonBlankText) }),
+  Schema.Struct({ action: Schema.Literal("destroyKeystoreThenErase"), deviceId: Schema.optionalKey(NonBlankText) }),
+])
+
+export const ComplianceB2bBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("setChannel"),
+    channel: Schema.Literals(["ConsumerD2c", "B2bClinicianProgram"]),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("export"),
+    questionnaireId: NonBlankText,
+    requestedScored: Schema.optionalKey(Schema.Boolean),
+  }),
+])
 
 const DocCategorySchema = Schema.Literals([
   "InsuranceCard",
@@ -704,6 +877,11 @@ export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBi
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema)
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema)
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
+export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema)
+export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema)
+export const decodeWellnessBody = Schema.decodeUnknownOption(WellnessBodySchema)
+export const decodeDeviceHardeningBody = Schema.decodeUnknownOption(DeviceHardeningBodySchema)
+export const decodeComplianceB2bBody = Schema.decodeUnknownOption(ComplianceB2bBodySchema)
 
 const FORBIDDEN_VAULT_KEYS: ReadonlySet<string> = new Set([
   "plaintext",

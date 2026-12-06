@@ -1,0 +1,183 @@
+// spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"
+import { isAllowedProviderUrl } from "@repo/concierge"
+import type { ZoneTwoProjectedPayload } from "@repo/platform"
+import type { EnclaveEnv, PushPlatform } from "../enclaveSchemas.ts"
+import { dispatchPushNotification } from "./push.egress.vibe"
+
+module node {
+  const ZONE_TWO_TIMEOUT_MS = 8_000
+
+  /** @throws {Error} */
+  export async function postZoneTwoVendorJson(
+    url: URL,
+    headers: Readonly<Record<string, string>>,
+    body: unknown,
+    fetchImpl?: typeof fetch,
+  ): Promise<{ readonly ok: boolean; readonly status: number }> {
+    const doFetch = fetchImpl ?? globalThis.fetch
+    const response = await doFetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(ZONE_TWO_TIMEOUT_MS),
+    })
+    await response.body?.cancel().catch(() => undefined)
+    return { ok: response.ok, status: response.status }
+  }
+}
+
+import { postZoneTwoVendorJson } from node
+
+export interface ZoneTwoHttpOutcome {
+  readonly configured: boolean
+  readonly ok: boolean
+  readonly target: string | null
+  readonly status: number | null
+  readonly detail?: string
+}
+
+function parseAllowedOrigin(raw: string | undefined): URL | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const url = URL.parse(trimmed)
+  return url !== null && isAllowedProviderUrl(url) ? url : undefined
+}
+
+function safeTargetPath(raw: string | undefined, fallback: string): string {
+  if (raw === undefined) return fallback
+  const trimmed = raw.trim()
+  return trimmed.startsWith("/") && !trimmed.startsWith("//") ? trimmed : fallback
+}
+
+function resolveZoneTwoTarget(
+  env: EnclaveEnv,
+  projected: Extract<ZoneTwoProjectedPayload, { readonly ok: true }>,
+  targetPath: string | undefined,
+): { readonly url: URL; readonly headers: Readonly<Record<string, string>>; readonly body: unknown } | undefined {
+  switch (projected.vendor) {
+    case "StripeVendor": {
+      const origin = parseAllowedOrigin(env.STRIPE_API_URL)
+      if (origin === undefined) return undefined
+      const apiKey = env.STRIPE_API_KEY?.trim() ?? ""
+      return {
+        url: new URL(safeTargetPath(targetPath, "/v1/customers"), origin),
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey.length > 0 ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: { metadata: projected.payload },
+      }
+    }
+    case "PlaidVendor": {
+      const origin = parseAllowedOrigin(env.PLAID_API_URL)
+      if (origin === undefined) return undefined
+      const apiKey = env.PLAID_API_KEY?.trim() ?? ""
+      return {
+        url: new URL(safeTargetPath(targetPath, "/v1/rolling-average"), origin),
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey.length > 0 ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: projected.payload,
+      }
+    }
+    case "InstacartVendor": {
+      const origin = parseAllowedOrigin(env.GROCERY_API_URL)
+      if (origin === undefined) return undefined
+      const apiKey = env.GROCERY_API_KEY?.trim() ?? ""
+      return {
+        url: new URL(safeTargetPath(targetPath, "/v1/orders"), origin),
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey.length > 0 ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: projected.payload,
+      }
+    }
+    case "UberGuestVendor": {
+      const origin = parseAllowedOrigin(env.UBER_HEALTH_API_URL)
+      if (origin === undefined) return undefined
+      const apiKey = env.UBER_HEALTH_API_KEY?.trim() ?? ""
+      return {
+        url: new URL(safeTargetPath(targetPath, "/v1/trips"), origin),
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey.length > 0 ? { authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: projected.payload,
+      }
+    }
+    case "GooglePlacesVendor": {
+      const origin = parseAllowedOrigin(env.GOOGLE_PLACES_API_URL)
+      if (origin === undefined) return undefined
+      const apiKey = env.GOOGLE_PLACES_API_KEY?.trim() ?? ""
+      return {
+        url: new URL(safeTargetPath(targetPath, "/v1/places:searchText"), origin),
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey.length > 0 ? { "X-Goog-Api-Key": apiKey } : {}),
+        },
+        body: { textQuery: projected.payload.placeCategoryQuery },
+      }
+    }
+    case "ApnsFcmVendor":
+      return undefined
+  }
+}
+
+export async function dispatchZoneTwoProjectedPayload(input: {
+  readonly env: EnclaveEnv
+  readonly projected: Extract<ZoneTwoProjectedPayload, { readonly ok: true }>
+  readonly targetPath?: string
+  readonly pushToken?: string
+  readonly pushPlatform?: PushPlatform
+  readonly fetchImpl?: typeof fetch
+}): Promise<ZoneTwoHttpOutcome> {
+  if (input.projected.vendor === "ApnsFcmVendor") {
+    const platform: PushPlatform = input.pushPlatform ?? (input.env.APNS_ORIGIN ? "apns" : "fcm")
+    const token = input.pushToken?.trim() ?? ""
+    const outcome = await dispatchPushNotification({
+      env: input.env,
+      platform,
+      token,
+      eventId: input.projected.payload.eventId,
+      category: input.projected.payload.category,
+      ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    })
+    return {
+      configured: outcome.configured,
+      ok: outcome.ok,
+      target: outcome.target,
+      status: outcome.status,
+      ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
+    }
+  }
+  const resolved = resolveZoneTwoTarget(input.env, input.projected, input.targetPath)
+  if (resolved === undefined) {
+    return {
+      configured: false,
+      ok: false,
+      target: null,
+      status: null,
+      detail: `zone2_origin_unconfigured:${input.projected.vendor}`,
+    }
+  }
+  try {
+    const res = await postZoneTwoVendorJson(resolved.url, resolved.headers, resolved.body, input.fetchImpl)
+    return {
+      configured: true,
+      ok: res.ok,
+      target: resolved.url.toString(),
+      status: res.status,
+    }
+  } catch (cause) {
+    return {
+      configured: true,
+      ok: false,
+      target: resolved.url.toString(),
+      status: null,
+      detail: cause instanceof Error ? cause.message : String(cause),
+    }
+  }
+}

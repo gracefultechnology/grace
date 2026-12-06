@@ -6,14 +6,19 @@ import {
   callingGetRoute, callingPostRoute, carrierVoiceWebhookRoute, circleGetRoute, circlePostRoute,
   companionCalendarGetRoute, companionCalendarPostRoute, companionDigestGetRoute, companionDigestPostRoute,
   companionMediaGetRoute, companionMediaPostRoute, companionNotificationsGetRoute, companionNotificationsPostRoute,
-  companionPairingGetRoute, companionPairingPostRoute, companionServicesGetRoute, companionServicesPostRoute,
+  companionPairingGetRoute, companionPairingInviteRoute, companionPairingPostRoute, companionPushTokenPostRoute,
+  companionServicesGetRoute, companionServicesPostRoute, complianceB2bQuestionnaireGetRoute,
+  complianceB2bQuestionnairePostRoute,
   conciergeBillPayGetRoute, conciergeBillPayPostRoute, conciergeGroceryGetRoute, conciergeGroceryPostRoute,
   conciergeHomeServicesGetRoute, conciergeHomeServicesPostRoute, conciergeHumanDeskGetRoute, conciergeHumanDeskPostRoute,
   conciergeMedicationsGetRoute, conciergeMedicationsPostRoute, conciergeRidesGetRoute, conciergeRidesPostRoute,
   conciergeTasksGetRoute, conciergeTasksPostRoute, conciergeVoiceGetRoute, conciergeVoicePostRoute,
-  decodeEvent, documentsDeleteRoute, documentsGetRoute, documentsPostRoute, enclaveHealthRoute,
-  machine as enclaveMachine, phiRouteEndpoint, privacyShredRoute, vaultEnvelopesGetRoute,
-  vaultEnvelopesPostRoute, vaultRecoveryGetRoute, vaultRecoveryPostRoute, zoneTwoDispatchRoute,
+  decodeEvent, deviceHardeningGetRoute, deviceHardeningPostRoute, documentsDeleteRoute, documentsGetRoute,
+  documentsPostRoute, enclaveHealthRoute,
+  machine as enclaveMachine, phiRouteEndpoint, privacyShredRoute, remindersGetRoute, remindersPostRoute,
+  vaultEnvelopesGetRoute,
+  vaultEnvelopesPostRoute, vaultRecoveryGetRoute, vaultRecoveryPostRoute, wellnessGetRoute, wellnessPostRoute,
+  zoneTwoDispatchRoute,
 } from "../gen/cloud__enclave.effect.vibe"
 import { enclaveHttpSentBy } from "./actors.auth.vibe"
 import {
@@ -21,9 +26,21 @@ import {
   handleBenefitsPost,
   handleCallingGet,
   handleCallingPost,
+  handleCompanionInviteLookup,
+  handleCompanionPushTokenPost,
   handleCompanionSyncGet,
   handleCompanionSyncPost,
 } from "./enclaveRoutesCallingBenefits.vibe"
+import {
+  handleComplianceB2bQuestionnaireGet,
+  handleComplianceB2bQuestionnairePost,
+  handleDeviceHardeningGet,
+  handleDeviceHardeningPost,
+  handleRemindersGet,
+  handleRemindersPost,
+  handleWellnessGet,
+  handleWellnessPost,
+} from "./enclaveRoutesPlatform.vibe"
 import {
   handleCarrierVoiceWebhook,
   handleConciergeTasksGet,
@@ -137,6 +154,11 @@ export const enclaveMutationRoutes = [
   bindEnclaveMutation(companionNotificationsPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(companionPairingPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(companionMediaPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(companionPushTokenPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(remindersPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(wellnessPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(deviceHardeningPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(complianceB2bQuestionnairePostRoute, decodeEvent, sendEnclaveEvent),
 ] as const
 
 export error NoEnclaveRoute { method: string; path: string }
@@ -199,12 +221,12 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [auditAppendRoute.instance, ({ request, db, account }) => handleAuditPost(request, db, account)],
   [auditChainRoute.instance, ({ url, db, account }) => handleAuditChain(url, db, account)],
   [phiRouteEndpoint.instance, ({ request, env, db, account }) => handlePhiRoute(request, env, db, account)],
-  [zoneTwoDispatchRoute.instance, ({ request, db, account }) => handleZoneTwoDispatch(request, db, account)],
+  [zoneTwoDispatchRoute.instance, ({ request, env, db, account, deps }) => handleZoneTwoDispatch(request, env, db, account, deps)],
   [privacyShredRoute.instance, ({ request, env, db, account, deps }) => handlePrivacyShred(request, env, db, account, deps)],
   [circleGetRoute.instance, ({ db, account }) => handleCircleGet(db, account)],
-  [circlePostRoute.instance, ({ request, db, account }) => handleCirclePost(request, db, account)],
+  [circlePostRoute.instance, ({ request, env, db, account, deps }) => handleCirclePost(request, env, db, account, deps)],
   [callingGetRoute.instance, ({ db, account }) => handleCallingGet(db, account)],
-  [callingPostRoute.instance, ({ request, db, account }) => handleCallingPost(request, db, account)],
+  [callingPostRoute.instance, ({ request, env, db, account, deps }) => handleCallingPost(request, env, db, account, deps)],
   [benefitsGetRoute.instance, ({ db, account }) => handleBenefitsGet(db, account)],
   [benefitsPostRoute.instance, ({ request, db, account }) => handleBenefitsPost(request, db, account)],
   [vaultEnvelopesGetRoute.instance, ({ db, account }) => handleVaultEnvelopesGet(db, account)],
@@ -212,7 +234,7 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [vaultRecoveryGetRoute.instance, ({ db, account }) => handleVaultRecoveryGet(db, account)],
   [vaultRecoveryPostRoute.instance, ({ request, db, account }) => handleVaultRecoveryPost(request, db, account)],
   [conciergeTasksGetRoute.instance, ({ db, account }) => handleConciergeTasksGet(db, account)],
-  [conciergeTasksPostRoute.instance, ({ request, db, account }) => handleConciergeTasksPost(request, db, account)],
+  [conciergeTasksPostRoute.instance, ({ request, env, db, account }) => handleConciergeTasksPost(request, env, db, account)],
   [conciergeVoiceGetRoute.instance, ({ db, account }) => handleConciergeVoiceGet(db, account)],
   [conciergeVoicePostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeVoicePost(request, env, db, account, deps)],
   [conciergeRidesGetRoute.instance, ({ db, account }) => handleConciergeRidesGet(db, account)],
@@ -226,7 +248,7 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [conciergeHomeServicesGetRoute.instance, ({ db, account }) => handleConciergeHomeServicesGet(db, account)],
   [conciergeHomeServicesPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeHomeServicesPost(request, env, db, account, deps)],
   [conciergeHumanDeskGetRoute.instance, ({ db, account }) => handleConciergeHumanDeskGet(db, account)],
-  [conciergeHumanDeskPostRoute.instance, ({ request, db, account }) => handleConciergeHumanDeskPost(request, db, account)],
+  [conciergeHumanDeskPostRoute.instance, ({ request, env, db, account }) => handleConciergeHumanDeskPost(request, env, db, account)],
   [documentsGetRoute.instance, ({ db, account }) => handleDocumentsGet(db, account)],
   [documentsPostRoute.instance, ({ request, db, account }) => handleDocumentsPost(request, db, account)],
   [documentsDeleteRoute.instance, ({ url, db, account }) => handleDocumentsDelete(url, db, account)],
@@ -242,6 +264,15 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [companionPairingPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("pairing", request, db, account)],
   [companionMediaGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("media", db, account)],
   [companionMediaPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("media", request, db, account)],
+  [companionPushTokenPostRoute.instance, ({ request, db, account }) => handleCompanionPushTokenPost(request, db, account)],
+  [remindersGetRoute.instance, ({ db, account }) => handleRemindersGet(db, account)],
+  [remindersPostRoute.instance, ({ request, db, account }) => handleRemindersPost(request, db, account)],
+  [wellnessGetRoute.instance, ({ db, account }) => handleWellnessGet(db, account)],
+  [wellnessPostRoute.instance, ({ request, env, db, account }) => handleWellnessPost(request, env, db, account)],
+  [deviceHardeningGetRoute.instance, ({ url, db, account }) => handleDeviceHardeningGet(url, db, account)],
+  [deviceHardeningPostRoute.instance, ({ request, env, db, account }) => handleDeviceHardeningPost(request, env, db, account)],
+  [complianceB2bQuestionnaireGetRoute.instance, ({ url, db, account }) => handleComplianceB2bQuestionnaireGet(url, db, account)],
+  [complianceB2bQuestionnairePostRoute.instance, ({ request, env, db, account }) => handleComplianceB2bQuestionnairePost(request, env, db, account)],
 ])
 
 effect function dispatchEnclaveRoute(
@@ -313,4 +344,12 @@ export function handleCarrierEnclaveWebhook(
     }
     return try handleCarrierVoiceWebhook(request, env, db, householdId)
   })
+}
+
+export function handleCompanionPairingInviteLookup(
+  url: URL,
+  db: EnclaveDbClient,
+): Promise<Response> {
+  const { method, path } = companionPairingInviteRoute.instance
+  return runEnclaveResponse(enclaveRouteKey(method, path), () => handleCompanionInviteLookup(url, db))
 }

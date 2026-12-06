@@ -396,14 +396,18 @@ export async function postBillPayment(
   timeoutMs: number,
   fetchImpl?: typeof fetch,
 ): Promise<string> {
-  const raw = await postBearerJson(
-    config,
-    endpointPath,
-    payload,
+  const url = buildHttpsUrl(config.apiUrl, endpointPath)
+  const raw = await fetchJson(url, {
+    method: "POST",
+    headers: {
+      authorization: config.apiKey,
+      "content-type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
+    body: JSON.stringify(payload),
     timeoutMs,
     fetchImpl,
-    { "Idempotency-Key": idempotencyKey },
-  )
+  })
   const decoded = decodeBillPaymentResponse(raw)
   const paymentRef = Option.isSome(decoded)
     ? decoded.value.paymentRef ?? decoded.value.check_id ?? decoded.value.id
