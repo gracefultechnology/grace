@@ -183,6 +183,11 @@ function discoverExpectedWorkspacePackages(rootDir: string): readonly string[] {
       names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : `${container}/${entry.name}`);
     }
   }
+  const studioManifest = path.join(rootDir, "vibestack/studio/package.json");
+  if (fs.existsSync(studioManifest)) {
+    const manifest = JSON.parse(fs.readFileSync(studioManifest, "utf8")) as { readonly name?: string };
+    names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : "vibestack/studio");
+  }
   return names;
 }
 
@@ -371,6 +376,7 @@ describe("project CLI", () => {
         "@repo/platform",
         "@repo/shared",
         "@repo/ui",
+        "vibestack-studio",
       ]),
     );
 
@@ -1714,9 +1720,15 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
   });
 
   test("deploy rejects conflicting flags and verify-live probes API and web endpoints", async () => {
-    const conflict = createRecorder();
-    expect(await runCli({ argv: ["deploy", "--dry-run", "--destroy", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: conflict.io })).toBe(2);
-    expect(parseJson(conflict.out())).toMatchObject({ ok: false, command: "deploy" });
+    for (const conflictArgv of [
+      ["deploy", "--dry-run", "--destroy", "--json"],
+      ["deploy", "--dry-run", "--verify", "--json"],
+      ["deploy", "--destroy", "--verify", "--json"],
+    ]) {
+      const conflict = createRecorder();
+      expect(await runCli({ argv: conflictArgv, commands, rootDir: templateRoot, cwd: templateRoot, io: conflict.io })).toBe(2);
+      expect(parseJson(conflict.out())).toMatchObject({ ok: false, command: "deploy" });
+    }
 
     const emptyStage = createRecorder();
     expect(await runCli({ argv: ["deploy", "--stage", "   ", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyStage.io })).toBe(2);
@@ -3338,6 +3350,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
           host: { kind: "string" },
           ios: { kind: "boolean" },
           android: { kind: "boolean" },
+          capacitor: { kind: "boolean" },
           target: { kind: "string" },
           https: { kind: "boolean" },
         },
