@@ -41,6 +41,9 @@ import {
   ProviderBoundaryError,
 } from "./providers.vibe"
 
+export const sealCardPan = (raw: string): SecretCardPan =>
+  Schema.decodeUnknownSync(Schemas.SecretCardPan)(raw.trim() !== "" ? "[REDACTED_CARD_STAGED]" : "")
+
 export { BillPayRejected, billPayInitial, channelForPayee, decodeBillPayState, isSpikeOver25Percent, requiresCoSign }
 export type {
   BillCarePlan,
@@ -109,7 +112,7 @@ export service BillPayGuardrailService {
   fetchPlaidRollingAverage(householdOpaqueId: string): number!(BillPayBoundaryBlocked | ProviderBoundaryError | ZoneTwoRejected)
   configureBillPolicy(req: ConfigureBillPolicyRequest): BillGuardStep!(BillPayRejected | AuditLogRejected)
   evaluateBill(req: EvaluateBillRequest): BillGuardStep!BillPayEvaluateError
-  stageClientCard(rawPan: string, by: Sender<BillGuardActor>): BillGuardStep!BillPayRejected
+  stageClientCard(rawPan: SecretCardPan, by: Sender<BillGuardActor>): BillGuardStep!BillPayRejected
   seniorApproveBill(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
   caregiverCoSignBill(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
   dispatchPayment(householdId: string, by: Sender<BillGuardActor>): DispatchedBillPaymentResult!(BillPayRejected | ProviderBoundaryError | AuditLogRejected)
@@ -126,13 +129,11 @@ export const billPayGuardrailFromMachine = Layer.effect(
     const audit = try AuditLogService
     const gate = try Semaphore.make(1)
 
-    const sealPan = (value: string): SecretCardPan => Schema.decodeUnknownSync(Schemas.SecretCardPan)(value)
-
     effect function sendBillSafe(event: BillEvent, by: Sender<BillGuardActor>) {
       const proven = billMachine.send<BillEvent>(event, by) catch effect (err) => {
-        const safeState: BillPayPolicy = { ...err.state, clientCardBuffer: sealPan("[REDACTED_CARD_STAGED]") }
+        const safeState: BillPayPolicy = { ...err.state, clientCardBuffer: sealCardPan("[REDACTED_CARD_STAGED]") }
         const safeEvent: BillEvent = err.event.type === "stageClientCard"
-          ? { ...err.event, rawPan: sealPan("[REDACTED_CARD_STAGED]") }
+          ? { ...err.event, rawPan: sealCardPan("[REDACTED_CARD_STAGED]") }
           : err.event
         throw new BillPayRejected({ event: safeEvent, state: safeState, by: err.by })
       }
@@ -236,10 +237,8 @@ export const billPayGuardrailFromMachine = Layer.effect(
           },
         )
       },
-      effect stageClientCard(rawPan: string, by: Sender<BillGuardActor>) {
-        return try gate.withPermits(1)(
-          sendBillSafe({ type: "stageClientCard", rawPan: sealPan(rawPan.trim() !== "" ? "[REDACTED_CARD_STAGED]" : "") }, by),
-        )
+      effect stageClientCard(rawPan: SecretCardPan, by: Sender<BillGuardActor>) {
+        return try gate.withPermits(1)(sendBillSafe({ type: "stageClientCard", rawPan }, by))
       },
       seniorApproveBill: (householdId, by) =>
         sendBillAudited(householdId, { type: "seniorApproveBill" }, by, "Auth", "bill_pay_senior_approved"),

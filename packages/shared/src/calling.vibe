@@ -9,6 +9,7 @@ import {
   Schemas,
   type admits,
   callingGlance,
+  decodeEvent,
   decodeState,
   evaluateRemoteCommand,
   initial,
@@ -33,10 +34,18 @@ import {
   type SecretCallContext,
   type SharePhase,
 } from "../gen/shared__calling.effect.vibe"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import { recordCallingReceipt } from "./receipts.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+type CallReceipt = Receipt<"shared__calling", "call-ring-connect", CallEvent["type"]>
+
+export type CallingStepWithReceipts = {
+  readonly state: Call
+  readonly out: readonly CallEffect[]
+  readonly receipts: readonly CallReceipt[]
+}
 
 export const sealCallContext = (value: string): SecretCallContext =>
   Schema.decodeUnknownSync(Schemas.SecretCallContext)(value)
@@ -78,6 +87,11 @@ export service CallingService {
   state(): Call!!
   send<E extends CallEvent>(event: E, by: By<E["type"]>): CallStepResult!Rejected
   receive(input: unknown, by: By<CallEvent["type"]>): CallStepResult!(Rejected | NotAnEvent)
+  receiveWithReceipts(input: unknown, by: By<CallEvent["type"]>): CallingStepWithReceipts!(Rejected | NotAnEvent)
+}
+
+function isCallRingConnectEvent(type: CallEvent["type"]): boolean {
+  return type === "placeCall" || type === "answerCall" || type === "startSharing" || type === "stopSharing"
 }
 
 export const callingLive = (start?: Call) =>
@@ -86,28 +100,40 @@ export const callingLive = (start?: Call) =>
       CallingService,
       effect {
         const svc = try Machine
+        effect function receiveTracked(input: unknown, by: By<CallEvent["type"]>) {
+          const event = try decodeEvent(input)
+          const proven = try svc.receive(event, by)
+          const receipts: readonly CallReceipt[] = isCallRingConnectEvent(event.type)
+            ? [try recordCallingReceipt(proven)]
+            : []
+          return { state: proven.state, out: proven.out, receipts }
+        }
         return {
           state: svc.get,
           send: (event, by) =>
             effect {
               const proven = try svc.send(event, by)
-              if (
-                event.type === "placeCall"
-                || event.type === "answerCall"
-                || event.type === "startSharing"
-                || event.type === "stopSharing"
-              ) {
+              if (isCallRingConnectEvent(event.type)) {
                 try recordCallingReceipt(proven)
               }
               return proven
             },
           receive: (input, by) =>
             effect {
-              const proven = try svc.receive(input, by)
-              return proven
+              const { state, out } = try receiveTracked(input, by)
+              return { state, out }
             },
+          receiveWithReceipts: receiveTracked,
         }
       },
     ),
     machine(start),
   )
+
+export effect function readCallingService() {
+  return try (try CallingService).state()
+}
+
+export effect function receiveCallingService(raw: unknown, actor: CallDevice) {
+  return try (try CallingService).receiveWithReceipts(raw, sentBy(actor))
+}

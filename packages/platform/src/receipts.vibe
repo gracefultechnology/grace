@@ -45,6 +45,7 @@ export const recordPhiEnclaveReceipt = platformRecorder<"platform__phiEnclave", 
 export const recordZoneTwoReceipt = platformRecorder<"platform__zoneTwoBoundary", "zone2-dispatch" | "zone2-block">("platform__zoneTwoBoundary")
 export const recordNonSamdReceipt = platformRecorder<"platform__nonSamdGuardrails", "non-samd-block" | "non-samd-b2b-export">("platform__nonSamdGuardrails")
 export const recordDeviceHardeningReceipt = platformRecorder<"platform__deviceHardening", "attestation-verified" | "keystore-wipe">("platform__deviceHardening")
+export const recordWellnessReceipt = platformRecorder<"platform__wellnessAndEnrichment", "wellness-checkin-offer" | "wellness-module-open" | "wellness-layout-block">("platform__wellnessAndEnrichment")
 
 export const phiEnclaveDriverLayer = phiMachine()
 

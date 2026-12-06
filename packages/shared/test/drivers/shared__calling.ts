@@ -1,7 +1,7 @@
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/shared__calling.conformance.ts";
+import { callingLive, readCallingService, receiveCallingService } from "../../src/calling.vibe";
 import { createEffectDriverApp } from "../../src/conformanceStep.ts";
-import { callingDriverLayer, readCallingDriver, receiveCallingDriver } from "../../src/receipts.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -16,11 +16,11 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  callingDriverLayer,
+  callingLive(),
   createEffectDriverApp({
     actors: ["Tablet", "Phone", "SupportDesk", "CallServer", "GraceAgent"] as const,
-    read: readCallingDriver,
-    receive: receiveCallingDriver,
+    read: readCallingService,
+    receive: receiveCallingService,
     withOutput: true,
   }),
 );

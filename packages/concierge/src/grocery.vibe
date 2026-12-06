@@ -26,6 +26,7 @@ import {
   type SubstitutionPolicy,
   canBuildReviewableCart,
   canSubmitGroceryCart,
+  declassifyClinicalNotePresent,
   decodeState as decodeGroceryState,
   deliveryGlance,
   initial as groceryInitial,
@@ -76,7 +77,7 @@ export type BuildGroceryCartRequest = {
   readonly totalKnown: boolean
   readonly restricted: boolean
   readonly deliveryNote: string
-  readonly clinicalNote: string
+  readonly clinicalNote: SecretClinicalNote | string
   readonly by: Sender<GroceryActor>
 }
 
@@ -191,6 +192,9 @@ export const groceryFromMachine = Layer.effect(
         return try gate.withPermits(1)(
           effect {
             const deliveryNote = req.deliveryNote.trim()
+            const clinicalNote = typeof req.clinicalNote === "string"
+              ? sealClinicalNote(req.clinicalNote.trim())
+              : req.clinicalNote
             const event = {
               type: "buildReviewableCart" as const,
               id: req.id,
@@ -201,13 +205,13 @@ export const groceryFromMachine = Layer.effect(
               totalKnown: req.totalKnown,
               restricted: req.restricted,
               deliveryNote,
-              clinicalNote: Schema.decodeUnknownSync(Schemas.SecretClinicalNote)(req.clinicalNote),
+              clinicalNote,
             }
             const current = try groceryMachine.get()
             if (canBuildReviewableCart(current, req.id, req.kind, req.channel, req.itemCount, req.totalCents, req.totalKnown, req.restricted, deliveryNote, req.by)) {
               try blockPhi(req.channel, deliveryNote)
-              if (req.clinicalNote.trim() !== "") {
-                try scrubber.stageZoneOnePhi(req.clinicalNote, platformSentBy("ConciergeBroker"))
+              if (declassifyClinicalNotePresent(clinicalNote)) {
+                try scrubber.stageZoneOnePhi("clinical_note_staged", platformSentBy("ConciergeBroker"))
               }
             }
             return try groceryMachine.send<GroceryEvent>(event, req.by)
@@ -265,6 +269,9 @@ export const groceryFromMachine = Layer.effect(
               totalCents: order.totalCents,
               deliveryNote: order.deliveryNote,
               substitution: current.substitution,
+              ...(req.householdId !== undefined && req.householdId.trim() !== "" ? { householdId: req.householdId.trim() } : {}),
+              ...(req.deliveryAddress !== undefined && req.deliveryAddress.trim() !== "" ? { deliveryAddress: req.deliveryAddress.trim() } : {}),
+              ...(req.itemSkus !== undefined ? { itemSkus: req.itemSkus } : {}),
             }
             const idempotencyKey = deterministicIdempotencyKey("grocery", [
               req.householdId?.trim() ?? "",

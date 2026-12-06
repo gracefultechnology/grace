@@ -14,6 +14,9 @@ The person or a caregiver adds a verified medicine to the list under a new id: i
 type SecretPatientIdentity = str
 type SecretOpenFdaApiKey = str
 pure def declassifyToOpenFdaQuery(key: SecretOpenFdaApiKey): str = key
+type RxcuiCheck = { rxcui: str, digitsOnly: bool, length: int }
+pure def validRxcui(check: RxcuiCheck): bool =
+  check.rxcui != "" and check.digitsOnly and check.length >= 1 and check.length <= 12
 type MedActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | MedAssistant | PharmacyObserver | ConciergeHuman
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
 type Fulfilment = Pickup | Delivery

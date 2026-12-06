@@ -144,6 +144,8 @@ export service MedicationsService {
   ): EvaluateHealthOutputResult!(MedicationNonSamdBlocked | NonSamdRejected | AuditLogRejected)
   lookupDrugInfo(req: LookupDrugRequest): LookupDrugResult!(MedicationsRejected | ProviderBoundaryError | NonSamdRejected | AuditLogRejected)
   advanceDaysSupply(householdId: string, medId: string, daysElapsed: number, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+  correctSupply(householdId: string, medId: string, daysSupply: number, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+  setPharmacyDelivers(householdId: string, delivers: boolean, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
   requestPharmacyRefill(
     householdId: string,
     medId: string,
@@ -265,6 +267,10 @@ export const medicationsFromMachine = Layer.effect(
       },
       advanceDaysSupply: (householdId, medId, daysElapsed, by) =>
         sendAudited(householdId, { type: "advanceDaysSupply", medId, daysElapsed }, by, "med_days_supply_advanced"),
+      correctSupply: (householdId, medId, daysSupply, by) =>
+        sendAudited(householdId, { type: "correctSupply", medId, daysSupply }, by, "med_supply_corrected"),
+      setPharmacyDelivers: (householdId, delivers, by) =>
+        sendAudited(householdId, { type: "setPharmacyDelivers", delivers }, by, "med_pharmacy_delivers_updated"),
       effect requestPharmacyRefill(householdId: string, medId: string, fulfilment: Fulfilment, by: Sender<MedActor>, ivrCall?: PharmacyRefillIvrCall) {
         return try gate.withPermits(1)(
           effect {

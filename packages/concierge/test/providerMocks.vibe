@@ -17,7 +17,7 @@ import {
   type SharedPoolDialRequest,
   isValidRxCui,
 } from "../src/index.vibe"
-import { requireNonBlankField, requireZeroPhiField } from "../src/providers/boundary.vibe"
+import { requireNonBlankField, requireOptionalZeroPhiField, requireZeroPhiField } from "../src/providers/boundary.vibe"
 
 export type ConciergeProvidersMockOptions = {
   readonly drugLabels?: Readonly<Record<string, DrugLabelInfo>>
@@ -171,7 +171,7 @@ const makeRideDispatchProviderMock = (options?: ConciergeProvidersMockOptions) =
               reason: "pickupTimeMin must be positive",
             })
           }
-          try requireZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
+          try requireOptionalZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
           const seq = try Ref.updateAndGet(seqRef, (n) => n + 1)
           return {
             tripRef: `ride-${req.provider.toLowerCase()}-${seq}`,

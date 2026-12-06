@@ -1,5 +1,6 @@
 // spec/shared/vaultCrypto.md, "Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles"
 
+import { sealBrowserVaultSecret } from "./browserVault.egress.ts"
 import * as ct from "./cryptoTypes.ts"
 import { sha256Hex, timingSafeEqualStrings } from "./sha256.ts"
 import { zeroize } from "./shamir.ts"
@@ -123,6 +124,19 @@ export function createBrowserCryptoBackend(delegate?: ct.NativeCryptoDelegate): 
       return derived
     },
 
+    async kdfSealed(passphrase, nonce, profile = ct.MOBILE_FLOOR_ARGON2_PROFILE): Promise<Uint8Array> {
+      ct.assertValidArgon2Profile(profile)
+      ct.assertValidKdfNonce(nonce)
+      if (delegate?.kdfSealed === undefined) {
+        throw new ct.UnsupportedBrowserKdfError(
+          "Argon2id key derivation requires a native StrongBox or Secure Enclave kdfSealed delegate in browser builds",
+        )
+      }
+      const derived = await delegate.kdfSealed(passphrase, nonce, profile)
+      ct.assertValidKeyBytes(derived, "derived Argon2id key")
+      return derived
+    },
+
     sha256Hex(input): string {
       return sha256Hex(input)
     },
@@ -218,6 +232,10 @@ export function createBrowserCryptoBackend(delegate?: ct.NativeCryptoDelegate): 
       } finally {
         zeroize(itemDekBytes)
       }
+    },
+
+    async sealVaultSecret(input): Promise<ct.SealedVaultCiphertext> {
+      return sealBrowserVaultSecret(input)
     },
 
     async openVaultItem(input): Promise<Uint8Array> {

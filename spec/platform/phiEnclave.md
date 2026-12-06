@@ -123,7 +123,8 @@ pure def canRejectUnsafeRoute(
     kmsHousehold != enclave.ownerHousehold or
     not(isExecutedBaaZoneOne(endpoint)) or
     not(baaExecuted) or
-    enclave.hdekStatus != HdekActive
+    enclave.hdekStatus != HdekActive or
+    not(enclave.activePhiStored)
   )
 
 pure def rejectUnsafeRoute(

@@ -20,35 +20,85 @@ import {
   makeConciergeProvidersHttpLayer,
   outboundVoicePoolLive,
   ridePlanningLive,
+  sealClinicalNote,
 } from "../src/index.vibe"
 import { makeConciergeProvidersMockLayer } from "./providerMocks.vibe"
 
 module node {
-  export function makeCaptureFetch(): { readonly seen: string[]; readonly fetchImpl: typeof fetch } {
-    const seen: string[] = []
-    const jsonResp = (body: unknown) =>
-      new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
-    const fetchImpl: typeof fetch = (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-      const headers = new Headers(init?.headers)
-      const auth = headers.get("authorization") ?? headers.get("X-Goog-Api-Key") ?? ""
-      seen.push(`${url}|${auth}`)
-      if (url.includes("/v2/calls")) return Promise.resolve(jsonResp({ data: { call_control_id: "call_1" } }))
-      if (url.includes("/v1/trips")) return Promise.resolve(jsonResp({ trip_id: "trip_1" }))
-      if (url.includes("/v1/orders")) return Promise.resolve(jsonResp({ order_id: "ord_1" }))
-      if (url.includes("/v3/payment/portal")) return Promise.resolve(jsonResp({ paymentRef: "pay_1" }))
-      if (url.includes("/v1/rolling-average")) return Promise.resolve(jsonResp({ rollingAverageCents: 9500 }))
-      if (url.includes("/v1/places:searchText")) {
-        return Promise.resolve(jsonResp({ places: [{ id: "p1", displayName: { text: "Mike Plumbing" }, primaryType: "plumber", rating: 4.8 }] }))
-      }
-      if (url.includes("/REST/rxcui/")) return Promise.resolve(jsonResp({ properties: { rxcui: "104375", name: "lisinopril" } }))
-      return Promise.resolve(jsonResp({ results: [{ openfda: { generic_name: ["LISINOPRIL"] } }] }))
+  import http from "node:http"
+
+  export interface CapturedHttpRequest {
+    readonly url: string
+    readonly auth: string
+    readonly body: string
+  }
+
+  export interface LoopbackCaptureServer {
+    readonly baseUrl: string
+    readonly seen: readonly CapturedHttpRequest[]
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {Error} */
+  export async function startCaptureServer(): Promise<LoopbackCaptureServer> {
+    const seen: CapturedHttpRequest[] = []
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        const url = req.url ?? "/"
+        const auth = String(req.headers.authorization ?? req.headers["x-goog-api-key"] ?? "")
+        const body = Buffer.concat(chunks).toString("utf8")
+        seen.push({ url, auth, body })
+        res.setHeader("content-type", "application/json")
+        if (url.includes("/v2/calls")) {
+          res.end(JSON.stringify({ data: { call_control_id: "call_1" } }))
+          return
+        }
+        if (url.includes("/v1/trips")) {
+          res.end(JSON.stringify({ trip_id: "trip_1" }))
+          return
+        }
+        if (url.includes("/v1/orders")) {
+          res.end(JSON.stringify({ order_id: "ord_1" }))
+          return
+        }
+        if (url.includes("/v3/payment/portal")) {
+          res.end(JSON.stringify({ paymentRef: "pay_1" }))
+          return
+        }
+        if (url.includes("/v1/rolling-average")) {
+          res.end(JSON.stringify({ rollingAverageCents: 9500 }))
+          return
+        }
+        if (url.includes("/v1/places:searchText")) {
+          res.end(JSON.stringify({ places: [{ id: "p1", displayName: { text: "Mike Plumbing" }, primaryType: "plumber", rating: 4.8 }] }))
+          return
+        }
+        if (url.includes("/REST/rxcui/")) {
+          res.end(JSON.stringify({ properties: { rxcui: "104375", name: "lisinopril" } }))
+          return
+        }
+        res.end(JSON.stringify({ results: [{ openfda: { generic_name: ["LISINOPRIL"] } }] }))
+      })
+    })
+    const port = await new Promise<number>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const bound = server.address()
+        if (bound !== null && typeof bound !== "string") resolve(bound.port)
+        else reject(new Error("Missing bound port"))
+      })
+    })
+    return {
+      baseUrl: `http://127.0.0.1:${String(port)}`,
+      seen,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     }
-    return { seen, fetchImpl }
   }
 }
 
-import { makeCaptureFetch } from node
+import { startCaptureServer } from node
 
 const testProvidersLayer = () =>
   Layer.mergeAll(auditLogLive(), platformLive(), makeConciergeProvidersMockLayer())
@@ -105,7 +155,7 @@ it.effect('Caregiver sets up Delivery stores, spending limits, staples, and Home
       totalKnown: true,
       restricted: false,
       deliveryNote: "Leave on front porch",
-      clinicalNote: "",
+      clinicalNote: sealClinicalNote(""),
       by: conciergeSentBy("GroceryAgent"),
     })
     const reviewGlance = try grocery.glance()
@@ -179,50 +229,69 @@ it.effect('Caregiver sets up Rides, moved appointment flags linked rides, and Ho
   }
 })
 
-it.effect(`All 8 Concierge provider keys egress strictly through branded *.egress.vibe modules (spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review")`, () => effect {
-  const { seen, fetchImpl } = try Effect.try(() => makeCaptureFetch())
-  const httpLayer = makeConciergeProvidersHttpLayer(
-    {
-      TELNYX_BAA_EXECUTED: "true",
-      TELNYX_BAA_API_URL: "https://telnyx.example",
-      TELNYX_BAA_API_KEY: "k_telnyx",
-      TELNYX_CONNECTION_ID: "conn_1",
-      UBER_HEALTH_API_URL: "https://uber.example",
-      UBER_HEALTH_API_KEY: "k_uber",
-      LYFT_HEALTHCARE_API_URL: "https://lyft.example",
-      LYFT_HEALTHCARE_API_KEY: "k_lyft",
-      GROCERY_API_URL: "https://grocery.example",
-      GROCERY_API_KEY: "k_grocery",
-      CHECKBOOK_API_URL: "https://checkbook.example",
-      CHECKBOOK_API_KEY: "k_checkbook",
-      PLAID_API_URL: "https://plaid.example",
-      PLAID_API_KEY: "k_plaid",
-      GOOGLE_PLACES_API_URL: "https://places.example",
-      GOOGLE_PLACES_API_KEY: "k_places",
-      RXNAV_BASE_URL: "https://rxnav.example",
-      OPENFDA_BASE_URL: "https://openfda.example",
-      OPENFDA_API_KEY: "k_openfda",
+it.effect(`All 8 Concierge provider keys egress strictly through branded *.egress.vibe modules over real HTTP (spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review")`, () => effect {
+  const server = try tryPromise(() => startCaptureServer())
+  try ensuring(
+    effect {
+      const httpLayer = makeConciergeProvidersHttpLayer({
+        TELNYX_BAA_EXECUTED: "true",
+        TELNYX_BAA_API_URL: server.baseUrl,
+        TELNYX_BAA_API_KEY: "k_telnyx",
+        TELNYX_CONNECTION_ID: "conn_1",
+        UBER_HEALTH_API_URL: server.baseUrl,
+        UBER_HEALTH_API_KEY: "k_uber",
+        LYFT_HEALTHCARE_API_URL: server.baseUrl,
+        LYFT_HEALTHCARE_API_KEY: "k_lyft",
+        GROCERY_API_URL: server.baseUrl,
+        GROCERY_API_KEY: "k_grocery",
+        CHECKBOOK_API_URL: server.baseUrl,
+        CHECKBOOK_API_KEY: "k_checkbook",
+        PLAID_API_URL: server.baseUrl,
+        PLAID_API_KEY: "k_plaid",
+        GOOGLE_PLACES_API_URL: server.baseUrl,
+        GOOGLE_PLACES_API_KEY: "k_places",
+        RXNAV_BASE_URL: server.baseUrl,
+        OPENFDA_BASE_URL: server.baseUrl,
+        OPENFDA_API_KEY: "k_openfda",
+      })
+      provide httpLayer {
+        try (try OutboundVoiceProvider).dialFromSharedPool({ poolDid: "+15550100", attestation: "StirShakenA", destinationRef: "+15550199", brandedReason: "Appointment scheduling" })
+        try (try RideDispatchProvider).dispatchTrip({ provider: "UberHealth", pickupTimeMin: 600, mobilityClass: "Standard", driverNote: "" })
+        try (try RideDispatchProvider).dispatchTrip({ provider: "LyftConcierge", pickupTimeMin: 620, mobilityClass: "Standard", driverNote: "Front door" })
+        try (try GroceryMerchantProvider).submitCart({
+          channel: "InstacartList",
+          totalCents: 4200,
+          deliveryNote: "Porch",
+          substitution: "PickSimilar",
+          householdId: "hh_opaque_1",
+          deliveryAddress: "742 Evergreen Terrace",
+          itemSkus: ["sku_milk_1", "sku_eggs_2"],
+        })
+        try (try BillPayProvider).dispatchPortalPayment({ payeeRef: "utility", amountCents: 8000, fundingTokenRef: "tok_1" })
+        try (try BillPayProvider).fetchRollingAverageCents("hh_opaque_1")
+        try (try PlaceSearchProvider).searchCategory("plumber near 98101")
+        try (try DrugLookupProvider).lookupByRxcui("104375")
+        try Effect.try(() => {
+          const telnyxReq = server.seen.find((r) => r.url.includes("/v2/calls"))
+          const groceryReq = server.seen.find((r) => r.url.includes("/v1/orders"))
+          assert.isDefined(telnyxReq)
+          assert.strictEqual(telnyxReq?.auth, "Bearer k_telnyx")
+          assert.strictEqual(telnyxReq?.body.includes('"brandedReason":"Appointment scheduling"'), true)
+          assert.strictEqual(telnyxReq?.body.includes('"record":"none"'), true)
+          assert.isDefined(groceryReq)
+          assert.strictEqual(groceryReq?.auth, "Bearer k_grocery")
+          assert.strictEqual(groceryReq?.body.includes('"householdId":"hh_opaque_1"'), true)
+          assert.strictEqual(groceryReq?.body.includes('"deliveryAddress":"742 Evergreen Terrace"'), true)
+          assert.strictEqual(groceryReq?.body.includes('"sku_milk_1"'), true)
+          assert.strictEqual(server.seen.some((r) => r.auth === "Bearer k_uber"), true)
+          assert.strictEqual(server.seen.some((r) => r.auth === "Bearer k_lyft"), true)
+          assert.strictEqual(server.seen.some((r) => r.auth === "Bearer k_checkbook"), true)
+          assert.strictEqual(server.seen.some((r) => r.auth === "Bearer k_plaid"), true)
+          assert.strictEqual(server.seen.some((r) => r.auth === "k_places"), true)
+          assert.strictEqual(server.seen.some((r) => r.url.includes("api_key=k_openfda")), true)
+        })
+      }
     },
-    fetchImpl,
+    Effect.promise(() => server.close()),
   )
-  provide httpLayer {
-    try (try OutboundVoiceProvider).dialFromSharedPool({ poolDid: "+15550100", attestation: "StirShakenA", destinationRef: "+15550199", brandedReason: "Appointment scheduling" })
-    try (try RideDispatchProvider).dispatchTrip({ provider: "UberHealth", pickupTimeMin: 600, mobilityClass: "Standard", driverNote: "Front door" })
-    try (try RideDispatchProvider).dispatchTrip({ provider: "LyftConcierge", pickupTimeMin: 620, mobilityClass: "Standard", driverNote: "Front door" })
-    try (try GroceryMerchantProvider).submitCart({ channel: "InstacartList", totalCents: 4200, deliveryNote: "Porch", substitution: "PickSimilar" })
-    try (try BillPayProvider).dispatchPortalPayment({ payeeRef: "utility", amountCents: 8000, fundingTokenRef: "tok_1" })
-    try (try BillPayProvider).fetchRollingAverageCents("hh_opaque_1")
-    try (try PlaceSearchProvider).searchCategory("plumber near 98101")
-    try (try DrugLookupProvider).lookupByRxcui("104375")
-    try Effect.try(() => {
-      assert.strictEqual(seen.some((h) => h.includes("Bearer k_telnyx")), true)
-      assert.strictEqual(seen.some((h) => h.includes("Bearer k_uber")), true)
-      assert.strictEqual(seen.some((h) => h.includes("Bearer k_lyft")), true)
-      assert.strictEqual(seen.some((h) => h.includes("Bearer k_grocery")), true)
-      assert.strictEqual(seen.some((h) => h.includes("Bearer k_checkbook")), true)
-      assert.strictEqual(seen.some((h) => h.includes("Bearer k_plaid")), true)
-      assert.strictEqual(seen.some((h) => h.includes("k_places")), true)
-      assert.strictEqual(seen.some((h) => h.includes("api_key=k_openfda")), true)
-    })
-  }
 })

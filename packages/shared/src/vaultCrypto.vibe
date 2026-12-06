@@ -20,7 +20,6 @@ import {
 } from "../gen/shared__vaultCrypto.effect.vibe"
 import type { Sender } from "../gen/_machine.ts"
 import { recordVaultCryptoReceipt } from "./receipts.vibe"
-import { deriveKeyWithPassphrase } from "./vaultCrypto.egress.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
 import {
@@ -28,7 +27,6 @@ import {
   assertEnvelopeScope,
   assertValidKeyBytes,
   errorReason,
-  utf8ToBytes,
   type Argon2Profile,
   type CryptoBackend,
   type SealedVaultCiphertext,
@@ -83,7 +81,7 @@ export service VaultCryptoService {
   static readonly key = "@repo/shared/VaultCryptoService"
   state(): SharedVault!!
   deriveKey(
-    passphrase: SecretVaultPassphrase | Uint8Array,
+    passphrase: SecretVaultPassphrase,
     nonce: Uint8Array,
     profile?: Argon2Profile,
   ): Uint8Array!(VaultCryptoError | UnsupportedBrowserKdf)
@@ -96,7 +94,7 @@ export service VaultCryptoService {
   storeSealedItem(
     itemId: string,
     origin: string,
-    plaintextSecret: string,
+    plaintextSecret: SecretVaultItem,
     householdKek: Uint8Array,
     by: By<"storeVaultItem">,
   ): StoredVaultItemResult!(Rejected | VaultCryptoError)
@@ -135,10 +133,7 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
           state: () => m.get(),
           deriveKey: (passphrase, nonce, profile) =>
             tryPromise({
-              try: () =>
-                passphrase instanceof Uint8Array
-                  ? backend.kdf(passphrase, nonce, profile)
-                  : deriveKeyWithPassphrase(backend, passphrase, nonce, profile),
+              try: () => backend.kdfSealed(passphrase, nonce, profile),
               catch: (cause) =>
                 cause instanceof UnsupportedBrowserKdfError
                   ? new UnsupportedBrowserKdf({ reason: cause.message })
@@ -178,21 +173,17 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
                   )
                   throw new VaultCryptoError({ reason: `Unexpected authorization state: ${rejectedStep.state.lastActionSummary}` })
                 }
-                const plainBytes = utf8ToBytes(plaintextSecret)
-                const sealed = try ensuring(
-                  tryPromise({
-                    try: () =>
-                      backend.sealVaultItem({
-                        itemId,
-                        origin,
-                        epoch: current.epoch,
-                        plaintext: plainBytes,
-                        householdKek,
-                      }),
-                    catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
-                  }),
-                  sync(() => zeroize(plainBytes)),
-                )
+                const sealed = try tryPromise({
+                  try: () =>
+                    backend.sealVaultSecret({
+                      itemId,
+                      origin,
+                      epoch: current.epoch,
+                      secret: plaintextSecret,
+                      householdKek,
+                    }),
+                  catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
+                })
                 const opaqueRef = sealed.ciphertextHex.length > 0 ? sealed.ciphertextHex : sealed.authTagHex
                 const step = try m.send(
                   { type: "storeVaultItem", secretPayload: Schema.decodeUnknownSync(Schemas.SecretVaultItem)(opaqueRef) },
@@ -203,10 +194,21 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
               },
             ),
           openSealedItem: (sealed, householdKek) =>
-            tryPromise({
-              try: () => backend.openVaultItem({ sealed, householdKek }),
-              catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
-            }),
+            effect {
+              const current = try m.get()
+              if (current.itemCount <= 0) {
+                throw new VaultCryptoError({ reason: "Vault has no stored items to open" })
+              }
+              if (sealed.epoch !== current.epoch && current.recoveryPhase !== "RecoveryCompleted") {
+                throw new VaultCryptoError({
+                  reason: `Sealed item epoch ${String(sealed.epoch)} does not match active vault epoch ${String(current.epoch)}`,
+                })
+              }
+              return try tryPromise({
+                try: () => backend.openVaultItem({ sealed, householdKek }),
+                catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
+              })
+            },
           autofill: (origin, by) => lock.withPermits(1)(m.send({ type: "autofillOnVerifiedOrigin", origin }, by)),
           reveal: (by) => lock.withPermits(1)(m.send({ type: "revealVaultItem" }, by)),
           setSeniorVaultMode: (targetMode, by) =>
