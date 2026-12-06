@@ -215,8 +215,12 @@ export function asString(value: unknown): string | undefined {
 
 /** Safe narrow to finite number (parsing numeric strings from query/form payloads). */
 export function asNumber(value: unknown): number | undefined {
-  const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim().length > 0 ? Number(value) : Number.NaN;
-  return Number.isFinite(numeric) ? numeric : undefined;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
 }
 
 /** Safe narrow to boolean (parsing `"true"`/`"false"`/`"1"`/`"0"` from query/form payloads). */

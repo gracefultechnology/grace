@@ -1,4 +1,4 @@
-import type { ComponentProps, MouseEvent } from "react";
+import type { ComponentProps, KeyboardEvent, MouseEvent } from "react";
 import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn, focusRing } from "../lib/cn.ts";
@@ -60,14 +60,31 @@ export type ButtonProps = ComponentProps<"button"> &
  * `tinted-warn` for the others on a page or panel, `glass`, `capsule` or `warn` for controls floating over content, and `plain`.
  * @design packages/design-system/design.md#buttons
  */
-export function Button({ variant, size, loading = false, asChild = false, type = "button", disabled, className, children, ...props }: ButtonProps) {
+export function Button({ variant, size, loading = false, asChild = false, type = "button", disabled, className, children, onClickCapture, onKeyDownCapture, ...props }: ButtonProps) {
   const Comp = asChild ? Slot : "button";
   const off = disabled || loading;
-  const state = asChild ? off && { "aria-disabled": true, tabIndex: -1, onClickCapture: (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); } } : { type, disabled: off };
+  const state = asChild
+    ? off
+      ? {
+          "aria-disabled": true,
+          tabIndex: -1,
+          onClickCapture: (event: MouseEvent<HTMLButtonElement>) => {
+            event.preventDefault();
+            event.stopPropagation();
+          },
+          onKeyDownCapture: (event: KeyboardEvent<HTMLButtonElement>) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          },
+        }
+      : { onClickCapture, onKeyDownCapture }
+    : { type, disabled: off, onClickCapture, onKeyDownCapture };
   return (
     <Comp aria-busy={loading || undefined} className={cn(buttonVariants({ variant, size }), className)} {...props} {...state}>
       {loading && <Spinner size="sm" aria-hidden />}
-      <Slottable>{children}</Slottable>
+      {asChild ? <Slottable>{children}</Slottable> : children}
     </Comp>
   );
 }

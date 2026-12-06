@@ -1,5 +1,5 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
@@ -7,9 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import type { InlineConfig, Plugin, ViteDevServer } from "vite";
-import { EXPOSURE, accepts, answerAppDir, appDirAt, lanAddresses } from "vibestack/vite";
+import { EXPOSURE, NativeDeviceError, accepts, answerAppDir, appDirAt, detectNativeMode, lanAddresses, runNativeDevice } from "vibestack/vite";
 import type { CliContext, CommandResult } from "../runner.ts";
-import { findBin, readJsonRecord } from "./workspace.ts";
+import { findBin, readJsonRecord, resolveBinCommand } from "../workspace.ts";
 
 type NonEmpty<T> = readonly [T, ...T[]];
 
@@ -19,6 +19,7 @@ interface DeviceFlags {
   readonly host: string | undefined;
   readonly ios: boolean;
   readonly android: boolean;
+  readonly capacitor: boolean;
   readonly target: string | undefined;
   readonly https: boolean;
 }
@@ -49,6 +50,7 @@ interface DeviceServer {
   readonly reused: boolean;
   readonly port: number;
   readonly urls: NonEmpty<string>;
+  readonly capacitor?: boolean;
   readonly bonjour?: string;
   readonly warning?: string;
   readonly forwarded?: NonEmpty<Forwarded>;
@@ -201,12 +203,30 @@ async function forwardAttached(sdk: AndroidSdk, ports: NonEmpty<number>, serials
   return forwarded;
 }
 
+const HEX_LENGTH = /^[0-9a-fA-F]{4}$/;
+const SAFE_ADB_SHELL_WORD = /^[A-Za-z0-9._:/@+-]+$/;
+const SAFE_BONJOUR_LABEL = /^[A-Za-z0-9-]+$/;
+const CERT_RENEW_MARGIN_MS = 24 * 60 * 60 * 1000;
+
+function quoteShellArg(value: string): string {
+  return SAFE_ADB_SHELL_WORD.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 function trackedListings(): (chunk: string) => string[] {
   let pending = "";
   return (chunk) => {
     pending += chunk;
     const whole: string[] = [];
-    for (let end = 4 + Number.parseInt(pending.slice(0, 4), 16); pending.length >= end; end = 4 + Number.parseInt(pending.slice(0, 4), 16)) {
+    while (pending.length >= 4) {
+      const header = pending.slice(0, 4);
+      if (!HEX_LENGTH.test(header)) {
+        const newline = pending.indexOf("\n");
+        if (newline < 0) break;
+        pending = pending.slice(newline + 1);
+        continue;
+      }
+      const end = 4 + Number.parseInt(header, 16);
+      if (pending.length < end) break;
       whole.push(pending.slice(4, end));
       pending = pending.slice(end);
     }
@@ -215,11 +235,11 @@ function trackedListings(): (chunk: string) => string[] {
 }
 
 function proxyPorts(proxy: ViteDevServer["config"]["server"]["proxy"]): number[] {
-  return Object.values(proxy ?? {}).flatMap((entry) => {
+  return [...new Set(Object.values(proxy ?? {}).flatMap((entry) => {
     const target = typeof entry === "string" ? entry : entry.target;
     const url = typeof target === "string" ? URL.parse(target) : null;
     return url !== null && LOCAL_NAMES.has(url.hostname) && url.port !== "" ? [Number(url.port)] : [];
-  });
+  }))];
 }
 
 function simulators(listed: unknown): readonly Simulator[] {
@@ -255,8 +275,15 @@ function chooseSimulator(available: readonly Simulator[], current: string | unde
 async function chooseIos(target: string | undefined): Promise<Choice> {
   const listed = await execute("xcrun", ["simctl", "list", "devices", "available", "--json"]);
   if (!listed.ok) throw new Refusal(`--ios needs Xcode's Simulator: ${listed.err}`, 1);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(listed.out) as unknown;
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Refusal(`--ios could not read xcrun simctl output: ${detail}`, 1);
+  }
   const current = target === undefined ? (await execute("defaults", ["read", "com.apple.iphonesimulator", "CurrentDeviceUDID"])).out.trim() : "";
-  return { platform: "ios", simulator: chooseSimulator(simulators(JSON.parse(listed.out)), current || undefined, target) };
+  return { platform: "ios", simulator: chooseSimulator(simulators(parsed), current || undefined, target) };
 }
 
 async function chooseAndroid(target: string | undefined): Promise<Choice> {
@@ -304,13 +331,20 @@ async function bootAvd(sdk: AndroidSdk, name: string): Promise<string> {
   fs.closeSync(output);
   emulator.unref();
   let stop = () => undefined;
-  const stopped = new Promise<"stopped">((resolve) => { stop = () => { resolve("stopped"); }; });
+  let failSpawn: (error: Error) => void = () => undefined;
+  const ended = new Promise<{ readonly kind: "stopped" } | { readonly kind: "error"; readonly error: Error }>((resolve) => {
+    stop = () => { resolve({ kind: "stopped" }); };
+    failSpawn = (error) => { resolve({ kind: "error", error }); };
+  });
   emulator.once("exit", stop);
+  emulator.once("error", failSpawn);
   const waiting = new AbortController();
-  const booted = await Promise.race([execute(sdk.adb, ["-s", serial, "wait-for-device", "shell", ANDROID_BOOTED], { timeout: BOOT_MS, signal: waiting.signal }), stopped]);
+  const booted = await Promise.race([execute(sdk.adb, ["-s", serial, "wait-for-device", "shell", ANDROID_BOOTED], { timeout: BOOT_MS, signal: waiting.signal }), ended]);
   emulator.off("exit", stop);
-  if (booted === "stopped") {
+  emulator.off("error", failSpawn);
+  if ("kind" in booted) {
     waiting.abort();
+    if (booted.kind === "error") throw new Refusal(`Could not start the Android emulator for ${name}: ${booted.error.message}`, 1);
     throw new Refusal(`The emulator stopped before ${name} booted; its output is in ${log}.`, 1);
   }
   if (!booted.ok) throw new Refusal(`${name} did not boot within ${String(BOOT_MS / 1000)} s: ${booted.err}`, 1);
@@ -340,8 +374,46 @@ async function show(booted: Booted, ports: NonEmpty<number>, url: string): Promi
     await must("xcrun", ["simctl", "openurl", booted.device, url]);
   } else {
     for (const port of ports) await must(booted.sdk.adb, reverseArgs(booted.device, port));
-    const started = await must(booted.sdk.adb, ["-s", booted.device, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url]);
+    const started = await must(booted.sdk.adb, ["-s", booted.device, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", quoteShellArg(url)]);
     if (started.includes("Error")) throw new Refusal(`${booted.device} could not open ${url}: ${started.trim()}`, 1);
+  }
+  return { platform: booted.platform, device: booted.device, name: booted.name, booted: booted.booted, url };
+}
+
+function validateCapacitor(flags: DeviceFlags, app: string, appDir: string, platforms: readonly Platform[]): CommandResult | undefined {
+  if (!flags.capacitor) return undefined;
+  if (platforms.length === 0) return { ok: false, message: "--capacitor requires --ios or --android.", exitCode: 2 };
+  if (detectNativeMode(appDir) !== "capacitor") return { ok: false, message: `No Capacitor config (capacitor.config.{ts,js,json}) found in ${app}.`, exitCode: 2 };
+  if (flags.ios && process.platform !== "darwin") return { ok: false, message: "Capacitor --ios requires macOS with Xcode.", exitCode: 2 };
+  return undefined;
+}
+
+async function showCapacitor(
+  booted: Booted,
+  ports: NonEmpty<number>,
+  url: string,
+  appDir: string,
+  rootDir: string,
+  host: string | undefined,
+): Promise<Opened> {
+  if (booted.platform === "android") {
+    for (const port of ports) await must(booted.sdk.adb, reverseArgs(booted.device, port));
+  }
+  try {
+    await runNativeDevice({
+      appDir,
+      mode: "capacitor",
+      platform: booted.platform,
+      serverUrl: url,
+      ...(host === undefined ? {} : { host }),
+      target: booted.device,
+      capBin: findBin(rootDir, "cap") ?? "cap",
+    });
+  } catch (error: unknown) {
+    if (error instanceof NativeDeviceError) {
+      throw new Refusal(error.message, error.code === "COMMAND_FAILED" ? 1 : 2);
+    }
+    throw error;
   }
   return { platform: booted.platform, device: booted.device, name: booted.name, booted: booted.booted, url };
 }
@@ -353,23 +425,17 @@ async function portState(baseUrl: string, host: string, port: number, root: stri
   return (await Promise.all(lanAddresses().map((address) => accepts(address, port)))).some(Boolean) ? "exposed" : "ours";
 }
 
-function choosePort(candidates: readonly number[], state: (port: number) => Promise<PortState>): Promise<Picked> {
-  return new Promise((resolve) => {
-    const states = candidates.map(async (at) => {
-      const found = await state(at);
-      if (found === "ours") resolve({ kind: "chosen", port: at, reused: true });
-      return found;
-    });
-    void Promise.all(states).then((settled) => {
-      const free = candidates[settled.indexOf("free")];
-      resolve(free === undefined ? { kind: "none", states: settled } : { kind: "chosen", port: free, reused: false });
-    });
-  });
+async function choosePort(candidates: readonly number[], state: (port: number) => Promise<PortState>): Promise<Picked> {
+  const settled = await Promise.all(candidates.map(state));
+  const ours = candidates[settled.indexOf("ours")];
+  if (ours !== undefined) return { kind: "chosen", port: ours, reused: true };
+  const free = candidates[settled.indexOf("free")];
+  return free === undefined ? { kind: "none", states: settled } : { kind: "chosen", port: free, reused: false };
 }
 
 async function bonjourName(): Promise<string | undefined> {
   const named = process.platform === "darwin" ? (await execute("scutil", ["--get", "LocalHostName"], { timeout: PROBE_MS })).out.trim() : "";
-  return named === "" ? undefined : `${named}.local`;
+  return SAFE_BONJOUR_LABEL.test(named) ? `${named}.local` : undefined;
 }
 
 async function certificate(rootDir: string, names: readonly string[]): Promise<Certificate> {
@@ -377,12 +443,49 @@ async function certificate(rootDir: string, names: readonly string[]): Promise<C
   const keyFile = path.join(dir, "key.pem");
   const certFile = path.join(dir, "cert.pem");
   const read = (): Certificate => ({ key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) });
-  const covers = (made: X509Certificate) => made.validToDate > new Date() && names.every((name) => (net.isIPv4(name) ? made.checkIP(name) : made.checkHost(name)) !== undefined);
-  if (fs.existsSync(keyFile) && fs.existsSync(certFile) && covers(new X509Certificate(fs.readFileSync(certFile)))) return read();
-  fs.mkdirSync(dir, { recursive: true });
+  const covers = (made: X509Certificate) =>
+    made.ca
+    && made.validToDate.getTime() > Date.now() + CERT_RENEW_MARGIN_MS
+    && names.every((name) => (net.isIPv4(name) ? made.checkIP(name) : made.checkHost(name)) !== undefined);
+  if (fs.existsSync(keyFile) && fs.existsSync(certFile)) {
+    let reusable: boolean;
+    try {
+      reusable = covers(new X509Certificate(fs.readFileSync(certFile)));
+    } catch {
+      reusable = false;
+    }
+    if (reusable) {
+      if (process.platform !== "win32") fs.chmodSync(keyFile, 0o600);
+      return read();
+    }
+  }
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const alternatives = names.map((name) => `${net.isIPv4(name) ? "IP" : "DNS"}:${name}`).join(",");
-  const made = await execute("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", String(CERTIFICATE_DAYS), "-subj", "/CN=vibestack device", "-addext", `subjectAltName=${alternatives}`, "-keyout", keyFile, "-out", certFile]);
+  const made = await execute("openssl", [
+    "req",
+    "-x509",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:prime256v1",
+    "-nodes",
+    "-days",
+    String(CERTIFICATE_DAYS),
+    "-subj",
+    "/CN=vibestack device",
+    "-addext",
+    `subjectAltName=${alternatives}`,
+    "-addext",
+    "basicConstraints=critical,CA:TRUE",
+    "-addext",
+    "extendedKeyUsage=serverAuth",
+    "-keyout",
+    keyFile,
+    "-out",
+    certFile,
+  ]);
   if (!made.ok) throw new Refusal(`--https needs openssl to make this computer's certificate: ${made.err}`, 1);
+  if (process.platform !== "win32") fs.chmodSync(keyFile, 0o600);
   return read();
 }
 
@@ -394,9 +497,41 @@ async function buildDependencies(rootDir: string, name: string): Promise<string 
   return built.ok ? undefined : `${built.out}${built.err}`.trim();
 }
 
+function fileDigest(file: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, "r");
+    if (!fs.fstatSync(fd).isFile()) return undefined;
+    return createHash("sha256").update(fs.readFileSync(fd)).digest("hex");
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function isWatchedSpecRelative(relative: string): boolean {
+  return relative !== ""
+    && !relative.startsWith("..")
+    && !path.isAbsolute(relative)
+    && relative !== "lock.json"
+    && !relative.endsWith(".tmp");
+}
+
+function snapshotSpecDigests(specs: string): Map<string, string> {
+  const digests = new Map<string, string>();
+  for (const rel of fs.globSync("**/*", { cwd: specs })) {
+    const normalized = rel.split(path.sep).join("/");
+    if (!isWatchedSpecRelative(normalized)) continue;
+    const digest = fileDigest(path.join(specs, rel));
+    if (digest !== undefined) digests.set(normalized, digest);
+  }
+  return digests;
+}
+
 function regenerateOnSave(rootDir: string, dir: string, complain: (msg: string) => void): { readonly dir: string; readonly plugin: Plugin; readonly stop: () => void } | undefined {
   const specs = path.join(rootDir, dir);
-  const spec = findBin(rootDir, "spec");
+  const spec = resolveBinCommand(rootDir, "spec", "vibestack");
   if (spec === undefined || !fs.existsSync(specs)) return undefined;
   let running: ReturnType<typeof spawn> | undefined;
   let queued = false;
@@ -405,7 +540,11 @@ function regenerateOnSave(rootDir: string, dir: string, complain: (msg: string) 
       queued = true;
       return;
     }
-    const generating = spawn(spec, ["gen", "--if-valid"], { cwd: rootDir, stdio: ["ignore", "ignore", "pipe"] });
+    const generating = spawn(spec.command, [...spec.prefixArgs, "gen", "--if-valid"], {
+      cwd: rootDir,
+      stdio: ["ignore", "ignore", "pipe"],
+      ...(spec.shell ? { shell: true } : {}),
+    });
     running = generating;
     const said = text(generating.stderr);
     generating.once("error", (error) => { complain(`spec gen did not start: ${error.message}\n`); });
@@ -417,16 +556,27 @@ function regenerateOnSave(rootDir: string, dir: string, complain: (msg: string) 
       generate();
     });
   };
-  const saved = (_event: string, file: string) => {
-    const relative = path.relative(specs, file);
-    if (!relative.startsWith("..") && !path.isAbsolute(relative) && relative !== "lock.json" && !relative.endsWith(".tmp")) generate();
-  };
   return {
     dir,
     plugin: {
       name: "vibestack-device-spec-gen",
       configureServer(server) {
-        server.watcher.add(specs).on("all", saved);
+        const known = snapshotSpecDigests(specs);
+        const saved = (event: string, file: string) => {
+          if (event !== "add" && event !== "change" && event !== "unlink") return;
+          const relative = path.relative(specs, file).split(path.sep).join("/");
+          if (!isWatchedSpecRelative(relative)) return;
+          if (event === "unlink") {
+            if (!known.delete(relative)) return;
+            generate();
+            return;
+          }
+          const digest = fileDigest(file);
+          if (digest === undefined || known.get(relative) === digest) return;
+          known.set(relative, digest);
+          generate();
+        };
+        server.watcher.on("all", saved).add(specs);
       },
     },
     stop: () => {
@@ -472,8 +622,11 @@ async function own(ctx: CliContext, inline: InlineConfig, specDir: string, forwa
   const stop = async () => {
     for (const signal of SIGNALS) process.off(signal, stopAndExit);
     generating?.stop();
-    await forget();
-    await server.close();
+    try {
+      await forget();
+    } finally {
+      await server.close();
+    }
   };
   const stopAndExit = () => { void stop().finally(() => { process.exit(0); }); };
   try {
@@ -532,16 +685,17 @@ async function serve(flags: DeviceFlags, ctx: CliContext): Promise<CommandResult
   if (platforms.length > 0 && flags.https) {
     return { ok: false, message: "--ios and --android open localhost, which a browser already treats as secure: drop --https.", exitCode: 2 };
   }
+  const capError = validateCapacitor(flags, app, appDir, platforms);
+  if (capError !== undefined) return capError;
   const specDir = (await import("vibestack/config")).loadConfig(ctx.rootDir).spec.dir;
   const { renderUnicodeCompact } = await import("uqr");
   const choices: Choice[] = [];
   for (const platform of platforms) choices.push(platform === "ios" ? await chooseIos(flags.target) : await chooseAndroid(flags.target));
-  const devices: Booted[] = [];
-  for (const choice of choices) devices.push(await boot(choice));
   const everywhere = flags.host === undefined || flags.host === EVERY_ADDRESS;
   const hosts = everywhere ? lanAddresses() : [flags.host];
   const [firstHost = "127.0.0.1", ...otherHosts] = hosts;
-  const exposed = !firstHost.startsWith("127.");
+  const bindHost = flags.host ?? (hosts.length === 0 ? "127.0.0.1" : EVERY_ADDRESS);
+  const exposed = !bindHost.startsWith("127.");
 
   const root = fs.realpathSync(appDir);
   const logLevel = ctx.json ? "warn" : "info";
@@ -560,50 +714,61 @@ async function serve(flags: DeviceFlags, ctx: CliContext): Promise<CommandResult
     return { ok: false, message: `${tried} in use by another server: pass a free --port.`, exitCode: 1 };
   }
   const loopback = chosen.reused ? await accepts("127.0.0.1", chosen.port) : flags.host === undefined || answersLoopback(flags.host);
-  if (devices.length > 0 && !loopback) {
+  if (choices.length > 0 && !loopback) {
     return { ok: false, message: `The server already on port ${String(chosen.port)} answers only ${firstHost}, not the localhost that --ios and --android open: stop it, or pass --host 127.0.0.1 to start another.`, exitCode: 2 };
   }
   const local = url("localhost", chosen.port);
   const ports: NonEmpty<number> = [chosen.port, ...proxyPorts(config.server.proxy).filter((proxied) => proxied !== chosen.port)];
   const sdk = androidSdk();
   const usb = loopback && (path.isAbsolute(sdk.adb) || onPath(sdk.adb));
-  const made = new Set(devices.flatMap((device) => (device.platform === "android" ? [device.device] : [])));
   const bonjour = everywhere && exposed ? await bonjourName() : undefined;
 
-  let owned: Owned | undefined;
+  let secured: Certificate | undefined;
   if (!chosen.reused) {
-    const secured = flags.https ? await certificate(ctx.rootDir, [...new Set(["localhost", "127.0.0.1", ...hosts, ...(bonjour === undefined ? [] : [bonjour])])]) : undefined;
+    secured = flags.https ? await certificate(ctx.rootDir, [...new Set(["localhost", "127.0.0.1", ...hosts, ...(bonjour === undefined ? [] : [bonjour])])]) : undefined;
     if (!ctx.json) ctx.io.writeErr(`Building what ${app} uses...\n`);
     const failed = await buildDependencies(ctx.rootDir, name);
     if (failed !== undefined) return { ok: false, message: `Building what ${app} uses failed:\n${failed}`, exitCode: 1 };
+  }
+  const devices: Booted[] = [];
+  for (const choice of choices) devices.push(await boot(choice));
+  const made = new Set(devices.flatMap((device) => (device.platform === "android" ? [device.device] : [])));
+
+  let owned: Owned | undefined;
+  if (!chosen.reused) {
     owned = await own(ctx, {
       root,
       clearScreen: false,
       logLevel,
       plugins: config.plugins.some((plugin) => plugin.name === answering.name) ? [] : [answering],
-      server: { host: flags.host ?? (hosts.length === 0 ? "127.0.0.1" : true), port: chosen.port, strictPort: true, ...(secured === undefined ? {} : { https: secured }) },
+      server: { host: bindHost, port: chosen.port, strictPort: true, ...(secured === undefined ? {} : { https: secured }) },
     }, specDir, { sdk, ports, present: made });
   }
   try {
     const opened: Opened[] = [];
-    for (const device of devices) opened.push(await show(device, ports, local));
+    for (const device of devices) {
+      opened.push(await (flags.capacitor ? showCapacitor(device, ports, local, root, ctx.rootDir, flags.host) : show(device, ports, local)));
+    }
     const found = usb ? await forwardAttached(sdk, ports, serialsIn((await execute(sdk.adb, ["devices"])).out, ["device"]), made, ctx.io.writeErr) : new Set<string>();
     for (const serial of found) made.add(serial);
     if (usb) owned?.track(ctx.io.writeErr);
     const [first, ...moreOpened] = opened;
     const [forwarded, ...moreForwarded] = [...made].map((serial): Forwarded => ({ serial, ports, url: local }));
+    const adbCmd = quoteShellArg(sdk.adb);
+    const usbCommand = ports.map((p) => `${adbCmd} reverse tcp:${String(p)} tcp:${String(p)}`).join(" && ");
     const data: DeviceServer = {
       app,
       reused: chosen.reused,
       port: chosen.port,
       urls: [url(firstHost, chosen.port), ...otherHosts.map((host) => url(host, chosen.port))],
+      ...(flags.capacitor ? { capacitor: true } : {}),
       ...(bonjour === undefined ? {} : { bonjour: url(bonjour, chosen.port) }),
       ...(exposed ? { warning: EXPOSURE } : {}),
       ...(first === undefined ? {} : { opened: [first, ...moreOpened] }),
       ...(forwarded === undefined ? {} : { forwarded: [forwarded, ...moreForwarded] }),
-      ...(usb && forwarded === undefined ? { usb: { command: `${sdk.adb} reverse tcp:${String(chosen.port)} tcp:${String(chosen.port)}`, url: local } } : {}),
+      ...(usb && forwarded === undefined ? { usb: { command: usbCommand, url: local } } : {}),
     };
-    const again = [...(flags.app === undefined ? [] : [`--app ${flags.app}`]), `--port ${String(chosen.port)}`, ...(flags.host === undefined ? [] : [`--host ${flags.host}`])].join(" ");
+    const again = [...(flags.app === undefined ? [] : [`--app ${flags.app}`]), `--port ${String(chosen.port)}`, ...(flags.host === undefined ? [] : [`--host ${flags.host}`]), ...(flags.capacitor ? ["--capacitor"] : [])].join(" ");
     return { ok: true, data, lines: formatDevice(data, { qr: renderUnicodeCompact(data.urls[0]), again, hints: loopback && !flags.https, watched: owned?.watched }) };
   } catch (error) {
     await owned?.stop();
