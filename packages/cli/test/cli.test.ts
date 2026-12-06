@@ -4157,7 +4157,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
         body: JSON.stringify({
           category: "Auth",
           resultKind: "AllowAudit",
-          actionCode: "cli.verify_chain.probe",
+          actionCode: "cli.emulate.verify",
         }),
       });
       expect(seedAuditRes.status).toBe(201);

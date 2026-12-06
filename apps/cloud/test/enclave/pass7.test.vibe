@@ -12,6 +12,59 @@ import { startElizaCloud, type CloudAccount } from "./elizaCloud.vibe"
 
 module node {
   import { createHmac } from "node:crypto"
+  import { createServer } from "node:http"
+
+  export type LoopbackProviderServer = {
+    readonly origin: string
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {never} */
+  export function startLoopbackProviderServer(onRequest: () => void): Promise<LoopbackProviderServer> {
+    return new Promise((resolve, reject) => {
+      const server = createServer((req, res) => {
+        onRequest()
+        const url = req.url ?? "/"
+        const reply = (payload: Record<string, unknown>) => {
+          const body = JSON.stringify(payload)
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(body)
+        }
+        if (url.includes("/REST/rxcui/")) {
+          reply({ properties: { rxcui: "314076", name: "lisinopril 10 MG" } })
+          return
+        }
+        if (url.includes("/drug/label.json")) {
+          reply({ results: [{ openfda: { generic_name: ["LISINOPRIL"] } }] })
+          return
+        }
+        if (url.includes("/v2/calls")) {
+          reply({ data: { call_control_id: "cc-p7-1" } })
+          return
+        }
+        if (url.includes("/v1/places:searchText")) {
+          reply({ places: [{ id: "plumber-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] })
+          return
+        }
+        reply({ ok: true })
+      })
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address()
+        if (addr === null || typeof addr === "string") {
+          reject(new Error("failed to bind loopback provider server"))
+          return
+        }
+        resolve({
+          origin: `http://127.0.0.1:${String(addr.port)}`,
+          close: () =>
+            new Promise((done) => {
+              server.close(() => done())
+            }),
+        })
+      })
+    })
+  }
 
   /** @throws {never} */
   export function signSystemActor(secret: string, actor: string, ts: string): string {
@@ -50,7 +103,7 @@ module node {
   }
 }
 
-import { decodeJwtPayload, makeRequest, makeTextResponse, parseJsonObject, signSystemActor } from node
+import { decodeJwtPayload, makeRequest, makeTextResponse, parseJsonObject, signSystemActor, startLoopbackProviderServer } from node
 
 const enclaveOrigin = "https://api.graceforseniors.com"
 const webOrigin = "https://app.graceforseniors.com"
@@ -462,87 +515,69 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
   it.effect("completes concierge lifecycle, releases DB locks before vertical external HTTP, and wires reminders, wellness, device hardening, and B2B questionnaire routes", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
-      const lockCheckFetch: typeof fetch = async (input) => {
-        recordDepth()
-        const url = input instanceof URL ? input.toString() : String(input)
-        if (url.includes("/REST/rxcui/")) {
-          return jsonResponse(200, { properties: { rxcui: "314076", name: "lisinopril 10 MG" } })
-        }
-        if (url.includes("/drug/label.json")) {
-          return jsonResponse(200, { results: [{ openfda: { generic_name: ["LISINOPRIL"] } }] })
-        }
-        if (url.includes("/v2/calls")) {
-          return jsonResponse(200, { data: { call_control_id: "cc-p7-1" } })
-        }
-        if (url.includes("/v1/places:searchText")) {
-          return jsonResponse(200, { places: [{ id: "p-1", displayName: { text: "Acme Plumbing" }, primaryType: "plumber", rating: 4.8 }] })
-        }
-        return jsonResponse(200, { ok: true })
-      }
-      const voiceEnv = baseEnv({
-        TELNYX_BAA_API_URL: "https://telnyx.example.test",
-        TELNYX_BAA_API_KEY: "telnyx-key-1",
-        TELNYX_CONNECTION_ID: "conn-p7",
-        LIVEKIT_BAA_URL: "https://livekit.example.test",
-        RXNAV_BASE_URL: "https://rxnav.example.test",
-        OPENFDA_BASE_URL: "https://openfda.example.test",
-        GOOGLE_PLACES_API_URL: "https://places.example.test",
-        GOOGLE_PLACES_API_KEY: "places-key-1",
-      })
+      const providerServer = try Effect.promise(() => startLoopbackProviderServer(recordDepth))
+      try (effect {
+        const voiceEnv = baseEnv({
+          TELNYX_BAA_API_URL: providerServer.origin,
+          TELNYX_BAA_API_KEY: "telnyx-key-1",
+          TELNYX_CONNECTION_ID: "conn-p7",
+          LIVEKIT_BAA_URL: "https://livekit.example.test",
+          RXNAV_BASE_URL: providerServer.origin,
+          OPENFDA_BASE_URL: providerServer.origin,
+          GOOGLE_PLACES_API_URL: providerServer.origin,
+          GOOGLE_PLACES_API_KEY: "places-key-1",
+        })
 
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "intake", taskId: "t-p7", vaultSlice: "RideSlice", budgetCapCents: 3000 }, account: "acc_p7_senior" })).status, 201, "task.intake")
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "beginAiExecution", taskId: "t-p7" }, account: "acc_p7_concierge" })).status, 200, "task.beginAi")
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "presentQuote", taskId: "t-p7", amountCents: 2000, evidenceRef: "ev-1" }, account: "acc_p7_concierge" })).status, 200, "task.presentQuote")
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "approveQuote", taskId: "t-p7", rev: 1 }, account: "acc_p7_senior" })).status, 200, "task.approveQuote")
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "submitApprovedTask", taskId: "t-p7", rev: 1 }, account: "acc_p7_senior" })).status, 200, "task.submitApproved")
-      const observedTask = try invokeRoute({
-        method: "POST",
-        path: "/api/product/enclave/concierge/tasks",
-        body: { action: "observeProviderOutcome", taskId: "t-p7", confirmed: true, confirmationRef: "conf-p7-1" },
-        account: "acc_p7_concierge",
-        headers: { "x-grace-system-secret": systemSecret },
-      })
-      try expectDeep([observedTask.status, observedTask.body.error], [200, undefined], "task.observeProviderOutcome")
-      try expectDeep((observedTask.body.state as Record<string, unknown>).phase, "ObservedComplete", "task.phase")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "intake", taskId: "t-p7", vaultSlice: "RideSlice", budgetCapCents: 3000 }, account: "acc_p7_senior" })).status, 201, "task.intake")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "beginAiExecution", taskId: "t-p7" }, account: "acc_p7_concierge" })).status, 200, "task.beginAi")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "presentQuote", taskId: "t-p7", amountCents: 2000, evidenceRef: "ev-1" }, account: "acc_p7_concierge" })).status, 200, "task.presentQuote")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "approveQuote", taskId: "t-p7", rev: 1 }, account: "acc_p7_senior" })).status, 200, "task.approveQuote")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "submitApprovedTask", taskId: "t-p7", rev: 1 }, account: "acc_p7_senior" })).status, 200, "task.submitApproved")
+        const observedTask = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/tasks",
+          body: { action: "observeProviderOutcome", taskId: "t-p7", confirmed: true, confirmationRef: "conf-p7-1" },
+          account: "acc_p7_concierge",
+          headers: { "x-grace-system-secret": systemSecret },
+        })
+        try expectDeep([observedTask.status, observedTask.body.error], [200, undefined], "task.observeProviderOutcome")
+        try expectDeep((observedTask.body.state as Record<string, unknown>).phase, "ObservedComplete", "task.phase")
 
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/medications", body: { action: "addMedicine", medId: "m-p7", name: "Lisinopril", rxCui: "314076", daysSupply: 5, refillsLeft: 2, controlled: false, expectedCopay: 1000 }, account: "acc_p7_senior" })).status, 200, "med.addMedicine")
-      const lookedMed = try invokeRoute({
-        method: "POST",
-        path: "/api/product/enclave/concierge/medications",
-        body: { action: "lookupDrugInfo", queryRxCui: "314076" },
-        account: "acc_p7_concierge",
-        env: voiceEnv,
-        deps: { externalFetch: lockCheckFetch },
-        dbOverride: trackedDb,
-      })
-      try expectDeep([lookedMed.status, lookedMed.body.error], [200, undefined], "med.lookupDrugInfo")
-      const ivrRefill = try invokeRoute({
-        method: "POST",
-        path: "/api/product/enclave/concierge/medications",
-        body: { action: "requestPharmacyRefill", medId: "m-p7", fulfilment: "Pickup", ivrCall: { poolDid: "+15550001111", pharmacyRef: "+15550002222" } },
-        account: "acc_p7_senior",
-        env: voiceEnv,
-        deps: { externalFetch: lockCheckFetch },
-        dbOverride: trackedDb,
-      })
-      try expectDeep([ivrRefill.status, ivrRefill.body.error], [200, undefined], "ivrRefill")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/medications", body: { action: "addMedicine", medId: "m-p7", name: "Lisinopril", rxCui: "314076", daysSupply: 5, refillsLeft: 2, controlled: false, expectedCopay: 1000 }, account: "acc_p7_senior" })).status, 200, "med.addMedicine")
+        const lookedMed = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/medications",
+          body: { action: "lookupDrugInfo", queryRxCui: "314076" },
+          account: "acc_p7_concierge",
+          env: voiceEnv,
+          dbOverride: trackedDb,
+        })
+        try expectDeep([lookedMed.status, lookedMed.body.error], [200, undefined], "med.lookupDrugInfo")
+        const ivrRefill = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/medications",
+          body: { action: "requestPharmacyRefill", medId: "m-p7", fulfilment: "Pickup", ivrCall: { poolDid: "+15550001111", pharmacyRef: "+15550002222" } },
+          account: "acc_p7_senior",
+          env: voiceEnv,
+          dbOverride: trackedDb,
+        })
+        try expectDeep([ivrRefill.status, ivrRefill.body.error], [200, undefined], "ivrRefill")
 
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" } })).status, 200, "setUpServices")
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink" }, account: "acc_p7_senior" })).status, 200, "askForHelp")
-      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "checkTrustedPros", jobId: "j-p7" }, account: "acc_p7_concierge" })).status, 200, "checkTrustedPros")
-      const placesRes = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "searchGooglePlaces", jobId: "j-p7", categoryQuery: "plumber" }, account: "acc_p7_concierge", env: voiceEnv, deps: { externalFetch: lockCheckFetch }, dbOverride: trackedDb })
-      try expectDeep([placesRes.status, placesRes.body.error], [200, undefined], "searchGooglePlaces")
-      const quoteCall = try invokeRoute({
-        method: "POST",
-        path: "/api/product/enclave/concierge/home-services",
-        body: { action: "placeVendorQuoteCall", jobId: "j-p7", proId: "p-1", source: "PlacesSearch", poolDid: "+15550001111", destinationRef: "+15550003333" },
-        account: "acc_p7_concierge",
-        env: voiceEnv,
-        deps: { externalFetch: lockCheckFetch },
-        dbOverride: trackedDb,
-      })
-      try expectDeep([quoteCall.status, quoteCall.body.error], [200, undefined], "quoteCall")
-      try expectDeep(observedDepths.length > 0 && observedDepths.every((d) => d === 0), true)
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" } })).status, 200, "setUpServices")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink" }, account: "acc_p7_senior" })).status, 200, "askForHelp")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "checkTrustedPros", jobId: "j-p7" }, account: "acc_p7_concierge" })).status, 200, "checkTrustedPros")
+        const placesRes = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "searchGooglePlaces", jobId: "j-p7", categoryQuery: "plumber" }, account: "acc_p7_concierge", env: voiceEnv, dbOverride: trackedDb })
+        try expectDeep([placesRes.status, placesRes.body.error], [200, undefined], "searchGooglePlaces")
+        const quoteCall = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/home-services",
+          body: { action: "placeVendorQuoteCall", jobId: "j-p7", proId: "p-1", source: "PlacesSearch", poolDid: "+15550001111", destinationRef: "+15550003333" },
+          account: "acc_p7_concierge",
+          env: voiceEnv,
+          dbOverride: trackedDb,
+        })
+        try expectDeep([quoteCall.status, quoteCall.body.error], [200, undefined], "quoteCall")
+        try expectDeep(observedDepths.length > 0 && observedDepths.every((d) => d === 0), true)
 
       const remUpsert = try invokeRoute({
         method: "POST",
@@ -675,23 +710,19 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const bridged = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "bridgeWarmConference", participantRef: "participant-senior-1" }, account: "acc_p7_senior", env: voiceEnv, deps: voiceHoldDeps })
       try expectDeep([bridged.status, bridged.body.error], [200, undefined], "voice.bridged")
       try expectDeep((bridged.body.state as Record<string, unknown>).phase, "WarmConference")
+      }).pipe(Effect.ensuring(Effect.promise(() => providerServer.close())))
     }
   })
 
   it.effect("allows household members to joinCall with LiveKit and SeniorOwner to quoteRide and requestQuotes outside DB lock", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
+      const providerServer = try Effect.promise(() => startLoopbackProviderServer(recordDepth))
       const externalFetch: typeof fetch = async (input) => {
         recordDepth()
         const url = String(input)
         if (url.includes("/twirp/livekit.RoomService/CreateRoom")) {
           return jsonResponse(200, { sid: "RM_join_1", name: "grace-call-hh_pass7" })
-        }
-        if (url.includes("places")) {
-          return jsonResponse(200, { places: [{ id: "plumber-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] })
-        }
-        if (url.includes("telnyx")) {
-          return jsonResponse(200, { data: { call_control_id: "telnyx-rq-1" } })
         }
         return jsonResponse(200, { ok: true })
       }
@@ -699,12 +730,13 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         LIVEKIT_BAA_URL: "https://livekit.graceforseniors.com",
         LIVEKIT_API_KEY: "lk_key_wave2",
         LIVEKIT_API_SECRET: "lk_secret_wave2_32bytes_minimum_ok",
-        GOOGLE_PLACES_API_URL: "https://places.googleapis.com",
+        GOOGLE_PLACES_API_URL: providerServer.origin,
         GOOGLE_PLACES_API_KEY: "places_test_key",
-        TELNYX_BAA_API_URL: "https://api.telnyx.com",
+        TELNYX_BAA_API_URL: providerServer.origin,
         TELNYX_BAA_API_KEY: "telnyx_test_key",
         TELNYX_CONNECTION_ID: "conn_wave2",
       })
+      try (effect {
       const postCalling = (body: unknown, opts: { readonly account?: string; readonly headers?: Record<string, string> }) =>
         invokeRoute({
           method: "POST",
@@ -786,7 +818,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         },
         account: "acc_p7_senior",
         env: fullEnv,
-        deps: { externalFetch },
         dbOverride: trackedDb,
       })
       try expectDeep([seniorHomeQuotes.status, seniorHomeQuotes.body.error], [200, undefined], "senior requestQuotes")
@@ -794,6 +825,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(jobs[0]?.phase, "PricesReady")
       try expectDeep(Array.isArray(seniorHomeQuotes.body.candidates) && seniorHomeQuotes.body.candidates.length > 0, true)
       try expectDeep(observedDepths.length >= 3 && observedDepths.every((d) => d === 0), true)
+      }).pipe(Effect.ensuring(Effect.promise(() => providerServer.close())))
     }
   })
 })

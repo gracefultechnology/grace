@@ -24,8 +24,8 @@ import { client, modelTurns, photos, reply, script, signIn, turns } from "./clou
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
-import { seededCareBoundary } from "./careFixtures.ts";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { seededCareBoundary } from "./careFixtures.ts";
 import "../src/main.css";
 
 actOnScreen();
