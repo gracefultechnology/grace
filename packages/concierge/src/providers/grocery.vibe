@@ -36,7 +36,7 @@ export service GroceryMerchantProvider {
   submitCart(req: GroceryCartSubmitRequest): GrocerySubmissionReceipt!ProviderBoundaryError
 }
 
-export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
+export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
   return Layer.succeed(GroceryMerchantProvider, {
     effect submitCart(req: GroceryCartSubmitRequest) {
       try requirePositiveInt("GroceryMerchantProvider", "submitCart", "totalCents", req.totalCents)
@@ -91,6 +91,7 @@ export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, 
           payload,
           idempotencyKey,
           timeoutMs,
+          fetchImpl,
         ),
       )
       return { orderRef, channel: req.channel, totalCents: req.totalCents }

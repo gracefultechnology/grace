@@ -20,6 +20,7 @@ export { type PlaceCandidate, PlaceSearchProvider } from "./providers/places.vib
 
 export const makeConciergeProvidersHttpLayer = (
   env: ConciergeProvidersHttpEnv = {},
+  fetchImpl?: typeof fetch,
 ) => {
   const timeoutMs = parseHttpTimeoutMs(env.CONCIERGE_HTTP_TIMEOUT_MS)
   const drugOptions: RxNormOpenFdaOptions = {
@@ -27,13 +28,14 @@ export const makeConciergeProvidersHttpLayer = (
     ...(env.OPENFDA_BASE_URL === undefined ? {} : { openFdaBaseUrl: env.OPENFDA_BASE_URL }),
     ...(env.OPENFDA_API_KEY === undefined ? {} : { openFdaApiKey: env.OPENFDA_API_KEY }),
     timeoutMs,
+    ...(fetchImpl === undefined ? {} : { fetchImpl }),
   }
   return Layer.mergeAll(
-    makeOutboundVoiceProviderHttp(env, timeoutMs),
+    makeOutboundVoiceProviderHttp(env, timeoutMs, fetchImpl),
     makeRxNormOpenFdaDrugLookupProvider(drugOptions),
-    makeRideDispatchProviderHttp(env, timeoutMs),
-    makeGroceryMerchantProviderHttp(env, timeoutMs),
-    makeBillPayProviderHttp(env, timeoutMs),
-    makePlaceSearchProviderHttp(env, timeoutMs),
+    makeRideDispatchProviderHttp(env, timeoutMs, fetchImpl),
+    makeGroceryMerchantProviderHttp(env, timeoutMs, fetchImpl),
+    makeBillPayProviderHttp(env, timeoutMs, fetchImpl),
+    makePlaceSearchProviderHttp(env, timeoutMs, fetchImpl),
   )
 }

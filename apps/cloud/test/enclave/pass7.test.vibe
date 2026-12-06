@@ -818,7 +818,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         },
         account: "acc_p7_senior",
         env: fullEnv,
-        deps: { externalFetch },
         dbOverride: trackedDb,
       })
       try expectDeep([seniorHomeQuotes.status, seniorHomeQuotes.body.error], [200, undefined], "senior requestQuotes")

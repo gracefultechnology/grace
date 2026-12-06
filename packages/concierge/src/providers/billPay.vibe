@@ -48,7 +48,7 @@ export service BillPayProvider {
   fetchRollingAverageCents(householdOpaqueId: string): number!ProviderBoundaryError
 }
 
-export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
+export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
   return Layer.succeed(BillPayProvider, {
     effect dispatchPortalPayment(req: PortalPaymentRequest) {
       const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "payeeRef", req.payeeRef)
@@ -77,6 +77,7 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
           { payeeRef, amountCents: req.amountCents, fundingTokenRef },
           idempotencyKey,
           timeoutMs,
+          fetchImpl,
         ),
       )
       return { paymentRef, payeeRef, amountCents: req.amountCents, rail: "OnlinePortal" as const }
@@ -107,6 +108,7 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
           { recipient: payeeRef, amountCents: req.amountCents, deliveryMode: req.checkMode },
           idempotencyKey,
           timeoutMs,
+          fetchImpl,
         ),
       )
       return { paymentRef, payeeRef, amountCents: req.amountCents, rail: req.checkMode }
@@ -122,7 +124,7 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
         "Plaid HTTPS API URL and API key are required",
       )
       return try runProviderHttp("BillPayProvider", "fetchRollingAverageCents", () =>
-        queryPlaidRollingAverage(config.apiUrl, config.apiKey, hh, timeoutMs),
+        queryPlaidRollingAverage(config.apiUrl, config.apiKey, hh, timeoutMs, fetchImpl),
       )
     },
   })

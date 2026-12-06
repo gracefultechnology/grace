@@ -10,6 +10,7 @@ module node {
     payload: Readonly<Record<string, unknown>>,
     idempotencyKey: string,
     timeoutMs: number,
+    fetchImpl?: typeof fetch,
   ): Promise<string> {
     const init: RequestInit = {
       method: "POST",
@@ -22,7 +23,8 @@ module node {
       },
       body: JSON.stringify(payload),
     }
-    const response = await globalThis.fetch(buildProviderUrl(apiUrl, "/v1/orders"), init)
+    const doFetch = fetchImpl ?? globalThis.fetch
+    const response = await doFetch(buildProviderUrl(apiUrl, "/v1/orders"), init)
     return parseGroceryOrderRef(await parseJsonResponse(response))
   }
 }

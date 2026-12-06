@@ -89,6 +89,7 @@ export type RxNormOpenFdaOptions = {
   readonly openFdaBaseUrl?: string
   readonly openFdaApiKey?: string
   readonly timeoutMs?: number
+  readonly fetchImpl?: typeof fetch
 }
 
 export type FetchedDrugLabel = {
