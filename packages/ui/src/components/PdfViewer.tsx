@@ -18,9 +18,9 @@ export type PdfViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" | "
   children?: ReactNode;
   /** Where the page is in the file: "Page 1 of 2". */
   pageLabel?: string;
-  /** It has Save to Files, its one action; a file opened from Files has none. */
+  /** It has Save to Documents, its one action; a file opened from Documents has none. */
   savable?: boolean;
-  /** Saves it to Files. */
+  /** Saves it to Documents. */
   onSave?: () => void;
   /** The Save button's words. */
   saveLabel?: string;
@@ -34,7 +34,7 @@ export type PdfViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" | "
   retryLabel?: string;
   /** For assistive technology while the page loads. */
   loadingLabel?: string;
-  /** What saving it to Files actually did. */
+  /** What saving it to Documents actually did. */
   saveStatus?: MailSaveStatus;
   /** Tries the failed save again. */
   onRetryAction?: () => void;
@@ -43,7 +43,7 @@ export type PdfViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" | "
 };
 
 /**
- * A PDF open to read, from an email or from Files: its page on a tinted desk, with Save to Files from an email
+ * A PDF open to read, from an email or from Documents: its page on a tinted desk, with Save to Documents from an email
  * (prototype `mailView()` and `filesView()`, pdf, `.a-pdf`).
  * @model spec/app/email.md, spec/app/files.md
  * @design packages/design-system/design.md#windows
@@ -54,7 +54,7 @@ export function PdfViewer({
   pageLabel,
   savable = false,
   onSave,
-  saveLabel = "Save to Files",
+  saveLabel = "Save to Documents",
   status = "ready",
   onRetry,
   errorLabel = "This attachment couldn’t be shown. Try again.",
