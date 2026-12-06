@@ -237,7 +237,7 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
 
   await caregiver.request(runtime);
   await expect.element(approvalDialog).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Decline" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Not now" })));
   await expect.element(approvalDialog).not.toBeInTheDocument();
   const afterDecline = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   expect(afterDecline.remote.sharePhase).toBe("NotSharing");

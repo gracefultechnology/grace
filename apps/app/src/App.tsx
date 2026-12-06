@@ -2,9 +2,9 @@
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailCallTile, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
+import { AppWindow, AskGraceButton, Avatar, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailCallTile, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
 import { Effect } from "effect";
-import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX } from "lucide-react";
+import { CalendarDays, Check, House, Lock, Mail, Settings as Gear, Volume2, VolumeX } from "lucide-react";
 import { lazy, type ReactNode, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
@@ -20,7 +20,8 @@ import { Browser } from "./Browser.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
-import { type CarePlatformSnapshot, isRemoteStopPillVisible } from "./carePlatform.vibe";
+import { type CarePlatformSnapshot, isRemoteStopPillVisible, primaryHelperNameOf } from "./carePlatform.vibe";
+import { DueReminderSheet } from "./DueReminderSheet.tsx";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
@@ -43,9 +44,10 @@ import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe"
 import { NetworkMark } from "./NoInternet.tsx";
 import { networkReading, networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { showJoinedNetwork, showNetworkList } from "./wifiStore.ts";
-import { NoticeBanner, Notices } from "./Notices.tsx";
+import { Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
+import { RideHereSheet } from "./RideHereSheet.tsx";
 import { Settings } from "./Settings.tsx";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
@@ -158,6 +160,7 @@ const visitServices: WorkspaceEvent = { type: "visit", destination: "Services" }
 const visitPasswords: WorkspaceEvent = { type: "visit", destination: "Passwords" };
 const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSettings" };
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
+const toggleAskEvent: WorkspaceEvent = { type: "togglePopover", popover: "AskPopover" };
 const toggleWifiEvent: WorkspaceEvent = { type: "togglePopover", popover: "WifiPopover" };
 const toggleVolumeEvent: WorkspaceEvent = { type: "togglePopover", popover: "VolumePopover" };
 const closeGraceEvent: WorkspaceEvent = { type: "closeGrace" };
@@ -369,6 +372,33 @@ function WifiPopover({ anchor, wifiSsid, strength }: { anchor: number; wifiSsid:
   );
 }
 
+// spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
+function AskPopover({ anchor }: { anchor: number }) {
+  const slice = useWorkspaceSelector(selectWifiPopoverSlice, sameOptionalSlice);
+  const { current, send } = useWorkspaceActions();
+  if (!slice) return null;
+  const layout = popoverLayout(anchor);
+  return (
+    <RailPopover
+      className="left-3"
+      {...layout}
+      title="Grace needs the internet"
+      onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
+      note="Connect to Wi-Fi so you can talk or type with Grace."
+      actions={
+        <Button
+          variant="prominent"
+          size="pill"
+          disabled={!slice.canStep}
+          onClick={() => void send(networkStepEvent(slice.connectivity))}
+        >
+          {networkStepWords(slice.connectivity)}
+        </Button>
+      }
+    />
+  );
+}
+
 const railSignal = networkReading((plugin) => plugin.getWifiState().then((state) => (state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined)));
 
 const strengthWords = ["no", "weak", "good", "strong"];
@@ -432,8 +462,14 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
           <RailCallTile name={liveCallName} onClick={() => void send(visitVideoCalling)} />
         ) : undefined}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
-        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen ? "off" : "rest"}
-          onClick={() => {
+        ask={slice.privateSurface ? undefined : <AskGraceButton selected={slice.online ? (!slice.websiteKeyboard && slice.graceOpen) : slice.railPopover === "AskPopover"} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
+          onClick={(event) => {
+            if (!slice.online) {
+              const { top, height } = event.currentTarget.getBoundingClientRect();
+              setAnchor(top + height / 2);
+              if (enabled(current(), toggleAskEvent, "Person")) void send(toggleAskEvent);
+              return;
+            }
             if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
             if (slice.canOpenGrace) void send(openGraceEvent);
             else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
@@ -446,7 +482,9 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
           if (event.target === event.currentTarget && enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
         }}>
           <div ref={bindPopoverEscape} hidden />
-          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> : <WifiPopover anchor={anchor} wifiSsid={wifiSsid} strength={bars ? strengthName[bars] : undefined} />}
+          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> :
+            slice.railPopover === "AskPopover" ? <AskPopover anchor={anchor} /> :
+            <WifiPopover anchor={anchor} wifiSsid={wifiSsid} strength={bars ? strengthName[bars] : undefined} />}
         </OverPage>
       )}
     </>
@@ -682,7 +720,6 @@ function HomeScreenConnected({
   return (
     <HomeScreen className="inset-0"
       bottomInset={Math.max(0, bottom - 6)}
-      banner={<NoticeBanner reminders={accounts && ours ? reminderNotice(accounts, calendars, nowMs, calendarActions, slice.canCalendar) : undefined} />}
       layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} name={greetingName} line="Here’s your day"
       calendar={calendarProps}
       email={emailProps}
@@ -794,7 +831,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const musicProps = useMemo(() => buildMusicCard(care, online, visitProps.music, toggleHomeMusic), [care, online, visitProps.music, toggleHomeMusic]);
   const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
   const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
-  const benefitsProps = useMemo(() => buildBenefitsCard(care, visitProps.benefits), [care, visitProps.benefits]);
+  const benefitsProps = useMemo(() => buildBenefitsCard(care, online, visitProps.benefits), [care, online, visitProps.benefits]);
   const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides), [care, online, visitProps.rides]);
   const deliveryProps = useMemo(() => buildDeliveryCard(care, online, visitProps.delivery), [care, online, visitProps.delivery]);
   const servicesProps = useMemo(() => buildServicesCard(care, online, visitProps.services), [care, online, visitProps.services]);
@@ -879,7 +916,7 @@ function PasswordsSurface({ covered }: { covered: boolean }) {
   const canHome = useWorkspaceSelector(selectCanVisitHome);
   const { send } = useWorkspaceActions();
   return (
-    <AppWindow {...under(covered)} title="Passwords" icon={<KeyRound size={26} aria-hidden />} closeLabel="Close Passwords" onClose={canHome ? () => void send(visitHome) : undefined}>
+    <AppWindow {...under(covered)} title="Passwords" icon={<Lock size={26} aria-hidden />} closeLabel="Close Passwords" onClose={canHome ? () => void send(visitHome) : undefined}>
       <PasswordsApp />
     </AppWindow>
   );
@@ -922,7 +959,7 @@ function RemoteStopSafeZone({ top }: { top: number }) {
   const { run } = useCarePlatformActions();
   if (!isRemoteStopPillVisible(slice.phase)) return null;
   return (
-    <OverPage className="fixed right-5 z-50" style={{ top }}>
+    <OverPage className="fixed left-1/2 z-50 -translate-x-1/2" style={{ top }}>
       <StopSafeZonePill
         kind="stop-sharing"
         countdown={slice.phase === "ShareCountdown" ? `${slice.countdownRemainingSec}s` : undefined}
@@ -935,22 +972,29 @@ function RemoteStopSafeZone({ top }: { top: number }) {
 const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
   phase: snapshot.remote.sharePhase,
   requester: snapshot.remote.shareAskedBy,
+  helperName: primaryHelperNameOf(snapshot.circle),
+  requesterName: snapshot.remote.shareAskedBy !== ""
+    ? (snapshot.circle.people[snapshot.remote.shareAskedBy]?.name || snapshot.remote.shareAskedBy)
+    : "",
 });
 
 function RemoteApprovalOverlay() {
   const slice = useCarePlatformSelector(selectRemoteApprovalSlice, shallowEqual);
   const { run } = useCarePlatformActions();
   const open = slice.phase === "ShareAsked";
-  const requesterLabel = slice.requester === "" ? "Your family" : slice.requester;
+  const requesterLabel = slice.requesterName !== "" ? slice.requesterName : slice.helperName;
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) void run((care) => care.declineRemoteHelp()); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
       <DialogContent className="gap-4">
-        <DialogTitle>Remote Help Request</DialogTitle>
-        <p className="m-0 text-body text-foreground">
-          {requesterLabel} wants to see your screen.
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-3">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Avatar name={requesterLabel} size={88} />
+          <DialogTitle>Remote Help Request</DialogTitle>
+          <p className="m-0 text-body text-foreground">
+            {requesterLabel} wants to see your screen.
+          </p>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
           <Button
             variant="prominent"
             size="pill"
@@ -958,14 +1002,72 @@ function RemoteApprovalOverlay() {
           >
             Approve Sharing
           </Button>
-          <StopSafeZonePill
-            kind="stop-sharing"
-            label="Decline"
+          <Button
+            variant="tinted"
+            size="pill"
             onClick={() => void run((care) => care.declineRemoteHelp())}
-          />
+          >
+            Not now
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const defaultRadioStreams: Readonly<Record<string, string>> = {
+  news: "https://npr-ice.streamguys1.com/live.mp3",
+  classical: "https://cms.stream.publicradio.org/cms.mp3",
+  oldies: "https://streams.kqed.org/kqedradio",
+  bigband: "https://ice2.somafm.com/illstreet-128-mp3",
+  jazz: "https://ice2.somafm.com/sonicuniverse-128-mp3",
+  country: "https://ice2.somafm.com/bootliquor-128-mp3",
+};
+
+function MusicAudioHost() {
+  const snapshot = useCarePlatform();
+  const { run } = useCarePlatformActions();
+  const { music, stationUrls } = snapshot;
+  const activeUrl = music.station !== "" ? (stationUrls[music.station] ?? defaultRadioStreams[music.station]) : undefined;
+  const shouldPlay = (music.playback === "Loading" || music.playback === "Playing") && activeUrl !== undefined;
+  const bindAudio = useCallback((el: HTMLAudioElement | null) => {
+    if (!el) return;
+    if (shouldPlay) {
+      const p = el.play();
+      if (p !== undefined) void p.catch(() => undefined);
+    } else {
+      el.pause();
+    }
+  }, [shouldPlay]);
+
+  if (!activeUrl) return null;
+  return (
+    <audio
+      ref={bindAudio}
+      src={activeUrl}
+      preload="none"
+      aria-label="Radio audio"
+      onPlaying={() => void run((care) => care.reportMusicPlaying())}
+      onError={() => void run((care) => care.reportMusicStreamFailed())}
+    />
+  );
+}
+
+function NoticesWithReminders({ keyboard }: { keyboard: number }) {
+  const owner = useSetupSelector(selectOwner);
+  const { accounts } = useAccounts();
+  const calKeys = useCalendarKeys();
+  const calendarActions = useCalendarActions();
+  const canCalendar = useWorkspaceSelector((w) => w !== undefined && enabled(w, visitCalendar, "Person"));
+  const now = useMinute();
+  if (owner !== "Ours" || !accounts) return <Notices keyboard={keyboard} />;
+  return (
+    <WithCalendars keys={calKeys}>{(calendars) => (
+      <Notices
+        keyboard={keyboard}
+        reminders={reminderNotice(accounts, calendars, now.getTime(), calendarActions, canCalendar)}
+      />
+    )}</WithCalendars>
   );
 }
 
@@ -1100,7 +1202,13 @@ function Screen() {
     const website = websiteRequestActionsFor(runtime);
     const care = carePlatformActionsFor(runtime);
     const back = (event: Event) => {
-      if (care.current().remote.sharePhase === "ShareAsked") {
+      const currentCare = care.current();
+      if (currentCare.remote.phase === "Ringing" && currentCare.remote.caller !== "" && currentCare.remote.caller !== "senior") {
+        event.preventDefault();
+        void care.run((service) => service.declineCall());
+        return;
+      }
+      if (currentCare.remote.sharePhase === "ShareAsked") {
         event.preventDefault();
         void care.run((service) => service.declineRemoteHelp());
         return;
@@ -1150,26 +1258,29 @@ function Screen() {
   return (
     <TextScaleBridge>
       <div ref={bindKeys} data-benchmark-observable={slice.benchmarkObservable} className="fixed inset-0 overflow-clip font-sans text-foreground select-none">
-        <div className="contents" {...under(slice.sleeping || remoteApprovalOpen)}>
-          <NoticeLayerContext value={noticeLayer}><PortalContainerProvider container={portalContainer}>
+        <NoticeLayerContext value={noticeLayer}><PortalContainerProvider container={portalContainer}>
+          <div className="contents" {...under(slice.sleeping || remoteApprovalOpen)}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
             <RailSection onGoHome={goHome} />
             <ActiveSurface surface={slice.surface} top={top} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} />
-            {!slice.privateSurface && !slice.sleeping && <div ref={setNoticeLayer} className="group/notices contents"><Notices keyboard={keyboard} /></div>}
+            {!slice.privateSurface && !slice.sleeping && <div ref={setNoticeLayer} className="group/notices contents"><NoticesWithReminders keyboard={keyboard} /></div>}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
             {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace top={top} onHeightChange={setGraceHeight} />}
             {!slice.privateSurface && !slice.sleeping && <GraceHandLayer />}
-          </PortalContainerProvider></NoticeLayerContext>
+          </div>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
-        </div>
-        <div className="contents" {...under(remoteApprovalOpen)}>
-          {slice.sleeping && <SleepOverlay />}
-        </div>
-        <IncomingCallOverlay />
-        <ActiveHazardSheet />
-        <RemoteApprovalOverlay />
-        <RemoteStopSafeZone top={16} />
+          <div className="contents" {...under(remoteApprovalOpen)}>
+            {slice.sleeping && <SleepOverlay />}
+          </div>
+          <IncomingCallOverlay />
+          <ActiveHazardSheet />
+          <RideHereSheet />
+          <DueReminderSheet />
+          <RemoteApprovalOverlay />
+          <RemoteStopSafeZone top={16} />
+          <MusicAudioHost />
+        </PortalContainerProvider></NoticeLayerContext>
       </div>
     </TextScaleBridge>
   );

@@ -1,16 +1,18 @@
 // spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/mailboxes.md, "All inboxes is the union of the shown accounts’ inboxes"; spec/app/mailboxes.md, "Each account’s banner shows its own state, and offline is not a broken account"; spec/app/mailboxes.md, "A switched-off or removed account shows nothing anywhere"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/email.md, "Switching folders clears the old query and starts a scoped listing"; spec/app/mailboxes.md, "With no account’s Email on, Email offers only Connect your email and Ask Grace"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/mailboxes.md, "Drafts counts the shown accounts’ saved drafts"
 import { BrowserDialog, BrowserDialogText, Button, type Guide, type GuidePointing, MailApp, type MailContact, type MailFolder, MailLink, type MailMessageTarget, MailMessageView, type MailPhoto, type MailSaveStatus, MailSignInBanner, type MailSummary, MailSyncingRow, PdfViewer, PhotoViewer } from "@repo/ui";
 import { Exit } from "effect";
+import { CalendarPlus } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { useMachine as useMailChoices } from "../gen/app__mailboxes.react.ts";
 import type { Accounts, Event as AccountEvent } from "../gen/app__accounts.ts";
-import { canReplyToMessage, emptyContent, enabled, type Event as MailEvent, mayExportAttachments, messageRecord, photoAssets, readable, showsScamWarning } from "../gen/app__email.ts";
+import { billSelection, canReplyToMessage, emptyContent, enabled, type Event as MailEvent, mayExportAttachments, messageRecord, photoAssets, readable, showsBillRow, showsScamWarning } from "../gen/app__email.ts";
 import type { Folder, MessageChange } from "../gen/app__emailItem.ts";
 import { type Files, hasFile, type SavedFile } from "../gen/app__files.ts";
 import { type MailBanner, type MailSource, type Row, accountRows, banners, draftsIn, folderRows, fromChoices, openSource, outboxCount, outboxRows, showsConnect, showsMail, showsOutbox, startFrom, undoable, unreadIn } from "../gen/app__mailboxes.ts";
 import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
 import { WindowNotice } from "./Notices.tsx";
 import { networkStepEvent } from "./noInternet.ts";
+import { site } from "./origin.ts";
 import type { Attached, MailContent } from "./connector.vibe";
 import { EmailCompose } from "./EmailCompose.tsx";
 import { chooseMailLink, type LinkChoice } from "./mailLink.vibe";
@@ -115,8 +117,23 @@ type MailProps = Covered & {
   boxes: readonly MailInstance[];
 };
 
+const appointmentTopic = /\b(appointment|visit|checkup|check-up|scheduled|reservation|clinic|doctor|dentist)\b/i;
+const appointmentTime = /\b(\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|tomorrow)\b/i;
+
+function looksLikeAppointment(content: MailContent | undefined): boolean {
+  if (!content) return false;
+  const text = `${content.subject}\n${content.body}`;
+  return appointmentTopic.test(text) && appointmentTime.test(text);
+}
+
 function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps) {
-  const { workspace, can, send, guide, askGrace } = useWorkspace();
+  const { workspace, can, current, send, say, guide, askGrace } = useWorkspace();
+  const openGraceWithPrompt = (prompt: string) => {
+    void send({ type: "openGrace" })
+      .then(() => send({ type: "interact", input: { tag: "TypeIntoChat" } }))
+      .then(() => send({ type: "interact", input: { tag: "EditDraft", text: prompt } }))
+      .then(() => say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision }));
+  };
   const runtime = useRuntime();
   const [unopenedLink, setUnopenedLink] = useState<string>();
   const [searchDraft, setSearchDraft] = useState<{ readonly value: string; readonly folder: Folder; readonly generation: number; readonly inflight: number }>();
@@ -260,31 +277,37 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
       });
     };
     const saveAll = saver.offer(allPhotos);
-    const present: Record<Ringed, boolean> = {
-      caution: scam, mbody: ready, saveall: ready && photos.length > 0 && saveAll !== undefined, file: ready && pdfs.length > 0, link: ready && firstLink !== undefined,
-    };
+    const hasBill = ready && !scam && m.bill.ref !== "" && m.bill.sourceRef === ref;
+    const billConfirmed = hasBill && showsBillRow(m);
+    const billDetails = hasBill ? { company: c?.from || "this sender", site: m.bill.origin ? site(m.bill.origin) : undefined, confirmed: billConfirmed } : undefined;
+    const inTrash = messageRecord(m, ref).folder === "TrashFolder";
+    const showAddToCalendar = ready && !scam && !own && !inTrash && looksLikeAppointment(c);
+    const present: Record<Ringed, boolean> = { caution: scam, mbody: ready, saveall: ready && photos.length > 0 && saveAll !== undefined, file: ready && pdfs.length > 0, link: ready && firstLink !== undefined };
     const pointing = aimed(guide((t) => (isRinged(t) && present[t] ? t : undefined)));
     return (
       <>
-      <MailMessageView from={contact(c?.from ?? "", c?.fromAddress ?? "")} address={scam ? c?.fromAddress : undefined} time={c ? when(c.receivedAt, nowMs, todayStart, yesterdayStart) : ""} subject={c?.subject ?? ""} body={body.map((part) => {
-          if (typeof part === "string") return part;
-          const { href } = part;
-          return href ? <MailLink key={part.start} guide={part === firstLink ? pointing.link : undefined} onOpen={() => follow(href, "open")}>{part.text}</MailLink> : part.text;
-        })} guide={pointing.message}
-        scam={scam} inTrash={messageRecord(m, ref).folder === "TrashFolder"} sent={own}
+      <MailMessageView from={contact(c?.from ?? "", c?.fromAddress ?? "")} address={scam ? c?.fromAddress : undefined} time={c ? when(c.receivedAt, nowMs, todayStart, yesterdayStart) : ""} subject={c?.subject ?? ""} body={
+        <EmailMessageBody body={body} firstLink={firstLink} linkGuide={pointing.link} onFollow={(href) => follow(href, "open")} showAddToCalendar={showAddToCalendar}
+          onAddToCalendar={() => {
+            const prompt = `Add "${c?.subject || "this appointment"}" from ${c?.from || "this email"} to my calendar.`;
+            if (can({ type: "openGrace" })) openGraceWithPrompt(prompt);
+            else askGrace("addToCalendar")?.();
+          }} />
+      } guide={pointing.message}
+        scam={scam} inTrash={inTrash} sent={own}
+        bill={billDetails} billLabels={billConfirmed ? { open: "Help me pay this bill" } : undefined}
+        onConfirmBill={hasBill && !billConfirmed ? offer(opening, { type: "confirmBill", selection: billSelection(m), confirmed: true }) : undefined}
+        onOpenBill={billConfirmed ? () => openGraceWithPrompt(`Help me pay this bill from ${c?.from || "this sender"}${m.bill.origin ? ` at ${site(m.bill.origin)}` : ""}.`) : undefined}
         photos={ready ? photos.map((p) => picture(p, held(opening.id, p))) : undefined} onOpenPhoto={opener(photos)}
-        onSaveAll={saveAll} saveAllStatus={saver.status(photos)} onRetrySaveAll={saver.offer(allPhotos)}
+        onSaveAll={saveAll} saveAllStatus={saver.status(photos)} onRetrySaveAll={saver.offer(allPhotos)} labels={{ saveAll: "Save all to Photos" }}
         files={ready ? pdfs.map((a) => ({ name: a.name, detail: pages(a.pages) })) : undefined} onOpenFile={opener(pdfs)}
-        status={ready ? "ready" : m.readStatus === "Reading" ? "loading" : "failed"}
-        onRetry={offer(opening, open)}
-        onReply={replying ? () => void mail.reply(opening.id) : undefined}
-        onForward={onForward}
+        status={ready ? "ready" : m.readStatus === "Reading" ? "loading" : "failed"} onRetry={offer(opening, open)}
+        onReply={replying ? () => void mail.reply(opening.id) : undefined} onForward={onForward}
         onDelete={change("TrashMessage")} onRestore={change("RestoreMessage")} onDeleteForever={change("PurgeMessage")}
         backLabel={backTo[m.folder]} onBack={offer(opening, { type: "showInbox" })} {...frame} />
-      {ready && m.link.status === "LinkHeld" && <BrowserDialog title="Open this link?" tone="caution" onEscape={() => follow(m.link.link, "cancel")} actions={<>
-        <Button variant="prominent" size="pill" onClick={() => follow(m.link.link, "cancel")}>Stay in email</Button>
-        <Button variant="tinted" size="pill" onClick={() => follow(m.link.link, "confirm")}>Open in Browser</Button>
-      </>}><BrowserDialogText className="break-all">{m.link.link}</BrowserDialogText></BrowserDialog>}
+      {ready && m.link.status === "LinkHeld" && (
+        <MailLinkHoldDialog link={m.link.link} onCancel={() => follow(m.link.link, "cancel")} onConfirm={() => follow(m.link.link, "confirm")} />
+      )}
       {unopenedLink === linkSource ? <WindowNotice>This link couldn’t open.</WindowNotice> : toast}
       </>
     );
@@ -299,26 +322,15 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const toast = undo ? <WindowNotice key={undo.event.target.ref} onUndo={offer(undo.b, undo.event)} onClose={mail ? () => void mail.closeUndo(undo.b.id, undo.event.target) : undefined}>Moved to Trash</WindowNotice>
     : note ? <WindowNotice key={note.id}>{note.text}</WindowNotice> : undefined;
   const writable = mail && fromChoices(registry, sources).some((a) => shown.find((b) => b.id === a.id)?.can({ type: "startDraft", reply: false }));
-  const replace = (b: MailInstance, event: MailEvent): Promise<unknown> => {
-    const stop: MailEvent = { type: "showInbox" };
-    if (b.can(event)) return b.send(event);
-    if (b.state.readStatus === "Reading" && b.state.readKind === "Search" && b.can(stop))
-      return b.send(stop).then((exit) => { if (Exit.isSuccess(exit) && enabled(exit.value, event, "MailUser")) return b.send(event); });
-    return Promise.resolve();
-  };
+  const replace = (b: MailInstance, event: MailEvent): Promise<unknown> => replaceMailEvent(b, event);
   const remoteQuery = lead?.query ?? "";
   const generation = lead?.generation ?? 0;
-  const activeSearchDraft = searchDraft && searchDraft.folder === folder && (
-    searchDraft.inflight > 0 || (searchDraft.generation === generation && remoteQuery !== searchDraft.value)
-  ) ? searchDraft : undefined;
+  const activeSearchDraft = searchDraft && searchDraft.folder === folder && (searchDraft.inflight > 0 || (searchDraft.generation === generation && remoteQuery !== searchDraft.value)) ? searchDraft : undefined;
   const shownQuery = activeSearchDraft?.value ?? remoteQuery;
   const visibleMessages = outbox ? waiting : listed;
   const onScreen = new Set(visibleMessages.map((r) => r.id));
   const rowGuide = guide((target) => { const id = rowOf(target); return id !== undefined && onScreen.has(id) ? id : undefined; });
-  const show = (chosen: Folder) => shown.forEach((b) => {
-    if (b.state.folder !== chosen) void replace(b, { type: "chooseFolder", folder: chosen });
-    else if (b.state.query !== "") void replace(b, search(""));
-  });
+  const show = (chosen: Folder) => shown.forEach((b) => { if (b.state.folder !== chosen) void replace(b, { type: "chooseFolder", folder: chosen }); else if (b.state.query !== "") void replace(b, search("")); });
 
   return (
     <MailApp folder={outbox ? "outbox" : folderOf(folder)} counts={{ inbox: unreadIn(registry, sources, 0), drafts: draftsIn(registry, sources), outbox: waitingCount }}
@@ -327,33 +339,71 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
       status={shownBanners.some((b) => b.kind === "OfflineBanner") ? (workspace.device.connectivity === "WifiOnly" ? "noInternet" : "offline") : failed.length ? "failed" : "ready"}
       query={shownQuery}
       onQueryChange={(next) => {
-        setSearchDraft((prev) => ({
-          value: next,
-          folder,
-          generation,
-          inflight: (prev && prev.folder === folder ? prev.inflight : 0) + 1,
-        }));
-        void Promise.all(shown.map((b) => replace(b, search(next)))).finally(() => {
-          setSearchDraft((prev) => (prev && prev.folder === folder ? { ...prev, inflight: Math.max(0, prev.inflight - 1) } : prev));
-        });
+        setSearchDraft((prev) => ({ value: next, folder, generation, inflight: (prev && prev.folder === folder ? prev.inflight : 0) + 1 }));
+        void Promise.all(shown.map((b) => replace(b, search(next)))).finally(() => setSearchDraft((prev) => (prev && prev.folder === folder ? { ...prev, inflight: Math.max(0, prev.inflight - 1) } : prev)));
       }}
       onRetry={failed.some((b) => b.can(search(b.state.query))) ? () => failed.forEach((b) => offer(b, search(b.state.query))?.()) : undefined}
-      onSelectFolder={(chosen) => {
-        setSearchDraft(undefined);
-        void tell({ type: chosen === "outbox" ? "chooseOutbox" : "chooseFolderList" });
-        if (chosen === "outbox") return;
-        if (registry.inboxFilter !== 0) filter(0);
-        show(folders[chosen]);
-      }}
+      onSelectFolder={(chosen) => { setSearchDraft(undefined); void tell({ type: chosen === "outbox" ? "chooseOutbox" : "chooseFolderList" }); if (chosen === "outbox") return; if (registry.inboxFilter !== 0) filter(0); show(folders[chosen]); }}
       onAccount={(id) => { setSearchDraft(undefined); void tell({ type: "chooseFolderList" }); filter(id); show("InboxFolder"); }}
-      onOpen={(id) => {
-        const [owner, ...rest] = id.split("/");
-        const box = shown.find((b) => b.id === Number(owner));
-        const ref = rest.join("/");
-        const event: MailEvent = outbox ? { type: "reopenQueued", operationId: ref } : { type: "readMail", kind: "OpenMessage", ref, approved: true };
-        if (box?.can(event)) void box.send(event);
-      }}
+      onOpen={(id) => { const [owner, ...rest] = id.split("/"); const box = shown.find((b) => b.id === Number(owner)); const ref = rest.join("/"); const event: MailEvent = outbox ? { type: "reopenQueued", operationId: ref } : { type: "readMail", kind: "OpenMessage", ref, approved: true }; if (box?.can(event)) void box.send(event); }}
       onConnectWifi={fire(networkEvent)} onGetHelp={fire(networkEvent)} {...frame} />
+  );
+}
+
+function replaceMailEvent(b: MailInstance, event: MailEvent): Promise<unknown> {
+  const stop: MailEvent = { type: "showInbox" };
+  if (b.can(event)) return b.send(event);
+  if (b.state.readStatus === "Reading" && b.state.readKind === "Search" && b.can(stop))
+    return b.send(stop).then((exit) => { if (Exit.isSuccess(exit) && enabled(exit.value, event, "MailUser")) return b.send(event); });
+  return Promise.resolve();
+}
+
+type BodyPart = string | { readonly start: number; readonly text: string; readonly href?: string };
+
+function EmailMessageBody({
+  body,
+  firstLink,
+  linkGuide,
+  onFollow,
+  showAddToCalendar,
+  onAddToCalendar,
+}: {
+  body: readonly BodyPart[];
+  firstLink: BodyPart | undefined;
+  linkGuide: GuidePointing | undefined;
+  onFollow: (href: string) => void;
+  showAddToCalendar: boolean;
+  onAddToCalendar: () => void;
+}) {
+  return (
+    <>
+      <div>
+        {body.map((part) => {
+          if (typeof part === "string") return part;
+          const { href } = part;
+          return href ? <MailLink key={part.start} guide={part === firstLink ? linkGuide : undefined} onOpen={() => onFollow(href)}>{part.text}</MailLink> : part.text;
+        })}
+      </div>
+      {showAddToCalendar ? (
+        <div className="mt-5 flex flex-wrap gap-3">
+          <Button variant="tinted" size="pill" onClick={onAddToCalendar}>
+            <CalendarPlus size={22} aria-hidden />
+            Add to calendar
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function MailLinkHoldDialog({ link, onCancel, onConfirm }: { link: string; onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <BrowserDialog title="Open this link?" tone="caution" onEscape={onCancel} actions={<>
+      <Button variant="prominent" size="pill" onClick={onCancel}>Stay in email</Button>
+      <Button variant="tinted" size="pill" onClick={onConfirm}>Open in Browser</Button>
+    </>}>
+      <BrowserDialogText className="break-all">{link}</BrowserDialogText>
+    </BrowserDialog>
   );
 }
 
@@ -376,7 +426,7 @@ function Attachment({ box, held, saver, sender, subject, toast, frame }: Attachm
   if (file.kind === "Pdf")
     return (
       <>
-        <PdfViewer title={file.name} pageLabel={pages(file.pages)} savable={save.onSave !== undefined || save.saveStatus !== undefined} {...save} onRetryAction={save.onSave} {...leave}>
+        <PdfViewer title={file.name} pageLabel={pages(file.pages)} savable={save.onSave !== undefined || save.saveStatus !== undefined} {...save} saveLabel="Save to Documents" statusLabels={{ saving: "Saving to Documents…", saved: "Saved to Documents", failed: "Couldn’t save. Try again.", retry: "Try again" }} onRetryAction={save.onSave} {...leave}>
           {shown ? <object data={dataUrl(shown)} type={shown.mimeType} aria-label={file.name} className="h-[640px] w-full">{unrendered}</object> : unrendered}
         </PdfViewer>
         {toast}
@@ -389,7 +439,7 @@ function Attachment({ box, held, saver, sender, subject, toast, frame }: Attachm
     <>
       <PhotoViewer title={`Photo ${at + 1} of ${photos.length}`} {...picture(file, shown)} first={at === 0} last={at === photos.length - 1}
         onPrevious={offer({ type: "movePhoto", direction: -1 })} onNext={offer({ type: "movePhoto", direction: 1 })}
-        {...save} onRetrySave={save.onSave}
+        {...save} labels={{ save: "Save to Photos" }} statusLabels={{ saving: "Saving to Photos…", saved: "Saved to Photos", failed: "Couldn’t save. Try again.", retry: "Try again" }} onRetrySave={save.onSave}
         onForward={box.can(forward) ? () => void box.send(forward) : undefined} {...leave} />
       {toast}
     </>

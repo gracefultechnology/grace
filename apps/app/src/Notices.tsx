@@ -1,18 +1,19 @@
 // spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: See what is waiting on me"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"
-import { Banner, BellIcon, Button, cn, Notice, NoticeButton, WifiSignal } from "@repo/ui";
+import { BellIcon, cn, Notice, NoticeButton, WifiSignal } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { Check, CircleAlert } from "lucide-react";
 import { use, useState } from "react";
 import { createPortal } from "react-dom";
-import { type Notice as Told, type SusanAlertLine, isBackOnline, waitingNotice } from "../gen/app__notices.ts";
+import { type HerAsk, type Notice as Told, type SusanAlertLine, isBackOnline, waitingNotice } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
 import { noteHasTheStep } from "../gen/app__shell.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
+import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { NetworkMark } from "./NoInternet.tsx";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { NoticeHost, Reply } from "./notices.vibe";
 import { OverPage } from "./PageLayer.tsx";
-import { type HomeReminderNotice, NoticeLayerContext, shallowEqual, useAccounts, useKeyboardHeight, useRuntime, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
+import { type HomeReminderNotice, NoticeLayerContext, shallowEqual, useAccounts, useCarePlatform, useCarePlatformActions, useKeyboardHeight, useRuntime, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 export type Reminders = (subject: string) => HomeReminderNotice | undefined;
 
@@ -36,7 +37,7 @@ const selectCanOpenEmailSettings = (workspace: Workspace | undefined) => workspa
 function useNotices() {
   const runtime = useRuntime();
   const { state, can } = useMachine(runtime);
-  const host = (use: (host: NoticeHost["Service"]) => Effect.Effect<void>) => () => void runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), use));
+  const host = (useHost: (host: NoticeHost["Service"]) => Effect.Effect<void>) => () => void runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), useHost));
   return { state, can, host };
 }
 
@@ -73,29 +74,38 @@ function NoticeCard({ toast }: { toast: Told }) {
   );
 }
 
-export function Notices({ keyboard }: { keyboard: number }) {
-  const { state } = useNotices();
-  const toast = state?.shown.at(0);
-  if (toast === undefined) return null;
-  return (
-    <OverPage key={toast.id} className={cn(place, "group-has-[[data-window-notice]]/notices:hidden")} style={{ bottom: keyboard + 24 }}>
-      <NoticeCard toast={toast} />
-    </OverPage>
-  );
+// spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
+function susanAlertWords(line: SusanAlertLine, helperName: string): string {
+  switch (line) {
+    case "NoSusanAlert": return "";
+    case "LeaveNowTellingSusan": return `If you smell gas or smoke, leave the house now. I’m letting ${helperName} know.`;
+    case "UseYourPhoneTellingSusan": return `I can’t call for help from this tablet. Please use your phone now. I’m letting ${helperName} know.`;
+    case "SusanHasYourMessage": return `${helperName} has your message.`;
+    case "CouldNotReachSusan": return `I couldn’t reach ${helperName}. Please call from a phone.`;
+    case "NoInternetCallSusan": return `I can’t reach ${helperName} without the internet. Please call from a phone.`;
+  }
 }
 
-// spec/app/shell.md, "Wi-Fi with no internet offers Get help, every other lost connection offers Connect"
-function OfflineBanner() {
+function OfflineWaitingNotice({ onDismiss }: { onDismiss: () => void }) {
   const slice = useWorkspaceSelector(selectOffline, sameOffline);
   const { send } = useWorkspaceActions();
   if (!slice || slice.graceOpen) return null;
+  const title = slice.connectivity === "WifiOnly" ? "Connected, but no internet" : "Not connected to the internet";
   return (
-    <Banner tone="system" icon={<NetworkMark connectivity={slice.connectivity} />} title={slice.connectivity === "WifiOnly" ? "Connected, but no internet" : "Not connected to the internet"} line="Grace, email and websites need it."
-      actions={slice.noteOpen ? undefined : <Button variant="prominent" size="compact" disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}>{networkStepWords(slice.connectivity)}</Button>} />
+    <Notice
+      icon={<NetworkMark connectivity={slice.connectivity} />}
+      title={title}
+      actions={slice.noteOpen ? undefined : (
+        <NoticeButton disabled={!slice.canStep} onClick={() => void send(networkStepEvent(slice.connectivity))}>
+          {networkStepWords(slice.connectivity)}
+        </NoticeButton>
+      )}
+      onClose={onDismiss}
+    />
   );
 }
 
-function SignInBanner({ name }: { name: string }) {
+function SignInWaitingNotice({ name, onDismiss }: { name: string; onDismiss: () => void }) {
   const { accounts, can, send } = useAccounts();
   const canOpen = useWorkspaceSelector(selectCanOpenEmailSettings);
   const workspace = useWorkspaceActions();
@@ -103,49 +113,201 @@ function SignInBanner({ name }: { name: string }) {
   const signIn = account === undefined ? undefined : ({ type: "signInAgain", id: account.id } as const);
   const ready = signIn !== undefined && can(signIn) && canOpen;
   return (
-    <Banner icon={<CircleAlert aria-hidden size={30} strokeWidth={2.2} className="text-warn" />} title={`${name} needs you to sign in`} line="Until you do, new email and appointments won’t come in."
-      actions={<Button variant="prominent" size="compact" disabled={!ready}
-        onClick={() => { if (signIn !== undefined) void send(signIn).then((exit) => { if (Exit.isSuccess(exit)) void workspace.send(emailSettings); }); }}>Sign in</Button>} />
+    <Notice
+      icon={alert}
+      tone="error"
+      title={`${name} needs you to sign in`}
+      actions={
+        <NoticeButton
+          disabled={!ready}
+          onClick={() => {
+            if (signIn !== undefined) {
+              void send(signIn).then((exit) => {
+                if (Exit.isSuccess(exit)) void workspace.send(emailSettings);
+              });
+            }
+          }}
+        >
+          Sign in
+        </NoticeButton>
+      }
+      onClose={onDismiss}
+    />
   );
 }
 
-// spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
-const susanAlertWords: Record<SusanAlertLine, string> = {
-  NoSusanAlert: "",
-  LeaveNowTellingSusan: "If you smell gas or smoke, leave the house now. I'm letting Susan know.",
-  UseYourPhoneTellingSusan: "I can't call for help from this tablet. Please use your phone now. I'm letting Susan know.",
-  SusanHasYourMessage: "Susan has your message.",
-  CouldNotReachSusan: "I couldn't reach Susan. Please call her from a phone.",
-  NoInternetCallSusan: "I can't reach Susan without the internet. Please call her from a phone.",
-};
+function AskWaitingNotice({ ask }: { ask: HerAsk }) {
+  const { host } = useNotices();
+  const care = useCarePlatform();
+  const careActions = useCarePlatformActions();
+  const { send } = useWorkspaceActions();
+  const helperName = primaryHelperNameOf(care.circle);
+  const settle = host((h) => h.settleAsk(ask.id));
 
-export function NoticeBanner({ reminders }: { reminders?: Reminders }) {
+  if (ask.kind === "MissedCall") {
+    return (
+      <Notice
+        icon={<BellIcon className="size-7.5" />}
+        title={ask.subject}
+        actions={
+          <NoticeButton
+            onClick={() => {
+              const target = care.remote.missedFrom || "primary";
+              void careActions.run((service) => service.placeCall(target));
+              void send({ type: "visit", destination: "VideoCalling" });
+              settle();
+            }}
+          >
+            Call back
+          </NoticeButton>
+        }
+        onClose={settle}
+      />
+    );
+  }
+
+  if (ask.kind === "OnlySheCanAnswer" && ask.app === "DeliveryApp") {
+    const unobserved = care.deliveries.orders.find((o) => o.phase === "Unobserved");
+    const answer = (choice: "AllCame" | "SomeMissing" | "NoneCame") => () => {
+      if (unobserved) {
+        void careActions.run((service) => service.answerGroceryDidItCome(unobserved.id, choice));
+      }
+      settle();
+    };
+    return (
+      <Notice
+        icon={<BellIcon className="size-7.5" />}
+        title={ask.subject}
+        actions={
+          <>
+            <NoticeButton onClick={answer("AllCame")}>Yes</NoticeButton>
+            <NoticeButton onClick={answer("SomeMissing")}>Some are missing</NoticeButton>
+            <NoticeButton onClick={answer("NoneCame")}>No</NoticeButton>
+          </>
+        }
+        onClose={settle}
+      />
+    );
+  }
+
+  if (ask.kind === "FamilyChange") {
+    return (
+      <Notice
+        icon={<BellIcon className="size-7.5" />}
+        title={ask.subject}
+        actions={
+          <>
+            <NoticeButton onClick={settle}>OK</NoticeButton>
+            <NoticeButton
+              onClick={() => {
+                if (ask.app === "RemindersApp") void send({ type: "visit", destination: "Reminders" });
+                settle();
+              }}
+            >
+              Take it off
+            </NoticeButton>
+          </>
+        }
+        onClose={settle}
+      />
+    );
+  }
+
+  return (
+    <Notice
+      icon={<BellIcon className="size-7.5" />}
+      title={ask.subject}
+      actions={
+        <NoticeButton
+          onClick={() => {
+            void send({ type: "visit", destination: "VideoCalling" });
+            settle();
+          }}
+        >
+          Video call {helperName}
+        </NoticeButton>
+      }
+      onClose={settle}
+    />
+  );
+}
+
+// spec/app/notices.md, "Story: See what is waiting on me"
+function WaitingNoticeCard({ reminders }: { reminders?: Reminders }) {
   const { state, host } = useNotices();
+  const care = useCarePlatform();
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   if (state === undefined) return null;
   const waiting = waitingNotice(state);
+  const helperName = primaryHelperNameOf(care.circle);
+
   switch (waiting.tag) {
     case "NoWaiting":
-    case "AskWaiting":
       return null;
-    case "SusanAlertWaiting":
-      return <Banner icon={<CircleAlert aria-hidden size={30} strokeWidth={2.2} className="text-warn" />} title={susanAlertWords[waiting.line]} />;
-    case "OfflineWaiting":
-      return <OfflineBanner />;
-    case "SignInWaiting":
-      return <SignInBanner name={waiting.account} />;
+    case "SusanAlertWaiting": {
+      const text = susanAlertWords(waiting.line, helperName);
+      if (text === "") return null;
+      return <Notice icon={alert} tone="error" title={text} />;
+    }
+    case "OfflineWaiting": {
+      const key = `offline:${state.online}`;
+      if (dismissedKey === key) return null;
+      return <OfflineWaitingNotice onDismiss={() => setDismissedKey(key)} />;
+    }
+    case "SignInWaiting": {
+      const key = `signin:${waiting.account}`;
+      if (dismissedKey === key) return null;
+      return <SignInWaitingNotice name={waiting.account} onDismiss={() => setDismissedKey(key)} />;
+    }
     case "AppointmentWaiting": {
       const told = reminders?.(waiting.appointment);
+      const title = told ? (told.line ? `${told.title} · ${told.line}` : told.title) : waiting.appointment;
+      const dismiss = host((h) => h.reply(Reply.Dismiss({ reminder: waiting.appointment })));
       return (
-        <Banner icon={<span className="flex text-alert"><BellIcon className="size-7.5" /></span>} title={told?.title ?? waiting.appointment} line={told?.line}
-          actions={<>
-            {(told?.seeDetails ?? true) && <Button variant="prominent" size="compact" onClick={host((h) => h.reply(Reply.SeeDetails({ reminder: waiting.appointment })))}>See details</Button>}
-            <Button variant="plain" size="compact" disabled={!(told?.dismiss ?? true)} onClick={host((h) => h.reply(Reply.Dismiss({ reminder: waiting.appointment })))}>Later</Button>
-          </>} />
+        <Notice
+          icon={<BellIcon className="size-7.5" />}
+          title={title}
+          actions={
+            <>
+              {(told?.seeDetails ?? true) && (
+                <NoticeButton onClick={host((h) => h.reply(Reply.SeeDetails({ reminder: waiting.appointment })))}>
+                  See details
+                </NoticeButton>
+              )}
+              <NoticeButton disabled={!(told?.dismiss ?? true)} onClick={dismiss}>
+                Later
+              </NoticeButton>
+            </>
+          }
+          onClose={(told?.dismiss ?? true) ? dismiss : undefined}
+        />
       );
     }
+    case "AskWaiting":
+      return <AskWaitingNotice ask={waiting.ask} />;
     default: {
       const _exhaustive: never = waiting;
       return _exhaustive;
     }
   }
+}
+
+export function Notices({ keyboard, reminders }: { keyboard: number; reminders?: Reminders }) {
+  const { state } = useNotices();
+  if (state === undefined) return null;
+  const toast = state.shown.at(0);
+  if (toast !== undefined) {
+    return (
+      <OverPage key={toast.id} className={cn(place, "group-has-[[data-window-notice]]/notices:hidden")} style={{ bottom: keyboard + 24 }}>
+        <NoticeCard toast={toast} />
+      </OverPage>
+    );
+  }
+  const waiting = waitingNotice(state);
+  if (waiting.tag === "NoWaiting") return null;
+  return (
+    <OverPage key={waiting.tag} className={cn(place, "group-has-[[data-window-notice]]/notices:hidden")} style={{ bottom: keyboard + 24 }}>
+      <WaitingNoticeCard reminders={reminders} />
+    </OverPage>
+  );
 }

@@ -1,10 +1,12 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"
 import { personOf } from "@repo/shared";
-import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge, StopSafeZonePill } from "@repo/ui";
-import { HeadphoneOff, Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
-import { useState } from "react";
+import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
+import { Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
+import { useCallback, useState } from "react";
 import { type CarePlatformSnapshot, isRemoteStopPillVisible } from "./carePlatform.vibe";
-import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
+import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { OverPage } from "./PageLayer.tsx";
+import { type Covered, useCarePlatform, useCarePlatformActions, useCareSurface, useWorkspaceActions } from "./useApp.ts";
 
 function personLabel(snapshot: CarePlatformSnapshot, id: string): string {
   if (id === "graceHelp") return "Grace Help";
@@ -33,12 +35,46 @@ function LiveCallStage({
   onOpenInvite: () => void;
 }) {
   const { run } = useCarePlatformActions();
-  const { remote } = snapshot;
+  const { remote, livekit } = snapshot;
   const micMuted = remote.micOff.includes("senior");
   const camOff = remote.camOff.includes("senior");
   const sharing = isRemoteStopPillVisible(remote.sharePhase);
   const shareViewers = remote.joined.filter((id) => id !== "senior" && (remote.seeScreen.includes(id) || id === "graceHelp"));
   const graceHelpInCall = remote.joined.includes("graceHelp");
+
+  const bindSelfVideo = useCallback((el: HTMLVideoElement | null) => {
+    if (!el || camOff) return;
+    const mediaDevices = navigator.mediaDevices;
+    if (typeof mediaDevices?.getUserMedia !== "function") return;
+    let active = true;
+    let attached: MediaStream | null = null;
+    void mediaDevices.getUserMedia({ video: true, audio: !micMuted }).then((stream) => {
+      if (!active) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      attached = stream;
+      el.srcObject = stream;
+      const playPromise = el.play();
+      if (playPromise !== undefined) void playPromise.catch(() => undefined);
+    }, () => undefined);
+    return () => {
+      active = false;
+      el.srcObject = null;
+      if (attached) {
+        for (const track of attached.getTracks()) track.stop();
+      }
+    };
+  }, [camOff, micMuted]);
+
+  const bindRemoteMedia = useCallback((el: HTMLVideoElement | null) => {
+    if (!el || !livekit) return;
+    el.setAttribute("data-livekit-room", livekit.roomName);
+    el.setAttribute("data-livekit-url", livekit.url);
+    return () => {
+      el.srcObject = null;
+    };
+  }, [livekit]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -50,13 +86,41 @@ function LiveCallStage({
               {remote.joined.filter((id) => id !== "senior").map((id) => personLabel(snapshot, id)).join(", ") || activeWithName}
             </PageHeading>
           </div>
-          {sharing ? (
-            <StopSafeZonePill
-              kind="stop-sharing"
-              countdown={remote.sharePhase === "ShareCountdown" ? `${remote.countdownLeft}s` : undefined}
-              onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
-            />
-          ) : null}
+          {livekit ? <SignalBadge tone="info" size="sm">Encrypted video</SignalBadge> : null}
+        </div>
+
+        {micMuted ? (
+          <Alert variant="info">
+            {activeWithName} can’t hear you while your microphone is muted.
+          </Alert>
+        ) : null}
+
+        <div className="relative overflow-hidden rounded-row bg-card p-4 shadow-tile">
+          <video
+            ref={bindRemoteMedia}
+            autoPlay
+            playsInline
+            aria-label={`Video from ${activeWithName}`}
+            className="h-[260px] w-full rounded-row bg-surface-subtle object-cover"
+          />
+          <audio autoPlay aria-label={`Audio from ${activeWithName}`} />
+          <div className="absolute right-6 bottom-6 w-[160px] overflow-hidden rounded-row border border-border bg-card shadow-tile">
+            {camOff ? (
+              <div className="flex h-[108px] flex-col items-center justify-center gap-1 p-2 text-center">
+                <VideoOff size={22} className="text-muted-foreground" aria-hidden />
+                <span className="text-caption font-semibold text-muted-foreground">Camera off</span>
+              </div>
+            ) : (
+              <video
+                ref={bindSelfVideo}
+                autoPlay
+                muted
+                playsInline
+                aria-label="Your camera preview"
+                className="h-[108px] w-full bg-surface-subtle object-cover"
+              />
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
@@ -65,8 +129,8 @@ function LiveCallStage({
             const muted = remote.micOff.includes(id);
             const videoDisabled = remote.camOff.includes(id);
             return (
-              <Panel key={id} variant="white" className="flex flex-col items-center gap-3 py-6 text-center">
-                <Avatar name={name} size={72} />
+              <Panel key={id} variant="white" className="flex flex-col items-center gap-3 py-5 text-center">
+                <Avatar name={name} size={64} />
                 <div className="text-body-lg font-bold text-foreground">{name}</div>
                 <div className="flex flex-wrap justify-center gap-2">
                   {muted ? <SignalBadge tone="neutral" size="sm">Muted</SignalBadge> : null}
@@ -85,10 +149,10 @@ function LiveCallStage({
                 title={`${personLabel(snapshot, person)} wants to join`}
                 trailing={
                   <div className="flex gap-2">
-                    <Button variant="prominent" size="compact" onClick={() => void run((care) => care.inviteToCall(person))}>
+                    <Button variant="tinted" size="pill" onClick={() => void run((care) => care.inviteToCall(person))}>
                       Let in
                     </Button>
-                    <Button variant="tinted" size="compact" onClick={() => void run((care) => care.turnDownJoin(person))}>
+                    <Button variant="plain" size="pill" onClick={() => void run((care) => care.turnDownJoin(person))}>
                       Not now
                     </Button>
                   </div>
@@ -99,11 +163,23 @@ function LiveCallStage({
         ) : null}
 
         <div className="flex flex-wrap items-center gap-3 pt-2">
-          <Button variant={micMuted ? "prominent" : "tinted"} size="pill" onClick={() => void run((care) => care.setCallMic(micMuted))}>
+          <Button
+            variant="tinted"
+            size="pill"
+            aria-pressed={micMuted}
+            className={micMuted ? "ring-2 ring-primary" : undefined}
+            onClick={() => void run((care) => care.setCallMic(micMuted))}
+          >
             {micMuted ? <MicOff size={22} aria-hidden /> : <Mic size={22} aria-hidden />}
             {micMuted ? "Unmute" : "Mute"}
           </Button>
-          <Button variant={camOff ? "prominent" : "tinted"} size="pill" onClick={() => void run((care) => care.setCallCamera(camOff))}>
+          <Button
+            variant="tinted"
+            size="pill"
+            aria-pressed={camOff}
+            className={camOff ? "ring-2 ring-primary" : undefined}
+            onClick={() => void run((care) => care.setCallCamera(camOff))}
+          >
             {camOff ? <VideoOff size={22} aria-hidden /> : <Video size={22} aria-hidden />}
             {camOff ? "Camera on" : "Camera off"}
           </Button>
@@ -135,9 +211,7 @@ function LiveCallStage({
 }
 
 export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => void }) {
-  const snapshot = useCarePlatform();
-  const { run } = useCarePlatformActions();
-  const online = useWorkspaceSelector(selectOnline);
+  const { snapshot, run, online } = useCareSurface();
   const [inviteOpen, setInviteOpen] = useState(false);
 
   const { remote } = snapshot;
@@ -156,11 +230,7 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
       onClose={onClose}
     >
       <div className="flex flex-col gap-5 pb-6">
-        {!online && (
-          <Alert variant="caution" icon={<HeadphoneOff size={24} aria-hidden />}>
-            Video calls need the internet.
-          </Alert>
-        )}
+        <OfflineSurfaceBanner line="Video calls need the internet." />
 
         {snapshot.lastNotice ? <Alert variant="caution">{snapshot.lastNotice}</Alert> : null}
 
@@ -174,9 +244,6 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
               <PageText tone="secondary">Your camera will turn on as soon as they answer.</PageText>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
-              <Button variant="prominent" size="pill" onClick={() => void run((care) => care.connectCurrentCall())}>
-                Answer preview
-              </Button>
               <Button variant="destructive" size="pill" onClick={() => void run((care) => care.cancelCall())}>
                 <PhoneOff size={22} aria-hidden />
                 Cancel call
@@ -209,7 +276,7 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
               </Panel>
             ) : null}
 
-            {!remote.configured ? (
+            {!remote.configured || callable.length === 0 ? (
               <EmptyState title="Video calling isn’t set up yet">
                 <PageText tone="secondary">Ask a family member to pair the Companion app so you can tap their face to call.</PageText>
               </EmptyState>
@@ -226,7 +293,7 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
                         <div className="text-body text-muted-foreground">{accessCaption(snapshot, id)}</div>
                         {missed ? <SignalBadge tone="signal" size="sm">Missed call</SignalBadge> : null}
                       </div>
-                      <Button variant="prominent" size="pill" className="mt-auto w-full" disabled={!online} onClick={() => void run((care) => care.placeCall(id))}>
+                      <Button variant="tinted" size="pill" className="mt-auto w-full" disabled={!online} onClick={() => void run((care) => care.placeCall(id))}>
                         <Video size={22} aria-hidden />
                         Call {name}
                       </Button>
@@ -271,8 +338,8 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
                   subtitle={accessCaption(snapshot, id)}
                   trailing={
                     <Button
-                      variant="prominent"
-                      size="compact"
+                      variant="tinted"
+                      size="pill"
                       onClick={() => {
                         setInviteOpen(false);
                         void run((care) => care.inviteToCall(id));
@@ -298,32 +365,49 @@ export function IncomingCallOverlay() {
   const snapshot = useCarePlatform();
   const { run } = useCarePlatformActions();
   const { send } = useWorkspaceActions();
-  const { remote } = snapshot;
+  const { remote, circle } = snapshot;
   const incoming = remote.phase === "Ringing" && remote.caller !== "" && remote.caller !== "senior";
   const callerName = incoming ? personLabel(snapshot, remote.caller) : "";
+  const callerAccess = incoming ? personOf(circle, remote.caller).access : "CallOnly";
+  const canShare = callerAccess === "SeeScreen" || callerAccess === "HelpOnScreen";
+  const canHelp = callerAccess === "HelpOnScreen";
+
+  const accept = (mode: "talk" | "see" | "help") => {
+    void run((care) => care.answerCall(mode));
+    void send({ type: "visit", destination: "VideoCalling" });
+  };
+
   return (
-    <Dialog open={incoming} onOpenChange={() => {}}>
+    <Dialog open={incoming} onOpenChange={(next) => { if (!next) void run((care) => care.declineCall()); }}>
+      {incoming && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
       <DialogContent className="gap-5 text-center">
         <div className="flex flex-col items-center gap-3">
-          <Avatar name={callerName || "Family"} size={88} />
+          <Avatar name={callerName || "Family"} size={96} />
           <DialogTitle>{callerName}</DialogTitle>
-          <PageText tone="secondary">Video call</PageText>
+          <PageText tone="secondary">
+            {remote.quietHours ? "Video call · quiet hours" : "Video call"}
+          </PageText>
         </div>
-        <div className="mt-4 flex items-center justify-between gap-6">
-          <Button variant="destructive" size="pill" onClick={() => void run((care) => care.declineCall())}>
-            <PhoneOff size={22} aria-hidden />
-            Decline
-          </Button>
-          <Button
-            variant="prominent"
-            size="pill"
-            onClick={() => {
-              void run((care) => care.answerCall());
-              void send({ type: "visit", destination: "VideoCalling" });
-            }}
-          >
+        <div className="mt-2 flex flex-col gap-3">
+          <Button variant="prominent" size="pill" onClick={() => accept("talk")}>
             <Video size={22} aria-hidden />
-            Answer
+            Just talk
+          </Button>
+          {canShare ? (
+            <Button variant="tinted" size="pill" onClick={() => accept("see")}>
+              <MonitorUp size={22} aria-hidden />
+              Share my screen
+            </Button>
+          ) : null}
+          {canHelp ? (
+            <Button variant="tinted" size="pill" onClick={() => accept("help")}>
+              <MonitorUp size={22} aria-hidden />
+              Let {callerName} help
+            </Button>
+          ) : null}
+          <Button variant="tinted-warn" size="pill" onClick={() => void run((care) => care.declineCall())}>
+            <PhoneOff size={22} aria-hidden />
+            Not now
           </Button>
         </div>
       </DialogContent>

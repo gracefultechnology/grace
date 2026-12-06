@@ -1,11 +1,13 @@
 // spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
 import { type NonSamdGuardrailService, platformSentBy, type WellnessRhythmService } from "@repo/platform"
+import type { EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { RunCareEffect } from "./model.vibe"
 
 export function wellnessHandlers(
   wellness: WellnessRhythmService.Shape,
   nonSamd: NonSamdGuardrailService.Shape,
   morningMood: Ref.Ref<string | null>,
+  enclave: EnclaveSyncClient,
   run: RunCareEffect,
 ) {
   return {
@@ -22,6 +24,9 @@ export function wellnessHandlers(
         by: platformSentBy("GraceRuntime"),
       })
       try Ref.set(morningMood, mood)
+      if (enclave.configured) {
+        try enclave.postWellness({ action: "completeCheckIn", mood })
+      }
     }, "Morning check-in is paused right now"),
     snoozeMorningCheckIn: () => run(effect () => {
       const current = try wellness.state()
@@ -29,6 +34,9 @@ export function wellnessHandlers(
         try wellness.offerCheckIn(platformSentBy("ProactiveScheduler"))
       }
       try wellness.snoozeCheckIn(platformSentBy("SeniorParticipant"))
+      if (enclave.configured) {
+        try enclave.postWellness({ action: "snoozeCheckIn" })
+      }
     }, "Morning check-in cannot be snoozed right now"),
   }
 }

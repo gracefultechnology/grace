@@ -1,13 +1,15 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Email it to someone else opens a draft without sending it"
 import type { Accepted, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { apply, type admits as fileAdmits, type Files, type Event, type SavedFile, enabled, fileAt, initial, step, validCatalog, type ValidCatalog } from "../gen/app__files.effect.vibe"
+import { apply, type admits as fileAdmits, type Files, type Event, type SavedFile, enabled, fileAt, initial, photos as libraryPhotos, step, validCatalog, type ValidCatalog } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
 import { Mail } from "./mail.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
 import { completion, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, filesAccount, accountRefreshes, Preview, savedFile, type Origin } from "./files.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
+import { cancelFileSpeech, speakFileText } from "./filesPlugin.ts"
 
 const importId = fileId
 const libraryOnScreen = (surface: string) => surface === "Photos" || surface === "Documents"
@@ -16,7 +18,7 @@ schema AttachmentImport { id?: importId }
 type Closed = { kind: "out" | "signedOut" | "opening" | "unavailable" | "unsupported" }
 type Ready = {
   kind: "ready"; owner: string; findAuthority?: string; importer: boolean; lease: string; model: Files; thumbs: Readonly<Record<string, string>>
-  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; attachmentImport?: string; image?: string; busy: boolean; issue: boolean
+  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; attachmentImport?: string; image?: string; readingId?: string; busy: boolean; issue: boolean
 }
 export type FileSnapshot = Closed | Ready
 export const canImport = (ready: Ready) => ready.importer && !ready.busy && ready.model.loaded && ready.model.pending === "NoFileOperation" && ready.model.selected === ""
@@ -24,7 +26,12 @@ export type FileHome = { photos: { src: string; alt: string }[]; document?: { na
 type Command =
   | { kind: "open"; id: string }
   | { kind: "deletePhoto"; id: string; lease: string; generation: number }
+  | { kind: "undoDelete" }
   | { kind: "sharePhoto"; id: string; lease: string; generation: number }
+  | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string; name: string; fileKind: "photo" | "document" }
+  | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" }
+  | { kind: "readAloud"; id: string; text: string }
+  | { kind: "stopReading" }
   | { kind: "tab"; tab: "Photos" | "Documents" }
   | { kind: "photo" | "page"; direction: -1 | 1 }
   | { kind: "search"; query: string }
@@ -223,11 +230,186 @@ effect function watchAttachmentImports(
   }))
 }
 
+type AdvanceFile = <E extends Event>(ready: Ready, event: E, by: (typeof fileAdmits)[E["type"]][number]) => { ready: Ready; out: ReturnType<typeof step>["out"] }!FilesRejected
+
+function createSlideshowAndShareOps(
+  port: FileStorage.Shape["port"],
+  latest: SubscriptionRef.SubscriptionRef<FileSnapshot>,
+  serial: Semaphore.Semaphore,
+  scope: Scope.Scope,
+  careOption: Option.Option<CarePlatform.Shape>,
+  advance: AdvanceFile,
+  keep: (ready: Ready) => void!FilesRejected,
+  exposeCatalog: (ready: Ready) => void!FilesRejected,
+) {
+  let slideshowFiber: Fiber.Fiber<void, never> | undefined
+
+  effect function stopSlideshowFiber() {
+    const running = slideshowFiber
+    slideshowFiber = undefined
+    if (running !== undefined) try Fiber.interrupt(running)
+  }
+
+  effect function cancelSpeech() {
+    Effect.try(() => { cancelFileSpeech() }) catch () => undefined
+  }
+
+  effect function startSlideshow(ready: Ready) {
+    let target = ready
+    if (target.model.selected !== "") {
+      target = (try advance({ ...target, image: undefined, issue: false }, { type: "backToFiles" }, "FileUser")).ready
+    }
+    if (target.model.tab !== "Photos") {
+      target = (try advance(target, { type: "openFiles", owner: target.lease, tab: "Photos" }, "FileUser")).ready
+    }
+    if (libraryPhotos(target.model).length === 0) return false
+    const { ready: started } = try advance(target, { type: "startSlideshow" }, "FileUser")
+    const firstSlide = libraryPhotos(started.model)[started.model.slide]
+    const firstImage = firstSlide ? (fileImage(port, started.lease, firstSlide.id, 0, false) catch () => started.thumbs[firstSlide.id]) : undefined
+    try keep({ ...started, image: firstImage, issue: false })
+    try stopSlideshowFiber()
+    const startedLease = started.lease
+    slideshowFiber = try fork.in(scope) Effect.ignore(effect {
+      while (true) {
+        try Effect.sleep("6 seconds")
+        const stillRunning = try serial.withPermit(effect {
+          const cur = try SubscriptionRef.get(latest)
+          if (cur.kind !== "ready" || cur.lease !== startedLease || !cur.model.slideshow) return false
+          const { ready: stepped } = advance(cur, { type: "nextSlide" }, "FileHost") catch () => ({ ready: cur })
+          if (!stepped.model.slideshow) return false
+          const nextPhoto = libraryPhotos(stepped.model)[stepped.model.slide]
+          const nextImage = nextPhoto ? (fileImage(port, stepped.lease, nextPhoto.id, 0, false) catch () => stepped.thumbs[nextPhoto.id]) : undefined
+          keep({ ...stepped, image: nextImage, issue: false }) catch () => undefined
+          return true
+        })
+        if (!stillRunning) return
+      }
+    })
+    return true
+  }
+
+  effect function stopSlideshow(ready: Ready) {
+    try stopSlideshowFiber()
+    if (!ready.model.slideshow) return true
+    try advance({ ...ready, image: undefined, issue: false }, { type: "stopSlideshow" }, "FileUser")
+    return true
+  }
+
+  effect function undoDelete(ready: Ready) {
+    if (!enabled(ready.model, { type: "undoDelete" }, "FileUser")) return false
+    const { ready: restoring } = try advance({ ...ready, busy: true }, { type: "undoDelete" }, "FileUser")
+    const { ready: after } = try advance({ ...restoring, busy: false }, {
+      type: "writeResult",
+      fileReceipt: {
+        owner: ready.lease,
+        generation: restoring.model.generation,
+        id: restoring.model.pendingId,
+        succeeded: true,
+        evidence: "device-undo",
+      },
+    }, "FileStore")
+    try exposeCatalog(after)
+    return true
+  }
+
+  effect function sendToFamily(ready: Ready, command: Extract<Command, { kind: "sendToFamily" }>) {
+    if (ready.lease !== command.lease || !enabled(ready.model, { type: "sendToFamily", id: command.id, generation: command.generation, member: command.member }, "FileUser")) {
+      return false
+    }
+    const { ready: sending } = try advance({ ...ready, busy: true }, {
+      type: "sendToFamily",
+      id: command.id,
+      generation: command.generation,
+      member: command.member,
+    }, "FileUser")
+    let succeeded = false
+    if (Option.isSome(careOption)) {
+      const afterShare = try careOption.value.shareMediaWithFamily({
+        kind: command.fileKind,
+        id: command.id,
+        name: command.name,
+        recipientId: command.member,
+      })
+      succeeded = afterShare.lastNotice === null
+    }
+    try advance({ ...sending, busy: false }, {
+      type: "familyReceived",
+      familyReceipt: {
+        owner: ready.lease,
+        generation: sending.model.generation,
+        id: command.id,
+        member: command.member,
+        succeeded,
+        evidence: succeeded ? "enclave-delivery" : "",
+      },
+    }, "FileHost")
+    return succeeded
+  }
+
+  return { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, undoDelete, sendToFamily }
+}
+
+effect function watchFileLibraryStreams(
+  account: AccountBridge | undefined,
+  port: FileStorage.Shape["port"],
+  desk: Workspaces.Shape,
+  setup: Setup.Shape,
+  latest: SubscriptionRef.SubscriptionRef<FileSnapshot>,
+  home: SubscriptionRef.SubscriptionRef<FileHome | undefined>,
+  serial: Semaphore.Semaphore,
+  keep: (ready: Ready) => void!FilesRejected,
+  openLibrary: () => void!!,
+  stopSlideshowFiber: () => void!!,
+  cancelSpeech: () => void!!,
+  setLastTab: (tab: Files["tab"]) => void,
+) {
+  if (port?.addListener) try watchAttachmentImports(port, latest, serial, keep)
+
+  const filesVisible = Stream.changes(Stream.map(desk.changes, (w) => libraryOnScreen(w.device.surface) && w.device.readiness === "Ready"))
+  const accountOwner = Stream.changes(Stream.map(setup.changes, (acct) => filesAccount(acct.graceAccount) ?? ""))
+  const contexts = Stream.changesWith(
+    Stream.zipLatest(filesVisible, accountOwner),
+    ([aVisible, aOwner], [bVisible, bOwner]) => aVisible === bVisible && aOwner === bOwner
+  )
+  let lastOwner: string | undefined
+  try fork.scoped Stream.runForEach(Stream.merge(Stream.map(contexts, () => false), Stream.map(accountRefreshes(account), () => true)), effect (renew) => {
+    const w = try desk.get()
+    const owner = filesAccount((try setup.get()).graceAccount)
+    const visible = libraryOnScreen(w.device.surface) && w.device.readiness === "Ready"
+    const prior = try SubscriptionRef.get(latest)
+    if (owner !== lastOwner || !owner) setLastTab(initial.tab)
+    else if (prior.kind === "ready") setLastTab(prior.model.tab)
+    if (renew || owner !== lastOwner || !owner) try SubscriptionRef.set(home, undefined)
+    lastOwner = owner
+    if (!visible) {
+      try stopSlideshowFiber()
+      try cancelSpeech()
+    }
+    if (prior.kind === "ready" && port) tryPromise(() => port.close({ lease: prior.lease })) catch () => undefined
+    try SubscriptionRef.set(latest, { kind: !visible ? "out" : !owner ? "signedOut" : !port ? "unsupported" : "opening" })
+    if (visible && owner && port) try fork.scoped serial.withPermit(openLibrary())
+  })
+
+  effect function previewHome(owner: string) {
+    if (!port) return
+    const next = try readHomePreview(port, owner)
+    const w = try desk.get()
+    if (next === undefined || w.device.surface !== "Home" || filesAccount((try setup.get()).graceAccount) !== owner) return
+    try SubscriptionRef.set(home, next)
+  }
+
+  const homeVisible = Stream.changes(Stream.map(desk.changes, (w) => w.device.surface === "Home" && w.device.readiness === "Ready"))
+  try fork.scoped Stream.runForEach(Stream.zipLatest(homeVisible, accountOwner), effect ([shown, owner]) => {
+    if (shown && owner && port) try fork.scoped previewHome(owner)
+  })
+}
+
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
   const { port } = try FileStorage
   const desk = try Workspaces
   const setup = try Setup
   const mail = try Effect.serviceOption(Mail)
+  const careOption = try Effect.serviceOption(CarePlatform)
   const latest = try SubscriptionRef.make<FileSnapshot>({ kind: "out" })
   const home = try SubscriptionRef.make<FileHome | undefined>(undefined)
   const serial = try Semaphore.make(1)
@@ -338,7 +520,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       tryPromise(() => port.close(opened)) catch () => undefined
       return
     }
-    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, attachmentImport, busy: false, issue: false }
+    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, attachmentImport, readingId: undefined, busy: false, issue: false }
     try SubscriptionRef.set(latest, ready)
     load(ready) catch effect () => {
       if (try admitted()) try SubscriptionRef.set(latest, { kind: "unavailable" })
@@ -361,6 +543,9 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     return true
   }
 
+  const { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, undoDelete, sendToFamily } =
+    createSlideshowAndShareOps(port, latest, serial, scope, careOption, advance, keep, exposeCatalog)
+
   effect function run(command: Command) {
     if (command.kind === "account") {
       try desk.send({ type: "chooseSettingsPage", page: "AccountSettings" }, sentBy("Person"))
@@ -382,8 +567,35 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
         }
         try load(current)
         return true
-      case "deletePhoto": return try deletePhoto(current, command)
+      case "deletePhoto":
+        try stopSlideshowFiber()
+        try cancelSpeech()
+        return try deletePhoto(current, command)
+      case "undoDelete":
+        return try undoDelete(current)
       case "sharePhoto": return try sharePhoto(current, command)
+      case "sendToFamily": return try sendToFamily(current, command)
+      case "startSlideshow": return try startSlideshow(current)
+      case "stopSlideshow": return try stopSlideshow(current)
+      case "nextSlide": {
+        if (!current.model.slideshow) return false
+        const { ready: stepped } = try advance(current, { type: "nextSlide" }, "FileHost")
+        const nextPhoto = libraryPhotos(stepped.model)[stepped.model.slide]
+        const nextImage = nextPhoto ? (fileImage(port, stepped.lease, nextPhoto.id, 0, false) catch () => stepped.thumbs[nextPhoto.id]) : undefined
+        try keep({ ...stepped, image: nextImage, issue: false })
+        return true
+      }
+      case "readAloud": {
+        try cancelSpeech()
+        Effect.try(() => { speakFileText(command.text) }) catch () => undefined
+        try keep({ ...current, readingId: command.id })
+        return true
+      }
+      case "stopReading": {
+        try cancelSpeech()
+        try keep({ ...current, readingId: undefined })
+        return true
+      }
       case "confirmAttachment": return try importOwner(current, { kind: "confirmAttachment", request: command.request })
       case "cancelAttachment":
         if (command.request !== current.attachmentImport || !port?.cancelAttachmentImport) return false
@@ -393,10 +605,14 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "capture": return try importOwner(current, { kind: "capture" })
       case "pick": return try importOwner(current, command)
       case "tab":
-        try advance(current, { type: "openFiles", owner: current.lease, tab: command.tab }, "FileUser")
+        try stopSlideshowFiber()
+        try cancelSpeech()
+        try advance({ ...current, readingId: undefined }, { type: "openFiles", owner: current.lease, tab: command.tab }, "FileUser")
         return true
       case "back":
-        try advance({ ...current, image: undefined, issue: false }, { type: "backToFiles" }, "FileUser")
+        try stopSlideshowFiber()
+        try cancelSpeech()
+        try advance({ ...current, image: undefined, readingId: undefined, issue: false }, { type: "backToFiles" }, "FileUser")
         return true
       case "open":
       case "photo":
@@ -436,41 +652,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     })
   }
 
-  if (port?.addListener) try watchAttachmentImports(port, latest, serial, keep)
-
-  const filesVisible = Stream.changes(Stream.map(desk.changes, (w) => libraryOnScreen(w.device.surface) && w.device.readiness === "Ready"))
-  const accountOwner = Stream.changes(Stream.map(setup.changes, (account) => filesAccount(account.graceAccount) ?? ""))
-  const contexts = Stream.changesWith(
-    Stream.zipLatest(filesVisible, accountOwner),
-    ([aVisible, aOwner], [bVisible, bOwner]) => aVisible === bVisible && aOwner === bOwner
-  )
-  let lastOwner: string | undefined
-  try fork.scoped Stream.runForEach(Stream.merge(Stream.map(contexts, () => false), Stream.map(accountRefreshes(account), () => true)), effect (renew) => {
-    const w = try desk.get()
-    const owner = filesAccount((try setup.get()).graceAccount)
-    const visible = libraryOnScreen(w.device.surface) && w.device.readiness === "Ready"
-    const prior = try SubscriptionRef.get(latest)
-    if (owner !== lastOwner || !owner) lastTab = initial.tab
-    else if (prior.kind === "ready") lastTab = prior.model.tab
-    if (renew || owner !== lastOwner || !owner) try SubscriptionRef.set(home, undefined)
-    lastOwner = owner
-    if (prior.kind === "ready" && port) tryPromise(() => port.close({ lease: prior.lease })) catch () => undefined
-    try SubscriptionRef.set(latest, { kind: !visible ? "out" : !owner ? "signedOut" : !port ? "unsupported" : "opening" })
-    if (visible && owner && port) try fork.scoped serial.withPermit(openLibrary())
-  })
-
-  effect function previewHome(owner: string) {
-    if (!port) return
-    const next = try readHomePreview(port, owner)
-    const w = try desk.get()
-    if (next === undefined || w.device.surface !== "Home" || filesAccount((try setup.get()).graceAccount) !== owner) return
-    try SubscriptionRef.set(home, next)
-  }
-
-  const homeVisible = Stream.changes(Stream.map(desk.changes, (w) => w.device.surface === "Home" && w.device.readiness === "Ready"))
-  try fork.scoped Stream.runForEach(Stream.zipLatest(homeVisible, accountOwner), effect ([shown, owner]) => {
-    if (shown && owner && port) try fork.scoped previewHome(owner)
-  })
+  try watchFileLibraryStreams(account, port, desk, setup, latest, home, serial, keep, openLibrary, stopSlideshowFiber, cancelSpeech, (next) => { lastTab = next })
   return {
     changes: SubscriptionRef.changes(latest),
     home: SubscriptionRef.changes(home),

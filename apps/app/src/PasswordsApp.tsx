@@ -84,13 +84,13 @@ function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: Open
           </div>
           <Button variant="tinted" size="pill" onClick={() => act({ kind: "Edit", id: entry.id, revision: entry.revision })}>Edit</Button>
           <Dialog key={entry.id}>
-            <DialogTrigger asChild><Button variant="tinted" size="pill">Delete</Button></DialogTrigger>
+            <DialogTrigger asChild><Button variant="tinted-warn" size="pill">Delete</Button></DialogTrigger>
             <DialogContent>
               <DialogTitle>Delete this saved password?</DialogTitle>
               <p className="text-body">This will remove {entry.label} from Passwords.</p>
               <DialogActions>
                 <DialogClose asChild><Button variant="tinted" size="pill">Cancel</Button></DialogClose>
-                <DialogClose asChild><Button variant="tinted" size="pill" onClick={() => act({ kind: "Delete", id: entry.id, revision: entry.revision })}>Delete saved password</Button></DialogClose>
+                <DialogClose asChild><Button variant="tinted-warn" size="pill" onClick={() => act({ kind: "Delete", id: entry.id, revision: entry.revision })}>Delete saved password</Button></DialogClose>
               </DialogActions>
             </DialogContent>
           </Dialog>
@@ -142,7 +142,7 @@ export function PasswordsApp() {
   }, [can, send]);
 
   return (
-    <div className="flex flex-col gap-5 p-6">
+    <div className="flex flex-col gap-5">
       {(!vault || vault.tag === "ClosedPasswords" || vault.tag === "CheckingVault") && <p role="status" className="text-body">Checking Passwords…</p>}
       {vault?.tag === "UnavailableVault" && (
         <EmptyState title={vaultMessage[vault.reason]}>

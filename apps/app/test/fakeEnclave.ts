@@ -5,11 +5,14 @@ export type FakeEnclaveRequest = {
   readonly path: string;
   readonly method: string;
   readonly body: string;
+  readonly authorization: string | null;
 };
 
 export function fakeEnclave(
   answer: (request: FakeEnclaveRequest, count: number) => number | Promise<number> = () => 200,
+  options: { readonly sessionToken?: string } = {},
 ) {
+  const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
   const requests: FakeEnclaveRequest[] = [];
   let auditSeq = 0;
   const fetcher: EnclaveFetcher = async (input, init) => {
@@ -18,9 +21,14 @@ export function fakeEnclave(
     const path = parsed?.pathname ?? rawUrl;
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? init.body : "";
-    const entry: FakeEnclaveRequest = { path, method, body };
+    const headers = new Headers(init?.headers);
+    const authorization = headers.get("Authorization");
+    const entry: FakeEnclaveRequest = { path, method, body, authorization };
     const count = requests.push(entry);
     const status = await answer(entry, count);
+    if (status < 200 || status >= 300) {
+      return Response.json({ error: "enclave_refused" }, { status });
+    }
     if (path === "/api/product/enclave/health") {
       return Response.json({ status: "ok", zoneMode: "Zone1Baa", enclaveHostZone: "Zone1" }, { status });
     }
@@ -28,11 +36,116 @@ export function fakeEnclave(
       auditSeq += 1;
       return Response.json({ ok: true, auditSeq }, { status });
     }
+    if (path === "/api/product/enclave/calling") {
+      auditSeq += 1;
+      return Response.json(
+        {
+          ok: true,
+          householdId: 1,
+          auditSeq,
+          livekit: {
+            url: "wss://livekit.grace.test",
+            roomName: "grace-household-1",
+            token: "lk_test_token_1",
+          },
+        },
+        { status },
+      );
+    }
+    if (path === "/api/product/enclave/concierge/rides") {
+      auditSeq += 1;
+      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      if (parsedBody.action === "bookRide" || method === "GET") {
+        return Response.json(
+          {
+            ok: true,
+            householdId: 1,
+            auditSeq,
+            tripRef: `trip-${str(parsedBody.id, "1")}`,
+            driver: { firstName: "Elena", carModel: "Blue Honda CR-V", plate: "8AB-209", etaMin: 5 },
+          },
+          { status },
+        );
+      }
+      return Response.json({ ok: true, householdId: 1, auditSeq }, { status });
+    }
+    if (path === "/api/product/enclave/concierge/grocery") {
+      auditSeq += 1;
+      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      return Response.json(
+        {
+          ok: true,
+          householdId: 1,
+          auditSeq,
+          orderRef: `rcpt-${str(parsedBody.id, "1")}`,
+          receiptRef: `rcpt-${str(parsedBody.id, "1")}`,
+          windowEnd: 180,
+        },
+        { status },
+      );
+    }
+    if (path === "/api/product/enclave/concierge/medications") {
+      auditSeq += 1;
+      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      if (parsedBody.action === "requestPharmacyRefill") {
+        return Response.json(
+          {
+            ok: true,
+            householdId: 1,
+            auditSeq,
+            observedCopay: 1000,
+            confirmationRef: `rx-${str(parsedBody.medId, "med")}`,
+          },
+          { status },
+        );
+      }
+      return Response.json(
+        {
+          ok: true,
+          householdId: 1,
+          auditSeq,
+          label: {
+            genericName: "Lisinopril",
+            labelSummary: "Take once daily as directed on your pharmacy label.",
+            storageGuidance: "Store at room temperature away from moisture.",
+          },
+        },
+        { status },
+      );
+    }
+    if (path === "/api/product/enclave/concierge/home-services") {
+      auditSeq += 1;
+      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      if (parsedBody.action === "releaseAddressAndDispatch") {
+        return Response.json(
+          {
+            ok: true,
+            householdId: 1,
+            auditSeq,
+            agreed: true,
+            evidenceRef: `book-${str(parsedBody.jobId, "job")}`,
+          },
+          { status },
+        );
+      }
+      if (parsedBody.action === "cancelService") {
+        return Response.json({ ok: true, householdId: 1, auditSeq, confirmed: true }, { status });
+      }
+      return Response.json({ ok: true, householdId: 1, auditSeq, candidates: [] }, { status });
+    }
+    if (path === "/api/product/enclave/concierge/voice") {
+      auditSeq += 1;
+      return Response.json(
+        { ok: true, householdId: 1, auditSeq, callRef: `voice-${auditSeq}`, poolDid: "+18005550100" },
+        { status },
+      );
+    }
     if (path.startsWith("/api/product/enclave/")) {
       auditSeq += 1;
       return Response.json({ ok: true, householdId: 1, auditSeq }, { status });
     }
     return Response.json({ ok: true }, { status });
   };
-  return { requests, client: createEnclaveClient("https://enclave.grace.test", fetcher) };
+  const token = options.sessionToken ?? "test-enclave-session-token";
+  return { requests, client: createEnclaveClient("https://enclave.grace.test", fetcher, token) };
 }

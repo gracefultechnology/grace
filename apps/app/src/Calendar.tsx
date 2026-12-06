@@ -12,7 +12,30 @@ import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
 import { adding, CalendarNews, dayOf, editingPlan, hour, instant, midnight, minutesOf, navigation, shownDays, timeLabel } from "./calendar.vibe";
 import { calendarGrid, emptyMonth, emptyWeek, formatLongDate, formatRelative, shortDay, shortMonthDay } from "./calendarDisplay.ts";
 import { createDayStarts } from "./calendarWindow.vibe";
-import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
+import { primaryHelperNameOf } from "./carePlatform.vibe";
+import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useCarePlatformActions, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
+
+const GETTING_THERE_STORAGE_KEY = "grace.calendar.gettingThere";
+
+function isGettingThere(value: unknown): value is GettingThere {
+  return value === "NotChosen" || value === "CarService" || value === "FamilyDrives" || value === "OnMyOwn";
+}
+
+function loadGettingThereChoices(): Readonly<Record<string, GettingThere>> {
+  try {
+    const raw = localStorage.getItem(GETTING_THERE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const loaded: Record<string, GettingThere> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (isGettingThere(value)) loaded[key] = value;
+    }
+    return loaded;
+  } catch {
+    return {};
+  }
+}
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 
@@ -91,7 +114,20 @@ type ShownProps = Covered & {
 function Shown({ registry, canAccount, sendAccount, pending, views, now, ...props }: ShownProps) {
   const { workspace, can, send, guide: graceGuide } = useWorkspace();
   const care = useCarePlatform();
-  const [gettingChoice, setGettingChoice] = useState<Readonly<Record<string, GettingThere>>>({});
+  const careActions = useCarePlatformActions();
+  const [gettingChoice, setGettingChoice] = useState<Readonly<Record<string, GettingThere>>>(loadGettingThereChoices);
+  const helperName = primaryHelperNameOf(care.circle);
+  const chooseGettingThere = (occurrenceId: string, next: GettingThere) => {
+    setGettingChoice((prev) => {
+      const updated = { ...prev, [occurrenceId]: next };
+      try {
+        localStorage.setItem(GETTING_THERE_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        return updated;
+      }
+      return updated;
+    });
+  };
   const recoveredDrafts = useRecoveredCalendarDrafts();
   const note = useCalendarNote();
   const actions = useCalendarActions();
@@ -159,9 +195,25 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     const needsRide = chosenWay === "NotChosen" || chosenWay === "CarService";
     const gettingOptions: readonly { value: GettingThere; label: string }[] = [
       { value: "CarService", label: "Car service" },
-      { value: "FamilyDrives", label: "Susan drives" },
+      { value: "FamilyDrives", label: `${helperName} drives` },
       { value: "OnMyOwn", label: "I’ll get there myself" },
     ];
+    const baseDeleteDescription = d.recurrence === "Once"
+      ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.`
+      : `It repeats ${repeats[d.recurrence].toLowerCase()}.`;
+    const deleteDescription = linkedRide
+      ? `${baseDeleteDescription} You also have a ride booked for this appointment — cancel it in Rides separately if you no longer need it.`
+      : baseDeleteDescription;
+    const goToRides = can({ type: "visit", destination: "Rides" }) ? () => {
+      const offsetMin = Math.round((d.startAt - now) / 60_000);
+      const whenMin = care.rides.clock + Math.max(20, offsetMin);
+      void careActions.run((c) => c.setRideBookingDraft({
+        destination: d.location || d.title,
+        calendarRef: id,
+        purpose: "MedicalAppointment",
+        whenMin,
+      })).then(() => send({ type: "visit", destination: "Rides" }));
+    } : undefined;
     return (
       <>
         <CalendarApp {...emptyBrowsing} {...closeProps} view="detail" onBack={offer(open, { type: "backToCalendar" })}
@@ -177,21 +229,27 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
                 </div>
                 {!linkedRide ? (
                   <>
-                    <div className="flex flex-wrap gap-2.5">
-                      {gettingOptions.map((opt) => (
-                        <Button
-                          key={opt.value}
-                          variant={chosenWay === opt.value ? "prominent" : "tinted"}
-                          size="compact"
-                          onClick={() => setGettingChoice((prev) => ({ ...prev, [id]: opt.value }))}
-                        >
-                          {opt.label}
-                        </Button>
-                      ))}
+                    <div className="flex flex-wrap gap-2.5" role="radiogroup" aria-label="Getting there">
+                      {gettingOptions.map((opt) => {
+                        const selected = chosenWay === opt.value;
+                        return (
+                          <Button
+                            key={opt.value}
+                            role="radio"
+                            aria-checked={selected}
+                            variant="tinted"
+                            size="pill"
+                            className={selected ? "ring-2 ring-primary" : undefined}
+                            onClick={() => chooseGettingThere(id, opt.value)}
+                          >
+                            {opt.label}
+                          </Button>
+                        );
+                      })}
                     </div>
                     {needsRide ? (
                       <div>
-                        <Button variant="prominent" size="compact" onClick={fire({ type: "visit", destination: "Rides" })}>
+                        <Button variant="prominent" size="pill" onClick={goToRides}>
                           <Car size={20} aria-hidden />
                           Get a ride
                         </Button>
@@ -205,7 +263,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
             onEdit: actions && editingPlan(open.state, id) ? () => actions.edit(open.key, id) : undefined, onDelete: offer(open, { type: "requestDeletion" }),
           }} />
         <CalendarDeleteDialog open={deletion !== "NoDeletion"} title={`Delete ${d.title}?`}
-          description={d.recurrence === "Once" ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.` : `It repeats ${repeats[d.recurrence].toLowerCase()}.`}
+          description={deleteDescription}
           repeating={d.recurrence !== "Once"} pending={deletion === "DeletionPending"}
           error={deletion === "DeletionFailed" ? "This wasn’t deleted. Choose again to try again." : undefined}
           onOpenChange={(opened) => { if (!opened) offer(open, { type: "keepOccurrence" })?.(); }}

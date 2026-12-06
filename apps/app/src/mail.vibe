@@ -622,7 +622,7 @@ export const mailing = Layer.effect(Mail, effect {
       if (current.messageRef !== m.messageRef || !mayExportAttachments(current, [...refs]) || shelf.content(id, current.messageRef)?.version !== version) throw new AttachmentChanged()
       return try fetched(shelf, mail, id, file, version)
     }, `${account.provider}:${account.address}/${m.messageRef}`, version, { from: held?.from ?? "", subject: held?.subject ?? "" })
-    if (feedback === "FilesSaved") try show(noticeSource(id, m), chosen.length > 1 ? `${chosen.length} photos saved to Files` : "Saved to Files")
+    if (feedback === "FilesSaved") try show(noticeSource(id, m), chosen.length > 1 ? `${chosen.length} photos saved to Photos` : chosen.every((f) => f.kind === "Pdf") ? "Saved to Documents" : "Saved to Photos")
     if (feedback === "WriteFailed" || feedback === "CatalogFailed") post({ unsaved: new Set([...board.unsaved, ...ids]) })
   }
 

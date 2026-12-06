@@ -1,15 +1,9 @@
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "One sound at a time: a video pauses the radio, and the radio stays paused after it"
-import { Alert, AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
-import { Music as MusicIcon, Pause, Play, Radio, Square, WifiOff } from "lucide-react";
-import { useState } from "react";
-import { validStations, type Playback, type Station } from "../gen/app__music.ts";
-import { type Covered, selectOnline, useCarePlatform, useCarePlatformActions, useWorkspaceSelector } from "./useApp.ts";
-
-const extraStations: readonly Station[] = [
-  { id: "bbc-world", name: "World Service", genre: "news" },
-  { id: "calm-piano", name: "Calm Piano", genre: "instrumental" },
-  { id: "golden-era", name: "Golden Classics", genre: "classics" },
-];
+import { AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
+import { Music as MusicIcon, Pause, Play, Radio, RotateCcw, Square } from "lucide-react";
+import type { Playback } from "../gen/app__music.ts";
+import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { type Covered, useCareSurface } from "./useApp.ts";
 
 function playbackLine(playback: Playback, title: string): string {
   switch (playback) {
@@ -31,14 +25,11 @@ function playbackLine(playback: Playback, title: string): string {
 }
 
 export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) {
-  const snapshot = useCarePlatform();
-  const { run } = useCarePlatformActions();
-  const online = useWorkspaceSelector(selectOnline);
-  const [showMore, setShowMore] = useState(false);
-
+  const { snapshot, run, online, helperName } = useCareSurface();
   const { music } = snapshot;
   const activeStation = music.stations.find((s) => s.id === music.station);
   const isPlaying = music.playback === "Playing";
+  const isFailed = music.playback === "StreamFailed";
   const isPaused = music.playback === "Paused" || music.playback === "PausedForCall" || music.playback === "PausedForVideo";
   const canResume = isPaused && !music.inCall && !music.videoPlaying && online;
 
@@ -51,11 +42,7 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
       onClose={onClose}
     >
       <div className="flex flex-col gap-5 pb-6">
-        {!online ? (
-          <Alert variant="caution" icon={<WifiOff size={24} aria-hidden />}>
-            Radio needs the internet.
-          </Alert>
-        ) : null}
+        <OfflineSurfaceBanner line="Radio needs the internet." />
 
         {music.radioList === "CantReach" ? (
           <RetryNotice onRetry={() => void run((care) => care.tryRadioListAgain())}>
@@ -76,9 +63,14 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
 
           <div className="flex flex-wrap items-center gap-3">
             {isPlaying ? (
-              <Button variant="tinted" size="pill" onClick={() => void run((care) => care.pauseMusic())}>
+              <Button variant="prominent" size="pill" onClick={() => void run((care) => care.pauseMusic())}>
                 <Pause size={22} aria-hidden />
                 Pause
+              </Button>
+            ) : isFailed && activeStation ? (
+              <Button variant="prominent" size="pill" disabled={!online || music.inCall} onClick={() => void run((care) => care.playMusic(activeStation.id))}>
+                <RotateCcw size={22} aria-hidden />
+                Try again
               </Button>
             ) : canResume ? (
               <Button variant="prominent" size="pill" onClick={() => void run((care) => care.resumeMusic())}>
@@ -101,11 +93,9 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
         </Panel>
 
         <section aria-label="Stations" className="flex flex-col gap-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <PageHeading level="title">Stations</PageHeading>
-            <Button variant="tinted" size="compact" onClick={() => setShowMore((prev) => !prev)}>
-              {showMore ? "Hide more stations" : "More stations"}
-            </Button>
+            <PageText tone="secondary">Chosen by {helperName} in the Companion app.</PageText>
           </div>
           {music.stations.length === 0 ? (
             <EmptyState title="No stations available" />
@@ -123,8 +113,9 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
                       {current && isPlaying ? <SignalBadge tone="ok" size="sm">Playing</SignalBadge> : null}
                     </div>
                     <Button
-                      variant={current && isPlaying ? "tinted" : "prominent"}
-                      size="compact"
+                      variant="tinted"
+                      size="pill"
+                      className={current && isPlaying ? "ring-2 ring-primary" : undefined}
                       disabled={!online || music.radioList !== "Reached" || music.inCall}
                       onClick={() => void run((care) => (current && isPlaying ? care.pauseMusic() : care.playMusic(station.id)))}
                     >
@@ -137,35 +128,6 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
             </div>
           )}
         </section>
-
-        {showMore ? (
-          <section aria-label="More stations" className="flex flex-col gap-3">
-            <PageHeading level="section">More stations</PageHeading>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {extraStations.map((station) => {
-                const alreadyAdded = music.stations.some((s) => s.id === station.id);
-                const nextStations = [...music.stations, station];
-                const canAdd = !alreadyAdded && validStations(nextStations);
-                return (
-                  <Panel key={station.id} className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-body font-bold text-foreground">{station.name}</div>
-                      <div className="text-detail text-muted-foreground capitalize">{station.genre}</div>
-                    </div>
-                    <Button
-                      variant="tinted"
-                      size="compact"
-                      disabled={!canAdd}
-                      onClick={() => void run((care) => care.chooseStations(nextStations))}
-                    >
-                      {alreadyAdded ? "Added" : "Add"}
-                    </Button>
-                  </Panel>
-                );
-              })}
-            </div>
-          </section>
-        ) : null}
       </div>
     </AppWindow>
   );
