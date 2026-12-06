@@ -69,6 +69,12 @@ function CompanionTabBarConnected({
 
 function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab }) {
   const [activeTab, setActiveTab] = useState<CompanionTab>(initialTab);
+  const [callMinimized, setCallMinimized] = useState(false);
+
+  const handleSelectTab = (tab: CompanionTab) => {
+    setActiveTab(tab);
+    setCallMinimized(true);
+  };
 
   return (
     <div
@@ -77,10 +83,10 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
     >
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
         <main className="flex flex-1 flex-col gap-4 scroll-pb-32 px-4 pt-6 pb-36">
-          <CallOverlay />
+          <CallOverlay minimized={callMinimized} onMinimizedChange={setCallMinimized} />
           <Suspense fallback={tabLoadingFallback}>
             {activeTab === "HomeTab" ? (
-              <TodayTab onOpenCalendar={() => setActiveTab("CalendarTab")} />
+              <TodayTab onOpenCalendar={() => handleSelectTab("CalendarTab")} />
             ) : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
             {activeTab === "PeopleTab" ? <VaultCircleTab /> : null}
@@ -88,7 +94,7 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
         </main>
       </div>
 
-      <CompanionTabBarConnected activeTab={activeTab} onSelectTab={setActiveTab} />
+      <CompanionTabBarConnected activeTab={activeTab} onSelectTab={handleSelectTab} />
     </div>
   );
 }

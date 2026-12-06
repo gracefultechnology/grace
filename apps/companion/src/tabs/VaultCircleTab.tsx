@@ -1,21 +1,21 @@
 // spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
 import {
   Alert,
+  Avatar,
   Button,
   Input,
   Label,
-  SegmentedControl,
   SignalBadge,
-  type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { Camera, Fingerprint, Lock, Send, Smartphone, Trash2 } from "lucide-react";
+import { ArrowLeft, Camera, ChevronRight, Fingerprint, Lock, Send, Smartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { CompanionPairing } from "../../gen/companion.ts";
 import { vaultGateOpen } from "../../gen/companion__vaultManager.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
-import { areaConnected, memberIdForRole } from "../companionTypes.ts";
+import { areaConnected, memberIdForRole, type CoSignTarget } from "../companionTypes.ts";
 import { NotConnected } from "../NotConnected.tsx";
+import { CoSignSheet } from "../sheets/CoSignSheet.tsx";
 import { PairingFlow } from "../sheets/PairingFlow.tsx";
 import { SendMediaSheet } from "../sheets/SendMediaSheet.tsx";
 import {
@@ -27,8 +27,10 @@ import {
   useVaultManagerSelector,
 } from "../useCompanion.ts";
 import { ActivitySection } from "./ActivitySection.tsx";
+import { BenefitsSection } from "./BenefitsSection.tsx";
 import { CircleSection } from "./CircleSection.tsx";
 import { DocumentsSection } from "./DocumentsSection.tsx";
+import { ExternalSyncSection } from "./ExternalSyncSection.tsx";
 import { NotificationsSection } from "./NotificationsSection.tsx";
 import { ServicesSettingsSection } from "./ServicesSettingsSection.tsx";
 
@@ -47,6 +49,7 @@ export function VaultCircleTab() {
   const [subPage, setSubPage] = useState<PeopleSubPage>("her-page");
   const [sendOpen, setSendOpen] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
+  const [coSignTarget, setCoSignTarget] = useState<CoSignTarget | null>(null);
   const [callsHerDraft, setCallsHerDraft] = useState("");
   const [myPhotoDraft, setMyPhotoDraft] = useState("");
 
@@ -58,29 +61,17 @@ export function VaultCircleTab() {
         <NotConnected />
         {error ? <Alert variant="caution">{error}</Alert> : null}
 
-        <section aria-label="Unlock her things" className="flex flex-col gap-4 rounded-card border border-border bg-card p-6 shadow-float">
-          <h2 className="m-0 text-body font-bold text-foreground">Her things</h2>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="prominent"
-              size="md"
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={() => void run((shell) => shell.unlockVault())}
-            >
-              <Fingerprint aria-hidden size={18} />
-              Unlock with Face ID
-            </Button>
-            <Button
-              variant="outline"
-              size="md"
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={() => setPairingOpen(true)}
-            >
-              <Smartphone aria-hidden size={18} />
-              Join a circle
-            </Button>
-          </div>
-        </section>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="prominent"
+            size="md"
+            className="min-h-12 rounded-full text-control font-bold"
+            onClick={() => setPairingOpen(true)}
+          >
+            <Smartphone aria-hidden size={18} />
+            Join a circle
+          </Button>
+        </div>
 
         <PairingFlow open={pairingOpen} onOpenChange={setPairingOpen} />
       </div>
@@ -88,11 +79,8 @@ export function VaultCircleTab() {
   }
 
   const herPageLabel = seniorLabel ? `${seniorLabel}'s page` : "Her page";
-  const subPageOptions: SegmentedOption[] = [
-    { value: "her-page", label: herPageLabel },
-    { value: "my-page", label: "My page" },
-  ];
   const me = session.kind === "Connected" ? personOf(circle, memberIdForRole(session.role)) : undefined;
+  const myPhotoSrc = me?.photo.tag === "PhotoRef" && me.photo.hash.startsWith("http") ? me.photo.hash : undefined;
   const nameChoices = ["Mom", personOf(circle, "senior").name, "Grandma"].filter(
     (value, index, all) => value !== "" && all.indexOf(value) === index,
   );
@@ -101,18 +89,26 @@ export function VaultCircleTab() {
     <div data-companion-tab="vault-circle" className="flex flex-col gap-4">
       {error ? <Alert variant="caution">{error}</Alert> : null}
 
-      <SegmentedControl
-        aria-label="People view"
-        size="sm"
-        value={subPage}
-        onValueChange={(next) => {
-          if (next === "her-page" || next === "my-page") setSubPage(next);
-        }}
-        options={subPageOptions}
-      />
-
       {subPage === "her-page" ? (
         <div className="flex flex-col gap-4">
+          <button
+            type="button"
+            aria-label="You — My page"
+            onClick={() => setSubPage("my-page")}
+            className="flex min-h-16 w-full cursor-pointer items-center justify-between gap-3 rounded-card border border-border bg-card px-5 py-3 text-left shadow-float"
+          >
+            <div className="flex items-center gap-3">
+              <Avatar name={me?.name || "You"} src={myPhotoSrc} size={44} />
+              <div className="flex flex-col gap-0.5">
+                <span className="text-body font-bold text-foreground">You</span>
+                <span className="text-detail text-muted-foreground">
+                  My page · services, notifications, calendar sync &amp; this phone
+                </span>
+              </div>
+            </div>
+            <ChevronRight aria-hidden size={18} className="text-muted-foreground" />
+          </button>
+
           <CircleSection seniorLabel={seniorLabel} />
 
           <section aria-label="Her things" className="flex flex-col gap-4 rounded-card border border-border bg-card p-5 shadow-float">
@@ -159,12 +155,26 @@ export function VaultCircleTab() {
                 Unlock with Face ID
               </Button>
             )}
-          </section>
 
-          <ActivitySection />
+            <BenefitsSection seniorLabel={seniorLabel} onOpenCoSign={setCoSignTarget} />
+            <ActivitySection />
+          </section>
         </div>
       ) : (
         <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 rounded-full"
+              onClick={() => setSubPage("her-page")}
+            >
+              <ArrowLeft aria-hidden size={15} />
+              {herPageLabel}
+            </Button>
+            <span className="text-control font-bold text-foreground">My page</span>
+          </div>
+
           <section aria-label="What my phone calls her" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
             <h2 className="m-0 text-body font-bold text-foreground">What my phone calls her</h2>
             <div className="flex flex-wrap gap-2">
@@ -214,6 +224,17 @@ export function VaultCircleTab() {
                 {me?.photo.tag === "PhotoRef" ? "Saved" : "Not added"}
               </SignalBadge>
             </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="md"
+                className="min-h-12 rounded-full"
+                onClick={() => void run((shell) => shell.pickCallingPhoto())}
+              >
+                <Camera aria-hidden size={16} />
+                Choose photo
+              </Button>
+            </div>
             <div className="flex flex-wrap items-end gap-2">
               <div className="flex flex-1 flex-col gap-1">
                 <Label htmlFor="my-photo-ref">Calling photo</Label>
@@ -243,6 +264,7 @@ export function VaultCircleTab() {
           </section>
 
           <ServicesSettingsSection seniorLabel={seniorLabel} />
+          <ExternalSyncSection />
           <NotificationsSection />
 
           <section aria-label="This phone" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
@@ -279,6 +301,7 @@ export function VaultCircleTab() {
 
       <SendMediaSheet open={sendOpen} onOpenChange={setSendOpen} />
       <PairingFlow open={pairingOpen} onOpenChange={setPairingOpen} />
+      <CoSignSheet target={coSignTarget} onClose={() => setCoSignTarget(null)} />
     </div>
   );
 }

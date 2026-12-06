@@ -181,6 +181,24 @@ pure def lawMarketingSpamAlwaysRefused(n: CompanionNotifications, eventId: str, 
   not(canSendAlertPush(n, eventId, MarketingPromo, atMin, alertNumber, by))
 ```
 
+### Quiet hours updates run through a checked GraceAlerts native call
+
+Changing quiet hours invokes the checked `GraceAlerts.setQuietHours` bridge call and drives `setQuietHours` as `CompanionUser`.
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+
+pure val alertsSetQuietHours: NativeCall = {
+  plugin: "GraceAlerts",
+  method: "setQuietHours",
+  does: "setQuietHours",
+  as: senderName(CompanionUser),
+  platforms: Set(Ios, Android, Web),
+  permissions: Set(Push),
+  machine: reflected
+}
+```
+
 ### Ride and delivery updates push only when the caregiver turned them on, and missed-reminder pushes only while they are on
 
 My page's Notifications list has two switches: **Missed reminders**, on at first, and **Ride and delivery updates**, off at first. With ride and delivery updates off, those updates show only on Home's Now card. Problems at home, her calls and her asks always come through and have no switch.

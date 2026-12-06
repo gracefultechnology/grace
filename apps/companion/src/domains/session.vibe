@@ -1,31 +1,59 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+import type { Sender } from "../../gen/_machine.ts"
+import { sessionSender } from "../actors.auth.vibe"
 import {
   NOT_CONNECTED,
   areaConnected,
-  roleIn,
   type CaregiverRole,
   type HouseholdArea,
   type HouseholdSession,
 } from "../companionTypes.ts"
-import type { Sender } from "../../gen/_machine.ts"
-import { sentBy } from "../actors.auth.vibe"
-import { NativePluginUnavailable } from "../nativePlugins.ts"
+import { createReactiveStore } from "./reactiveStore.ts"
 
 export error ActionRefused { reason: string }
-error CompanionBridgeError { plugin: string; reason: string }
 
 export service CompanionSession {
   static readonly key = "@repo/companion/CompanionSession"
-  readonly current: HouseholdSession
+  get(): HouseholdSession!!
+  set(next: HouseholdSession): void!!
+  readonly snapshot: () => HouseholdSession
+  readonly subscribe: (listener: () => void) => () => void
+  readonly changes: Stream.Stream<HouseholdSession>
+}
+
+export service HouseholdResetter {
+  static readonly key = "@repo/companion/HouseholdResetter"
+  wipeAll(): void!!
+}
+
+export function companionSessionLive(initial: HouseholdSession = { kind: "NotConnected" }) {
+  return Layer.effect(
+    CompanionSession,
+    effect {
+      const ref = try SubscriptionRef.make<HouseholdSession>(initial)
+      const mirror = createReactiveStore<HouseholdSession>(initial)
+      return {
+        get: () => SubscriptionRef.get(ref),
+        effect set(next: HouseholdSession) {
+          try SubscriptionRef.set(ref, next)
+          try sync(() => mirror.set(next))
+        },
+        snapshot: mirror.get,
+        subscribe: mirror.subscribe,
+        changes: SubscriptionRef.changes(ref),
+      }
+    },
+  )
 }
 
 export effect function actorFor<R extends CaregiverRole>(
-  session: HouseholdSession,
+  sessionSvc: CompanionSession.Shape,
   area: HouseholdArea,
   allowed: readonly R[],
 ): Sender<R>!ActionRefused {
-  const role = roleIn(session, area, allowed)
-  if (role !== undefined) return sentBy(role)
+  const session = try sessionSvc.get()
+  const sender = sessionSender(session, area, allowed)
+  if (sender !== undefined) return sender
   throw new ActionRefused({
     reason: areaConnected(session, area) ? "Your role in this household can't do that." : NOT_CONNECTED,
   })
@@ -33,17 +61,4 @@ export effect function actorFor<R extends CaregiverRole>(
 
 export effect function ensureAllowed(allowed: boolean, reason: string): void!ActionRefused {
   if (!allowed) throw new ActionRefused({ reason })
-}
-
-export function bridgeCall<A>(plugin: string, run: () => Promise<A>) {
-  return tryPromise({
-    try: run,
-    catch: (cause) =>
-      new CompanionBridgeError({
-        plugin,
-        reason: cause instanceof NativePluginUnavailable
-          ? "This isn't available on this device."
-          : cause instanceof Error ? cause.message : String(cause),
-      }),
-  })
 }

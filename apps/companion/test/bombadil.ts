@@ -1,10 +1,34 @@
-// spec/companion/index.md, "The companion app exposes three primary tabs on distinct routes"; spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"; spec/companion/index.md, "Stop ink colours only the Stop sharing pill, and every control colours itself by a named token role"; spec/companion/index.md, "The join page names who invited and lists, in words, exactly the access she chose"; spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"; spec/companion/todayDigest.md, "The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"
+// spec/companion/index.md, "The companion app exposes three primary tabs on distinct routes"; spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"; spec/companion/index.md, "Stop ink colours only the Stop sharing pill, and every control colours itself by a named token role"; spec/companion/index.md, "The join page names who invited and lists, in words, exactly the access she chose"; spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"; spec/companion/todayDigest.md, "The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
 import { always } from "@antithesishq/bombadil";
 import { extract } from "@antithesishq/bombadil/browser";
 
 export * from "@antithesishq/bombadil/browser/defaults";
 
 const EXPECTED_ROUTES = ["home", "calendar", "people"];
+const SECRET_LEAK_PATTERN = /eliza_session_|Bearer\s+[A-Za-z0-9._-]{8,}|\bsk-[A-Za-z0-9_-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+const LOCK_SCREEN_PHI_PATTERN = /\b(?:Lisinopril|Metformin|Atorvastatin|Warfarin|Insulin|SSN|\d{3}-\d{2}-\d{4}|\$\d+(?:\.\d{2})?|clinical diagnosis|MMSE|MoCA)\b/i;
+
+function isVisible(node: Element): boolean {
+  if (node.closest('[aria-hidden="true"], [inert]') !== null) return false;
+  const computed = getComputedStyle(node);
+  return computed.display !== "none" && computed.visibility !== "hidden" && node.getClientRects().length > 0;
+}
+
+function buttonLabelText(doc: Document, btn: HTMLButtonElement): string {
+  const direct = btn.getAttribute("aria-label")?.trim() || btn.getAttribute("title")?.trim();
+  if (direct) return direct;
+  const refIds = btn.getAttribute("aria-labelledby")?.trim();
+  if (refIds) {
+    const joined = refIds
+      .split(/\s+/)
+      .map((ref) => doc.getElementById(ref)?.textContent?.trim() ?? "")
+      .filter(Boolean)
+      .join(" ");
+    if (joined) return joined;
+  }
+  const fromLabels = btn.labels ? Array.from(btn.labels, (l) => l.textContent?.trim() ?? "").filter(Boolean).join(" ") : "";
+  return fromLabels || (btn.textContent?.trim() ?? "");
+}
 
 const threeTabsDistinct = extract(({ document }) => {
   const buttons = Array.from(
@@ -53,6 +77,49 @@ const carePlanOnlyOnHerPage = extract(({ document }) => {
   return sections.every((section) => section.dataset.carePlanSection === "her-page" && section.closest("[data-companion-tab='vault-circle']") !== null);
 });
 
+const domHasNoSecretTokens = extract(({ document }) =>
+  !SECRET_LEAK_PATTERN.test(document.body.textContent ?? ""),
+);
+
+const visibleButtonsAllLabeled = extract(({ document }) =>
+  Array.from(document.querySelectorAll("button"))
+    .filter(isVisible)
+    .every((button) => buttonLabelText(document, button) !== ""),
+);
+
+const noStartupErrorShown = extract(({ document }) =>
+  !(document.body.textContent ?? "").includes("Grace Companion couldn’t start. Try again."),
+);
+
+const noGraceChatComposer = extract(({ document }) => {
+  if (document.querySelector('section[aria-label="Grace"], textarea[aria-label="Message to Grace"]')) return false;
+  return !Array.from(document.querySelectorAll("button"))
+    .filter(isVisible)
+    .some((button) => /\bAsk Grace\b/i.test(buttonLabelText(document, button)));
+});
+
+const singleTabRendered = extract(({ document }) => {
+  const tabs = Array.from(document.querySelectorAll("[data-companion-tab]")).filter(isVisible);
+  return tabs.length <= 1;
+});
+
+const lockScreenPreviewZeroPhi = extract(({ document }) => {
+  const previews = Array.from(document.querySelectorAll<HTMLElement>('[data-lock-screen-preview="true"]'));
+  return previews.every((el) => !LOCK_SCREEN_PHI_PATTERN.test(el.textContent ?? ""));
+});
+
+const vaultSwitchesHiddenWhileLocked = extract(({ document }) => {
+  const peopleRoot = document.querySelector<HTMLElement>("[data-companion-tab='vault-circle']");
+  if (!peopleRoot) return true;
+  const unlocked = (peopleRoot.textContent ?? "").includes("Unlocked");
+  if (unlocked) return true;
+  const docSwitches = Array.from(peopleRoot.querySelectorAll<HTMLElement>('[role="checkbox"], input[type="checkbox"]')).filter((el) => {
+    const label = el.getAttribute("aria-label") ?? "";
+    return label === "Family can see it" || label.startsWith("Grace can use it to help");
+  });
+  return docSwitches.length === 0;
+});
+
 export const threeTabsHaveDistinctRoutes = always(() => threeTabsDistinct.current);
 export const herNameIsNeverAFixedWord = always(() => namesHerWithoutAFixedWord.current);
 export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveToSafeZone.current);
@@ -60,3 +127,10 @@ export const todayDigestNeverShowsDiagnosticScores = always(() => todayHasZeroDi
 export const peopleTabNeverShowsPasswords = always(() => peopleTabShowsNoPasswords.current);
 export const joinNeverSaysWhenYouNeedHelp = always(() => joinPageNeverSaysWhenYouNeedHelp.current);
 export const carePlanAppearsOnlyOnHerPage = always(() => carePlanOnlyOnHerPage.current);
+export const noSecretTokenLeakInDom = always(() => domHasNoSecretTokens.current);
+export const allVisibleButtonsLabeled = always(() => visibleButtonsAllLabeled.current);
+export const noBootFailure = always(() => noStartupErrorShown.current);
+export const noGraceChatEntryOnCompanion = always(() => noGraceChatComposer.current);
+export const singleActiveCompanionTab = always(() => singleTabRendered.current);
+export const lockScreenAndPushZeroPhi = always(() => lockScreenPreviewZeroPhi.current);
+export const vaultSwitchesLockedWhenAttestationFails = always(() => vaultSwitchesHiddenWhileLocked.current);

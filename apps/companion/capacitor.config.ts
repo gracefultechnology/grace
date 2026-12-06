@@ -7,11 +7,9 @@ const config: CapacitorConfig = {
   webDir: "dist",
   loggingBehavior: "none",
   plugins: {
-    GraceVoip: {
+    GraceCall: {
       callKitEnabled: true,
       pushKitIncomingCallsOnly: true,
-    },
-    GraceRtc: {
       viewerOnly: true,
       accessibilityService: false,
       mediaProjection: false,
@@ -20,12 +18,8 @@ const config: CapacitorConfig = {
       requireBiometric: true,
       requireDeviceAttestation: true,
     },
-    GraceScanner: {
-      quarantineSecrets: true,
-    },
     GraceAlerts: {
       zeroPhiLockScreen: true,
-      criticalAlertsSosOnly: true,
     },
   },
 };

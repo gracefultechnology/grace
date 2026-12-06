@@ -76,6 +76,28 @@ pure val bookedEvidenceValues = Set("", "pro-confirm-1")
 pure val approvedValues = Set(true, false)
 ```
 
+### Bills and benefits applications follow their own guardrail and benefits records on the co-sign sheet
+
+Bills awaiting Susan's OK read from the household [bill-pay guardrails](../concierge/billPayGuardrails.md) record, and benefits applications read from the household [benefits](../shared/benefits.md) record. Neither keeps a separate local list on the Companion.
+
+```quint
+import billPayGuardrails as BP from "../concierge/billPayGuardrails"
+import benefits as BEN from "../shared/benefits"
+
+pure def billSheetOf(b: BP::BillPayPolicy): SheetStatus =
+  if (b.phase == BP::AwaitingCaregiverCoSign) NeedsYourOk
+  else if (b.phase == BP::BillReadyToDispatch) (if (b.serverRecord.channel == BP::OnlinePortal) WaitingForHerTap else Sending)
+  else if (b.phase == BP::BillDispatched) Sending
+  else if (b.phase == BP::BillConfirmed and b.serverRecord.confirmationRef != "") Booked
+  else NoSheet
+
+pure def applicationSheetOf(k: BEN::BenefitCase): SheetStatus =
+  if (k.phase == BEN::Ready) NeedsYourOk
+  else if (k.phase == BEN::AtAgency) WaitingForHerTap
+  else if (k.phase == BEN::Submitted or k.phase == BEN::Approved) Ordered
+  else NoSheet
+```
+
 ### Approve sends a ride or a hire, but only reopens the last button for her on a store's or an agency's page
 
 Susan's Approve is the submitting tap for what Grace sends herself, a ride or a hire. For an order or an application whose last button is on a store's or agency's page, Approve only lets her tap Check out or Go to the agency site there, on her tablet; her tablet then says "Susan said yes. Tap Check out when you're ready." Approving an order never checks it out: the order stays in review, approved for that revision, until her own tap. Approve asks for Face ID when the total is above Susan's limit for that kind, from the spending limits on My page, and never at or below it.

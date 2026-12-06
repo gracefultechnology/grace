@@ -18,7 +18,7 @@ import {
   type HerService,
   type SpendingLimits,
 } from "../../gen/companion__servicesHub.ts";
-import type { Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
+import type { Deliveries, SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.ts";
 import type { Services } from "../../gen/concierge__homeServices.ts";
 import type { Mobility, RideProvider, RiderPhone, Rides } from "../../gen/concierge__ridePlanning.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
@@ -30,20 +30,13 @@ import {
   useRidesSelector,
   useServicesSelector,
   useSession,
+  useUiMetaState,
 } from "../useCompanion.ts";
 
 const selectRides = (rides: Rides) => rides;
 const selectDeliveries = (deliveries: Deliveries) => deliveries;
 const selectServices = (services: Services) => services;
 const selectCircle = (circle: CareCircle) => circle;
-
-const SERVICE_ROWS: readonly { readonly key: HerService; readonly label: string }[] = [
-  { key: "RideService", label: "Ride service" },
-  { key: "StoresAndPharmacy", label: "Stores and pharmacy" },
-  { key: "UsualGroceries", label: "Usual groceries" },
-  { key: "HomeServicesRow", label: "Services (People you trust)" },
-  { key: "BenefitsAccess", label: "Benefits access" },
-];
 
 const RIDE_PROVIDER_OPTIONS: SegmentedOption[] = [
   { value: "UberHealth", label: "Uber Health" },
@@ -61,21 +54,46 @@ const MOBILITY_OPTIONS: SegmentedOption[] = [
   { value: "DoorThroughDoor", label: "Door-to-door" },
 ];
 
+const SUBSTITUTION_OPTIONS: SegmentedOption[] = [
+  { value: "PickSimilar", label: "Pick similar" },
+  { value: "AskCaregiver", label: "Ask me" },
+  { value: "SkipAndRefund", label: "Skip & refund" },
+];
+
+function parseNonNegativeCents(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return Math.round(parsed * 100);
+}
+
 function ServiceSetupControls({
+  rides,
   deliveries,
   services,
   run,
 }: {
+  readonly rides: Rides;
   readonly deliveries: Deliveries;
   readonly services: Services;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
-  const [rideProvider, setRideProvider] = useState<RideProvider>("UberHealth");
-  const [riderPhone, setRiderPhone] = useState<RiderPhone>("MobilePhone");
-  const [mobility, setMobility] = useState<Mobility>("Standard");
+  const [rideProviderDraft, setRideProviderDraft] = useState<RideProvider | null>(null);
+  const [riderPhoneDraft, setRiderPhoneDraft] = useState<RiderPhone | null>(null);
+  const [mobilityDraft, setMobilityDraft] = useState<Mobility | null>(null);
   const [stapleName, setStapleName] = useState("");
+  const [stapleDays, setStapleDays] = useState("7");
   const [homeAddress, setHomeAddress] = useState("");
   const [trustedPro, setTrustedPro] = useState("");
+
+  const rideProvider: RideProvider =
+    rideProviderDraft ?? (rides.vendors.includes("LyftConcierge") ? "LyftConcierge" : "UberHealth");
+  const riderPhone: RiderPhone =
+    riderPhoneDraft ?? (rides.riderPhone === "Landline" ? "Landline" : "MobilePhone");
+  const mobility: Mobility = mobilityDraft ?? rides.mobility;
+  const parsedDays = Number(stapleDays.trim());
+  const validDays = Number.isInteger(parsedDays) && parsedDays > 0;
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
@@ -85,7 +103,7 @@ function ServiceSetupControls({
         size="sm"
         value={rideProvider}
         onValueChange={(next) => {
-          if (next === "UberHealth" || next === "LyftConcierge") setRideProvider(next);
+          if (next === "UberHealth" || next === "LyftConcierge") setRideProviderDraft(next);
         }}
         options={RIDE_PROVIDER_OPTIONS}
       />
@@ -94,7 +112,7 @@ function ServiceSetupControls({
         size="sm"
         value={riderPhone}
         onValueChange={(next) => {
-          if (next === "MobilePhone" || next === "Landline") setRiderPhone(next);
+          if (next === "MobilePhone" || next === "Landline") setRiderPhoneDraft(next);
         }}
         options={RIDER_PHONE_OPTIONS}
       />
@@ -103,7 +121,9 @@ function ServiceSetupControls({
         size="sm"
         value={mobility}
         onValueChange={(next) => {
-          if (next === "Standard" || next === "WheelchairAccessible" || next === "DoorThroughDoor") setMobility(next);
+          if (next === "Standard" || next === "WheelchairAccessible" || next === "DoorThroughDoor") {
+            setMobilityDraft(next);
+          }
         }}
         options={MOBILITY_OPTIONS}
       />
@@ -137,6 +157,22 @@ function ServiceSetupControls({
         </Button>
       </div>
 
+      <div className="flex flex-col gap-1.5">
+        <span className="text-detail font-bold text-foreground">If an item is out of stock</span>
+        <SegmentedControl
+          aria-label="Grocery substitution preference"
+          size="sm"
+          value={deliveries.substitution}
+          onValueChange={(next) => {
+            if (next === "PickSimilar" || next === "AskCaregiver" || next === "SkipAndRefund") {
+              const policy: SubstitutionPolicy = next;
+              void run((shell) => shell.setDeliverySubstitution(policy));
+            }
+          }}
+          options={SUBSTITUTION_OPTIONS}
+        />
+      </div>
+
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-1 flex-col gap-1">
           <Label htmlFor="staple-name">Usual grocery item</Label>
@@ -148,13 +184,24 @@ function ServiceSetupControls({
             className="h-12 text-detail"
           />
         </div>
+        <div className="flex w-24 flex-col gap-1">
+          <Label htmlFor="staple-days">Every days</Label>
+          <Input
+            id="staple-days"
+            type="number"
+            min={1}
+            value={stapleDays}
+            onChange={(event) => setStapleDays(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
         <Button
           variant="outline"
           size="md"
-          disabled={stapleName.trim() === ""}
+          disabled={stapleName.trim() === "" || !validDays}
           className="min-h-12 rounded-full"
           onClick={() => {
-            void run((shell) => shell.addGroceryStaple(stapleName, 7)).then((exit) => {
+            void run((shell) => shell.addGroceryStaple(stapleName, parsedDays)).then((exit) => {
               if (Exit.isSuccess(exit)) setStapleName("");
             });
           }}
@@ -231,14 +278,25 @@ function SpendingLimitsCard({
   readonly canEdit: boolean;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
-  const [ridesDollars, setRidesDollars] = useState(String(Math.round(limits.ridesCents / 100)));
-  const [deliveryDollars, setDeliveryDollars] = useState(String(Math.round(limits.deliveryCents / 100)));
-  const [servicesDollars, setServicesDollars] = useState(String(Math.round(limits.servicesCents / 100)));
-  const [askEveryTimeDraft, setAskEveryTimeDraft] = useState(limits.askEveryTime);
+  const [ridesDraft, setRidesDraft] = useState<string | null>(null);
+  const [deliveryDraft, setDeliveryDraft] = useState<string | null>(null);
+  const [servicesDraft, setServicesDraft] = useState<string | null>(null);
+  const [askEveryTimeOverride, setAskEveryTimeOverride] = useState<boolean | null>(null);
 
-  const parsedRidesCents = Math.max(0, Math.round(Number(ridesDollars) * 100));
-  const parsedDeliveryCents = Math.max(100, Math.round(Number(deliveryDollars) * 100));
-  const parsedServicesCents = Math.max(100, Math.round(Number(servicesDollars) * 100));
+  const ridesDollars = ridesDraft ?? String(Math.round(limits.ridesCents / 100));
+  const deliveryDollars = deliveryDraft ?? String(Math.round(limits.deliveryCents / 100));
+  const servicesDollars = servicesDraft ?? String(Math.round(limits.servicesCents / 100));
+  const askEveryTimeDraft = askEveryTimeOverride ?? limits.askEveryTime;
+
+  const parsedRidesCents = parseNonNegativeCents(ridesDollars);
+  const parsedDeliveryCents = parseNonNegativeCents(deliveryDollars);
+  const parsedServicesCents = parseNonNegativeCents(servicesDollars);
+  const limitsValid =
+    parsedRidesCents !== undefined &&
+    parsedDeliveryCents !== undefined &&
+    parsedDeliveryCents > 0 &&
+    parsedServicesCents !== undefined &&
+    parsedServicesCents > 0;
 
   return (
     <section
@@ -259,8 +317,9 @@ function SpendingLimitsCard({
               <Input
                 id="limit-rides"
                 type="number"
+                min={0}
                 value={ridesDollars}
-                onChange={(event) => setRidesDollars(event.currentTarget.value)}
+                onChange={(event) => setRidesDraft(event.currentTarget.value)}
                 className="h-12 text-detail"
               />
             </div>
@@ -269,8 +328,9 @@ function SpendingLimitsCard({
               <Input
                 id="limit-delivery"
                 type="number"
+                min={1}
                 value={deliveryDollars}
-                onChange={(event) => setDeliveryDollars(event.currentTarget.value)}
+                onChange={(event) => setDeliveryDraft(event.currentTarget.value)}
                 className="h-12 text-detail"
               />
             </div>
@@ -279,8 +339,9 @@ function SpendingLimitsCard({
               <Input
                 id="limit-services"
                 type="number"
+                min={1}
                 value={servicesDollars}
-                onChange={(event) => setServicesDollars(event.currentTarget.value)}
+                onChange={(event) => setServicesDraft(event.currentTarget.value)}
                 className="h-12 text-detail"
               />
             </div>
@@ -290,14 +351,16 @@ function SpendingLimitsCard({
             title="Ask me every time"
             subtitle="Require your OK for every ride, order, and hire"
             checked={askEveryTimeDraft}
-            onCheckedChange={(checked) => setAskEveryTimeDraft(checked)}
+            onCheckedChange={(checked) => setAskEveryTimeOverride(checked)}
           />
 
           <Button
             variant="prominent"
             size="md"
+            disabled={!limitsValid}
             className="min-h-12 self-start rounded-full text-control font-bold"
-            onClick={() =>
+            onClick={() => {
+              if (!limitsValid) return;
               void run((shell) =>
                 shell.updateSpendingLimits({
                   ridesCents: parsedRidesCents,
@@ -305,8 +368,15 @@ function SpendingLimitsCard({
                   servicesCents: parsedServicesCents,
                   askEveryTime: askEveryTimeDraft,
                 }),
-              )
-            }
+              ).then((exit) => {
+                if (Exit.isSuccess(exit)) {
+                  setRidesDraft(null);
+                  setDeliveryDraft(null);
+                  setServicesDraft(null);
+                  setAskEveryTimeOverride(null);
+                }
+              });
+            }}
           >
             Save spending limits
           </Button>
@@ -322,13 +392,23 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
   const deliveries = useDeliveriesSelector(selectDeliveries);
   const services = useServicesSelector(selectServices);
   const circle = useCareCircleSelector(selectCircle);
+  const uiMeta = useUiMetaState();
   const { error, run } = useActionFeedback();
 
   const limits = spendingLimits(rides, deliveries, services);
   const editor = roleIn(session, "services", EDITOR_ROLES);
-  const benefitsAccess =
-    session.kind === "Connected" ? personOf(circle, memberIdForRole(session.role)).benefitsAccess : false;
+  const me = session.kind === "Connected" ? personOf(circle, memberIdForRole(session.role)) : undefined;
+  const caregiverName = me?.name || "you";
+  const benefitsAccess = (me?.benefitsAccess ?? false) || uiMeta.benefitsConnected;
   const nameForHer = seniorLabel || "Her";
+
+  const serviceRows: readonly { readonly key: HerService; readonly label: string }[] = [
+    { key: "RideService", label: "Ride service" },
+    { key: "StoresAndPharmacy", label: "Stores and pharmacy" },
+    { key: "UsualGroceries", label: "Usual groceries" },
+    { key: "HomeServicesRow", label: `Services (People ${caregiverName} trusts)` },
+    { key: "BenefitsAccess", label: "Benefits access" },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -341,7 +421,7 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
         <h2 className="m-0 text-body font-bold text-foreground">{nameForHer}&rsquo;s services</h2>
 
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {SERVICE_ROWS.map((row) => {
+          {serviceRows.map((row) => {
             const connected = serviceConnected(row.key, rides, deliveries, services, benefitsAccess);
             return (
               <li
@@ -357,7 +437,9 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
           })}
         </ul>
 
-        {editor !== undefined ? <ServiceSetupControls deliveries={deliveries} services={services} run={run} /> : null}
+        {editor !== undefined ? (
+          <ServiceSetupControls rides={rides} deliveries={deliveries} services={services} run={run} />
+        ) : null}
       </section>
 
       <SpendingLimitsCard limits={limits} nameForHer={nameForHer} canEdit={editor !== undefined} run={run} />

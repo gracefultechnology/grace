@@ -1,8 +1,9 @@
 // spec/companion/vaultManager.md, "Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked"
 import { canSetDocumentSwitches, type Machine } from "../../gen/companion__vaultManager.effect.vibe"
-import { PRIMARY_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import { PRIMARY_ROLES } from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
 import { recordVaultManagerReceipt } from "../receipts.vibe"
-import { actorFor, ensureAllowed } from "./session.vibe"
+import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
 
 interface DocumentSwitchesInput {
   readonly docId: string
@@ -10,15 +11,36 @@ interface DocumentSwitchesInput {
   readonly graceCanUse: boolean
 }
 
-export function makeDocumentActions(session: HouseholdSession, vault: Machine.Shape) {
+export function makeDocumentActions(
+  sessionSvc: CompanionSession.Shape,
+  vault: Machine.Shape,
+  enclave: EnclaveClient.Shape,
+) {
   return {
     effect setDocumentSwitches(input: DocumentSwitchesInput) {
-      const by = try actorFor(session, "documents", PRIMARY_ROLES)
+      const by = try actorFor(sessionSvc, "documents", PRIMARY_ROLES)
       try ensureAllowed(
         canSetDocumentSwitches(try vault.get(), input.docId, input.familyCanSee, input.graceCanUse, by),
         "Unlock with Face ID to change who sees this document.",
       )
+      try enclave.syncDocumentSwitches({
+        action: "updateScopes",
+        documentId: input.docId,
+        visibilityScope: input.familyCanSee ? "SeniorAndCaregiver" : "CaregiverOnly",
+        allowAgentContext: input.graceCanUse,
+        allowExternalCall: input.graceCanUse,
+        highSensitivity: false,
+      })
       const proven = try vault.send({ type: "setDocumentSwitches", ...input }, by)
+      for (const eff of proven.out) {
+        if (eff.tag === "VaultAuditEmitted") {
+          try enclave.appendAudit({
+            category: "Vault",
+            resultKind: "AllowAudit",
+            actionCode: eff.eventKind,
+          })
+        }
+      }
       try recordVaultManagerReceipt("set-document-switches", proven)
     },
   }

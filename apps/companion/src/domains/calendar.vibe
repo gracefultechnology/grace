@@ -1,10 +1,15 @@
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
+import type { Accepted } from "../../gen/_machine.ts"
 import type { GettingThere, Recurrence, ReminderCategory } from "../../gen/app__calendar.effect.vibe"
 import {
   canConnectExternalSync,
+  canCreateReminder,
+  canCreateSharedEvent,
+  canDeleteSharedEvent,
   canSetGettingThere,
   canSetGraceTells,
   canSyncExternalItem,
+  type Event as SharedCalendarEvent,
   type EventKind,
   type ExternalProvider,
   type ExternalVisibility,
@@ -15,15 +20,18 @@ import {
   rideForEvent,
   type Machine as RidesMachine,
 } from "../../gen/concierge__ridePlanning.effect.vibe"
-import { EDITOR_ROLES, type HouseholdSession } from "../companionTypes.ts"
+import { EDITOR_ROLES, type CompanionUiMetaState } from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
 import { recordSharedCalendarReceipt } from "../receipts.vibe"
-import { actorFor, ensureAllowed } from "./session.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
+import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
 
 interface CreateCalendarEventInput {
   readonly kind: EventKind
   readonly title: string
   readonly place: string
   readonly graceTells: boolean
+  readonly whenMin?: number
   readonly way?: GettingThere
   readonly category?: ReminderCategory
   readonly repeats?: Recurrence
@@ -31,46 +39,76 @@ interface CreateCalendarEventInput {
 }
 
 export function makeCalendarActions(
-  session: HouseholdSession,
+  sessionSvc: CompanionSession.Shape,
   calendar: SharedCalendarMachine.Shape,
   rides: RidesMachine.Shape,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  enclave: EnclaveClient.Shape,
 ) {
+  effect function recordCreated<E extends SharedCalendarEvent>(
+    proven: Accepted<"companion__sharedCalendar", E>,
+    whenMin: number | undefined,
+  ) {
+    try sync(() => uiMetaStore.update((meta) => ({ ...meta, calendarEventWhenMin: whenMin })))
+    try recordSharedCalendarReceipt("create-calendar-event", proven)
+  }
+
   return {
     effect createCalendarEvent(input: CreateCalendarEventInput) {
-      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const title = input.title.trim()
+      const current = try calendar.get()
       if (input.kind === "Reminder") {
         const repeats = input.repeats ?? "Daily"
         const days = repeats === "OnDays" ? [...(input.days ?? [])] : []
-        const proven = try calendar.send(
-          {
-            type: "createReminder",
+        const category = input.category ?? "Custom"
+        try ensureAllowed(
+          canCreateReminder(current, title, category, repeats, days, input.graceTells, by),
+          "Enter a title and valid reminder schedule.",
+        )
+        try enclave.syncCalendar({
+          action: "createReminder",
+          data: {
             title,
-            category: input.category ?? "Custom",
+            category,
             repeats,
             days,
             graceTells: input.graceTells,
+            ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
           },
+        })
+        const proven = try calendar.send(
+          { type: "createReminder", title, category, repeats, days, graceTells: input.graceTells },
           by,
         )
-        try recordSharedCalendarReceipt("create-calendar-event", proven)
+        try recordCreated(proven, input.whenMin)
         return
       }
-      const proven = try calendar.send(
-        {
-          type: "createSharedEvent",
+      const place = input.place.trim()
+      const way = input.way ?? "NotChosen"
+      try ensureAllowed(
+        canCreateSharedEvent(current, input.kind, title, place, way, input.graceTells, by),
+        "Enter a title for this event.",
+      )
+      try enclave.syncCalendar({
+        action: "createSharedEvent",
+        data: {
           kind: input.kind,
           title,
-          place: input.place.trim(),
-          way: input.way ?? "NotChosen",
+          place,
+          way,
           graceTells: input.graceTells,
+          ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
         },
+      })
+      const proven = try calendar.send(
+        { type: "createSharedEvent", kind: input.kind, title, place, way, graceTells: input.graceTells },
         by,
       )
-      try recordSharedCalendarReceipt("create-calendar-event", proven)
+      try recordCreated(proven, input.whenMin)
     },
     effect setGettingThere(way: GettingThere, eventRef?: string) {
-      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const cal = try calendar.get()
       const ref = eventRef && eventRef.trim() !== "" ? eventRef.trim() : cal.title
       const rideLinked = rideForEvent(try rides.get(), ref) !== ""
@@ -78,37 +116,49 @@ export function makeCalendarActions(
         canSetGettingThere(cal, way, rideLinked, by),
         rideLinked ? "Cancel the linked ride before changing how she gets there." : "Can't change Getting there right now.",
       )
+      try enclave.syncCalendar({ action: "setGettingThere", data: { way, eventRef: ref } })
       try calendar.send({ type: "setGettingThere", way, rideLinked }, by)
     },
     effect setGraceTells(graceTells: boolean) {
-      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       try ensureAllowed(
         canSetGraceTells(try calendar.get(), graceTells, by),
         "Grace notice preference can't be changed after she responded.",
       )
+      try enclave.syncCalendar({ action: "setGraceTells", data: { graceTells } })
       try calendar.send({ type: "setGraceTells", graceTells }, by)
     },
     effect deleteCalendarEvent(reason: string) {
-      const by = try actorFor(session, "calendar", EDITOR_ROLES)
-      const proven = try calendar.send({ type: "deleteSharedEvent", reason: reason.trim() }, by)
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
+      const trimmed = reason.trim()
+      try ensureAllowed(
+        canDeleteSharedEvent(try calendar.get(), trimmed, by),
+        "Add a reason before removing someone else's event.",
+      )
+      try enclave.syncCalendar({ action: "deleteSharedEvent", data: { reason: trimmed } })
+      const proven = try calendar.send({ type: "deleteSharedEvent", reason: trimmed }, by)
+      try sync(() => uiMetaStore.update((meta) => ({ ...meta, calendarEventWhenMin: undefined })))
       try recordSharedCalendarReceipt("delete-calendar-event", proven)
     },
     effect connectExternalCalendar(provider: ExternalProvider, direction: SyncDirection) {
-      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       try ensureAllowed(
         canConnectExternalSync(try calendar.get(), provider, direction, by),
         "A calendar is already connected.",
       )
+      try enclave.syncCalendar({ action: "connectExternalSync", data: { provider, direction } })
       const proven = try calendar.send({ type: "connectExternalSync", provider, direction }, by)
       try recordSharedCalendarReceipt("connect-calendar-sync", proven)
     },
     effect syncExternalCalendarItem(extId: string, visibility: ExternalVisibility) {
-      const by = try actorFor(session, "calendar", EDITOR_ROLES)
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
+      const trimmed = extId.trim()
       try ensureAllowed(
-        canSyncExternalItem(try calendar.get(), extId.trim(), visibility, by),
+        canSyncExternalItem(try calendar.get(), trimmed, visibility, by),
         "Connect a calendar before syncing items.",
       )
-      try calendar.send({ type: "syncExternalItem", extId: extId.trim(), visibility }, by)
+      try enclave.syncCalendar({ action: "syncExternalItem", data: { extId: trimmed, visibility } })
+      try calendar.send({ type: "syncExternalItem", extId: trimmed, visibility }, by)
     },
   }
 }
