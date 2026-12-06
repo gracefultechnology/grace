@@ -158,8 +158,8 @@ export const CORS_HEADERS: Readonly<Record<string, string>> = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
   "access-control-allow-headers":
-    "Authorization, Content-Type, Idempotency-Key, X-Vibestack-Namespace, X-Api-Key, b3, traceparent, tracestate",
-  "access-control-expose-headers": "Retry-After, Content-Type, X-Vibestack-Namespace",
+    "Authorization, Content-Type, Idempotency-Key, If-Match, X-Eliza-Account-Id, X-Vibestack-Namespace, X-Api-Key, b3, traceparent, tracestate",
+  "access-control-expose-headers": "Retry-After, Content-Type, ETag, X-Eliza-Admission, X-Vibestack-Namespace",
 };
 
 const DEFAULT_MAX_REQUEST_LOG = 500;
@@ -1452,6 +1452,32 @@ async function handleSharedControl<S>(
   return false;
 }
 
+function buildPreflightHeaders<S>(
+  incoming: IncomingMessage,
+  config: EmulatorServerConfig<S>,
+): Readonly<Record<string, string>> {
+  const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
+  const customAllowed = config.preflightHeaders?.(pathname);
+  const requested = incoming.headers["access-control-request-headers"];
+  const allowHeaders =
+    typeof customAllowed === "string" && customAllowed.trim() !== ""
+      ? customAllowed
+      : typeof requested === "string" && requested.trim() !== ""
+        ? requested
+        : undefined;
+  const headers: Record<string, string> = { ...CORS_HEADERS };
+  const reqOrigin = incoming.headers.origin;
+  if (typeof reqOrigin === "string" && reqOrigin.trim() !== "" && !CRLF_RE.test(reqOrigin)) {
+    headers["access-control-allow-origin"] = reqOrigin;
+    headers["access-control-allow-credentials"] = "true";
+    headers.vary = "Origin";
+  }
+  if (allowHeaders) {
+    headers["access-control-allow-headers"] = allowHeaders;
+  }
+  return headers;
+}
+
 /** Create and start a zero-dep stateful loopback HTTP+SSE emulator server with namespace isolation, fault injection, request log, and `/__control/*` plane. */
 export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): Promise<RunningEmulator<S>> {
   const defaultNamespace = safeNamespaceOrDefault(config.options?.defaultNamespace, DEFAULT_NAMESPACE);
@@ -1582,17 +1608,7 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
   const server = http.createServer((incoming, outgoing) => {
     void (async () => {
       if ((incoming.method ?? "GET").toUpperCase() === "OPTIONS") {
-        const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
-        const customAllowed = config.preflightHeaders?.(pathname);
-        const requested = incoming.headers["access-control-request-headers"];
-        const allowHeaders =
-          typeof customAllowed === "string" && customAllowed.trim() !== ""
-            ? customAllowed
-            : typeof requested === "string" && requested.trim() !== ""
-              ? requested
-              : undefined;
-        const headers = allowHeaders ? { ...CORS_HEADERS, "access-control-allow-headers": allowHeaders } : CORS_HEADERS;
-        outgoing.writeHead(204, headers);
+        outgoing.writeHead(204, buildPreflightHeaders(incoming, config));
         outgoing.end();
         return;
       }

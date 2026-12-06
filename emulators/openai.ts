@@ -7,7 +7,13 @@ import {
   type EmulatorOptions,
   type RunningEmulator,
 } from "vibestack/emulate";
-import { handleModelsList, handleScriptControl, requireBearerAuth, sendChatCompletionResponse } from "./shared.ts";
+import {
+  formatEmulatedReply,
+  handleModelsList,
+  handleScriptControl,
+  requireBearerAuth,
+  sendChatCompletionResponse,
+} from "./shared.ts";
 
 export interface OpenAiEmulatorState {
   requests: number;
@@ -69,7 +75,8 @@ export async function createOpenAiEmulator(
       if (req.method === "POST" && (req.pathname === "/v1/chat/completions" || req.pathname === "/chat/completions")) {
         state.requests += 1;
         const prompt = extractPrompt(body);
-        const reply = state.scriptedReplies.shift() ?? `OpenAI emulated reply: ${prompt}`;
+        const rawReply = state.scriptedReplies.shift() ?? `OpenAI emulated reply: ${prompt}`;
+        const reply = formatEmulatedReply(rawReply, body?.response_format);
         await sendChatCompletionResponse(res, {
           id: `chatcmpl-openai-${String(state.requests)}`,
           model: asString(body?.model) ?? defaultModel,

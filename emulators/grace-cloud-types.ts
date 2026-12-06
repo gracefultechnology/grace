@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { bearerToken, parseCookies, sendJson, type EmulatorOptions, type ParsedRequest } from "vibestack/emulate";
+import {
+  buildRenderedOtpEmail,
+  buildRenderedSmsOtp,
+  SEED_AUTH,
+  SEED_CONTACTS,
+  type RenderedOtpEmail,
+  type RenderedSmsOtp,
+  type SeedContact,
+} from "./seed-data.ts";
 import { requestCorsHeaders } from "./shared.ts";
 
 export type GraceCloudLlmUpstreamMode = "cerebras-live" | "openai-live" | "ollama-live" | "emulator";
@@ -54,6 +63,7 @@ export interface GraceCloudEmulatorOptions extends EmulatorOptions {
 
 export interface GraceCloudSession {
   readonly token: string;
+  readonly refreshToken?: string;
   readonly credentialId: string;
   readonly code: string;
   readonly expiresAt: string;
@@ -62,6 +72,17 @@ export interface GraceCloudSession {
   readonly email: string;
   readonly organizationId: string;
   readonly displayName: string;
+}
+
+export interface GraceCloudRefreshRecord {
+  readonly token: string;
+  readonly sessionToken: string;
+  readonly accountId: string;
+  readonly email: string;
+  readonly organizationId: string;
+  readonly displayName: string;
+  readonly expiresAt: string;
+  readonly revoked: boolean;
 }
 
 export interface GraceCloudSpeechSession {
@@ -115,35 +136,94 @@ export interface GraceCloudScriptedDecision {
   readonly labels: readonly string[];
 }
 
+export interface GraceCloudCalendarReminder {
+  readonly accountId: string;
+  readonly grantId: string;
+  readonly occurrenceId: string;
+  readonly version: string;
+  readonly status: "saved" | "cancelled";
+  readonly minutes?: number;
+  readonly fireAt?: number;
+}
+
+export interface GraceCloudDeviceAuthRecord {
+  readonly code: string;
+  readonly accountId: string;
+  readonly state: string;
+  readonly challenge: string;
+  readonly createdAt: string;
+}
+
+export interface GraceCloudPasswordBackupRecord {
+  readonly code: string;
+  readonly accountId: string;
+  readonly redirectUri: string;
+  readonly state: string;
+  readonly createdAt: string;
+}
+
+export type GraceCloudBillingStatus = "active" | "trialing" | "past_due" | "canceled";
+export type GraceCloudLlmMode = "normal" | "warming" | "allowance_exhausted";
+export type GraceCloudSpeechMode = "normal" | "warming" | "allowance_exhausted" | "ws_allowance_exhausted";
+
 export interface GraceCloudEmulatorState {
   seq: number;
   llmCallSeq: number;
   sessions: Record<string, GraceCloudSession>;
-  inboxOtp: Record<string, string[]>;
-  smsOtp: Record<string, string[]>;
+  refreshTokens: Record<string, GraceCloudRefreshRecord>;
+  authProviders: { google: boolean; email: boolean; sms: boolean };
+  inboxOtp: Record<string, RenderedOtpEmail[]>;
+  smsOtp: Record<string, RenderedSmsOtp[]>;
+  otpSendCounts: Record<string, number>;
+  otpPolicy: { ttlMs: number; maxAttempts: number; maxSends: number };
+  deviceAuthCodes: Record<string, GraceCloudDeviceAuthRecord>;
+  passwordBackupApprovals: Record<string, GraceCloudPasswordBackupRecord>;
   subscriptionPlan: "free" | "plus_monthly";
+  subscriptionStatus: GraceCloudBillingStatus;
+  redeemedPromoCodes: Record<string, string[]>;
   speechConsentGranted: boolean;
+  speechDailySessionsUsed: number;
+  speechMode: GraceCloudSpeechMode;
   speechSessions: Record<string, GraceCloudSpeechSession>;
+  llmMode: GraceCloudLlmMode;
+  llmIdempotency: Record<string, { readonly status: number; readonly body: string; readonly contentType: string }>;
   googleConnected: boolean;
   googleGrantId: string;
   googleEmail: string;
   googleAccessToken: string | undefined;
   googleCapabilities: string[];
-  googleOauthStates: Record<string, { readonly accountId: string; readonly expectedEmail: string; readonly sessionId?: string }>;
+  googleOauthStates: Record<
+    string,
+    {
+      readonly accountId: string;
+      readonly expectedEmail: string;
+      readonly sessionId?: string;
+      readonly passwordBackup?: boolean;
+    }
+  >;
   arrivalCursors: Record<string, GraceCloudArrivalCursor>;
   inboxOperations: Record<string, GraceCloudInboxOperation>;
   sentOperations: Record<string, GraceCloudSentRecord>;
+  calendarIdempotency: Record<string, { readonly fingerprint: string; readonly event: Record<string, unknown> }>;
+  calendarReminders: Record<string, GraceCloudCalendarReminder>;
+  contacts: SeedContact[];
   connectionSessions: Record<string, GraceCloudConnectionSession>;
   connectedProviders: Record<string, { readonly grantId: string; readonly address: string; readonly name: string }>;
   scriptedReplies: string[];
   scriptedDecision?: GraceCloudScriptedDecision;
+  scriptedDecisions: GraceCloudScriptedDecision[];
 }
 
 export const SESSION_COOKIE = "__Host-eliza-session";
 export const FALLBACK_SESSION_COOKIE = "eliza-session";
+export const REFRESH_COOKIE = "__Host-eliza-refresh";
+export const FALLBACK_REFRESH_COOKIE = "eliza-refresh";
 export const DEFAULT_ACCOUNT_ID = "acct-grace-1";
 export const DEFAULT_ORG_ID = "org-grace-1";
 export const DEFAULT_GOOGLE_GRANT_ID = "00000000-0000-4000-8000-000000000001";
+export const ASSETLINKS_PACKAGE_NAME = "technology.graceful.grace";
+export const ASSETLINKS_FINGERPRINT =
+  "41:C2:73:72:4A:EA:BA:69:3F:1B:B0:91:A0:8B:E7:60:7E:75:AD:D8:A4:C4:19:9B:AF:69:50:0C:3A:89:C0:64";
 
 export const GOOGLE_CAPABILITIES: readonly string[] = [
   "google.basic_identity",
@@ -182,20 +262,33 @@ export function makeSessionToken(seq: number): string {
   return `eliza_session_${pad}`;
 }
 
+export function makeRefreshToken(seq: number): string {
+  const pad = String(seq).padStart(43, "0").slice(-43);
+  return `eliza_refresh_${pad}`;
+}
+
+export function makePasswordBackupCode(seq: number): string {
+  const digest = createHash("sha256").update(`pbackup:${String(seq)}`).digest("base64url").slice(0, 43);
+  return `pbackup_${digest}`;
+}
+
 export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}): GraceCloudEmulatorState {
   const defaultToken = options.defaultSessionToken ?? makeSessionToken(1);
-  const accountEmail = options.accountEmail ?? options.googleEmail ?? "member@gmail.example";
-  const googleEmail = options.googleEmail ?? "member@gmail.example";
+  const defaultRefresh = makeRefreshToken(1);
+  const accountEmail = (options.accountEmail ?? options.googleEmail ?? SEED_AUTH.defaultEmail).toLowerCase();
+  const googleEmail = (options.googleEmail ?? SEED_AUTH.defaultEmail).toLowerCase();
   const displayName = options.accountName ?? "Grace Member";
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   return {
     seq: 10,
     llmCallSeq: 0,
     sessions: {
       [defaultToken]: {
         token: defaultToken,
+        refreshToken: defaultRefresh,
         credentialId: makeUuid(1),
         code: "code-1",
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        expiresAt,
         acknowledged: true,
         accountId: DEFAULT_ACCOUNT_ID,
         email: accountEmail,
@@ -203,11 +296,56 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
         displayName,
       },
     },
-    inboxOtp: {},
-    smsOtp: {},
+    refreshTokens: {
+      [defaultRefresh]: {
+        token: defaultRefresh,
+        sessionToken: defaultToken,
+        accountId: DEFAULT_ACCOUNT_ID,
+        email: accountEmail,
+        organizationId: DEFAULT_ORG_ID,
+        displayName,
+        expiresAt,
+        revoked: false,
+      },
+    },
+    authProviders: { google: true, email: true, sms: true },
+    inboxOtp: {
+      [accountEmail]: [
+        buildRenderedOtpEmail({
+          id: "otp-email-seed-1",
+          to: accountEmail,
+          code: SEED_AUTH.defaultEmailOtpCode,
+          kind: "login_otp",
+        }),
+      ],
+    },
+    smsOtp: {
+      [SEED_AUTH.defaultPhone]: [
+        buildRenderedSmsOtp({
+          id: "otp-sms-seed-1",
+          to: SEED_AUTH.defaultPhone,
+          code: SEED_AUTH.defaultSmsOtpCode,
+          kind: "two_factor_sms",
+        }),
+      ],
+    },
+    otpSendCounts: {},
+    otpPolicy: {
+      ttlMs: SEED_AUTH.otpTtlMs,
+      maxAttempts: SEED_AUTH.maxOtpAttempts,
+      maxSends: 20,
+    },
+    deviceAuthCodes: {},
+    passwordBackupApprovals: {},
     subscriptionPlan: "free",
+    subscriptionStatus: "active",
+    redeemedPromoCodes: {},
     speechConsentGranted: false,
+    speechDailySessionsUsed: 0,
+    speechMode: "normal",
     speechSessions: {},
+    llmMode: "normal",
+    llmIdempotency: {},
     googleConnected: true,
     googleGrantId: DEFAULT_GOOGLE_GRANT_ID,
     googleEmail,
@@ -217,11 +355,15 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
     arrivalCursors: {},
     inboxOperations: {},
     sentOperations: {},
+    calendarIdempotency: {},
+    calendarReminders: {},
+    contacts: [...SEED_CONTACTS],
     connectionSessions: {},
     connectedProviders: {
       outlook: { grantId: makeUuid(2), address: "member@outlook.example", name: "Outlook" },
     },
     scriptedReplies: [],
+    scriptedDecisions: [],
   };
 }
 
@@ -245,51 +387,89 @@ export function resolveSession(req: ParsedRequest, state: GraceCloudEmulatorStat
   return undefined;
 }
 
+export function resolveRefreshRecord(req: ParsedRequest, state: GraceCloudEmulatorState): GraceCloudRefreshRecord | undefined {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[REFRESH_COOKIE] ?? cookies[FALLBACK_REFRESH_COOKIE];
+  if (!token) return undefined;
+  const found = state.refreshTokens[token];
+  if (!found || found.revoked || Date.parse(found.expiresAt) <= Date.now()) return undefined;
+  return found;
+}
+
 export function jsonReply(
   req: ParsedRequest,
   res: ServerResponse,
   status: number,
   data: unknown,
-  extraHeaders?: Readonly<Record<string, string>>,
+  extraHeaders?: Readonly<Record<string, string | string[]>>,
 ): void {
-  sendJson(res, status, data, { ...requestCorsHeaders(req), ...extraHeaders });
+  const merged: Record<string, string | string[]> = { ...requestCorsHeaders(req) };
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      merged[key] = value;
+    }
+  }
+  if (res.writableEnded || res.destroyed) return;
+  const setCookie = merged["set-cookie"];
+  if (Array.isArray(setCookie)) {
+    const scalar: Record<string, string> = {};
+    for (const [k, v] of Object.entries(merged)) {
+      if (typeof v === "string") scalar[k] = v;
+    }
+    res.setHeader("set-cookie", setCookie);
+    sendJson(res, status, data, scalar);
+    return;
+  }
+  const scalar: Record<string, string> = {};
+  for (const [k, v] of Object.entries(merged)) {
+    if (typeof v === "string") scalar[k] = v;
+  }
+  sendJson(res, status, data, scalar);
 }
 
-export function buildBillingSnapshot(plan: "free" | "plus_monthly"): Record<string, unknown> {
+export function buildBillingSnapshot(
+  plan: "free" | "plus_monthly",
+  subscriptionStatus: GraceCloudBillingStatus = "active",
+): Record<string, unknown> {
   const now = Date.now();
   const paid = plan === "plus_monthly";
+  const effectivePaid = paid && subscriptionStatus !== "canceled";
   const periodStart = now - 86_400_000;
   const periodEnd = now + 29 * 86_400_000;
   return {
     plan,
-    monthlyTokensRemaining: paid ? 1_000_000 : 25_000,
-    speechDailySessionLimit: paid ? 100 : 10,
+    monthlyTokensRemaining: effectivePaid ? 1_000_000 : 25_000,
+    speechDailySessionLimit: effectivePaid ? 100 : 10,
     data: {
       schemaVersion: 3,
       observedAt: now,
       account: { status: "active" },
-      balance: { usdMicros: paid ? 25_000_000 : 5_000_000, revision: 1 },
+      balance: { usdMicros: effectivePaid ? 25_000_000 : 5_000_000, revision: 1 },
       plan: { key: plan, source: paid ? "subscription" : "free", effectiveUntil: null },
       subscription: paid
         ? {
             id: "sub_emu_1",
             planKey: "plus_monthly",
-            status: "active",
+            status: subscriptionStatus,
             periodStart,
             periodEnd,
-            cancelAtPeriodEnd: false,
+            cancelAtPeriodEnd: subscriptionStatus === "canceled",
             pendingPlanKey: null,
-            dunningEndsAt: null,
+            dunningEndsAt: subscriptionStatus === "past_due" ? now + 7 * 86_400_000 : null,
             revision: 1,
-            control: { action: "cancel", eligible: true, expectedSubscriptionRevision: 1 },
+            control: {
+              action: subscriptionStatus === "canceled" ? "reactivate" : "cancel",
+              eligible: true,
+              expectedSubscriptionRevision: 1,
+            },
           }
         : null,
       grant: null,
       allowance: {
         state: "open",
-        granted: paid ? 20_000_000 : 2_000_000,
+        granted: effectivePaid ? 20_000_000 : 2_000_000,
         adjustment: 0,
-        available: paid ? 20_000_000 : 2_000_000,
+        available: effectivePaid ? 20_000_000 : 2_000_000,
         reserved: 0,
         settled: 0,
         expired: 0,

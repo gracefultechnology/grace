@@ -9,6 +9,11 @@ export interface GoogleMessageAttachment {
   readonly dataBase64Url: string;
 }
 
+export interface GoogleMessageSuspicion {
+  readonly level: "low" | "medium" | "high";
+  readonly reasons: readonly string[];
+}
+
 export interface GoogleEmailMessage {
   readonly id: string;
   readonly threadId: string;
@@ -30,6 +35,7 @@ export interface GoogleEmailMessage {
   readonly labelIds: readonly string[];
   readonly attachments: readonly GoogleMessageAttachment[];
   readonly rawMime?: string;
+  readonly suspicion?: GoogleMessageSuspicion;
 }
 
 export interface ParsedRfc822Message {
@@ -299,6 +305,7 @@ export function formatGmailMessage(
     historyId: msg.historyId,
     internalDate: msg.internalDate,
     sizeEstimate,
+    ...(msg.suspicion ? { suspicion: msg.suspicion } : {}),
   };
   if (format === "minimal") return base;
   if (format === "raw") {

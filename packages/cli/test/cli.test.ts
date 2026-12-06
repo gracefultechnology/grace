@@ -358,6 +358,16 @@ describe("project CLI", () => {
         res.end(JSON.stringify({ status: "ok" }));
         return;
       }
+      if (req.url === "/api/auth/providers") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ google: true, email: true, sms: true }));
+        return;
+      }
+      if (req.url === "/android/passwords/approve") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<!doctype html><html><body>Approve</body></html>");
+        return;
+      }
       if (req.url === "/.well-known/assetlinks.json") {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify([{ target: { package_name: "technology.graceful.grace" } }]));
@@ -2609,6 +2619,58 @@ describe("project CLI", () => {
       expect(cluster.sites.shopping.getContactSubmissions?.()).toBe(0);
     } finally {
       await cluster.close();
+    }
+  });
+
+  test("emulate serve --once outputs full emulator env and seed info, and CLOUDFLARE_API_BASE_URL routes to emulated Workers AI", async () => {
+    const serveRec = createRecorder();
+    expect(
+      await runCli({
+        argv: ["emulate", "serve", "--once", "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: serveRec.io,
+      }),
+    ).toBe(0);
+    const served = parseJson(serveRec.out()) as {
+      readonly ok: boolean;
+      readonly data: {
+        readonly services: Record<string, string>;
+        readonly env: Record<string, string>;
+        readonly seedInfo: {
+          readonly auth: { readonly defaultEmailOtpCode: string; readonly defaultSmsOtpCode: string };
+          readonly billing: { readonly promoCodes: readonly string[] };
+        };
+      };
+    };
+    expect(served.ok).toBe(true);
+    expect(Object.keys(served.data.services).length).toBe(11);
+    expect(served.data.env.VITE_GRACE_CLOUD_WEB_ORIGIN).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    expect(served.data.env.VITE_DNS_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    expect(served.data.seedInfo.auth.defaultEmailOtpCode).toBe("482910");
+    expect(served.data.seedInfo.auth.defaultSmsOtpCode).toBe("739104");
+    expect(served.data.seedInfo.billing.promoCodes).toContain("GRACE-FREE-30");
+
+    const prevBase = process.env.CLOUDFLARE_API_BASE_URL;
+    try {
+      process.env.CLOUDFLARE_API_BASE_URL = "http://127.0.0.1:4444/client/v4";
+      expect(resolveLlmConfig({ provider: "cloudflare-clef" }).baseUrl).toBe("http://127.0.0.1:4444/client/v4");
+      expect(resolveLlmConfig({ provider: "cloudflare-qwen" }).baseUrl).toBe("http://127.0.0.1:4444/client/v4");
+      let seenUrl = "";
+      const cf = createCloudflareClient({
+        accountId: "cf-emu-account-001",
+        apiToken: "emu-token",
+        fetchImpl: (input) => {
+          seenUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          return Promise.resolve(new Response(JSON.stringify({ success: true, result: { answers: {} } }), { status: 200 }));
+        },
+      });
+      await cf.runModel("@cf/cloudflare/clairic-flash", { state: "ok", fields: {} });
+      expect(seenUrl).toBe("http://127.0.0.1:4444/client/v4/accounts/cf-emu-account-001/ai/run/@cf/cloudflare/clairic-flash");
+    } finally {
+      if (prevBase === undefined) delete process.env.CLOUDFLARE_API_BASE_URL;
+      else process.env.CLOUDFLARE_API_BASE_URL = prevBase;
     }
   });
 });

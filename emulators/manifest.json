@@ -9,11 +9,12 @@
       "docsUrl": "https://wiki.mozilla.org/Thunderbird:Autoconfiguration:ConfigFileFormat",
       "files": [
         "emulators/dns-autoconfig.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "ba55de84ef4045331315a4a0821b2099666eeecffc9d220ee444cc4e2f0a2e5b",
-      "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator."
+      "contractHash": "3e692f127b644bd33eb61a3337a2189f230dc99159c0b7342abf550187bebcd6",
+      "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator with seeded consumer ISP and SRV-only domains."
     },
     {
       "service": "cartesia",
@@ -26,8 +27,8 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "57c4984c7128446949551f10687776feb2beba13320f0b7e5cd7e5b87104b2d3",
-      "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE PCM16 fixtures."
+      "contractHash": "bb5563b67787051716aa20c1dabccb164065bee3d5c2bf05c19132839abb1e2b",
+      "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript."
     },
     {
       "service": "cerebras",
@@ -41,7 +42,7 @@
         "emulators/shared.ts"
       ],
       "status": "verified",
-      "contractHash": "8d7d3a61d4608ad6d005466facf5f59615b4d09269fc6ae8251ecebecd5cb23d",
+      "contractHash": "4dce6ceb5db5e93665550b5e4df84aa9cc7ae25106f412cc9557177a31313dc4",
       "verifiedAt": "2026-12-05T11:57:58.985Z",
       "verifiedEndpoints": [
         "GET /v1/models",
@@ -62,8 +63,8 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "ebaf0aaece92e4916b102d5bf8d51654f0f2af5c7caa2d2645e3e0a9b1a9a6f2",
-      "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clef/Qwen chat completions)."
+      "contractHash": "465fcb45945ea53d477ba2fee7971b6e6e8b58795018d1a7043ee1795903bb13",
+      "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clairic extraction, Clef decisions, and Qwen chat completions)."
     },
     {
       "service": "connectivity-check",
@@ -73,11 +74,12 @@
       "docsUrl": "https://developer.android.com/training/basics/network-ops/reading-network-state",
       "files": [
         "emulators/connectivity.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "bda15dc597599346dda6f7aab4606c83ccc94d50425b8b9b23e5eecbce404d39",
-      "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator."
+      "contractHash": "d8a59b01d9ed6961affafbbb6b7b294166b935b0a66ef85ff99954addd209fcf",
+      "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator with portal reset on mode changes."
     },
     {
       "service": "dns",
@@ -87,10 +89,11 @@
       "docsUrl": "https://developers.google.com/speed/public-dns/docs/doh/json",
       "files": [
         "emulators/dns-autoconfig.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "ba55de84ef4045331315a4a0821b2099666eeecffc9d220ee444cc4e2f0a2e5b",
+      "contractHash": "3e692f127b644bd33eb61a3337a2189f230dc99159c0b7342abf550187bebcd6",
       "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
     },
     {
@@ -103,11 +106,12 @@
         "emulators/google-mime.ts",
         "emulators/google.ts",
         "emulators/index.ts",
+        "emulators/seed-data.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "e423ac5575cb30444e39986157ea5aa0db8b923d13ac9c2d27aba159f2330f72",
-      "notes": "Stateful Google OAuth2/OIDC (PKCE, /v1/userinfo), full Gmail v1 (profile, history, labels, threads, messages, modify/trash/untrash/delete, RFC822 MIME, attachments, drafts, /__control/inject), and Calendar v3 (If-Match/etag) emulator."
+      "contractHash": "42b9b7414c7b63a81c34b015b1181092fb6456ccfea335b7b865acf6e74323d1",
+      "notes": "Stateful Google OAuth2/OIDC (PKCE, /v1/userinfo), full Gmail v1 (profile, history, labels, threads, messages, suspicion, attachments, drafts, /__control/inject), and Calendar v3 (If-Match/etag, RRULE) emulator."
     },
     {
       "service": "graceforseniors",
@@ -124,11 +128,12 @@
         "emulators/grace-cloud-types.ts",
         "emulators/grace-cloud.ts",
         "emulators/index.ts",
+        "emulators/seed-data.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "110ffb4af0ee9a7b85308f6327e71571f8612fe13f0888e3a1857423c704ae09",
-      "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator matching apps/app Effect Schemas, proxying real HTTP to Google Gmail/Calendar, Mail Providers, Cartesia TTS/STT, Stripe, and live/emulated SSE LLM inference."
+      "contractHash": "773e31682992c67d63be4946ece8505cbb77d621ca1d520e53690f66c7095404",
+      "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets."
     },
     {
       "service": "mail-providers",
@@ -137,12 +142,14 @@
       "baseUrlEnv": "MAIL_PROVIDERS_BASE_URL",
       "docsUrl": "https://learn.microsoft.com/en-us/graph/api/resources/mail-api-overview",
       "files": [
+        "emulators/index.ts",
         "emulators/mail-providers.ts",
-        "emulators/index.ts"
+        "emulators/seed-data.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "255c8a7210ecec5b843b209085e6440d5632cb49d1c0647fff0ad8cad2e87c52",
-      "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator."
+      "contractHash": "65a16aaa08597712b22978f3afc5e7dac42e0907f0df214dffa741d164589982",
+      "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator with OAuth consent pages, drafts, calendar CRUD, and 2FA/app-password fixtures."
     },
     {
       "service": "ollama",
@@ -151,12 +158,12 @@
       "baseUrlEnv": "OLLAMA_BASE_URL",
       "docsUrl": "https://github.com/ollama/ollama/blob/main/docs/openai.md",
       "files": [
-        "emulators/openai.ts",
         "emulators/index.ts",
+        "emulators/openai.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "03733f5b6219b7863a494cd443249c53f6353b6a6776652151778b7b6ed6c848",
+      "contractHash": "8f18a297f6689785e8af91c7c55733835c20f972ea1d8699660e336ee509a583",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -166,13 +173,13 @@
       "baseUrlEnv": "OPENAI_BASE_URL",
       "docsUrl": "https://platform.openai.com/docs/api-reference",
       "files": [
-        "emulators/openai.ts",
         "emulators/index.ts",
+        "emulators/openai.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "03733f5b6219b7863a494cd443249c53f6353b6a6776652151778b7b6ed6c848",
-      "notes": "Stateful OpenAI chat completions (JSON + SSE), responses, embeddings, and models emulator."
+      "contractHash": "8f18a297f6689785e8af91c7c55733835c20f972ea1d8699660e336ee509a583",
+      "notes": "Stateful OpenAI chat completions (JSON + json_object + SSE), responses, embeddings, and models emulator."
     },
     {
       "service": "redis-rest",
@@ -181,12 +188,12 @@
       "baseUrlEnv": "INFERENCE_CACHE_REST_URL",
       "docsUrl": "https://upstash.com/docs/redis/features/restapi",
       "files": [
-        "emulators/redis-rest.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/redis-rest.ts"
       ],
       "status": "unverified",
-      "contractHash": "95175ac50d298ec24b82f1c2ff4c994f9611b6ced797c851f51520d4d951b14d",
-      "notes": "Stateful Upstash/Redis REST key-value, TTL, and pipeline emulator."
+      "contractHash": "eeeed0f5818c06454d1d4b33ecc060567ef476776fb9cc32c3fba7941ba7721d",
+      "notes": "Stateful Upstash/Redis REST emulator supporting strings, hashes, MGET, SET NX, EVAL/EVAL_RO, pipeline, custom execute delegates, and /__control/command-fault."
     },
     {
       "service": "stripe",
@@ -195,13 +202,14 @@
       "baseUrlEnv": "STRIPE_API_BASE_URL",
       "docsUrl": "https://docs.stripe.com/api",
       "files": [
-        "emulators/stripe.ts",
         "emulators/index.ts",
-        "emulators/shared.ts"
+        "emulators/seed-data.ts",
+        "emulators/shared.ts",
+        "emulators/stripe.ts"
       ],
       "status": "unverified",
-      "contractHash": "68ab718583b2042cd062eac9ab869637e9fbf7cdcfc416212882935e6f052f56",
-      "notes": "Stateful Stripe customers, prices, checkout sessions, billing portal, subscriptions, and HMAC webhook helper."
+      "contractHash": "8255522686d561b74e18f6489f67e5837c7e8d80171a932dd4d937f54b4af3ec",
+      "notes": "Stateful Stripe customers, prices, checkout (/c/pay and /checkout/pay), billing portal (/p/session and /billing/portal), seeded subscriptions, and signed webhook delivery via /__control/webhook."
     }
   ],
   "ignoreHosts": [
