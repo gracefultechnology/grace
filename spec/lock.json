@@ -2440,7 +2440,7 @@
     },
     "spec/app/index.md": {
       "@document": [
-        "8efc524f61b8"
+        "ecb04313f3ef"
       ],
       "## Story: Manage my saved passwords privately": [
         "5e861098e3c0"
@@ -3131,6 +3131,37 @@
         "7a565265a573",
         "55601ef7f4d6",
         "b657e9bf5ce5"
+      ]
+    },
+    "spec/app/updates.md": {
+      "@document": [
+        "9f8dd2bed4c4"
+      ],
+      "## Story: Keep Grace and Grace OS up to date safely": [
+        "cf2ab7025301"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Only a newer candidate signed by the pinned certificate is admitted": [
+        "1574dd64ba3a",
+        "4c61a0f7f0bb"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Silent install requires Grace OS, managed device-owner or granted install permission": [
+        "8bc9a7c42ded",
+        "429ecbfb3d90",
+        "a44d0e651a42"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Busy activity defers installation and system updates appear only on Grace OS": [
+        "0d1a83f8017a",
+        "ad471cba63db",
+        "a44d0e651a42"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Update lifecycle enforces verification, authority, busy deferral and OS isolation": [
+        "24ac50f8abd5",
+        "7e100a0f39fb",
+        "c722ec9f6105"
+      ],
+      "Story: Keep Grace and Grace OS up to date safely / Examples cover Grace OS, managed device owner, standalone APK, downgrades and bad signers": [
+        "e3b0c44298fc",
+        "0c2d93e30386"
       ]
     },
     "spec/cloud/index.md": {

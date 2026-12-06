@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "target": "pixel10",
+  "sourceProfile": "pixel10",
+  "vendorDirectory": "grace",
+  "productName": "grace_frankel_phone",
+  "model": "Grace Pixel 10",
+  "brand": "Grace",
+  "manufacturer": "Grace",
+  "releaseConfig": "cp3a",
+  "characteristics": "phone",
+  "productProperties": [
+    "persist.sys.timezone=America/New_York"
+  ],
+  "launcher": {
+    "moduleName": "Grace",
+    "packageName": "technology.graceful.grace"
+  },
+  "systemUpdater": true,
+  "firstRun": false,
+  "pixelConfig": {
+    "moduleName": "GracePixelConfig",
+    "packageName": "technology.graceful.grace.pixelconfig",
+    "mimeType": "vnd.android.cursor.dir/vnd.grace.pixel-flags"
+  },
+  "description": "Grace OS Pixel 10 (frankel) product descriptor with privileged launcher, auto-permissions, verified boot, and system updater"
+}

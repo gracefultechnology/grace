@@ -1,14 +1,15 @@
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
-// spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
+// spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
 import { Alert, Button, Dialog, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsTextSize, SettingsVoice, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
-import { CircleAlert, Trash, X } from "lucide-react";
+import { CircleAlert, Download, RefreshCw, ShieldCheck, Trash, X } from "lucide-react";
 import { type ComponentProps, useState } from "react";
 import { voiceDisclosure } from "../gen/app__conversation.ts";
 import { brightnessChoice, type DisplayPreferences, type Pace, type TextSize } from "../gen/app__preferences.ts";
 import { greetingName } from "../gen/app__savedDetails.ts";
 import { canRunAgain, isSetUp, type Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
+import { allowsSilentInstall, showsOsUpdates } from "../gen/app__updates.ts";
 import { enabled } from "../gen/app__workspace.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
@@ -19,7 +20,8 @@ import { surfaceOwner } from "./managedReads.vibe";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useRuntime, useSavedDetails, useSetupSelector, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
+import { Updates, type UpdateView } from "./updates.vibe";
+import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
@@ -92,9 +94,112 @@ function TextSizePanel({ personName, owner, hostedAppointment, value, onChange }
   return <SettingsTextSize sizes={textSizeOptions} value={value} greeting={greeting} {...hostedPreview} onValueChange={onChange} />;
 }
 
+function deviceSummary(view: UpdateView): string {
+  const version = view.meta.installedVersionName;
+  if (view.machine.osImage) return `Grace OS · ${version}`;
+  if (view.machine.authority === "ManagedDeviceOwner") return `Grace tablet · ${version} · Managed tablet`;
+  return `Grace tablet · ${version}`;
+}
+
+function updateStatusSummary(view: UpdateView): string {
+  const { status, busy } = view.machine;
+  const target = view.meta.candidateVersionName;
+  switch (status) {
+    case "UpToDate": return "Everything is up to date.";
+    case "Checking": return "Checking for updates…";
+    case "Available": return target ? `Update ${target} is available.` : "An update is available.";
+    case "Downloading": return view.meta.downloadProgressPercent !== undefined ? `Downloading update (${view.meta.downloadProgressPercent}%)…` : "Downloading update…";
+    case "ReadyToInstall": return busy ? "Update ready. It will wait until you finish what you're doing." : target ? `Update ${target} is ready to install.` : "Update is ready to install.";
+    case "Installing": return "Installing update…";
+    case "PermissionNeeded":
+      return allowsSilentInstall(view.machine.authority, view.machine.installPermissionGranted)
+        ? (busy ? "Update ready. It will wait until you finish what you're doing." : target ? `Update ${target} is ready to install.` : "Update is ready to install.")
+        : "Allow Grace to install updates in Android settings.";
+    case "Failed": return view.meta.errorMessage ?? "Couldn't check for updates right now.";
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}
+
+function authoritySubtitle(view: UpdateView): string {
+  if (view.machine.authority === "OsPrivileged") return "Updates install automatically on Grace OS.";
+  if (view.machine.authority === "ManagedDeviceOwner") return "Managed tablet updates install automatically.";
+  return view.machine.installPermissionGranted ? "Standalone app updates are allowed." : "Standalone app updates.";
+}
+
+function osUpdateSubtitle(view: UpdateView): string {
+  switch (view.machine.osStatus) {
+    case "OsUpToDate": return view.meta.osCurrentVersion ? `Grace OS ${view.meta.osCurrentVersion} is up to date.` : "Grace OS is up to date.";
+    case "OsChecking": return "Checking for system updates…";
+    case "OsUpdateAvailable": return view.meta.osTargetVersion ? `Grace OS ${view.meta.osTargetVersion} is available.` : "A system update is available.";
+    case "OsDownloading": return "Downloading system update…";
+    case "OsReadyToReboot": return "Restart your tablet to finish the system update.";
+    case "OsUpdateFailed": return view.meta.osErrorMessage ?? "Couldn't check for system updates right now.";
+    case "OsUpdateUnavailable": return "";
+    default: {
+      const _exhaustive: never = view.machine.osStatus;
+      return _exhaustive;
+    }
+  }
+}
+
+function UpdateControlRow({ view }: { view: UpdateView }) {
+  const runtime = useRuntime();
+  const { status, busy, authority, installPermissionGranted } = view.machine;
+  const run = (action: (service: Updates["Service"]) => Effect.Effect<void>) => {
+    runtime.runFork(Effect.flatMap(Updates, action));
+  };
+  if (status === "Checking" || status === "Downloading" || status === "Installing") {
+    const title = status === "Checking" ? "Looking for a newer version" : status === "Downloading" ? "Getting the update ready" : "Finishing installation";
+    return <ListRow className="mt-6" role="status" leading={<Spinner size="lg" aria-hidden />} title={title} />;
+  }
+  if (status === "PermissionNeeded" && !allowsSilentInstall(authority, installPermissionGranted)) {
+    return (
+      <ListRow className="mt-6" title="Allow updates" subtitle="Open Android settings to allow Grace to install updates."
+        leading={<ShieldCheck size={26} strokeWidth={2} aria-hidden />}
+        onClick={() => run((service) => service.openInstallPermission())} />
+    );
+  }
+  if (status === "ReadyToInstall" || status === "PermissionNeeded") {
+    if (busy) {
+      return (
+        <ListRow className="mt-6" title="Update waiting" subtitle="Finish what you're doing before installing the update."
+          leading={<Download size={26} strokeWidth={2} aria-hidden />} />
+      );
+    }
+    const subtitle = allowsSilentInstall(authority, installPermissionGranted)
+      ? "Tap to install Grace's update now."
+      : "Android permission is required before installing.";
+    return (
+      <ListRow className="mt-6" title="Install update" subtitle={subtitle}
+        leading={<Download size={26} strokeWidth={2} aria-hidden />}
+        onClick={() => run((service) => service.installUpdate())} />
+    );
+  }
+  return (
+    <ListRow className="mt-6" title="Check for updates" subtitle={authoritySubtitle(view)}
+      leading={<RefreshCw size={26} strokeWidth={2} aria-hidden />}
+      onClick={() => run((service) => service.checkForUpdate())} />
+  );
+}
+
+function SystemUpdateRow({ view }: { view: UpdateView }) {
+  const runtime = useRuntime();
+  if (!showsOsUpdates(view.machine.osImage)) return null;
+  const busy = view.machine.osStatus === "OsChecking" || view.machine.osStatus === "OsDownloading";
+  return (
+    <ListRow className="mt-4" title="System updates" subtitle={osUpdateSubtitle(view)}
+      leading={busy ? <Spinner size="lg" aria-hidden /> : <ShieldCheck size={26} strokeWidth={2} aria-hidden />}
+      onClick={busy ? undefined : () => { runtime.runFork(Effect.flatMap(Updates, (service) => service.checkOsUpdate())); }} />
+  );
+}
+
 function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
   const runtime = useRuntime();
   const website = useWebsiteRequests();
+  const updateView = useUpdates();
   const saved = useSavedDetails();
   const [removing, setRemoving] = useState<{ readonly factKey: string; readonly version: number } | "all">();
   const stored = saved.facts.filter((fact) => fact.status === "Stored");
@@ -105,7 +210,9 @@ function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
   };
   return (
     <>
-      <SettingsAbout device="Grace tablet · 0.1" status="Everything is up to date." />
+      <SettingsAbout device={deviceSummary(updateView)} status={updateStatusSummary(updateView)} />
+      <UpdateControlRow view={updateView} />
+      <SystemUpdateRow view={updateView} />
       {canRerunSetup && (
         <Button variant="tinted" size="pill" className="mt-4" onClick={() => void runtime.runPromise(Effect.flatMap(SetupOnboarding, (onboarding) => onboarding.runAgain()))}>
           Run set-up again
@@ -219,7 +326,8 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
 }
 
 /** @model spec/app/websiteRequests.md
- * @model spec/app/accounts.md */
+ * @model spec/app/accounts.md
+ * @model spec/app/updates.md */
 export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"div">, "inert" | "aria-hidden"> & { hostedAppointment?: HostedAppointment }) {
   const { workspace, can, current, send, guide } = useWorkspace();
   const runtime = useRuntime();

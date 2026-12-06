@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "target": "pixel10a",
+  "sourceProfile": "pixel10a",
+  "vendorDirectory": "grace",
+  "productName": "grace_stallion_phone",
+  "model": "Grace Pixel 10a",
+  "brand": "Grace",
+  "manufacturer": "Grace",
+  "releaseConfig": "cp3a",
+  "characteristics": "phone",
+  "productProperties": [
+    "persist.sys.timezone=America/New_York"
+  ],
+  "launcher": {
+    "moduleName": "Grace",
+    "packageName": "technology.graceful.grace"
+  },
+  "systemUpdater": true,
+  "firstRun": false,
+  "pixelConfig": {
+    "moduleName": "GracePixelConfig",
+    "packageName": "technology.graceful.grace.pixelconfig",
+    "mimeType": "vnd.android.cursor.dir/vnd.grace.pixel-flags"
+  },
+  "description": "Grace OS Pixel 10a (stallion) product descriptor with privileged launcher, auto-permissions, verified boot, and system updater"
+}

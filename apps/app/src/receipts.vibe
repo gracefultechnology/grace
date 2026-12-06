@@ -1,4 +1,4 @@
-// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/network.md, "Story: Join the network I choose"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/network.md, "Story: Join the network I choose"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
 import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
 import { decodeEvent as decodeVaultEvent, machine as vaultMachine, Machine as VaultMachine, type Event as VaultEvent, type VaultActor } from "../gen/app.effect.vibe"
 import { decodeEvent as decodeAccountsEvent, machine as accountsMachine, Machine as AccountsMachine, type AccountActor, type Event as AccountsEvent } from "../gen/app__accounts.effect.vibe"
@@ -12,6 +12,7 @@ import { decodeEvent as decodeNetworkEvent, machine as networkMachine, Machine a
 import { decodeEvent as decodeNoticesEvent, machine as noticesMachine, Machine as NoticesMachine, type Event as NoticeEvent, type NoticeActor } from "../gen/app__notices.effect.vibe"
 import { decodeEvent as decodePreferenceEvent, machine as preferencesMachine, Machine as PreferencesMachine, type Event as PreferenceEvent, type PreferenceActor } from "../gen/app__preferences.effect.vibe"
 import { decodeEvent as decodeSetupEvent, machine as setupMachine, Machine as SetupMachine, type Event as SetupEvent } from "../gen/app__setup.effect.vibe"
+import { decodeEvent as decodeUpdatesEvent, machine as updatesMachine, Machine as UpdatesMachine, type Event as UpdatesEvent, type UpdateActor } from "../gen/app__updates.effect.vibe"
 import { decodeEvent as decodeWebsiteEvent, machine as websiteMachine, Machine as WebsiteMachine, type Event as WebsiteEvent, type WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
 import { decodeEvent as decodeWorkspaceEvent, machine as workspaceMachine, Machine as WorkspaceMachine, type Event as WorkspaceEvent, type WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -347,4 +348,18 @@ export effect function receiveCalendarEntry(raw: unknown, actor: CalendarActor) 
     return { state: proven, receipts: [] as const }
   }
   return { state: try entry.receive(event, sentBy(actor)), receipts: [] as const }
+}
+
+export const updatesMachineLayer = updatesMachine()
+
+export effect function readUpdates() {
+  return try (try UpdatesMachine).get()
+}
+
+export effect function receiveUpdates(raw: unknown, actor: UpdateActor) {
+  const updates = try UpdatesMachine
+  const event = try decodeUpdatesEvent(raw)
+  const proven = try updates.receive(event, sentBy(actor))
+  const receipts: readonly Receipt<"app__updates", never, UpdatesEvent["type"]>[] = []
+  return { state: proven, receipts }
 }
