@@ -66,15 +66,19 @@ export const SitePermissionWithdrawn = Schema.Struct({ ...surface, requestId: Re
 export const ExternalLinkRequested = Schema.Struct({
   ...surface,
   url: Url,
-  handoff: Schema.Literals(["send-to", "dial", "view", "refuse"]),
+  handoff: Schema.Literals(["send-to", "dial", "view", "compose-email", "refuse"]),
   fallbackUrl: Schema.optional(Schema.NullOr(Schema.String))
 })
+
+export const NewWindowRequested = Schema.Struct({ ...surface, url: Url })
+
+export const FullscreenChanged = Schema.Struct({ ...surface, fullscreen: Schema.Boolean })
 
 export const IdentityProviderRequested = Schema.Struct({ ...surface, requestId: RequestKey, provider: Schema.Literals(["google", "facebook"]) })
 
 export const SitePermissionAnswer = Schema.Struct({ outcome: Schema.Literals(["granted", "denied", "android-refused", "ended"]) })
 
-export const PermissionClosed = Schema.Struct({ code: Schema.Literal("SITE_PERMISSION_CLOSED") })
+export const PermissionClosed = Schema.Struct({ code: Schema.Literals(["SITE_PERMISSION_CLOSED", "INVALID_REQUEST"]) })
 
 export const AppUnavailable = Schema.Struct({ code: Schema.Literal("EXTERNAL_APP_UNAVAILABLE") })
 

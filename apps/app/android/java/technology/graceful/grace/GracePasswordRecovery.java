@@ -14,6 +14,9 @@ import android.hardware.biometrics.BiometricPrompt;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
+import android.security.keystore.KeyProperties;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.View;
@@ -22,16 +25,23 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.TextView;
 import androidx.activity.ComponentActivity;
+import androidx.annotation.RequiresApi;
 import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 
 final class GracePasswordRecovery implements Application.ActivityLifecycleCallbacks {
+ private static final String CONFIRM_KEY_ALIAS = "technology.graceful.grace.password.recovery-confirm.v1";
  private final ComponentActivity activity;
  private final GraceAccount signIn;
  private AlertDialog active;
@@ -319,6 +329,39 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   return lock != null && lock.isDeviceSecure() && !lock.isDeviceLocked();
  }
 
+ @SuppressWarnings("deprecation")
+ private static void allowDeviceCredentialLegacy(BiometricPrompt.Builder prompt) {
+  prompt.setDeviceCredentialAllowed(true);
+ }
+
+ @RequiresApi(30)
+ private static SecretKey confirmKey(KeyStore store, boolean recreate) throws Exception {
+  if (recreate && store.containsAlias(CONFIRM_KEY_ALIAS)) store.deleteEntry(CONFIRM_KEY_ALIAS);
+  KeyStore.Entry entry = store.containsAlias(CONFIRM_KEY_ALIAS) ? store.getEntry(CONFIRM_KEY_ALIAS, null) : null;
+  if (entry instanceof KeyStore.SecretKeyEntry existing) return existing.getSecretKey();
+  KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+  generator.init(new KeyGenParameterSpec.Builder(CONFIRM_KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT)
+   .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+   .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+   .setUserAuthenticationRequired(true)
+   .setUserAuthenticationParameters(0, KeyProperties.AUTH_DEVICE_CREDENTIAL)
+   .build());
+  return generator.generateKey();
+ }
+
+ @RequiresApi(30)
+ private static BiometricPrompt.CryptoObject confirmCryptoObject() throws Exception {
+  KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+  store.load(null);
+  Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+  try {
+   cipher.init(Cipher.ENCRYPT_MODE, confirmKey(store, false));
+  } catch (KeyPermanentlyInvalidatedException invalidated) {
+   cipher.init(Cipher.ENCRYPT_MODE, confirmKey(store, true));
+  }
+  return new BiometricPrompt.CryptoObject(cipher);
+ }
+
  private Long confirmDevice(Operation expected) throws Exception {
   CompletableFuture<Long> answer = new CompletableFuture<>();
   CancellationSignal cancellation = new CancellationSignal();
@@ -328,6 +371,13 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
     if (approved) answer.complete(isCurrent(expected) && deviceReady() ? foregroundVisit : null);
    }
    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+    if (Build.VERSION.SDK_INT >= 30) {
+     BiometricPrompt.CryptoObject unlocked = result.getCryptoObject();
+     Cipher cipher = unlocked != null ? unlocked.getCipher() : null;
+     if (cipher == null) { answer.complete(null); return; }
+     try { cipher.doFinal(new byte[]{1}); }
+     catch (GeneralSecurityException refused) { answer.complete(null); return; }
+    }
     approved = true;
     if (activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) onResume(activity);
    }
@@ -339,10 +389,14 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
    try {
     activity.getLifecycle().addObserver(confirmation);
     BiometricPrompt.Builder prompt = new BiometricPrompt.Builder(activity).setTitle("Confirm backup and recovery");
-    if (Build.VERSION.SDK_INT >= 30) prompt.setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-    else prompt.setDeviceCredentialAllowed(true);
-    prompt.build().authenticate(cancellation, activity.getMainExecutor(), confirmation);
-   } catch (RuntimeException unavailable) { answer.complete(null); }
+    if (Build.VERSION.SDK_INT >= 30) {
+     prompt.setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+     prompt.build().authenticate(confirmCryptoObject(), cancellation, activity.getMainExecutor(), confirmation);
+    } else {
+     allowDeviceCredentialLegacy(prompt);
+     prompt.build().authenticate(cancellation, activity.getMainExecutor(), confirmation);
+    }
+   } catch (Exception unavailable) { answer.complete(null); }
   });
   try { return await(expected, answer); }
   finally {

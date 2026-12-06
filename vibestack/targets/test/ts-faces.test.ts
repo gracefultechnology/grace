@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type * as EffectNS from "effect/Effect";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ADAPTER, effectAdapterTs } from "../../gen/effect-ts.ts";
+import { ADAPTER, effectAdapterTs, everyKindsTs } from "../../gen/effect-ts.ts";
 import { effectAdapter, effectAdapterVibe } from "../../gen/vibe.ts";
 import { plainStoreTs } from "../../gen/store-ts.ts";
 import { reactHook } from "../../gen/react.ts";
+import type { Held } from "../../kinds.ts";
 import { generateTests } from "../../testing/generate.ts";
 import { isKind, readSpecs } from "../../parse.ts";
+import { tsTarget } from "../ts.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const MACHINE_SRC = path.join(REPO_ROOT, "vibestack/machine.ts");
@@ -191,24 +193,37 @@ function writeTsConfig(dir: string, include: string[]) {
   }));
 }
 
-function emitAndTypecheckGen(dir: string, files: Record<string, string>): void {
+function execAsync(
+  cmd: string,
+  args: readonly string[],
+  options: { cwd?: string } = {},
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const status = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+      resolve({ status, stdout: stdout ?? "", stderr: stderr ?? (err?.message ?? "") });
+    });
+  });
+}
+
+async function emitAndTypecheckGen(dir: string, files: Record<string, string>): Promise<void> {
   for (const [rel, content] of Object.entries(files)) {
     fs.writeFileSync(path.join(dir, rel), content);
   }
   writeTsConfig(dir, ["gen/*.ts", "src/*.ts"]);
-  const tsc = spawnSync(TSC_BIN, ["--noEmit", "-p", path.join(dir, "tsconfig.json")], { encoding: "utf8" });
+  const tsc = await execAsync(TSC_BIN, ["--noEmit", "-p", path.join(dir, "tsconfig.json")]);
   expect(tsc.status, `${tsc.stdout}\n${tsc.stderr}`).toBe(0);
 }
 
 describe("Wave 1C TypeScript & VibeLang faces", () => {
-  it("reserves StandardSchemas and StandardJsonSchemas in ADAPTER", () => {
+  it.concurrent("reserves StandardSchemas and StandardJsonSchemas in ADAPTER", () => {
     expect(ADAPTER).toContain("StandardSchemas");
     expect(ADAPTER).toContain("StandardJsonSchemas");
     expect(ADAPTER).toContain("Schemas");
     expect(ADAPTER).toContain("Machine");
   });
 
-  it("emits canonical gen/<m>.effect.ts that compiles under tsc --noEmit and passes runtime checks (null-proto maps, bigint, StandardSchemas, stored)", async () => {
+  it.concurrent("emits canonical gen/<m>.effect.ts that compiles under tsc --noEmit and passes runtime checks (null-proto maps, bigint, StandardSchemas, stored)", async () => {
     const dir = makeWorkspace("vibestack-effect-ts-", true);
     try {
       const sharedEffect = effectAdapterTs("shared", "spec/shared.md", SHARED_TS, "pkg-ts");
@@ -221,7 +236,7 @@ describe("Wave 1C TypeScript & VibeLang faces", () => {
       expect(ledgerEffect).not.toContain(".effect.vibe");
       expect(reactHook("shared", "spec/shared.md", SHARED_TS, "effect", "ts")).toBeUndefined();
 
-      emitAndTypecheckGen(dir, {
+      await emitAndTypecheckGen(dir, {
         "gen/shared.effect.ts": sharedEffect,
         "gen/ledger.effect.ts": ledgerEffect,
         "gen/ledger.react.ts": ledgerReact!,
@@ -280,7 +295,7 @@ describe("Wave 1C TypeScript & VibeLang faces", () => {
     }
   }, 30_000);
 
-  it("emits gen/<m>.effect.vibe that compiles cleanly under vibelang --noEmit and runs under vibelang/register with exhaustive match", () => {
+  it.concurrent("emits gen/<m>.effect.vibe that compiles cleanly under vibelang --noEmit and runs under vibelang/register with exhaustive match", async () => {
     const dir = makeWorkspace("vibestack-effect-vibe-", true);
     try {
       const sharedVibe = effectAdapterVibe("shared", "spec/shared.md", SHARED_TS, "pkg-vibe");
@@ -359,19 +374,20 @@ export const meta = {
 `);
       writeTsConfig(dir, ["gen/*.ts", "gen/*.vibe", "src/*.vibe"]);
 
-      const vl = spawnSync(VIBELANG_BIN, ["--noEmit", "-p", path.join(dir, "tsconfig.json")], { encoding: "utf8" });
+      const [vl, run] = await Promise.all([
+        execAsync(VIBELANG_BIN, ["--noEmit", "-p", path.join(dir, "tsconfig.json")]),
+        execAsync(
+          process.execPath,
+          [
+            "--import",
+            "vibelang/register",
+            "-e",
+            `import { Effect } from "effect"; import { runAll, meta } from "./src/consumer.vibe"; const total = await Effect.runPromise(runAll()); console.log(JSON.stringify({ total: total.toString(), key: meta.key, hasStd: Boolean(meta.std.Ledger), hasJson: Boolean(meta.json.Ledger) }));`,
+          ],
+          { cwd: dir },
+        ),
+      ]);
       expect(vl.status, `${vl.stdout}\n${vl.stderr}`).toBe(0);
-
-      const run = spawnSync(
-        process.execPath,
-        [
-          "--import",
-          "vibelang/register",
-          "-e",
-          `import { Effect } from "effect"; import { runAll, meta } from "./src/consumer.vibe"; const total = await Effect.runPromise(runAll()); console.log(JSON.stringify({ total: total.toString(), key: meta.key, hasStd: Boolean(meta.std.Ledger), hasJson: Boolean(meta.json.Ledger) }));`,
-        ],
-        { cwd: dir, encoding: "utf8" },
-      );
       expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
       expect(JSON.parse(run.stdout.trim())).toEqual({
         total: "0",
@@ -384,7 +400,7 @@ export const meta = {
     }
   }, 30_000);
 
-  it("emits zero-Effect gen/<m>.store.ts and plain gen/<m>.react.ts that compile under tsc and pass concurrency, corruption, freeze, and StandardSchemas tests", async () => {
+  it.concurrent("emits zero-Effect gen/<m>.store.ts and plain gen/<m>.react.ts that compile under tsc and pass concurrency, corruption, freeze, and StandardSchemas tests", async () => {
     const dir = makeWorkspace("vibestack-plain-store-", true);
     try {
       const storeCode = plainStoreTs("ledger", "spec/ledger.md", LEDGER_TS);
@@ -396,7 +412,7 @@ export const meta = {
       expect(reactCode).toContain(`from "./ledger.store.ts"`);
       expect(reactCode).toContain("useSyncExternalStore");
 
-      emitAndTypecheckGen(dir, {
+      await emitAndTypecheckGen(dir, {
         "gen/ledger.store.ts": storeCode,
         "gen/ledger.react.ts": reactCode!,
       });
@@ -489,7 +505,7 @@ export const meta = {
     }
   }, 30_000);
 
-  it("discovers gen/*.effect.ts canonically in testing/generate.ts without duplicating gen/*.effect.vibe", async () => {
+  it.concurrent("discovers gen/*.effect.ts canonically in testing/generate.ts without duplicating gen/*.effect.vibe", async () => {
     const dir = makeWorkspace("vibestack-gen-discover-");
     try {
       const ledgerTs = effectAdapterTs("ledger", "spec/ledger.md", LEDGER_TS, "pkg-disc");
@@ -511,7 +527,7 @@ export const meta = {
     }
   });
 
-  it("recognizes std/everything/plugin.md as a bundled kind and holds EveryEndpoint/EveryMount instances", () => {
+  it.concurrent("recognizes std/everything/plugin.md as a bundled kind and holds EveryEndpoint/EveryMount instances", () => {
     expect(isKind({ name: "everything__plugin", file: "std/everything/plugin.md" })).toBe(true);
     expect(isKind({ name: "everything__plugin", file: "spec/everything/plugin.md" })).toBe(false);
     const dir = fs.mkdtempSync(path.join(tmpdir(), "vibestack-everything-kind-"));
@@ -556,4 +572,103 @@ export const meta = {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("emits gen/<m>.kinds.ts with EVERY_ENDPOINTS, EVERY_MOUNTS, and compile-time exhaustive bindEveryEndpoints when held contains EveryEndpoint/EveryMount", async () => {
+    const dir = makeWorkspace("vibestack-every-kinds-");
+    try {
+      expect(everyKindsTs("ledger", "spec/ledger.md", undefined)).toBeUndefined();
+
+      const fakeHeld = {
+        spec: { name: "counter", file: "spec/counter/index.md" },
+        reflect: "",
+        ts: [],
+        evaluated: [
+          {
+            spec: { name: "counter", file: "spec/counter/index.md" },
+            instance: { name: "getEndpoint", type: "Plugin::EveryEndpoint", line: 10 },
+            kind: { spec: { name: "everything__plugin", file: "std/everything/plugin.md" }, types: ["EveryEndpoint", "EveryMount"], rules: [] },
+            value: { procedure: "counter.get", does: "", auth: { tag: "Public" }, machine: { spec: "counter" } },
+          },
+          {
+            spec: { name: "counter", file: "spec/counter/index.md" },
+            instance: { name: "incEndpoint", type: "Plugin::EveryEndpoint", line: 15 },
+            kind: { spec: { name: "everything__plugin", file: "std/everything/plugin.md" }, types: ["EveryEndpoint", "EveryMount"], rules: [] },
+            value: { procedure: "counter.increment", does: "increment", auth: { tag: "Role", value: "Member" }, machine: { spec: "counter" } },
+          },
+          {
+            spec: { name: "counter", file: "spec/counter/index.md" },
+            instance: { name: "counterMount", type: "Plugin::EveryMount", line: 20 },
+            kind: { spec: { name: "everything__plugin", file: "std/everything/plugin.md" }, types: ["EveryEndpoint", "EveryMount"], rules: [] },
+            value: { route: "/counter", plugin: "everything-dev", auth: { tag: "Authenticated" }, machine: { spec: "counter" } },
+          },
+        ],
+      } as unknown as Held;
+
+      const effectOwner = {
+        area: "",
+        dir: "",
+        lang: "ts" as const,
+        targets: ["ts" as const],
+        runtime: "effect" as const,
+        faces: { effect: true, store: false, react: false, uniffi: false, hypothesis: false },
+        stages: { types: "tsc" as const, tests: "vitest" as const, explore: "skip" as const, verify: "none" as const },
+        drivers: {},
+      };
+
+      const emittedNoHeld = await tsTarget.emitOwner({
+        root: dir,
+        ownerDir: dir,
+        namespace: "demo",
+        owner: effectOwner,
+        specs: [{ name: "ledger", file: "spec/ledger.md" } as never],
+        models: new Map([["ledger", { name: "ledger", ts: LEDGER_TS, kind: false, stateType: true, transitions: [{}] } as never]]),
+        needed: ["ledger"],
+      });
+      expect(emittedNoHeld.files.some((f) => f.path.endsWith(".kinds.ts"))).toBe(false);
+
+      const emittedWithHeld = await tsTarget.emitOwner({
+        root: dir,
+        ownerDir: dir,
+        namespace: "demo",
+        owner: effectOwner,
+        specs: [{ name: "counter", file: "spec/counter/index.md" } as never],
+        models: new Map([["counter", { name: "counter", ts: SHARED_TS, kind: false, stateType: undefined, transitions: [] } as never]]),
+        needed: ["counter"],
+        held: new Map([["counter", fakeHeld]]),
+      });
+      const kindsFile = emittedWithHeld.files.find((f) => f.path === "counter.kinds.ts");
+      expect(kindsFile).toBeDefined();
+
+      await emitAndTypecheckGen(dir, {
+        "gen/counter.kinds.ts": kindsFile!.content,
+        "src/ok.ts": [
+          'import { assertEveryMounts, bindEveryEndpoints, EVERY_ENDPOINTS, EVERY_MOUNTS } from "../gen/counter.kinds.ts";',
+          "export const handlers = bindEveryEndpoints({",
+          '  "counter.get": () => 0,',
+          '  "counter.increment": () => 1,',
+          "});",
+          'export const mounts = assertEveryMounts([{ route: "/counter" as const }]);',
+          "export const count = EVERY_ENDPOINTS.length + EVERY_MOUNTS.length;",
+          "",
+        ].join("\n"),
+      });
+
+      const kindsMod = await import(pathToFileURL(path.join(dir, "gen/counter.kinds.ts")).href);
+      expect(kindsMod.EVERY_ENDPOINTS.map((e: { procedure: string }) => e.procedure)).toEqual(["counter.get", "counter.increment"]);
+      expect(kindsMod.EVERY_MOUNTS.map((m: { route: string }) => m.route)).toEqual(["/counter"]);
+      expect(() => kindsMod.bindEveryEndpoints({ "counter.get": () => 0 })).toThrow(/counter\.increment/);
+      expect(() => kindsMod.assertEveryMounts([])).toThrow(/\/counter/);
+
+      // Compile-time exhaustiveness check: missing procedure must fail tsc
+      fs.writeFileSync(
+        path.join(dir, "src/missing.ts"),
+        'import { bindEveryEndpoints } from "../gen/counter.kinds.ts";\nexport const bad = bindEveryEndpoints({ "counter.get": () => 0 });\n',
+      );
+      const tscMissing = spawnSync(TSC_BIN, ["--noEmit", "-p", path.join(dir, "tsconfig.json")], { encoding: "utf8" });
+      expect(tscMissing.status).not.toBe(0);
+      expect(`${tscMissing.stdout}\n${tscMissing.stderr}`).toContain("counter.increment");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

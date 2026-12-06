@@ -1,27 +1,39 @@
 import type { ServerResponse } from "node:http";
 import {
+  asBoolean,
   asRecord,
   asString,
   asStringArray,
   sendHtml,
+  sendRedirect,
   type ParsedRequest,
 } from "vibestack/emulate";
 import {
+  buildInboxCapabilities,
   buildRfc822RawBase64Url,
+  countPdfPages,
+  extractAddressAndBodyFields,
   gmailJsonToFullView,
   googleApiCall,
+  replyDispatchedInboxOperation,
+  replyFilteredContacts,
+  replyObservedInboxOperation,
+  replyPreparedInboxOperation,
   SUPPORTED_ATTACHMENT_MIMES,
   type GmailFullView,
+  type WireAttachmentView,
 } from "./grace-cloud-google-http.ts";
 import {
   GOOGLE_SCOPES,
+  issueSessionPair,
   jsonReply,
   makeUuid,
+  resolveGoogleAuthOrigin,
   resolveSession,
+  sessionAndRefreshCookies,
   sha256Hex,
   type GraceCloudEmulatorOptions,
   type GraceCloudEmulatorState,
-  type GraceCloudInboxOperation,
   type GraceCloudSession,
 } from "./grace-cloud-types.ts";
 import { requestOrigin } from "./shared.ts";
@@ -181,8 +193,9 @@ async function handleGoogleConnectionRoutes(
       prompt: "consent",
       ...(expectedEmail ? { login_hint: expectedEmail } : {}),
     });
+    const googleAuthBase = resolveGoogleAuthOrigin(options);
     jsonReply(req, res, 200, {
-      authorizeUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      authorizeUrl: `${googleAuthBase}/o/oauth2/v2/auth?${params.toString()}`,
       state: oauthState,
     });
     return true;
@@ -251,6 +264,19 @@ async function handleGoogleConnectionRoutes(
       };
     }
     delete state.googleOauthStates[oauthState];
+    if (saved?.passwordBackup || saved?.webSignIn) {
+      const { session, refresh } = issueSessionPair(state, state.googleEmail, {
+        accountId: saved.accountId,
+        displayName: "Grace Member",
+      });
+      const webOrigin = (options.webOrigin ?? requestOrigin(req)).replace(/\/+$/, "");
+      res.setHeader("set-cookie", sessionAndRefreshCookies(req, session.token, refresh.token));
+      const destination = saved.passwordBackup
+        ? `${webOrigin}/android/passwords/approve?resume=google`
+        : `${webOrigin}/`;
+      sendRedirect(res, destination);
+      return true;
+    }
     if ((req.headers.accept ?? "").includes("text/html")) {
       sendHtml(res, 200, "<!doctype html><title>Google connected</title><p>You can go back to Grace.</p>");
       return true;
@@ -395,19 +421,36 @@ async function handleGmailListReadRoutes(
       jsonReply(req, res, 502, { error: "Google request failed." });
       return true;
     }
+    const attachments: WireAttachmentView[] = [];
+    for (const att of view.attachments) {
+      if (att.mimeType === "application/pdf" && att.attachmentId) {
+        const attRes = await googleApiCall(
+          req,
+          state,
+          options,
+          "GET",
+          `/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(att.attachmentId)}`,
+        );
+        const attData = asString(asRecord(attRes.data)?.data);
+        const pages = attRes.ok && attData ? countPdfPages(Buffer.from(attData, "base64url")) : (att.pages ?? 1);
+        attachments.push({ ...att, pages });
+      } else {
+        attachments.push(att);
+      }
+    }
     jsonReply(req, res, 200, {
       accountId: session.accountId,
       message: view.message,
       historyId: view.historyId,
-      attachments: view.attachments,
+      attachments,
       reply: view.reply,
       bodyText: view.bodyText,
       bodyTextAvailable: true,
       bodyHtml: view.bodyHtml,
       bodyHtmlStatus: view.bodyHtml ? "available" : "none",
-      links: [],
+      links: view.links,
       authenticationResults: [],
-      suspicion: null,
+      suspicion: view.suspicion,
     });
     return true;
   }
@@ -474,14 +517,12 @@ async function handleGmailInboxV1ReadRoutes(
   if (req.method === "GET" && req.pathname === "/api/v1/eliza/google/gmail/inbox-v1/capabilities") {
     const session = requireConnectedGoogle(req, res, state);
     if (!session) return true;
-    jsonReply(req, res, 200, {
-      version: 1,
-      from: state.googleEmail,
-      reads: ["triage", "search", "read", "thread", "attachment", "drafts", "draft", "capabilities"],
-      kinds: ["send", "draft-create", "draft-replace", "draft-delete", "archive", "unarchive", "trash", "untrash", "mark-read", "mark-unread", "star", "unstar"],
-      attachmentPolicy: { mimeTypes: [...SUPPORTED_ATTACHMENT_MIMES], maxBytes: 8 * 1024 * 1024 },
-      providerExactlyOnce: false,
-    });
+    jsonReply(
+      req,
+      res,
+      200,
+      buildInboxCapabilities(state.googleEmail, ["triage", "search", "read", "thread", "attachment", "drafts", "draft", "capabilities"]),
+    );
     return true;
   }
 
@@ -606,29 +647,77 @@ async function executeInboxProposal(
   proposal: Record<string, unknown>,
 ): Promise<{ readonly ok: true; readonly providerResult: Record<string, unknown> } | { readonly ok: false; readonly status: number; readonly error: string }> {
   const kind = asString(proposal.kind) ?? "";
+  if (kind === "draft-create" || kind === "draft-replace") {
+    const fields = extractAddressAndBodyFields(proposal);
+    const raw = buildRfc822RawBase64Url({ from: state.googleEmail, ...fields });
+    const draftId = asString(proposal.draftId) ?? "";
+    if (kind === "draft-replace" && !draftId) {
+      return { ok: false, status: 400, error: "draftId is required for draft-replace." };
+    }
+    const saved =
+      kind === "draft-replace"
+        ? await googleApiCall(req, state, options, "PUT", `/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}`, {
+            message: { raw },
+          })
+        : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", {
+            ...(draftId ? { id: draftId } : {}),
+            message: { raw },
+          });
+    if (!saved.ok) {
+      return { ok: false, status: saved.status === 404 ? 404 : 502, error: "Google request failed." };
+    }
+    const savedRec = asRecord(saved.data);
+    const msgRec = asRecord(savedRec?.message);
+    return {
+      ok: true,
+      providerResult: {
+        draftId: asString(savedRec?.id) ?? draftId,
+        messageId: asString(msgRec?.id) ?? "",
+        mimeDigest: sha256Hex(raw),
+      },
+    };
+  }
+
+  if (kind === "draft-delete") {
+    const draftId = asString(proposal.draftId) ?? "";
+    if (!draftId) return { ok: false, status: 400, error: "draftId is required for draft-delete." };
+    const removed = await googleApiCall(
+      req,
+      state,
+      options,
+      "DELETE",
+      `/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}`,
+    );
+    if (!removed.ok) {
+      return { ok: false, status: removed.status === 404 ? 404 : 502, error: "Google request failed." };
+    }
+    return { ok: true, providerResult: { draftId, deleted: true } };
+  }
+
   if (kind === "send") {
-    const to = asStringArray(proposal.to) ?? (asString(proposal.to) ? [asString(proposal.to)!] : []);
-    const cc = asStringArray(proposal.cc) ?? [];
-    const bcc = asStringArray(proposal.bcc) ?? [];
-    const subject = asString(proposal.subject) ?? "";
-    const bodyText = asString(proposal.bodyText) ?? "";
-    const replyMessageId = asString(proposal.replyMessageId);
+    const mode = asString(proposal.mode) ?? "new";
+    const { to, cc, bcc, subject, bodyText } = extractAddressAndBodyFields(proposal);
+    const replyMessageId = asString(proposal.replyMessageId) ?? asString(proposal.sourceMessageId);
     let threadId: string | undefined;
     let inReplyTo: string | undefined;
     let references: string | undefined;
+    let parentView: GmailFullView | undefined;
     if (replyMessageId) {
       const parentRes = await googleApiCall(
         req,
         state,
         options,
         "GET",
-        `/gmail/v1/users/me/messages/${encodeURIComponent(replyMessageId)}?format=metadata`,
+        `/gmail/v1/users/me/messages/${encodeURIComponent(replyMessageId)}?format=full`,
       );
-      const parent = parentRes.ok ? gmailJsonToFullView(parentRes.data) : undefined;
-      if (parent) {
-        threadId = parent.message.threadId;
-        inReplyTo = parent.message.metadata.messageIdHeader ?? undefined;
-        references = [parent.message.metadata.referencesHeader, parent.message.metadata.messageIdHeader].filter(Boolean).join(" ") || undefined;
+      parentView = parentRes.ok ? gmailJsonToFullView(parentRes.data) : undefined;
+      if (parentView && mode !== "forward") {
+        threadId = parentView.message.threadId;
+        inReplyTo = parentView.message.metadata.messageIdHeader ?? undefined;
+        references =
+          [parentView.message.metadata.referencesHeader, parentView.message.metadata.messageIdHeader]
+            .filter(Boolean)
+            .join(" ") || undefined;
       }
     }
     const rawAttachments = Array.isArray(proposal.attachments) ? proposal.attachments : [];
@@ -641,6 +730,37 @@ async function executeInboxProposal(
         return name && mimeType && dataBase64 ? { name, mimeType, dataBase64 } : undefined;
       })
       .filter((item): item is { name: string; mimeType: string; dataBase64: string } => item !== undefined);
+
+    const forwardAtts = proposal.forwardAttachments;
+    if (parentView && replyMessageId && (asBoolean(forwardAtts) === true || Array.isArray(forwardAtts))) {
+      const allowedParts = Array.isArray(forwardAtts)
+        ? new Set(
+            forwardAtts
+              .map((item) => (typeof item === "string" ? item : asString(asRecord(item)?.partId)))
+              .filter((p): p is string => Boolean(p)),
+          )
+        : undefined;
+      for (const att of parentView.attachments) {
+        if (!att.attachmentId) continue;
+        if (allowedParts && !allowedParts.has(att.partId)) continue;
+        const attRes = await googleApiCall(
+          req,
+          state,
+          options,
+          "GET",
+          `/gmail/v1/users/me/messages/${encodeURIComponent(replyMessageId)}/attachments/${encodeURIComponent(att.attachmentId)}`,
+        );
+        const attData = asString(asRecord(attRes.data)?.data);
+        if (attRes.ok && attData) {
+          attachments.push({
+            name: att.filename,
+            mimeType: att.mimeType,
+            dataBase64: Buffer.from(attData, "base64url").toString("base64"),
+          });
+        }
+      }
+    }
+
     const raw = buildRfc822RawBase64Url({
       from: state.googleEmail,
       to,
@@ -664,6 +784,9 @@ async function executeInboxProposal(
         messageId: asString(sentRec?.id) ?? "",
         threadId: asString(sentRec?.threadId) ?? threadId ?? "",
         historyId: asString(sentRec?.historyId) ?? null,
+        mimeDigest: sha256Hex(raw),
+        mode,
+        attachmentCount: attachments.length,
       },
     };
   }
@@ -831,7 +954,24 @@ async function handleGmailMutationRoutes(
       jsonReply(req, res, 400, { error: "invalid_request" });
       return true;
     }
-    if (kind !== "send") {
+    if (kind === "draft-replace" || kind === "draft-delete") {
+      const draftId = asString(proposal.draftId) ?? "";
+      if (!draftId) {
+        jsonReply(req, res, 400, { error: "draftId is required." });
+        return true;
+      }
+      const existingDraft = await googleApiCall(
+        req,
+        state,
+        options,
+        "GET",
+        `/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}?format=minimal`,
+      );
+      if (!existingDraft.ok) {
+        jsonReply(req, res, 404, { error: "Draft not found", code: "not_found" });
+        return true;
+      }
+    } else if (kind !== "send" && kind !== "draft-create") {
       const msgId = asString(proposal.messageId) ?? "";
       const expectedHistoryId = asString(proposal.expectedHistoryId);
       const current = await googleApiCall(req, state, options, "GET", `/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}?format=metadata`);
@@ -844,29 +984,17 @@ async function handleGmailMutationRoutes(
         return true;
       }
     }
-    const review = { ...proposal, from: state.googleEmail };
-    const reviewDigest = sha256Hex(JSON.stringify(review));
-    const key = `${grantId}:${requestId}`;
-    const existing = state.inboxOperations[key];
-    if (existing && (existing.kind !== kind || existing.reviewDigest !== reviewDigest)) {
-      jsonReply(req, res, 409, { error: "Request ID is already bound to a different reviewed operation" });
-      return true;
-    }
-    const op: GraceCloudInboxOperation = existing ?? {
-      requestId,
+    replyPreparedInboxOperation({
+      req,
+      res,
+      state,
+      key: `${grantId}:${requestId}`,
       grantId,
+      requestId,
       kind,
-      reviewDigest,
-      state: "prepared",
-      providerResult: null,
-      rejectionCode: null,
-      createdAt: new Date().toISOString(),
-      dispatchedAt: null,
-      finishedAt: null,
+      from: state.googleEmail,
       proposal,
-    };
-    state.inboxOperations[key] = op;
-    jsonReply(req, res, 200, { version: 1, receipt: op, review, providerExactlyOnce: false });
+    });
     return true;
   }
 
@@ -876,37 +1004,15 @@ async function handleGmailMutationRoutes(
     if (!session) return true;
     const requestId = decodeURIComponent(dispatchMatch[1] ?? "");
     const grantId = asString(body?.grantId) ?? state.googleGrantId;
-    const reviewDigest = asString(body?.reviewDigest) ?? "";
-    const proposal = asRecord(body?.proposal);
-    const key = `${grantId}:${requestId}`;
-    const prepared = state.inboxOperations[key];
-    if (!prepared) {
-      jsonReply(req, res, 404, { error: "Operation not found" });
-      return true;
-    }
-    if (prepared.reviewDigest !== reviewDigest) {
-      jsonReply(req, res, 409, { error: "Review changed", code: "stale_revision" });
-      return true;
-    }
-    if (prepared.state !== "prepared") {
-      jsonReply(req, res, 200, { version: 1, receipt: prepared, providerExactlyOnce: false });
-      return true;
-    }
-    const executed = await executeInboxProposal(req, state, options, proposal ?? { ...prepared.proposal });
-    if (!executed.ok) {
-      jsonReply(req, res, executed.status, { error: executed.error });
-      return true;
-    }
-    const nowIso = new Date().toISOString();
-    const updated: GraceCloudInboxOperation = {
-      ...prepared,
-      state: "succeeded",
-      dispatchedAt: nowIso,
-      finishedAt: nowIso,
-      providerResult: executed.providerResult,
-    };
-    state.inboxOperations[key] = updated;
-    jsonReply(req, res, 200, { version: 1, receipt: updated, providerExactlyOnce: false });
+    await replyDispatchedInboxOperation({
+      req,
+      res,
+      state,
+      key: `${grantId}:${requestId}`,
+      reviewDigest: asString(body?.reviewDigest) ?? "",
+      proposalOverride: asRecord(body?.proposal),
+      execute: (proposal) => executeInboxProposal(req, state, options, proposal),
+    });
     return true;
   }
 
@@ -916,12 +1022,7 @@ async function handleGmailMutationRoutes(
     if (!session) return true;
     const requestId = decodeURIComponent(observeMatch[1] ?? "");
     const grantId = req.query.grantId ?? state.googleGrantId;
-    const found = state.inboxOperations[`${grantId}:${requestId}`];
-    if (!found) {
-      jsonReply(req, res, 404, { error: "Operation not found" });
-      return true;
-    }
-    jsonReply(req, res, 200, { version: 1, receipt: found, providerExactlyOnce: false });
+    replyObservedInboxOperation(req, res, state, `${grantId}:${requestId}`);
     return true;
   }
 
@@ -1013,15 +1114,42 @@ async function handleGmailDraftAndContactRoutes(
     const bcc = asStringArray(body?.bcc) ?? [];
     const subject = asString(body?.subject) ?? "";
     const bodyText = asString(body?.bodyText) ?? asString(body?.body) ?? "";
-    const raw = buildRfc822RawBase64Url({ from: state.googleEmail, to, cc, bcc, subject, bodyText });
-    const draftId = asString(body?.draftId);
+    const rawAttachments = Array.isArray(body?.attachments) ? body.attachments : [];
+    const attachments: { readonly name: string; readonly mimeType: string; readonly dataBase64: string }[] = [];
+    for (const item of rawAttachments) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const name = asString(rec.name) ?? asString(rec.filename) ?? "attachment.bin";
+      const mimeType = asString(rec.mimeType) ?? asString(rec.contentType) ?? "application/octet-stream";
+      const dataBase64 = asString(rec.dataBase64) ?? asString(rec.data) ?? "";
+      attachments.push({ name, mimeType, dataBase64 });
+    }
+    const raw = buildRfc822RawBase64Url({
+      from: state.googleEmail,
+      to,
+      cc,
+      bcc,
+      subject,
+      bodyText,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    });
+    const draftId = asString(body?.draftId)?.trim();
+    const messagePayload = {
+      raw,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    };
     const saved = draftId
-      ? await googleApiCall(req, state, options, "PUT", `/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}`, { message: { raw } })
-      : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", { message: { raw } });
+      ? await googleApiCall(req, state, options, "PUT", `/gmail/v1/users/me/drafts/${encodeURIComponent(draftId)}`, {
+          message: messagePayload,
+        })
+      : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", { message: messagePayload });
     const created =
       saved.ok
         ? saved
-        : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", { message: { raw } });
+        : await googleApiCall(req, state, options, "POST", "/gmail/v1/users/me/drafts", {
+            ...(draftId ? { id: draftId } : {}),
+            message: messagePayload,
+          });
     if (!created.ok) {
       jsonReply(req, res, 502, { error: "Google request failed." });
       return true;
@@ -1048,12 +1176,7 @@ async function handleGmailDraftAndContactRoutes(
   if (req.method === "GET" && req.pathname === "/api/v1/eliza/google/gmail/contacts") {
     const session = requireConnectedGoogle(req, res, state);
     if (!session) return true;
-    const sought = (req.query.query ?? "").trim().toLowerCase();
-    const contacts = [
-      { name: "Dr. Patel", email: "clinic@oakridge.example" },
-      { name: "Susan", email: "susan@family.test" },
-    ].filter((c) => `${c.name} ${c.email}`.toLowerCase().includes(sought));
-    jsonReply(req, res, 200, { contacts });
+    replyFilteredContacts(req, res, state);
     return true;
   }
 

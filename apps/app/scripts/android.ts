@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -120,7 +120,16 @@ const exportedComponents: Readonly<Record<string, string | null>> = {
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
   "com.google.android.gms.auth.api.signin.RevocationBoundService": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
   "androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP",
+  "androidx.work.impl.background.systemjob.SystemJobService": "android.permission.BIND_JOB_SERVICE",
+  "androidx.work.impl.diagnostics.DiagnosticsReceiver": "android.permission.DUMP",
 };
+const debugSignerSha256 = "41c273724aeaba693f1bb091a08be7607e75add8a4c4199baf69500c3a89c064";
+const ReleaseSignerSchema = Schema.Struct({
+  packageName: Schema.Literal(identity.appId),
+  certificateSha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+});
+export const releaseSignerSha256 = () =>
+  Schema.decodeUnknownSync(ReleaseSignerSchema)(readJson(path.join(app, "android/release-signer.json"))).certificateSha256;
 const forbiddenApkEntries = new RegExp([
   String.raw`\.(gguf|onnx|ort|tflite|safetensors|pte|task)$`,
   String.raw`(^|/)(lib[^/]*(llama|ggml|mtmd|onnxruntime|sherpa|whisper|piper|executorch|elizainference|omnivoice)[^/]*\.so(\.\d[^/]*)?|llama(-omnivoice)?-server)$`,
@@ -205,22 +214,32 @@ function stageWakeRuntime(abi: Abi) {
   }
   for (const item of wakeModel.files)
     verifyWakeBytes(readFileSync(path.join(assets, wakeAssets, item.name)), item.sha256, item.name);
+  const readIfPresent = (file: string): Buffer | null => {
+    try { return readFileSync(file); } catch (error: unknown) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+      throw error;
+    }
+  };
+  const writeIfChanged = (file: string, next: Buffer | string) => {
+    const data = typeof next === "string" ? Buffer.from(next, "utf8") : next;
+    if (!readIfPresent(file)?.equals(data)) writeFileSync(file, data);
+  };
   for (const item of wakeNotices) {
     const source = path.join(app, "android", "wake-notices", item.name);
     const staged = path.join(assets, wakeAssets, item.name);
     const bytes = verifyWakeBytes(readFileSync(source), item.sha256, item.name);
-    if (!existsSync(staged) || !readFileSync(staged).equals(bytes)) writeFileSync(staged, bytes);
+    writeIfChanged(staged, bytes);
   }
   verifyWakeBytes(readFileSync(path.join(jniLibs, nativeEntry)), wakeRuntime.libraries[abi], nativeEntry);
   const stagedEntries = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).trim().split("\n");
   if (!isDeepStrictEqual(stagedEntries, classEntries)) throw new Error("Wake keyword Android bindings differ from their pin");
   verifyWakeBytes(Buffer.concat(classEntries.map((entry) => unzipEntry(archive, entry))), wakeRuntime.javaSha256, archive);
   const keywords = path.join(assets, wakeAssets, "keywords.txt");
-  if (!existsSync(keywords) || readFileSync(keywords, "utf8") !== wakeKeywords) writeFileSync(keywords, wakeKeywords);
+  writeIfChanged(keywords, wakeKeywords);
   const gradle = path.join(directory, "wake.gradle");
   const gradlePath = archive.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
   const script = `dependencies { implementation files('${gradlePath}') }\nandroid.packaging.jniLibs.keepDebugSymbols += '**/${wakeRuntime.library}'\n`;
-  if (!existsSync(gradle) || readFileSync(gradle, "utf8") !== script) writeFileSync(gradle, script);
+  writeIfChanged(gradle, script);
   const source = (file: string) => ({ root: "consumer", path: path.relative(app, file) });
   return { assets: source(assets), jniLibs: source(jniLibs), gradle: source(gradle) };
 }
@@ -275,6 +294,11 @@ const Arguments = Schema.Struct({
   release: Schema.optional(Schema.Boolean),
   verify: Schema.optional(Schema.Boolean),
   abi: Schema.optional(Abi),
+  "version-code": Schema.optional(Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,9}$/))),
+  "version-name": Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/))),
+  "update-manifest-url": Schema.optional(Schema.NonEmptyString),
+  "update-allowed-hosts": Schema.optional(Schema.NonEmptyString),
+  "update-allow-loopback-http": Schema.optional(Schema.Boolean),
   install: Schema.optional(EmulatorSerial),
   emulator: Schema.optional(Schema.NonEmptyString),
   exercise: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/))),
@@ -430,16 +454,65 @@ function requiredEnclaveOrigin(value: string | undefined, release: boolean) {
   return url.origin;
 }
 
-function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, fixture }: {
-  release?: boolean; abi: Abi; cloudProfile?: CloudProfile; fixture?: { output: string; resources: string };
+function buildAndroid({
+  release = false,
+  abi,
+  cloudProfile = standaloneProfile,
+  fixture,
+  versionCodeOverride,
+  versionNameOverride,
+  updateManifestUrl = "",
+  updateAllowedHosts = "",
+  updateAllowLoopbackHttp = false,
+}: {
+  release?: boolean;
+  abi: Abi;
+  cloudProfile?: CloudProfile;
+  fixture?: { output: string; resources: string };
+  versionCodeOverride?: number;
+  versionNameOverride?: string;
+  updateManifestUrl?: string;
+  updateAllowedHosts?: string;
+  updateAllowLoopbackHttp?: boolean;
 }) {
+  if (release && updateAllowLoopbackHttp) {
+    throw new Error("--update-allow-loopback-http is only available in debug builds");
+  }
   const selected = cloudProfiles[cloudProfile];
   const enclaveOrigin = requiredEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
   const agentDirectory = `${output}/agent`;
-  const { version } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))(readJson(path.join(app, "package.json")));
+  const { version: packageVersion } = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))(readJson(path.join(app, "package.json")));
+  const resolvedVersionName = versionNameOverride ?? packageVersion;
+  const resolvedVersionCode = versionCodeOverride ?? versionCode(packageVersion);
+  if (!Number.isSafeInteger(resolvedVersionCode) || resolvedVersionCode < 1 || resolvedVersionCode > 2_100_000_000) {
+    throw new Error(`Invalid Android versionCode: ${resolvedVersionCode}`);
+  }
+  const resolvedUpdateManifestUrl = updateManifestUrl.trim();
+  const isLoopbackHost = (host: string) => host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  let resolvedUpdateHosts = updateAllowedHosts.trim();
+  if (resolvedUpdateManifestUrl) {
+    const parsedUrl = new URL(resolvedUpdateManifestUrl);
+    const host = parsedUrl.hostname.toLowerCase();
+    const loopback = isLoopbackHost(host);
+    if (release) {
+      if (parsedUrl.protocol !== "https:" || loopback) {
+        throw new Error("Release builds require an https:// non-loopback --update-manifest-url");
+      }
+    } else if (parsedUrl.protocol !== "https:" && !(parsedUrl.protocol === "http:" && updateAllowLoopbackHttp && loopback)) {
+      throw new Error("--update-manifest-url requires https:// (or loopback http:// with --update-allow-loopback-http in debug builds)");
+    }
+    if (!resolvedUpdateHosts) resolvedUpdateHosts = host;
+  }
+  if (release && resolvedUpdateHosts) {
+    const hosts = resolvedUpdateHosts.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean);
+    if (hosts.some(isLoopbackHost)) {
+      throw new Error("Release builds cannot allow loopback hosts in --update-allowed-hosts");
+    }
+  }
+  const resolvedSignerSha256 = release ? releaseSignerSha256() : debugSignerSha256;
   const wake = stageWakeRuntime(abi);
   writeAgentData(path.join(app, agentDirectory), selected.agentOrigin);
   generateAndroidConsumerHost({
@@ -447,7 +520,7 @@ function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, 
     upstreamRoot: upstream,
     dependencyRoot: realpathSync(path.dirname(createRequire(import.meta.url).resolve("@capacitor/android/package.json"))),
     output: path.join(app, project),
-    identity: { appId: identity.appId, appName: identity.appName, version, versionCode: versionCode(version) },
+    identity: { appId: identity.appId, appName: identity.appName, version: resolvedVersionName, versionCode: resolvedVersionCode },
     profile: {
       ...profile,
       appScripts: [wake.gradle],
@@ -460,10 +533,16 @@ function buildAndroid({ release = false, abi, cloudProfile = standaloneProfile, 
         policy: { root: "consumer", path: `${agentDirectory}/policy.json` },
       },
       manifestPlaceholders: { graceCloudCallbackHost: new URL(selected.webOrigin).hostname, graceCloudCallbackPath: selected.callbackPath },
-      buildConfigFields: Object.entries({
-        CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
-        CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
-      }).map(([name, value]) => ({ name, type: "String", value })),
+      buildConfigFields: [
+        ...Object.entries({
+          CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
+          CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
+          GRACE_UPDATE_MANIFEST_URL: resolvedUpdateManifestUrl,
+          GRACE_UPDATE_ALLOWED_HOSTS: resolvedUpdateHosts,
+          GRACE_UPDATE_SIGNER_SHA256: resolvedSignerSha256,
+        }).map(([name, value]) => ({ name, type: "String" as const, value })),
+        { name: "GRACE_UPDATE_ALLOW_LOOPBACK_HTTP", type: "boolean" as const, value: !release && updateAllowLoopbackHttp },
+      ],
       sourceSets: {
         ...profile.sourceSets,
         main: { ...profile.sourceSets.main, assets: [wake.assets], jniLibs: [wake.jniLibs],
@@ -676,13 +755,15 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     if (!classes.includes("Ltechnology/graceful/grace/GraceWakePlugin;") || !classes.includes("Lcom/k2fsa/sherpa/onnx/KeywordSpotter;"))
       throw new Error(`${name} lacks the local wake keyword bridge`);
     if (!classes.includes("Ltechnology/graceful/grace/GraceAccount;")) throw new Error(`${name} lacks the native Grace account`);
+    if (!classes.includes("Ltechnology/graceful/grace/GraceUpdaterPlugin;")) throw new Error(`${name} lacks the native Grace updater plugin`);
     const actions = checkPolicy(execFileSync("unzip", ["-p", file, "assets/agent/agent.mjs"], { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024 }));
     const debuggable = application.debuggable === "0xffffffff";
     if (name.includes("-release") && debuggable) throw new Error(`${name} is debuggable, so any computer on USB could read and drive Grace's page`);
     if (cloudProfiles[cloudProfile].environment === "staging" && !debuggable) throw new Error(`${name} ships staging in a production build`);
-    const bytes = statSync(file).size;
+    const apkBytes = readFileSync(file);
+    const bytes = apkBytes.length;
     process.stdout.write(`${name} ${abi} ${bytes} bytes, ${debuggable ? "debuggable" : "not debuggable"}, ${facts.permissions.length} permissions; ${classes.length} classes, the native Grace account and the pinned local wake keyword detector; its ${actions} actions declared by name are each allowed or refused\n`);
-    return { name, cloudProfile, abi: abis[0], bytes, debuggable, sha256: sha256(readFileSync(file)), permissions: facts.permissions,
+    return { name, cloudProfile, abi: abis[0], bytes, debuggable, sha256: sha256(apkBytes), permissions: facts.permissions,
       signer: name.endsWith("-unsigned.apk") ? null : readApkSignerDigest(file, apksigner) };
   });
   writeFileSync(path.join(directory, "apk-manifest.json"), JSON.stringify(manifest, null, 2));
@@ -740,6 +821,23 @@ async function emulatorTarget(avd: string): Promise<Target> {
 const Reply = Schema.Struct({ id: Schema.optional(Schema.Number), result: Schema.optional(Schema.Unknown), error: Schema.optional(Schema.Struct({ message: Schema.String })) });
 const Nothing = Schema.Struct({});
 const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optional(Schema.Unknown) }) });
+const ExceptionDetails = Schema.Struct({
+  text: Schema.String,
+  exception: Schema.optional(Schema.Struct({
+    objectId: Schema.optional(Schema.NonEmptyString),
+    value: Schema.optional(Schema.Unknown),
+    description: Schema.optional(Schema.String),
+  })),
+});
+const CompiledScript = Schema.Struct({
+  scriptId: Schema.optional(Schema.NonEmptyString),
+  exceptionDetails: Schema.optional(ExceptionDetails),
+});
+const RunScriptOutcome = Schema.Struct({
+  result: Schema.Struct({ value: Schema.optional(Schema.Unknown) }),
+  exceptionDetails: Schema.optional(ExceptionDetails),
+});
+const RemoteObject = Schema.Struct({ result: Schema.Struct({ objectId: Schema.NonEmptyString }) });
 const Document = Schema.Struct({ root: Schema.Struct({ nodeId: Schema.Number }) });
 const AXNode = Schema.Struct({ ignored: Schema.Boolean, role: Schema.optional(Schema.Struct({ value: Schema.Unknown })), name: Schema.optional(Schema.Struct({ value: Schema.String })), backendDOMNodeId: Schema.optional(Schema.Number) });
 const AXNodes = Schema.Struct({ nodes: Schema.Array(AXNode) });
@@ -754,20 +852,68 @@ const SignInReport = Schema.Struct({
 const selectedHome = `[...document.querySelectorAll("button[aria-current=true]:enabled")].some((control) => control.textContent.trim() === "Home")`;
 type HomeControl = { label: string } | { text: string };
 const HomePoint = Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number }));
-const homeControlPoint = (controlName: HomeControl) => `(() => {
+const homeControlPointFn = `function(controlName) {
   const control = [...document.querySelectorAll("button:enabled")].find((button) =>
-    ${"label" in controlName ? `button.getAttribute("aria-label") === ${JSON.stringify(controlName.label)}` : `button.textContent.trim() === ${JSON.stringify(controlName.text)}`});
+    "label" in controlName ? button.getAttribute("aria-label") === controlName.label : button.textContent.trim() === controlName.text);
   if (!control || control.closest("[inert]")) return null;
   const { left, top, width, height } = control.getBoundingClientRect();
   const x = left + width / 2, y = top + height / 2;
   return control.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
-})()`;
+}`;
 const Targets = Schema.Array(Schema.Struct({ id: Schema.NonEmptyString, type: Schema.String, url: Schema.String, webSocketDebuggerUrl: Schema.optional(Schema.String), description: Schema.optional(Schema.String) }));
 const TargetView = Schema.fromJsonString(Schema.Struct({ visible: Schema.Boolean, screenX: Schema.Number, screenY: Schema.Number, width: Schema.Number, height: Schema.Number }));
 const Touches = Schema.NullOr(Schema.Struct({ pointerdown: Schema.Number, click: Schema.Number }));
 const armTouches = `(() => { const seen = globalThis.graceTouches ??= Object.fromEntries(["pointerdown", "click"].map((type) => (addEventListener(type, (event) => { if (event.isTrusted) seen[type]++; }, true), [type, 0]))); seen.pointerdown = seen.click = 0; return true; })()`;
 const MainFrame = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.NonEmptyString, loaderId: Schema.NonEmptyString, url: Schema.NonEmptyString }) }) });
 const GraceReadback = Schema.Struct({ address: Schema.NullOr(Schema.String), visible: Schema.NullOr(Schema.String) });
+
+type DevToolsSender = <S extends Schema.ConstraintDecoder<unknown>>(call: { method: string; params: object; schema: S; signal: AbortSignal }) => Promise<S["Type"]>;
+
+async function evaluateStepExpression(send: DevToolsSender, expression: string, signal: AbortSignal): Promise<{ returns: unknown } | { rejects: string }> {
+  const readException = async (details: typeof ExceptionDetails.Type) => {
+    const objectId = details.exception?.objectId;
+    if (objectId !== undefined) {
+      try {
+        const { result } = await send({
+          method: "Runtime.callFunctionOn",
+          params: {
+            objectId,
+            functionDeclaration: "function() { return String(this?.code ?? this); }",
+            returnByValue: true,
+          },
+          schema: Evaluated,
+          signal,
+        });
+        return String(result.value);
+      } finally {
+        await send({ method: "Runtime.releaseObject", params: { objectId }, schema: Nothing, signal: AbortSignal.timeout(5_000) }).catch(() => {});
+      }
+    }
+    const rawVal = details.exception?.value;
+    if (typeof rawVal === "string" || typeof rawVal === "number" || typeof rawVal === "boolean") return String(rawVal);
+    return details.exception?.description ?? details.text;
+  };
+  const compiled = await send({
+    method: "Runtime.compileScript",
+    params: { expression, sourceURL: "grace-exercise-step.js", persistScript: true },
+    schema: CompiledScript,
+    signal,
+  });
+  if (compiled.exceptionDetails !== undefined || compiled.scriptId === undefined) {
+    return {
+      rejects: compiled.exceptionDetails !== undefined ? await readException(compiled.exceptionDetails) : "compile_failed",
+    };
+  }
+  const executed = await send({
+    method: "Runtime.runScript",
+    params: { scriptId: compiled.scriptId, awaitPromise: true, returnByValue: true },
+    schema: RunScriptOutcome,
+    signal,
+  });
+  return executed.exceptionDetails !== undefined
+    ? { rejects: await readException(executed.exceptionDetails) }
+    : { returns: executed.result.value ?? null };
+}
 
 async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudProfile = standaloneProfile) {
   signal.throwIfAborted();
@@ -825,10 +971,44 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
     return Schema.decodeUnknownSync(schema)(result);
   };
 
+  const nextFrame = (signal: AbortSignal) => send({
+    method: "Runtime.evaluate",
+    params: { expression: "new Promise((done) => requestAnimationFrame(() => done(true)))", awaitPromise: true, returnByValue: true },
+    schema: Evaluated,
+    signal,
+  }).catch((error: unknown) => {
+    if (error instanceof Error && error.message.includes("context was destroyed")) return { result: { value: false } };
+    throw error;
+  });
+
+  const callOnWindow = async (functionDeclaration: string, args: readonly unknown[], signal: AbortSignal) => {
+    const { result: { objectId } } = await send({ method: "Runtime.evaluate", params: { expression: "globalThis" }, schema: RemoteObject, signal });
+    try {
+      return await send({
+        method: "Runtime.callFunctionOn",
+        params: { objectId, functionDeclaration, arguments: args.map((value) => ({ value })), awaitPromise: true, returnByValue: true },
+        schema: Evaluated,
+        signal,
+      });
+    } finally {
+      await send({ method: "Runtime.releaseObject", params: { objectId }, schema: Nothing, signal: AbortSignal.timeout(5_000) }).catch(() => {});
+    }
+  };
+
   const until = async (expression: string, signal: AbortSignal) => {
-    const frame = `new Promise((done) => requestAnimationFrame(() => { try { done(Boolean(${expression})); } catch { done(false); } }))`;
     for (;;) {
-      const { result } = await send({ method: "Runtime.evaluate", params: { expression: frame, awaitPromise: true, returnByValue: true }, schema: Evaluated, signal })
+      await nextFrame(signal);
+      if (expression === "true") return;
+      const { result } = await send({ method: "Runtime.evaluate", params: { expression, returnByValue: true }, schema: Evaluated, signal })
+        .catch((error: unknown) => { if (error instanceof Error && error.message.includes("context was destroyed")) return { result: { value: false } }; throw error; });
+      if (result.value) return;
+    }
+  };
+
+  const untilFn = async (functionDeclaration: string, args: readonly unknown[], signal: AbortSignal) => {
+    for (;;) {
+      await nextFrame(signal);
+      const { result } = await callOnWindow(functionDeclaration, args, signal)
         .catch((error: unknown) => { if (error instanceof Error && error.message.includes("context was destroyed")) return { result: { value: false } }; throw error; });
       if (result.value === true) return;
     }
@@ -868,10 +1048,10 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
   };
 
   const waitForHomeControl = async (control: HomeControl, signal: AbortSignal) => {
-    const expression = homeControlPoint(control);
     for (;;) {
-      await until(expression, signal);
-      const { result } = await send({ method: "Runtime.evaluate", params: { expression, returnByValue: true }, schema: Evaluated, signal });
+      await nextFrame(signal);
+      const { result } = await callOnWindow(homeControlPointFn, [control], signal)
+        .catch((error: unknown) => { if (error instanceof Error && error.message.includes("context was destroyed")) return { result: { value: null } }; throw error; });
       const point = Schema.decodeUnknownSync(HomePoint)(result.value);
       if (point !== null) return point;
     }
@@ -885,6 +1065,7 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
 
   return {
     until,
+    untilFn,
     describe,
     point,
     value,
@@ -903,25 +1084,29 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
     },
     async step(step: Exclude<InSession, OnDevice | Touch>, signal = AbortSignal.timeout("agent" in step ? 300_000 : 120_000)) {
       if ("agent" in step) {
-        const expression = `new Promise((done) => { const agent = Capacitor.Plugins.EmbeddedAgent; const listening = agent.addListener("status", (status) => check(status)); const check = (status) => (status.state === "failed" || Object.entries(${JSON.stringify(step.agent)}).every(([key, value]) => status[key] === value)) && Promise.resolve(listening).then((listener) => listener.remove()).then(() => done({ state: status.state, failure: status.failure, error: status.error })); agent.getStatus().then(check); })`;
-        const { result } = await send({ method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true }, schema: Evaluated, signal });
+        const { result } = await callOnWindow(
+          `function(expected) { return new Promise((done) => { const agent = Capacitor.Plugins.EmbeddedAgent; const listening = agent.addListener("status", (status) => check(status)); const check = (status) => (status.state === "failed" || Object.entries(expected).every(([key, value]) => status[key] === value)) && Promise.resolve(listening).then((listener) => listener.remove()).then(() => done({ state: status.state, failure: status.failure, error: status.error })); agent.getStatus().then(check); }); }`,
+          [step.agent],
+          signal,
+        );
         const status = Schema.decodeUnknownSync(Schema.Struct({ ...AgentStatus.fields, error: Schema.optional(Schema.String) }))(result.value);
         if (status.state !== step.agent.state || status.failure !== step.agent.failure)
           throw new Error(`The agent is ${JSON.stringify(status)}, not ${JSON.stringify(step.agent)}`);
         return;
       }
       if ("evaluate" in step) {
-        const expression = `Promise.resolve().then(() => (${step.evaluate})).then((value) => JSON.stringify({ returns: value ?? null }), (error) => JSON.stringify({ rejects: String(error?.code ?? error) }))`;
-        const { result } = await send({ method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true }, schema: Evaluated, signal });
-        const outcome: unknown = JSON.parse(String(result.value));
+        const outcome = await evaluateStepExpression(send, step.evaluate, signal);
         const expected = "returns" in step ? { returns: step.returns } : { rejects: step.rejects };
         if (!isDeepStrictEqual(outcome, expected)) throw new Error(`${step.evaluate} gave ${JSON.stringify(outcome)}`);
         return;
       }
       if ("call" in step) {
         const [plugin, method] = step.call.split(".");
-        const expression = `Capacitor.Plugins[${JSON.stringify(plugin)}][${JSON.stringify(method)}](${JSON.stringify(step.with ?? {})}).then((value) => ({ value: value ?? null }), (error) => ({ refused: String(error.message) }))`;
-        const { result } = await send({ method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true }, schema: Evaluated, signal });
+        const { result } = await callOnWindow(
+          `function(plugin, method, args) { return Capacitor.Plugins[plugin][method](args).then((value) => ({ value: value ?? null }), (error) => ({ refused: String(error.message) })); }`,
+          [plugin, method, step.with ?? {}],
+          signal,
+        );
         const answer = Schema.decodeUnknownSync(Answer)(result.value);
         const expected = "returns" in step ? { value: step.returns } : { refused: step.refuses };
         if (!contains(answer, expected)) throw new Error(`${step.call} answered ${JSON.stringify(answer)}, not ${JSON.stringify(expected)}`);
@@ -933,13 +1118,16 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
         endpoint.search = new URLSearchParams({
           clientId: identity.appId, environment: selected.environment, redirectUri: selected.webOrigin + selected.callbackPath,
         }).toString();
-        const expression = `(async () => {
-          const { GraceAccount, CapacitorHttp } = Capacitor.Plugins;
-          const status = await GraceAccount.status();
-          const config = await CapacitorHttp.get({ url: ${JSON.stringify(endpoint.href)}, responseType: "json" });
-          return { status, google: config.status === 200 ? config.data?.google?.nativeSignIn : undefined };
-        })()`;
-        const { result } = await send({ method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true }, schema: Evaluated, signal });
+        const { result } = await callOnWindow(
+          `async function(endpointUrl) {
+            const { GraceAccount, CapacitorHttp } = Capacitor.Plugins;
+            const status = await GraceAccount.status();
+            const config = await CapacitorHttp.get({ url: endpointUrl, responseType: "json" });
+            return { status, google: config.status === 200 ? config.data?.google?.nativeSignIn : undefined };
+          }`,
+          [endpoint.href],
+          signal,
+        );
         if (/eliza_mobile_/.test(JSON.stringify(result.value))) throw new Error("A sign-in result carries an Eliza Cloud key");
         const report = Schema.decodeUnknownOption(SignInReport, { onExcessProperty: "error" })(result.value);
         if (report._tag === "None") throw new Error("The native account status or public sign-in configuration was unavailable or returned unexpected fields");
@@ -970,7 +1158,7 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
         await send({ method: "Input.dispatchKeyEvent", params: { type: "keyUp", ...key }, schema: Nothing, signal });
         return;
       }
-      return await until(`document.body.innerText.includes(${JSON.stringify(step.expect)})`, signal);
+      return await untilFn(`function(expected) { return Boolean(document.body.innerText.includes(expected)); }`, [step.expect], signal);
     },
     close: () => socket.close(),
   };
@@ -1036,7 +1224,7 @@ async function runBenchmark({ input, receipt }: BenchmarkRun, page: Awaited<Retu
     await page.step({ type: input.intent, into: "Message to Grace" }, timeout);
     await page.step({ press: "Enter" }, timeout);
     const accepted = AbortSignal.any([timeout, AbortSignal.timeout(15_000)]);
-    await page.until(`document.querySelector('[aria-label="Grace"]')?.innerText.includes(${JSON.stringify(input.intent)})`, accepted)
+    await page.untilFn(`function(intent) { return Boolean(document.querySelector('[aria-label="Grace"]')?.innerText.includes(intent)); }`, [input.intent], accepted)
       .catch(failing("Waiting for Grace to accept the task into chat; the app needs a bound decision service"));
     requestAcceptedAt = new Date().toISOString();
     const operator = createInterface({ input: process.stdin, output: process.stdout });
@@ -1578,25 +1766,34 @@ async function billworldPasswords(serial: typeof EmulatorSerial.Type, checkout: 
           const request = "sign me in to pay my bill";
           step = "type the private sign-in request in the focused Grace composer";
           await page.step({ type: request, into: "Message to Grace" });
-          await page.until(`document.activeElement?.matches('textarea[aria-label="Message to Grace"]') &&
-            document.activeElement.value === ${JSON.stringify(request)} &&
-            [...document.querySelectorAll('button:enabled')].some((button) => button.textContent.trim() === 'Send')`, AbortSignal.timeout(30_000));
+          await page.untilFn(
+            `function(expected) { return Boolean(document.activeElement?.matches('textarea[aria-label="Message to Grace"]') && document.activeElement.value === expected && [...document.querySelectorAll('button:enabled')].some((button) => button.textContent.trim() === 'Send')); }`,
+            [request],
+            AbortSignal.timeout(30_000),
+          );
           step = "submit the request and wait for the private sign-in tab";
           await page.step({ press: "Enter" });
           await page.until(`document.querySelector('input[aria-label="Private website address"]')?.getClientRects().length > 0 &&
             !document.querySelector('textarea[aria-label="Message to Grace"]')?.getClientRects().length`, AbortSignal.timeout(30_000));
           step = "open the episode using the private address control";
           await page.step({ type: entry.href, into: "Private website address", replace: true });
-          await page.until(`document.activeElement?.matches('input[aria-label="Private website address"]') &&
-            document.activeElement.value === ${JSON.stringify(entry.href)}`, AbortSignal.timeout(30_000));
+          await page.untilFn(
+            `function(expected) { return Boolean(document.activeElement?.matches('input[aria-label="Private website address"]') && document.activeElement.value === expected); }`,
+            [entry.href],
+            AbortSignal.timeout(30_000),
+          );
           step = "load the encrypted BillWorld page in the private tab";
           await page.step({ press: "Enter" });
-          await page.until(`(() => {
-            const address = document.querySelector('input[aria-label="Private website address"]');
-            return URL.parse(address?.value)?.origin === ${JSON.stringify(origin.origin)} &&
-              (address.getAttribute('aria-describedby') ?? '').split(' ').some((id) =>
-                document.getElementById(id)?.textContent === 'Encrypted connection');
-          })()`, AbortSignal.timeout(60_000));
+          await page.untilFn(
+            `function(expectedOrigin) {
+              const address = document.querySelector('input[aria-label="Private website address"]');
+              return URL.parse(address?.value)?.origin === expectedOrigin &&
+                (address.getAttribute('aria-describedby') ?? '').split(' ').some((id) =>
+                  document.getElementById(id)?.textContent === 'Encrypted connection');
+            }`,
+            [origin.origin],
+            AbortSignal.timeout(60_000),
+          );
         }, 900);
         const websitePassword = (node: DeviceNode) => node.packageName === identity.appId && node.enabled && node.password;
         step = "find the password field on the BillWorld sign-in form";
@@ -1661,9 +1858,47 @@ async function billworldPasswords(serial: typeof EmulatorSerial.Type, checkout: 
 }
 
 if (import.meta.main) {
-  const options = parseArgs({ options: { "cloud-profile": { type: "string" }, release: { type: "boolean" }, verify: { type: "boolean" }, abi: { type: "string" }, install: { type: "string" }, emulator: { type: "string" }, exercise: { type: "string" }, "billworld-passwords": { type: "string" }, "verify-billworld-run": { type: "string" }, benchmark: { type: "string" }, receipt: { type: "string" } } }).values;
-  const { "cloud-profile": cloudProfile = standaloneProfile, verify, release = false, abi = "arm64-v8a", install, emulator, exercise, "billworld-passwords": billworld, "verify-billworld-run": fixtureRun, benchmark, receipt } = Schema.decodeUnknownSync(Arguments)(options);
+  const options = parseArgs({
+    options: {
+      "cloud-profile": { type: "string" },
+      release: { type: "boolean" },
+      verify: { type: "boolean" },
+      abi: { type: "string" },
+      "version-code": { type: "string" },
+      "version-name": { type: "string" },
+      "update-manifest-url": { type: "string" },
+      "update-allowed-hosts": { type: "string" },
+      "update-allow-loopback-http": { type: "boolean" },
+      install: { type: "string" },
+      emulator: { type: "string" },
+      exercise: { type: "string" },
+      "billworld-passwords": { type: "string" },
+      "verify-billworld-run": { type: "string" },
+      benchmark: { type: "string" },
+      receipt: { type: "string" },
+    },
+  }).values;
+  const {
+    "cloud-profile": cloudProfile = standaloneProfile,
+    verify,
+    release = false,
+    abi = "arm64-v8a",
+    "version-code": rawVersionCode,
+    "version-name": versionNameOverride,
+    "update-manifest-url": updateManifestUrl = "",
+    "update-allowed-hosts": updateAllowedHosts = "",
+    "update-allow-loopback-http": updateAllowLoopbackHttp = false,
+    install,
+    emulator,
+    exercise,
+    "billworld-passwords": billworld,
+    "verify-billworld-run": fixtureRun,
+    benchmark,
+    receipt,
+  } = Schema.decodeUnknownSync(Arguments)(options);
+  const versionCodeOverride = rawVersionCode === undefined ? undefined : Number(rawVersionCode);
   if (cloudProfiles[cloudProfile].environment === "staging" && release) throw new Error("Staging cloud profiles are only available in debug APKs");
+  if (release && updateAllowLoopbackHttp) throw new Error("--update-allow-loopback-http is only available in debug builds");
   if (install && emulator) throw new Error("Give --install <emulator serial> or --emulator <avd>, not both");
   if (exercise && !install && !emulator) throw new Error("--exercise needs --install <emulator serial> or --emulator <avd>");
   if ((benchmark || receipt) && (!benchmark || !receipt || (!install && !emulator) || exercise || verify || release))
@@ -1703,7 +1938,16 @@ if (import.meta.main) {
   } else if (fixtureRun) writeApkManifest(cloudProfile, path.join(artifacts, "billworld-passwords", fixtureRun), true);
   else if (verify) writeApkManifest(cloudProfile);
   else {
-    buildAndroid({ release, abi, cloudProfile });
+    buildAndroid({
+      release,
+      abi,
+      cloudProfile,
+      versionCodeOverride,
+      versionNameOverride,
+      updateManifestUrl,
+      updateAllowedHosts,
+      updateAllowLoopbackHttp,
+    });
     const target = install ? attached(install) : emulator && await emulatorTarget(emulator);
     if (target) {
       process.once("exit", (code) => { stopping.abort(); if (code) target.stop(); });

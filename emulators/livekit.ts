@@ -124,8 +124,24 @@ export async function createLiveKitEmulator(
       }
       const state = ctx.getState();
       state.wsSessions += 1;
-      const roomName = url.searchParams.get("room") ?? "grace-room-1";
-      const identity = url.searchParams.get("identity") ?? `peer-${String(state.wsSessions)}`;
+      let tokenRoom: string | undefined;
+      let tokenIdentity: string | undefined;
+      const accessToken = url.searchParams.get("access_token") ?? "";
+      if (accessToken !== "") {
+        try {
+          const parts = accessToken.split(".");
+          const payloadB64 = parts.length === 3 ? (parts[1] ?? "") : accessToken;
+          const decoded = asRecord(JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as unknown);
+          const video = asRecord(decoded?.video);
+          tokenRoom = asString(video?.room) ?? asString(decoded?.room);
+          tokenIdentity = asString(decoded?.sub) ?? asString(decoded?.identity);
+        } catch {
+          tokenRoom = undefined;
+          tokenIdentity = undefined;
+        }
+      }
+      const roomName = tokenRoom ?? url.searchParams.get("room") ?? "grace-room-1";
+      const identity = tokenIdentity ?? url.searchParams.get("identity") ?? `peer-${String(state.wsSessions)}`;
       let room = state.rooms[roomName];
       if (!room) {
         state.seq += 1;
@@ -150,6 +166,28 @@ export async function createLiveKitEmulator(
           } catch {
             kind = "raw";
           }
+          if (kind === "offer") {
+            sock.sendText(
+              JSON.stringify({
+                type: "answer",
+                sdp: "v=0\r\no=- 0 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n",
+                room: room.name,
+                identity,
+              }),
+            );
+            sock.sendText(
+              JSON.stringify({
+                type: "trickle",
+                candidate: {
+                  candidate: "candidate:1 1 udp 2122260223 127.0.0.1 50000 typ host",
+                  sdpMid: "0",
+                  sdpMLineIndex: 0,
+                },
+                target: 0,
+              }),
+            );
+            return;
+          }
           sock.sendText(JSON.stringify({ type: "ack", receivedType: kind, room: room.name, identity }));
         },
       });
@@ -158,6 +196,7 @@ export async function createLiveKitEmulator(
           type: "join",
           room: { sid: room.sid, name: room.name },
           participant: { identity },
+          iceServers: [{ urls: "stun:127.0.0.1:3478" }],
         }),
       );
     },

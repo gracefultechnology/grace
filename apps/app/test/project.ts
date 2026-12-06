@@ -30,7 +30,7 @@ export const graceTests = ({ root, commands, provide, browser = {}, reporters }:
         ? {
             ...entry,
             ...(browser.plugins && { plugins: browser.plugins }),
-            optimizeDeps: { ...entry.optimizeDeps, include: [...(entry.optimizeDeps?.include ?? []), "effect/crypto", "effect/References", "effect/testing", "pdf-lib"] },
+            optimizeDeps: { ...entry.optimizeDeps, include: [...(entry.optimizeDeps?.include ?? []), "effect/crypto", "effect/Duration", "effect/References", "effect/testing", "pdf-lib"] },
             test: {
               ...entry.test,
               fileParallelism: true,

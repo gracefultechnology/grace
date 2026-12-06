@@ -101,6 +101,19 @@ export function deskSender(caller: ResolvedCaller) {
   return actor === undefined ? undefined : conciergeSentBy(actor)
 }
 
+export const voiceCarrierSystem = conciergeSentBy("CarrierSystem")
+
+export function voiceBridgeSender(callerRole: ActorRole) {
+  return match (callerRole) {
+    when "SeniorOwner": conciergeSentBy("SeniorOwner");
+    when "PrimaryCaregiver": conciergeSentBy("PrimaryCaregiver");
+    when "ConciergeAgent": undefined;
+    when "CaregiverEditor": undefined;
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
 export function voiceEndSender(callerRole: ActorRole) {
   return match (callerRole) {
     when "ConciergeAgent": conciergeAi;
@@ -129,6 +142,7 @@ export function zoneTwoBroker(vendor: ZoneTwoVendor) {
 
 export const conciergeAi = conciergeSentBy("ConciergeAi")
 export const conciergeHuman = conciergeSentBy("ConciergeHuman")
+export const conciergeProviderObserver = conciergeSentBy("ProviderObserver")
 export const calleeParty = conciergeSentBy("CalleeParty")
 export const pharmacyObserver = conciergeSentBy("PharmacyObserver")
 export const billProviderObserver = conciergeSentBy("ProviderObserver")
@@ -136,7 +150,18 @@ export const deskIdentityProvider = conciergeSentBy("IdentityProvider")
 export const deskTicketRouter = conciergeSentBy("TicketRouter")
 export const zoneOneStagingBroker = platformSentBy("ConciergeBroker")
 export const enclaveSystem = platformSentBy("EnclaveSystem")
+export const wellnessSeniorSender = platformSentBy("SeniorParticipant")
+export const wellnessPrimaryAdminSender = platformSentBy("PrimaryAdmin")
+export const wellnessSchedulerSender = platformSentBy("ProactiveScheduler")
+export const wellnessUpdaterSender = platformSentBy("ReleaseUpdater")
+export const deviceOwnerAgentSender = platformSentBy("DeviceOwnerAgent")
+export const devicePrimaryAdminSender = platformSentBy("PrimaryAdmin")
+export const deviceEnclaveAttesterSender = platformSentBy("EnclaveAttester")
+export const deviceTheftSupportSender = platformSentBy("TheftSupport")
+export const nonSamdGraceRuntimeSender = platformSentBy("GraceRuntime")
+export const nonSamdB2bAdminSender = platformSentBy("B2bProgramAdmin")
 export const documentPipeline = sentBy("DocEnclavePipeline")
 export const auditEnclaveService = sentBy("AuditEnclaveService")
 export const callServerSender = sentBy("CallServer")
+export const callTabletSender = sentBy("Tablet")
 export const benefitsEnclaveSender = sentBy("BenefitsEnclave")

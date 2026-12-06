@@ -1,25 +1,45 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   type Category,
+  type Deliveries,
   type DeliveryKind,
   type Fulfilment,
   type GroceryChannel,
   GroceryService,
   HomeServicesService,
+  type Medicines,
   MedicationsService,
   type PriceKind,
   type ReturnMode,
+  type Rides,
   RidePlanningService,
   type RideProvider,
+  type Services,
   type TripPurpose,
   type WhenMode,
-  conciergeLive,
-  conciergeSentBy,
+  billPayGuardrailLive,
+  conciergeOrchestratorLive,
+  groceryLive,
+  homeServicesLive,
+  humanDeskLive,
+  medicationsLive,
+  outboundVoicePoolLive,
+  ridePlanningLive,
 } from "@repo/concierge"
-import { NonSamdGuardrailService, WellnessRhythmService, nonSamdGuardrailLive, phiEnclaveLive, wellnessRhythmLive, zoneTwoScrubberLive } from "@repo/platform"
+import {
+  type DeviceHardening,
+  DeviceHardeningService,
+  NonSamdGuardrailService,
+  WellnessRhythmService,
+  deviceHardeningLive,
+  nonSamdGuardrailLive,
+  phiEnclaveLive,
+  platformSentBy,
+  wellnessRhythmLive,
+  zoneTwoScrubberLive,
+} from "@repo/platform"
 import {
   type Access,
-  type ActorRole,
   type Benefits,
   BenefitsService,
   type Call,
@@ -41,27 +61,49 @@ import type { FactProposal } from "../gen/app__memory.effect.vibe"
 import { Machine as MusicMachine, machine as musicMachine, type Music, type Station } from "../gen/app__music.effect.vibe"
 import { Machine as SavedDetailsMachine, machine as savedDetailsMachine, type SavedDetails } from "../gen/app__savedDetails.effect.vibe"
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
+import type { ReminderPlugin } from "./accountPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { benefitsAndMemoryHandlers, circleHandlers, conciergeHandlers, mediaHandlers } from "./care/domains.vibe"
-import type { CarePlatformSnapshot, CareServiceSurface, RunCareEffect } from "./care/model.vibe"
-import { tabletConciergeProviders } from "./care/providers.vibe"
-import { defaultTabletReminders, type NewReminderInput, type TabletReminder } from "./care/reminders.ts"
-import { type RemoteHelpRequest, remoteHandlers, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import {
+  type CarePlatformSnapshot,
+  type CareServiceSurface,
+  type LiveKitConnection,
+  type RideBookingDraft,
+  type RunCareEffect,
+  type VideoClipInfo,
+  primaryHelperNameOf,
+  resolveCircleMemberId,
+} from "./care/model.vibe"
+import { type ConciergeDispatchContext, tabletConciergeProviders } from "./care/providers.vibe"
+import type { NewReminderInput, TabletReminder } from "./care/reminders.ts"
+import { type RemoteHelpRequest, applyRemoteCallingPayload, remoteHandlers, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
 import { wellnessHandlers } from "./care/wellness.vibe"
 import { createEnclaveClient, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
-export type { CarePlatformSnapshot, CareServiceSurface, RemoteHelpRequest, NewReminderInput }
+export type { CarePlatformSnapshot, CareServiceSurface, RideBookingDraft, RemoteHelpRequest, NewReminderInput, VideoClipInfo }
 export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
+export { primaryHelperNameOf, resolveCircleMemberId }
 
 export type CareBoundary = {
   readonly enclave?: EnclaveSyncClient
+  readonly sessionToken?: string
+  readonly householdId?: string
+  readonly pollIntervalMs?: number
   readonly call?: Call
   readonly circle?: CareCircle
   readonly benefits?: Benefits
   readonly music?: Music
+  readonly stationUrls?: Readonly<Record<string, string>>
   readonly videos?: Videos
+  readonly clipsMeta?: Readonly<Record<string, VideoClipInfo>>
   readonly savedDetails?: SavedDetails
+  readonly rides?: Rides
+  readonly deliveries?: Deliveries
+  readonly medicines?: Medicines
+  readonly services?: Services
+  readonly reminders?: readonly TabletReminder[]
+  readonly deviceHardening?: DeviceHardening
   readonly remoteRequests?: Stream.Stream<RemoteHelpRequest>
 }
 
@@ -74,7 +116,7 @@ export service CarePlatform {
   placeCall(callee: string, wantsScreen?: boolean): CarePlatformSnapshot!!
   connectCurrentCall(): CarePlatformSnapshot!!
   receiveIncomingCall(who: string): CarePlatformSnapshot!!
-  answerCall(): CarePlatformSnapshot!!
+  answerCall(shareMode?: "talk" | "see" | "help"): CarePlatformSnapshot!!
   declineCall(): CarePlatformSnapshot!!
   cancelCall(): CarePlatformSnapshot!!
   hangUp(): CarePlatformSnapshot!!
@@ -99,12 +141,17 @@ export service CarePlatform {
   closeHomeHazard(): CarePlatformSnapshot!!
   closeHelpAlert(): CarePlatformSnapshot!!
   playMusic(stationId: string): CarePlatformSnapshot!!
+  reportMusicPlaying(): CarePlatformSnapshot!!
+  reportMusicStreamFailed(): CarePlatformSnapshot!!
+  reportMusicTitle(title: string): CarePlatformSnapshot!!
   pauseMusic(): CarePlatformSnapshot!!
   resumeMusic(): CarePlatformSnapshot!!
   stopMusic(): CarePlatformSnapshot!!
   tryRadioListAgain(): CarePlatformSnapshot!!
   chooseStations(stations: readonly Station[]): CarePlatformSnapshot!!
   playVideo(id: string): CarePlatformSnapshot!!
+  reportVideoPlaying(): CarePlatformSnapshot!!
+  reportVideoFailed(): CarePlatformSnapshot!!
   pauseVideo(): CarePlatformSnapshot!!
   resumeVideo(): CarePlatformSnapshot!!
   endVideo(): CarePlatformSnapshot!!
@@ -123,11 +170,17 @@ export service CarePlatform {
   declineSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
   forgetSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
   forgetAllSavedDetails(): CarePlatformSnapshot!!
+  shareMediaWithFamily(req: { readonly kind: "photo" | "document"; readonly id: string; readonly name: string; readonly recipientId: string; readonly content?: Uint8Array }): CarePlatformSnapshot!!
   addTabletReminder(input: NewReminderInput): CarePlatformSnapshot!!
+  editTabletReminder(id: string, input: NewReminderInput): CarePlatformSnapshot!!
   markReminderDone(id: string, doneAtLabel?: string): CarePlatformSnapshot!!
   skipReminderToday(id: string): CarePlatformSnapshot!!
   snoozeReminderLater(id: string, untilLabel?: string): CarePlatformSnapshot!!
   deleteTabletReminder(id: string): CarePlatformSnapshot!!
+  restoreTabletReminder(reminder: TabletReminder): CarePlatformSnapshot!!
+  triggerReminderDue(id: string): CarePlatformSnapshot!!
+  dismissDueReminderSheet(): CarePlatformSnapshot!!
+  setRideBookingDraft(draft: RideBookingDraft | null): CarePlatformSnapshot!!
   prepareAndQuoteRide(req: {
     readonly id: string
     readonly destination: string
@@ -143,6 +196,7 @@ export service CarePlatform {
   askCaregiverToBookRide(id: string): CarePlatformSnapshot!!
   cancelRide(id: string): CarePlatformSnapshot!!
   triggerReadyToGoHome(id: string, homeId: string): CarePlatformSnapshot!!
+  reportRideHereAck(id: string, status: "comingOut" | "needAMinute"): CarePlatformSnapshot!!
   buildAndSubmitGroceryOrder(req: {
     readonly id: string
     readonly kind: DeliveryKind
@@ -150,6 +204,7 @@ export service CarePlatform {
     readonly itemCount: number
     readonly totalCents: number
     readonly askCaregiver: boolean
+    readonly itemSkus?: readonly string[]
   }): CarePlatformSnapshot!!
   answerGroceryDidItCome(id: string, answer: "AllCame" | "SomeMissing" | "NoneCame"): CarePlatformSnapshot!!
   cancelGroceryOrder(id: string): CarePlatformSnapshot!!
@@ -165,6 +220,8 @@ export service CarePlatform {
     readonly slot: number
   }): CarePlatformSnapshot!!
   hireHomeService(jobId: string, proId: string, askCaregiver: boolean): CarePlatformSnapshot!!
+  markHomeServiceArrived(jobId: string): CarePlatformSnapshot!!
+  reportHomeServiceNoShow(jobId: string): CarePlatformSnapshot!!
   completeHomeService(jobId: string): CarePlatformSnapshot!!
   cancelHomeService(jobId: string): CarePlatformSnapshot!!
 }
@@ -172,105 +229,247 @@ export service CarePlatform {
 const snapshotKeys = [
   "activeSurface",
   "remote",
+  "livekit",
   "circle",
   "benefits",
   "music",
+  "stationUrls",
   "videos",
+  "clipsMeta",
   "savedDetails",
   "rides",
+  "rideDraft",
   "deliveries",
   "medicines",
   "services",
   "reminders",
+  "dueReminderId",
   "nonSamd",
   "wellness",
+  "deviceHardening",
   "morningMood",
   "lastNotice",
+  "syncDegraded",
+  "syncError",
 ] as const satisfies readonly (keyof CarePlatformSnapshot)[]
 
-const defaultShows: readonly Show[] = [
-  { id: "show-welk", title: "Lawrence Welk Show", addedBy: "Susan" },
-  { id: "show-nature", title: "Garden Birds in Spring", addedBy: "David" },
-]
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
 
-const defaultClips: readonly string[] = ["clip-leo-recital", "clip-garden-tour"]
-
-const seedCircleMembers: readonly { id: string; name: string; role: ActorRole; access: Access }[] = [
-  { id: "david", name: "David", role: "CaregiverEditor", access: "SeeScreen" },
-  { id: "lily", name: "Lily", role: "FamilyMember", access: "CallOnly" },
-]
-
-effect function seedTabletDefaults(
-  boundary: CareBoundary,
-  circle: CareCircleService.Shape,
-  benefits: BenefitsService.Shape,
-  music: MusicMachine.Shape,
-  videos: VideosMachine.Shape,
-  rides: RidePlanningService.Shape,
-  grocery: GroceryService.Shape,
-  medications: MedicationsService.Shape,
-  homeServices: HomeServicesService.Shape,
-) {
-  if (boundary.music === undefined) {
-    music.send({ type: "reportRadioList", reached: true }, sentBy("MusicHost")) catch () => undefined
-  }
-  if (boundary.videos === undefined) {
-    videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
-    videos.send({ type: "observeClips", clips: [...defaultClips] }, sentBy("VideoHost")) catch () => undefined
-    for (const show of defaultShows) {
-      videos.send({ type: "addShow", show }, sentBy("VideoHost")) catch () => undefined
+function hydrateClipsFromPayload(payload: Record<string, unknown> | undefined): {
+  readonly clipIds: readonly string[]
+  readonly clipsMeta: Readonly<Record<string, VideoClipInfo>>
+  readonly shows: readonly Show[]
+} {
+  if (!payload) return { clipIds: [], clipsMeta: {}, shows: [] }
+  const data = isObject(payload.data) ? payload.data : payload
+  const rawClips = Array.isArray(data.clips) ? data.clips : []
+  const clipIds: string[] = []
+  const clipsMeta: Record<string, VideoClipInfo> = {}
+  for (const item of rawClips) {
+    if (!isObject(item)) continue
+    const id = typeof item.id === "string" && item.id.trim() !== "" ? item.id.trim() : undefined
+    if (id === undefined) continue
+    clipIds.push(id)
+    clipsMeta[id] = {
+      title: typeof item.title === "string" && item.title.trim() !== "" ? item.title.trim() : id,
+      sender: typeof item.sender === "string" && item.sender.trim() !== "" ? item.sender.trim() : "Family",
+      senderId: typeof item.senderId === "string" && item.senderId.trim() !== "" ? item.senderId.trim() : "primary",
+      duration: typeof item.duration === "string" ? item.duration : "",
+      ...(typeof item.url === "string" && item.url.trim() !== "" ? { url: item.url.trim() } : {}),
+      ...(typeof item.captionsUrl === "string" && item.captionsUrl.trim() !== "" ? { captionsUrl: item.captionsUrl.trim() } : {}),
     }
   }
-  if (boundary.circle === undefined) {
-    circle.pairCompanion("primary", sharedSentBy("PrimaryCaregiver")) catch () => undefined
-    for (const member of seedCircleMembers) {
-      circle.invite(member.id, member.name, member.role, sharedSentBy("SeniorOwner")) catch () => undefined
-      circle.accept(member.id, sharedSentBy(member.role)) catch () => undefined
-      circle.pairCompanion(member.id, sharedSentBy(member.role)) catch () => undefined
-      if (member.access !== "CallOnly") {
-        circle.setAccess(member.id, member.access, sharedSentBy("SeniorOwner")) catch () => undefined
+  const rawShows = Array.isArray(data.shows) ? data.shows : []
+  const shows: Show[] = []
+  for (const item of rawShows) {
+    if (!isObject(item)) continue
+    const id = typeof item.id === "string" ? item.id.trim() : ""
+    const title = typeof item.title === "string" ? item.title.trim() : ""
+    const addedBy = typeof item.addedBy === "string" ? item.addedBy.trim() : "Family"
+    if (id !== "" && title !== "") shows.push({ id, title, addedBy })
+  }
+  return { clipIds, clipsMeta, shows }
+}
+
+effect function hydrateCareFromEnclave(input: {
+  readonly enclave: EnclaveSyncClient
+  readonly boundary: CareBoundary
+  readonly circle: CareCircleService.Shape
+  readonly remote: CallingService.Shape
+  readonly benefits: BenefitsService.Shape
+  readonly music: MusicMachine.Shape
+  readonly videos: VideosMachine.Shape
+  readonly deviceHardening: DeviceHardeningService.Shape
+  readonly householdIdRef: Ref.Ref<string>
+  readonly livekitRef: Ref.Ref<LiveKitConnection | null>
+  readonly remindersRef: Ref.Ref<readonly TabletReminder[]>
+  readonly morningMood: Ref.Ref<string | null>
+  readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
+  readonly syncCircleToCalling: () => void!!
+  readonly recordSyncDegraded: (area: string | null) => void!!
+  readonly refresh: () => CarePlatformSnapshot!!
+}) {
+  const {
+    enclave,
+    boundary,
+    circle,
+    remote,
+    benefits,
+    music,
+    videos,
+    deviceHardening,
+    householdIdRef,
+    livekitRef,
+    remindersRef,
+    morningMood,
+    clipsMetaRef,
+    syncCircleToCalling,
+    recordSyncDegraded,
+    refresh,
+  } = input
+  const degradedAreas: string[] = []
+  effect function hydrateRead<A>(area: string, op: A!unknown): (A | undefined)!! {
+    return op catch effect () => {
+      degradedAreas.push(area)
+      return undefined
+    }
+  }
+  const circlePayload = try hydrateRead("circle", enclave.getCircle())
+  if (circlePayload !== undefined) {
+    const hid = circlePayload.householdId
+    if (typeof hid === "string" || typeof hid === "number") {
+      try Ref.set(householdIdRef, String(hid))
+    }
+    const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
+    for (const entry of members) {
+      if (!isObject(entry)) continue
+      const id = typeof entry.memberId === "string" ? entry.memberId : typeof entry.id === "string" ? entry.id : ""
+      const name = typeof entry.name === "string" ? entry.name : ""
+      const role = entry.role
+      const hasCompanion = entry.hasCompanion === true
+      if (id !== "" && id !== "senior" && name !== "" && (role === "PrimaryCaregiver" || role === "CaregiverEditor" || role === "FamilyMember" || role === "CareHelper")) {
+        circle.invite(id, name, role, sharedSentBy("SeniorOwner")) catch () => undefined
+        circle.accept(id, sharedSentBy(role)) catch () => undefined
+        if (hasCompanion) circle.pairCompanion(id, sharedSentBy(role)) catch () => undefined
+        if (entry.access === "SeeScreen" || entry.access === "HelpOnScreen") {
+          circle.setAccess(id, entry.access, sharedSentBy("SeniorOwner")) catch () => undefined
+        }
+      }
+    }
+    try syncCircleToCalling()
+  }
+  const callingPayload = try hydrateRead("calling", enclave.getCalling())
+  try applyRemoteCallingPayload(remote, livekitRef, callingPayload)
+
+  const benefitsPayload = try hydrateRead("benefits", enclave.getBenefits())
+  if (benefitsPayload !== undefined && isObject(benefitsPayload.state) && isObject(benefitsPayload.state.facts)) {
+    const rawFacts = benefitsPayload.state.facts
+    for (const [key, entry] of Object.entries(rawFacts)) {
+      if (isObject(entry) && isObject(entry.value) && typeof entry.value.tag === "string") {
+        benefits.setFact(key as FieldKey, entry.value as FactValue, sharedSentBy("SeniorOnTablet")) catch () => undefined
       }
     }
   }
-  if (boundary.benefits === undefined) {
-    benefits.loadCatalog(firstBenefitsCatalog, sharedSentBy("BenefitsEnclave")) catch () => undefined
+
+  try hydrateRead("documents", enclave.getDocuments())
+
+  const remindersPayload = try hydrateRead("reminders", enclave.getReminders())
+  if (remindersPayload !== undefined && Array.isArray(remindersPayload.reminders)) {
+    const existing = try Ref.get(remindersRef)
+    if (existing.length === 0) {
+      const hydrated: TabletReminder[] = []
+      for (const item of remindersPayload.reminders) {
+        if (!isObject(item) || typeof item.id !== "string" || typeof item.title !== "string") continue
+        const rawCategory = typeof item.category === "string" ? item.category : typeof item.kind === "string" ? item.kind : ""
+        const category = rawCategory === "Medicine" || rawCategory === "Water" || rawCategory === "Meal" || rawCategory === "Walk" || rawCategory === "Custom"
+          ? rawCategory
+          : "Custom" as const
+        const timeLabel = typeof item.timeLabel === "string" && item.timeLabel !== ""
+          ? item.timeLabel
+          : typeof item.timeIso === "string" && item.timeIso !== ""
+            ? item.timeIso
+            : "9:00 am"
+        const outcome = item.outcome === "Done" || item.done === true
+          ? "Done" as const
+          : item.outcome === "Skipped"
+            ? "Skipped" as const
+            : item.outcome === "Snoozed" || (typeof item.snoozedUntilIso === "string" && item.snoozedUntilIso !== "")
+              ? "Snoozed" as const
+              : item.outcome === "Reminded"
+                ? "Reminded" as const
+                : "Upcoming" as const
+        hydrated.push({
+          id: item.id,
+          planId: typeof item.planId === "string" ? item.planId : `plan-${item.id}`,
+          title: item.title,
+          category,
+          timeLabel,
+          recurrence: item.recurrence === "OnDays" || item.recurrence === "Once" ? item.recurrence : "Daily",
+          days: Array.isArray(item.days) ? item.days.filter((d): d is number => typeof d === "number") : [],
+          medIds: Array.isArray(item.medIds) ? item.medIds.filter((m): m is string => typeof m === "string") : [],
+          tellFamily: item.tellFamily === true,
+          outcome,
+          snoozes: typeof item.snoozes === "number" ? item.snoozes : 0,
+          snoozedUntilLabel: typeof item.snoozedUntilLabel === "string"
+            ? item.snoozedUntilLabel
+            : typeof item.snoozedUntilIso === "string"
+              ? item.snoozedUntilIso
+              : "",
+          doneAtLabel: typeof item.doneAtLabel === "string" ? item.doneAtLabel : "",
+          markedByCaregiver: item.markedByCaregiver === true,
+        })
+      }
+      if (hydrated.length > 0) try Ref.set(remindersRef, hydrated)
+    }
   }
-  rides.setUpRideVendor("UberHealth", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
-  rides.configureRides(5000, false, "Standard", "MobilePhone", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
-  grocery.setUpStore("Groceries", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
-  grocery.setUpStore("Meals", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
-  medications.addMedicine({
-    householdId: "tablet-household",
-    medId: "lisinopril-10mg",
-    name: "Lisinopril 10mg",
-    rxCui: "314076",
-    daysSupply: 5,
-    refillsLeft: 2,
-    controlled: false,
-    expectedCopay: 1000,
-    patientId: "household-senior",
-    by: conciergeSentBy("SeniorOwner"),
-  }) catch () => undefined
-  medications.addMedicine({
-    householdId: "tablet-household",
-    medId: "atorvastatin-20mg",
-    name: "Atorvastatin 20mg",
-    rxCui: "617310",
-    daysSupply: 18,
-    refillsLeft: 3,
-    controlled: false,
-    expectedCopay: 1200,
-    patientId: "household-senior",
-    by: conciergeSentBy("SeniorOwner"),
-  }) catch () => undefined
-  homeServices.setUpServices("Home address on file", conciergeSentBy("PrimaryCaregiver")) catch () => undefined
-  homeServices.setServiceCap(20000, false, conciergeSentBy("PrimaryCaregiver")) catch () => undefined
-  for (const proId of ["plumber-1", "electrician-1", "handyman-1", "cleaner-1", "yardwork-1", "errands-1"]) {
-    homeServices.addTrustedPro(proId, conciergeSentBy("PrimaryCaregiver")) catch () => undefined
+
+  const wellnessPayload = try hydrateRead("wellness", enclave.getWellness())
+  if (wellnessPayload !== undefined && typeof wellnessPayload.morningMood === "string" && wellnessPayload.morningMood.trim() !== "") {
+    try Ref.set(morningMood, wellnessPayload.morningMood.trim())
   }
+
+  const hardeningPayload = try hydrateRead("device-hardening", enclave.getDeviceHardening())
+  const hardeningEnrolled = hardeningPayload !== undefined && (
+    hardeningPayload.enrolled === true ||
+    (isObject(hardeningPayload.state) && hardeningPayload.state.enrolled === true)
+  )
+  if (hardeningEnrolled) {
+    deviceHardening.enroll("AospGraceTablet", platformSentBy("DeviceOwnerAgent")) catch () => undefined
+  }
+
+  const mediaPayload = try hydrateRead("media", enclave.getCompanion("media"))
+  if (mediaPayload !== undefined) {
+    const hydratedMedia = hydrateClipsFromPayload(mediaPayload)
+    if (hydratedMedia.clipIds.length > 0 || hydratedMedia.shows.length > 0) {
+      videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
+      if (hydratedMedia.clipIds.length > 0) {
+        videos.send({ type: "observeClips", clips: [...hydratedMedia.clipIds] }, sentBy("VideoHost")) catch () => undefined
+        const existingMeta = try Ref.get(clipsMetaRef)
+        try Ref.set(clipsMetaRef, { ...existingMeta, ...hydratedMedia.clipsMeta })
+      }
+      for (const show of hydratedMedia.shows) {
+        videos.send({ type: "addShow", show }, sentBy("VideoHost")) catch () => undefined
+      }
+    }
+  }
+
+  const healthPayload = try hydrateRead("health", enclave.checkHealth())
+  if (healthPayload !== undefined && boundary.music === undefined) {
+    music.send({ type: "reportRadioList", reached: true }, sentBy("MusicHost")) catch () => undefined
+  }
+
+  try recordSyncDegraded(degradedAreas.length > 0 ? degradedAreas.join(", ") : null)
+  try refresh()
 }
 
-const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, boundary: CareBoundary) => Layer.effect(
+const carePlatformFromServices = (
+  privacy: PrivateViewPlugin | undefined,
+  reminderPlugin: ReminderPlugin | undefined,
+  boundary: CareBoundary,
+  dispatchContext: ConciergeDispatchContext,
+) => Layer.effect(
   CarePlatform,
   effect {
     const remote = try CallingService
@@ -285,33 +484,53 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, bounda
     const homeServices = try HomeServicesService
     const nonSamd = try NonSamdGuardrailService
     const wellness = try WellnessRhythmService
+    const deviceHardening = try DeviceHardeningService
     const activeSurface = try Ref.make<CareServiceSurface | null>(null)
-    const remindersRef = try Ref.make<readonly TabletReminder[]>(defaultTabletReminders)
+    const livekitRef = try Ref.make<LiveKitConnection | null>(null)
+    const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>(boundary.stationUrls ?? {})
+    const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
+    const rideDraftRef = try Ref.make<RideBookingDraft | null>(null)
+    const remindersRef = try Ref.make<readonly TabletReminder[]>(boundary.reminders ?? [])
+    const dueReminderRef = try Ref.make<string | null>(null)
+    const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
     const morningMood = try Ref.make<string | null>(null)
     const lastNotice = try Ref.make<string | null>(null)
+    const syncDegradedRef = try Ref.make<boolean>(false)
+    const syncErrorRef = try Ref.make<string | null>(null)
     const scope = try Scope.Scope
     const gate = try Semaphore.make(1)
-    const enclave = boundary.enclave ?? createEnclaveClient()
+    const enclave = boundary.enclave ?? createEnclaveClient(undefined, undefined, boundary.sessionToken)
+    if (boundary.sessionToken !== undefined) enclave.setSessionToken(boundary.sessionToken)
 
-    try seedTabletDefaults(boundary, circle, benefits, music, videos, rides, grocery, medications, homeServices)
+    if (boundary.benefits === undefined) {
+      benefits.loadCatalog(firstBenefitsCatalog, sharedSentBy("BenefitsEnclave")) catch () => undefined
+    }
 
     const read = all({
       activeSurface: Ref.get(activeSurface),
       remote: remote.state(),
+      livekit: Ref.get(livekitRef),
       circle: circle.state(),
       benefits: benefits.state(),
       music: music.get(),
+      stationUrls: Ref.get(stationUrlsRef),
       videos: videos.get(),
+      clipsMeta: Ref.get(clipsMetaRef),
       savedDetails: savedDetails.get(),
       rides: rides.state(),
+      rideDraft: Ref.get(rideDraftRef),
       deliveries: grocery.state(),
       medicines: medications.state(),
       services: homeServices.state(),
       reminders: Ref.get(remindersRef),
+      dueReminderId: Ref.get(dueReminderRef),
       nonSamd: nonSamd.state(),
       wellness: wellness.state(),
+      deviceHardening: deviceHardening.state(),
       morningMood: Ref.get(morningMood),
       lastNotice: Ref.get(lastNotice),
+      syncDegraded: Ref.get(syncDegradedRef),
+      syncError: Ref.get(syncErrorRef),
     })
     const initial: CarePlatformSnapshot = try read
     const stateRef = try SubscriptionRef.make(initial)
@@ -325,15 +544,62 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, bounda
       return built
     }
 
+    effect function recordSyncDegraded(area: string | null): void!! {
+      if (area === null) {
+        try Ref.set(syncDegradedRef, false)
+        try Ref.set(syncErrorRef, null)
+      } else {
+        try Ref.set(syncDegradedRef, true)
+        try Ref.set(syncErrorRef, `Household enclave sync degraded (${area})`)
+      }
+    }
+
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
         const ok = Effect.as(action(), true) catch () => false
         return try refresh(ok ? null : refusalNotice)
       })
 
-    const circleDomain = circleHandlers(circle, remote, benefits, homeServices, enclave, scope, run)
-    try wireWorkspaceAndKillListeners(remote, activeSurface, gate, scope, privacy, enclave, refresh, boundary.remoteRequests ?? Stream.empty)
+    const circleDomain = circleHandlers(circle, remote, benefits, homeServices, enclave, run)
+    const pollIntervalMs = boundary.pollIntervalMs ?? 5000
+    try wireWorkspaceAndKillListeners(
+      remote,
+      livekitRef,
+      activeSurface,
+      gate,
+      scope,
+      privacy,
+      enclave,
+      refresh,
+      boundary.remoteRequests ?? Stream.empty,
+      pollIntervalMs,
+      recordSyncDegraded,
+    )
     try circleDomain.syncCircleToCalling()
+
+    if (enclave.configured) {
+      try fork.in(scope) gate.withPermits(1)(
+        hydrateCareFromEnclave({
+          enclave,
+          boundary,
+          circle,
+          remote,
+          benefits,
+          music,
+          videos,
+          deviceHardening,
+          householdIdRef,
+          livekitRef,
+          remindersRef,
+          morningMood,
+          clipsMetaRef,
+          syncCircleToCalling: circleDomain.syncCircleToCalling,
+          recordSyncDegraded,
+          refresh,
+        }),
+      )
+    }
+
     try refresh()
 
     return {
@@ -347,29 +613,48 @@ const carePlatformFromServices = (privacy: PrivateViewPlugin | undefined, bounda
         try Ref.set(activeSurface, null)
         return try refresh(null)
       }),
-      ...remoteHandlers(remote, music, videos, gate, scope, privacy, enclave, refresh, run),
-      ...wellnessHandlers(wellness, nonSamd, morningMood, run),
+      ...remoteHandlers(remote, livekitRef, music, videos, gate, scope, privacy, enclave, refresh, run),
+      ...wellnessHandlers(wellness, nonSamd, morningMood, enclave, run),
       ...circleDomain.handlers,
-      ...mediaHandlers(music, videos, run),
-      ...benefitsAndMemoryHandlers(benefits, savedDetails, remindersRef, enclave, scope, run),
-      ...conciergeHandlers(rides, grocery, medications, homeServices, run),
+      ...mediaHandlers(music, videos, enclave, run),
+      ...benefitsAndMemoryHandlers(benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run),
+      ...conciergeHandlers(circle, rides, grocery, medications, homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
     }
   },
 )
 
-export const carePlatform = (privacy: PrivateViewPlugin | undefined = undefined, boundary: CareBoundary = {}) => {
-  const enclave = boundary.enclave ?? createEnclaveClient()
+export const carePlatform = (
+  privacy: PrivateViewPlugin | undefined = undefined,
+  boundary: CareBoundary = {},
+  reminderPlugin: ReminderPlugin | undefined = undefined,
+) => {
+  const enclave = boundary.enclave ?? createEnclaveClient(undefined, undefined, boundary.sessionToken)
+  const dispatchContext: ConciergeDispatchContext = {}
   const baseDeps = Layer.mergeAll(
     nonSamdGuardrailLive(),
     phiEnclaveLive(),
     wellnessRhythmLive(),
+    deviceHardeningLive(boundary.deviceHardening),
     zoneTwoScrubberLive(),
     auditLogLive(),
-    tabletConciergeProviders(enclave),
+    tabletConciergeProviders(enclave, dispatchContext),
   )
-  const conciergeLayer = Layer.provideMerge(conciergeLive(), baseDeps)
+  const voicePoolLayer = outboundVoicePoolLive()
+  const conciergeLayer = Layer.provideMerge(
+    Layer.mergeAll(
+      conciergeOrchestratorLive(),
+      voicePoolLayer,
+      humanDeskLive(),
+      Layer.provide(medicationsLive(boundary.medicines), voicePoolLayer),
+      ridePlanningLive(boundary.rides),
+      groceryLive(boundary.deliveries),
+      billPayGuardrailLive(),
+      Layer.provide(homeServicesLive(boundary.services), voicePoolLayer),
+    ),
+    baseDeps,
+  )
   return Layer.provide(
-    carePlatformFromServices(privacy, { ...boundary, enclave }),
+    carePlatformFromServices(privacy, reminderPlugin, { ...boundary, enclave }, dispatchContext),
     Layer.mergeAll(
       callingLive(boundary.call),
       careCircleLive(boundary.circle),

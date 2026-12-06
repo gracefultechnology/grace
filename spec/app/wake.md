@@ -166,3 +166,13 @@ pure val timerValues = Set({ generation: 1, conversationVersion: 1, startedAt: 0
   { generation: 1, conversationVersion: 2, startedAt: 8000, now: 16000 },
   { generation: 0, conversationVersion: 1, startedAt: 8000, now: 16000 })
 ```
+
+### Wake native bridge calls use only GraceWake and admitted wake steps
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceWakeStatusCall: NativeCall = { plugin: "GraceWake", method: "status", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceWakeRequestPermissionCall: NativeCall = { plugin: "GraceWake", method: "requestPermission", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceWakeConfigureCall: NativeCall = { plugin: "GraceWake", method: "configure", does: "detect", as: senderName(WakeHost), platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceWakeChimeCall: NativeCall = { plugin: "GraceWake", method: "chime", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+```

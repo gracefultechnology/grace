@@ -180,7 +180,7 @@ it("Use the website under Grace's controls", async () => {
   await native.ask("sitePermissionRequested", { id: "tab-1", requestId: "camera-1", origin: "https://example.com", kinds: ["camera"], topFrame: true, androidPermissions: [] });
   await expect.poll(native.unanswered).toBe(1);
   expect(native.calls("answerSitePermission")).toEqual([]);
-  await native.route();
+  await expect.poll(async () => { await native.route(); return shown(page.getByRole("button", { name: "Allow" })); }).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Allow" })));
   // spec/app/websiteRequests.md, "Only the website I am on can ask, and my answer holds for that website and those devices until Close browser"
   await expect.poll(() => native.calls("answerSitePermission")).toMatchObject([{ id: "tab-1", requestId: "camera-1", grant: true }]);
@@ -195,7 +195,7 @@ it("Use the website under Grace's controls", async () => {
   const microphone = (requestId: string) => native.ask("sitePermissionRequested", { id: "tab-1", requestId, origin: "https://example.com", kinds: ["microphone"], topFrame: true, androidPermissions: ["android.permission.RECORD_AUDIO"] });
   await microphone("microphone-1");
   await expect.poll(native.unanswered).toBe(1);
-  await native.route();
+  await expect.poll(async () => { await native.route(); return shown(page.getByRole("button", { name: "Allow" })); }).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Allow" })));
   // The notice is drawn once the host routes its new rect.
   await expect.poll(async () => { await native.route(); return shown(page.getByText("Android didn't allow your microphone.")); }).toBe(true);
@@ -243,13 +243,14 @@ it("Use the website under Grace's controls", async () => {
   expect(tab(1).load).not.toBe("SecurityBlocked");
   await native.route();
   await expect.poll(() => tab(1).load).toBe("SecurityBlocked");
-  // Grace's own view takes the page's place once the host routes its rect; its Reload asks again.
+  // Grace's own blocked view takes the page's place with Back (never a bypass), and toolbar Reload asks again.
   const failure = async (title: string) => {
     await expect.poll(async () => { await native.route(); return shown(page.getByText(title)); }).toBe(true);
     return page.getByText(title).element().parentElement!.querySelector("button")!;
   };
-  const reload = await failure("This page isn't safe to open.");
-  await act(() => userEvent.click(reload));
+  const blockedAction = await failure("This page isn't safe to open.");
+  expect(blockedAction.textContent?.trim()).toBe("Back");
+  await act(() => userEvent.click(page.getByRole("button", { name: "Reload" })));
   await expect.poll(() => native.calls("reloadSurface")).toHaveLength(2);
   // This time the page does not open.
   await native.report("tab-1", "https://example.com/", 100, { pageError: "net::ERR_CONNECTION_RESET" });
@@ -315,13 +316,13 @@ it("Use the website under Grace's controls", async () => {
     await expect.poll(async () => { await native.route(); return shown(page.getByRole("button", { name })); }).toBe(true);
     await act(() => userEvent.click(page.getByRole("button", { name })));
   };
+  // The host answers each routing request, as a page under Grace waits for while Grace's controls change.
   const openAbout = async () => {
     await act(() => userEvent.click(page.getByRole("button", { name: "Settings" })));
-    await tapRouted("About this tablet");
+    await tapRouted("What Grace remembers");
   };
-  // The host answers each routing request, as a page under Grace waits for while Grace's controls change.
   const askToClear = async () => {
-    await act(() => userEvent.click(page.getByRole("button", { name: "Clear browsing data" })));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Sign out of all websites" })));
     await expect.poll(async () => { await native.route(); return page.getByRole("dialog").query() !== null; }).toBe(true);
   };
   await openAbout();
@@ -352,13 +353,13 @@ it("Use the website under Grace's controls", async () => {
   await native.report("tab-1", "https://example.com/away", 100);
   await expect.poll(() => tab(1)).toMatchObject({ history: ["", "https://example.com/", "https://example.com/away"], load: "Loaded" });
   await askToClear();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Clear", exact: true })));
+  await act(() => userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Sign out of all websites", exact: true })));
   await expect.poll(() => native.calls("purgeProfiles")).toMatchObject([{ profileKey: "grace" }]);
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await native.route();
   const purging = native.log().length;
   await native.purged(false);
-  await expect.element(page.getByRole("alert")).toHaveTextContent("Your browsing data wasn't cleared.");
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Your browsing data wasn’t cleared.");
   // The page the failed purge may have left is destroyed before the tab's new one starts.
   await expect.poll(() => native.log().slice(purging).filter(([method]) => method === "destroySurface" || method === "createSurface"))
     .toEqual([["destroySurface", "tab-1"], ["createSurface", "tab-1"]]);
@@ -376,7 +377,7 @@ it("Use the website under Grace's controls", async () => {
   // A clean purge closes the page, which opens again only once the purge has ended.
   await openAbout();
   await askToClear();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Clear", exact: true })));
+  await act(() => userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Sign out of all websites", exact: true })));
   await expect.poll(() => native.calls("purgeProfiles")).toHaveLength(2);
   await native.route();
   expect(native.calls("createSurface")).toHaveLength(3);
@@ -454,8 +455,8 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   if (button("Expand").query()) await tap("Expand");
   await tap("Settings");
   await expect.element(button("Expand")).toBeVisible();
-  await tap("About this tablet");
-  await tap("Clear browsing data");
+  await tap("What Grace remembers");
+  await tap("Sign out of all websites");
   await expect.element(page.getByRole("dialog")).toBeVisible();
   await tap("Cancel");
 
@@ -1310,21 +1311,21 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     const android = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
     try {
       await act(() => openOriginal.nth(2).click());
-      await expect.element(original.getByRole("link", { name: "Save to Grace Files" })).toHaveAttribute("href", `https://app.graceforseniors.com/android/files/import#${ticket}`);
+      await expect.element(original.getByRole("link", { name: "Save to Documents" })).toHaveAttribute("href", `https://app.graceforseniors.com/android/files/import#${ticket}`);
       const pdfUrl = original.getByRole("link", { name: "Open PDF" }).element().getAttribute("href") ?? "";
       expect(await fetch(pdfUrl).then((response) => response.text())).toBe(pdfBytes);
       await act(() => original.getByRole("button", { name: "Close attachment" }).click());
     } finally { android.mockRestore(); }
     await act(() => openOriginal.nth(2).click());
     filesScope = "8".repeat(64);
-    await tap("Save to Files");
-    const failedSave = page.getByText("Grace couldn’t save that to Files. Try again.", { exact: true });
+    await tap("Save to Documents");
+    const failedSave = page.getByText("Grace couldn’t save that. Try again.", { exact: true });
     await expect.element(failedSave).toBeVisible();
     filesScope = filesOwner;
-    await tap("Save to Files");
-    await expect.element(original.getByRole("status")).toHaveTextContent("Saved to Files");
+    await tap("Save to Documents");
+    await expect.element(original.getByRole("status")).toHaveTextContent("Saved to Documents");
     await tap("Close attachment");
-    await tap("Save all photos to Files");
+    await tap("Save all photos to Photos");
     await expect.element(failedSave).toBeVisible();
     const storage = await runtime.runPromise(Effect.map(FileStorage, (files) => files.port));
     if (!storage) throw new Error("Browser Files is unavailable");
@@ -1334,8 +1335,8 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
       expect(catalog.entries.map((entry) => entry.name)).toEqual([pdf.name]);
     } finally { await storage.close(lease); }
     badPhoto = false;
-    await tap("Save all photos to Files");
-    await expect.element(page.getByText("3 photos saved to Files", { exact: true })).toBeVisible();
+    await tap("Save all photos to Photos");
+    await expect.element(page.getByText("3 photos saved to Photos", { exact: true })).toBeVisible();
     expect(Array.from(document.querySelectorAll("strong")).some((node) => node.textContent === "This stays plain text.")).toBe(false);
 
     await tap("Reply");
@@ -2054,6 +2055,7 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await openBrowserAndAsk();
     await reviewPlan();
     await tap(page.getByRole("button", { name: "Start read plan" }));
+    await routeTo(showLink);
     currentPage = about;
     await native.report("tab-1", origin + about.path, 100);
     await tap(resume);

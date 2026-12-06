@@ -9,6 +9,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
@@ -16,8 +17,23 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { expect } from "vitest";
 import { hashAssetDirectory, resolveStage } from "vibestack/alchemy";
-import { createEmulatorControlClient } from "vibestack/emulate";
-import { armRedisCommandFault, startRedisRestEmulator } from "../test/emulators/redis-rest.ts";
+import { createEmulatorControlClient, type RunningEmulator } from "vibestack/emulate";
+
+interface RedisRestModule {
+  readonly createRedisRestEmulator: (options?: {
+    readonly token?: string;
+    readonly execute?: (args: readonly (string | number)[]) => unknown;
+  }) => Promise<RunningEmulator<unknown>>;
+  readonly armRedisCommandFault: (
+    origin: string,
+    fault: { readonly command: string; readonly status: number; readonly remaining?: number },
+  ) => Promise<void>;
+}
+
+async function loadRedisRestEmulator(): Promise<RedisRestModule> {
+  const modUrl = pathToFileURL(path.resolve(import.meta.dirname, "../../../emulators/redis-rest.ts")).href;
+  return (await import(modUrl)) as RedisRestModule;
+}
 
 const cloudDir = path.resolve(import.meta.dirname, "..");
 const workerBundlePath = path.join(cloudDir, "dist/bundle/worker.mjs");
@@ -275,8 +291,9 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
     INSERT INTO cached_service_tickets VALUES ('a','customer','chat','${requests}chat:${hello}','{"kind":"known","actual":9}',1,1),
       ('b','customer','tts','${requests}tts:${speak}','{"kind":"release"}',NULL,NULL),
       ('c','customer','stt','${namespace}speech:session:6d4cfe57-163f-445d-a55e-1cb07e213d9c:1:stt','{"kind":"known","actual":4}',1,1)`);
+  const redisMod = yield* Effect.promise(() => loadRedisRestEmulator());
   const rest = yield* Effect.acquireRelease(
-    Effect.promise(() => startRedisRestEmulator({ token: "fixture", execute: (args) => cache.command(args) })),
+    Effect.promise(() => redisMod.createRedisRestEmulator({ token: "fixture", execute: (args) => cache.command(args) })),
     (emulator) => Effect.promise(() => emulator.stop()),
   );
   const restControl = createEmulatorControlClient(rest.origin);
@@ -301,7 +318,7 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   const late = "INSERT INTO cached_service_tickets(hold_key,organization_id,service) VALUES ('late','customer','chat')";
   pg.sql("BEGIN; " + late + "; ROLLBACK");
   yield* Effect.promise(() => cache.command(["SET", namespace + "ledger", "epoch-a"]));
-  yield* Effect.promise(() => armRedisCommandFault(rest.origin, { command: "EVAL", status: 503, remaining: 1 }));
+  yield* Effect.promise(() => redisMod.armRedisCommandFault(rest.origin, { command: "EVAL", status: 503, remaining: 1 }));
   yield* Effect.promise(() => expect(pause()).rejects.toThrow());
   expect(() => pg.sql(late)).toThrow();
   yield* Effect.promise(pause);

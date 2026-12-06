@@ -36,7 +36,7 @@ const refusesChild = async (anchor: HTMLElement, onClick: ReturnType<typeof fn>)
 };
 
 export const meta: ComponentMeta<ButtonProps> = {
-  args: { variant: "capsule", size: "pill", children: <>{save}Save all to Files</> },
+  args: { variant: "capsule", size: "pill", children: <>{save}Save all to Photos</> },
   examples: {
     AsChild: link(),
     "Disabled link": { ...disabledLink, disabled: true },

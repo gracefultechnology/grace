@@ -16,10 +16,10 @@ import type { Memory } from "./cache.ts";
 import { lasting } from "./installed.ts";
 import { escapeRegex } from "./run.ts";
 import { plainText } from "./scan.ts";
-import { getTarget } from "./targets/index.ts";
+import { loadTarget } from "./targets/index.ts";
 import type { EmitContext, EvaluatedKindInstance } from "./targets/types.ts";
 import { areaDirs, codeDirOf, codeDirs, filesUnder, manifest, owner, readSrc, sha, SIMULATIONS, tsApi, writeWhole, type SrcFile } from "./util.ts";
-import { effectAdapterTs } from "./gen/effect-ts.ts";
+import { effectAdapterTs, everyKindsTs } from "./gen/effect-ts.ts";
 import { emitDafnyBundle, type DafnyBundle } from "./gen/dafny.ts";
 import { plainStoreTs } from "./gen/store-ts.ts";
 import { effectAdapterVibe } from "./gen/vibe.ts";
@@ -118,11 +118,18 @@ function writeOracleBundle(root: string, staged: ReadonlyMap<string, string>, or
  * Write what a generation staged, only the files whose text changed, and return them. gen/traces, the simulations'
  * scratch (simulate.ts), is cleared only when a file changed: then a model may have, and what was simulated of it is stale.
  */
+function projectNeedsOracle(oracleRoot: string): boolean {
+  const cfg = loadConfig(oracleRoot);
+  if (!isPureTsFamilyOwner(cfg.rootOwner)) return true;
+  return Object.values(cfg.spec.ownerConfigs).some((ownerCfg) => !isPureTsFamilyOwner(ownerCfg));
+}
+
 export function publishGen(root: string, staged: ReadonlyMap<string, string>, clearTraces = true, oracleRoot = root): string[] {
   const changed = new Map<string, string | undefined>();
   const dir = path.join(root, "gen");
   const existed = fs.existsSync(dir);
   const skipRootTs = root === oracleRoot && !isTsFamilyOwner(ownerConfigFor(oracleRoot, ""));
+  const needsOracle = skipRootTs || projectNeedsOracle(oracleRoot);
   const diskKeys = new Set<string>();
   let undo: string | undefined;
   try {
@@ -143,7 +150,16 @@ export function publishGen(root: string, staged: ReadonlyMap<string, string>, cl
       changed.set(file, saved);
       writeWhole(file, text);
     }
-    const oracleChanged = writeOracleBundle(root, staged, oracleRoot);
+    let oracleChanged = false;
+    if (needsOracle) {
+      oracleChanged = writeOracleBundle(root, staged, oracleRoot);
+    } else {
+      const staleOracleDir = path.join(cacheDirectory(oracleRoot), "oracle");
+      if (fs.existsSync(staleOracleDir)) {
+        fs.rmSync(staleOracleDir, { recursive: true, force: true });
+        oracleChanged = true;
+      }
+    }
     if (clearTraces && (changed.size || oracleChanged)) fs.rmSync(path.join(root, SIMULATIONS), { recursive: true, force: true });
   } catch (error) {
     for (const [file, previous] of changed) {
@@ -234,6 +250,8 @@ export function instantiated(root: string, spec: Spec, model: Model, held: Held,
   }
   put(root, path.join(dir, `${spec.name}.ts`), nextModel.ts, staged);
   put(root, path.join(dir, reflectFile(spec.name)), held.reflect, staged);
+  const kindsFile = everyKindsTs(spec.name, spec.file, held);
+  if (kindsFile) put(root, path.join(dir, `${spec.name}.kinds.ts`), kindsFile, staged);
   writeFaces(root, root, dir, spec, nextModel.ts, ownerConfigFor(root, ""), staged);
   return nextModel;
 }
@@ -378,7 +396,24 @@ export function mirrorGen(
   written.add(path.join(output, SIMULATIONS));
   written.add(path.join(output, "gen", "proof"));
   const from = path.join(output, "gen");
-  sweepTree(from, written, wrote);
+  const rootOwnerCfg = scope ? undefined : ownerConfigFor(root, "");
+  if (rootOwnerCfg && !isPureTsFamilyOwner(rootOwnerCfg)) {
+    if (fs.existsSync(from)) {
+      const keepTs = isTsFamilyOwner(rootOwnerCfg);
+      for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const isRootManaged = entry.name.endsWith(".qnt")
+          || (!keepTs && (entry.name.endsWith(".ts") || entry.name.endsWith(".vibe") || entry.name === "package.json"));
+        if (!isRootManaged) continue;
+        const full = path.join(from, entry.name);
+        if (written.has(full)) continue;
+        fs.rmSync(full, { force: true });
+        wrote.push(full);
+      }
+    }
+  } else {
+    sweepTree(from, written, wrote);
+  }
   const byName = new Map(specs.map((s) => [s.name, s]));
   const rootsByOwner = new Map<string, string[]>();
   const scopedDirs = scope ? (scope.ownerDirs ?? (scope.ownerDir ? [scope.ownerDir] : [])) : codeDirs(root).filter(Boolean);
@@ -399,7 +434,7 @@ export function mirrorGen(
     for (const name of roots) need(name);
     const to = path.join(root, dir, "gen");
     const ownerDir = path.join(root, dir);
-    const files = fromFiles.filter((f) => needed.has(f.match(/^(\w+)\.(?:ts|conformance\.ts)$/)?.[1] ?? ""));
+    const files = fromFiles.filter((f) => needed.has(f.match(/^(\w+)\.(?:ts|conformance\.ts|kinds\.ts)$/)?.[1] ?? ""));
     const ownerStaged = new Map<string, string>();
     const copied = new Map<string, string>();
     if (files.length) {
@@ -458,6 +493,10 @@ export async function emitTargetOwners(
     const genWritten = new Set<string>();
     const ownerRootWritten = new Set<string>();
     const ownerRootGenDirs = new Set<string>();
+    if (ownerCfg.targets.includes("python")) {
+      const pycache = path.join(to, "__pycache__");
+      if (fs.existsSync(pycache)) genWritten.add(pycache);
+    }
     if (dir === "") {
       genWritten.add(path.join(root, SIMULATIONS));
       genWritten.add(path.join(root, "gen", "proof"));
@@ -473,7 +512,7 @@ export async function emitTargetOwners(
     let emittedAny = false;
     for (const targetLang of ownerCfg.targets) {
       if (targetLang === "specs-only") continue;
-      const backend = getTarget(targetLang);
+      const backend = await loadTarget(targetLang);
       if (!backend) continue;
       emittedAny = true;
       const targetOwner: ResolvedOwnerConfig = targetLang === ownerCfg.lang

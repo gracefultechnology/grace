@@ -7,6 +7,7 @@ import { PaymentStatusBadge } from "./PaymentStatusBadge.tsx";
 
 const photo = fn();
 const reply = fn();
+const markUnread = fn();
 const retry = fn();
 const confirmBill = fn();
 
@@ -61,6 +62,7 @@ export const meta: ComponentMeta<MailMessageViewProps> = {
     onClose: fn(),
     onReply: reply,
     onForward: fn(),
+    onMarkUnread: markUnread,
     onDelete: fn(),
     onOpenPhoto: photo,
     onSaveAll: fn(),
@@ -82,7 +84,7 @@ export const meta: ComponentMeta<MailMessageViewProps> = {
     Loading: { status: "loading" },
     "Couldn’t open": { status: "failed", onRetry: retry },
     "Photos saved": { saveAllStatus: "saved" },
-    "Grace points at Save all": { guide: { targetId: "saveall", kind: "instruction", title: "Tap Save all to Files", onClose: fn() } },
+    "Grace points at Save all": { guide: { targetId: "saveall", kind: "instruction", title: "Tap Save all to Photos", onClose: fn() } },
     Bill: bill,
     "Bill confirmed": { ...bill, bill: { ...waterBill, confirmed: true, status: <PaymentStatusBadge status="unknown" /> } },
   },
@@ -94,6 +96,8 @@ export const meta: ComponentMeta<MailMessageViewProps> = {
       await expect(photo).toHaveBeenCalledWith(1);
       await userEvent.click(canvas.getByRole("button", { name: "Reply" }));
       await expect(reply).toHaveBeenCalled();
+      await userEvent.click(canvas.getByRole("button", { name: "Mark unread" }));
+      await expect(markUnread).toHaveBeenCalled();
       unfocus();
     },
     Loading: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
@@ -119,13 +123,13 @@ export const meta: ComponentMeta<MailMessageViewProps> = {
       const canvas = within(canvasElement);
       await expect(canvas.getByRole("img", { name: "Daisies" })).toBeTruthy();
       await expect(canvas.getByText("Visit form.pdf")).toBeTruthy();
-      await expect(["Daisies", "Save all to Files", "Open"].map((name) => canvas.queryByRole("button", { name }))).toEqual([null, null, null]);
+      await expect(["Daisies", "Save all to Photos", "Open"].map((name) => canvas.queryByRole("button", { name }))).toEqual([null, null, null]);
     },
     "Scam, Grace points at the warning": ({ canvasElement }: { canvasElement: HTMLElement }) => expect(within(canvasElement).getByRole("alert").textContent).toContain("scam"),
     "Grace points at Save all": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);
-      await expect(canvas.getByText("Tap Save all to Files")).toBeTruthy();
-      await expect(canvas.getByRole("button", { name: "Save all to Files" })).toBeTruthy();
+      await expect(canvas.getByText("Tap Save all to Photos")).toBeTruthy();
+      await expect(canvas.getByRole("button", { name: "Save all to Photos" })).toBeTruthy();
     },
   },
 };

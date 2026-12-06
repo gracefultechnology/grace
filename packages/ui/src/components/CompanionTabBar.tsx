@@ -50,7 +50,7 @@ export function CompanionTabBar({
     <nav
       aria-label={navLabel}
       className={cn(
-        "box-border grid w-full grid-cols-3 gap-1 rounded-window border border-border bg-card/95 p-1.5 font-sans shadow-tab backdrop-blur-nav",
+        "box-border grid w-full grid-cols-3 gap-1 rounded-window border border-border bg-card/95 px-1.5 pt-1.5 pb-[max(0.5rem,var(--safe-bottom))] font-sans shadow-tab backdrop-blur-nav",
         className,
       )}
       {...props}
@@ -74,7 +74,7 @@ export function CompanionTabBar({
             )}
           >
             <Icon aria-hidden size={22} strokeWidth={selected ? 2.4 : 2} />
-            <span className="max-w-full text-mark leading-4 text-balance wrap-break-word">{tab.label}</span>
+            <span className="max-w-full text-detail leading-5 text-balance wrap-break-word">{tab.label}</span>
           </button>
         );
       })}

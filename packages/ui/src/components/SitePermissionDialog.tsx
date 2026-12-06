@@ -27,6 +27,8 @@ export type SitePermissionDialogProps = {
   onDeny: () => void;
   /** The question is showing. */
   open?: boolean;
+  /** When false, renders inline without a full-screen portal scrim so enclosing browser navigation stays reachable. */
+  modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<SitePermissionLabels>;
   className?: string;
@@ -57,11 +59,12 @@ const defaultLabels: SitePermissionLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function SitePermissionDialog({ site, devices, waiting = false, onAllow, onDeny, open = true, labels: words, className }: SitePermissionDialogProps) {
+export function SitePermissionDialog({ site, devices, waiting = false, onAllow, onDeny, open = true, modal = true, labels: words, className }: SitePermissionDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
     <BrowserDialog
       open={open}
+      modal={modal}
       title={labels.title(site, devices)}
       icon={devices.length === 1 ? icons[devices[0]] : undefined}
       onEscape={waiting ? undefined : onDeny}

@@ -1,0 +1,177 @@
+// spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { isAllowedProviderUrl } from "@repo/concierge"
+import {
+  Schemas,
+  declassifyPushAuthTokenPresent,
+  declassifyToPushAuthHeader,
+  type SecretPushAuthToken,
+} from "../../gen/cloud__enclave.effect.vibe"
+import type { EnclaveEnv, PushPlatform } from "../enclaveSchemas.ts"
+
+module node {
+  /** @throws {Error} */
+  export async function postEgressJson(
+    url: URL,
+    headers: Readonly<Record<string, string>>,
+    body: unknown,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<{ readonly ok: boolean; readonly status: number }> {
+    const doFetch = fetchImpl ?? globalThis.fetch
+    const response = await doFetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    await response.body?.cancel().catch(() => undefined)
+    return { ok: response.ok, status: response.status }
+  }
+}
+
+export { postEgressJson } from node
+import { postEgressJson } from node
+
+export interface PushDispatchResult {
+  readonly ok: boolean
+  readonly configured: boolean
+  readonly platform: PushPlatform
+  readonly target: string | null
+  readonly status: number | null
+  readonly detail?: string
+}
+
+function parsePushAuthToken(raw: string | undefined): SecretPushAuthToken | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretPushAuthToken)(trimmed))
+  return decoded !== undefined && declassifyPushAuthTokenPresent(decoded) ? decoded : undefined
+}
+
+export function parseAllowedEgressOrigin(raw: string | undefined): URL | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const url = URL.parse(trimmed)
+  return url !== null && isAllowedProviderUrl(url) ? url : undefined
+}
+
+export async function dispatchPushNotification(input: {
+  readonly env: EnclaveEnv
+  readonly platform: PushPlatform
+  readonly token: string
+  readonly eventId: string
+  readonly category: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<PushDispatchResult> {
+  const deviceToken = input.token.trim()
+  if (deviceToken.length === 0) {
+    return { ok: false, configured: false, platform: input.platform, target: null, status: null, detail: "empty_push_token" }
+  }
+  if (input.platform === "apns" || input.platform === "apns_voip") {
+    const apnsOrigin = parseAllowedEgressOrigin(input.env.APNS_ORIGIN)
+    if (apnsOrigin === undefined) {
+      return { ok: false, configured: false, platform: input.platform, target: null, status: null, detail: "apns_origin_unconfigured" }
+    }
+    const targetUrl = new URL(`/3/device/${encodeURIComponent(deviceToken)}`, apnsOrigin)
+    const bundleId = input.env.APNS_BUNDLE_ID?.trim() || "com.graceforseniors.companion"
+    const authToken = parsePushAuthToken(input.env.APNS_AUTH_TOKEN)
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      "apns-push-type": input.platform === "apns_voip" ? "voip" : "alert",
+      "apns-topic": input.platform === "apns_voip" ? `${bundleId}.voip` : bundleId,
+      ...(authToken === undefined ? {} : { authorization: `bearer ${declassifyToPushAuthHeader(authToken)}` }),
+    }
+    const payload = {
+      aps: {
+        alert: { title: "Grace", body: input.category },
+        category: input.category,
+        "content-available": 1,
+      },
+      eventId: input.eventId,
+      category: input.category,
+    }
+    try {
+      const outcome = await postEgressJson(targetUrl, headers, payload, 5_000, input.fetchImpl)
+      return {
+        ok: outcome.ok,
+        configured: true,
+        platform: input.platform,
+        target: targetUrl.toString(),
+        status: outcome.status,
+      }
+    } catch (cause) {
+      return {
+        ok: false,
+        configured: true,
+        platform: input.platform,
+        target: targetUrl.toString(),
+        status: null,
+        detail: cause instanceof Error ? cause.message : String(cause),
+      }
+    }
+  }
+
+  const fcmOrigin = parseAllowedEgressOrigin(input.env.FCM_ORIGIN)
+  if (fcmOrigin === undefined) {
+    return { ok: false, configured: false, platform: "fcm", target: null, status: null, detail: "fcm_origin_unconfigured" }
+  }
+  const project = input.env.FCM_PROJECT_ID?.trim() || "grace-companion"
+  const targetUrl = new URL(`/v1/projects/${encodeURIComponent(project)}/messages:send`, fcmOrigin)
+  const authToken = parsePushAuthToken(input.env.FCM_AUTH_TOKEN)
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    ...(authToken === undefined ? {} : { authorization: `Bearer ${declassifyToPushAuthHeader(authToken)}` }),
+  }
+  const payload = {
+    message: {
+      token: deviceToken,
+      data: {
+        eventId: input.eventId,
+        category: input.category,
+      },
+    },
+  }
+  try {
+    const outcome = await postEgressJson(targetUrl, headers, payload, 5_000, input.fetchImpl)
+    return {
+      ok: outcome.ok,
+      configured: true,
+      platform: "fcm",
+      target: targetUrl.toString(),
+      status: outcome.status,
+    }
+  } catch (cause) {
+    return {
+      ok: false,
+      configured: true,
+      platform: "fcm",
+      target: targetUrl.toString(),
+      status: null,
+      detail: cause instanceof Error ? cause.message : String(cause),
+    }
+  }
+}
+
+export async function dispatchHouseholdPushBatch(input: {
+  readonly env: EnclaveEnv
+  readonly tokens: ReadonlyArray<{ readonly platform: PushPlatform; readonly token: string }>
+  readonly eventId: string
+  readonly category: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<readonly PushDispatchResult[]> {
+  const results: PushDispatchResult[] = []
+  for (const item of input.tokens) {
+    results.push(
+      await dispatchPushNotification({
+        env: input.env,
+        platform: item.platform,
+        token: item.token,
+        eventId: input.eventId,
+        category: input.category,
+        ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+      }),
+    )
+  }
+  return results
+}

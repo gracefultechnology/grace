@@ -63,14 +63,17 @@ export async function createTelnyxEmulator(
         const secret = asString(body?.carrierSecret) ?? defaultSecret;
         const payload = asRecord(body?.payload) ?? {
           action: "inbound",
+          inboundKind: "ColdUnmatchedInbound",
           poolDid: "+15135550194",
           callerRef: "+15135550199",
         };
+        const householdId = asString(body?.householdId) ?? asString(payload.householdId);
         const upstream = await fetch(targetUrl, {
           method: "POST",
           headers: {
             "content-type": "application/json",
             "x-grace-carrier-secret": secret,
+            ...(householdId ? { "x-grace-household-id": householdId } : {}),
           },
           body: JSON.stringify(payload),
         });

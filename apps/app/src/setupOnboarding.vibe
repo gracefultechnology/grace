@@ -1,0 +1,166 @@
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Connectivity, the accounts, her name and speech are facts reported to set-up"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
+import {
+  Machine as Setup,
+  type Setup as SetupState,
+  type SetupStage,
+  canAccountChanged,
+  canAnswer,
+  canCloudChanged,
+  canConnectivityChanged,
+  canEndSaveFailed,
+  canEndSaved,
+  canLeave,
+  canNameChanged,
+  canResume,
+  canRetryEnd,
+  canRunAgain,
+  canSkip,
+  canSpeechChanged,
+  hasActiveSubscription,
+} from "../gen/app__setup.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { SavedDetailsService } from "./savedDetails.vibe"
+
+const setupDoneKey = "grace:setup:completed:v1"
+
+export service SetupOnboarding {
+  start(): boolean!!
+  answer(stage: SetupStage): boolean!!
+  skip(stage: SetupStage): boolean!!
+  leave(): boolean!!
+  resume(): boolean!!
+  retryEnd(): boolean!!
+  runAgain(): boolean!!
+}
+
+function cloudReady(state: SetupState): boolean {
+  const { graceAccount } = state
+  return (graceAccount.tag === "GraceSignedIn" || graceAccount.tag === "GraceDeviceSignedIn") && hasActiveSubscription(graceAccount)
+}
+
+export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
+  const setup = try Setup
+  const workspace = try Workspaces
+  const accounts = try Accounts
+  const details = try SavedDetailsService
+  const kv = try Effect.serviceOption(KeyValueStore.KeyValueStore)
+
+  effect function persistEnd(token: number) {
+    const saved = Option.isNone(kv)
+      ? true
+      : Effect.as(kv.value.set(setupDoneKey, "1"), true) catch () => false
+    const current = try setup.get()
+    if (saved && canEndSaved(current, token)) {
+      setup.send({ type: "endSaved", token }) catch () => undefined
+    } else if (!saved && canEndSaveFailed(current, token)) {
+      setup.send({ type: "endSaveFailed", token }) catch () => undefined
+    }
+  }
+
+  effect function syncFacts() {
+    const current = try setup.get()
+    if (current.phase === "Unstarted") return
+    const w = try workspace.get()
+    const a = try accounts.get()
+    const online = w.device.connectivity === "Online"
+    const connected = a.accounts.some((item) => item.use.mail || item.use.calendar) || current.googleLink.tag === "GoogleLinkConnected"
+    const usable = cloudReady(current) || w.device.reasoningAvailable
+    const named = (try details.greetingName()) !== ""
+    const available = w.device.microphoneAllowed && w.device.reasoningAvailable && online
+    if (current.facts.online !== online && canConnectivityChanged(current, online)) {
+      setup.send({ type: "connectivityChanged", online }) catch () => undefined
+    }
+    const afterOnline = try setup.get()
+    if (afterOnline.facts.accountConnected !== connected && canAccountChanged(afterOnline, connected)) {
+      setup.send({ type: "accountChanged", connected }) catch () => undefined
+    }
+    const afterAccount = try setup.get()
+    if (afterAccount.facts.cloudUsable !== usable && canCloudChanged(afterAccount, usable)) {
+      setup.send({ type: "cloudChanged", usable }) catch () => undefined
+    }
+    const afterCloud = try setup.get()
+    if (afterCloud.facts.named !== named && canNameChanged(afterCloud, named)) {
+      setup.send({ type: "nameChanged", named }) catch () => undefined
+    }
+    const afterName = try setup.get()
+    if (afterName.facts.speechAvailable !== available && canSpeechChanged(afterName, available)) {
+      setup.send({ type: "speechChanged", available }) catch () => undefined
+    }
+    const settled = try setup.get()
+    if (settled.phase === "Ending") try persistEnd(settled.endToken)
+  }
+
+  const factTriggers = Stream.mergeAll([
+    Stream.as(Stream.changes(Stream.map(workspace.changes, (w) => `${w.device.connectivity}|${w.device.reasoningAvailable}|${w.device.microphoneAllowed}`)), undefined),
+    Stream.as(Stream.changes(Stream.map(accounts.changes, (a) => a.accounts.map((x) => `${x.id}:${x.use.mail}:${x.use.calendar}`).join(","))), undefined),
+    Stream.as(Stream.changes(Stream.map(details.changes, (d) => d.facts.map((f) => `${f.factKey}:${f.status}:${f.value}`).join(","))), undefined),
+    Stream.as(Stream.changes(Stream.map(setup.changes, (s) => `${s.phase}:${s.endToken}:${s.graceAccount.tag}:${s.googleLink.tag}`)), undefined),
+  ], { concurrency: "unbounded" })
+
+  try fork.scoped Stream.runForEach(factTriggers, () => syncFacts())
+
+  return {
+    start: effect () => {
+      const current = try setup.get()
+      if (current.phase !== "Unstarted") return false
+      const alreadyDone = Option.isSome(kv) && ((kv.value.get(setupDoneKey) catch () => undefined) === "1")
+      if (alreadyDone) return false
+      const w = try workspace.get()
+      const a = try accounts.get()
+      const online = w.device.connectivity === "Online"
+      const connected = a.accounts.some((item) => item.use.mail || item.use.calendar) || current.googleLink.tag === "GoogleLinkConnected"
+      const named = (try details.greetingName()) !== ""
+      const started = setup.send({ type: "hostStarted", online, connected, named }) catch () => undefined
+      if (started === undefined) return false
+      try syncFacts()
+      return true
+    },
+    answer: effect (st) => {
+      const current = try setup.get()
+      if (!canAnswer(current, st)) return false
+      const next = setup.send({ type: "answer", st }) catch () => undefined
+      if (next === undefined) return false
+      if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
+      return true
+    },
+    skip: effect (st) => {
+      const current = try setup.get()
+      if (!canSkip(current, st)) return false
+      const next = setup.send({ type: "skip", st }) catch () => undefined
+      if (next === undefined) return false
+      if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
+      return true
+    },
+    leave: effect () => {
+      const current = try setup.get()
+      if (!canLeave(current)) return false
+      return (setup.send({ type: "leave" }) catch () => undefined) !== undefined
+    },
+    resume: effect () => {
+      const current = try setup.get()
+      if (!canResume(current)) return false
+      const next = setup.send({ type: "resume" }) catch () => undefined
+      if (next === undefined) return false
+      if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
+      return true
+    },
+    retryEnd: effect () => {
+      const current = try setup.get()
+      if (!canRetryEnd(current)) return false
+      const next = setup.send({ type: "retryEnd" }) catch () => undefined
+      if (next === undefined) return false
+      if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
+      return true
+    },
+    runAgain: effect () => {
+      const current = try setup.get()
+      if (!canRunAgain(current)) return false
+      const next = setup.send({ type: "runAgain" }) catch () => undefined
+      if (next === undefined) return false
+      try syncFacts()
+      return true
+    },
+  }
+})

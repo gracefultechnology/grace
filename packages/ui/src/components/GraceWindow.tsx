@@ -200,7 +200,7 @@ function SoftEdge({ side }: { side: "top" | "bottom" }) {
   return (
     <div aria-hidden className={cn("pointer-events-none absolute inset-x-0 z-[1] h-[136px] group-data-moving/grace:hidden", side === "top" ? "top-0" : "bottom-0")}>
       {EDGE_LAYERS.map(([blur, full, gone]) => {
-        const mask = `linear-gradient(${toward}, #000 0, #000 ${full}%, transparent ${gone}%)`;
+        const mask = `linear-gradient(${toward}, var(--dim) 0, var(--dim) ${full}%, transparent ${gone}%)`;
         return (
           <span
             key={blur}

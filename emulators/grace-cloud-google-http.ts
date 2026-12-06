@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import {
   asBoolean,
   asNumber,
@@ -7,9 +8,13 @@ import {
   type ParsedRequest,
 } from "vibestack/emulate";
 import {
+  jsonReply,
+  sha256Hex,
   type GraceCloudEmulatorOptions,
   type GraceCloudEmulatorState,
+  type GraceCloudInboxOperation,
 } from "./grace-cloud-types.ts";
+import { readResponseJsonOrText } from "./shared.ts";
 
 export const SUPPORTED_ATTACHMENT_MIMES = new Set<string>([
   "application/pdf",
@@ -62,6 +67,11 @@ export interface WireMessageView {
   };
 }
 
+export interface WireLinkView {
+  readonly url: string;
+  readonly label: string;
+}
+
 export interface GmailFullView {
   readonly message: WireMessageView;
   readonly historyId: string | null;
@@ -69,6 +79,43 @@ export interface GmailFullView {
   readonly bodyHtml: string | null;
   readonly attachments: readonly WireAttachmentView[];
   readonly reply: { readonly recipient: string; readonly subject: string } | null;
+  readonly links: readonly WireLinkView[];
+  readonly suspicion: string | null;
+}
+
+export function countPdfPages(bytes: Buffer): number {
+  const latin = bytes.toString("latin1");
+  const matches = latin.match(/\/Type\s*\/Page(?![A-Za-z])/g);
+  return matches && matches.length > 0 ? matches.length : 1;
+}
+
+export function extractLinksFromMessage(bodyText: string, bodyHtml: string | null): WireLinkView[] {
+  const seen = new Set<string>();
+  const links: WireLinkView[] = [];
+  if (bodyHtml) {
+    const anchorRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let match = anchorRe.exec(bodyHtml);
+    while (match) {
+      const url = (match[1] ?? "").trim();
+      const label = (match[2] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || url;
+      if (url && !seen.has(url)) {
+        seen.add(url);
+        links.push({ url, label });
+      }
+      match = anchorRe.exec(bodyHtml);
+    }
+  }
+  const urlRe = /https?:\/\/[^\s<>"')\]]+/gi;
+  let urlMatch = urlRe.exec(bodyText);
+  while (urlMatch) {
+    const url = (urlMatch[0] ?? "").replace(/[.,;:!?]+$/, "");
+    if (url && !seen.has(url)) {
+      seen.add(url);
+      links.push({ url, label: url });
+    }
+    urlMatch = urlRe.exec(bodyText);
+  }
+  return links;
 }
 
 export interface GoogleApiResult {
@@ -139,19 +186,143 @@ export async function googleApiCall(
     token = await ensureGoogleAccessToken(state, options, req.explicitNamespace);
     response = await run(token);
   }
-  if (response.status === 204) {
-    return { status: 204, ok: true, data: null };
+  return readResponseJsonOrText(response);
+}
+
+export function extractAddressAndBodyFields(proposal: Record<string, unknown>): {
+  readonly to: string[];
+  readonly cc: string[];
+  readonly bcc: string[];
+  readonly subject: string;
+  readonly bodyText: string;
+} {
+  return {
+    to: asStringArray(proposal.to) ?? (asString(proposal.to) ? [asString(proposal.to)!] : []),
+    cc: asStringArray(proposal.cc) ?? [],
+    bcc: asStringArray(proposal.bcc) ?? [],
+    subject: asString(proposal.subject) ?? "",
+    bodyText: asString(proposal.bodyText) ?? asString(proposal.body) ?? "",
+  };
+}
+
+export function buildInboxCapabilities(from: string, reads: readonly string[]): Record<string, unknown> {
+  return {
+    version: 1,
+    from,
+    reads,
+    kinds: [
+      "send",
+      "draft-create",
+      "draft-replace",
+      "draft-delete",
+      "archive",
+      "unarchive",
+      "trash",
+      "untrash",
+      "mark-read",
+      "mark-unread",
+      "star",
+      "unstar",
+    ],
+    attachmentPolicy: { mimeTypes: [...SUPPORTED_ATTACHMENT_MIMES], maxBytes: 8 * 1024 * 1024 },
+    providerExactlyOnce: false,
+  };
+}
+
+export function replyFilteredContacts(req: ParsedRequest, res: ServerResponse, state: GraceCloudEmulatorState): void {
+  const sought = (req.query.query ?? "").trim().toLowerCase();
+  const contacts = state.contacts.filter((c) => `${c.name} ${c.email}`.toLowerCase().includes(sought));
+  jsonReply(req, res, 200, { contacts });
+}
+
+export function replyPreparedInboxOperation(args: {
+  readonly req: ParsedRequest;
+  readonly res: ServerResponse;
+  readonly state: GraceCloudEmulatorState;
+  readonly key: string;
+  readonly grantId: string;
+  readonly requestId: string;
+  readonly kind: string;
+  readonly from: string;
+  readonly proposal: Record<string, unknown>;
+}): void {
+  const review = { ...args.proposal, from: args.from };
+  const reviewDigest = sha256Hex(JSON.stringify(review));
+  const existing = args.state.inboxOperations[args.key];
+  if (existing && (existing.kind !== args.kind || existing.reviewDigest !== reviewDigest)) {
+    jsonReply(args.req, args.res, 409, { error: "Request ID is already bound to a different reviewed operation" });
+    return;
   }
-  const text = await response.text();
-  let data: unknown = null;
-  if (text.trim() !== "") {
-    try {
-      data = JSON.parse(text) as unknown;
-    } catch {
-      data = text;
-    }
+  const op: GraceCloudInboxOperation = existing ?? {
+    requestId: args.requestId,
+    grantId: args.grantId,
+    kind: args.kind,
+    reviewDigest,
+    state: "prepared",
+    providerResult: null,
+    rejectionCode: null,
+    createdAt: new Date().toISOString(),
+    dispatchedAt: null,
+    finishedAt: null,
+    proposal: args.proposal,
+  };
+  args.state.inboxOperations[args.key] = op;
+  jsonReply(args.req, args.res, 200, { version: 1, receipt: op, review, providerExactlyOnce: false });
+}
+
+export async function replyDispatchedInboxOperation(args: {
+  readonly req: ParsedRequest;
+  readonly res: ServerResponse;
+  readonly state: GraceCloudEmulatorState;
+  readonly key: string;
+  readonly reviewDigest: string;
+  readonly proposalOverride: Record<string, unknown> | undefined;
+  readonly execute: (
+    proposal: Record<string, unknown>,
+  ) => Promise<{ readonly ok: true; readonly providerResult: Record<string, unknown> } | { readonly ok: false; readonly status: number; readonly error: string }>;
+}): Promise<void> {
+  const prepared = args.state.inboxOperations[args.key];
+  if (!prepared) {
+    jsonReply(args.req, args.res, 404, { error: "Operation not found" });
+    return;
   }
-  return { status: response.status, ok: response.ok, data };
+  if (prepared.reviewDigest !== args.reviewDigest) {
+    jsonReply(args.req, args.res, 409, { error: "Review changed", code: "stale_revision" });
+    return;
+  }
+  if (prepared.state !== "prepared") {
+    jsonReply(args.req, args.res, 200, { version: 1, receipt: prepared, providerExactlyOnce: false });
+    return;
+  }
+  const executed = await args.execute(args.proposalOverride ?? { ...prepared.proposal });
+  if (!executed.ok) {
+    jsonReply(args.req, args.res, executed.status, { error: executed.error });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const updated: GraceCloudInboxOperation = {
+    ...prepared,
+    state: "succeeded",
+    dispatchedAt: nowIso,
+    finishedAt: nowIso,
+    providerResult: executed.providerResult,
+  };
+  args.state.inboxOperations[args.key] = updated;
+  jsonReply(args.req, args.res, 200, { version: 1, receipt: updated, providerExactlyOnce: false });
+}
+
+export function replyObservedInboxOperation(
+  req: ParsedRequest,
+  res: ServerResponse,
+  state: GraceCloudEmulatorState,
+  key: string,
+): void {
+  const found = state.inboxOperations[key];
+  if (!found) {
+    jsonReply(req, res, 404, { error: "Operation not found" });
+    return;
+  }
+  jsonReply(req, res, 200, { version: 1, receipt: found, providerExactlyOnce: false });
 }
 
 export function extractEmailAddress(raw: string): string | null {
@@ -199,6 +370,12 @@ function walkMimeParts(
   const size = asNumber(body?.size) ?? (data ? Buffer.from(data, "base64url").byteLength : 0);
 
   if (filename !== "" || attachmentId !== null) {
+    const pdfPages =
+      mimeType === "application/pdf"
+        ? data
+          ? countPdfPages(Buffer.from(data, "base64url"))
+          : 1
+        : undefined;
     acc.attachments.push({
       partId: partId || String(acc.attachments.length + 2),
       attachmentId,
@@ -207,7 +384,7 @@ function walkMimeParts(
       mimeType: mimeType || "application/octet-stream",
       size,
       supported: SUPPORTED_ATTACHMENT_MIMES.has(mimeType),
-      ...(mimeType === "application/pdf" ? { pages: 1 } : {}),
+      ...(pdfPages !== undefined ? { pages: pdfPages } : {}),
     });
     return;
   }
@@ -284,13 +461,18 @@ export function gmailJsonToFullView(raw: unknown): GmailFullView | undefined {
       autoSubmitted: headers.get("auto-submitted") ?? null,
     },
   };
+  const bodyHtml = walked.html ?? null;
+  const links = extractLinksFromMessage(bodyText, bodyHtml);
+  const suspicion = asString(rec.suspicion) ?? null;
   return {
     message,
     historyId,
     bodyText,
-    bodyHtml: walked.html ?? null,
+    bodyHtml,
     attachments: walked.attachments,
     reply,
+    links,
+    suspicion,
   };
 }
 
@@ -388,6 +570,7 @@ export function googleCalendarEventToWire(raw: unknown, fallbackCalendarId = "pr
     etag,
     editable: true,
     seriesId: asString(rec.recurringEventId) ?? null,
+    ...(Array.isArray(rec.recurrence) ? { recurrence: rec.recurrence } : {}),
     htmlLink: asString(rec.htmlLink) ?? null,
     conferenceLink: asString(rec.hangoutLink) ?? null,
     organizer: asRecord(rec.organizer) ?? null,

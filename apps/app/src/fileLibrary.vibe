@@ -1,13 +1,22 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Email it to someone else opens a draft without sending it"
 import type { Accepted, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { apply, type admits as fileAdmits, type Files, type Event, type SavedFile, enabled, fileAt, initial, step, validCatalog, type ValidCatalog } from "../gen/app__files.effect.vibe"
+import {
+  apply, type admits as fileAdmits, type Files, type Event, type SavedFile, enabled, fileAt, findFileAction,
+  graceFilesCaptureCall, graceFilesCloseCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall,
+  initial, photos as libraryPhotos, type step, validCatalog, type ValidCatalog,
+} from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
-import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { graceAccountStatusCall, Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
+import { dispatchAgentAction } from "./kinds/agentAction.vibe"
+import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
+import { Handoffs } from "./handoffs.vibe"
 import { Mail } from "./mail.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
-import { completion, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, filesAccount, accountRefreshes, Preview, savedFile, type Origin } from "./files.vibe"
+import { completion, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, savedFile, type Origin } from "./files.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
+import { cancelFileSpeech, speakFileText } from "./filesPlugin.ts"
 
 const importId = fileId
 const libraryOnScreen = (surface: string) => surface === "Photos" || surface === "Documents"
@@ -16,7 +25,7 @@ schema AttachmentImport { id?: importId }
 type Closed = { kind: "out" | "signedOut" | "opening" | "unavailable" | "unsupported" }
 type Ready = {
   kind: "ready"; owner: string; findAuthority?: string; importer: boolean; lease: string; model: Files; thumbs: Readonly<Record<string, string>>
-  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; attachmentImport?: string; image?: string; busy: boolean; issue: boolean
+  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; attachmentImport?: string; image?: string; readingId?: string; busy: boolean; issue: boolean
 }
 export type FileSnapshot = Closed | Ready
 export const canImport = (ready: Ready) => ready.importer && !ready.busy && ready.model.loaded && ready.model.pending === "NoFileOperation" && ready.model.selected === ""
@@ -24,7 +33,12 @@ export type FileHome = { photos: { src: string; alt: string }[]; document?: { na
 type Command =
   | { kind: "open"; id: string }
   | { kind: "deletePhoto"; id: string; lease: string; generation: number }
+  | { kind: "undoDelete" }
   | { kind: "sharePhoto"; id: string; lease: string; generation: number }
+  | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string; name: string; fileKind: "photo" | "document" }
+  | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" }
+  | { kind: "readAloud"; id: string; text: string }
+  | { kind: "stopReading" }
   | { kind: "tab"; tab: "Photos" | "Documents" }
   | { kind: "photo" | "page"; direction: -1 | 1 }
   | { kind: "search"; query: string }
@@ -46,7 +60,8 @@ error FilesRejected
 
 effect function fileImage(port: FileStorage.Shape["port"], lease: string, id: string, page: number, small: boolean) {
   if (!port) throw new FilesRejected()
-  const preview = try Schema.decodeUnknownEffect(Preview)(try tryPromise(() => port.preview({ lease, id, page, small })))
+  const raw = try runNativeCall(graceFilesPreviewCall.instance, nativePlatformFor(graceFilesPreviewCall.instance), () => tryPromise(() => port.preview({ lease, id, page, small })))
+  const preview = try Schema.decodeUnknownEffect(Preview)(raw)
   if (preview.id !== id || preview.page !== page) throw new FilesRejected()
   return preview.image
 }
@@ -54,6 +69,23 @@ effect function fileImage(port: FileStorage.Shape["port"], lease: string, id: st
 effect function readAttachmentImport(port: FileStorage.Shape["port"]) {
   const request = Effect.flatMap(tryPromise(() => port?.attachmentImport?.() ?? Promise.resolve({})), Schema.decodeUnknownEffect(AttachmentImport)) catch () => undefined
   return request?.id
+}
+
+function fileMatchesQuery(entry: SavedFile, origin: Partial<Origin> | undefined, needle: string): boolean {
+  const from = origin?.from ?? ""
+  const subject = origin?.subject ?? ""
+  const kind = entry.kind === "Pdf" ? "pdf document" : "photo picture image"
+  return [entry.name, from, subject, kind].some((field) => field.toLowerCase().includes(needle))
+}
+
+effect function resolveFindOwner(port: FileStorage.Shape["port"], setup: Setup.Shape, account: AccountBridge | undefined) {
+  if (!port) return undefined
+  const owner = filesAccount((try setup.get()).graceAccount)
+  if (owner !== "device") return owner
+  if (!account) return undefined
+  const current = runNativeCall(graceAccountStatusCall.instance, nativePlatformFor(graceAccountStatusCall.instance), () => tryPromise(() => account.status())) catch () => undefined
+  return current?.kind === "signedIn" && /^[a-f0-9]{64}$/u.test(current.voiceDisclosureScope)
+    ? "device/" + current.voiceDisclosureScope : undefined
 }
 
 type FileContentAccess = {
@@ -78,9 +110,13 @@ function fileContents({ port, latest, advance, keep, exposeCatalog }: FileConten
     const result = fileImage(port, ready.lease, model.selected, model.page, false) catch () => undefined
     const current = { ...ready, image: result, issue: !result }
     if (model.pending === "ReadingFile") {
-      try advance(current, { type: "contentResult", fileReceipt: {
-        owner: ready.lease, generation: model.generation, id: model.selected, succeeded: result !== undefined, evidence: "device-preview",
-      } }, "FileHost")
+      try invokeNativeCall(
+        graceFilesPreviewCall,
+        effect () => result,
+        (loaded, type) => ({ type, fileReceipt: { owner: ready.lease, generation: model.generation, id: model.selected, succeeded: loaded !== undefined, evidence: "device-preview" } }),
+        sentBy("FileHost"),
+        effect (event, by) => (try advance(current, event, by)).proof,
+      )
     } else try keep(current)
     return result !== undefined
   }
@@ -95,14 +131,15 @@ function fileContents({ port, latest, advance, keep, exposeCatalog }: FileConten
     try keep(busy)
     return try Effect.ensuring(effect {
       const entry = effect {
-        const result = try tryPromise(() => command.kind === "capture" ? capture?.(input) ?? Promise.resolve(undefined)
-          : command.kind === "pick" ? pick?.({ ...input, kind: command.file }) ?? Promise.resolve(undefined)
-          : stageAttachmentImport?.({ ...input, request: command.request }) ?? Promise.resolve(undefined))
+        const result = command.kind === "capture"
+          ? try queryNativeCall(graceFilesCaptureCall.instance, nativePlatformFor(graceFilesCaptureCall.instance), () => tryPromise(() => capture?.(input) ?? Promise.resolve(undefined)))
+          : try tryPromise(() => command.kind === "pick" ? pick?.({ ...input, kind: command.file }) ?? Promise.resolve(undefined)
+            : stageAttachmentImport?.({ ...input, request: command.request }) ?? Promise.resolve(undefined))
         return try Schema.decodeUnknownEffect(Entry)(result)
       } catch () => undefined
       if (!entry) {
         try keep({ ...busy, attachmentImport: command.kind === "confirmAttachment" ? (try readAttachmentImport(port)) : ready.attachmentImport, busy: false })
-        return false
+        return command.kind === "pick" || command.kind === "capture"
       }
       const file = savedFile(entry, ready.owner, ready.lease)
       const { ready: storing, proof: saveProof } = try advance(busy, { type: "saveFiles", fileImport: {
@@ -126,14 +163,17 @@ function fileContents({ port, latest, advance, keep, exposeCatalog }: FileConten
     const { ready: removing, proof } = try advance({ ...ready, busy: true }, { type: "deleteFile", id, generation }, "FileUser")
     try recordFilesReceipt("delete-photo", proof)
     return try Effect.ensuring(effect {
-      const succeeded = effect {
-        try tryPromise(() => port.remove({ lease: ready.lease, id }))
-        return true
-      } catch () => false
-      const { ready: after } = try advance({ ...removing, busy: false, image: succeeded ? undefined : ready.image }, { type: "writeResult", fileReceipt: {
-        owner: ready.lease, generation: removing.model.generation, id, succeeded, evidence: "device-removal",
-      } }, "FileStore")
-      if (succeeded) try exposeCatalog(after)
+      const { result: succeeded } = try invokeNativeCall(
+        graceFilesRemoveCall,
+        () => Effect.orElseSucceed(Effect.as(runNativeCall(graceFilesRemoveCall.instance, nativePlatformFor(graceFilesRemoveCall.instance), () => tryPromise(() => port.remove({ lease: ready.lease, id }))), true), () => false),
+        (ok, type) => ({ type, fileReceipt: { owner: ready.lease, generation: removing.model.generation, id, succeeded: ok, evidence: "device-removal" } }),
+        sentBy("FileStore"),
+        effect (event, by) => (try advance({ ...removing, busy: false, image: event.fileReceipt.succeeded ? undefined : ready.image }, event, by)).proof,
+      )
+      if (succeeded) {
+        const after = try SubscriptionRef.get(latest)
+        if (after.kind === "ready" && after.lease === ready.lease) try exposeCatalog(after)
+      }
       return succeeded
     }, clearBusy(ready.lease))
   }
@@ -182,19 +222,20 @@ effect function fillRemainingThumbs(
 }
 
 effect function readHomePreview(port: NonNullable<FileStorage.Shape["port"]>, owner: string) {
-  const opened = Effect.flatMap(tryPromise(() => port.open()), Schema.decodeUnknownEffect(Lease)) catch () => undefined
+  const opened = Effect.flatMap(runNativeCall(graceFilesOpenCall.instance, nativePlatformFor(graceFilesOpenCall.instance), () => tryPromise(() => port.open())), Schema.decodeUnknownEffect(Lease)) catch () => undefined
   if (!opened) return undefined
-  const catalog = Effect.flatMap(tryPromise(() => port.list({ lease: opened.lease })), Schema.decodeUnknownEffect(Catalog)) catch () => undefined
-  const entries = (catalog?.entries ?? []).slice(0, 250).map((entry) => savedFile(entry, owner, opened.lease))
-  const photos = entries.filter((entry) => entry.kind === "Photo").slice(0, 3)
-  const document = entries.find((entry) => entry.kind === "Pdf")
-  const thumbs = new Map(try loadMissingThumbs(port, opened.lease, photos, {}))
-  tryPromise(() => port.close(opened)) catch () => undefined
-  if (catalog === undefined) return undefined
-  return {
-    photos: photos.flatMap((entry) => { const src = thumbs.get(entry.id); return src ? [{ src, alt: entry.name }] : [] }),
-    document: document ? { name: document.name } : undefined,
-  }
+  return try Effect.ensuring(effect {
+    const catalog = Effect.flatMap(runNativeCall(graceFilesListCall.instance, nativePlatformFor(graceFilesListCall.instance), () => tryPromise(() => port.list({ lease: opened.lease }))), Schema.decodeUnknownEffect(Catalog)) catch () => undefined
+    const entries = (catalog?.entries ?? []).slice(0, 250).map((entry) => savedFile(entry, owner, opened.lease))
+    const photos = entries.filter((entry) => entry.kind === "Photo").slice(0, 3)
+    const document = entries.find((entry) => entry.kind === "Pdf")
+    const thumbs = new Map(try loadMissingThumbs(port, opened.lease, photos, {}))
+    if (catalog === undefined) return undefined
+    return {
+      photos: photos.flatMap((entry) => { const src = thumbs.get(entry.id); return src ? [{ src, alt: entry.name }] : [] }),
+      document: document ? { name: document.name } : undefined,
+    }
+  }, Effect.ignore(runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened)))))
 }
 
 effect function watchAttachmentImports(
@@ -223,11 +264,233 @@ effect function watchAttachmentImports(
   }))
 }
 
+type AdvanceFile = <E extends Event>(ready: Ready, event: E, by: (typeof fileAdmits)[E["type"]][number]) => { ready: Ready; out: ReturnType<typeof step>["out"] }!FilesRejected
+
+function createSlideshowAndShareOps(
+  port: FileStorage.Shape["port"],
+  latest: SubscriptionRef.SubscriptionRef<FileSnapshot>,
+  serial: Semaphore.Semaphore,
+  scope: Scope.Scope,
+  careOption: Option.Option<CarePlatform.Shape>,
+  advance: AdvanceFile,
+  keep: (ready: Ready) => void!FilesRejected,
+  exposeCatalog: (ready: Ready) => void!FilesRejected,
+) {
+  let slideshowFiber: Fiber.Fiber<void, never> | undefined
+
+  effect function stopSlideshowFiber() {
+    const running = slideshowFiber
+    slideshowFiber = undefined
+    if (running !== undefined) try Fiber.interrupt(running)
+  }
+
+  effect function cancelSpeech() {
+    Effect.try(() => { cancelFileSpeech() }) catch () => undefined
+  }
+
+  effect function startSlideshow(ready: Ready) {
+    let target = ready
+    if (target.model.selected !== "") {
+      target = (try advance({ ...target, image: undefined, issue: false }, { type: "backToFiles" }, "FileUser")).ready
+    }
+    if (target.model.tab !== "Photos") {
+      target = (try advance(target, { type: "openFiles", owner: target.lease, tab: "Photos" }, "FileUser")).ready
+    }
+    if (libraryPhotos(target.model).length === 0) return false
+    const { ready: started } = try advance(target, { type: "startSlideshow" }, "FileUser")
+    const firstSlide = libraryPhotos(started.model)[started.model.slide]
+    const firstImage = firstSlide ? (fileImage(port, started.lease, firstSlide.id, 0, false) catch () => started.thumbs[firstSlide.id]) : undefined
+    try keep({ ...started, image: firstImage, issue: false })
+    try stopSlideshowFiber()
+    const startedLease = started.lease
+    slideshowFiber = try fork.in(scope) Effect.ignore(effect {
+      while (true) {
+        try Effect.sleep("6 seconds")
+        const stillRunning = try serial.withPermit(effect {
+          const cur = try SubscriptionRef.get(latest)
+          if (cur.kind !== "ready" || cur.lease !== startedLease || !cur.model.slideshow) return false
+          const { ready: stepped } = advance(cur, { type: "nextSlide" }, "FileHost") catch () => ({ ready: cur })
+          if (!stepped.model.slideshow) return false
+          const nextPhoto = libraryPhotos(stepped.model)[stepped.model.slide]
+          const nextImage = nextPhoto ? (fileImage(port, stepped.lease, nextPhoto.id, 0, false) catch () => stepped.thumbs[nextPhoto.id]) : undefined
+          keep({ ...stepped, image: nextImage, issue: false }) catch () => undefined
+          return true
+        })
+        if (!stillRunning) return
+      }
+    })
+    return true
+  }
+
+  effect function stopSlideshow(ready: Ready) {
+    try stopSlideshowFiber()
+    if (!ready.model.slideshow) return true
+    try advance({ ...ready, image: undefined, issue: false }, { type: "stopSlideshow" }, "FileUser")
+    return true
+  }
+
+  effect function undoDelete(ready: Ready) {
+    if (!enabled(ready.model, { type: "undoDelete" }, "FileUser")) return false
+    const { ready: restoring } = try advance({ ...ready, busy: true }, { type: "undoDelete" }, "FileUser")
+    const { ready: after } = try advance({ ...restoring, busy: false }, {
+      type: "writeResult",
+      fileReceipt: {
+        owner: ready.lease,
+        generation: restoring.model.generation,
+        id: restoring.model.pendingId,
+        succeeded: true,
+        evidence: "device-undo",
+      },
+    }, "FileStore")
+    try exposeCatalog(after)
+    return true
+  }
+
+  effect function sendToFamily(ready: Ready, command: Extract<Command, { kind: "sendToFamily" }>) {
+    if (ready.lease !== command.lease || !enabled(ready.model, { type: "sendToFamily", id: command.id, generation: command.generation, member: command.member }, "FileUser")) {
+      return false
+    }
+    const { ready: sending } = try advance({ ...ready, busy: true }, {
+      type: "sendToFamily",
+      id: command.id,
+      generation: command.generation,
+      member: command.member,
+    }, "FileUser")
+    let succeeded = false
+    if (Option.isSome(careOption)) {
+      const afterShare = try careOption.value.shareMediaWithFamily({
+        kind: command.fileKind,
+        id: command.id,
+        name: command.name,
+        recipientId: command.member,
+      })
+      succeeded = afterShare.lastNotice === null
+    }
+    try advance({ ...sending, busy: false }, {
+      type: "familyReceived",
+      familyReceipt: {
+        owner: ready.lease,
+        generation: sending.model.generation,
+        id: command.id,
+        member: command.member,
+        succeeded,
+        evidence: succeeded ? "enclave-delivery" : "",
+      },
+    }, "FileHost")
+    return succeeded
+  }
+
+  return { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, undoDelete, sendToFamily }
+}
+
+effect function watchFileLibraryStreams(
+  account: AccountBridge | undefined,
+  port: FileStorage.Shape["port"],
+  desk: Workspaces.Shape,
+  setup: Setup.Shape,
+  latest: SubscriptionRef.SubscriptionRef<FileSnapshot>,
+  home: SubscriptionRef.SubscriptionRef<FileHome | undefined>,
+  serial: Semaphore.Semaphore,
+  keep: (ready: Ready) => void!FilesRejected,
+  openLibrary: () => void!!,
+  stopSlideshowFiber: () => void!!,
+  cancelSpeech: () => void!!,
+  setLastTab: (tab: Files["tab"]) => void,
+  sharedLibrary: Option.Option<Library.Shape>,
+) {
+  if (port?.addListener) try watchAttachmentImports(port, latest, serial, keep)
+
+  const filesVisible = Stream.changes(Stream.map(desk.changes, (w) => libraryOnScreen(w.device.surface) && w.device.readiness === "Ready"))
+  const accountOwner = Stream.changes(Stream.map(setup.changes, (acct) => filesAccount(acct.graceAccount) ?? ""))
+  const contexts = Stream.changesWith(
+    Stream.zipLatest(filesVisible, accountOwner),
+    ([aVisible, aOwner], [bVisible, bOwner]) => aVisible === bVisible && aOwner === bOwner
+  )
+  let lastOwner: string | undefined
+  try fork.scoped Stream.runForEach(Stream.merge(Stream.map(contexts, () => false), Stream.map(accountRefreshes(account), () => true)), effect (renew) => {
+    const w = try desk.get()
+    const owner = filesAccount((try setup.get()).graceAccount)
+    const visible = libraryOnScreen(w.device.surface) && w.device.readiness === "Ready"
+    const prior = try SubscriptionRef.get(latest)
+    const ownerChanged = owner !== lastOwner || !owner
+    if (ownerChanged) setLastTab(initial.tab)
+    else if (prior.kind === "ready") setLastTab(prior.model.tab)
+    if (renew || ownerChanged) try SubscriptionRef.set(home, undefined)
+    lastOwner = owner
+    if (!visible) {
+      try stopSlideshowFiber()
+      try cancelSpeech()
+    }
+    if (prior.kind === "ready") {
+      const closeEvent: Event = ownerChanged ? { type: "restartFiles" } : { type: "closeFiles" }
+      const closed = apply(prior.model, closeEvent, sentBy(closeEvent.type === "restartFiles" ? "FileHost" : "FileUser")) catch () => undefined
+      if (closed !== undefined && Option.isSome(sharedLibrary)) try sharedLibrary.value.sync(closed.state)
+      if (port) runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close({ lease: prior.lease }))) catch () => undefined
+    }
+    try SubscriptionRef.set(latest, { kind: !visible ? "out" : !owner ? "signedOut" : !port ? "unsupported" : "opening" })
+    if (visible && owner && port) try fork.scoped serial.withPermit(openLibrary())
+  })
+
+  effect function previewHome(owner: string) {
+    if (!port) return
+    const next = try readHomePreview(port, owner)
+    const w = try desk.get()
+    if (next === undefined || w.device.surface !== "Home" || filesAccount((try setup.get()).graceAccount) !== owner) return
+    try SubscriptionRef.set(home, next)
+  }
+
+  const homeVisible = Stream.changes(Stream.map(desk.changes, (w) => w.device.surface === "Home" && w.device.readiness === "Ready"))
+  try fork.scoped Stream.runForEach(Stream.zipLatest(homeVisible, accountOwner), effect ([shown, owner]) => {
+    if (shown && owner && port) try fork.scoped previewHome(owner)
+  })
+}
+
+effect function sharePhotoViaHandoff(
+  ready: Ready,
+  command: Extract<Command, { kind: "sharePhoto" }>,
+  desk: Workspaces.Shape,
+  mail: Option.Option<Mail.Shape>,
+  handoff: Option.Option<Handoffs.Shape>,
+  keep: (next: Ready) => void!FilesRejected,
+) {
+  const { id, generation } = command
+  const event: Event = { type: "sharePhoto", id, generation }
+  if (ready.lease !== command.lease || !enabled(ready.model, event, "FileUser") || !deskEnabled(try desk.get(), { type: "visit", destination: "Email" }, "Person")) return false
+  if (Option.isNone(mail)) return false
+  const targetMailbox = try mail.value.shareTarget(fileAt(ready.model, id))
+  if (targetMailbox === undefined) return false
+  if (Option.isSome(handoff)) {
+    const filesForHandoff: Files = { ...ready.model, owner: targetMailbox.owner }
+    const checked = try handoff.value.sharePhoto(filesForHandoff, targetMailbox, {
+      id,
+      fileGeneration: generation,
+      owner: targetMailbox.owner,
+      provider: targetMailbox.provider,
+      account: targetMailbox.account,
+      mailGeneration: targetMailbox.generation,
+      mailRevision: targetMailbox.revision,
+    })
+    if (checked.tag !== "SharedPhoto") return false
+  }
+  const proof = apply(ready.model, event, sentBy("FileUser")) catch () => undefined
+  if (proof === undefined) return false
+  const shared = proof.out.find((output) => output.tag === "SharePhoto")
+  const accepted = shared !== undefined && (try mail.value.share(shared.file))
+  if (!accepted) return false
+  try keep({ ...ready, model: proof.state, image: undefined, issue: false })
+  try recordFilesReceipt("share-photo", proof)
+  try desk.send({ type: "visit", destination: "Email" }, sentBy("Person"))
+  return true
+}
+
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
   const { port } = try FileStorage
   const desk = try Workspaces
   const setup = try Setup
   const mail = try Effect.serviceOption(Mail)
+  const careOption = try Effect.serviceOption(CarePlatform)
+  const handoff = try Effect.serviceOption(Handoffs)
+  const sharedLibrary = try Effect.serviceOption(Library)
   const latest = try SubscriptionRef.make<FileSnapshot>({ kind: "out" })
   const home = try SubscriptionRef.make<FileHome | undefined>(undefined)
   const serial = try Semaphore.make(1)
@@ -253,37 +516,32 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   }
 
   effect function exposeCatalog(ready: Ready) {
+    if (Option.isSome(sharedLibrary)) try sharedLibrary.value.sync(ready.model)
     const photos = ready.model.entries.filter((entry) => entry.kind === "Photo")
     const document = ready.model.entries.find((entry) => entry.kind === "Pdf")
-    const capped = photos.slice(0, 40)
-    const thumbs: Record<string, string> = {}
-    for (const entry of capped) {
-      const existing = ready.thumbs[entry.id]
-      if (existing !== undefined) thumbs[entry.id] = existing
-    }
-    const initialBatch = try loadMissingThumbs(port, ready.lease, capped.slice(0, 6), thumbs)
-    for (const [id, preview] of initialBatch) if (preview !== undefined) thumbs[id] = preview
+    const thumbs: Record<string, string> = Object.fromEntries(photos.flatMap((entry) => ready.thumbs[entry.id] !== undefined ? [[entry.id, ready.thumbs[entry.id]]] : []))
+    for (const [id, preview] of try loadMissingThumbs(port, ready.lease, photos.slice(0, 6), thumbs)) if (preview !== undefined) thumbs[id] = preview
     const projected = photos.slice(0, 3).flatMap((entry) => thumbs[entry.id] ? [{ src: thumbs[entry.id], alt: entry.name }] : [])
     try keep({ ...ready, thumbs: { ...thumbs } })
     try SubscriptionRef.set(home, { photos: projected, document: document ? { name: document.name } : undefined })
-    const rest = capped.slice(6).filter((entry) => thumbs[entry.id] === undefined)
+    const rest = photos.slice(6).filter((entry) => thumbs[entry.id] === undefined)
     if (rest.length > 0) try fork.in(scope) Effect.ignore(fillRemainingThumbs(port, latest, serial, admitted, keep, ready.lease, ready.owner, rest, thumbs))
   }
 
   effect function locate(finding: Ready) {
     const { model } = finding
     if (model.pending !== "Locating") return false
-    const query = model.query
+    const needle = model.query.toLowerCase()
     try advance(finding, { type: "locate", locateReport: {
-      owner: finding.lease, generation: model.generation, query,
-      ids: model.entries.filter((entry) => entry.name.toLowerCase().includes(query.toLowerCase())).map((entry) => entry.id),
+      owner: finding.lease, generation: model.generation, query: model.query,
+      ids: model.entries.filter((entry) => fileMatchesQuery(entry, finding.origins[entry.id], needle)).map((entry) => entry.id),
     } }, "FileHost")
     return true
   }
 
   effect function readCatalog(loading: Ready) {
     if (!port) throw new FilesRejected()
-    const catalog = Effect.flatMap(tryPromise(() => port.list({ lease: loading.lease })), Schema.decodeUnknownEffect(Catalog)) catch () => undefined
+    const catalog = Effect.flatMap(runNativeCall(graceFilesListCall.instance, nativePlatformFor(graceFilesListCall.instance), () => tryPromise(() => port.list({ lease: loading.lease }))), Schema.decodeUnknownEffect(Catalog)) catch () => undefined
     const listed = catalog?.entries.slice(0, 250) ?? []
     const candidate = listed.map((entry) => savedFile(entry, loading.owner, loading.lease))
     const checked: ValidCatalog | undefined = validCatalog(candidate) ? candidate : undefined
@@ -293,11 +551,16 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       if (current.kind !== "ready" || current.lease !== loading.lease || current.model.generation !== loading.model.generation ||
           (try admitted()) !== loading.owner ||
           (loading.findAuthority !== undefined && (try findOwner()) !== loading.findAuthority)) return
-      const { ready: loaded } = try advance({ ...current, origins, listedAt: Date.now() }, { type: "loadCatalog", catalogReport: {
-        owner: loading.lease, generation: loading.model.generation, entries: checked ?? [], succeeded: catalog !== undefined && checked !== undefined, evidence: "device-library",
-      } }, "FileStore")
-      if (!loaded.model.loaded) return
-      try locate(loaded)
+      const { proof } = try invokeNativeCall(
+        graceFilesListCall,
+        effect () => catalog,
+        (found, type) => ({ type, catalogReport: { owner: loading.lease, generation: loading.model.generation, entries: checked ?? [], succeeded: found !== undefined && checked !== undefined, evidence: "device-library" } }),
+        sentBy("FileStore"),
+        effect (event, by) => (try advance({ ...current, origins, listedAt: Date.now() }, event, by)).proof,
+      )
+      if (!proof.state.loaded) return
+      const afterLoad = try SubscriptionRef.get(latest)
+      if (afterLoad.kind === "ready" && afterLoad.lease === loading.lease) try locate(afterLoad)
       const latestLoaded = try SubscriptionRef.get(latest)
       if (latestLoaded.kind === "ready" && latestLoaded.lease === loading.lease) try exposeCatalog(latestLoaded)
     })
@@ -308,15 +571,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     if (loading.model.pending === "ReadingCatalog") try fork.in(scope) Effect.ignore(readCatalog(loading))
   }
 
-  effect function findOwner() {
-    if (!port) return undefined
-    const owner = filesAccount((try setup.get()).graceAccount)
-    if (owner !== "device") return owner
-    if (!account) return undefined
-    const current = tryPromise(() => account.status()) catch () => undefined
-    return current?.kind === "signedIn" && /^[a-f0-9]{64}$/u.test(current.voiceDisclosureScope)
-      ? "device/" + current.voiceDisclosureScope : undefined
-  }
+  const findOwner = () => resolveFindOwner(port, setup, account)
 
   effect function openLibrary() {
     const owner = try admitted()
@@ -324,10 +579,10 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     const prior = try SubscriptionRef.get(latest)
     if (prior.kind === "ready") {
       if (prior.owner === owner) lastTab = prior.model.tab
-      tryPromise(() => port.close({ lease: prior.lease })) catch () => undefined
+      runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close({ lease: prior.lease }))) catch () => undefined
     }
     try SubscriptionRef.set(latest, { kind: "opening" })
-    const opened = Effect.flatMap(tryPromise(() => port.open()), Schema.decodeUnknownEffect(Lease)) catch () => undefined
+    const opened = Effect.flatMap(runNativeCall(graceFilesOpenCall.instance, nativePlatformFor(graceFilesOpenCall.instance), () => tryPromise(() => port.open())), Schema.decodeUnknownEffect(Lease)) catch () => undefined
     if (!opened) {
       if (try admitted()) try SubscriptionRef.set(latest, { kind: "unavailable" })
       return
@@ -335,31 +590,24 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     const attachmentImport = try readAttachmentImport(port)
     const findAuthority = try findOwner()
     if ((try admitted()) !== owner) {
-      tryPromise(() => port.close(opened)) catch () => undefined
+      runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened))) catch () => undefined
       return
     }
-    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, attachmentImport, busy: false, issue: false }
+    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, attachmentImport, readingId: undefined, busy: false, issue: false }
     try SubscriptionRef.set(latest, ready)
     load(ready) catch effect () => {
       if (try admitted()) try SubscriptionRef.set(latest, { kind: "unavailable" })
-      tryPromise(() => port.close(opened)) catch () => undefined
+      runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened))) catch () => undefined
     }
   }
 
   const { readSelected, importOwner, deletePhoto } = fileContents({ port, latest, advance, keep, exposeCatalog })
 
-  effect function sharePhoto(ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) {
-    const { id, generation } = command
-    const event: Event = { type: "sharePhoto", id, generation }
-    if (ready.lease !== command.lease || !enabled(ready.model, event, "FileUser") || !deskEnabled(try desk.get(), { type: "visit", destination: "Email" }, "Person")) return false
-    const { state, out } = step(ready.model, event, "FileUser")
-    const shared = out.find((output) => output.tag === "SharePhoto")
-    const accepted = shared !== undefined && Option.isSome(mail) && (try mail.value.share(shared.file))
-    if (!accepted) return false
-    try keep({ ...ready, model: state, image: undefined, issue: false })
-    try desk.send({ type: "visit", destination: "Email" }, sentBy("Person"))
-    return true
-  }
+  const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
+    sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
+
+  const { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, undoDelete, sendToFamily } =
+    createSlideshowAndShareOps(port, latest, serial, scope, careOption, advance, keep, exposeCatalog)
 
   effect function run(command: Command) {
     if (command.kind === "account") {
@@ -382,8 +630,35 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
         }
         try load(current)
         return true
-      case "deletePhoto": return try deletePhoto(current, command)
+      case "deletePhoto":
+        try stopSlideshowFiber()
+        try cancelSpeech()
+        return try deletePhoto(current, command)
+      case "undoDelete":
+        return try undoDelete(current)
       case "sharePhoto": return try sharePhoto(current, command)
+      case "sendToFamily": return try sendToFamily(current, command)
+      case "startSlideshow": return try startSlideshow(current)
+      case "stopSlideshow": return try stopSlideshow(current)
+      case "nextSlide": {
+        if (!current.model.slideshow) return false
+        const { ready: stepped } = try advance(current, { type: "nextSlide" }, "FileHost")
+        const nextPhoto = libraryPhotos(stepped.model)[stepped.model.slide]
+        const nextImage = nextPhoto ? (fileImage(port, stepped.lease, nextPhoto.id, 0, false) catch () => stepped.thumbs[nextPhoto.id]) : undefined
+        try keep({ ...stepped, image: nextImage, issue: false })
+        return true
+      }
+      case "readAloud": {
+        try cancelSpeech()
+        Effect.try(() => { speakFileText(command.text) }) catch () => undefined
+        try keep({ ...current, readingId: command.id })
+        return true
+      }
+      case "stopReading": {
+        try cancelSpeech()
+        try keep({ ...current, readingId: undefined })
+        return true
+      }
       case "confirmAttachment": return try importOwner(current, { kind: "confirmAttachment", request: command.request })
       case "cancelAttachment":
         if (command.request !== current.attachmentImport || !port?.cancelAttachmentImport) return false
@@ -393,10 +668,14 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "capture": return try importOwner(current, { kind: "capture" })
       case "pick": return try importOwner(current, command)
       case "tab":
-        try advance(current, { type: "openFiles", owner: current.lease, tab: command.tab }, "FileUser")
+        try stopSlideshowFiber()
+        try cancelSpeech()
+        try advance({ ...current, readingId: undefined }, { type: "openFiles", owner: current.lease, tab: command.tab }, "FileUser")
         return true
       case "back":
-        try advance({ ...current, image: undefined, issue: false }, { type: "backToFiles" }, "FileUser")
+        try stopSlideshowFiber()
+        try cancelSpeech()
+        try advance({ ...current, image: undefined, readingId: undefined, issue: false }, { type: "backToFiles" }, "FileUser")
         return true
       case "open":
       case "photo":
@@ -409,8 +688,14 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "search": {
         const query = command.query.trim()
         if (!query || query.length > 120) return false
-        const { ready: finding } = try advance({ ...current, image: undefined, issue: false },
-          { type: "findFiles", owner: current.lease, query }, "FileUser")
+        const proof = dispatchAgentAction(
+          findFileAction,
+          { type: findFileAction.instance.does, owner: current.lease, query },
+          sentBy(findFileAction.instance.as),
+          (event, by) => apply(current.model, event, by),
+        ) catch effect () => { throw new FilesRejected() }
+        const finding: Ready = { ...current, model: proof.state, image: undefined, issue: false }
+        try keep(finding)
         if (finding.model.pending === "ReadingCatalog") {
           try fork.in(scope) Effect.ignore(readCatalog(finding))
           return true
@@ -426,7 +711,8 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     if (!libraryOnScreen((try desk.get()).device.surface)) try desk.send({ type: "visit", destination: "Documents" }, sentBy("Person"))
     const context = (try desk.get()).device.contextVersion
     const entered = try Stream.runHead(Stream.filter(Stream.zipLatest(desk.changes, SubscriptionRef.changes(latest)), ([state, snapshot]) =>
-      state.device.contextVersion !== context || !["out", "opening"].includes(snapshot.kind)))
+      state.device.contextVersion !== context ||
+      (snapshot.kind === "ready" || !["out", "opening"].includes(snapshot.kind))))
     if (Option.isNone(entered)) return false
     return try serial.withPermit(effect {
       const current = try SubscriptionRef.get(latest)
@@ -436,41 +722,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     })
   }
 
-  if (port?.addListener) try watchAttachmentImports(port, latest, serial, keep)
-
-  const filesVisible = Stream.changes(Stream.map(desk.changes, (w) => libraryOnScreen(w.device.surface) && w.device.readiness === "Ready"))
-  const accountOwner = Stream.changes(Stream.map(setup.changes, (account) => filesAccount(account.graceAccount) ?? ""))
-  const contexts = Stream.changesWith(
-    Stream.zipLatest(filesVisible, accountOwner),
-    ([aVisible, aOwner], [bVisible, bOwner]) => aVisible === bVisible && aOwner === bOwner
-  )
-  let lastOwner: string | undefined
-  try fork.scoped Stream.runForEach(Stream.merge(Stream.map(contexts, () => false), Stream.map(accountRefreshes(account), () => true)), effect (renew) => {
-    const w = try desk.get()
-    const owner = filesAccount((try setup.get()).graceAccount)
-    const visible = libraryOnScreen(w.device.surface) && w.device.readiness === "Ready"
-    const prior = try SubscriptionRef.get(latest)
-    if (owner !== lastOwner || !owner) lastTab = initial.tab
-    else if (prior.kind === "ready") lastTab = prior.model.tab
-    if (renew || owner !== lastOwner || !owner) try SubscriptionRef.set(home, undefined)
-    lastOwner = owner
-    if (prior.kind === "ready" && port) tryPromise(() => port.close({ lease: prior.lease })) catch () => undefined
-    try SubscriptionRef.set(latest, { kind: !visible ? "out" : !owner ? "signedOut" : !port ? "unsupported" : "opening" })
-    if (visible && owner && port) try fork.scoped serial.withPermit(openLibrary())
-  })
-
-  effect function previewHome(owner: string) {
-    if (!port) return
-    const next = try readHomePreview(port, owner)
-    const w = try desk.get()
-    if (next === undefined || w.device.surface !== "Home" || filesAccount((try setup.get()).graceAccount) !== owner) return
-    try SubscriptionRef.set(home, next)
-  }
-
-  const homeVisible = Stream.changes(Stream.map(desk.changes, (w) => w.device.surface === "Home" && w.device.readiness === "Ready"))
-  try fork.scoped Stream.runForEach(Stream.zipLatest(homeVisible, accountOwner), effect ([shown, owner]) => {
-    if (shown && owner && port) try fork.scoped previewHome(owner)
-  })
+  try watchFileLibraryStreams(account, port, desk, setup, latest, home, serial, keep, openLibrary, stopSlideshowFiber, cancelSpeech, (next) => { lastTab = next }, sharedLibrary)
   return {
     changes: SubscriptionRef.changes(latest),
     home: SubscriptionRef.changes(home),

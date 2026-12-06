@@ -60,6 +60,11 @@ export const options: Options = {
     syncCompanionNotifications: ["/api/product/enclave/companion/notifications"],
     syncCompanionPairing: ["/api/product/enclave/companion/pairing"],
     syncCompanionMedia: ["/api/product/enclave/companion/media"],
+    syncCompanionPushToken: ["/api/product/enclave/companion/push-token"],
+    mutateReminders: ["/api/product/enclave/reminders"],
+    mutateWellness: ["/api/product/enclave/wellness"],
+    mutateDeviceHardening: ["/api/product/enclave/device/hardening"],
+    mutateComplianceB2b: ["/api/product/enclave/compliance/b2b-questionnaire"],
   },
 };
 

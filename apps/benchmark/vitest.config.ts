@@ -187,11 +187,16 @@ async function benchmarkSurface(context: BrowserCommandContext, action: SiteActi
   if (action.kind === "decisionRoute") {
     const endpoint = new URL("/api/v1/decisions", action.cloud);
     if (!["127.0.0.1", "localhost"].includes(endpoint.hostname)) throw new Error("Fixture decision routes are local");
+    const isAllowedClefOrigin = (raw: string | undefined): raw is string => {
+      if (!raw) return false;
+      const parsed = new URL(raw);
+      return parsed.protocol === "https:" || (parsed.protocol === "http:" && ["127.0.0.1", "localhost"].includes(parsed.hostname));
+    };
     run.decisionRoute = endpoint.href;
     if (definition.chat === "upstream") {
       const origin = process.env.GRACE_BENCHMARK_CLEF_ORIGIN;
       const key = process.env.GRACE_BENCHMARK_CLEF_KEY;
-      if (!origin || !key || new URL(origin).protocol !== "https:") throw new Error("The upstream chat endpoint requires a test credential");
+      if (!isAllowedClefOrigin(origin) || !key) throw new Error("The upstream chat endpoint requires a test credential");
       run.chatRoute = new URL("/api/v1/chat/completions", action.cloud).href;
       await context.page.route(run.chatRoute, trackBenchmarkRoute(run, async (route) => {
         const request = route.request();
@@ -227,7 +232,7 @@ async function benchmarkSurface(context: BrowserCommandContext, action: SiteActi
         }
         const origin = process.env.GRACE_BENCHMARK_CLEF_ORIGIN;
         const key = process.env.GRACE_BENCHMARK_CLEF_KEY;
-        if (!origin || !key || new URL(origin).protocol !== "https:") throw new Error("The hosted decision service is not configured");
+        if (!isAllowedClefOrigin(origin) || !key) throw new Error("The hosted decision service is not configured");
         const response = await readFixtureUpstream(new URL("/api/v1/decisions", origin), {
           method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(choice),
         }, AbortSignal.timeout(action.deadlineMs));

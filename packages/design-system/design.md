@@ -224,7 +224,6 @@ on Friday, November 13, 2026. Open the story and that line side by side. Unless 
 | `SetupStep` | app only, in Grace's window (`renderGrace()` 1173) | every step |
 | `BrowserWindow` | `#bwin` (819), `renderSite()` 1005 on `PAGES` (973) | Default: `PAGES.newtab`; Empty Go: app only, `PAGES.newtab` with the address bar's notice; Website Sign In: `signin`; Website Sign In Error: `signin` with `S.site.err` (1041); Website Account, Website Pay, Website Review, Website Payment Scheduled: `account`, `pay`, `review`, `done`; Grace Typing: `.addr.typing`; Loading With More Tabs, Page Failed: app only |
 | `NewTabPage` | `renderSite()` 1011, `.newtab` | Default; Recent Websites, Remove And Clear, Confirming Clear, Removable, Clearable: app only |
-| `PracticePage` | app only, `.scard` of `renderSite()` | Default, Guided, Done |
 | `CalendarApp` | `axRender()` 2056, `calView()` 1896 | Default, Week: `X.cal` (1799–1802); Month; Detail; Form, Form Picking A Time: `calForm()` 1918, Save ready once titled (`formsave` 2171); Form Saving: app only, `calForm()` with the Save pill's spinner; Form Save Failed: app only, `.a-caution` as `wifiPage()` 2002 shows a refusal; Tagged: each row's account, `evTag()` 2125; With Connect Banner, Month With Connect Banner: `calBanner()` 2124, the dark `acBan()` 2116 with Connect email and ✕; With A Draft: Grace's unconfirmed row, dashed `.a-new` (471), in `calView()` 1915–1916, as her draft puts it there (2134–2135); Added By Margaret: Margaret's own new appointment, which `formsave` (2172) rings with `axGuide()` 2072–2079 kind `confirm`, where saving an edit (2171) draws no ring |
 | `MailApp` | `axRender()` 2056, `mailView()` 1940 | Default: `X.mail.items`; Sent, Drafts, Trash: `X.mail.folder`; Search, Nothing Found: `.a-search`; Two Accounts, Moved To Trash: All inboxes and a row per account, `mailView()` 2035–2036, with the Moved to Trash toast and Undo; Offline, With Banners: `mailBanners()` 2117, an account to sign in to again (2119) and one still syncing (2120), while offline; Outbox: the Outbox folder while offline (2034); No Account: `mailEmpty()` 2123; Loading, Load Failed: app only |
 | `FilesApp` | `axRender()` 2056, `filesView()` 1982 | Default: `X.files` photos; Documents: `X.files.tab`; Found One Photo, Found One Document: `axGuide()` 2072–2079 kind `point` on the one match (2146); Which One, Nothing Matched, Loading, Load Failed: app only |
@@ -235,10 +234,6 @@ on Friday, November 13, 2026. Open the story and that line side by side. Unless 
 | `PhotoViewer` | `mailView()` 1940 with `M.viewer` (1941–1942) | Default: the second of Susan's three photos; First, Last: the hidden arrow at either end (1942); Loading, Status Loading, Couldn T Show, Saved, Save Status Saving, Save Failed: app only |
 | `PdfViewer` | `mailView()` 1940 with `M.pdf` (1943–1944); `filesView()` 1982 with `F.pdf` (1985) | Default: the clinic's visit form from its email; From Files: a document in Files, with nothing to save (1985); Loading, Status Loading, Can T Show, Saved, Save Failed: app only |
 | `FilePhotoViewer` | `filesView()` 1982 with `X.files.view` (1983–1984) | Default: `X.files.view = 1`, the second photo of six; First, Last: the hidden arrow at either end (1984); Delete Failed: app only |
-| `DeviceAppHandoff` | app only, in an app window (`axRender()` 2056) | every story |
-| `PasswordsApp` | app only, in an app window (`axRender()` 2056) | every story |
-| `CameraApp` | app only, in an app window (`axRender()` 2056) | every story |
-| `TasksScreen` | app only, in an app window (`axRender()` 2056) | every story |
 
 The parts below the screens copy these rules and lines of the prototype.
 
@@ -261,7 +256,6 @@ The parts below the screens copy these rules and lines of the prototype.
 | `HomePager` | `hmChrome()` (2347); `.harrow`, `#hArrowL` (627–629, 653–655); `.hpager` (630–634, 648) |
 | `HomeScreen` layout | markup of `.home`, `.hgr` and the `.hgrid` cards (815–817); `.home` (230, 318), `.hgr` (320), `.hgrid` (324); beside the rail `.home`, `.hpager`, `.hfade`, `.hgr`, `.hgrid` (647–651); compact `.home.cmp` (389–401), its Files column (636); `.home.tight .hgrid` (429); transitions (389, 405–406); swipe (2361–2365) |
 | `InternetCard` | `#netThumb` in the cards' markup (817), compact (399) |
-| `Keyboard` | `L` (1672): the three layers |
 | `LauncherCard` | `.lc` markup (817), `.lc` (325–327), its title and status (336–337), no live blur (440), `.lc .sheen` (330–331, 441–443) |
 | `MailAttachment` | `.a-att`, `.a-att .ft` (544–545) |
 | `Rail` | `.rail` (52, 305, 652) |
@@ -314,7 +308,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `panel` | oklch(0.971 0.009 299.2) | oklch(0.262 0.024 299.2) |
 | `caution` | oklch(0.975 0.012 29.9) | oklch(0.26 0.05 29.9) |
 | `bubble` | oklch(0.917 0.045 296.6) | oklch(0.32 0.05 296.6) |
-| `bubble-system` | oklch(0.935 0.006 297) | — |
+| `bubble-system` | oklch(0.935 0.006 297) | oklch(0.28 0.008 297) |
 | `shade` | oklch(0.404 0.069 272.3) | oklch(0.08 0.02 272.3) |
 | `scrim` | oklch(0.224 0.039 292.2) | oklch(0.12 0.025 292.2) |
 | `chrome` | oklch(0.248 0.006 271.2) | oklch(0.9 0.008 271.2) |
@@ -419,58 +413,58 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `font.site` | Arial, Helvetica, sans-serif |
 | `shadow.sm` | 0 1px 2px color-mix(in srgb, var(--dim) 8%, transparent) |
 | `shadow.lg` | 0 12px 32px color-mix(in srgb, var(--dim) 18%, transparent) |
-| `shadow.float` | 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
+| `shadow.float` | 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent) |
 | `shadow.elevation-glass` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), inset 0 1.5px 1px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 35%, transparent) |
-| `shadow.glass-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), inset 0 1.5px 1px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 35%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--glass) 70%, transparent), 0 6px 18px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.capsule` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), inset 0 1.5px 1px var(--glass), 0 0 0 1px color-mix(in srgb, var(--primary) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
-| `shadow.liquid-glass` | inset 0 1.5px 0.5px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 55%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 45%, transparent), inset 0 -10px 18px -12px color-mix(in srgb, var(--primary) 10%, transparent), 0 0 0 0.5px color-mix(in srgb, var(--primary) 10%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 12%, transparent), 0 2px 4px color-mix(in srgb, var(--primary) 6%, transparent) |
-| `shadow.raised` | 0 1px 2px color-mix(in srgb, var(--primary) 8%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
-| `shadow.prominent` | 0 1px 2px color-mix(in srgb, var(--primary) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 18%, transparent) |
+| `shadow.glass-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), inset 0 1.5px 1px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 35%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--glass) 70%, transparent), 0 6px 18px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `shadow.capsule` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), inset 0 1.5px 1px var(--glass), 0 0 0 1px color-mix(in srgb, var(--shade) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 12%, transparent) |
+| `shadow.liquid-glass` | inset 0 1.5px 0.5px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 55%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 45%, transparent), inset 0 -10px 18px -12px color-mix(in srgb, var(--shade) 10%, transparent), 0 0 0 0.5px color-mix(in srgb, var(--shade) 10%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 12%, transparent), 0 2px 4px color-mix(in srgb, var(--shade) 6%, transparent) |
+| `shadow.raised` | 0 1px 2px color-mix(in srgb, var(--shade) 8%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 12%, transparent) |
+| `shadow.prominent` | 0 1px 2px color-mix(in srgb, var(--shade) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 18%, transparent) |
 | `shadow.elevation-panel` | 0 2px 10px color-mix(in srgb, var(--shade) 8%, transparent) |
 | `shadow.badge` | 0 1px 4px color-mix(in srgb, var(--shade) 14%, transparent) |
 | `shadow.photo` | 0 8px 30px color-mix(in srgb, var(--shade) 18%, transparent) |
-| `shadow.menu` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--primary) 18%, transparent) |
+| `shadow.menu` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--shade) 18%, transparent) |
 | `shadow.dialog` | 0 24px 60px color-mix(in srgb, var(--scrim) 30%, transparent) |
 | `shadow.field` | inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 16%, transparent) |
-| `shadow.field-focus` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), 0 0 0 2.5px var(--primary), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
+| `shadow.field-focus` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), 0 0 0 2.5px var(--primary), 0 4px 14px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `shadow.elevation-halo` | 0 0 0 8px color-mix(in srgb, var(--frame-lilac) 80%, transparent), 0 0 22px 14px color-mix(in srgb, var(--halo) 60%, transparent) |
-| `shadow.elevation-guide` | 0 0 0 4px var(--guide), 0 0 0 10px color-mix(in srgb, var(--guide) 22%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.guide-ok` | 0 0 0 4px var(--ok), 0 0 0 10px color-mix(in srgb, var(--ok) 15%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
+| `shadow.elevation-guide` | 0 0 0 4px var(--guide), 0 0 0 10px color-mix(in srgb, var(--guide) 22%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `shadow.guide-ok` | 0 0 0 4px var(--ok), 0 0 0 10px color-mix(in srgb, var(--ok) 15%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 14%, transparent) |
 | `shadow.elevation-device` | 0 30px 60px color-mix(in srgb, var(--device) 25%, transparent) |
-| `shadow.banner` | inset 0 1.5px 0 color-mix(in srgb, var(--glass) 95%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 70%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
-| `shadow.window` | 0 0 0 1px color-mix(in srgb, var(--primary) 6%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
-| `shadow.elevation-popover` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--primary) 22%, transparent) |
+| `shadow.banner` | inset 0 1.5px 0 color-mix(in srgb, var(--glass) 95%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 70%, transparent), 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent) |
+| `shadow.window` | 0 0 0 1px color-mix(in srgb, var(--shade) 6%, transparent), 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent) |
+| `shadow.elevation-popover` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--shade) 22%, transparent) |
 | `shadow.tile` | 0 1px 4px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `shadow.picture` | 0 2px 10px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `shadow.paper` | 0 2px 14px color-mix(in srgb, var(--shade) 16%, transparent) |
 | `shadow.preview` | 0 8px 14px color-mix(in srgb, var(--shade) 16%, transparent) |
-| `shadow.thumb` | inset 0 0 0 1px color-mix(in srgb, var(--primary) 8%, transparent), 0 2px 8px color-mix(in srgb, var(--primary) 25%, transparent) |
-| `shadow.tag` | 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 16%, transparent) |
+| `shadow.thumb` | inset 0 0 0 1px color-mix(in srgb, var(--shade) 8%, transparent), 0 2px 8px color-mix(in srgb, var(--shade) 25%, transparent) |
+| `shadow.tag` | 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 16%, transparent) |
 | `shadow.cursor` | 0 0 0 6px color-mix(in srgb, var(--guide) 35%, transparent), 0 0 22px 8px color-mix(in srgb, var(--guide) 35%, transparent) |
-| `shadow.tile-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 95%, transparent), 0 4px 12px color-mix(in srgb, var(--primary) 12%, transparent) |
-| `shadow.elevation-bubble` | 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 8%, transparent) |
-| `shadow.strip` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), 0 6px 20px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.cursor-tag` | 0 8px 24px color-mix(in srgb, var(--primary) 22%, transparent) |
-| `shadow.cursor-tag-paused` | inset 0 0 0 2px var(--primary), 0 8px 24px color-mix(in srgb, var(--primary) 18%, transparent) |
+| `shadow.tile-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 95%, transparent), 0 4px 12px color-mix(in srgb, var(--shade) 12%, transparent) |
+| `shadow.elevation-bubble` | 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 8%, transparent) |
+| `shadow.strip` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), 0 6px 20px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `shadow.cursor-tag` | 0 8px 24px color-mix(in srgb, var(--shade) 22%, transparent) |
+| `shadow.cursor-tag-paused` | inset 0 0 0 2px var(--primary), 0 8px 24px color-mix(in srgb, var(--shade) 18%, transparent) |
 | `shadow.guide-tight` | 0 0 0 4px var(--guide) |
 | `shadow.guide-tight-ok` | 0 0 0 4px var(--ok) |
-| `shadow.guide-peak` | 0 0 0 6px var(--guide), 0 0 0 16px color-mix(in srgb, var(--guide) 18%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.guide-peak-ok` | 0 0 0 6px var(--ok), 0 0 0 16px color-mix(in srgb, var(--ok) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
+| `shadow.guide-peak` | 0 0 0 6px var(--guide), 0 0 0 16px color-mix(in srgb, var(--guide) 18%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `shadow.guide-peak-ok` | 0 0 0 6px var(--ok), 0 0 0 16px color-mix(in srgb, var(--ok) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 14%, transparent) |
 | `shadow.guide-nudge` | 0 0 0 4px var(--guide), 0 0 0 10px color-mix(in srgb, var(--guide) 24%, transparent) |
-| `shadow.tab` | 0 -1px 12px color-mix(in srgb, var(--primary) 15%, transparent) |
+| `shadow.tab` | 0 -1px 12px color-mix(in srgb, var(--shade) 15%, transparent) |
 | `shadow.attachment` | 0 2px 8px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `shadow.photo-tile` | 0 2px 10px color-mix(in srgb, var(--shade) 10%, transparent) |
-| `shadow.pane` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 65%, transparent), inset 0 1px 0 color-mix(in srgb, var(--glass) 95%, transparent), 0 0 0 1px color-mix(in srgb, var(--glass) 55%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
-| `shadow.elevation-sidebar` | inset 0 0 0 1px var(--glass), inset 0 1.5px 2px var(--glass), 0 0 0 1px color-mix(in srgb, var(--primary) 7%, transparent), 0 2px 6px color-mix(in srgb, var(--primary) 6%, transparent), 0 12px 36px color-mix(in srgb, var(--primary) 16%, transparent) |
-| `shadow.launcher` | inset 0 1px 0 color-mix(in srgb, var(--glass) 95%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 8px 22px color-mix(in srgb, var(--primary) 10%, transparent) |
-| `shadow.hairline` | 0 1px 0 color-mix(in srgb, var(--primary) 10%, transparent) |
+| `shadow.pane` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 65%, transparent), inset 0 1px 0 color-mix(in srgb, var(--glass) 95%, transparent), 0 0 0 1px color-mix(in srgb, var(--glass) 55%, transparent), 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent) |
+| `shadow.elevation-sidebar` | inset 0 0 0 1px var(--glass), inset 0 1.5px 2px var(--glass), 0 0 0 1px color-mix(in srgb, var(--shade) 7%, transparent), 0 2px 6px color-mix(in srgb, var(--shade) 6%, transparent), 0 12px 36px color-mix(in srgb, var(--shade) 16%, transparent) |
+| `shadow.launcher` | inset 0 1px 0 color-mix(in srgb, var(--glass) 95%, transparent), 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent), 0 8px 22px color-mix(in srgb, var(--shade) 10%, transparent) |
+| `shadow.hairline` | 0 1px 0 color-mix(in srgb, var(--shade) 10%, transparent) |
 | `shadow.arrow` | -1px 1px 0 color-mix(in srgb, var(--glass) 85%, transparent) |
-| `shadow.field-error` | 0 0 0 2.5px var(--destructive), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
-| `shadow.strip-pill` | inset 0 0 0 1px color-mix(in srgb, var(--primary) 12%, transparent), inset 0 1px 0 color-mix(in srgb, var(--glass) 80%, transparent) |
+| `shadow.field-error` | 0 0 0 2.5px var(--destructive), 0 4px 14px color-mix(in srgb, var(--shade) 12%, transparent) |
+| `shadow.strip-pill` | inset 0 0 0 1px color-mix(in srgb, var(--shade) 12%, transparent), inset 0 1px 0 color-mix(in srgb, var(--glass) 80%, transparent) |
 | `shadow.site-card` | 0 1px 3px color-mix(in srgb, var(--dim) 12%, transparent) |
 | `shadow.site-focus` | 0 0 0 2px color-mix(in srgb, var(--site-brand) 25%, transparent) |
-| `dropShadow.label` | 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 8px 18px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `dropShadow.calendar` | 0 14px 18px color-mix(in srgb, var(--calendar-shadow) 28%, transparent), 0 3px 4px color-mix(in srgb, var(--primary) 12%, transparent) |
+| `dropShadow.label` | 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent), 0 8px 18px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `dropShadow.calendar` | 0 14px 18px color-mix(in srgb, var(--calendar-shadow) 28%, transparent), 0 3px 4px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `breakpoint.sm` | 40rem |
 | `breakpoint.md` | 48rem |
 | `breakpoint.lg` | 64rem |

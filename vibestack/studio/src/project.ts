@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { trusted } from "vibelang-runtime";
 import { isExcludedSpecPath, loadConfig } from "../../config.ts";
 import type { Result } from "../../pipeline.ts";
-import { escapeRegex } from "../../run.ts";
+import { escapeRegex, onPath, parseCommandString, type ParsedCommand } from "../../run.ts";
 import { vibestackCommand } from "../../skill-links.ts";
 import { isStd, parseSpec, readSpecs, specFiles, specName } from "../../parse.ts";
 import { citationLookup, ledgerFile, pending, pendingContracts, pendingKey, pendingSpecs, type Lock, type Pending, type ReviewSpec } from "../../review.ts";
@@ -37,24 +37,33 @@ export const PUBLIC = path.basename(import.meta.dirname) === "src" ? path.join(S
 export const NODE = process.execPath;
 
 const SPEC_BIN = process.platform === "win32" ? "spec.cmd" : "spec";
+const VIBESTACK_BIN = process.platform === "win32" ? "vibestack.cmd" : "vibestack";
 const VIBESTACK_RELEASE_TARBALL = "https://github.com/lalalune/vibestack/releases/latest/download/vibestack.tgz";
+
+export interface SpecCommandOptions {
+  readonly includeMonorepoSibling?: boolean;
+  readonly resolveOnPath?: (name: string) => string | undefined;
+}
 
 /**
  * Resolve the target project's `spec` command in priority order:
- * 1. Target project's `node_modules/.bin/spec`
+ * 1. Target project's `node_modules/.bin/{spec,vibestack}`
  * 2. Target project's vendored `vibestack/spec.ts`
- * 3. Monorepo sibling `packages/vibestack/{dist/spec.js,src/spec.ts}`
- * 4. Fallback `pnpm dlx --package=<GitHub Release tarball> vibestack`
+ * 3. Target project's or monorepo sibling `packages/vibestack/{dist/spec.js,src/spec.ts}`
+ * 4. Global `vibestack` on `PATH` (for standalone non-Node repos)
+ * 5. Fallback `pnpm dlx --package=<GitHub Release tarball> vibestack`
  * @throws {never}
  */
-export function specCommand(root: string, args: string[]): [string, string[]] {
-  const localBin = path.join(root, "node_modules", ".bin", SPEC_BIN);
-  if (fs.existsSync(localBin)) return [localBin, args];
+export function specCommand(root: string, args: string[], options?: SpecCommandOptions): [string, string[]] {
+  for (const binName of [SPEC_BIN, VIBESTACK_BIN]) {
+    const localBin = path.join(root, "node_modules", ".bin", binName);
+    if (fs.existsSync(localBin)) return [localBin, args];
+  }
 
   const vendored = path.join(root, "vibestack", "spec.ts");
   if (fs.existsSync(vendored)) return [NODE, [vendored, ...args]];
 
-  const siblingCandidates = BUNDLED
+  const localPackageCandidates = BUNDLED
     ? [
         path.join(root, "packages", "vibestack", "dist", "spec.js"),
         path.join(root, "packages", "vibestack", "src", "spec.ts"),
@@ -67,8 +76,22 @@ export function specCommand(root: string, args: string[]): [string, string[]] {
         path.resolve(TOOLS, "spec.ts"),
         path.resolve(TOOLS, "spec.js"),
       ];
-  const sibling = siblingCandidates.find((file) => fs.existsSync(file));
+  const monorepoSiblingCandidates = options?.includeMonorepoSibling === false
+    ? []
+    : BUNDLED
+      ? [
+          path.resolve(STUDIO_ROOT, "..", "vibestack", "dist", "spec.js"),
+          path.resolve(STUDIO_ROOT, "..", "vibestack", "src", "spec.ts"),
+        ]
+      : [
+          path.resolve(STUDIO_ROOT, "..", "vibestack", "src", "spec.ts"),
+          path.resolve(STUDIO_ROOT, "..", "vibestack", "dist", "spec.js"),
+        ];
+  const sibling = [...localPackageCandidates, ...monorepoSiblingCandidates].find((file) => fs.existsSync(file));
   if (sibling) return [NODE, [sibling, ...args]];
+
+  const globalBin = (options?.resolveOnPath ?? onPath)("vibestack");
+  if (globalBin) return [globalBin, args];
 
   return ["pnpm", ["dlx", `--package=${VIBESTACK_RELEASE_TARBALL}`, "vibestack", ...args]];
 }
@@ -282,40 +305,7 @@ function parseTomlSectionName(file: string, section: string): string | undefined
   return undefined;
 }
 
-/** Split a configured command string into `[program, args]` without invoking a shell. @throws {never} */
-export function parseCommandString(command: string): [string, string[]] | undefined {
-  const tokens: string[] = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-  let inToken = false;
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i]!;
-    if (quote) {
-      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
-        current += command[++i];
-      } else if (ch === quote) {
-        quote = null;
-      } else {
-        current += ch;
-      }
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-      inToken = true;
-    } else if (/\s/.test(ch)) {
-      if (inToken) {
-        tokens.push(current);
-        current = "";
-        inToken = false;
-      }
-    } else {
-      current += ch;
-      inToken = true;
-    }
-  }
-  if (inToken) tokens.push(current);
-  if (tokens.length === 0) return undefined;
-  return [tokens[0]!, tokens.slice(1)];
-}
+export { parseCommandString, type ParsedCommand };
 
 /** The project's name in `package.json`, `Cargo.toml`, `pyproject.toml`, `foundry.toml`, or its directory's. A trusted call. */
 export const projectName = trusted((root: string) => {
@@ -349,33 +339,45 @@ export const writeServingFile = trusted((root: string, text: string) => writeWho
  */
 export const appScript = trusted((root: string) => readStudioConfig(root).dev ?? scriptOfApp(root), [Error]);
 
-/** The `[program, args]` spawned to run the project's app: `studio.dev` if configured, else `pnpm run <script>`. A trusted call. */
-export const devCommand = trusted(function devCommand(root: string): [string, string[]] | undefined {
+/** The parsed command spawned to run the project's app: `studio.dev` if configured, else `pnpm run <script>`. A trusted call. */
+export const devCommand = trusted(function devCommand(root: string): ParsedCommand | undefined {
   const configured = readStudioConfig(root).dev;
   if (configured) return parseCommandString(configured);
   const script = scriptOfApp(root);
-  return script ? ["pnpm", ["run", script]] : undefined;
+  return script ? { command: "pnpm", args: ["run", script], env: {} } : undefined;
 }, [Error]);
 
-/** Whether the project can be built: it has a `studio.build` command, a `build` script, or a Cargo/Foundry manifest (spec/index.md, "The app is built from published specs, when no job runs"). A trusted call. */
+/** Whether the project can be built: it has a `studio.build` command, a `build` script, or a Cargo/Foundry/Python manifest (spec/index.md, "The app is built from published specs, when no job runs"). A trusted call. */
 export const buildable = trusted((root: string) => buildCommand(root) !== undefined, [Error]);
 
 /**
  * How the project is built (spec/index.md, "The app is built from published specs, when no job runs"): `studio.build`
  * when configured, else at a workspace root every app under `apps/` with a `build` script, else the project's own
- * `build` script, else `cargo build` / `forge build` when those manifests exist. A trusted call.
+ * `build` script, else `cargo build` / `forge build` / `uv build` when those manifests exist. A trusted call.
  */
-export const buildCommand = trusted(function buildCommand(root: string): [string, string[]] | undefined {
+export const buildCommand = trusted(function buildCommand(root: string): ParsedCommand | undefined {
   const configured = readStudioConfig(root).build;
   if (configured) return parseCommandString(configured);
   const apps = path.join(root, "apps");
   const workspaceApps = fs.existsSync(path.join(root, "pnpm-workspace.yaml")) && fs.existsSync(apps)
     && fs.readdirSync(apps).some((name) => packageScripts(path.join(apps, name)).build);
-  if (workspaceApps) return ["pnpm", ["--filter", "./apps/*", "run", "build"]];
-  if (packageScripts(root).build) return ["pnpm", ["run", "build"]];
-  if (fs.existsSync(path.join(root, "Cargo.toml"))) return ["cargo", ["build"]];
-  if (fs.existsSync(path.join(root, "foundry.toml"))) return ["forge", ["build"]];
+  if (workspaceApps) return { command: "pnpm", args: ["--filter", "./apps/*", "run", "build"], env: {} };
+  if (packageScripts(root).build) return { command: "pnpm", args: ["run", "build"], env: {} };
+  if (fs.existsSync(path.join(root, "Cargo.toml"))) return { command: "cargo", args: ["build"], env: {} };
+  if (fs.existsSync(path.join(root, "foundry.toml"))) return { command: "forge", args: ["build"], env: {} };
+  if (fs.existsSync(path.join(root, "pyproject.toml"))) return { command: "uv", args: ["build"], env: {} };
   return undefined;
+}, [Error]);
+
+/** The parsed command Studio runs when checking a project: `studio.check` if configured, else `specCommand(root, ["check", "--json"])`. A trusted call. */
+export const checkRunCommand = trusted(function checkRunCommand(root: string): { readonly command: ParsedCommand; readonly custom: boolean } {
+  const configured = readStudioConfig(root).check;
+  if (configured) {
+    const parsed = parseCommandString(configured);
+    if (parsed) return { command: parsed, custom: true };
+  }
+  const [command, args] = specCommand(root, ["check", "--json"]);
+  return { command: { command, args, env: {} }, custom: false };
 }, [Error]);
 
 export { servedAt };
@@ -552,7 +554,7 @@ function collectCodeWatchDirs(root: string): string[] | undefined {
   };
   for (const rel of codeDirs(root)) {
     const pkgRoot = path.join(root, rel);
-    for (const sub of ["src", "test"]) {
+    for (const sub of ["src", "test", "tests", "crates"]) {
       const target = path.join(pkgRoot, sub);
       if (fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() && !walk(target)) return undefined;
     }

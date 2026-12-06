@@ -9,7 +9,18 @@ import {
   orchestrationInitial,
   outboundVoiceInitial,
 } from "@repo/concierge"
-import { type HdekStatus, type PhiEnclave, minWormRetentionDays, phiEnclaveInitial } from "@repo/platform"
+import {
+  type DeviceHardening,
+  type HdekStatus,
+  type PhiEnclave,
+  type WellnessEnrichment,
+  decodeDeviceHardeningState,
+  decodeWellnessRhythmState,
+  deviceHardeningInitial,
+  minWormRetentionDays,
+  phiEnclaveInitial,
+  wellnessRhythmInitial,
+} from "@repo/platform"
 import {
   type Access,
   type AccessChange,
@@ -62,6 +73,9 @@ import {
   type EnclaveDbClient,
   type EnclaveDbQueryable,
   type EnclaveEnv,
+  type PushPlatform,
+  type ReminderItem,
+  decodeRemindersStateDoc,
   isKmsKeyBoundToHousehold,
 } from "./enclaveSchemas.ts"
 
@@ -378,7 +392,7 @@ effect function resolveInviteCaller(
 ) {
   const inviteRow = (try dbQuery(
     db,
-    "SELECT household_id, member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
+    "SELECT household_id, member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL AND (invite_expires_at IS NULL OR invite_expires_at > NOW()) LIMIT 1",
     [invite.tokenHash],
   )).rows[0]
   if (inviteRow === undefined || readString(inviteRow, "member_id") !== invite.memberId) {
@@ -394,7 +408,7 @@ effect function resolveInviteCaller(
   }
   const lockedInviteRow = (try dbQuery(
     db,
-    "SELECT member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE household_id = $1 AND member_id = $2 AND invite_token_hash = $3 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
+    "SELECT member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE household_id = $1 AND member_id = $2 AND invite_token_hash = $3 AND member_status = 'InvitedMember' AND account_key IS NULL AND (invite_expires_at IS NULL OR invite_expires_at > NOW()) LIMIT 1",
     [householdId, invite.memberId, invite.tokenHash],
   )).rows[0]
   if (lockedInviteRow === undefined) {
@@ -1018,7 +1032,7 @@ export effect function persistCircleInvite(
   const photoHash = person.photo.tag === "PhotoRef" ? person.photo.hash : ""
   try dbQuery(
     db,
-    "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, invite_token_hash, is_vault_executor, revision, display_name, photo_hash, has_companion, access_level, benefits_access, calls_her) VALUES ($1, $2, $3, 'InvitedMember', $4, NULL, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+    "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, invite_token_hash, invite_expires_at, is_vault_executor, revision, display_name, photo_hash, has_companion, access_level, benefits_access, calls_her) VALUES ($1, $2, $3, 'InvitedMember', $4, NULL, $5, NOW() + interval '7 days', $6, $7, $8, $9, $10, $11, $12, $13)",
     [
       householdId,
       memberId,
@@ -1052,7 +1066,7 @@ export effect function persistCircleAccept(
 ) {
   const updated = try dbQuery(
     db,
-    "UPDATE grace_care_circle_members SET member_status = 'ActiveMember', account_key = $4, invite_token_hash = NULL, revision = $1, updated_at = NOW() WHERE household_id = $2 AND member_id = $3 AND member_status = 'InvitedMember' AND account_key IS NULL AND invite_token_hash = $5 RETURNING member_id",
+    "UPDATE grace_care_circle_members SET member_status = 'ActiveMember', account_key = $4, invite_token_hash = NULL, invite_expires_at = NULL, revision = $1, updated_at = NOW() WHERE household_id = $2 AND member_id = $3 AND member_status = 'InvitedMember' AND account_key IS NULL AND invite_token_hash = $5 AND (invite_expires_at IS NULL OR invite_expires_at > NOW()) RETURNING member_id",
     [revision, householdId, memberId, accountKey, inviteTokenHash],
   )
   if (updated.rows.length !== 1) {
@@ -1732,12 +1746,242 @@ export effect function persistCompanionSync(
   householdId: string,
   area: CompanionSyncArea,
   data: Readonly<Record<string, unknown>>,
+  expectedRevision?: number,
 ) {
+  if (expectedRevision !== undefined) {
+    const existing = try loadCompanionSync(db, householdId, area)
+    if (existing.revision !== expectedRevision) {
+      return { conflict: true as const, currentRevision: existing.revision }
+    }
+  }
   const row = (try dbQuery(
     db,
     "INSERT INTO grace_companion_sync (household_id, area, revision, data_json, updated_at) VALUES ($1, $2, 1, $3::jsonb, NOW()) ON CONFLICT (household_id, area) DO UPDATE SET revision = grace_companion_sync.revision + 1, data_json = EXCLUDED.data_json, updated_at = NOW() RETURNING revision",
     [householdId, area, JSON.stringify(data)],
   )).rows[0]
   const revision = row !== undefined ? readInt(row, "revision", 1) : 1
-  return { revision, data }
+  return { conflict: false as const, revision, data }
+}
+
+export type InviteLookupOutcome =
+  | { readonly status: "invalid" }
+  | { readonly status: "expired" }
+  | {
+      readonly status: "valid"
+      readonly seniorDisplayName: string
+      readonly memberId: string
+      readonly invitedName: string
+      readonly role: ActorRole
+      readonly expiresAt: string | null
+    }
+
+export effect function lookupCareCircleInviteByTokenHash(
+  db: EnclaveDbClient,
+  tokenHash: string,
+): InviteLookupOutcome!EnclaveDbError {
+  return try runInDbTransaction(db, (tx) => effect {
+    try dbQuery(
+      tx,
+      "SELECT set_config('app.current_account_key', '', true), set_config('app.current_household_id', '', true), set_config('app.current_actor_role', 'AuthResolver', true), set_config('app.current_invite_token_hash', $1, true), set_config('app.current_is_vault_executor', 'false', true), set_config('app.break_glass_active', 'false', true)",
+      [tokenHash],
+    )
+    const inviteRow = (try dbQuery(
+      tx,
+      "SELECT household_id, member_id, display_name, actor_role, CASE WHEN invite_expires_at IS NOT NULL THEN to_char(invite_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') ELSE NULL END AS expires_at_iso, (invite_expires_at IS NOT NULL AND invite_expires_at <= NOW()) AS is_expired FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
+      [tokenHash],
+    )).rows[0]
+    if (inviteRow === undefined) {
+      return { status: "invalid" as const }
+    }
+    if (readBool(inviteRow, "is_expired", false)) {
+      return { status: "expired" as const }
+    }
+    const householdId = readString(inviteRow, "household_id")
+    if (householdId.length === 0) {
+      return { status: "invalid" as const }
+    }
+    const keyRow = try lockHouseholdAndReadHdek(tx, householdId, "shared")
+    if (keyRow === undefined || readString(keyRow, "hdek_status") !== "HdekActive") {
+      return { status: "invalid" as const }
+    }
+    const seniorRow = (try dbQuery(
+      tx,
+      "SELECT display_name FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'SeniorOwner' LIMIT 1",
+      [householdId],
+    )).rows[0]
+    const role = try decodeLiteral(inviteRow, "actor_role", ACTOR_ROLES)
+    const expiresRaw = inviteRow.expires_at_iso
+    return {
+      status: "valid" as const,
+      seniorDisplayName: readString(seniorRow ?? {}, "display_name", "Margaret"),
+      memberId: readString(inviteRow, "member_id"),
+      invitedName: readString(inviteRow, "display_name", readString(inviteRow, "member_id")),
+      role,
+      expiresAt: typeof expiresRaw === "string" && expiresRaw.length > 0 ? expiresRaw : null,
+    }
+  })
+}
+
+export interface StoredPushToken {
+  readonly memberId: string
+  readonly deviceId: string
+  readonly platform: PushPlatform
+  readonly token: string
+}
+
+const PUSH_PLATFORMS: ReadonlySet<PushPlatform> = new Set(["apns", "fcm", "apns_voip"])
+
+export effect function upsertPushToken(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  memberId: string,
+  deviceId: string,
+  platform: PushPlatform,
+  token: string,
+) {
+  try dbQuery(
+    db,
+    "INSERT INTO grace_push_tokens (household_id, member_id, device_id, platform, token, updated_at) VALUES ($1, $2, $3, $4, $5, NOW()) ON CONFLICT (household_id, member_id, device_id, platform) DO UPDATE SET token = EXCLUDED.token, updated_at = NOW()",
+    [householdId, memberId, deviceId, platform, token],
+  )
+}
+
+export effect function loadPushTokens(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  targetMemberId?: string,
+): readonly StoredPushToken[]!EnclaveDbError {
+  const rows = targetMemberId !== undefined
+    ? (try dbQuery(
+        db,
+        "SELECT member_id, device_id, platform, token FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2 ORDER BY updated_at DESC",
+        [householdId, targetMemberId],
+      )).rows
+    : (try dbQuery(
+        db,
+        "SELECT member_id, device_id, platform, token FROM grace_push_tokens WHERE household_id = $1 ORDER BY updated_at DESC",
+        [householdId],
+      )).rows
+  const tokens: StoredPushToken[] = []
+  for (const row of rows) {
+    tokens.push({
+      memberId: try decodeText(row, "member_id"),
+      deviceId: try decodeText(row, "device_id"),
+      platform: try decodeLiteral(row, "platform", PUSH_PLATFORMS),
+      token: try decodeText(row, "token"),
+    })
+  }
+  return tokens
+}
+
+export effect function loadRemindersState(db: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(
+    db,
+    "SELECT revision, state_json FROM grace_reminders_state WHERE household_id = $1 LIMIT 1",
+    [householdId],
+  )).rows[0]
+  if (row === undefined) {
+    return { revision: 0, reminders: [] as readonly ReminderItem[] }
+  }
+  const parsed = decodeRemindersStateDoc(parseJsonColumn(row.state_json))
+  return {
+    revision: readInt(row, "revision", 0),
+    reminders: Option.isSome(parsed) ? parsed.value.reminders : ([] as readonly ReminderItem[]),
+  }
+}
+
+export effect function persistRemindersState(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  reminders: readonly ReminderItem[],
+  expectedRevision?: number,
+) {
+  if (expectedRevision !== undefined) {
+    const existing = try loadRemindersState(db, householdId)
+    if (existing.revision !== expectedRevision) {
+      return { conflict: true as const, currentRevision: existing.revision }
+    }
+  }
+  const row = (try dbQuery(
+    db,
+    "INSERT INTO grace_reminders_state (household_id, state_json, revision, updated_at) VALUES ($1, $2::jsonb, 1, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, revision = grace_reminders_state.revision + 1, updated_at = NOW() RETURNING revision",
+    [householdId, JSON.stringify({ reminders })],
+  )).rows[0]
+  return { conflict: false as const, revision: row !== undefined ? readInt(row, "revision", 1) : 1, reminders }
+}
+
+export effect function loadWellnessState(db: EnclaveDbQueryable, householdId: string): { readonly revision: number; readonly state: WellnessEnrichment }!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "SELECT revision, state_json FROM grace_wellness_state WHERE household_id = $1 LIMIT 1",
+    [householdId],
+  )).rows[0]
+  if (row === undefined) {
+    return { revision: 0, state: wellnessRhythmInitial }
+  }
+  const raw = parseJsonColumn(row.state_json)
+  const decoded = decodeWellnessRhythmState(raw) catch effect () => {
+    throw new EnclaveDbError({ operation: "load_wellness_state", detail: "corrupted_wellness_state" })
+  }
+  return { revision: readInt(row, "revision", 0), state: decoded }
+}
+
+export effect function persistWellnessState(db: EnclaveDbQueryable, householdId: string, state: WellnessEnrichment) {
+  const row = (try dbQuery(
+    db,
+    "INSERT INTO grace_wellness_state (household_id, state_json, revision, updated_at) VALUES ($1, $2::jsonb, 1, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, revision = grace_wellness_state.revision + 1, updated_at = NOW() RETURNING revision",
+    [householdId, JSON.stringify(state)],
+  )).rows[0]
+  return row !== undefined ? readInt(row, "revision", 1) : 1
+}
+
+export effect function loadDeviceHardeningState(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  deviceId = "primary-tablet",
+): { readonly revision: number; readonly deviceId: string; readonly state: DeviceHardening }!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "SELECT revision, state_json FROM grace_device_hardening_state WHERE household_id = $1 AND device_id = $2 LIMIT 1",
+    [householdId, deviceId],
+  )).rows[0]
+  if (row === undefined) {
+    return { revision: 0, deviceId, state: deviceHardeningInitial }
+  }
+  const raw = parseJsonColumn(row.state_json)
+  const decoded = decodeDeviceHardeningState(raw) catch effect () => {
+    throw new EnclaveDbError({ operation: "load_device_hardening_state", detail: "corrupted_device_hardening_state" })
+  }
+  return { revision: readInt(row, "revision", 0), deviceId, state: decoded }
+}
+
+export effect function persistDeviceHardeningState(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  deviceId: string,
+  state: DeviceHardening,
+) {
+  const row = (try dbQuery(
+    db,
+    "INSERT INTO grace_device_hardening_state (household_id, device_id, state_json, revision, updated_at) VALUES ($1, $2, $3::jsonb, 1, NOW()) ON CONFLICT (household_id, device_id) DO UPDATE SET state_json = EXCLUDED.state_json, revision = grace_device_hardening_state.revision + 1, updated_at = NOW() RETURNING revision",
+    [householdId, deviceId, JSON.stringify(state)],
+  )).rows[0]
+  return row !== undefined ? readInt(row, "revision", 1) : 1
+}
+
+export effect function loadHouseholdB2bEnrolled(db: EnclaveDbQueryable, householdId: string): boolean!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "SELECT b2b_program_enrolled FROM grace_households WHERE household_id = $1 LIMIT 1",
+    [householdId],
+  )).rows[0]
+  return readBool(row ?? {}, "b2b_program_enrolled", false)
+}
+
+export effect function setHouseholdB2bEnrolled(db: EnclaveDbQueryable, householdId: string, enrolled: boolean) {
+  try dbQuery(
+    db,
+    "UPDATE grace_households SET b2b_program_enrolled = $2, updated_at = NOW() WHERE household_id = $1",
+    [householdId, enrolled],
+  )
 }

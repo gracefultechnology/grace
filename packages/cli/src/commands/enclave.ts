@@ -73,8 +73,20 @@ interface EnclaveCheckReport {
 }
 
 function readOptionalFile(filePath: string): string | undefined {
-  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return undefined;
-  return fs.readFileSync(filePath, "utf8");
+  let fd: number;
+  try {
+    fd = fs.openSync(filePath, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return undefined;
+    return fs.readFileSync(fd, "utf8");
+  } catch {
+    return undefined;
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function checkAndroidTls(rootDir: string): EnclaveCheckItem {

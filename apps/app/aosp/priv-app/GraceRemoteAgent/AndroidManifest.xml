@@ -3,13 +3,15 @@
     package="technology.graceful.grace.remoteagent">
  <uses-permission android:name="android.permission.CAPTURE_VIDEO_OUTPUT" />
  <uses-permission android:name="android.permission.INJECT_EVENTS" />
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
  <application
      android:allowBackup="false"
      android:usesCleartextTraffic="false"
      android:directBootAware="false">
   <meta-data android:name="grace.remote.virtual_display_flag_secure" android:value="false" />
   <meta-data android:name="grace.remote.kill_switch_max_teardown_ms" android:value="150" />
-  <meta-data android:name="grace.device_owner.restrictions" android:value="DISALLOW_DEBUGGING_FEATURES,DISALLOW_USB_FILE_TRANSFER,DISALLOW_SAFE_BOOT,DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY" />
+  <meta-data android:name="grace.device_owner.restrictions" android:value="DISALLOW_SAFE_BOOT,DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY" />
   <service
       android:name=".GraceRemoteAgentService"
       android:exported="false"

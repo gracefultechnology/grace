@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { TrashIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { Dialog, DialogActions, DialogClose, DialogContent, DialogTitle, type DialogProps } from "./Dialog.tsx";
@@ -58,7 +58,7 @@ export function RemoveAccountDialog({ name, keeper, waiting = 0, discarding = 0,
         <DialogActions>
           {discarding > 0 && (
             <Button variant="tinted-warn" size="pill" disabled={!onDiscard} onClick={onDiscard}>
-              <Trash2 size={22} strokeWidth={2.2} aria-hidden />
+              <TrashIcon size={22} strokeWidth={2.2} aria-hidden />
               Discard {counted} and remove
             </Button>
           )}
@@ -67,7 +67,7 @@ export function RemoveAccountDialog({ name, keeper, waiting = 0, discarding = 0,
           )}
           {discarding === 0 && waiting === 0 && (
             <Button variant="tinted-warn" size="pill" disabled={!onRemove} onClick={onRemove}>
-              <Trash2 size={22} strokeWidth={2.2} aria-hidden />
+              <TrashIcon size={22} strokeWidth={2.2} aria-hidden />
               Remove from tablet
             </Button>
           )}

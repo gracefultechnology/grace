@@ -23,8 +23,10 @@ export type RemoteMirrorFrameProps = Omit<ComponentProps<"section">, "children">
   protectedSurface?: boolean;
   /** Sanitized live task-state sideband summary reported by the senior tablet. */
   sidebandSummary?: string;
-  /** Senior's display name for dynamic status copy; falls back to `"Care recipient"`. */
+  /** Senior's display name for dynamic status copy; falls back to `"Her screen"`. */
   seniorName?: string;
+  /** Alias for `seniorName` when naming the person whose screen is shared. */
+  recipientName?: string;
   /** Remaining seconds during a pre-authorized `Countdown` phase. */
   countdownSec?: number;
   /** Current Co-Pilot pointer ring position in `0`–`100` viewport percentages. */
@@ -40,9 +42,9 @@ export type RemoteMirrorFrameProps = Omit<ComponentProps<"section">, "children">
 };
 
 const modeLabels: Record<RemoteMirrorMode, { label: string; tone: SignalBadgeTone }> = {
-  ViewOnly: { label: "View Only", tone: "info" },
-  CoPilotPointer: { label: "Co-Pilot Pointer", tone: "lavender" },
-  ActiveTakeover: { label: "Active Takeover", tone: "warn" },
+  ViewOnly: { label: "Watching screen", tone: "info" },
+  CoPilotPointer: { label: "Pointing on screen", tone: "lavender" },
+  ActiveTakeover: { label: "Helping on screen", tone: "warn" },
 };
 
 const phaseLabels: Record<RemoteMirrorPhase, string> = { Idle: "Not sharing", Requested: "Waiting", Countdown: "Starting", Live: "Live" };
@@ -80,6 +82,7 @@ export function RemoteMirrorFrame({
   protectedSurface = false,
   sidebandSummary,
   seniorName,
+  recipientName,
   countdownSec = 10,
   pointer,
   onPointerPlace,
@@ -90,7 +93,8 @@ export function RemoteMirrorFrame({
   ...props
 }: RemoteMirrorFrameProps) {
   const headingId = useId();
-  const resolvedSenior = seniorName?.trim() || "Care recipient";
+  const customName = seniorName?.trim() || recipientName?.trim();
+  const screenHeading = customName ? `${customName}’s Screen` : "Her screen";
   const modeMeta = modeLabels[mode];
   const live = phase === "Live";
   const interactive = live && !protectedSurface && (mode === "CoPilotPointer" || mode === "ActiveTakeover");
@@ -123,7 +127,9 @@ export function RemoteMirrorFrame({
     phase === "Countdown"
       ? `Starting in ${countdownSec} ${countdownSec === 1 ? "second" : "seconds"}`
       : phase === "Requested"
-        ? `Waiting for ${resolvedSenior} to approve`
+        ? customName
+          ? `Waiting for ${customName} to approve`
+          : "Waiting for her to approve"
         : "Not sharing right now";
 
   return (
@@ -135,7 +141,7 @@ export function RemoteMirrorFrame({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h3 id={headingId} className="m-0 text-control leading-6 font-bold text-foreground">
-            {resolvedSenior}’s Screen
+            {screenHeading}
           </h3>
           {live ? (
             <SignalBadge tone="signal" size="sm" dot>
@@ -171,7 +177,9 @@ export function RemoteMirrorFrame({
             <Lock aria-hidden size={32} strokeWidth={2.2} className="text-signal" />
             <p className="m-0 text-body leading-7 font-bold text-sleep-ink">Protected Screen</p>
             <p className="m-0 max-w-[34ch] text-detail leading-5 text-sleep-date">
-              {resolvedSenior} is on a private screen, so it is hidden from you. Touch is paused until they leave it.
+              {customName
+                ? `${customName} is on a private screen, so it is hidden from you. Touch is paused until they leave it.`
+                : "She is on a private screen, so it is hidden from you. Touch is paused until she leaves it."}
             </p>
           </div>
         ) : (
@@ -185,7 +193,9 @@ export function RemoteMirrorFrame({
                 </p>
                 <p className="mt-1 mb-0 text-detail leading-5 text-muted-foreground">
                   {mode === "CoPilotPointer"
-                    ? `Tap anywhere to show ${resolvedSenior} where to look. Arrow keys work too.`
+                    ? customName
+                      ? `Tap anywhere to show ${customName} where to look. Arrow keys work too.`
+                      : "Tap anywhere to show her where to look. Arrow keys work too."
                     : mode === "ActiveTakeover"
                       ? "Tap the screen to touch it for them. Arrow keys work too, then press Enter."
                       : "You can watch, but not touch."}
@@ -212,7 +222,15 @@ export function RemoteMirrorFrame({
               <>
                 <button
                   type="button"
-                  aria-label={mode === "CoPilotPointer" ? `Point at a spot on ${resolvedSenior}'s screen` : `Tap ${resolvedSenior}'s screen`}
+                  aria-label={
+                    mode === "CoPilotPointer"
+                      ? customName
+                        ? `Point at a spot on ${customName}'s screen`
+                        : "Point at a spot on her screen"
+                      : customName
+                        ? `Tap ${customName}'s screen`
+                        : "Tap her screen"
+                  }
                   aria-describedby={hintId}
                   onClick={handleSurfaceClick}
                   onKeyDown={handleSurfaceKeyDown}

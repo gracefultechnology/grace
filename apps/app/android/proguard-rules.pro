@@ -2,3 +2,6 @@
 -keep @interface com.getcapacitor.PluginMethod { *; }
 -keep @interface com.getcapacitor.NativePlugin { *; }
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep class ai.eliza.os.launcherupdate.LauncherUpdateWorker { *; }
+-keep class ai.eliza.os.launcherupdate.LauncherUpdateBootReceiver { *; }
+-keep class ai.eliza.os.launcherupdate.UpdateStatusReceiver { *; }

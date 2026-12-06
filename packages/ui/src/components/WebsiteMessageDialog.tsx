@@ -31,6 +31,8 @@ export type WebsiteMessageDialogProps = {
   onAnswer: (accept: boolean, text?: string) => void;
   /** The message is showing. */
   open?: boolean;
+  /** When false, renders inline without a full-screen portal scrim so enclosing browser navigation stays reachable. */
+  modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<WebsiteMessageLabels>;
   className?: string;
@@ -53,7 +55,7 @@ const defaultLabels: WebsiteMessageLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function WebsiteMessageDialog({ kind, site, message, defaultText = "", onAnswer, open = true, labels: words, className }: WebsiteMessageDialogProps) {
+export function WebsiteMessageDialog({ kind, site, message, defaultText = "", onAnswer, open = true, modal = true, labels: words, className }: WebsiteMessageDialogProps) {
   const labels = { ...defaultLabels, ...words };
   const [text, setText] = useState(defaultText);
   const [prev, setPrev] = useState({ open, kind, site, message, defaultText });
@@ -67,6 +69,7 @@ export function WebsiteMessageDialog({ kind, site, message, defaultText = "", on
   return (
     <BrowserDialog
       open={open}
+      modal={modal}
       title={leaving ? labels.leaveTitle : labels.says(site)}
       icon={leaving ? <LogOut size={28} strokeWidth={2} /> : <MessageSquareText size={28} strokeWidth={2} />}
       onEscape={() => answer(kind === "alert")}

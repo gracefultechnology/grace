@@ -181,7 +181,7 @@ function hasUdlInSrc(dir: string): boolean {
   }
 }
 
-function findUniffiCrateDir(appDir: string): string | undefined {
+export function findUniffiCrateDir(appDir: string): string | undefined {
   if (isFile(path.join(appDir, "uniffi.toml")) || hasUdlInSrc(appDir)) return appDir;
   const cratesDir = path.join(appDir, "crates");
   if (!isDir(cratesDir)) return undefined;
@@ -368,17 +368,79 @@ export function planCapacitorDev(opts: CapacitorDevOptions): NativeDevicePlan {
   };
 }
 
-export function planTauriDev(opts: TauriDevOptions): NativeDevicePlan {
-  const appDir = path.resolve(opts.appDir);
+function requireTauriContext(
+  rawAppDir: string,
+  rawPlatform: NativePlatform | undefined,
+  rawRuntimePlatform: NodeJS.Platform | undefined,
+  iosMessage: string,
+): { appDir: string; platform: NativePlatform } {
+  const appDir = path.resolve(rawAppDir);
   if (findTauriConfig(appDir) === undefined) {
     throw new NativeDeviceError("NO_CONFIG", `No Tauri config (src-tauri/tauri.conf.json) found in ${appDir}.`);
   }
-
-  const platform: NativePlatform = opts.platform ?? "desktop";
-  const runtimePlatform = opts.runtimePlatform ?? process.platform;
-  if (platform === "ios" && runtimePlatform !== "darwin") {
-    throw new NativeDeviceError("UNSUPPORTED_OS", "Tauri --ios requires macOS with Xcode.");
+  const platform: NativePlatform = rawPlatform ?? "desktop";
+  if (platform === "ios" && (rawRuntimePlatform ?? process.platform) !== "darwin") {
+    throw new NativeDeviceError("UNSUPPORTED_OS", iosMessage);
   }
+  return { appDir, platform };
+}
+
+function requireUniffiContext(
+  rawAppDir: string,
+  rawCrateDir: string | undefined,
+  platform: "ios" | "android",
+  rawRuntimePlatform: NodeJS.Platform | undefined,
+  rawLibraryName: string | undefined,
+  iosMessage: string,
+): { appDir: string; detectedCrateDir: string; libName: string } {
+  const appDir = path.resolve(rawAppDir);
+  const detectedCrateDir = rawCrateDir ? path.resolve(appDir, rawCrateDir) : findUniffiCrateDir(appDir);
+  if (detectedCrateDir === undefined) {
+    throw new NativeDeviceError(
+      "NO_CONFIG",
+      `No UniFFI configuration (uniffi.toml or crates/*/src/*.udl) found in ${appDir}.`,
+    );
+  }
+  if (platform === "ios" && (rawRuntimePlatform ?? process.platform) !== "darwin") {
+    throw new NativeDeviceError("UNSUPPORTED_OS", iosMessage);
+  }
+  const libName = rawLibraryName ?? readCargoLibName(detectedCrateDir) ?? "core";
+  return { appDir, detectedCrateDir, libName };
+}
+
+function uniffiAndroidDirs(appDir: string): { androidDir: string; jniLibsDir: string; kotlinOutDir: string } {
+  const androidDir = path.join(appDir, "android");
+  return {
+    androidDir,
+    jniLibsDir: path.join(androidDir, "app", "src", "main", "jniLibs"),
+    kotlinOutDir: path.join(androidDir, "app", "src", "main", "java", "generated"),
+  };
+}
+
+function uniffiBindgenStep(
+  label: string,
+  cargoBin: string,
+  detectedCrateDir: string,
+  libraryPath: string,
+  language: "swift" | "kotlin",
+  outDir: string,
+): NativeCommandStep {
+  return {
+    label,
+    command: cargoBin,
+    args: ["run", "--bin", "uniffi-bindgen", "--", "generate", "--library", libraryPath, "--language", language, "--out-dir", outDir],
+    cwd: detectedCrateDir,
+    shell: false,
+  };
+}
+
+export function planTauriDev(opts: TauriDevOptions): NativeDevicePlan {
+  const { appDir, platform } = requireTauriContext(
+    opts.appDir,
+    opts.platform,
+    opts.runtimePlatform,
+    "Tauri --ios requires macOS with Xcode.",
+  );
 
   const cargoBin = opts.cargoBin ?? "cargo";
   const adbBin = opts.adbBin ?? "adb";
@@ -433,23 +495,17 @@ export function planTauriDev(opts: TauriDevOptions): NativeDevicePlan {
 }
 
 export function planUniffiDev(opts: UniffiDevOptions): NativeDevicePlan {
-  const appDir = path.resolve(opts.appDir);
-  const detectedCrateDir = opts.crateDir ? path.resolve(appDir, opts.crateDir) : findUniffiCrateDir(appDir);
-  if (detectedCrateDir === undefined) {
-    throw new NativeDeviceError(
-      "NO_CONFIG",
-      `No UniFFI configuration (uniffi.toml or crates/*/src/*.udl) found in ${appDir}.`,
-    );
-  }
-
-  const runtimePlatform = opts.runtimePlatform ?? process.platform;
-  if (opts.platform === "ios" && runtimePlatform !== "darwin") {
-    throw new NativeDeviceError("UNSUPPORTED_OS", "UniFFI --ios requires macOS with Xcode.");
-  }
+  const { appDir, detectedCrateDir, libName } = requireUniffiContext(
+    opts.appDir,
+    opts.crateDir,
+    opts.platform,
+    opts.runtimePlatform,
+    opts.libraryName,
+    "UniFFI --ios requires macOS with Xcode.",
+  );
 
   const cargoBin = opts.cargoBin ?? "cargo";
   const adbBin = opts.adbBin ?? "adb";
-  const libName = opts.libraryName ?? readCargoLibName(detectedCrateDir) ?? "core";
   const steps: NativeCommandStep[] = [];
 
   if (opts.platform === "ios") {
@@ -469,25 +525,14 @@ export function planUniffiDev(opts: UniffiDevOptions): NativeDevicePlan {
         cwd: detectedCrateDir,
         shell: false,
       },
-      {
-        label: "uniffi-bindgen (swift)",
-        command: cargoBin,
-        args: [
-          "run",
-          "--bin",
-          "uniffi-bindgen",
-          "--",
-          "generate",
-          "--library",
-          path.join("target", "aarch64-apple-ios-sim", "debug", `lib${libName}.a`),
-          "--language",
-          "swift",
-          "--out-dir",
-          path.join(appDir, "ios", "Generated"),
-        ],
-        cwd: detectedCrateDir,
-        shell: false,
-      },
+      uniffiBindgenStep(
+        "uniffi-bindgen (swift)",
+        cargoBin,
+        detectedCrateDir,
+        path.join("target", "aarch64-apple-ios-sim", "debug", `lib${libName}.a`),
+        "swift",
+        path.join(appDir, "ios", "Generated"),
+      ),
       {
         label: "xcodebuild (ios-sim)",
         command: "xcodebuild",
@@ -516,9 +561,7 @@ export function planUniffiDev(opts: UniffiDevOptions): NativeDevicePlan {
       },
     );
   } else {
-    const androidDir = path.join(appDir, "android");
-    const jniLibsDir = path.join(androidDir, "app", "src", "main", "jniLibs");
-    const kotlinOutDir = path.join(androidDir, "app", "src", "main", "java", "generated");
+    const { androidDir, jniLibsDir, kotlinOutDir } = uniffiAndroidDirs(appDir);
     const activity = opts.androidActivity ?? "dev.vibestack.app/.MainActivity";
 
     steps.push(
@@ -529,25 +572,14 @@ export function planUniffiDev(opts: UniffiDevOptions): NativeDevicePlan {
         cwd: detectedCrateDir,
         shell: false,
       },
-      {
-        label: "uniffi-bindgen (kotlin)",
-        command: cargoBin,
-        args: [
-          "run",
-          "--bin",
-          "uniffi-bindgen",
-          "--",
-          "generate",
-          "--library",
-          path.join(jniLibsDir, "arm64-v8a", `lib${libName}.so`),
-          "--language",
-          "kotlin",
-          "--out-dir",
-          kotlinOutDir,
-        ],
-        cwd: detectedCrateDir,
-        shell: false,
-      },
+      uniffiBindgenStep(
+        "uniffi-bindgen (kotlin)",
+        cargoBin,
+        detectedCrateDir,
+        path.join(jniLibsDir, "arm64-v8a", `lib${libName}.so`),
+        "kotlin",
+        kotlinOutDir,
+      ),
       {
         label: "gradlew installDebug",
         command: "./gradlew",
@@ -580,7 +612,7 @@ export function planUniffiDev(opts: UniffiDevOptions): NativeDevicePlan {
   };
 }
 
-function defaultExecutor(step: NativeCommandStep): Promise<Omit<NativeStepResult, "step">> {
+export function execNativeStep(step: NativeCommandStep): Promise<Omit<NativeStepResult, "step">> {
   return new Promise((resolve) => {
     execFile(
       step.command,
@@ -676,7 +708,7 @@ export async function runNativeDevice(opts: NativeRunOptions): Promise<NativeRun
     });
   }
 
-  const execute = opts.executor ?? defaultExecutor;
+  const execute = opts.executor ?? execNativeStep;
   const ephemeralPath = plan.ephemeralConfigPath;
   let cleanedEphemeralConfig = false;
 

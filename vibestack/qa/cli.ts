@@ -127,13 +127,17 @@ function isBrowserTestFile(file: string): boolean {
   return BROWSER_TEST_FILE_RE.test(file);
 }
 
-const VITEST_CONFIG_NAMES = [
+const SUBDIR_VITEST_CONFIG_NAMES = [
   "vitest.config.ts",
   "vitest.config.mts",
   "vitest.config.cts",
   "vitest.config.js",
   "vitest.config.mjs",
   "vitest.config.cjs",
+];
+
+const VITEST_CONFIG_NAMES = [
+  ...SUBDIR_VITEST_CONFIG_NAMES,
   "vitest.workspace.ts",
   "vitest.workspace.js",
   "vite.config.ts",
@@ -146,6 +150,23 @@ function findVitestConfig(dir: string): string | undefined {
   for (const name of VITEST_CONFIG_NAMES) {
     const candidate = path.join(dir, name);
     if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function findSubdirVitestConfig(absFile: string, ownerDir: string): string | undefined {
+  const resolvedOwner = path.resolve(ownerDir);
+  let dir = path.dirname(path.resolve(absFile));
+  while (dir !== resolvedOwner) {
+    const rel = path.relative(resolvedOwner, dir);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
+    for (const name of SUBDIR_VITEST_CONFIG_NAMES) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
   }
   return undefined;
 }
@@ -581,6 +602,96 @@ function attributeStoryFileOutcome(
   };
 }
 
+interface PlannedBatch {
+  key: string;
+  runner: QaRunner;
+  prefix: string;
+  ownerDir: string;
+  configPath?: string;
+  subProject?: string;
+  files: string[];
+  testNamePattern?: string;
+}
+
+function planQaBatches(
+  root: string,
+  specDir: string,
+  testFiles: readonly string[],
+  storiesByTestFile: ReadonlyMap<string, readonly QaStory[]>,
+): { plannedBatches: PlannedBatch[]; surgicalFilters: Map<string, SurgicalTestFilter> } {
+  const dirs = discoverCodeDirs(root);
+  const rootHasVitestConfig = hasVitestConfig(root);
+  const surgicalFilters = new Map<string, SurgicalTestFilter>();
+  const groupedBatches = new Map<string, PlannedBatch>();
+  const singleFileBatches: PlannedBatch[] = [];
+
+  for (const file of testFiles) {
+    const rawPrefix = longestCodeDirPrefix(file, dirs);
+    const ownerLang = ownerConfigFor(root, rawPrefix).lang;
+    const runner = selectQaRunner(file, ownerLang);
+
+    let prefix = rawPrefix;
+    if (runner.id === "vitest" && prefix) {
+      const candidateDir = path.join(root, prefix);
+      if (!hasVitestConfig(candidateDir) && rootHasVitestConfig) prefix = "";
+    }
+    const ownerDir = prefix ? path.join(root, prefix) : root;
+    const configPath = runner.id === "vitest"
+      ? findSubdirVitestConfig(path.join(root, file), ownerDir)
+      : undefined;
+    const vitestConfigDir = configPath ? path.dirname(configPath) : ownerDir;
+    const subProject =
+      runner.id === "vitest" && isBrowserTestFile(file) && hasBrowserProjectConfig(vitestConfigDir)
+        ? "browser"
+        : runner.id === "vitest" && isBrowserTestFile(file)
+          ? "browser-unconfigured"
+          : undefined;
+    const vitestProject = subProject === "browser" ? "browser" : undefined;
+
+    if (runner.id === "vitest") {
+      const storiesInFile = storiesByTestFile.get(file) ?? [];
+      const surgical = resolveSurgicalTestFilter(path.join(root, file), storiesInFile, specDir);
+      if (surgical) {
+        surgicalFilters.set(file, surgical);
+        singleFileBatches.push({
+          key: `single:${runner.id}:${prefix}:${configPath ?? ""}:${subProject ?? "node"}:${file}`,
+          runner,
+          prefix,
+          ownerDir,
+          ...(configPath ? { configPath } : {}),
+          ...(vitestProject ? { subProject: vitestProject } : {}),
+          files: [file],
+          testNamePattern: surgical.pattern,
+        });
+        continue;
+      }
+    }
+
+    const groupKey = `${runner.id}\0${ownerDir}\0${configPath ?? ""}\0${subProject ?? "default"}`;
+    const existing = groupedBatches.get(groupKey);
+    if (existing) existing.files.push(file);
+    else {
+      groupedBatches.set(groupKey, {
+        key: groupKey,
+        runner,
+        prefix,
+        ownerDir,
+        ...(configPath ? { configPath } : {}),
+        ...(vitestProject ? { subProject: vitestProject } : {}),
+        files: [file],
+      });
+    }
+  }
+
+  return {
+    plannedBatches: [
+      ...[...groupedBatches.values()].sort((a, b) => a.key.localeCompare(b.key)),
+      ...singleFileBatches.sort((a, b) => a.key.localeCompare(b.key)),
+    ],
+    surgicalFilters,
+  };
+}
+
 async function executeQaRun(
   targetRoot: string,
   flags: ParsedFlags,
@@ -621,9 +732,6 @@ async function executeQaRun(
   }
 
   const specDir = loadConfig(plan.root).spec.dir;
-  const dirs = discoverCodeDirs(plan.root);
-  const rootHasVitestConfig = hasVitestConfig(plan.root);
-
   const storiesByTestFile = new Map<string, QaStory[]>();
   for (const entry of runnableStories) {
     for (const testFile of entry.story.testFiles) {
@@ -633,76 +741,7 @@ async function executeQaRun(
     }
   }
 
-  const surgicalFilters = new Map<string, SurgicalTestFilter>();
-  interface PlannedBatch {
-    key: string;
-    runner: QaRunner;
-    prefix: string;
-    ownerDir: string;
-    subProject?: string;
-    files: string[];
-    testNamePattern?: string;
-  }
-
-  const groupedBatches = new Map<string, PlannedBatch>();
-  const singleFileBatches: PlannedBatch[] = [];
-
-  for (const file of testFiles) {
-    const rawPrefix = longestCodeDirPrefix(file, dirs);
-    const ownerLang = ownerConfigFor(plan.root, rawPrefix).lang;
-    const runner = selectQaRunner(file, ownerLang);
-
-    let prefix = rawPrefix;
-    if (runner.id === "vitest" && prefix) {
-      const candidateDir = path.join(plan.root, prefix);
-      if (!hasVitestConfig(candidateDir) && rootHasVitestConfig) prefix = "";
-    }
-    const ownerDir = prefix ? path.join(plan.root, prefix) : plan.root;
-    const subProject =
-      runner.id === "vitest" && isBrowserTestFile(file) && hasBrowserProjectConfig(ownerDir)
-        ? "browser"
-        : runner.id === "vitest" && isBrowserTestFile(file)
-          ? "browser-unconfigured"
-          : undefined;
-    const vitestProject = subProject === "browser" ? "browser" : undefined;
-
-    if (runner.id === "vitest") {
-      const storiesInFile = storiesByTestFile.get(file) ?? [];
-      const surgical = resolveSurgicalTestFilter(path.join(plan.root, file), storiesInFile, specDir);
-      if (surgical) {
-        surgicalFilters.set(file, surgical);
-        singleFileBatches.push({
-          key: `single:${runner.id}:${prefix}:${subProject ?? "node"}:${file}`,
-          runner,
-          prefix,
-          ownerDir,
-          ...(vitestProject ? { subProject: vitestProject } : {}),
-          files: [file],
-          testNamePattern: surgical.pattern,
-        });
-        continue;
-      }
-    }
-
-    const groupKey = `${runner.id}\0${ownerDir}\0${subProject ?? "default"}`;
-    const existing = groupedBatches.get(groupKey);
-    if (existing) existing.files.push(file);
-    else {
-      groupedBatches.set(groupKey, {
-        key: groupKey,
-        runner,
-        prefix,
-        ownerDir,
-        ...(vitestProject ? { subProject: vitestProject } : {}),
-        files: [file],
-      });
-    }
-  }
-
-  const plannedBatches = [
-    ...[...groupedBatches.values()].sort((a, b) => a.key.localeCompare(b.key)),
-    ...singleFileBatches.sort((a, b) => a.key.localeCompare(b.key)),
-  ];
+  const { plannedBatches, surgicalFilters } = planQaBatches(plan.root, specDir, testFiles, storiesByTestFile);
 
   const allFileResults = new Map<string, QaFileOutcome>();
   const batchByFile = new Map<string, QaBatchOutcome>();
@@ -717,6 +756,7 @@ async function executeQaRun(
       testFiles: batch.files,
       storiesByFile: batchStories,
       specDir,
+      ...(batch.configPath ? { configPath: batch.configPath } : {}),
       ...(batch.subProject ? { subProject: batch.subProject } : {}),
       ...(batch.testNamePattern ? { testNamePattern: batch.testNamePattern } : {}),
     });

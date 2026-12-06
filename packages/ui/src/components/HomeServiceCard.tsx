@@ -1,5 +1,4 @@
 import { cn, withKeys } from "../lib/cn.ts";
-import { Button } from "./Button.tsx";
 import { LauncherCard, LauncherRows, type LauncherCardProps } from "./LauncherCard.tsx";
 import { Panel } from "./Panel.tsx";
 import { SignalBadge, type SignalBadgeTone } from "./SignalBadge.tsx";
@@ -24,14 +23,14 @@ export type HomeServiceCardProps = Omit<LauncherCardProps, "children" | "art"> &
   badgeTone?: SignalBadgeTone;
   /** Preview rows rendered inside white `Panel` surfaces below the card header. */
   rows?: readonly HomeServiceRow[];
-  /** Label for the card's bottom action pill, such as `"Open"` or `"Listen"`. */
+  /** Optional unused label accepted for caller compatibility; Home cards open their app on tap. */
   actionLabel?: string;
 };
 
 /**
  * A Home drum launcher card for Grace's tablet surfaces (`Video calling`, `Reminders`,
  * `Music`, `Videos`, `Benefits`, `Rides`, `Delivery`, and `Services`). Built directly on
- * `LauncherCard`, `Panel`, and `Button` so Home pages share Grace's frosted-glass cards.
+ * `LauncherCard` and `Panel` so Home pages share Grace's frosted-glass cards without inner Open buttons.
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#glass
  */
@@ -49,7 +48,9 @@ export function HomeServiceCard({
   className,
   ...props
 }: HomeServiceCardProps) {
-  const visibleRows = actionLabel ? rows.slice(0, 1) : rows.slice(0, 2);
+  void actionLabel;
+  const maxRows = compact ? 1 : size === "large" ? 4 : 2;
+  const visibleRows = rows.slice(0, maxRows);
   const badgeArt = badge ? (
     <SignalBadge
       aria-hidden
@@ -74,13 +75,13 @@ export function HomeServiceCard({
     >
       {badge ? <span className="sr-only">{badge}</span> : null}
       {visibleRows.length > 0 && (
-        <LauncherRows className={cn("gap-y-2", actionLabel ? "mb-2" : "-mb-1")}>
+        <LauncherRows className="-mb-1 gap-y-2.5">
           {withKeys(visibleRows, (row) => row.id ?? row.label).map(({ item, key }) => (
-            <Panel key={key} variant="white" className="flex items-center justify-between gap-3 px-4 py-2.5">
+            <Panel key={key} variant="white" className="flex items-center justify-between gap-3 px-4 py-3">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-control leading-6 font-bold text-foreground">{item.label}</span>
+                <span className="block truncate text-body leading-7 font-bold text-foreground">{item.label}</span>
                 {item.detail ? (
-                  <span className="block truncate text-detail leading-5 font-medium text-muted-foreground">{item.detail}</span>
+                  <span className="block truncate text-control leading-6 font-medium text-muted-foreground">{item.detail}</span>
                 ) : null}
               </span>
               {item.badge ? (
@@ -92,18 +93,6 @@ export function HomeServiceCard({
           ))}
         </LauncherRows>
       )}
-      {actionLabel ? (
-        <span className="mt-auto flex">
-          <Button
-            asChild
-            variant="prominent"
-            size="compact"
-            className="min-h-12 rounded-full px-6 text-control font-bold shadow-none active:scale-100"
-          >
-            <span>{actionLabel}</span>
-          </Button>
-        </span>
-      ) : null}
     </LauncherCard>
   );
 }

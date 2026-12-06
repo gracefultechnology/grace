@@ -1,0 +1,201 @@
+// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"; spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import {
+  type FactKind,
+  type FactProposal,
+  type FillRequest,
+  type FillTicket,
+  type MemoryEffect,
+  type ScopeCheck,
+  validFact,
+  type ValidFact,
+} from "../gen/app__memory.effect.vibe"
+import { fillAllowed, type FillSource, type SavedFill } from "../gen/app__memoryActuation.effect.vibe"
+import {
+  Machine as SavedDetailsMachine,
+  type SavedDetails,
+  detailAt,
+  greetingName,
+  machine as savedDetailsMachine,
+  nameKey,
+} from "../gen/app__savedDetails.effect.vibe"
+import type { Workspace, WorkspaceEffect } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+
+const storageKey = "grace:saved-details:v1"
+
+const StoredFact = Schema.Struct({
+  factKey: Schema.String,
+  kind: Schema.Literals([
+    "Name",
+    "ContactEmail",
+    "Phone",
+    "Address",
+    "Preference",
+    "ProviderAssociation",
+    "SignInIdentifier",
+  ]),
+  scope: Schema.String,
+  scopeEvidence: Schema.String,
+  value: Schema.String,
+  status: Schema.Literals(["Missing", "Stored", "Deleted"]),
+  revision: Schema.Int,
+  proposed: Schema.Boolean,
+  proposal: Schema.String,
+  queued: Schema.Boolean,
+  queuedRevision: Schema.Int,
+  queuedTask: Schema.String,
+  queuedDestination: Schema.String,
+})
+
+const StoredFacts = Schema.Array(StoredFact)
+
+export service SavedDetailsService {
+  readonly changes: Stream.Stream<SavedDetails>
+  get(): SavedDetails!!
+  greetingName(): string!!
+  storedFacts(): readonly ValidFact[]!!
+  propose(proposal: FactProposal): boolean!!
+  remember(factKey: string, version: number): boolean!!
+  decline(factKey: string, version: number): boolean!!
+  forget(factKey: string, version: number): boolean!!
+  forgetAll(): boolean!!
+  verifyScope(factKey: string, scopeCheck: ScopeCheck): boolean!!
+  queueFill(factKey: string, fillRequest: FillRequest): boolean!!
+  dispatchFill(factKey: string, fillTicket: FillTicket): (readonly MemoryEffect[] | undefined)!!
+  cancelFill(factKey: string): boolean!!
+  saveName(name: string): boolean!!
+  mayApplySavedFill(
+    workspace: Workspace,
+    pendingEffect: WorkspaceEffect,
+    source: FillSource,
+    saved: SavedFill,
+  ): boolean!!
+}
+
+function checkedStoredFacts(state: SavedDetails): readonly ValidFact[] {
+  const valid: ValidFact[] = []
+  for (const fact of state.facts) {
+    if (fact.status === "Stored" && validFact(fact)) valid.push(fact)
+  }
+  return valid
+}
+
+const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
+  const machine = try SavedDetailsMachine
+  const kv = try Effect.serviceOption(KeyValueStore.KeyValueStore)
+
+  effect function persist() {
+    if (Option.isNone(kv)) return
+    const state = try machine.get()
+    const stored = state.facts.filter((fact) => fact.status === "Stored" && validFact(fact))
+    kv.value.set(storageKey, JSON.stringify(stored)) catch () => undefined
+  }
+
+  effect function hydrate() {
+    if (Option.isNone(kv)) return
+    const raw = (kv.value.get(storageKey) catch () => undefined)
+    if (raw === undefined) return
+    const decoded = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredFacts))(raw) catch () => undefined
+    if (decoded === undefined) return
+    for (const fact of decoded) {
+      if (fact.status !== "Stored" || !fact.value) continue
+      const current = detailAt(try machine.get(), fact.factKey)
+      const proposal: FactProposal = {
+        factKey: fact.factKey,
+        kind: fact.kind as FactKind,
+        scope: fact.scope,
+        value: fact.value,
+        source: "FreshUserChoice",
+        version: current.revision,
+      }
+      const proposed = machine.send({ type: "proposeDetail", proposedFact: proposal }, sentBy("MemoryUser")) catch () => undefined
+      if (proposed === undefined) continue
+      const nextRev = detailAt(proposed.state, fact.factKey).revision
+      machine.send({ type: "rememberDetail", factKey: fact.factKey, version: nextRev }, sentBy("MemoryUser")) catch () => undefined
+    }
+  }
+
+  try hydrate()
+
+  effect function saveName(rawName: string) {
+    const trimmed = rawName.trim()
+    if (!trimmed) return false
+    const current = detailAt(try machine.get(), nameKey)
+    const proposed = machine.send({
+      type: "proposeDetail",
+      proposedFact: {
+        factKey: nameKey,
+        kind: "Name",
+        scope: "",
+        value: trimmed,
+        source: "FreshUserChoice",
+        version: current.revision,
+      },
+    }, sentBy("MemoryUser")) catch () => undefined
+    if (proposed === undefined) return false
+    const nextRev = detailAt(proposed.state, nameKey).revision
+    const remembered = machine.send({ type: "rememberDetail", factKey: nameKey, version: nextRev }, sentBy("MemoryUser")) catch () => undefined
+    if (remembered === undefined) return false
+    try persist()
+    return true
+  }
+
+  return {
+    changes: machine.changes,
+    get: () => machine.get(),
+    greetingName: effect () => greetingName(try machine.get()),
+    storedFacts: effect () => checkedStoredFacts(try machine.get()),
+    propose: effect (proposedFact) => {
+      const next = machine.send({ type: "proposeDetail", proposedFact }, sentBy("MemoryUser")) catch () => undefined
+      return next !== undefined
+    },
+    remember: effect (factKey, version) => {
+      const next = machine.send({ type: "rememberDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
+      if (next === undefined) return false
+      try persist()
+      return true
+    },
+    decline: effect (factKey, version) => {
+      const next = machine.send({ type: "declineDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
+      return next !== undefined
+    },
+    forget: effect (factKey, version) => {
+      const next = machine.send({ type: "forgetDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
+      if (next === undefined) return false
+      try persist()
+      return true
+    },
+    forgetAll: effect () => {
+      const next = machine.send({ type: "forgetAll", answer: "ForgetEverything" }, sentBy("MemoryUser")) catch () => undefined
+      if (next === undefined) return false
+      try persist()
+      return true
+    },
+    verifyScope: effect (factKey, scopeCheck) => {
+      const next = machine.send({ type: "verifyDetailScope", factKey, scopeCheck }, sentBy("MemoryRuntime")) catch () => undefined
+      if (next === undefined) return false
+      try persist()
+      return true
+    },
+    queueFill: effect (factKey, fillRequest) => {
+      const next = machine.send({ type: "queueDetailFill", factKey, fillRequest }, sentBy("MemoryRuntime")) catch () => undefined
+      return next !== undefined
+    },
+    dispatchFill: effect (factKey, fillTicket) => {
+      const next = machine.send({ type: "dispatchDetailFill", factKey, fillTicket }, sentBy("MemoryRuntime")) catch () => undefined
+      return next?.out
+    },
+    cancelFill: effect (factKey) => {
+      const next = machine.send({ type: "cancelDetailFill", factKey }, sentBy("MemoryRuntime")) catch () => undefined
+      return next !== undefined
+    },
+    saveName,
+    mayApplySavedFill: effect (workspace, pendingEffect, source, saved) => {
+      const details = try machine.get()
+      return fillAllowed(workspace, pendingEffect, details, source, saved, "Actuator")
+    },
+  }
+})
+
+export const savedDetails = Layer.provideMerge(savedDetailsImpl, savedDetailsMachine())

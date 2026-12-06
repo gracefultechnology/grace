@@ -32,13 +32,13 @@ interface SendVideoShowInput {
 }
 
 export function makeMediaActions(
-  session: HouseholdSession,
+  sessionStore: ReactiveStore<HouseholdSession>,
   mediaStore: ReactiveStore<CompanionMediaState>,
   enclave: EnclaveClient.Shape,
 ) {
   return {
     effect sendPhotoOrClip(input: SendPhotoOrClipInput) {
-      try actorFor(session, "media", ALL_CAREGIVER_ROLES)
+      try actorFor(sessionStore, "media", ALL_CAREGIVER_ROLES)
       const title = input.title.trim()
       try ensureAllowed(title !== "", "Add a caption or choose a photo first.")
       try ensureAllowed(
@@ -70,14 +70,14 @@ export function makeMediaActions(
       return id
     },
     effect addRadioStation(input: AddRadioStationInput) {
-      try actorFor(session, "media", ALL_CAREGIVER_ROLES)
+      try actorFor(sessionStore, "media", ALL_CAREGIVER_ROLES)
       const name = input.name.trim()
       const streamUrl = input.streamUrl.trim()
       try ensureAllowed(name !== "" && streamUrl !== "", "Enter the station name and stream link.")
       const current = try sync(() => mediaStore.get())
       try ensureAllowed(
         roomForStation(current.stations.length),
-        `You can keep at most ${maxStations} favourite radio stations.`,
+        `You can keep at most ${maxStations} favorite radio stations.`,
       )
       const id = `station-${newId()}`
       const receipt = try enclave.syncMedia({
@@ -97,7 +97,7 @@ export function makeMediaActions(
       return id
     },
     effect removeRadioStation(stationId: string) {
-      try actorFor(session, "media", ALL_CAREGIVER_ROLES)
+      try actorFor(sessionStore, "media", ALL_CAREGIVER_ROLES)
       try enclave.syncMedia({ action: "removeRadioStation", kind: "RadioStation", id: stationId })
       try sync(() => mediaStore.update((state) => ({
         ...state,
@@ -105,7 +105,7 @@ export function makeMediaActions(
       })))
     },
     effect sendVideoShow(input: SendVideoShowInput) {
-      try actorFor(session, "media", ALL_CAREGIVER_ROLES)
+      try actorFor(sessionStore, "media", ALL_CAREGIVER_ROLES)
       const title = input.title.trim()
       const youtubeUrl = input.youtubeUrl.trim()
       try ensureAllowed(title !== "", "Enter a title for the show.")

@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { Trash2 } from "lucide-react";
+import { TrashIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
 import { Dialog, DialogActions, DialogClose, DialogContent, DialogTitle } from "./Dialog.tsx";
@@ -38,7 +38,7 @@ export function WifiNetworkPage({ name, signal, locked = false, forgetAsked = fa
         connectedLabel={signal === undefined ? "Connected" : `Connected · ${strengths[signal] ?? "Strong"} signal`} />
       <PageText tone="secondary" className="mt-3.5">The tablet joins this network by itself whenever it’s nearby.</PageText>
       <Button variant="tinted-warn" size="pill" className="mt-[22px]" onClick={onAskForget}>
-        <Trash2 size={22} strokeWidth={2.2} aria-hidden />
+        <TrashIcon size={22} strokeWidth={2.2} aria-hidden />
         Forget this network
       </Button>
       <Dialog open={forgetAsked} onOpenChange={(open) => { if (!open) onKeep?.(); }}>
@@ -48,7 +48,7 @@ export function WifiNetworkPage({ name, signal, locked = false, forgetAsked = fa
           <PageText tone="secondary" className="mt-3">{locked ? "To join it again, you’ll need its password." : "You can choose it again from the list any time."}</PageText>
           <DialogActions>
             <Button variant="tinted-warn" size="pill" onClick={onForget}>
-              <Trash2 size={22} strokeWidth={2.2} aria-hidden />
+              <TrashIcon size={22} strokeWidth={2.2} aria-hidden />
               Forget network
             </Button>
             <DialogClose asChild>

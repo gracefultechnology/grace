@@ -1,6 +1,6 @@
 # Calendars across accounts
 
-With an email’s Calendar on, `prototype/Grace Prototype.html` shows one
+With an email’s Calendar on, `prototype/index.html` shows one
 Calendar holding the appointments of every such email and of the tablet,
 each tagged with where it lives ("On this tablet", "Gmail"), a banner that
 offers to connect an email while none brings its calendar, the next

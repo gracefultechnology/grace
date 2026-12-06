@@ -20,7 +20,7 @@ export type WifiSignalProps = Omit<ComponentProps<"svg">, "children"> & {
  * @design packages/design-system/design.md#windows
  */
 export function WifiSignal({ strength, size = 26, label, joining = false, noInternet = false, ...props }: WifiSignalProps) {
-  const arc = (bar: number) => (joining ? { stroke: "var(--chrome)", className: "animate-arc", style: { animationDelay: `${(bar - 1) * 200}ms` } } : { stroke: strength >= bar ? "var(--chrome)" : "var(--switch-off)" });
+  const arc = (bar: number) => (joining ? { stroke: "var(--chrome)", className: "animate-arc motion-reduce:animate-none", style: { animationDelay: `${(bar - 1) * 200}ms` } } : { stroke: strength >= bar ? "var(--chrome)" : "var(--switch-off)" });
   return (
     <svg
       role={label ? "img" : undefined}

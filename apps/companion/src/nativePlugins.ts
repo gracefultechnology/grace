@@ -1,5 +1,6 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"; spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Option, Schema } from "effect";
 import {
   MOBILE_FLOOR_ARGON2_PROFILE,
   bytesToHex,
@@ -11,6 +12,7 @@ import {
   type NativeCryptoDelegate,
 } from "@repo/shared";
 import type { AttestationStatus } from "../gen/companion__vaultManager.ts";
+import { ALL_HOUSEHOLD_AREAS, type HouseholdSession } from "./companionTypes.ts";
 
 export type ActiveViewerMode = "ViewOnly" | "CoPilotPointer" | "ActiveTakeover";
 
@@ -21,6 +23,9 @@ export interface GraceVoipPlugin {
     readonly callId: string;
     readonly media: CallMedia;
   }) => Promise<{ readonly accepted: boolean; readonly callId: string; readonly channel: "LiveKitBaaSfu" }>;
+  readonly answerCall?: (options: {
+    readonly callId: string;
+  }) => Promise<{ readonly accepted: boolean; readonly callId: string }>;
   readonly sendRttMessage: (options: {
     readonly callId: string;
     readonly text: string;
@@ -62,6 +67,19 @@ export interface GraceVaultPlugin {
 
 export interface GraceAlertsPlugin {
   readonly setQuietHours: (options: { readonly active: boolean }) => Promise<{ readonly active: boolean }>;
+  readonly requestPermission?: () => Promise<{
+    readonly granted: boolean;
+    readonly pushToken?: string;
+    readonly platform?: "ios" | "android" | "web";
+  }>;
+}
+
+export interface GraceScannerPlugin {
+  readonly capturePhoto: (options?: { readonly source?: "camera" | "library" }) => Promise<{
+    readonly photoHash: string;
+    readonly mimeType: string;
+    readonly label?: string;
+  }>;
 }
 
 export interface CompanionNativeBridge {
@@ -69,6 +87,7 @@ export interface CompanionNativeBridge {
   readonly rtc: GraceRtcPlugin;
   readonly vault: GraceVaultPlugin;
   readonly alerts: GraceAlertsPlugin;
+  readonly scanner?: GraceScannerPlugin;
 }
 
 export class NativePluginUnavailable extends Error {
@@ -90,6 +109,7 @@ const registeredPlugins = {
   rtc: registerPlugin<GraceRtcPlugin>("GraceRtc"),
   vault: registerPlugin<GraceVaultPlugin>("GraceVault"),
   alerts: registerPlugin<GraceAlertsPlugin>("GraceAlerts"),
+  scanner: registerPlugin<GraceScannerPlugin>("GraceScanner"),
 };
 
 /** @throws {never} */
@@ -101,6 +121,7 @@ export function createCompanionNativeBridge(native = Capacitor.isNativePlatform(
     rtc: available("GraceRtc", registeredPlugins.rtc),
     vault: available("GraceVault", registeredPlugins.vault),
     alerts: available("GraceAlerts", registeredPlugins.alerts),
+    scanner: available("GraceScanner", registeredPlugins.scanner),
   };
 }
 
@@ -127,4 +148,81 @@ function makeVaultCryptoDelegate(bridge: CompanionNativeBridge): NativeCryptoDel
 /** @throws {never} */
 export function createCompanionCryptoBackend(bridge: CompanionNativeBridge): CryptoBackend {
   return createCryptoBackend(makeVaultCryptoDelegate(bridge));
+}
+
+const SESSION_STORAGE_KEY = "grace.companion.session.v1";
+
+const PersistedSessionSchema = Schema.Struct({
+  kind: Schema.Literal("Connected"),
+  role: Schema.Literals(["PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper"]),
+  areas: Schema.Array(
+    Schema.Literals(["today", "circle", "vault", "documents", "calendar", "services", "calling", "media", "notifications"]),
+  ),
+  memberId: Schema.optionalKey(Schema.String),
+  callerId: Schema.optionalKey(Schema.String),
+  householdId: Schema.optionalKey(Schema.String),
+  sessionToken: Schema.optionalKey(Schema.String),
+});
+
+/** @throws {never} */
+export function loadPersistedSession(): HouseholdSession {
+  try {
+    const raw = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage.getItem(SESSION_STORAGE_KEY) : null;
+    if (raw === null || raw.trim() === "") return { kind: "NotConnected" };
+    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(PersistedSessionSchema))(raw);
+    if (Option.isNone(decoded)) return { kind: "NotConnected" };
+    const v = decoded.value;
+    return {
+      kind: "Connected",
+      role: v.role,
+      areas: v.areas.length > 0 ? v.areas : ALL_HOUSEHOLD_AREAS,
+      ...(v.memberId !== undefined ? { memberId: v.memberId } : {}),
+      ...(v.callerId !== undefined ? { callerId: v.callerId } : {}),
+      ...(v.householdId !== undefined ? { householdId: v.householdId } : {}),
+      ...(v.sessionToken !== undefined ? { sessionToken: v.sessionToken } : {}),
+    };
+  } catch {
+    return { kind: "NotConnected" };
+  }
+}
+
+/** @throws {never} */
+export function persistSession(session: HouseholdSession): void {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return;
+    if (session.kind === "NotConnected") {
+      globalThis.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return;
+    }
+    globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    return;
+  }
+}
+
+export async function promptNotificationPermission(
+  bridge: CompanionNativeBridge,
+): Promise<{ readonly granted: boolean; readonly pushToken?: string; readonly platform: "ios" | "android" | "web" }> {
+  if (bridge.alerts.requestPermission !== undefined) {
+    try {
+      const nativeResult = await bridge.alerts.requestPermission();
+      return {
+        granted: nativeResult.granted,
+        ...(nativeResult.pushToken !== undefined ? { pushToken: nativeResult.pushToken } : {}),
+        platform: nativeResult.platform ?? "ios",
+      };
+    } catch {
+      void 0;
+    }
+  }
+  if (typeof globalThis.Notification !== "undefined") {
+    if (globalThis.Notification.permission === "granted") {
+      return { granted: true, platform: "web" };
+    }
+    if (typeof globalThis.Notification.requestPermission === "function") {
+      const result = await globalThis.Notification.requestPermission();
+      return { granted: result === "granted", platform: "web" };
+    }
+  }
+  return { granted: false, platform: "web" };
 }

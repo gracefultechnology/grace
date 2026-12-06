@@ -1,14 +1,16 @@
-// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"
+// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"
+import { personOf, statusOf } from "@repo/shared";
 import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageHeading, PageText, Panel, PdfViewer, RetryNotice } from "@repo/ui";
 import { Effect } from "effect";
-import { Camera, FileText, Folder, Image as ImageIcon, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
+import { Camera, ChevronRight, FileText, Folder, Image as ImageIcon, Play, Receipt, Search, Share2, Square, Trash2, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { deviceOrigin, enabled, type Event, fileAt, type Files as Library, highlightedFile, type SavedFile } from "../gen/app__files.ts";
+import { deviceOrigin, enabled, type Event, fileAt, type Files as Library, highlightedFile, photos as libraryPhotos, type SavedFile } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
+import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
 import { WindowNotice } from "./Notices.tsx";
 import { canImport, FileLibrary, type FileSnapshot } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
-import { useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions } from "./useApp.ts";
+import { selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const month = new Intl.DateTimeFormat(undefined, { month: "long" });
 const monthYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
@@ -60,6 +62,192 @@ type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
 type ReadySnapshot = Extract<FileSnapshot, { kind: "ready" }>;
 type RunCommand = (command: Parameters<FileLibrary.Shape["run"]>[0]) => void;
 
+function FamilyShareDialog({
+  open,
+  onOpenChange,
+  itemName,
+  online,
+  recipients,
+  onSendToMember,
+  onEmail,
+}: {
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
+  itemName: string;
+  online: boolean;
+  recipients: readonly { readonly id: string; readonly name: string }[];
+  onSendToMember: (memberId: string, memberName: string) => void;
+  onEmail?: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-4">
+        <DialogTitle>Share {itemName}</DialogTitle>
+        {!online ? (
+          <PageText tone="secondary">Sharing with family needs the internet.</PageText>
+        ) : recipients.length === 0 ? (
+          <PageText tone="secondary">No family members are connected yet.</PageText>
+        ) : (
+          <PageText tone="secondary">Choose who you want to share this with.</PageText>
+        )}
+        <div className="flex flex-col gap-3">
+          {recipients.map((member, index) => (
+            <Button
+              key={member.id}
+              variant={index === 0 ? "prominent" : "tinted"}
+              size="pill"
+              disabled={!online}
+              onClick={() => {
+                onOpenChange(false);
+                onSendToMember(member.id, member.name);
+              }}
+            >
+              <Share2 size={20} aria-hidden />
+              Send to {member.name}
+            </Button>
+          ))}
+          {onEmail ? (
+            <Button
+              variant="tinted"
+              size="pill"
+              onClick={() => {
+                onOpenChange(false);
+                onEmail();
+              }}
+            >
+              Email it to someone else
+            </Button>
+          ) : null}
+        </div>
+        <DialogActions>
+          <Button variant="plain" size="pill" onClick={() => onOpenChange(false)}>Cancel</Button>
+        </DialogActions>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function activeFamilyRecipients(circle: ReturnType<typeof useCarePlatform>["circle"]) {
+  return circle.knownIds
+    .filter((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
+    .map((id) => ({ id, name: personOf(circle, id).name || id }))
+    .filter((m) => m.name !== "");
+}
+
+function FileItemDialogs({
+  fileKind,
+  itemName,
+  online,
+  recipients,
+  shareOpen,
+  onShareOpenChange,
+  confirmDeleteOpen,
+  onConfirmDeleteOpenChange,
+  onEmail,
+  onDelete,
+  onSend,
+}: {
+  fileKind: "photo" | "document";
+  itemName: string;
+  online: boolean;
+  recipients: readonly { readonly id: string; readonly name: string }[];
+  shareOpen: boolean;
+  onShareOpenChange: (open: boolean) => void;
+  confirmDeleteOpen: boolean;
+  onConfirmDeleteOpenChange: (open: boolean) => void;
+  onEmail?: () => void;
+  onDelete?: () => void;
+  onSend: (memberId: string, memberName: string) => void;
+}) {
+  return (
+    <>
+      <FamilyShareDialog
+        open={shareOpen}
+        onOpenChange={onShareOpenChange}
+        itemName={itemName}
+        online={online}
+        recipients={recipients}
+        onEmail={onEmail}
+        onSendToMember={onSend}
+      />
+      <Dialog open={confirmDeleteOpen} onOpenChange={onConfirmDeleteOpenChange}>
+        <DialogContent className="gap-4">
+          <DialogTitle>Delete {itemName}?</DialogTitle>
+          <PageText tone="secondary">
+            {fileKind === "photo"
+              ? "This removes the photo from Photos. You can undo right after deleting."
+              : "This removes the paper from Documents. You can undo right after deleting."}
+          </PageText>
+          <DialogActions>
+            <Button variant="tinted-warn" size="pill" onClick={onDelete}>
+              {fileKind === "photo" ? "Delete photo" : "Delete document"}
+            </Button>
+            <Button variant="tinted" size="pill" onClick={() => onConfirmDeleteOpenChange(false)}>
+              Keep it
+            </Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+type SelectedItemProps = {
+  cover: Covered;
+  readySnapshot: ReadySnapshot;
+  selected: SavedFile;
+  standaloneTitle: string;
+  waiting: boolean;
+  previewStatus: "ready" | "failed" | "loading";
+  run: RunCommand;
+  onBack: () => void;
+  onRetry: () => void;
+  onToast: (toast: { message: string; undo?: boolean } | null) => void;
+};
+
+function useSelectedFileDialogs(
+  fileKind: "photo" | "document",
+  readySnapshot: ReadySnapshot,
+  selected: SavedFile,
+  waiting: boolean,
+  run: RunCommand,
+  onToast: (toast: { message: string; undo?: boolean } | null) => void,
+) {
+  const care = useCarePlatform();
+  const online = useWorkspaceSelector(selectOnline);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const target = { id: selected.id, lease: readySnapshot.lease, generation: readySnapshot.model.generation };
+  const deleteAction = waiting ? undefined : offered(readySnapshot.model, { type: "deleteFile", ...target }, () => {
+    setConfirmDeleteOpen(false);
+    onToast({ message: `Deleted ${selected.name}.`, undo: true });
+    run({ kind: "deletePhoto", ...target });
+  });
+  return {
+    care,
+    online,
+    target,
+    deleteAction,
+    openShare: () => setShareOpen(true),
+    openDelete: () => setConfirmDeleteOpen(true),
+    props: {
+      fileKind,
+      itemName: selected.name,
+      online,
+      recipients: activeFamilyRecipients(care.circle),
+      shareOpen,
+      onShareOpenChange: setShareOpen,
+      confirmDeleteOpen,
+      onConfirmDeleteOpenChange: setConfirmDeleteOpen,
+      onDelete: deleteAction,
+      onSend: (memberId: string, memberName: string) => {
+        onToast({ message: `Sending ${selected.name} to ${memberName}…` });
+        run({ kind: "sendToFamily", ...target, member: memberId, name: selected.name, fileKind });
+      },
+    },
+  };
+}
+
 function SelectedPhotoView({
   cover,
   readySnapshot,
@@ -72,52 +260,43 @@ function SelectedPhotoView({
   onBack,
   onRetry,
   onToast,
-}: {
-  cover: Covered;
-  readySnapshot: ReadySnapshot;
-  selected: SavedFile;
-  standaloneTitle: string;
-  waiting: boolean;
-  previewStatus: "ready" | "failed" | "loading";
-  unshared: string | undefined;
-  run: RunCommand;
-  onBack: () => void;
-  onRetry: () => void;
-  onToast: (message: string) => void;
-}) {
+}: SelectedItemProps & { unshared: string | undefined }) {
   const { send } = useWorkspaceActions();
   const careActions = useCarePlatformActions();
-  const [slideshow, setSlideshow] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
+  const dialogs = useSelectedFileDialogs("photo", readySnapshot, selected, waiting, run, onToast);
 
   const { model } = readySnapshot;
   const origin = readySnapshot.origins[selected.id];
+  const allPhotos = libraryPhotos(model);
+  const photoIndex = allPhotos.findIndex((p) => p.id === selected.id);
+  const photoTitle = photoIndex >= 0 ? `Photo ${photoIndex + 1} of ${allPhotos.length}` : selected.name;
+
   if (!readySnapshot.image) {
     return (
-      <AppWindow {...cover} onClose={onBack} closeLabel={`Back to ${standaloneTitle}`} title={selected.name}>
+      <AppWindow {...cover} onClose={onBack} backLabel={standaloneTitle} onBack={onBack} closeLabel={`Close ${standaloneTitle}`} title={photoTitle}>
         {previewStatus === "failed" ? <RetryNotice onRetry={onRetry}>This photo couldn’t be shown.</RetryNotice> : <PageText role="status">Opening the photo…</PageText>}
       </AppWindow>
     );
   }
-  const target = { id: selected.id, lease: readySnapshot.lease, generation: model.generation };
   const idle = (event: Event, act: () => void) => (waiting ? undefined : offered(model, event, act));
-  const remove = idle({ type: "deleteFile", ...target }, () => {
-    onToast(`Deleted ${selected.name}.`);
-    run({ kind: "deletePhoto", ...target });
-  });
-  const share = selected.origin === deviceOrigin ? undefined : idle({ type: "sharePhoto", ...target }, () => setShareOpen(true));
+  const canShareFamily = !waiting && enabled(model, { type: "sendToFamily", ...dialogs.target, member: "primary" }, "FileUser");
+  const emailShare = selected.origin === deviceOrigin ? undefined : idle({ type: "sharePhoto", ...dialogs.target }, () => run({ kind: "sharePhoto", ...dialogs.target }));
+  const share = canShareFamily || emailShare !== undefined ? dialogs.openShare : undefined;
   const previous = idle({ type: "movePhoto", direction: -1 }, () => run({ kind: "photo", direction: -1 }));
   const next = idle({ type: "movePhoto", direction: 1 }, () => run({ kind: "photo", direction: 1 }));
   const deleteFailed = model.feedback === "WriteFailed";
   const sender = origin?.from;
+  const resolvedSenderId = sender ? resolveCircleMemberId(dialogs.care.circle, sender) : undefined;
 
   return (
     <>
       <FilePhotoViewer
         {...cover}
         onClose={onBack}
-        closeLabel={`Back to ${standaloneTitle}`}
-        title={selected.name}
+        backLabel={standaloneTitle}
+        onBack={onBack}
+        closeLabel={`Close ${standaloneTitle}`}
+        title={photoTitle}
         src={readySnapshot.image}
         alt={selected.name}
         first={!enabled(model, { type: "movePhoto", direction: -1 }, "FileUser")}
@@ -125,19 +304,25 @@ function SelectedPhotoView({
         onPrevious={previous}
         onNext={next}
         onShare={share}
-        onDelete={remove}
+        onDelete={dialogs.deleteAction ? dialogs.openDelete : undefined}
         extraActions={
           <>
-            <Button variant="plain" size="compact" onClick={() => setSlideshow((prev) => !prev)}>
-              {slideshow ? <Square size={20} aria-hidden /> : <Play size={20} aria-hidden />}
-              {slideshow ? "Stop slideshow" : "Slideshow"}
+            <Button
+              variant="plain"
+              size="compact"
+              aria-pressed={model.slideshow}
+              onClick={() => run({ kind: model.slideshow ? "stopSlideshow" : "startSlideshow" })}
+            >
+              {model.slideshow ? <Square size={20} aria-hidden /> : <Play size={20} aria-hidden />}
+              {model.slideshow ? "Stop slideshow" : "Slideshow"}
             </Button>
-            {sender ? (
+            {sender && resolvedSenderId ? (
               <Button
                 variant="plain"
                 size="compact"
+                disabled={!dialogs.online}
                 onClick={() => {
-                  void careActions.run((care) => care.placeCall(sender.toLowerCase()));
+                  void careActions.run((service) => service.placeCall(resolvedSenderId));
                   void send({ type: "visit", destination: "VideoCalling" });
                 }}
               >
@@ -155,137 +340,104 @@ function SelectedPhotoView({
           ) : undefined
         }
         deleteError={deleteFailed ? "This photo wasn’t deleted." : unshared === selected.id ? "This photo couldn’t be shared." : undefined}
-        onRetryDelete={deleteFailed ? remove : share}
+        onRetryDelete={deleteFailed ? dialogs.deleteAction : share}
       />
-      <Dialog open={shareOpen} onOpenChange={setShareOpen}>
-        <DialogContent className="gap-4">
-          <DialogTitle>Share {selected.name}</DialogTitle>
-          <PageText tone="secondary">Choose how you want to share this photo.</PageText>
-          <div className="flex flex-col gap-3">
-            <Button
-              variant="prominent"
-              size="pill"
-              onClick={() => {
-                setShareOpen(false);
-                onToast("Shared with family.");
-              }}
-            >
-              <Share2 size={20} aria-hidden />
-              Share with family
-            </Button>
-            <Button
-              variant="tinted"
-              size="pill"
-              onClick={() => {
-                setShareOpen(false);
-                run({ kind: "sharePhoto", ...target });
-              }}
-            >
-              Email it to someone else
-            </Button>
-          </div>
-          <DialogActions>
-            <Button variant="plain" size="pill" onClick={() => setShareOpen(false)}>Cancel</Button>
-          </DialogActions>
-        </DialogContent>
-      </Dialog>
+      <FileItemDialogs {...dialogs.props} onEmail={emailShare} />
     </>
   );
 }
 
-function SelectedDocumentView({
-  cover,
-  readySnapshot,
-  selected,
-  standaloneTitle,
-  waiting,
-  previewStatus,
-  run,
-  onBack,
-  onRetry,
-  onToast,
-}: {
-  cover: Covered;
-  readySnapshot: ReadySnapshot;
-  selected: SavedFile;
-  standaloneTitle: string;
-  waiting: boolean;
-  previewStatus: "ready" | "failed" | "loading";
-  run: RunCommand;
-  onBack: () => void;
-  onRetry: () => void;
-  onToast: (message: string) => void;
-}) {
+function SelectedDocumentView(props: SelectedItemProps) {
+  const { cover, readySnapshot, selected, standaloneTitle, waiting, previewStatus, run, onBack, onRetry, onToast } = props;
   const { send } = useWorkspaceActions();
-  const [readingDoc, setReadingDoc] = useState(false);
+  const dialogs = useSelectedFileDialogs("document", readySnapshot, selected, waiting, run, onToast);
   const { model } = readySnapshot;
   const origin = readySnapshot.origins[selected.id];
+  const readingDoc = readySnapshot.readingId === selected.id;
+  const summaryText = `${origin?.from ? `From ${origin.from}. ` : ""}${selected.name}, ${selected.pages} page${selected.pages === 1 ? "" : "s"}.`;
 
   return (
-    <PdfViewer
-      {...cover}
-      onClose={onBack}
-      closeLabel={`Back to ${standaloneTitle}`}
-      title={selected.name}
-      pageLabel={`Page ${model.page} of ${selected.pages}`}
-      status={previewStatus}
-      errorLabel="This page couldn’t be shown."
-      onRetry={onRetry}
-    >
-      <div className="flex w-full flex-col items-center gap-4">
-        <Panel className="flex w-full max-w-[820px] flex-col gap-3">
-          <PageHeading level="section">Summary</PageHeading>
-          <PageText>
-            {origin?.from ? `From ${origin.from}. ` : ""}Saved paper ({selected.pages} page{selected.pages === 1 ? "" : "s"}).
-          </PageText>
-          {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
-          <div className="flex flex-wrap gap-3">
-            <Button variant="tinted" size="compact" onClick={() => setReadingDoc((prev) => !prev)}>
-              <Volume2 size={20} aria-hidden />
-              {readingDoc ? "Stop reading" : "Read it to me"}
-            </Button>
-            <Button
-              variant="prominent"
-              size="compact"
-              onClick={() => {
-                void send({ type: "openGrace" }).then(() =>
-                  send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
-                );
-              }}
-            >
-              <Receipt size={20} aria-hidden />
-              Help me pay this bill
-            </Button>
-            <Button variant="tinted" size="compact" onClick={() => onToast("Shared with Susan.")}>
-              <Share2 size={20} aria-hidden />
-              Share with family
-            </Button>
+    <>
+      <PdfViewer
+        {...cover}
+        onClose={onBack}
+        backLabel={standaloneTitle}
+        onBack={onBack}
+        closeLabel={`Close ${standaloneTitle}`}
+        title={selected.name}
+        pageLabel={`Page ${model.page} of ${selected.pages}`}
+        status={previewStatus}
+        errorLabel="This page couldn’t be shown."
+        onRetry={onRetry}
+      >
+        <div className="flex w-full flex-col items-center gap-4">
+          <Panel className="flex w-full max-w-[820px] flex-col gap-3">
+            <PageHeading level="section">Summary</PageHeading>
+            <PageText>{summaryText}</PageText>
+            {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
+            <div className="flex flex-wrap gap-3">
+              <Button
+                variant="tinted"
+                size="pill"
+                aria-pressed={readingDoc}
+                onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
+              >
+                <Volume2 size={20} aria-hidden />
+                {readingDoc ? "Stop reading" : "Read it to me"}
+              </Button>
+              <Button
+                variant="prominent"
+                size="pill"
+                onClick={() => {
+                  void send({ type: "openGrace" }).then(() =>
+                    send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
+                  );
+                }}
+              >
+                <Receipt size={20} aria-hidden />
+                Help me pay this bill
+              </Button>
+              <Button variant="tinted" size="pill" disabled={!dialogs.online} onClick={dialogs.openShare}>
+                <Share2 size={20} aria-hidden />
+                Share with family
+              </Button>
+              {dialogs.deleteAction ? (
+                <Button variant="tinted-warn" size="pill" onClick={dialogs.openDelete}>
+                  <Trash2 size={20} aria-hidden />
+                  Delete
+                </Button>
+              ) : null}
+            </div>
+          </Panel>
+          <div className="flex gap-3">
+            {([-1, 1] as const).map((direction) => {
+              const turn = waiting ? undefined : offered(model, { type: "movePage", direction }, () => run({ kind: "page", direction }));
+              return <Button key={direction} variant="tinted" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
+            })}
           </div>
-        </Panel>
-        <div className="flex gap-3">
-          {([-1, 1] as const).map((direction) => {
-            const turn = waiting ? undefined : offered(model, { type: "movePage", direction }, () => run({ kind: "page", direction }));
-            return <Button key={direction} variant="tinted" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
-          })}
+          {readySnapshot.image?.startsWith("data:application/pdf;") ?
+            <object data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
+            readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto max-w-full" />}
         </div>
-        {readySnapshot.image?.startsWith("data:application/pdf;") ?
-          <object data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
-          readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto max-w-full" />}
-      </div>
-    </PdfViewer>
+      </PdfViewer>
+      <FileItemDialogs {...dialogs.props} />
+    </>
   );
 }
 
 export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" | "documents"; onClose: () => void }) {
   const runtime = useRuntime();
+  const care = useCarePlatform();
   const account = useSetupSelector(selectFilesAccount);
   const [query, setQuery] = useState("");
+  const [syncedQuery, setSyncedQuery] = useState("");
   const [failed, setFailed] = useState(false);
   const [unshared, setUnshared] = useState<string>();
   const [seenDocs, setSeenDocs] = useState<ReadonlySet<string>>(() => new Set());
-  const [undoMessage, setUndoMessage] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{ message: string; undo?: boolean } | null>(null);
   const [pending, startTransition] = useTransition();
   const snapshot = useFileLibrarySnapshot();
+  const helperName = primaryHelperNameOf(care.circle);
 
   const standaloneTitle = mode === "photos" ? "Photos" : mode === "documents" ? "Documents" : "Files";
   const standaloneIcon = mode === "photos"
@@ -295,6 +447,11 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
       : <Folder size={26} strokeWidth={2} aria-hidden />;
 
   const readySnapshot = snapshot.kind === "ready" && snapshot.owner === account ? snapshot : undefined;
+  const remoteQuery = readySnapshot?.model.query ?? "";
+  if (remoteQuery !== syncedQuery) {
+    setSyncedQuery(remoteQuery);
+    setQuery(remoteQuery);
+  }
   const effectiveTab = mode === "photos" ? "Photos" : mode === "documents" ? "Documents" : readySnapshot?.model.tab;
   const entries = readySnapshot?.model.entries;
   const listedAt = readySnapshot?.listedAt;
@@ -321,20 +478,33 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
       docs.push({
         id: entry.id,
         name: entry.name,
-        detail: from ? `From ${from} · ${detail}` : `${detail} · Susan can see this`,
+        detail: from ? `From ${from} · ${detail}` : `${detail} · ${helperName} can see this`,
         unread: !seenDocs.has(entry.id),
       });
     }
     return docs;
-  }, [entries, origins, listedAt, effectiveTab, seenDocs]);
+  }, [entries, origins, listedAt, effectiveTab, seenDocs, helperName]);
 
   const run: RunCommand = (command) => startTransition(async () => {
     setFailed(false);
     setUnshared(undefined);
+    if (command.kind !== "deletePhoto" && command.kind !== "sendToFamily") {
+      setToastState(null);
+    }
     const accepted = await runtime.runPromise(Effect.flatMap(FileLibrary, (files) => files.run(command)));
-    if (accepted) return;
-    if (command.kind === "sharePhoto") setUnshared(command.id);
-    else setFailed(true);
+    if (accepted) {
+      if (command.kind === "sendToFamily") {
+        setToastState({ message: `Sent ${command.name} to family.` });
+      }
+      return;
+    }
+    if (command.kind === "sharePhoto" || command.kind === "sendToFamily") {
+      setToastState(null);
+      setUnshared(command.id);
+    } else {
+      if (command.kind === "deletePhoto") setToastState(null);
+      setFailed(true);
+    }
   });
 
   if (!readySnapshot) {
@@ -370,6 +540,10 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const retry = () => run({ kind: "retry" });
   const previewStatus = readySnapshot.image ? "ready" : readySnapshot.issue || model.feedback === "ContentFailed" ? "failed" : "loading";
 
+  if (model.slideshow) {
+    return <SlideshowView cover={cover} model={model} image={readySnapshot.image} run={run} />;
+  }
+
   const request = readySnapshot.attachmentImport;
   if (request && model.loaded) {
     return (
@@ -398,7 +572,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
           run={run}
           onBack={back}
           onRetry={retry}
-          onToast={setUndoMessage}
+          onToast={setToastState}
         />
       );
     }
@@ -413,7 +587,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
         run={run}
         onBack={back}
         onRetry={retry}
-        onToast={setUndoMessage}
+        onToast={setToastState}
       />
     );
   }
@@ -432,8 +606,10 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const currentTab = effectiveTab ?? "Photos";
   const pick = importing ? () => run({ kind: "pick", file: currentTab === "Photos" ? "photo" : "pdf" }) : undefined;
   const capture = importing && currentTab === "Photos" ? () => run({ kind: "capture" }) : undefined;
+  const canStartSlideshow = currentTab === "Photos" && !waiting && enabled(model, { type: "startSlideshow" }, "FileUser");
   const tab = (next: "Photos" | "Documents") => idle({ type: "openFiles", owner: readySnapshot.lease, tab: next }, () => run({ kind: "tab", tab: next }));
-  const statusNote = undoMessage ?? (failed || model.feedback === "WriteFailed" ? "The file wasn’t saved or opened." :
+  const canUndoDelete = !waiting && enabled(model, { type: "undoDelete" }, "FileUser");
+  const statusNote = toastState?.message ?? (failed || model.feedback === "WriteFailed" ? "The file wasn’t saved or opened." :
     model.feedback === "FilesSaved" ? `Saved in ${standaloneTitle}.` : undefined);
   const browse = (model.loaded || model.pending === "ReadingCatalog") && (
     <>
@@ -444,6 +620,12 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
           onChange={(event) => setQuery(event.currentTarget.value)} />
         <Button type="submit" variant="plain" size="compact" disabled={!find}>Find</Button>
       </form>
+      {currentTab === "Photos" && canStartSlideshow && (
+        <Button variant="plain" size="compact" onClick={() => run({ kind: "startSlideshow" })}>
+          <Play size={20} strokeWidth={2.2} aria-hidden />
+          Slideshow
+        </Button>
+      )}
       {readySnapshot.importer && (
         <Button variant="plain" size="compact" disabled={!pick} onClick={pick}>
           <Upload size={20} strokeWidth={2.2} aria-hidden />
@@ -454,12 +636,6 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
         <Button variant="plain" size="compact" disabled={!capture} onClick={capture}>
           <Camera size={20} strokeWidth={2.2} aria-hidden />
           Take photo
-        </Button>
-      )}
-      {readySnapshot.importer && currentTab === "Documents" && (
-        <Button variant="plain" size="compact" disabled={!pick} onClick={pick}>
-          <Camera size={20} strokeWidth={2.2} aria-hidden />
-          Scan a paper
         </Button>
       )}
     </>
@@ -489,7 +665,63 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
         onOpenPhoto={open}
         onOpenDocument={open}
       />
-      {statusNote && <WindowNotice>{statusNote}</WindowNotice>}
+      {statusNote && (
+        <WindowNotice
+          onUndo={toastState?.undo && canUndoDelete ? () => {
+            setToastState(null);
+            run({ kind: "undoDelete" });
+          } : undefined}
+          onClose={() => setToastState(null)}
+        >
+          {statusNote}
+        </WindowNotice>
+      )}
     </>
+  );
+}
+
+function SlideshowView({
+  cover,
+  model,
+  image,
+  run,
+}: {
+  cover: Covered;
+  model: ReadySnapshot["model"];
+  image: string | undefined;
+  run: RunCommand;
+}) {
+  const slides = libraryPhotos(model);
+  const currentSlide = slides[model.slide] ?? slides[0];
+  return (
+    <AppWindow
+      {...cover}
+      title={currentSlide ? `Photo ${model.slide + 1} of ${slides.length}` : "Slideshow"}
+      backLabel="Photos"
+      closeLabel="Close slideshow"
+      onBack={() => run({ kind: "stopSlideshow" })}
+      onClose={() => run({ kind: "stopSlideshow" })}
+      actions={
+        <>
+          <Button variant="plain" size="compact" onClick={() => run({ kind: "nextSlide" })}>
+            <ChevronRight size={20} aria-hidden />
+            Next
+          </Button>
+          <Button variant="plain" size="compact" onClick={() => run({ kind: "stopSlideshow" })}>
+            <Square size={20} aria-hidden />
+            Stop slideshow
+          </Button>
+        </>
+      }
+    >
+      <div className="flex h-full flex-col items-center justify-center gap-4">
+        {image ? (
+          <img src={image} alt={currentSlide?.name ?? "Slideshow photo"} className="max-h-[540px] max-w-full rounded-day object-contain shadow-photo" />
+        ) : (
+          <PageText role="status">Loading slideshow…</PageText>
+        )}
+        {currentSlide ? <PageText tone="secondary">{currentSlide.name}</PageText> : null}
+      </div>
+    </AppWindow>
   );
 }

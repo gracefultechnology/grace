@@ -24,7 +24,7 @@ if (container) {
   };
 
   const start = () => {
-    const runtime = createCompanionRuntime();
+    const runtime = createCompanionRuntime({ loadPersisted: true, enablePolling: true });
     void primeCompanion(runtime).then(
       (companion) => {
         root.render(

@@ -18,7 +18,8 @@ import {
   grantLines,
   type CompanionPairing,
 } from "../../gen/companion.ts";
-import { useActionFeedback, usePairingSelector } from "../useCompanion.ts";
+import { hashPhotoFile } from "../companionTypes.ts";
+import { useAboutHerState, useActionFeedback, usePairingSelector } from "../useCompanion.ts";
 
 const selectPairing = (pairing: CompanionPairing) => pairing;
 
@@ -53,10 +54,12 @@ function pairingTitle(pairing: CompanionPairing): string {
 function PairingNotificationsStep({
   pairing,
   onDone,
+  busy,
   run,
 }: {
   readonly pairing: CompanionPairing;
   readonly onDone: () => void;
+  readonly busy: boolean;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
   const [callsHerWord, setCallsHerWord] = useState("");
@@ -93,9 +96,11 @@ function PairingNotificationsStep({
         <Button
           variant="prominent"
           size="md"
+          loading={busy}
+          disabled={busy}
           className="min-h-12 rounded-full text-control font-bold"
           onClick={() =>
-            void run((shell) => shell.finishPairingNotifications(true, callsHerWord)).then((exit) => {
+            void run((shell) => shell.requestAndFinishPairingNotifications(callsHerWord)).then((exit) => {
               if (Exit.isSuccess(exit)) onDone();
             })
           }
@@ -106,6 +111,7 @@ function PairingNotificationsStep({
         <Button
           variant="outline"
           size="md"
+          disabled={busy}
           className="min-h-12 rounded-full"
           onClick={() =>
             void run((shell) => shell.skipPairingNotifications(callsHerWord)).then((exit) => {
@@ -128,16 +134,25 @@ export function PairingFlow({
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const pairing = usePairingSelector(selectPairing);
-  const { error, run } = useActionFeedback();
+  const aboutHer = useAboutHerState();
+  const { error, busy, run } = useActionFeedback();
   const [inviteCode, setInviteCode] = useState("");
   const [photoHash, setPhotoHash] = useState("");
+  const [photoFileName, setPhotoFileName] = useState("");
 
   if (!open) return null;
 
   const grants = grantLines(pairing.shownGrants).map((line) => personalizeGrantLine(line, pairing.firstName));
+  const telHref = aboutHer.phoneNumber.trim() !== "" ? `tel:${aboutHer.phoneNumber.trim()}` : "tel:";
 
   const cancelBtn = (
-    <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.cancelPairing())}>
+    <Button
+      variant="outline"
+      size="md"
+      disabled={busy}
+      className="min-h-12 rounded-full"
+      onClick={() => void run((shell) => shell.cancelPairing())}
+    >
       Cancel
     </Button>
   );
@@ -165,7 +180,8 @@ export function PairingFlow({
               <Button
                 variant="prominent"
                 size="md"
-                disabled={inviteCode.trim() === ""}
+                loading={busy}
+                disabled={busy || inviteCode.trim() === ""}
                 className="min-h-12 rounded-full text-control font-bold"
                 onClick={() => void run((shell) => shell.openInvite(inviteCode))}
               >
@@ -190,6 +206,8 @@ export function PairingFlow({
               <Button
                 variant="prominent"
                 size="md"
+                loading={busy}
+                disabled={busy}
                 className="min-h-12 rounded-full text-control font-bold"
                 onClick={() => void run((shell) => shell.joinCircle())}
               >
@@ -206,27 +224,43 @@ export function PairingFlow({
               {pairing.firstName} sees your face when she approves your phone.
             </p>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pairing-photo-hash">Calling photo</Label>
+              <Label htmlFor="pairing-photo-file">Calling photo</Label>
               <Input
-                id="pairing-photo-hash"
-                placeholder="Choose a photo"
-                value={photoHash}
-                onChange={(event) => setPhotoHash(event.currentTarget.value)}
-                className="h-12 text-detail"
+                id="pairing-photo-file"
+                type="file"
+                accept="image/*"
+                capture="user"
+                className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (!file) return;
+                  setPhotoFileName(file.name);
+                  setPhotoHash(hashPhotoFile(file));
+                }}
               />
+              {photoFileName ? (
+                <span className="text-detail text-muted-foreground">Selected: {photoFileName}</span>
+              ) : null}
             </div>
             <DialogActions>
               <Button
                 variant="prominent"
                 size="md"
-                disabled={photoHash.trim() === ""}
+                loading={busy}
+                disabled={busy || photoHash.trim() === ""}
                 className="min-h-12 rounded-full text-control font-bold"
                 onClick={() => void run((shell) => shell.storeCallingPhoto(photoHash))}
               >
                 <Camera aria-hidden size={18} />
                 Save photo
               </Button>
-              <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => void run((shell) => shell.skipPairingPhoto())}>
+              <Button
+                variant="outline"
+                size="md"
+                disabled={busy}
+                className="min-h-12 rounded-full"
+                onClick={() => void run((shell) => shell.skipPairingPhoto())}
+              >
                 Later
               </Button>
               {cancelBtn}
@@ -247,14 +281,18 @@ export function PairingFlow({
           <div className="flex flex-col gap-3">
             <p className="m-0 text-detail text-muted-foreground">You can call her phone or ask her tablet once more.</p>
             <DialogActions>
-              <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={() => onOpenChange(false)}>
+              <a
+                href={telHref}
+                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-border bg-card px-5 text-control font-bold text-foreground no-underline"
+              >
                 <Phone aria-hidden size={18} />
                 Call her phone
-              </Button>
+              </a>
               <Button
                 variant="prominent"
                 size="md"
-                disabled={!canAskAgain(pairing, "CaregiverTap")}
+                loading={busy}
+                disabled={busy || !canAskAgain(pairing, "CaregiverTap")}
                 className="min-h-12 rounded-full text-control font-bold"
                 onClick={() => void run((shell) => shell.askAgainToJoin())}
               >
@@ -263,6 +301,7 @@ export function PairingFlow({
               <Button
                 variant="outline"
                 size="md"
+                disabled={busy}
                 className="min-h-12 rounded-full"
                 onClick={() =>
                   void run((shell) => shell.cancelPairing()).then((exit) => {
@@ -277,7 +316,12 @@ export function PairingFlow({
         ) : null}
 
         {pairing.stage === "NotificationsStep" ? (
-          <PairingNotificationsStep pairing={pairing} onDone={() => onOpenChange(false)} run={run} />
+          <PairingNotificationsStep
+            pairing={pairing}
+            busy={busy}
+            onDone={() => onOpenChange(false)}
+            run={run}
+          />
         ) : null}
 
         {pairing.stage === "Paired" ? (

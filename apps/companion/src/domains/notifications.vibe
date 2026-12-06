@@ -18,15 +18,23 @@ import {
   type Machine as CareCircleMachine,
 } from "../../gen/shared__careCircle.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
+import type { CompanionNotificationPrefs } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { recordNotificationsReceipt } from "../receipts.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
 import { bridgeCall, ensureAllowed } from "./session.vibe"
+
+export service NotificationPrefsStore {
+  static readonly key = "@repo/companion/NotificationPrefsStore"
+  readonly store: ReactiveStore<CompanionNotificationPrefs>
+}
 
 export function makeNotificationActions(
   bridge: CompanionNativeBridge,
   notifications: NotificationsMachine.Shape,
   circle: CareCircleMachine.Shape,
+  notifPrefsStore: ReactiveStore<CompanionNotificationPrefs>,
   enclave: EnclaveClient.Shape,
 ) {
   return {
@@ -38,6 +46,19 @@ export function makeNotificationActions(
       const set = try bridgeCall("GraceAlerts", () => bridge.alerts.setQuietHours({ active: quiet }))
       try ensureAllowed(set.active === quiet, "Quiet hours couldn't be changed on this device.")
       try notifications.send({ type: "setQuietHours", quiet }, sentBy("CompanionUser"))
+    },
+    effect setQuietHoursWindow(quietFrom: string, quietTo: string) {
+      const fromTrimmed = quietFrom.trim()
+      const toTrimmed = quietTo.trim()
+      try ensureAllowed(fromTrimmed !== "" && toTrimmed !== "", "Choose both start and end times for quiet hours.")
+      try enclave.syncNotifications({ action: "setQuietHoursWindow", quietFrom: fromTrimmed, quietTo: toTrimmed })
+      try sync(() =>
+        notifPrefsStore.update((prev) => ({
+          ...prev,
+          quietFrom: fromTrimmed,
+          quietTo: toTrimmed,
+        })),
+      )
     },
     effect setMissedReminders(on: boolean) {
       try ensureAllowed(

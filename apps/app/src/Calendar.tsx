@@ -6,13 +6,38 @@ import { useMemo, useState } from "react";
 import type { Accounts, Event as AccountEvent } from "../gen/app__accounts.ts";
 import type { Calendar as Entry, EntryDetails, GettingThere, Recurrence } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, connectBanner, dayRows, openSelected, overlaps, rowTag, tabletKey, upcoming } from "../gen/app__calendars.ts";
-import { type Event as CalendarEvent, type FormPicker, keepsRepetition, selectedOccurrence, shownPicker } from "../gen/app__calendarView.ts";
+import { type Event as CalendarEvent, type FormPicker, keepsRepetition, openBillOffered, selectedOccurrence, shownPicker } from "../gen/app__calendarView.ts";
 import type { Pending } from "../gen/app__proposal.ts";
 import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
 import { adding, CalendarNews, dayOf, editingPlan, hour, instant, midnight, minutesOf, navigation, shownDays, timeLabel } from "./calendar.vibe";
 import { calendarGrid, emptyMonth, emptyWeek, formatLongDate, formatRelative, shortDay, shortMonthDay } from "./calendarDisplay.ts";
 import { createDayStarts } from "./calendarWindow.vibe";
-import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
+import { primaryHelperNameOf } from "./carePlatform.vibe";
+import { Handoffs } from "./handoffs.vibe";
+import { site } from "./origin.ts";
+import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useCarePlatformActions, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
+
+const GETTING_THERE_STORAGE_KEY = "grace.calendar.gettingThere";
+
+function isGettingThere(value: unknown): value is GettingThere {
+  return value === "NotChosen" || value === "CarService" || value === "FamilyDrives" || value === "OnMyOwn";
+}
+
+function loadGettingThereChoices(): Readonly<Record<string, GettingThere>> {
+  try {
+    const raw = localStorage.getItem(GETTING_THERE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const loaded: Record<string, GettingThere> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (isGettingThere(value)) loaded[key] = value;
+    }
+    return loaded;
+  } catch {
+    return {};
+  }
+}
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 
@@ -29,7 +54,7 @@ const lead = (minutes: number) => minutes === 24 * 60 ? "day" : minutes % (24 * 
 const leadLabel = (leadTime: number) => reminders.find(([, at]) => at === leadTime)?.[0] ?? (leadTime === 0 ? "When it starts" : `${lead(Math.round(leadTime / 60_000))} before`);
 const reminderLine = (d: EntryDetails) => (!d.reminderEnabled ? "No reminder" : d.leadTime === 0 ? "Reminder when it starts" : `Reminder ${lead(Math.round(d.leadTime / 60_000))} before`);
 const withKept = (offered: number[], kept: number[]) => [...new Set([...offered, ...kept])].sort((x, y) => x - y);
-const span = (d: EntryDetails) => `${timeLabel(d.startAt)} to ${timeLabel(d.endAt)}`;
+const span = (d: EntryDetails) => (d.allDay ? "All day" : `${timeLabel(d.startAt)} to ${timeLabel(d.endAt)}`);
 
 const offer = (box: CalendarInstance, event: CalendarEvent) => (box.can(event) ? () => void box.send(event) : undefined);
 
@@ -89,9 +114,23 @@ type ShownProps = Covered & {
 };
 
 function Shown({ registry, canAccount, sendAccount, pending, views, now, ...props }: ShownProps) {
+  const runtime = useRuntime();
   const { workspace, can, send, guide: graceGuide } = useWorkspace();
   const care = useCarePlatform();
-  const [gettingChoice, setGettingChoice] = useState<Readonly<Record<string, GettingThere>>>({});
+  const careActions = useCarePlatformActions();
+  const [gettingChoice, setGettingChoice] = useState<Readonly<Record<string, GettingThere>>>(loadGettingThereChoices);
+  const helperName = primaryHelperNameOf(care.circle);
+  const chooseGettingThere = (occurrenceId: string, next: GettingThere) => {
+    setGettingChoice((prev) => {
+      const updated = { ...prev, [occurrenceId]: next };
+      try {
+        localStorage.setItem(GETTING_THERE_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        return updated;
+      }
+      return updated;
+    });
+  };
   const recoveredDrafts = useRecoveredCalendarDrafts();
   const note = useCalendarNote();
   const actions = useCalendarActions();
@@ -115,7 +154,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
       id: `${r.key}/${r.identity.occurrenceId}`,
       title: r.details.title,
       dayLabel: shortDay(dayOf(r.details.startAt), today),
-      startLabel: timeLabel(r.details.startAt),
+      startLabel: r.details.allDay ? "All day" : timeLabel(r.details.startAt),
       who: r.details.participant || undefined,
       where: r.details.location || undefined,
       important: r.details.important,
@@ -159,9 +198,25 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     const needsRide = chosenWay === "NotChosen" || chosenWay === "CarService";
     const gettingOptions: readonly { value: GettingThere; label: string }[] = [
       { value: "CarService", label: "Car service" },
-      { value: "FamilyDrives", label: "Susan drives" },
+      { value: "FamilyDrives", label: `${helperName} drives` },
       { value: "OnMyOwn", label: "I’ll get there myself" },
     ];
+    const baseDeleteDescription = d.recurrence === "Once"
+      ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.`
+      : `It repeats ${repeats[d.recurrence].toLowerCase()}.`;
+    const deleteDescription = linkedRide
+      ? `${baseDeleteDescription} You also have a ride booked for this appointment — cancel it in Rides separately if you no longer need it.`
+      : baseDeleteDescription;
+    const goToRides = can({ type: "visit", destination: "Rides" }) ? () => {
+      const offsetMin = Math.round((d.startAt - now) / 60_000);
+      const whenMin = care.rides.clock + Math.max(20, offsetMin);
+      void careActions.run((c) => c.setRideBookingDraft({
+        destination: d.location || d.title,
+        calendarRef: id,
+        purpose: "MedicalAppointment",
+        whenMin,
+      })).then(() => send({ type: "visit", destination: "Rides" }));
+    } : undefined;
     return (
       <>
         <CalendarApp {...emptyBrowsing} {...closeProps} view="detail" onBack={offer(open, { type: "backToCalendar" })}
@@ -177,21 +232,27 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
                 </div>
                 {!linkedRide ? (
                   <>
-                    <div className="flex flex-wrap gap-2.5">
-                      {gettingOptions.map((opt) => (
-                        <Button
-                          key={opt.value}
-                          variant={chosenWay === opt.value ? "prominent" : "tinted"}
-                          size="compact"
-                          onClick={() => setGettingChoice((prev) => ({ ...prev, [id]: opt.value }))}
-                        >
-                          {opt.label}
-                        </Button>
-                      ))}
+                    <div className="flex flex-wrap gap-2.5" role="radiogroup" aria-label="Getting there">
+                      {gettingOptions.map((opt) => {
+                        const selected = chosenWay === opt.value;
+                        return (
+                          <Button
+                            key={opt.value}
+                            role="radio"
+                            aria-checked={selected}
+                            variant="tinted"
+                            size="pill"
+                            className={selected ? "ring-2 ring-primary" : undefined}
+                            onClick={() => chooseGettingThere(id, opt.value)}
+                          >
+                            {opt.label}
+                          </Button>
+                        );
+                      })}
                     </div>
                     {needsRide ? (
                       <div>
-                        <Button variant="prominent" size="compact" onClick={fire({ type: "visit", destination: "Rides" })}>
+                        <Button variant="prominent" size="pill" onClick={goToRides}>
                           <Car size={20} aria-hidden />
                           Get a ride
                         </Button>
@@ -203,9 +264,12 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
             ) : undefined,
             notice: entry.storageError === "ChangedElsewhere" ? `${calendarName} has a newer version of this appointment, so the tablet didn’t change it. This is how it is now.` : undefined,
             onEdit: actions && editingPlan(open.state, id) ? () => actions.edit(open.key, id) : undefined, onDelete: offer(open, { type: "requestDeletion" }),
+            bill: openBillOffered(open.state)
+              ? { company: d.title, site: site(entry.identity.billOrigin), onOpen: () => void runtime.runPromise(Effect.flatMap(Handoffs, (h) => h.openFromCalendar(open.state))) }
+              : undefined,
           }} />
         <CalendarDeleteDialog open={deletion !== "NoDeletion"} title={`Delete ${d.title}?`}
-          description={d.recurrence === "Once" ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.` : `It repeats ${repeats[d.recurrence].toLowerCase()}.`}
+          description={deleteDescription}
           repeating={d.recurrence !== "Once"} pending={deletion === "DeletionPending"}
           error={deletion === "DeletionFailed" ? "This wasn’t deleted. Choose again to try again." : undefined}
           onOpenChange={(opened) => { if (!opened) offer(open, { type: "keepOccurrence" })?.(); }}
@@ -326,7 +390,9 @@ function Form({ box, entry, today, closeProps, uncertain }: {
   const startOn = (day: number, minute: number) => {
     if (dayOf(d.startAt) === day && minutesOf(d.startAt) === minute) return d.startAt;
     if (committedStartAt !== undefined && dayOf(committedStartAt) === day && minutesOf(committedStartAt) === minute) return committedStartAt;
-    return instant(day, minute);
+    const candidate = instant(day, minute);
+    if (minutesOf(candidate) === minute) return candidate;
+    return instant(day, minute + 60);
   };
 
   const dayChoices = useMemo(() => {

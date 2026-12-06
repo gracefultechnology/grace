@@ -1,18 +1,89 @@
-// spec/app/setup.md, "Sign-in verification codes are secret and leave only to verify sign-in"
-import { declassifyToAuthVerify, type SecretSignInCode } from "../gen/app__setup.effect.vibe"
+// spec/app/setup.md, "Sign-in verification codes are secret and leave only to verify sign-in"; spec/app/setup.md, "Membership redemption codes and device authorization codes are secret"
+import { normalizeSubscriptionCode } from "@elizaos/cloud"
+import {
+  declassifyDeviceAuthPresent,
+  declassifyRedemptionCodeEntered,
+  declassifyToAuthVerify,
+  declassifyToDeviceCallback,
+  declassifyToRedemption,
+  graceAccountVerifySignInCodeCall,
+  type SecretDeviceAuthCode,
+  type SecretRedemptionCode,
+  type SecretSignInCode,
+} from "../gen/app__setup.effect.vibe"
+import type { AccountBridge } from "./accountPlugin.ts"
+import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
+import { hostFetch, randomUuid } from "./platformFetch.ts"
 
-export function sendBrowserCodeVerify<R>(
-  send: (body: Record<string, string>) => R,
-  address: Record<string, string>,
-  code: SecretSignInCode,
-): R {
-  return send({ ...address, code: declassifyToAuthVerify(code) })
+const deviceCodePattern = /^[a-f0-9]{64}$/
+const VerifyBody = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String))
+
+function authPostInit(signal: AbortSignal): Omit<RequestInit, "body"> {
+  return {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    redirect: "error",
+    signal,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+  }
 }
 
-export function sendTabletCodeVerify<R>(
-  verify: (payload: { readonly address: string; readonly code: string }) => R,
+export effect function sendBrowserCodeVerify(
+  apiOrigin: string,
+  provider: "email" | "sms",
+  address: Record<string, string>,
+  code: SecretSignInCode,
+): Response!unknown {
+  const body = try Effect.orDie(Schema.encodeEffect(VerifyBody)({ ...address, code: declassifyToAuthVerify(code) }))
+  return try timeout(tryPromise((signal) => hostFetch(`${apiOrigin}/api/auth/${provider}/verify`, {
+    ...authPostInit(signal),
+    body,
+  })), "10 seconds")
+}
+
+export effect function sendTabletCodeVerify(
+  plugin: AccountBridge,
   address: string,
   code: SecretSignInCode,
-): R {
-  return verify({ address, code: declassifyToAuthVerify(code) })
+): unknown!unknown {
+  const verify = plugin.verifySignInCode?.bind(plugin)
+  if (verify === undefined) return undefined
+  return try runNativeCall(
+    graceAccountVerifySignInCodeCall.instance,
+    nativePlatformFor(graceAccountVerifySignInCodeCall.instance),
+    () => tryPromise(() => verify({ address, code: declassifyToAuthVerify(code) })),
+  )
+}
+
+export effect function redeemBrowserMembershipCode(
+  apiOrigin: string,
+  expectedAccountId: string,
+  secretCode: SecretRedemptionCode,
+): (Response | undefined)!unknown {
+  if (!declassifyRedemptionCodeEntered(secretCode)) return undefined
+  const code = normalizeSubscriptionCode(declassifyToRedemption(secretCode))
+  if (code === null) return undefined
+  const idempotencyKey = try Effect.try(() => randomUuid())
+  return try timeout(tryPromise((signal) => hostFetch(`${apiOrigin}/api/v1/subscription/redeem`, {
+    ...authPostInit(signal),
+    body: JSON.stringify({ code, idempotencyKey, expectedAccountId }),
+  })), "10 seconds")
+}
+
+export effect function redeemTabletMembershipCode(
+  plugin: AccountBridge,
+  accountId: string,
+  secretCode: SecretRedemptionCode,
+): unknown!unknown {
+  if (!declassifyRedemptionCodeEntered(secretCode)) return undefined
+  const code = normalizeSubscriptionCode(declassifyToRedemption(secretCode))
+  const send = plugin.accountRequest?.bind(plugin)
+  if (code === null || send === undefined) return undefined
+  const idempotencyKey = try Effect.try(() => randomUuid())
+  return try timeout(tryPromise(() => send({ action: "redeem", accountId, code, idempotencyKey })), "10 seconds")
+}
+
+export function validDeviceCallbackCode(secretCode: SecretDeviceAuthCode): boolean {
+  return declassifyDeviceAuthPresent(secretCode) && deviceCodePattern.test(declassifyToDeviceCallback(secretCode))
 }

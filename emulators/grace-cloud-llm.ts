@@ -165,8 +165,39 @@ async function handleChatCompletions(
     jsonReply(req, res, 401, { error: "unauthorized" });
     return;
   }
+  const requestedAccountId = req.headers["x-eliza-account-id"]?.trim();
+  if (requestedAccountId && requestedAccountId !== session.accountId) {
+    jsonReply(req, res, 409, { error: "account_mismatch" });
+    return;
+  }
+  if (state.llmMode === "warming") {
+    jsonReply(
+      req,
+      res,
+      503,
+      { error: "warming", message: "Service is warming up" },
+      { "x-eliza-admission": "warming", "retry-after": "1" },
+    );
+    return;
+  }
+  if (state.llmMode === "allowance_exhausted") {
+    jsonReply(req, res, 402, { error: "allowance_exhausted", code: "allowance_exhausted" });
+    return;
+  }
   const body = asRecord(req.body) ?? {};
   const stream = asBoolean(body.stream) ?? false;
+  const idempotencyKey = !stream ? req.headers["idempotency-key"]?.trim() : undefined;
+  if (idempotencyKey && state.llmIdempotency[idempotencyKey]) {
+    const cached = state.llmIdempotency[idempotencyKey];
+    res.writeHead(cached.status, {
+      ...CORS_HEADERS,
+      ...requestCorsHeaders(req),
+      "content-type": cached.contentType,
+      "x-idempotent-replay": "true",
+    });
+    res.end(cached.body);
+    return;
+  }
   const metrics = summarizeMessages(body.messages);
   const callStart = Date.now();
   state.seq += 1;
@@ -180,6 +211,26 @@ async function handleChatCompletions(
     const reply = formatEmulatedReply(rawReply, body.response_format);
     const model = options.llmUpstream?.model ?? asString(body.model) ?? "qwen-3.8-27b";
     const id = `grace-chat-${String(state.seq)}`;
+    const corsHeaders = requestCorsHeaders(req);
+    if (idempotencyKey) {
+      const payload = JSON.stringify({
+        id,
+        object: "chat.completion",
+        created: Math.floor(callStart / 1000),
+        model,
+        choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: Math.max(1, (metrics.lastUserMessage || "hello").length),
+          completion_tokens: Math.max(1, reply.length),
+          total_tokens: Math.max(2, (metrics.lastUserMessage || "hello").length + reply.length),
+        },
+      });
+      state.llmIdempotency[idempotencyKey] = {
+        status: 200,
+        body: payload,
+        contentType: "application/json; charset=utf-8",
+      };
+    }
     await sendChatCompletionResponse(res, {
       id,
       model,
@@ -187,6 +238,7 @@ async function handleChatCompletions(
       created: Math.floor(callStart / 1000),
       stream,
       prompt: metrics.lastUserMessage || "hello",
+      extraHeaders: corsHeaders,
     });
     emitAudit(options, {
       callIndex,
@@ -311,10 +363,14 @@ async function handleChatCompletions(
 
   const rawText = await upstreamRes.text();
   const latencyMs = Math.max(0, Date.now() - callStart);
+  const contentType = upstreamRes.headers.get("content-type") ?? "application/json; charset=utf-8";
+  if (idempotencyKey) {
+    state.llmIdempotency[idempotencyKey] = { status: 200, body: rawText, contentType };
+  }
   res.writeHead(200, {
     ...CORS_HEADERS,
     ...requestCorsHeaders(req),
-    "content-type": upstreamRes.headers.get("content-type") ?? "application/json; charset=utf-8",
+    "content-type": contentType,
   });
   res.end(rawText);
   let parsed: Record<string, unknown> | undefined;
@@ -420,7 +476,9 @@ function handleDecisions(req: ParsedRequest, res: ServerResponse, state: GraceCl
       return id && label ? { id, label } : undefined;
     })
     .filter((item): item is { id: string; label: string } => item !== undefined);
-  const choice = chooseCandidate(goal, candidates, state.scriptedDecision);
+  const queuedDecision =
+    state.scriptedDecisions.length > 0 ? state.scriptedDecisions.shift() : state.scriptedDecision;
+  const choice = chooseCandidate(goal, candidates, queuedDecision);
   const winner = choice ?? "none";
   const probabilities: Record<string, number> = { none: winner === "none" ? 1 : 0 };
   for (const candidate of candidates) {
