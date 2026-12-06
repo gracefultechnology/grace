@@ -253,7 +253,7 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
   await act(() => userEvent.click(page.getByRole("button", { name: /Report a problem at home/ })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Water won’t stop" })));
   await expect.element(page.getByText("Safety steps")).toBeVisible();
-  await expect.element(page.getByText(/letting Susan know/i)).toBeVisible();
+  await expect.element(page.getByRole("status").filter({ hasText: /letting Susan know/i })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Find a plumber now" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Close" })).toBeVisible();
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) =>

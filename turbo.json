@@ -65,6 +65,18 @@
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
+    "//#test": {
+      "dependsOn": [
+        "//#gen",
+        "@repo/concierge#build"
+      ],
+      "outputs": [
+        ".cache/test-result-*.json"
+      ],
+      "env": [
+        "VIBESTACK_QUINT_EVALUATOR"
+      ]
+    },
     "@grace/cloud#build": {
       "dependsOn": ["//#gen", "^build"],
       "inputs": [

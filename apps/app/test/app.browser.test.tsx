@@ -25,6 +25,7 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { seededCareBoundary } from "./careFixtures.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -674,9 +675,10 @@ it('Ask for email help (spec/app/conversation.md, "A turn may start without her 
   }
 });
 
-it('Health questions and replies are screened on the tablet (spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries")', async () => {
+// spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
+it("Health questions and replies are screened on the tablet", async () => {
   const { agent, requests, answer, listeners } = deviceAgent();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary() }));
   await mount(runtime);
   const workspace = await runtime.runPromise(Workspaces);
   const state = () => runtime.runSync(workspace.get()).assistant.conversation;

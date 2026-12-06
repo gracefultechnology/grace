@@ -456,7 +456,7 @@ function RememberedSettingsPage() {
         </PageText>
         {website.requests?.clearing === "ClearFailed" ? (
           <Alert variant="destructive" icon={<CircleAlert />} className="flex items-center gap-4 text-body font-bold">
-            <span className="flex-1">Your browsing data wasn't cleared.</span>
+            <span className="flex-1">Your browsing data wasn’t cleared.</span>
             <Button variant="plain" size="compact-icon" aria-label="Close" onClick={() => { if (website.can({ type: "dismissClearFailed" })) void website.send({ type: "dismissClearFailed" }); }}>
               <X aria-hidden />
             </Button>
@@ -687,7 +687,7 @@ function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
         onClick={() => { if (website.can({ type: "requestClearBrowsingData" })) void website.send({ type: "requestClearBrowsingData" }); }} />
       {website.requests?.clearing === "ClearFailed" && (
         <Alert variant="destructive" icon={<CircleAlert />} className="mt-4 flex items-center gap-4 text-body font-bold">
-          <span className="flex-1">Your browsing data wasn't cleared.</span>
+          <span className="flex-1">Your browsing data wasn’t cleared.</span>
           <Button variant="plain" size="compact-icon" aria-label="Close" onClick={() => { if (website.can({ type: "dismissClearFailed" })) void website.send({ type: "dismissClearFailed" }); }}><X aria-hidden /></Button>
         </Alert>
       )}

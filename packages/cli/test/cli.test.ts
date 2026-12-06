@@ -4148,6 +4148,20 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       const liveOut = parseJson(liveRec.out()) as { readonly ok: boolean };
       expect(liveOut.ok).toBe(true);
 
+      const seedAuditRes = await fetch(`${startedLive.graceEnclave.origin}/api/product/enclave/audit`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${startedLive.defaultSessionToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          category: "Auth",
+          resultKind: "AllowAudit",
+          actionCode: "cli.emulate.verify",
+        }),
+      });
+      expect(seedAuditRes.status).toBe(201);
+
       const auditRec = createRecorder();
       expect(
         await runCli({
