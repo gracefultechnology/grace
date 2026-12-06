@@ -173,25 +173,10 @@ export effect function admitEnclaveRoute(method: string, pathname: string, actor
   throw new NoEnclaveRoute({ method, path: pathname })
 }
 
-const routeForEnclaveEvent = new Map<Event["type"], { readonly method: string; readonly path: string }>(
-  enclaveMutationRoutes.map((candidate) => [
-    candidate.endpoint.does,
-    { method: candidate.endpoint.method, path: candidate.endpoint.path },
-  ]),
-)
-
 export const enclaveMachineLayer = enclaveMachine()
 
 export effect function readEnclaveGateway() {
   return try (try Machine).get()
-}
-
-export effect function receiveEnclaveGateway(raw: unknown, actor: EnclaveHttpActor) {
-  const event = try decodeEvent(raw)
-  const target = routeForEnclaveEvent.get(event.type)
-  if (target === undefined) throw new NoEnclaveRoute({ method: "POST", path: event.type })
-  const { proof, receipts } = try admitEnclaveRoute(target.method, target.path, actor)
-  return { state: proof, receipts }
 }
 
 const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRouteHandler>([
@@ -204,7 +189,7 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [circleGetRoute.instance, ({ db, account }) => handleCircleGet(db, account)],
   [circlePostRoute.instance, ({ request, db, account }) => handleCirclePost(request, db, account)],
   [callingGetRoute.instance, ({ db, account }) => handleCallingGet(db, account)],
-  [callingPostRoute.instance, ({ request, db, account }) => handleCallingPost(request, db, account)],
+  [callingPostRoute.instance, ({ request, env, db, account }) => handleCallingPost(request, env, db, account)],
   [benefitsGetRoute.instance, ({ db, account }) => handleBenefitsGet(db, account)],
   [benefitsPostRoute.instance, ({ request, db, account }) => handleBenefitsPost(request, db, account)],
   [vaultEnvelopesGetRoute.instance, ({ db, account }) => handleVaultEnvelopesGet(db, account)],
@@ -212,7 +197,7 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [vaultRecoveryGetRoute.instance, ({ db, account }) => handleVaultRecoveryGet(db, account)],
   [vaultRecoveryPostRoute.instance, ({ request, db, account }) => handleVaultRecoveryPost(request, db, account)],
   [conciergeTasksGetRoute.instance, ({ db, account }) => handleConciergeTasksGet(db, account)],
-  [conciergeTasksPostRoute.instance, ({ request, db, account }) => handleConciergeTasksPost(request, db, account)],
+  [conciergeTasksPostRoute.instance, ({ request, env, db, account }) => handleConciergeTasksPost(request, env, db, account)],
   [conciergeVoiceGetRoute.instance, ({ db, account }) => handleConciergeVoiceGet(db, account)],
   [conciergeVoicePostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeVoicePost(request, env, db, account, deps)],
   [conciergeRidesGetRoute.instance, ({ db, account }) => handleConciergeRidesGet(db, account)],
@@ -226,7 +211,7 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [conciergeHomeServicesGetRoute.instance, ({ db, account }) => handleConciergeHomeServicesGet(db, account)],
   [conciergeHomeServicesPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeHomeServicesPost(request, env, db, account, deps)],
   [conciergeHumanDeskGetRoute.instance, ({ db, account }) => handleConciergeHumanDeskGet(db, account)],
-  [conciergeHumanDeskPostRoute.instance, ({ request, db, account }) => handleConciergeHumanDeskPost(request, db, account)],
+  [conciergeHumanDeskPostRoute.instance, ({ request, env, db, account }) => handleConciergeHumanDeskPost(request, env, db, account)],
   [documentsGetRoute.instance, ({ db, account }) => handleDocumentsGet(db, account)],
   [documentsPostRoute.instance, ({ request, db, account }) => handleDocumentsPost(request, db, account)],
   [documentsDeleteRoute.instance, ({ url, db, account }) => handleDocumentsDelete(url, db, account)],
@@ -244,24 +229,6 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [companionMediaPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("media", request, db, account)],
 ])
 
-effect function dispatchEnclaveRoute(
-  request: Request,
-  url: URL,
-  env: EnclaveEnv,
-  db: EnclaveDbClient,
-  session: EnclaveSession,
-  deps: EnclaveDependencies,
-) {
-  const entry = authenticatedEnclaveDispatchTable.get(enclaveRouteKey(request.method, url.pathname))
-  if (entry === undefined) return enclaveJson(404, { error: "not_found" })
-  if (entry.endpoint.does !== "") {
-    provide enclaveMachineLayer {
-      try admitEnclaveRoute(entry.endpoint.method, entry.endpoint.path, "SignedInSession")
-    }
-  }
-  return try entry.handler({ request, url, env, db, account: session.account, deps })
-}
-
 function logEnclaveFailure(route: string, error: string, operation: string, detail: string, status: number, clientError = error) {
   return Effect.as(
     Effect.logError(JSON.stringify({ event: "enclave_request_failed", route, error, operation, detail, status })),
@@ -269,24 +236,61 @@ function logEnclaveFailure(route: string, error: string, operation: string, deta
   )
 }
 
-function runEnclaveResponse<E>(route: string, run: () => Response!E): Promise<Response> {
-  return runPromise(
-    Effect.catchDefect(
-      effect {
-        return run() catch effect (err) => match (err) {
-          when PayloadTooLarge: enclaveJson(413, { error: "payload_too_large", maxBytes: err.maxBytes });
-          when SystemActorForbidden: enclaveJson(403, { error: "system_actor_forbidden", claimed: err.claimed });
-          when HouseholdShreddedError: enclaveJson(403, { error: "household_shredded", reason: "HdekNotActive", hdekStatus: err.hdekStatus });
-          when CallerMembershipDenied: enclaveJson(403, { error: "care_circle_membership_denied", reason: err.reason });
-          when InvalidRequestBody: enclaveJson(400, { error: "invalid_request", detail: err.detail });
-          when CryptoShredUnavailable: try logEnclaveFailure(route, "crypto_shred_unavailable", "crypto_shred_port", err.reason, 503);
-          when EnclaveDbError: try logEnclaveFailure(route, "enclave_database_error", err.operation, err.detail, 503);
-          default: try logEnclaveFailure(route, "enclave_transition_rejected", "typed_error", String(err), 403);
-        }
-      },
-      (defect) => logEnclaveFailure(route, "enclave_defect", "defect", String(defect), 503, "enclave_database_error"),
-    ),
+function handleEnclaveError<E>(route: string, run: () => Response!E): Response!never {
+  return Effect.catchDefect(
+    effect {
+      return run() catch effect (err) => match (err) {
+        when PayloadTooLarge: enclaveJson(413, { error: "payload_too_large", maxBytes: err.maxBytes });
+        when SystemActorForbidden: enclaveJson(403, { error: "system_actor_forbidden", claimed: err.claimed });
+        when HouseholdShreddedError: enclaveJson(403, { error: "household_shredded", reason: "HdekNotActive", hdekStatus: err.hdekStatus });
+        when CallerMembershipDenied: enclaveJson(403, { error: "care_circle_membership_denied", reason: err.reason });
+        when InvalidRequestBody: enclaveJson(400, { error: "invalid_request", detail: err.detail });
+        when CryptoShredUnavailable: try logEnclaveFailure(route, "crypto_shred_unavailable", "crypto_shred_port", err.reason, 503);
+        when EnclaveDbError: try logEnclaveFailure(route, "enclave_database_error", err.operation, err.detail, 503);
+        default: try logEnclaveFailure(route, "enclave_transition_rejected", "typed_error", String(err), 403);
+      }
+    },
+    (defect) => logEnclaveFailure(route, "enclave_defect", "defect", String(defect), 503, "enclave_database_error"),
   )
+}
+
+const emptyEnclaveReceipts: readonly Receipt<"cloud__enclave", string, string>[] = []
+
+export effect function handleEnclaveRequestWithGateway(
+  request: Request,
+  url: URL,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  session: EnclaveSession,
+  deps: EnclaveDependencies = {},
+) {
+  const route = enclaveRouteKey(request.method, url.pathname)
+  const entry = authenticatedEnclaveDispatchTable.get(route)
+  if (entry === undefined) {
+    return { response: enclaveJson(404, { error: "not_found" }), receipts: emptyEnclaveReceipts }
+  }
+  const response = try handleEnclaveError(route, () => entry.handler({ request, url, env, db, account: session.account, deps }))
+  if (entry.endpoint.does !== "" && response.status >= 200 && response.status < 300) {
+    const admitted = try admitEnclaveRoute(entry.endpoint.method, entry.endpoint.path, "SignedInSession")
+    return { response, receipts: admitted.receipts }
+  }
+  return { response, receipts: emptyEnclaveReceipts }
+}
+
+export effect function handleCarrierEnclaveWebhookWithGateway(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  householdId: string,
+) {
+  const { method, path } = carrierVoiceWebhookRoute.instance
+  const route = enclaveRouteKey(method, path)
+  const response = try handleEnclaveError(route, () => handleCarrierVoiceWebhook(request, env, db, householdId))
+  if (response.status >= 200 && response.status < 300) {
+    const admitted = try admitEnclaveRoute(method, path, "CarrierWebhook")
+    return { response, receipts: admitted.receipts }
+  }
+  return { response, receipts: emptyEnclaveReceipts }
 }
 
 export function handleEnclaveRequest(
@@ -297,7 +301,12 @@ export function handleEnclaveRequest(
   session: EnclaveSession,
   deps: EnclaveDependencies = {},
 ): Promise<Response> {
-  return runEnclaveResponse(enclaveRouteKey(request.method, url.pathname), () => dispatchEnclaveRoute(request, url, env, db, session, deps))
+  return runPromise(effect {
+    provide enclaveMachineLayer {
+      const outcome = try handleEnclaveRequestWithGateway(request, url, env, db, session, deps)
+      return outcome.response
+    }
+  })
 }
 
 export function handleCarrierEnclaveWebhook(
@@ -306,11 +315,10 @@ export function handleCarrierEnclaveWebhook(
   db: EnclaveDbClient,
   householdId: string,
 ): Promise<Response> {
-  const { method, path } = carrierVoiceWebhookRoute.instance
-  return runEnclaveResponse(enclaveRouteKey(method, path), () => effect {
+  return runPromise(effect {
     provide enclaveMachineLayer {
-      try admitEnclaveRoute(method, path, "CarrierWebhook")
+      const outcome = try handleCarrierEnclaveWebhookWithGateway(request, env, db, householdId)
+      return outcome.response
     }
-    return try handleCarrierVoiceWebhook(request, env, db, householdId)
   })
 }

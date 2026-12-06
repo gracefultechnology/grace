@@ -1,11 +1,19 @@
 // spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"
 import {
+  type BillDispatchReceipt,
   BillPayBoundaryBlocked,
   BillPayGuardrailService,
+  BillPayProvider,
   BillPayRejected,
+  type CheckbookCheckRequest,
+  type DrugLabelInfo,
+  DrugLookupProvider,
+  GroceryMerchantProvider,
   GroceryPhiBlocked,
   GroceryRejected,
   GroceryService,
+  type GrocerySubmissionReceipt,
+  type GroceryCartSubmitRequest,
   HomeServiceBoundaryBlocked,
   HomeServicesRejected,
   HomeServicesService,
@@ -14,7 +22,15 @@ import {
   MedicationNonSamdBlocked,
   MedicationsRejected,
   MedicationsService,
+  OutboundVoiceProvider,
+  type PlaceCandidate,
+  PlaceSearchProvider,
+  type PortalPaymentRequest,
   ProviderBoundaryError,
+  type RideCancelReceipt,
+  type RideDispatchReceipt,
+  RideDispatchProvider,
+  type RideDispatchRequest,
   RidePhiBlocked,
   RidePlanningRejected,
   RidePlanningService,
@@ -43,19 +59,19 @@ import {
   servicesGlance,
 } from "@repo/concierge"
 import { NonSamdRejected, ZoneTwoRejected, platformLive } from "@repo/platform"
-import { AuditLogRejected } from "@repo/shared"
+import { type ActorRole, AuditLogRejected, auditLogLive } from "@repo/shared"
 import {
-  billProviderObserver,
   billSender,
   conciergeHuman,
-  deskIdentityProvider,
   deskSender,
-  deskTicketRouter,
   grocerySender,
+  hasVerifiedSystemAuthority,
   homeServiceSender,
   medSender,
-  pharmacyObserver,
   rideSender,
+  verifiedBillProviderObserverSender,
+  verifiedDeskAuthority,
+  verifiedPharmacyObserverSender,
 } from "./callers.auth.vibe"
 import {
   type EnclaveDependencies,
@@ -66,7 +82,10 @@ import {
   withReadOnlyHousehold,
 } from "./enclaveRoutesShared.vibe"
 import {
+  type ConciergeBillPayBodySchema,
+  type ConciergeRidesBodySchema,
   type EnclaveDbClient,
+  type EnclaveDbQueryable,
   type EnclaveEnv,
   decodeConciergeBillPayBody,
   decodeConciergeGroceryBody,
@@ -76,9 +95,11 @@ import {
   decodeConciergeRidesBody,
 } from "./enclaveSchemas.ts"
 import {
+  type AuditPersistenceSink,
   appendPersistedAudit,
   createAuditPersistenceSink,
   loadConciergeVerticalState,
+  loadConciergeVoiceState,
   persistConciergeVerticalState,
   persistedAuditLogLayer,
   withHouseholdTransaction,
@@ -86,6 +107,393 @@ import {
 
 function verticalProvidersLayer(env: EnclaveEnv, deps: EnclaveDependencies) {
   return deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env)
+}
+
+function unexpectedVerticalProvider(provider: string, operation: string): ProviderBoundaryError {
+  return new ProviderBoundaryError({
+    provider,
+    operation,
+    reason: `Unexpected external provider call "${provider}.${operation}" inside database transaction`,
+  })
+}
+
+function makeUnexpectedVoiceProvider() {
+  return Layer.succeed(OutboundVoiceProvider, {
+    effect dialFromSharedPool() {
+      throw unexpectedVerticalProvider("OutboundVoiceProvider", "dialFromSharedPool")
+    },
+    effect playDisclosure() {
+      throw unexpectedVerticalProvider("OutboundVoiceProvider", "playDisclosure")
+    },
+    effect setHoldMonitor() {
+      throw unexpectedVerticalProvider("OutboundVoiceProvider", "setHoldMonitor")
+    },
+    effect bridgeConference() {
+      throw unexpectedVerticalProvider("OutboundVoiceProvider", "bridgeConference")
+    },
+    effect leaveVoicemail() {
+      throw unexpectedVerticalProvider("OutboundVoiceProvider", "leaveVoicemail")
+    },
+    effect hangup() {
+      throw unexpectedVerticalProvider("OutboundVoiceProvider", "hangup")
+    },
+  })
+}
+
+function makeReplayRideProvider(
+  dispatches: readonly RideDispatchReceipt[] = [],
+  cancellations: readonly RideCancelReceipt[] = [],
+) {
+  let dispatchIdx = 0
+  let cancelIdx = 0
+  return Layer.succeed(RideDispatchProvider, {
+    effect dispatchTrip() {
+      const next = dispatches[dispatchIdx]
+      dispatchIdx += 1
+      if (next === undefined) throw unexpectedVerticalProvider("RideDispatchProvider", "dispatchTrip")
+      return next
+    },
+    effect cancelTrip() {
+      const next = cancellations[cancelIdx]
+      cancelIdx += 1
+      if (next === undefined) throw unexpectedVerticalProvider("RideDispatchProvider", "cancelTrip")
+      return next
+    },
+  })
+}
+
+function makeReplayGroceryProvider(receipt?: GrocerySubmissionReceipt) {
+  return Layer.succeed(GroceryMerchantProvider, {
+    effect submitCart() {
+      if (receipt === undefined) throw unexpectedVerticalProvider("GroceryMerchantProvider", "submitCart")
+      return receipt
+    },
+  })
+}
+
+function makeReplayDrugProvider(label?: DrugLabelInfo) {
+  return Layer.succeed(DrugLookupProvider, {
+    effect lookupByRxcui() {
+      if (label === undefined) throw unexpectedVerticalProvider("DrugLookupProvider", "lookupByRxcui")
+      return label
+    },
+  })
+}
+
+function makeReplayBillPayProvider(opts: {
+  readonly portal?: BillDispatchReceipt
+  readonly checkbook?: BillDispatchReceipt
+  readonly rollingAvgCents?: number
+} = {}) {
+  return Layer.succeed(BillPayProvider, {
+    effect dispatchPortalPayment() {
+      if (opts.portal === undefined) throw unexpectedVerticalProvider("BillPayProvider", "dispatchPortalPayment")
+      return opts.portal
+    },
+    effect dispatchCheckbookCheck() {
+      if (opts.checkbook === undefined) throw unexpectedVerticalProvider("BillPayProvider", "dispatchCheckbookCheck")
+      return opts.checkbook
+    },
+    effect fetchRollingAverageCents() {
+      if (opts.rollingAvgCents === undefined) throw unexpectedVerticalProvider("BillPayProvider", "fetchRollingAverageCents")
+      return opts.rollingAvgCents
+    },
+  })
+}
+
+function makeReplayPlacesProvider(candidates?: readonly PlaceCandidate[]) {
+  return Layer.succeed(PlaceSearchProvider, {
+    effect searchCategory() {
+      if (candidates === undefined) throw unexpectedVerticalProvider("PlaceSearchProvider", "searchCategory")
+      return candidates
+    },
+  })
+}
+
+interface PreparedDeny {
+  readonly kind: "deny"
+  readonly status: number
+  readonly code: string
+  readonly payload: Record<string, unknown>
+}
+
+effect function denyPreparedOutcome(db: EnclaveDbClient, account: string, prepared: PreparedDeny) {
+  return try withHouseholdTransaction(db, account, (caller, tx) =>
+    auditedDeny(tx, caller.householdId, "Phi", prepared.code, "AuditEnclaveService", prepared.status, prepared.payload),
+  )
+}
+
+effect function denyExternalProviderError(db: EnclaveDbClient, account: string, scope: string, action: string, reason: string) {
+  return try withHouseholdTransaction(db, account, (caller, tx) =>
+    auditedDeny(tx, caller.householdId, "Phi", `concierge.${scope}.${action}.provider_error`, "AuditEnclaveService", 503, {
+      error: "concierge_provider_error",
+      reason,
+    }),
+  )
+}
+
+effect function denyVerticalRole(tx: EnclaveDbQueryable, householdId: string, scope: string, action: string) {
+  return try auditedDeny(tx, householdId, "Phi", `concierge.${scope}.${action}.role_denied`, "AuditEnclaveService", 403, {
+    error: `concierge_${scope}_denied`,
+    action,
+  })
+}
+
+effect function denyVerticalConflict(tx: EnclaveDbQueryable, householdId: string, scope: string, action: string) {
+  return try auditedDeny(tx, householdId, "Phi", `concierge.${scope}.${action}.state_conflict`, "AuditEnclaveService", 409, {
+    error: `concierge_${scope}_state_conflict`,
+  })
+}
+
+effect function commitGlancedVertical(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  actorRole: ActorRole,
+  vertical: "rides" | "grocery" | "home-services",
+  scope: string,
+  action: string,
+  state: unknown,
+  glance: unknown,
+  result?: unknown,
+) {
+  try persistConciergeVerticalState(tx, householdId, vertical, state)
+  const audit = try appendPersistedAudit(tx, householdId, {
+    category: "Phi",
+    resultKind: "AllowAudit",
+    actionCode: `concierge.${scope}.${action}`,
+    by: resolveAuditActor(actorRole) ?? "AuditEnclaveService",
+  })
+  return enclaveJson(200, {
+    householdId,
+    vertical,
+    action,
+    glance,
+    state,
+    ...(result === undefined ? {} : { result }),
+    auditSeq: audit.record.seq,
+  })
+}
+
+effect function mapRideError(tx: EnclaveDbQueryable, householdId: string, action: string, err: unknown) {
+  if (err instanceof RidePhiBlocked) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.rides.${action}.phi_blocked`, "AuditEnclaveService", 422, {
+      error: "concierge_rides_phi_blocked",
+      detail: err.detail,
+    })
+  }
+  if (err instanceof ProviderBoundaryError) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.rides.${action}.provider_error`, "AuditEnclaveService", 503, {
+      error: "concierge_provider_error",
+      reason: err.reason,
+    })
+  }
+  if (err instanceof RidePlanningRejected) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.rides.${action}.rejected`, "AuditEnclaveService", 403, {
+      error: "concierge_rides_rejected",
+      action,
+    })
+  }
+  throw err
+}
+
+effect function mapMedError(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  action: string,
+  err: unknown,
+  auditSink: AuditPersistenceSink,
+) {
+  if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+  if (err instanceof MedicationNonSamdBlocked) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.medications.${action}.non_samd_blocked`, "AuditEnclaveService", 422, {
+      error: "concierge_medications_non_samd_blocked",
+      action: err.action,
+      outcome: err.outcome,
+      target: err.target,
+      reason: err.reason,
+    })
+  }
+  if (err instanceof ProviderBoundaryError) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.medications.${action}.provider_error`, "AuditEnclaveService", 503, {
+      error: "concierge_provider_error",
+      reason: err.reason,
+    })
+  }
+  if (err instanceof MedicationsRejected || err instanceof NonSamdRejected || err instanceof AuditLogRejected) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.medications.${action}.rejected`, "AuditEnclaveService", 403, {
+      error: "concierge_medications_rejected",
+      action,
+    })
+  }
+  throw err
+}
+
+effect function mapBillPayError(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  action: string,
+  err: unknown,
+  auditSink: AuditPersistenceSink,
+) {
+  if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+  if (err instanceof BillPayBoundaryBlocked) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.bill_pay.${action}.boundary_blocked`, "AuditEnclaveService", 422, {
+      error: "concierge_bill_pay_boundary_blocked",
+      decision: err.decision,
+      detail: err.detail,
+    })
+  }
+  if (err instanceof ProviderBoundaryError) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.bill_pay.${action}.provider_error`, "AuditEnclaveService", 503, {
+      error: "concierge_provider_error",
+      reason: err.reason,
+    })
+  }
+  if (err instanceof BillPayRejected || err instanceof ZoneTwoRejected || err instanceof AuditLogRejected) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.bill_pay.${action}.rejected`, "AuditEnclaveService", 403, {
+      error: "concierge_bill_pay_rejected",
+      action,
+    })
+  }
+  throw err
+}
+
+effect function mapHomeServiceError(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  action: string,
+  err: unknown,
+  auditSink: AuditPersistenceSink,
+) {
+  if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+  if (err instanceof HomeServiceBoundaryBlocked) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.home_services.${action}.boundary_blocked`, "AuditEnclaveService", 422, {
+      error: "concierge_home_services_boundary_blocked",
+      reason: err.reason,
+      detail: err.detail,
+    })
+  }
+  if (err instanceof ProviderBoundaryError) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.home_services.${action}.provider_error`, "AuditEnclaveService", 503, {
+      error: "concierge_provider_error",
+      reason: err.reason,
+    })
+  }
+  if (err instanceof HomeServicesRejected || err instanceof ZoneTwoRejected) {
+    return try auditedDeny(tx, householdId, "Phi", `concierge.home_services.${action}.rejected`, "AuditEnclaveService", 403, {
+      error: "concierge_home_services_rejected",
+      action,
+    })
+  }
+  throw err
+}
+
+effect function runExternalProviderCall<A>(
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+  run: () => A!ProviderBoundaryError!(RideDispatchProvider | GroceryMerchantProvider | DrugLookupProvider | BillPayProvider | PlaceSearchProvider),
+) {
+  return (effect {
+    provide verticalProvidersLayer(env, deps) {
+      return { ok: true as const, value: try run() }
+    }
+  }) catch (err) => ({ ok: false as const, error: err })
+}
+
+effect function executePreparedExternal<T extends PreparedDeny | { readonly kind: "external" }, A>(
+  db: EnclaveDbClient,
+  account: string,
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+  scope: string,
+  action: string,
+  prepared: T,
+  run: (plan: Extract<T, { readonly kind: "external" }>) => A!ProviderBoundaryError!(RideDispatchProvider | GroceryMerchantProvider | DrugLookupProvider | BillPayProvider | PlaceSearchProvider),
+) {
+  if (prepared.kind === "deny") {
+    return { ok: false as const, response: try denyPreparedOutcome(db, account, prepared) }
+  }
+  const plan = prepared as Extract<T, { readonly kind: "external" }>
+  const externalOutcome = try runExternalProviderCall(env, deps, () => run(plan))
+  if (!externalOutcome.ok) {
+    return {
+      ok: false as const,
+      response: try denyExternalProviderError(db, account, scope, action, externalOutcome.error.reason),
+    }
+  }
+  return { ok: true as const, plan, value: externalOutcome.value }
+}
+
+effect function loadHomeServicesContext(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  candidates?: readonly PlaceCandidate[],
+) {
+  const current = try loadConciergeVerticalState(tx, householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
+  const persistedVoice = try loadConciergeVoiceState(tx, householdId)
+  const auditSink = createAuditPersistenceSink()
+  const fullDeps = makeHomeServicesLayer(tx, householdId, persistedVoice.state, auditSink, candidates)
+  return { current, auditSink, fullDeps }
+}
+
+effect function loadMedicationsContext(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  label?: DrugLabelInfo,
+) {
+  const current = try loadConciergeVerticalState(tx, householdId, "medications", medicationsInitial, decodeMedicationsState)
+  const auditSink = createAuditPersistenceSink()
+  const baseLayer = makeMedicationsLayer(tx, householdId, auditSink, label)
+  return { current, auditSink, baseLayer }
+}
+
+function makeHomeServicesLayer(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  voiceState: Awaited<ReturnType<typeof loadConciergeVoiceState>> extends never ? never : Parameters<typeof outboundVoicePoolLive>[0],
+  auditSink: AuditPersistenceSink,
+  candidates?: readonly PlaceCandidate[],
+) {
+  const baseLayer = Layer.mergeAll(
+    makeReplayPlacesProvider(candidates),
+    makeUnexpectedVoiceProvider(),
+    platformLive(),
+    persistedAuditLogLayer(tx, householdId, auditSink),
+  )
+  return Layer.provideMerge(outboundVoicePoolLive(voiceState), baseLayer)
+}
+
+function makeMedicationsLayer(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  auditSink: AuditPersistenceSink,
+  label?: DrugLabelInfo,
+) {
+  return Layer.mergeAll(
+    makeReplayDrugProvider(label),
+    platformLive(),
+    persistedAuditLogLayer(tx, householdId, auditSink),
+  )
+}
+
+function buildEvaluateBillInput(
+  householdId: string,
+  body: Extract<typeof ConciergeBillPayBodySchema.Type, { readonly action: "evaluateBill" }>,
+  by: NonNullable<ReturnType<typeof billSender>>,
+  forceNoPlaid = false,
+) {
+  return {
+    householdId,
+    payeeRef: body.payeeRef,
+    amountCents: body.amountCents,
+    ...(body.rollingAvgCents === undefined ? {} : { rollingAvgCents: body.rollingAvgCents }),
+    ...(forceNoPlaid ? { usePlaidRollingAvg: false } : body.usePlaidRollingAvg === undefined ? {} : { usePlaidRollingAvg: body.usePlaidRollingAvg }),
+    payeeVerified: body.payeeVerified,
+    portalSupported: body.portalSupported,
+    preferDigitalCheck: body.preferDigitalCheck,
+    fundingTokenRef: body.fundingTokenRef,
+    by,
+  }
 }
 
 export effect function handleConciergeRidesGet(db: EnclaveDbClient, account: string) {
@@ -105,6 +513,158 @@ export effect function handleConciergeRidesGet(db: EnclaveDbClient, account: str
   })
 }
 
+effect function cancelOrphanedTrips(
+  tripRefs: readonly string[],
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+) {
+  if (tripRefs.length === 0) return
+  provide verticalProvidersLayer(env, deps) {
+    const provider = try RideDispatchProvider
+    for (const ref of tripRefs) {
+      provider.cancelTrip(ref) catch effect (err) => {
+        try Effect.logWarning(JSON.stringify({ event: "ride_orphan_cancel_failed", tripRef: ref, reason: err.reason }))
+      }
+    }
+  }
+}
+
+effect function handleConciergeRidesExternalPost(
+  body: Extract<typeof ConciergeRidesBodySchema.Type, { readonly action: "bookRide" | "cancelRide" }>,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const by = rideSender(caller)
+    if (by === undefined) {
+      const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+        error: "concierge_rides_denied",
+        action: body.action,
+      })
+      return { kind: "responded" as const, response }
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const snapshot = JSON.stringify(current)
+    const dispatches: RideDispatchRequest[] = []
+    const cancels: string[] = []
+    const captureLayer = Layer.succeed(RideDispatchProvider, {
+      effect dispatchTrip(req) {
+        dispatches.push(req)
+        return {
+          tripRef: `dry-run-${String(dispatches.length)}`,
+          provider: req.provider,
+          pickupTimeMin: req.pickupTimeMin,
+          mobilityClass: req.mobilityClass,
+        }
+      },
+      effect cancelTrip(tripRef) {
+        cancels.push(tripRef)
+        return { tripRef, cancelled: true as const }
+      },
+    })
+    provide Layer.provideMerge(ridePlanningLive(current), captureLayer) {
+      const rides = try RidePlanningService
+      return effect {
+        if (body.action === "bookRide") {
+          try rides.bookRide(body.id, by)
+        } else {
+          try rides.cancelRide(body.id, by)
+        }
+        return { kind: "external" as const, snapshot, dispatches, cancels }
+      } catch effect (err) => {
+        if (err instanceof ProviderBoundaryError) {
+          return { kind: "responded" as const, response: enclaveJson(503, { error: "concierge_provider_error", reason: err.reason }) }
+        }
+        if (err instanceof RidePlanningRejected) {
+          return { kind: "responded" as const, response: enclaveJson(403, { error: "concierge_rides_rejected", action: body.action }) }
+        }
+        throw err
+      }
+    }
+  })
+  if (prepared.kind === "responded") {
+    if (prepared.response.status >= 400 && prepared.response.status !== 403) {
+      return prepared.response
+    }
+    if (prepared.response.status === 403) {
+      return try withHouseholdTransaction(db, account, (caller, tx) =>
+        auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.rejected`, "AuditEnclaveService", 403, {
+          error: "concierge_rides_rejected",
+          action: body.action,
+        }),
+      )
+    }
+    return prepared.response
+  }
+
+  const externalOutcome = (effect {
+    provide verticalProvidersLayer(env, deps) {
+      const provider = try RideDispatchProvider
+      const dispatchReceipts: RideDispatchReceipt[] = []
+      for (const req of prepared.dispatches) {
+        const receipt = provider.dispatchTrip(req) catch effect (err) => {
+          for (const prior of dispatchReceipts) {
+            provider.cancelTrip(prior.tripRef) catch effect (cancelErr) => {
+              try Effect.logWarning(JSON.stringify({ event: "ride_partial_cancel_failed", tripRef: prior.tripRef, reason: cancelErr.reason }))
+            }
+          }
+          throw err
+        }
+        dispatchReceipts.push(receipt)
+      }
+      const cancelReceipts: RideCancelReceipt[] = []
+      for (const ref of prepared.cancels) {
+        cancelReceipts.push(try provider.cancelTrip(ref))
+      }
+      return { ok: true as const, dispatchReceipts, cancelReceipts }
+    }
+  }) catch (err) => ({ ok: false as const, error: err })
+
+  if (!externalOutcome.ok) {
+    return try denyExternalProviderError(db, account, "rides", body.action, externalOutcome.error.reason)
+  }
+
+  const dispatchedRefs = externalOutcome.dispatchReceipts.map((r) => r.tripRef)
+  const committed = (withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const by = rideSender(caller)
+    if (by === undefined) {
+      return try denyVerticalRole(tx, caller.householdId, "rides", body.action)
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    if (JSON.stringify(current) !== prepared.snapshot) {
+      return try denyVerticalConflict(tx, caller.householdId, "rides", body.action)
+    }
+    const replayLayer = makeReplayRideProvider(externalOutcome.dispatchReceipts, externalOutcome.cancelReceipts)
+    provide Layer.provideMerge(ridePlanningLive(current), replayLayer) {
+      const rides = try RidePlanningService
+      return effect {
+        let result: unknown
+        const next = body.action === "bookRide"
+          ? do {
+              const booked = try rides.bookRide(body.id, by)
+              result = { receipt: booked.receipt, ...(booked.homeReceipt === undefined ? {} : { homeReceipt: booked.homeReceipt }) }
+              booked.state
+            }
+          : do {
+              const cancelled = try rides.cancelRide(body.id, by)
+              result = { cancelled: cancelled.cancelled }
+              cancelled.state
+            }
+        return try commitGlancedVertical(tx, caller.householdId, caller.actorRole, "rides", "rides", body.action, next, rideGlance(next), result)
+      } catch effect (err) => try mapRideError(tx, caller.householdId, body.action, err)
+    }
+  })) catch effect (err) => {
+    try cancelOrphanedTrips(dispatchedRefs, env, deps)
+    throw err
+  }
+  if (committed.status >= 400 && dispatchedRefs.length > 0) {
+    try cancelOrphanedTrips(dispatchedRefs, env, deps)
+  }
+  return committed
+}
+
 export effect function handleConciergeRidesPost(
   request: Request,
   env: EnclaveEnv,
@@ -113,6 +673,11 @@ export effect function handleConciergeRidesPost(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeConciergeRidesBody)
+
+  if (body.action === "bookRide" || body.action === "cancelRide") {
+    return try handleConciergeRidesExternalPost(body, env, db, account, deps)
+  }
+
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const by = rideSender(caller)
     if (by === undefined) {
@@ -122,10 +687,9 @@ export effect function handleConciergeRidesPost(
       })
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-    provide Layer.provideMerge(ridePlanningLive(current), verticalProvidersLayer(env, deps)) {
+    provide Layer.provideMerge(ridePlanningLive(current), makeReplayRideProvider()) {
       const rides = try RidePlanningService
       return effect {
-        let result: unknown
         const next = match (body) {
           when { action: "setUpRideVendor", let provider }: try rides.setUpRideVendor(provider, by);
           when { action: "configureRides", let fareCapCents, let askEveryTime, let mobility, let riderPhone }:
@@ -171,62 +735,17 @@ export effect function handleConciergeRidesPost(
             try rides.quoteRide({ id, provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt });
           when { action: "askCaregiverToBook", let id }: try rides.askCaregiverToBook(id, by);
           when { action: "declineRide", let id }: try rides.declineRide(id, by);
-          when { action: "bookRide", let id }: do {
-            const booked = try rides.bookRide(id, by)
-            result = { receipt: booked.receipt, ...(booked.homeReceipt === undefined ? {} : { homeReceipt: booked.homeReceipt }) }
-            booked.state
-          };
           when { action: "assignDriver", let id, let firstName, let carModel, let plate, let etaMin }:
             try rides.assignDriver({ id, firstName, carModel, plate, etaMin });
           when { action: "reportRideEvent", let id, let vendorEvent }: try rides.reportRideEvent(id, vendorEvent);
-          when { action: "cancelRide", let id }: do {
-            const cancelled = try rides.cancelRide(id, by)
-            result = { cancelled: cancelled.cancelled }
-            cancelled.state
-          };
           when { action: "requoteRide", let id, let whenMin }: try rides.requoteRide(id, whenMin);
           when { action: "markNoLongerFits", let calendarRef }: try rides.markNoLongerFits(calendarRef);
           when { action: "advanceRideClock", let minutes }: try rides.advanceRideClock(minutes);
           when { action: "triggerReadyToGoHome", let id, let homeId }: try rides.triggerReadyToGoHome(id, homeId, by);
           when { action: "riderSaidReady", let id, let homeId, let vendorRef }: try rides.riderSaidReady(id, homeId, vendorRef);
         }
-        try persistConciergeVerticalState(tx, caller.householdId, "rides", next)
-        const audit = try appendPersistedAudit(tx, caller.householdId, {
-          category: "Phi",
-          resultKind: "AllowAudit",
-          actionCode: `concierge.rides.${body.action}`,
-          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-        })
-        return enclaveJson(200, {
-          householdId: caller.householdId,
-          vertical: "rides",
-          action: body.action,
-          glance: rideGlance(next),
-          state: next,
-          ...(result === undefined ? {} : { result }),
-          auditSeq: audit.record.seq,
-        })
-      } catch effect (err) => {
-        if (err instanceof RidePhiBlocked) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.phi_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_rides_phi_blocked",
-            detail: err.detail,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof RidePlanningRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_rides_rejected",
-            action: body.action,
-          })
-        }
-        throw err
-      }
+        return try commitGlancedVertical(tx, caller.householdId, caller.actorRole, "rides", "rides", body.action, next, rideGlance(next))
+      } catch effect (err) => try mapRideError(tx, caller.householdId, body.action, err)
     }
   })
 }
@@ -256,6 +775,116 @@ export effect function handleConciergeGroceryPost(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeConciergeGroceryBody)
+
+  if (body.action === "submitGroceryCart") {
+    const deliveryAddress = "deliveryAddress" in body ? body.deliveryAddress : undefined
+    const itemSkus = "itemSkus" in body ? body.itemSkus : undefined
+    const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+      const by = grocerySender(caller)
+      if (by === undefined) {
+        return { kind: "deny" as const, status: 403 as const, code: "concierge.grocery.submitGroceryCart.role_denied", payload: { error: "concierge_grocery_denied", action: body.action } }
+      }
+      const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+      const snapshot = JSON.stringify(current)
+      let capturedReq: GroceryCartSubmitRequest | undefined
+      const captureLayer = Layer.mergeAll(
+        Layer.succeed(GroceryMerchantProvider, {
+          effect submitCart(req) {
+            capturedReq = req
+            return { orderRef: "dry-run-order", channel: req.channel, totalCents: req.totalCents }
+          },
+        }),
+        platformLive(),
+      )
+      const submitInput = (householdId: string, actor: NonNullable<ReturnType<typeof grocerySender>>) => ({
+        id: body.id,
+        householdId,
+        ...(deliveryAddress === undefined ? {} : { deliveryAddress }),
+        ...(itemSkus === undefined ? {} : { itemSkus }),
+        by: actor,
+      })
+      provide Layer.provideMerge(groceryLive(current), captureLayer) {
+        const grocery = try GroceryService
+        return effect {
+          try grocery.submitGroceryCart(submitInput(caller.householdId, by))
+          if (capturedReq === undefined) {
+            return { kind: "deny" as const, status: 403 as const, code: "concierge.grocery.submitGroceryCart.rejected", payload: { error: "concierge_grocery_rejected", action: body.action } }
+          }
+          return { kind: "external" as const, snapshot, submitReq: capturedReq }
+        } catch effect (err) => {
+          if (err instanceof GroceryPhiBlocked) {
+            return { kind: "deny" as const, status: 422 as const, code: "concierge.grocery.submitGroceryCart.phi_blocked", payload: { error: "concierge_grocery_phi_blocked", decision: err.decision, detail: err.detail } }
+          }
+          if (err instanceof GroceryRejected || err instanceof ZoneTwoRejected) {
+            return { kind: "deny" as const, status: 403 as const, code: "concierge.grocery.submitGroceryCart.rejected", payload: { error: "concierge_grocery_rejected", action: body.action } }
+          }
+          throw err
+        }
+      }
+    })
+    const executed = try executePreparedExternal(db, account, env, deps, "grocery", body.action, prepared, (plan) => effect {
+      const merchant = try GroceryMerchantProvider
+      return try merchant.submitCart(plan.submitReq)
+    })
+    if (!executed.ok) return executed.response
+
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      const by = grocerySender(caller)
+      if (by === undefined) {
+        return try denyVerticalRole(tx, caller.householdId, "grocery", body.action)
+      }
+      const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+      if (JSON.stringify(current) !== executed.plan.snapshot) {
+        return try denyVerticalConflict(tx, caller.householdId, "grocery", body.action)
+      }
+      const depsLayer = Layer.mergeAll(makeReplayGroceryProvider(executed.value), platformLive())
+      provide Layer.provideMerge(groceryLive(current), depsLayer) {
+        const grocery = try GroceryService
+        return effect {
+          const submitted = try grocery.submitGroceryCart({
+            id: body.id,
+            householdId: caller.householdId,
+            ...(deliveryAddress === undefined ? {} : { deliveryAddress }),
+            ...(itemSkus === undefined ? {} : { itemSkus }),
+            by,
+          })
+          return try commitGlancedVertical(
+            tx,
+            caller.householdId,
+            caller.actorRole,
+            "grocery",
+            "grocery",
+            body.action,
+            submitted.state,
+            deliveryGlance(submitted.state),
+            { receipt: submitted.receipt },
+          )
+        } catch effect (err) => {
+          if (err instanceof GroceryPhiBlocked) {
+            return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.phi_blocked", "AuditEnclaveService", 422, {
+              error: "concierge_grocery_phi_blocked",
+              decision: err.decision,
+              detail: err.detail,
+            })
+          }
+          if (err instanceof ProviderBoundaryError) {
+            return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.provider_error", "AuditEnclaveService", 503, {
+              error: "concierge_provider_error",
+              reason: err.reason,
+            })
+          }
+          if (err instanceof GroceryRejected || err instanceof ZoneTwoRejected) {
+            return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.rejected", "AuditEnclaveService", 403, {
+              error: "concierge_grocery_rejected",
+              action: body.action,
+            })
+          }
+          throw err
+        }
+      }
+    })
+  }
+
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const by = grocerySender(caller)
     if (by === undefined) {
@@ -265,11 +894,10 @@ export effect function handleConciergeGroceryPost(
       })
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
-    const depsLayer = Layer.mergeAll(verticalProvidersLayer(env, deps), platformLive())
+    const depsLayer = Layer.mergeAll(makeReplayGroceryProvider(), platformLive())
     provide Layer.provideMerge(groceryLive(current), depsLayer) {
       const grocery = try GroceryService
       return effect {
-        let result: unknown
         const next = match (body) {
           when { action: "setUpStore", let kind }: try grocery.setUpStore(kind, by);
           when { action: "configureGroceryPolicy", let spendCapCents, let askEveryTime, let policy }:
@@ -303,19 +931,6 @@ export effect function handleConciergeGroceryPost(
           when { action: "requestCoSign", let id }: try grocery.requestCoSign(id, by);
           when { action: "approveGroceryCart", let id, let rev }: try grocery.approveGroceryCart(id, rev, by);
           when { action: "declineGroceryCart", let id }: try grocery.declineGroceryCart(id, by);
-          when { action: "submitGroceryCart", let id }: do {
-            const deliveryAddress = "deliveryAddress" in body ? body.deliveryAddress : undefined
-            const itemSkus = "itemSkus" in body ? body.itemSkus : undefined
-            const submitted = try grocery.submitGroceryCart({
-              id,
-              householdId: caller.householdId,
-              ...(deliveryAddress === undefined ? {} : { deliveryAddress }),
-              ...(itemSkus === undefined ? {} : { itemSkus }),
-              by,
-            })
-            result = { receipt: submitted.receipt }
-            submitted.state
-          };
           when { action: "confirmGroceryOrder", let id, let receiptRef, let windowEnd }:
             try grocery.confirmGroceryOrder(id, receiptRef, windowEnd);
           when { action: "observeOnTheWay", let id }: try grocery.observeOnTheWay(id);
@@ -340,7 +955,6 @@ export effect function handleConciergeGroceryPost(
           action: body.action,
           glance: deliveryGlance(next),
           state: next,
-          ...(result === undefined ? {} : { result }),
           auditSeq: audit.record.seq,
         })
       } catch effect (err) => {
@@ -349,12 +963,6 @@ export effect function handleConciergeGroceryPost(
             error: "concierge_grocery_phi_blocked",
             decision: err.decision,
             detail: err.detail,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
           })
         }
         if (err instanceof GroceryRejected || err instanceof ZoneTwoRejected) {
@@ -411,109 +1019,163 @@ export effect function handleConciergeMedicationsPost(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeConciergeMedicationsBody)
+  const verifiedPharmacy = verifiedPharmacyObserverSender(request, env)
+  const verifiedSystem = hasVerifiedSystemAuthority(request, env)
+
+  if (body.action === "lookupDrugInfo") {
+    const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+      const by = medSender(caller)
+      if (by === undefined) {
+        return { kind: "deny" as const, status: 403 as const, code: "concierge.medications.lookupDrugInfo.role_denied", payload: { error: "concierge_medications_denied", action: body.action } }
+      }
+      const current = try loadConciergeVerticalState(tx, caller.householdId, "medications", medicationsInitial, decodeMedicationsState)
+      let capturedRxcui: string | undefined
+      const captureLayer = Layer.mergeAll(
+        Layer.succeed(DrugLookupProvider, {
+          effect lookupByRxcui(rxcui) {
+            capturedRxcui = rxcui
+            return {
+              rxcui,
+              genericName: "dry-run",
+              labelSummary: "dry-run",
+              storageGuidance: "dry-run",
+              source: "RxNormOpenFda" as const,
+            }
+          },
+        }),
+        platformLive(),
+        auditLogLive(),
+      )
+      provide Layer.provideMerge(medicationsLive(current), captureLayer) {
+        const meds = try MedicationsService
+        return effect {
+          try meds.lookupDrugInfo({ householdId: caller.householdId, queryRxCui: body.queryRxCui, by })
+          if (capturedRxcui === undefined) {
+            return { kind: "deny" as const, status: 403 as const, code: "concierge.medications.lookupDrugInfo.rejected", payload: { error: "concierge_medications_rejected", action: body.action } }
+          }
+          return { kind: "external" as const, rxcui: capturedRxcui }
+        } catch effect (err) => {
+          if (err instanceof ProviderBoundaryError) {
+            return { kind: "deny" as const, status: 503 as const, code: "concierge.medications.lookupDrugInfo.provider_error", payload: { error: "concierge_provider_error", reason: err.reason } }
+          }
+          if (err instanceof MedicationsRejected || err instanceof NonSamdRejected || err instanceof AuditLogRejected) {
+            return { kind: "deny" as const, status: 403 as const, code: "concierge.medications.lookupDrugInfo.rejected", payload: { error: "concierge_medications_rejected", action: body.action } }
+          }
+          throw err
+        }
+      }
+    })
+    const executed = try executePreparedExternal(db, account, env, deps, "medications", body.action, prepared, (plan) => effect {
+      const drugLookup = try DrugLookupProvider
+      return try drugLookup.lookupByRxcui(plan.rxcui)
+    })
+    if (!executed.ok) return executed.response
+
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      const by = medSender(caller)
+      if (by === undefined) {
+        return try denyVerticalRole(tx, caller.householdId, "medications", body.action)
+      }
+      const { current, auditSink, baseLayer } = try loadMedicationsContext(tx, caller.householdId, executed.value)
+      provide Layer.provideMerge(medicationsLive(current), baseLayer) {
+        const meds = try MedicationsService
+        return effect {
+          const looked = try meds.lookupDrugInfo({ householdId: caller.householdId, queryRxCui: body.queryRxCui, by })
+          if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+          try persistConciergeVerticalState(tx, caller.householdId, "medications", looked.step.state)
+          return verticalOkJson(
+            caller.householdId,
+            "medications",
+            body.action,
+            looked.step.state,
+            { label: looked.label, out: looked.step.out },
+            auditSink.lastAuditSeq,
+          )
+        } catch effect (err) => try mapMedError(tx, caller.householdId, body.action, err, auditSink)
+      }
+    })
+  }
+
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const by = medSender(caller)
-    if (by === undefined) {
-      return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-        error: "concierge_medications_denied",
+    if (body.action === "reportPharmacyResponse" && verifiedPharmacy === undefined) {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.medications.reportPharmacyResponse.authority_denied", "AuditEnclaveService", 403, {
+        error: "concierge_medications_authority_denied",
         action: body.action,
       })
     }
-    const current = try loadConciergeVerticalState(tx, caller.householdId, "medications", medicationsInitial, decodeMedicationsState)
-    const auditSink = createAuditPersistenceSink()
-    const baseLayer = Layer.mergeAll(
-      verticalProvidersLayer(env, deps),
-      platformLive(),
-      persistedAuditLogLayer(tx, caller.householdId, auditSink),
-    )
+    if (body.action === "resolveEscalatedRefill" && (caller.actorRole !== "ConciergeAgent" || !verifiedSystem)) {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.medications.resolveEscalatedRefill.authority_denied", "AuditEnclaveService", 403, {
+        error: "concierge_medications_authority_denied",
+        action: body.action,
+      })
+    }
+    const by = medSender(caller)
+    if (body.action !== "reportPharmacyResponse" && by === undefined) {
+      return try denyVerticalRole(tx, caller.householdId, "medications", body.action)
+    }
+    const { current, auditSink, baseLayer } = try loadMedicationsContext(tx, caller.householdId)
     provide Layer.provideMerge(medicationsLive(current), baseLayer) {
       const meds = try MedicationsService
       return effect {
         let result: unknown
-        const next = match (body) {
-          when {
-            action: "addMedicine",
-            let medId,
-            let name,
-            let rxCui,
-            let daysSupply,
-            let refillsLeft,
-            let controlled,
-            let expectedCopay,
-          }:
-            (try meds.addMedicine({
-              householdId: caller.householdId,
-              medId,
-              name,
-              rxCui,
-              daysSupply,
-              refillsLeft,
-              controlled,
-              expectedCopay,
-              patientId: ("patientId" in body ? body.patientId : undefined) ?? "",
-              by,
-            })).state;
-          when { action: "evaluateMedicationGuidance", let clinicalAction, let queryText }: do {
-            const responseText = "responseText" in body ? body.responseText : undefined
-            result = try meds.evaluateMedicationGuidance({
-              householdId: caller.householdId,
-              action: clinicalAction,
-              queryText,
-              ...(responseText === undefined ? {} : { responseText }),
-              by,
-            })
-            try meds.state()
-          };
-          when { action: "lookupDrugInfo", let queryRxCui }: do {
-            const looked = try meds.lookupDrugInfo({ householdId: caller.householdId, queryRxCui, by })
-            result = { label: looked.label, out: looked.step.out }
-            looked.step.state
-          };
-          when { action: "advanceDaysSupply", let medId, let daysElapsed }:
-            (try meds.advanceDaysSupply(caller.householdId, medId, daysElapsed, by)).state;
-          when { action: "requestPharmacyRefill", let medId, let fulfilment }:
-            (try meds.requestPharmacyRefill(caller.householdId, medId, fulfilment, by)).state;
-          when { action: "reportPharmacyResponse", let medId, let observedCopay, let confirmationRef }:
-            (try meds.reportPharmacyResponse({
-              householdId: caller.householdId,
-              medId,
-              observedCopay,
-              confirmationRef,
-              by: pharmacyObserver,
-            })).state;
-          when { action: "resolveEscalatedRefill", let medId, let confirmationRef }:
-            (try meds.resolveEscalatedRefill(caller.householdId, medId, confirmationRef, conciergeHuman)).state;
-          when { action: "completeRefill", let medId }:
-            (try meds.completeRefill(caller.householdId, medId, by)).state;
-        }
+        const next: typeof current =
+          body.action === "reportPharmacyResponse" && verifiedPharmacy !== undefined
+            ? (try meds.reportPharmacyResponse({
+                householdId: caller.householdId,
+                medId: body.medId,
+                observedCopay: body.observedCopay,
+                confirmationRef: body.confirmationRef,
+                by: verifiedPharmacy,
+              })).state
+            : body.action === "resolveEscalatedRefill"
+              ? (try meds.resolveEscalatedRefill(caller.householdId, body.medId, body.confirmationRef, conciergeHuman)).state
+              : by === undefined || body.action === "reportPharmacyResponse"
+                ? current
+                : match (body) {
+                    when {
+                      action: "addMedicine",
+                      let medId,
+                      let name,
+                      let rxCui,
+                      let daysSupply,
+                      let refillsLeft,
+                      let controlled,
+                      let expectedCopay,
+                    }:
+                      (try meds.addMedicine({
+                        householdId: caller.householdId,
+                        medId,
+                        name,
+                        rxCui,
+                        daysSupply,
+                        refillsLeft,
+                        controlled,
+                        expectedCopay,
+                        patientId: ("patientId" in body ? body.patientId : undefined) ?? "",
+                        by,
+                      })).state;
+                    when { action: "evaluateMedicationGuidance", let clinicalAction, let queryText }: do {
+                      const responseText = "responseText" in body ? body.responseText : undefined
+                      result = try meds.evaluateMedicationGuidance({
+                        householdId: caller.householdId,
+                        action: clinicalAction,
+                        queryText,
+                        ...(responseText === undefined ? {} : { responseText }),
+                        by,
+                      })
+                      try meds.state()
+                    };
+                    when { action: "advanceDaysSupply", let medId, let daysElapsed }:
+                      (try meds.advanceDaysSupply(caller.householdId, medId, daysElapsed, by)).state;
+                    when { action: "requestPharmacyRefill", let medId, let fulfilment }:
+                      (try meds.requestPharmacyRefill(caller.householdId, medId, fulfilment, by)).state;
+                    when { action: "completeRefill", let medId }:
+                      (try meds.completeRefill(caller.householdId, medId, by)).state;
+                  }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         try persistConciergeVerticalState(tx, caller.householdId, "medications", next)
         return verticalOkJson(caller.householdId, "medications", body.action, next, result, auditSink.lastAuditSeq)
-      } catch effect (err) => {
-        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-        if (err instanceof MedicationNonSamdBlocked) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.non_samd_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_medications_non_samd_blocked",
-            action: err.action,
-            outcome: err.outcome,
-            target: err.target,
-            reason: err.reason,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof MedicationsRejected || err instanceof NonSamdRejected || err instanceof AuditLogRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_medications_rejected",
-            action: body.action,
-          })
-        }
-        throw err
-      }
+      } catch effect (err) => try mapMedError(tx, caller.householdId, body.action, err, auditSink)
     }
   })
 }
@@ -534,6 +1196,117 @@ export effect function handleConciergeBillPayGet(db: EnclaveDbClient, account: s
   })
 }
 
+effect function handleConciergeBillPayExternalPost(
+  body: Extract<typeof ConciergeBillPayBodySchema.Type, { readonly action: "evaluateBill" | "dispatchPayment" }>,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const by = billSender(caller)
+    if (by === undefined) {
+      return { kind: "deny" as const, status: 403 as const, code: `concierge.bill_pay.${body.action}.role_denied`, payload: { error: "concierge_bill_pay_denied", action: body.action } }
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "bill-pay", billPayInitial, decodeBillPayState)
+    const snapshot = JSON.stringify(current)
+    let plaidHousehold: string | undefined
+    let portalReq: PortalPaymentRequest | undefined
+    let checkReq: CheckbookCheckRequest | undefined
+    const captureLayer = Layer.mergeAll(
+      Layer.succeed(BillPayProvider, {
+        effect fetchRollingAverageCents(householdOpaqueId) {
+          plaidHousehold = householdOpaqueId
+          return 10000
+        },
+        effect dispatchPortalPayment(req) {
+          portalReq = req
+          return { paymentRef: "dry-run-portal", payeeRef: req.payeeRef, amountCents: req.amountCents, rail: "OnlinePortal" as const }
+        },
+        effect dispatchCheckbookCheck(req) {
+          checkReq = req
+          return { paymentRef: "dry-run-check", payeeRef: req.payeeRef, amountCents: req.amountCents, rail: req.checkMode }
+        },
+      }),
+      platformLive(),
+      auditLogLive(),
+    )
+    provide Layer.provideMerge(billPayGuardrailLive(current), captureLayer) {
+      const billPay = try BillPayGuardrailService
+      return effect {
+        if (body.action === "evaluateBill") {
+          try billPay.evaluateBill(buildEvaluateBillInput(caller.householdId, body, by))
+        } else {
+          try billPay.dispatchPayment(caller.householdId, by)
+        }
+        return { kind: "external" as const, snapshot, plaidHousehold, portalReq, checkReq }
+      } catch effect (err) => {
+        if (err instanceof BillPayBoundaryBlocked) {
+          return { kind: "deny" as const, status: 422 as const, code: `concierge.bill_pay.${body.action}.boundary_blocked`, payload: { error: "concierge_bill_pay_boundary_blocked", decision: err.decision, detail: err.detail } }
+        }
+        if (err instanceof ProviderBoundaryError) {
+          return { kind: "deny" as const, status: 503 as const, code: `concierge.bill_pay.${body.action}.provider_error`, payload: { error: "concierge_provider_error", reason: err.reason } }
+        }
+        if (err instanceof BillPayRejected || err instanceof ZoneTwoRejected || err instanceof AuditLogRejected) {
+          return { kind: "deny" as const, status: 403 as const, code: `concierge.bill_pay.${body.action}.rejected`, payload: { error: "concierge_bill_pay_rejected", action: body.action } }
+        }
+        throw err
+      }
+    }
+  })
+  const executed = try executePreparedExternal(db, account, env, deps, "bill_pay", body.action, prepared, (plan) => effect {
+    const provider = try BillPayProvider
+    const rollingAvgCents = plan.plaidHousehold !== undefined
+      ? try provider.fetchRollingAverageCents(plan.plaidHousehold)
+      : undefined
+    const portal = plan.portalReq !== undefined
+      ? try provider.dispatchPortalPayment(plan.portalReq)
+      : undefined
+    const checkbook = plan.checkReq !== undefined
+      ? try provider.dispatchCheckbookCheck(plan.checkReq)
+      : undefined
+    return { rollingAvgCents, portal, checkbook }
+  })
+  if (!executed.ok) return executed.response
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const by = billSender(caller)
+    if (by === undefined) {
+      return try denyVerticalRole(tx, caller.householdId, "bill_pay", body.action)
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "bill-pay", billPayInitial, decodeBillPayState)
+    if (JSON.stringify(current) !== executed.plan.snapshot) {
+      return try denyVerticalConflict(tx, caller.householdId, "bill_pay", body.action)
+    }
+    const auditSink = createAuditPersistenceSink()
+    const replayLayer = Layer.mergeAll(
+      makeReplayBillPayProvider({
+        ...(executed.value.portal === undefined ? {} : { portal: executed.value.portal }),
+        ...(executed.value.checkbook === undefined ? {} : { checkbook: executed.value.checkbook }),
+        ...(executed.value.rollingAvgCents === undefined ? {} : { rollingAvgCents: executed.value.rollingAvgCents }),
+      }),
+      platformLive(),
+      persistedAuditLogLayer(tx, caller.householdId, auditSink),
+    )
+    provide Layer.provideMerge(billPayGuardrailLive(current), replayLayer) {
+      const billPay = try BillPayGuardrailService
+      return effect {
+        let result: unknown
+        const next = body.action === "evaluateBill"
+          ? (try billPay.evaluateBill(buildEvaluateBillInput(caller.householdId, body, by))).state
+          : do {
+              const dispatched = try billPay.dispatchPayment(caller.householdId, by)
+              result = { receipt: dispatched.receipt, out: dispatched.step.out }
+              dispatched.step.state
+            }
+        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+        try persistConciergeVerticalState(tx, caller.householdId, "bill-pay", next)
+        return verticalOkJson(caller.householdId, "bill-pay", body.action, next, result, auditSink.lastAuditSeq)
+      } catch effect (err) => try mapBillPayError(tx, caller.householdId, body.action, err, auditSink)
+    }
+  })
+}
+
 export effect function handleConciergeBillPayPost(
   request: Request,
   env: EnclaveEnv,
@@ -542,96 +1315,59 @@ export effect function handleConciergeBillPayPost(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeConciergeBillPayBody)
+  const verifiedBillObserver = verifiedBillProviderObserverSender(request, env)
+  if (
+    body.action === "dispatchPayment" ||
+    (body.action === "evaluateBill" && (body.usePlaidRollingAvg === true || body.rollingAvgCents === undefined))
+  ) {
+    return try handleConciergeBillPayExternalPost(body, env, db, account, deps)
+  }
+
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const by = billSender(caller)
-    if (by === undefined) {
-      return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-        error: "concierge_bill_pay_denied",
+    if (body.action === "confirmBillPayment" && verifiedBillObserver === undefined) {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.bill_pay.confirmBillPayment.authority_denied", "AuditEnclaveService", 403, {
+        error: "concierge_bill_pay_authority_denied",
         action: body.action,
       })
+    }
+    const by = billSender(caller)
+    if (body.action !== "confirmBillPayment" && by === undefined) {
+      return try denyVerticalRole(tx, caller.householdId, "bill_pay", body.action)
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "bill-pay", billPayInitial, decodeBillPayState)
     const auditSink = createAuditPersistenceSink()
     const baseLayer = Layer.mergeAll(
-      verticalProvidersLayer(env, deps),
+      makeReplayBillPayProvider(),
       platformLive(),
       persistedAuditLogLayer(tx, caller.householdId, auditSink),
     )
     provide Layer.provideMerge(billPayGuardrailLive(current), baseLayer) {
       const billPay = try BillPayGuardrailService
       return effect {
-        let result: unknown
-        const next = match (body) {
-          when { action: "configureBillPolicy", let autoLimitCents, let askEveryTime, let carePlan }:
-            (try billPay.configureBillPolicy({
-              householdId: caller.householdId,
-              autoLimitCents,
-              askEveryTime,
-              carePlan,
-              by,
-            })).state;
-          when {
-            action: "evaluateBill",
-            let payeeRef,
-            let amountCents,
-            let payeeVerified,
-            let portalSupported,
-            let preferDigitalCheck,
-            let fundingTokenRef,
-          }: do {
-            const rollingAvgCents = "rollingAvgCents" in body ? body.rollingAvgCents : undefined
-            const usePlaidRollingAvg = "usePlaidRollingAvg" in body ? body.usePlaidRollingAvg : undefined
-            const evaluated = try billPay.evaluateBill({
-              householdId: caller.householdId,
-              payeeRef,
-              amountCents,
-              ...(rollingAvgCents === undefined ? {} : { rollingAvgCents }),
-              ...(usePlaidRollingAvg === undefined ? {} : { usePlaidRollingAvg }),
-              payeeVerified,
-              portalSupported,
-              preferDigitalCheck,
-              fundingTokenRef,
-              by,
-            })
-            evaluated.state
-          };
-          when { action: "seniorApproveBill" }: (try billPay.seniorApproveBill(caller.householdId, by)).state;
-          when { action: "caregiverCoSignBill" }: (try billPay.caregiverCoSignBill(caller.householdId, by)).state;
-          when { action: "dispatchPayment" }: do {
-            const dispatched = try billPay.dispatchPayment(caller.householdId, by)
-            result = { receipt: dispatched.receipt, out: dispatched.step.out }
-            dispatched.step.state
-          };
-          when { action: "confirmBillPayment", let confirmationRef }:
-            (try billPay.confirmBillPayment(caller.householdId, confirmationRef, billProviderObserver)).state;
-          when { action: "haltBillPayment" }: (try billPay.haltBillPayment(caller.householdId, by)).state;
-        }
+        const next: typeof current =
+          body.action === "confirmBillPayment" && verifiedBillObserver !== undefined
+            ? (try billPay.confirmBillPayment(caller.householdId, body.confirmationRef, verifiedBillObserver)).state
+            : by === undefined || body.action === "confirmBillPayment"
+              ? current
+              : match (body) {
+                  when { action: "configureBillPolicy", let autoLimitCents, let askEveryTime, let carePlan }:
+                    (try billPay.configureBillPolicy({
+                      householdId: caller.householdId,
+                      autoLimitCents,
+                      askEveryTime,
+                      carePlan,
+                      by,
+                    })).state;
+                  when { action: "evaluateBill" }:
+                    (try billPay.evaluateBill(buildEvaluateBillInput(caller.householdId, body, by, true))).state;
+                  when { action: "seniorApproveBill" }: (try billPay.seniorApproveBill(caller.householdId, by)).state;
+                  when { action: "caregiverCoSignBill" }: (try billPay.caregiverCoSignBill(caller.householdId, by)).state;
+                  when { action: "haltBillPayment" }: (try billPay.haltBillPayment(caller.householdId, by)).state;
+                }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         try persistConciergeVerticalState(tx, caller.householdId, "bill-pay", next)
-        return verticalOkJson(caller.householdId, "bill-pay", body.action, next, result, auditSink.lastAuditSeq)
-      } catch effect (err) => {
-        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-        if (err instanceof BillPayBoundaryBlocked) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.boundary_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_bill_pay_boundary_blocked",
-            decision: err.decision,
-            detail: err.detail,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof BillPayRejected || err instanceof ZoneTwoRejected || err instanceof AuditLogRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.bill_pay.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_bill_pay_rejected",
-            action: body.action,
-          })
-        }
-        throw err
-      }
+        return verticalOkJson(caller.householdId, "bill-pay", body.action, next, undefined, auditSink.lastAuditSeq)
+      } catch effect (err) => try mapBillPayError(tx, caller.householdId, body.action, err, auditSink)
     }
   })
 }
@@ -661,26 +1397,90 @@ export effect function handleConciergeHomeServicesPost(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeConciergeHomeServicesBody)
+
+  if (body.action === "searchGooglePlaces") {
+    const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+      const by = homeServiceSender(caller)
+      if (by === undefined) {
+        return { kind: "deny" as const, status: 403 as const, code: "concierge.home_services.searchGooglePlaces.role_denied", payload: { error: "concierge_home_services_denied", action: body.action } }
+      }
+      const current = try loadConciergeVerticalState(tx, caller.householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
+      const persistedVoice = try loadConciergeVoiceState(tx, caller.householdId)
+      const snapshot = JSON.stringify(current)
+      let capturedQuery: string | undefined
+      const captureBase = Layer.mergeAll(
+        Layer.succeed(PlaceSearchProvider, {
+          effect searchCategory(query) {
+            capturedQuery = query
+            return [{ vendorId: "dry-run-vendor", displayName: "Dry Run", category: query, ratingTenths: 45 }]
+          },
+        }),
+        makeUnexpectedVoiceProvider(),
+        platformLive(),
+        auditLogLive(),
+      )
+      const fullDeps = Layer.provideMerge(outboundVoicePoolLive(persistedVoice.state), captureBase)
+      provide Layer.provideMerge(homeServicesLive(current), fullDeps) {
+        const home = try HomeServicesService
+        return effect {
+          try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.categoryQuery })
+          if (capturedQuery === undefined) {
+            return { kind: "deny" as const, status: 403 as const, code: "concierge.home_services.searchGooglePlaces.rejected", payload: { error: "concierge_home_services_rejected", action: body.action } }
+          }
+          return { kind: "external" as const, snapshot, query: capturedQuery }
+        } catch effect (err) => {
+          if (err instanceof HomeServiceBoundaryBlocked) {
+            return { kind: "deny" as const, status: 422 as const, code: "concierge.home_services.searchGooglePlaces.boundary_blocked", payload: { error: "concierge_home_services_boundary_blocked", reason: err.reason, detail: err.detail } }
+          }
+          if (err instanceof HomeServicesRejected || err instanceof ZoneTwoRejected) {
+            return { kind: "deny" as const, status: 403 as const, code: "concierge.home_services.searchGooglePlaces.rejected", payload: { error: "concierge_home_services_rejected", action: body.action } }
+          }
+          throw err
+        }
+      }
+    })
+    const executed = try executePreparedExternal(db, account, env, deps, "home_services", body.action, prepared, (plan) => effect {
+      const places = try PlaceSearchProvider
+      return try places.searchCategory(plan.query)
+    })
+    if (!executed.ok) return executed.response
+
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      if (homeServiceSender(caller) === undefined) return try denyVerticalRole(tx, caller.householdId, "home_services", body.action)
+      const { current, auditSink, fullDeps } = try loadHomeServicesContext(tx, caller.householdId, executed.value)
+      if (JSON.stringify(current) !== executed.plan.snapshot) {
+        return try denyVerticalConflict(tx, caller.householdId, "home_services", body.action)
+      }
+      provide Layer.provideMerge(homeServicesLive(current), fullDeps) {
+        const home = try HomeServicesService
+        return effect {
+          const searched = try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.categoryQuery })
+          if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+          return try commitGlancedVertical(
+            tx,
+            caller.householdId,
+            caller.actorRole,
+            "home-services",
+            "home_services",
+            body.action,
+            searched.state,
+            servicesGlance(searched.state),
+            { candidates: searched.candidates },
+          )
+        } catch effect (err) => try mapHomeServiceError(tx, caller.householdId, body.action, err, auditSink)
+      }
+    })
+  }
+
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const by = homeServiceSender(caller)
     if (by === undefined) {
-      return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-        error: "concierge_home_services_denied",
-        action: body.action,
-      })
+      return try denyVerticalRole(tx, caller.householdId, "home_services", body.action)
     }
-    const current = try loadConciergeVerticalState(tx, caller.householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
-    const auditSink = createAuditPersistenceSink()
-    const baseLayer = Layer.mergeAll(
-      verticalProvidersLayer(env, deps),
-      platformLive(),
-      persistedAuditLogLayer(tx, caller.householdId, auditSink),
-    )
-    const fullDeps = Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
+    const { current, auditSink, fullDeps } = try loadHomeServicesContext(tx, caller.householdId)
     provide Layer.provideMerge(homeServicesLive(current), fullDeps) {
       const home = try HomeServicesService
       return effect {
-        let result: unknown
         const next = match (body) {
           when { action: "setUpServices", let homeAddress }: try home.setUpServices(homeAddress, by);
           when { action: "setServiceCap", let serviceCapCents, let askEveryTime }:
@@ -689,11 +1489,6 @@ export effect function handleConciergeHomeServicesPost(
           when { action: "askForHelp", let jobId, let category, let summary }:
             try home.askForHelp({ jobId, category, summary, by });
           when { action: "checkTrustedPros", let jobId }: try home.checkTrustedPros(jobId);
-          when { action: "searchGooglePlaces", let jobId, let categoryQuery }: do {
-            const searched = try home.searchGooglePlaces({ jobId, categoryQuery })
-            result = { candidates: searched.candidates }
-            searched.state
-          };
           when { action: "recordVendorQuote", let jobId, let proId, let priceKind, let priceCents, let priceHiCents, let slot }:
             try home.recordVendorQuote({ jobId, proId, priceKind, priceCents, priceHiCents, slot, by });
           when { action: "recordNoQuote", let jobId, let proId, let saidNo }: try home.recordNoQuote(jobId, proId, saidNo, by);
@@ -714,45 +1509,17 @@ export effect function handleConciergeHomeServicesPost(
           when { action: "observeHomeProblem", let kind, let open }: try home.observeHomeProblem(kind, open);
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-        try persistConciergeVerticalState(tx, caller.householdId, "home-services", next)
-        const audit = try appendPersistedAudit(tx, caller.householdId, {
-          category: "Phi",
-          resultKind: "AllowAudit",
-          actionCode: `concierge.home_services.${body.action}`,
-          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-        })
-        return enclaveJson(200, {
-          householdId: caller.householdId,
-          vertical: "home-services",
-          action: body.action,
-          glance: servicesGlance(next),
-          state: next,
-          ...(result === undefined ? {} : { result }),
-          auditSeq: audit.record.seq,
-        })
-      } catch effect (err) => {
-        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
-        if (err instanceof HomeServiceBoundaryBlocked) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.boundary_blocked`, "AuditEnclaveService", 422, {
-            error: "concierge_home_services_boundary_blocked",
-            reason: err.reason,
-            detail: err.detail,
-          })
-        }
-        if (err instanceof ProviderBoundaryError) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.provider_error`, "AuditEnclaveService", 503, {
-            error: "concierge_provider_error",
-            reason: err.reason,
-          })
-        }
-        if (err instanceof HomeServicesRejected || err instanceof ZoneTwoRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `concierge.home_services.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "concierge_home_services_rejected",
-            action: body.action,
-          })
-        }
-        throw err
-      }
+        return try commitGlancedVertical(
+          tx,
+          caller.householdId,
+          caller.actorRole,
+          "home-services",
+          "home_services",
+          body.action,
+          next,
+          servicesGlance(next),
+        )
+      } catch effect (err) => try mapHomeServiceError(tx, caller.householdId, body.action, err, auditSink)
     }
   })
 }
@@ -773,19 +1540,16 @@ export effect function handleConciergeHumanDeskGet(db: EnclaveDbClient, account:
   })
 }
 
-export effect function handleConciergeHumanDeskPost(request: Request, db: EnclaveDbClient, account: string) {
+export effect function handleConciergeHumanDeskPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeConciergeHumanDeskBody)
+  const deskAuth = verifiedDeskAuthority(request, env)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const agentBy = deskSender(caller)
-    const denyDeskRole = () =>
-      auditedDeny(tx, caller.householdId, "Auth", `concierge.human_desk.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-        error: "concierge_human_desk_denied",
+    const denyDeskRole = (errorCode: string, actionSuffix: string) =>
+      auditedDeny(tx, caller.householdId, "Auth", `concierge.human_desk.${body.action}.${actionSuffix}`, "AuditEnclaveService", 403, {
+        error: errorCode,
         action: body.action,
       })
-    const isAdmin = caller.actorRole === "SeniorOwner" || caller.actorRole === "PrimaryCaregiver"
-    if (agentBy === undefined && !isAdmin) {
-      return try denyDeskRole()
-    }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "human-desk", humanDeskInitial, decodeHumanDeskState)
     const auditSink = createAuditPersistenceSink()
     provide Layer.provideMerge(humanDeskLive(current), persistedAuditLogLayer(tx, caller.householdId, auditSink)) {
@@ -795,7 +1559,7 @@ export effect function handleConciergeHumanDeskPost(request: Request, db: Enclav
         let next: typeof current
         if (body.action === "claimEscalatedTicket" || body.action === "requestPasswordVaultAccess" || body.action === "closeTicket") {
           if (agentBy === undefined) {
-            return try denyDeskRole()
+            return try denyDeskRole("concierge_human_desk_denied", "role_denied")
           }
           if (body.action === "claimEscalatedTicket") {
             next = try desk.claimEscalatedTicket({ householdId: caller.householdId, ticketId: body.ticketId, by: agentBy })
@@ -806,19 +1570,24 @@ export effect function handleConciergeHumanDeskPost(request: Request, db: Enclav
           } else {
             next = try desk.closeTicket(caller.householdId, agentBy)
           }
+        } else if (body.action === "evaluateAccess") {
+          if (agentBy === undefined && deskAuth === undefined) {
+            return try denyDeskRole("concierge_human_desk_denied", "role_denied")
+          }
+          result = { decision: try desk.evaluateAccess(body.target, body.reqAgent, body.reqTicket) }
+          next = try desk.state()
         } else {
+          if (deskAuth === undefined) {
+            return try denyDeskRole("concierge_human_desk_authority_denied", "authority_denied")
+          }
           next = match (body) {
             when { action: "verifyAgentPosture", let agentId, let fido2Ok, let vdiOk }:
-              try desk.verifyAgentPosture({ householdId: caller.householdId, agentId, fido2Ok, vdiOk, by: deskIdentityProvider });
-            when { action: "grantJitTaskContext" }: try desk.grantJitTaskContext(caller.householdId, deskTicketRouter);
-            when { action: "evaluateAccess", let target, let reqAgent, let reqTicket }: do {
-              result = { decision: try desk.evaluateAccess(target, reqAgent, reqTicket) }
-              try desk.state()
-            };
+              try desk.verifyAgentPosture({ householdId: caller.householdId, agentId, fido2Ok, vdiOk, by: deskAuth.identityProvider });
+            when { action: "grantJitTaskContext" }: try desk.grantJitTaskContext(caller.householdId, deskAuth.ticketRouter);
             when { action: "reassignTicket", let newAgentId }:
-              try desk.reassignTicket({ householdId: caller.householdId, newAgentId, by: deskTicketRouter });
-            when { action: "revokePosture" }: try desk.revokePosture(caller.householdId, deskIdentityProvider);
-            when { action: "resetClosedSession" }: try desk.resetClosedSession(caller.householdId, deskTicketRouter);
+              try desk.reassignTicket({ householdId: caller.householdId, newAgentId, by: deskAuth.ticketRouter });
+            when { action: "revokePosture" }: try desk.revokePosture(caller.householdId, deskAuth.identityProvider);
+            when { action: "resetClosedSession" }: try desk.resetClosedSession(caller.householdId, deskAuth.ticketRouter);
           }
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure

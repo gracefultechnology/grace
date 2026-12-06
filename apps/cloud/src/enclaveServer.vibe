@@ -9,7 +9,7 @@ import {
   livenessHealthRoute,
   type SecretEnclaveSessionToken,
 } from "../gen/cloud__enclave.effect.vibe"
-import { enclaveCallerDigest, withEnclaveSessionBearer } from "./enclave/session.egress.vibe"
+import { withEnclaveSessionBearer } from "./enclave/session.egress.vibe"
 import { attachResponseHeaders, emptyResponse, generateRequestId, jsonResponse, readBoundedJsonBody, sessionToken } from "./enclaveRequest.ts"
 import {
   type EnclaveDependencies,
@@ -40,13 +40,6 @@ error NotTheElizaCloud {
 const ENCLAVE_PATH = "/api/product/enclave/"
 const REQUESTS_PER_MINUTE = 120
 const HELP_CALLS_PER_MINUTE = 30
-const REMEMBERED_CALLERS = 10_000
-const HELP_WITHOUT_ELIZA_MS = Duration.toMillis("15 minutes")
-
-interface RememberedCaller {
-  readonly session: EnclaveSession
-  readonly until: number
-}
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
@@ -167,32 +160,13 @@ effect function asksForHelp(request: Request, url: URL) {
   return body.kind === "ok" && isUrgentHomeAlert(body.value)
 }
 
-function remember(callers: Map<string, RememberedCaller>, caller: string, session: EnclaveSession, now: number): void {
-  callers.delete(caller)
-  callers.set(caller, { session, until: now + HELP_WITHOUT_ELIZA_MS })
-  const oldest = callers.keys().next().value
-  if (callers.size > REMEMBERED_CALLERS && oldest !== undefined) callers.delete(oldest)
-}
-
-effect function enclaveSession(elizaOrigin: string, token: SecretEnclaveSessionToken, callsForHelp: boolean, callers: Map<string, RememberedCaller>) {
-  const caller = enclaveCallerDigest(token)
-  const asked = effect {
-    const session = try identifyCaller(elizaOrigin, token)
-    remember(callers, caller, session, try Clock.currentTimeMillis)
-    return session
-  }
-  const session = asked catch effect (failure) => {
-    if (failure._tag === "SessionRefused") callers.delete(caller)
-    const known = callers.get(caller)
-    if (!callsForHelp || known === undefined || known.until <= (try Clock.currentTimeMillis)) throw failure
-    try logWarning(JSON.stringify({ event: "enclave_help_without_identity", reason: failure._tag }))
-    return known.session
-  }
+effect function enclaveSession(elizaOrigin: string, token: SecretEnclaveSessionToken, callsForHelp: boolean) {
+  const session = try identifyCaller(elizaOrigin, token)
   try admitAccount(session.account, callsForHelp)
   return session
 }
 
-effect function respond(request: Request, options: EnclaveFetchOptions, allowedOrigins: ReadonlySet<string>, callers: Map<string, RememberedCaller>) {
+effect function respond(request: Request, options: EnclaveFetchOptions, allowedOrigins: ReadonlySet<string>) {
   const { env, db, deps = {} } = options
   const requestId = resolveRequestId(request)
   const url = new URL(request.url)
@@ -228,7 +202,7 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
   const token = parseEnclaveSessionToken(request)
   if (token === undefined) return responseJson(401, { error: "authentication_required" }, requestId, cors)
   const admitted = effect {
-    const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, url), callers)
+    const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, url))
     return attachHeaders(try promise(() => handleEnclaveRequest(request, url, env, db, session, deps)), requestId, cors)
   }
   return admitted catch effect (refused) => match (refused) {
@@ -246,6 +220,5 @@ export const enclaveHttpLayer = Layer.merge(FetchHttpClient.layer, Layer.provide
 export effect function enclaveFetchHandler(options: EnclaveFetchOptions) {
   const context = try Effect.context<HttpClient.HttpClient | RateLimiter.RateLimiter>()
   const allowedOrigins = buildAllowedOrigins(options.env)
-  const callers = new Map<string, RememberedCaller>()
-  return (request: Request): Promise<Response> => Effect.runPromiseWith(context)(respond(request, options, allowedOrigins, callers))
+  return (request: Request): Promise<Response> => Effect.runPromiseWith(context)(respond(request, options, allowedOrigins))
 }

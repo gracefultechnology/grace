@@ -1,0 +1,21 @@
+// spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { timingSafeEqualStrings } from "@repo/shared"
+import {
+  declassifySystemSecretPresent,
+  declassifyToSystemVerify,
+  type SecretSystemAuthoritySecret,
+} from "../../gen/cloud__enclave.effect.vibe"
+
+export function verifySystemAuthoritySecret(
+  configured: SecretSystemAuthoritySecret,
+  presented: SecretSystemAuthoritySecret,
+): boolean {
+  return (
+    declassifySystemSecretPresent(configured) &&
+    declassifySystemSecretPresent(presented) &&
+    timingSafeEqualStrings(
+      declassifyToSystemVerify(configured),
+      declassifyToSystemVerify(presented),
+    )
+  )
+}

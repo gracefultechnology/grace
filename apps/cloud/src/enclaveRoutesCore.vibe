@@ -13,6 +13,8 @@ import {
   zoneTwoScrubberLive,
 } from "@repo/platform"
 import {
+  AuditLogRejected,
+  AuditLogService,
   CareCircleRejected,
   CareCircleService,
   type ChainedAuditRecord,
@@ -24,7 +26,7 @@ import {
   personOf,
   verifyAuditChain,
 } from "@repo/shared"
-import { SenderNotAdmitted, admit, circleSender, enclaveSender, enclaveSystem, zoneOneStagingBroker, zoneTwoBroker } from "./callers.auth.vibe"
+import { SenderNotAdmitted, admit, auditEnclaveService, circleSender, enclaveSender, enclaveSystem, zoneOneStagingBroker, zoneTwoBroker } from "./callers.auth.vibe"
 import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
 import { generateInviteToken, sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
@@ -64,6 +66,8 @@ import {
   persistCircleInvite,
   persistCircleMemberProfile,
   persistCircleRevokeAndRotateVault,
+  persistHdekRotation,
+  persistedAuditLogLayer,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
 
@@ -117,6 +121,50 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
 
 export effect function handleAuditPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeAuditAppendBody)
+  if ("action" in body) {
+    const targetDays = body.targetDays
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      if (!isHouseholdAdmin(caller.actorRole)) {
+        return try auditedDeny(tx, caller.householdId, "Auth", "audit.extend_retention.role_denied", "AuditEnclaveService", 403, {
+          error: "audit_retention_denied",
+        })
+      }
+      provide persistedAuditLogLayer(tx, caller.householdId) {
+        const auditService = try AuditLogService
+        return effect {
+          const extended = try auditService.extendRetention(targetDays, auditEnclaveService)
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Auth",
+            resultKind: "AllowAudit",
+            actionCode: "audit.retention.extended",
+            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+          })
+          return enclaveJson(200, {
+            householdId: caller.householdId,
+            action: "extendRetention",
+            retentionDays: extended.state.retentionDays,
+            state: {
+              lastSeq: audit.state.lastSeq,
+              sealedSeq: audit.state.sealedSeq,
+              merkleRoots: audit.state.merkleRoots,
+              retentionDays: extended.state.retentionDays,
+              ephemeralRaw: audit.state.ephemeralRaw,
+            },
+            auditSeq: audit.record.seq,
+          })
+        } catch effect (err) => {
+          if (err instanceof AuditLogRejected) {
+            return try auditedDeny(tx, caller.householdId, "Auth", "audit.extend_retention.rejected", "AuditEnclaveService", 403, {
+              error: "audit_retention_rejected",
+              minRetentionDays,
+            })
+          }
+          throw err
+        }
+      }
+    })
+  }
+  const appendBody = body
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const auditActor = resolveAuditActor(caller.actorRole)
     if (auditActor === undefined) {
@@ -125,17 +173,17 @@ export effect function handleAuditPost(request: Request, db: EnclaveDbClient, ac
       })
     }
     const canSeal = caller.actorRole === "SeniorOwner" || caller.actorRole === "PrimaryCaregiver"
-    if (body.sealBatch === true && !canSeal) {
+    if (appendBody.sealBatch === true && !canSeal) {
       return try auditedDeny(tx, caller.householdId, "Auth", "audit.seal_batch.role_denied", auditActor, 403, {
         error: "audit_seal_denied",
       })
     }
     const outcome = try appendPersistedAudit(tx, caller.householdId, {
-      category: body.category,
-      resultKind: body.resultKind,
-      actionCode: body.actionCode,
-      ...(body.rawPayload === undefined ? {} : { rawPayload: body.rawPayload }),
-      ...(body.sealBatch === undefined ? {} : { sealBatch: body.sealBatch }),
+      category: appendBody.category,
+      resultKind: appendBody.resultKind,
+      actionCode: appendBody.actionCode,
+      ...(appendBody.rawPayload === undefined ? {} : { rawPayload: appendBody.rawPayload }),
+      ...(appendBody.sealBatch === undefined ? {} : { sealBatch: appendBody.sealBatch }),
       includeSummary: true,
       by: auditActor,
     })
@@ -250,13 +298,56 @@ export effect function handleAuditChain(url: URL, db: EnclaveDbClient, account: 
 
 export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodePhiRouteBody)
-  const resolvedEndpoint = resolveCloudEndpoint(body.endpoint)
+  if ("action" in body) {
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      if (!isHouseholdAdmin(caller.actorRole)) {
+        return try auditedDeny(tx, caller.householdId, "Phi", "phi.hdek.rotate_role_denied", "AuditEnclaveService", 403, {
+          rotated: false,
+          error: "phi_rotate_hdek_denied",
+          actorRole: caller.actorRole,
+        })
+      }
+      const { state: enclaveState } = try loadPhiEnclaveState(tx, caller.householdId, env)
+      provide phiEnclaveLive(enclaveState) {
+        const phi = try PhiEnclaveService
+        return effect {
+          const rotated = try phi.rotateHdek(enclaveSystem)
+          try persistHdekRotation(tx, caller.householdId, rotated.state.hdekVersion)
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Phi",
+            resultKind: "AllowAudit",
+            actionCode: "phi.hdek.rotated",
+            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+          })
+          return enclaveJson(200, {
+            rotated: true,
+            householdId: caller.householdId,
+            hdekVersion: rotated.state.hdekVersion,
+            state: rotated.state,
+            out: rotated.out,
+            auditSeq: audit.record.seq,
+          })
+        } catch effect (err) => {
+          if (err instanceof PhiEnclaveRejected) {
+            return try auditedDeny(tx, caller.householdId, "Phi", "phi.hdek.rotate_rejected", "AuditEnclaveService", 403, {
+              rotated: false,
+              error: "phi_rotate_hdek_rejected",
+              hdekStatus: enclaveState.hdekStatus,
+            })
+          }
+          throw err
+        }
+      }
+    })
+  }
+  const routeBody = body
+  const resolvedEndpoint = resolveCloudEndpoint(routeBody.endpoint)
   if (resolvedEndpoint === undefined) {
     throw new InvalidRequestBody({ detail: "unknown_cloud_endpoint" })
   }
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(tx, caller.householdId, env)
-    const serverRlsHousehold = body.targetHousehold ?? enclaveState.ownerHousehold
+    const serverRlsHousehold = routeBody.targetHousehold ?? enclaveState.ownerHousehold
     const serverKmsHousehold = kmsBoundToHousehold ? enclaveState.ownerHousehold : enclaveState.ownerHousehold + 1
     const serverBaaExecuted = isZoneOneBaaConfigured(env) && isEndpointZoneOneBaa(resolvedEndpoint)
     provide phiEnclaveLive(enclaveState) {
@@ -292,7 +383,7 @@ export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: Enc
             error: "phi_route_denied",
             reason: err.reason,
             endpoint: resolvedEndpoint,
-            requestedEndpoint: body.endpoint,
+            requestedEndpoint: routeBody.endpoint,
             state: err.state,
             out: err.out,
           })

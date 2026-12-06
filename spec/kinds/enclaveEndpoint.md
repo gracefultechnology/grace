@@ -58,9 +58,13 @@ pure def wfSenderAdmitted(e: EnclaveEndpoint): Set[(str, str)] =
 
 ### Every enclave endpoint operates in Zone 1 with an executed BAA and an audit category
 
+Every Zone-1 enclave endpoint must declare `zone: Zone1`, `baaRequired: true`, and an `auditCategory` belonging to the five WORM audit categories (`Phi`, `Vault`, `RemoteControl`, `VoiceCall`, or `Auth`).
+
 ```quint
+pure val validAuditCategories: Set[str] = Set("Phi", "Vault", "RemoteControl", "VoiceCall", "Auth")
+
 pure def wfZone1RequiresBaa(e: EnclaveEndpoint): Set[str] =
-  if (e.zone == Zone1 and e.baaRequired and e.auditCategory != "") Set() else Set(e.path)
+  if (e.zone == Zone1 and e.baaRequired and validAuditCategories.contains(e.auditCategory)) Set() else Set(e.path)
 ```
 
 ### Anonymous access is permitted only on the liveness probe and the carrier voice webhook
