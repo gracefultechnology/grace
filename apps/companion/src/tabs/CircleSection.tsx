@@ -2,6 +2,10 @@
 import {
   Alert,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Input,
   Label,
   SegmentedControl,
@@ -9,7 +13,7 @@ import {
   type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { Camera, UserPlus, UserX } from "lucide-react";
+import { Camera, QrCode, UserPlus, UserX } from "lucide-react";
 import { useState } from "react";
 import {
   canChangeCarePlanMode,
@@ -24,16 +28,13 @@ import {
   canOfferSeniorPhoto,
   canRequestManagedPlan,
   canRevokeMember,
-  canSetAccess,
-  maySetAccess,
   personOf,
   roleOf,
   statusOf,
-  type Access,
   type ActorRole,
   type CareCircle,
 } from "../../gen/shared__careCircle.ts";
-import { PRIMARY_ROLES, roleIn } from "../companionTypes.ts";
+import { PRIMARY_ROLES, hashPhotoFile, roleIn } from "../companionTypes.ts";
 import {
   useActionFeedback,
   useCareCircleSelector,
@@ -56,12 +57,6 @@ const INVITE_ROLE_OPTIONS: SegmentedOption[] = [
   { value: "CareHelper", label: "Helper" },
 ];
 
-const ACCESS_OPTIONS: SegmentedOption[] = [
-  { value: "CallOnly", label: "Call only" },
-  { value: "SeeScreen", label: "See screen" },
-  { value: "HelpOnScreen", label: "Help on screen" },
-];
-
 function statusBadgeTone(status: string): "ok" | "info" | "neutral" {
   if (status === "ActiveMember") return "ok";
   if (status === "InvitedMember") return "info";
@@ -74,19 +69,125 @@ function statusLabel(status: string): string {
   return "Removed";
 }
 
+function InviteQrMatrix({ code }: { readonly code: string }) {
+  const cells: readonly { readonly x: number; readonly y: number }[] = [];
+  const mutable: { readonly x: number; readonly y: number }[] = [...cells];
+  for (let row = 0; row < 7; row += 1) {
+    for (let col = 0; col < 7; col += 1) {
+      const charCode = code.charCodeAt((row * 7 + col) % Math.max(1, code.length)) || 42;
+      const isCorner = (row < 2 && col < 2) || (row < 2 && col > 4) || (row > 4 && col < 2);
+      if (isCorner || ((charCode + row * 3 + col * 5) % 2 === 0)) {
+        mutable.push({ x: col * 10 + 4, y: row * 10 + 4 });
+      }
+    }
+  }
+  return (
+    <svg
+      role="img"
+      aria-label={`Invite QR code for ${code}`}
+      width="120"
+      height="120"
+      viewBox="0 0 78 78"
+      className="rounded-tile border border-border bg-card p-2 text-foreground"
+    >
+      {mutable.map((cell) => (
+        <rect
+          key={`${cell.x}-${cell.y}`}
+          x={cell.x}
+          y={cell.y}
+          width="8"
+          height="8"
+          rx="1.5"
+          fill="currentColor"
+        />
+      ))}
+    </svg>
+  );
+}
+
+function CircleModals({
+  nameForHer,
+  qrInvite,
+  onCloseQr,
+  revokeTarget,
+  onCloseRevoke,
+  busy,
+  onConfirmRevoke,
+}: {
+  readonly nameForHer: string;
+  readonly qrInvite: { readonly name: string; readonly code: string } | null;
+  readonly onCloseQr: () => void;
+  readonly revokeTarget: { readonly memberId: string; readonly name: string } | null;
+  readonly onCloseRevoke: () => void;
+  readonly busy: boolean;
+  readonly onConfirmRevoke: (memberId: string) => void;
+}) {
+  return (
+    <>
+      <Dialog open={qrInvite !== null} onOpenChange={(open) => { if (!open) onCloseQr(); }}>
+        <DialogContent closeLabel="Close invite QR">
+          <DialogTitle>Invite QR for {qrInvite?.name ?? ""}</DialogTitle>
+          {qrInvite ? (
+            <div className="flex flex-col items-center gap-3 py-2">
+              <InviteQrMatrix code={qrInvite.code} />
+              <p className="m-0 text-control font-bold tracking-wider text-foreground">{qrInvite.code}</p>
+              <p className="m-0 text-center text-detail text-muted-foreground">
+                Have {qrInvite.name} scan this code or enter it on Grace Companion. {nameForHer} still approves on her tablet.
+              </p>
+            </div>
+          ) : null}
+          <DialogActions>
+            <Button variant="prominent" size="md" className="min-h-12 rounded-full" onClick={onCloseQr}>
+              Done
+            </Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={revokeTarget !== null} onOpenChange={(open) => { if (!open) onCloseRevoke(); }}>
+        <DialogContent closeLabel="Close revoke confirmation">
+          <DialogTitle>Remove {revokeTarget?.name ?? "member"} from circle?</DialogTitle>
+          <p className="m-0 text-detail text-muted-foreground">
+            They will immediately lose access to calls, screen help, and shared updates for {nameForHer}.
+          </p>
+          <DialogActions>
+            <Button
+              variant="destructive"
+              size="md"
+              loading={busy}
+              disabled={busy || revokeTarget === null}
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() => {
+                if (revokeTarget) onConfirmRevoke(revokeTarget.memberId);
+              }}
+            >
+              Confirm Revoke
+            </Button>
+            <Button variant="outline" size="md" className="min-h-12 rounded-full" onClick={onCloseRevoke}>
+              Cancel
+            </Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 export function CircleSection({ seniorLabel }: { readonly seniorLabel: string }) {
   const session = useSession();
   const circle = useCareCircleSelector(selectCircle);
   const today = useTodayDigestSelector(selectToday);
-  const { error, run } = useActionFeedback();
+  const { error, busy, run } = useActionFeedback();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteName, setInviteName] = useState("");
   const [inviteRole, setInviteRole] = useState<ActorRole>("CaregiverEditor");
+  const [qrInvite, setQrInvite] = useState<{ readonly name: string; readonly code: string } | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<{ readonly memberId: string; readonly name: string } | null>(null);
   const [seniorPhotoHash, setSeniorPhotoHash] = useState("");
+  const [seniorPhotoName, setSeniorPhotoName] = useState("");
 
   const primary = roleIn(session, "circle", PRIMARY_ROLES);
   const nameForHer = seniorLabel || "her";
-  const canEditAccess = primary !== undefined && maySetAccess(circle, primary);
 
   const handlePlanChange = (next: string) => {
     if (next !== "Independent" && next !== "Collaborative" && next !== "ManagedMemorySupport") return;
@@ -132,7 +233,7 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
       </section>
 
       <section
-        aria-label={`About ${nameForHer}`}
+        aria-label="Care Circle"
         className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -174,19 +275,23 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
             <Button
               variant="prominent"
               size="md"
-              disabled={!canInviteMember(circle, generatedMemberId, inviteName.trim(), inviteRole, primary)}
+              loading={busy}
+              disabled={busy || !canInviteMember(circle, generatedMemberId, inviteName.trim(), inviteRole, primary)}
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
+                const invitedDisplay = inviteName.trim();
+                const code = `JOIN-${generatedMemberId.slice(0, 6).toUpperCase()}`;
                 void run((shell) =>
                   shell.inviteCircleMember({
                     memberId: generatedMemberId,
-                    name: inviteName.trim(),
+                    name: invitedDisplay,
                     role: inviteRole,
                   }),
                 ).then((exit) => {
                   if (Exit.isSuccess(exit)) {
                     setInviteName("");
                     setInviteOpen(false);
+                    setQrInvite({ name: invitedDisplay, code });
                   }
                 });
               }}
@@ -202,6 +307,7 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
             const role = roleOf(circle, memberId);
             const status = statusOf(circle, memberId);
             const canRevoke = primary !== undefined && canRevokeMember(circle, memberId, primary);
+            const displayName = person.name || memberId;
             return (
               <li
                 key={memberId}
@@ -209,45 +315,42 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-control font-bold text-foreground">{person.name || memberId}</span>
+                    <span className="text-control font-bold text-foreground">{displayName}</span>
                     <SignalBadge tone={statusBadgeTone(status)} size="sm">
                       {statusLabel(status)}
                     </SignalBadge>
                   </div>
-                  {canRevoke ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="min-h-11 rounded-full border-destructive/35 text-destructive"
-                      onClick={() => void run((shell) => shell.revokeCircleMember(memberId))}
-                    >
-                      <UserX aria-hidden size={15} />
-                      Revoke
-                    </Button>
-                  ) : null}
+                  <div className="flex items-center gap-2">
+                    {status === "InvitedMember" ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="min-h-11 rounded-full"
+                        onClick={() => setQrInvite({ name: displayName, code: `JOIN-${memberId.slice(0, 6).toUpperCase()}` })}
+                      >
+                        <QrCode aria-hidden size={15} />
+                        Invite QR
+                      </Button>
+                    ) : null}
+                    {canRevoke ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="min-h-11 rounded-full border-destructive/35 text-destructive"
+                        onClick={() => setRevokeTarget({ memberId, name: displayName })}
+                      >
+                        <UserX aria-hidden size={15} />
+                        Revoke
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
                 {role !== "SeniorOwner" ? (
-                  <div className="flex flex-col gap-2 text-detail text-muted-foreground">
+                  <div className="flex flex-col gap-1 text-detail text-muted-foreground">
                     <span>
-                      {accessWordsOnTablet(person.access)}
-                      {!canEditAccess ? " · she sets this" : ""}
+                      {accessWordsOnTablet(person.access)} · She sets this
                     </span>
                     <span>Benefits: {person.benefitsAccess ? "Can manage" : "Not granted"}</span>
-                    {canEditAccess && primary !== undefined && status !== "RevokedMember" && role !== "ConciergeAgent" ? (
-                      <SegmentedControl
-                        aria-label={`Screen access for ${person.name || memberId}`}
-                        size="sm"
-                        value={person.access}
-                        onValueChange={(next) => {
-                          if (next !== "CallOnly" && next !== "SeeScreen" && next !== "HelpOnScreen") return;
-                          const level: Access = next;
-                          if (canSetAccess(circle, memberId, level, primary)) {
-                            void run((shell) => shell.setMemberAccess(memberId, level));
-                          }
-                        }}
-                        options={ACCESS_OPTIONS}
-                      />
-                    ) : null}
                   </div>
                 ) : null}
               </li>
@@ -258,29 +361,37 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
         {primary !== undefined ? (
           <div className="flex flex-col gap-2 pt-2">
             <Label htmlFor="offer-senior-photo">Offer a calling photo for {nameForHer}</Label>
-            <div className="flex flex-wrap gap-2">
-              <Input
-                id="offer-senior-photo"
-                placeholder="Photo reference"
-                value={seniorPhotoHash}
-                onChange={(event) => setSeniorPhotoHash(event.currentTarget.value)}
-                className="h-12 flex-1 text-detail"
-              />
-              <Button
-                variant="outline"
-                size="md"
-                disabled={!canOfferSeniorPhoto(circle, seniorPhotoHash.trim(), primary)}
-                className="min-h-12 rounded-full text-control font-bold"
-                onClick={() => {
-                  void run((shell) => shell.offerSeniorPhoto(seniorPhotoHash)).then((exit) => {
-                    if (Exit.isSuccess(exit)) setSeniorPhotoHash("");
-                  });
-                }}
-              >
-                <Camera aria-hidden size={16} />
-                Offer photo
-              </Button>
-            </div>
+            <Input
+              id="offer-senior-photo"
+              type="file"
+              accept="image/*"
+              className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (!file) return;
+                setSeniorPhotoName(file.name);
+                setSeniorPhotoHash(hashPhotoFile(file));
+              }}
+            />
+            {seniorPhotoName ? <span className="text-detail text-muted-foreground">Selected: {seniorPhotoName}</span> : null}
+            <Button
+              variant="outline"
+              size="md"
+              loading={busy}
+              disabled={busy || !canOfferSeniorPhoto(circle, seniorPhotoHash.trim(), primary)}
+              className="min-h-12 self-start rounded-full text-control font-bold"
+              onClick={() => {
+                void run((shell) => shell.offerSeniorPhoto(seniorPhotoHash)).then((exit) => {
+                  if (Exit.isSuccess(exit)) {
+                    setSeniorPhotoHash("");
+                    setSeniorPhotoName("");
+                  }
+                });
+              }}
+            >
+              <Camera aria-hidden size={16} />
+              Offer photo
+            </Button>
             {circle.proposedSeniorPhoto ? (
               <p className="m-0 text-detail text-muted-foreground">
                 Waiting for {nameForHer} to approve the offered photo on her tablet.
@@ -289,6 +400,20 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
           </div>
         ) : null}
       </section>
+
+      <CircleModals
+        nameForHer={nameForHer}
+        qrInvite={qrInvite}
+        onCloseQr={() => setQrInvite(null)}
+        revokeTarget={revokeTarget}
+        onCloseRevoke={() => setRevokeTarget(null)}
+        busy={busy}
+        onConfirmRevoke={(memberId) => {
+          void run((shell) => shell.revokeCircleMember(memberId)).then((exit) => {
+            if (Exit.isSuccess(exit)) setRevokeTarget(null);
+          });
+        }}
+      />
     </div>
   );
 }

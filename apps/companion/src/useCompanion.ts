@@ -16,14 +16,29 @@ import { personOf, type CareCircle } from "../gen/shared__careCircle.ts";
 import { useMachineSelector as useCareCircleMachine } from "../gen/shared__careCircle.react.ts";
 import { CompanionShell, readCompanion, type CompanionActions, type CompanionRuntime } from "./companion.vibe";
 import {
-  memberIdForRole,
+  resolveMemberId,
+  type CompanionAboutHerState,
+  type CompanionBenefitsState,
   type CompanionBillState,
+  type CompanionCallMediaState,
+  type CompanionCalendarMeta,
   type CompanionMediaState,
+  type CompanionNotificationPrefs,
   type HouseholdSession,
 } from "./companionTypes.ts";
 
 type CompanionReading = Effect.Success<ReturnType<typeof readCompanion>>;
-type MachineStates = Omit<CompanionReading, "session" | "mediaStore" | "billStore">;
+type MachineStates = Omit<
+  CompanionReading,
+  | "sessionStore"
+  | "mediaStore"
+  | "billStore"
+  | "benefitsStore"
+  | "aboutHerStore"
+  | "notifPrefsStore"
+  | "calendarMetaStore"
+  | "callMediaStore"
+>;
 type MachineKey = keyof MachineStates;
 
 export interface PrimedCompanion {
@@ -34,7 +49,11 @@ export interface PrimedCompanion {
 export const CompanionContext = createContext<PrimedCompanion | null>(null);
 
 export async function primeCompanion(runtime: CompanionRuntime): Promise<PrimedCompanion> {
-  return { runtime, reading: await runtime.runPromise(readCompanion()) };
+  const reading = await runtime.runPromise(readCompanion());
+  if (reading.sessionStore.get().kind === "Connected") {
+    void runtime.runPromise(Effect.ignore(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.hydrateFromEnclave())));
+  }
+  return { runtime, reading };
 }
 
 function useCompanion(): PrimedCompanion {
@@ -44,7 +63,8 @@ function useCompanion(): PrimedCompanion {
 }
 
 export function useSession(): HouseholdSession {
-  return useCompanion().reading.session;
+  const { sessionStore } = useCompanion().reading;
+  return useSyncExternalStore(sessionStore.subscribe, sessionStore.get, sessionStore.get);
 }
 
 export function useMediaState(): CompanionMediaState {
@@ -55,6 +75,31 @@ export function useMediaState(): CompanionMediaState {
 export function useBillCoSignState(): CompanionBillState {
   const { billStore } = useCompanion().reading;
   return useSyncExternalStore(billStore.subscribe, billStore.get, billStore.get);
+}
+
+export function useBenefitsState(): CompanionBenefitsState {
+  const { benefitsStore } = useCompanion().reading;
+  return useSyncExternalStore(benefitsStore.subscribe, benefitsStore.get, benefitsStore.get);
+}
+
+export function useAboutHerState(): CompanionAboutHerState {
+  const { aboutHerStore } = useCompanion().reading;
+  return useSyncExternalStore(aboutHerStore.subscribe, aboutHerStore.get, aboutHerStore.get);
+}
+
+export function useNotificationPrefs(): CompanionNotificationPrefs {
+  const { notifPrefsStore } = useCompanion().reading;
+  return useSyncExternalStore(notifPrefsStore.subscribe, notifPrefsStore.get, notifPrefsStore.get);
+}
+
+export function useCalendarMeta(): CompanionCalendarMeta {
+  const { calendarMetaStore } = useCompanion().reading;
+  return useSyncExternalStore(calendarMetaStore.subscribe, calendarMetaStore.get, calendarMetaStore.get);
+}
+
+export function useCallMediaState(): CompanionCallMediaState {
+  const { callMediaStore } = useCompanion().reading;
+  return useSyncExternalStore(callMediaStore.subscribe, callMediaStore.get, callMediaStore.get);
 }
 
 export function shallowEqual<T>(a: T, b: T): boolean {
@@ -108,7 +153,8 @@ export function useSeniorLabel(): string {
   const pairingName = usePairingSelector(selectPairingName);
   const circle = useCareCircleSelector(selectCircle);
   if (session.kind !== "Connected") return resolvedSeniorLabel("", pairingName);
-  const callsHer = personOf(circle, memberIdForRole(session.role)).callsHer;
+  const memberId = resolveMemberId(session, circle);
+  const callsHer = personOf(circle, memberId).callsHer;
   const firstName = todayName || pairingName || (circle.revision > 0 ? personOf(circle, "senior").name : "");
   return resolvedSeniorLabel(callsHer, firstName);
 }
@@ -124,13 +170,19 @@ function formatActionError(cause: Cause.Cause<unknown>): string {
 export function useActionFeedback() {
   const { runtime } = useCompanion();
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const run = useCallback(
     async <A, E>(action: (shell: CompanionActions) => Effect.Effect<A, E>): Promise<Exit.Exit<A, E>> => {
-      const exit = await runtime.runPromiseExit(Effect.flatMap(Effect.service(CompanionShell), action));
-      setError(Exit.isFailure(exit) ? formatActionError(exit.cause) : null);
-      return exit;
+      setBusy(true);
+      try {
+        const exit = await runtime.runPromiseExit(Effect.flatMap(Effect.service(CompanionShell), action));
+        setError(Exit.isFailure(exit) ? formatActionError(exit.cause) : null);
+        return exit;
+      } finally {
+        setBusy(false);
+      }
     },
     [runtime],
   );
-  return { error, run };
+  return { error, busy, run };
 }

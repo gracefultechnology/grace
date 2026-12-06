@@ -3,7 +3,7 @@ import { Alert, Button } from "@repo/ui";
 import { Exit } from "effect";
 import { useState } from "react";
 import type { CompanionVaultManager } from "../../gen/companion__vaultManager.ts";
-import { formatAuditAction } from "../companionTypes.ts";
+import { formatAuditAction, formatAuditActor, formatIsoTimestamp } from "../companionTypes.ts";
 import type { EnclaveAuditChainRecord } from "../enclaveClient.vibe";
 import { useActionFeedback, useVaultManagerSelector } from "../useCompanion.ts";
 
@@ -24,7 +24,7 @@ function auditCategoryLabel(category: string): string {
 
 export function ActivitySection() {
   const auditLogOpen = useVaultManagerSelector(selectAuditLogOpen);
-  const { error, run } = useActionFeedback();
+  const { error, busy, run } = useActionFeedback();
   const [records, setRecords] = useState<readonly EnclaveAuditChainRecord[]>();
 
   return (
@@ -36,10 +36,12 @@ export function ActivitySection() {
       <Button
         variant="outline"
         size="md"
+        loading={busy}
+        disabled={busy}
         className="min-h-11 self-start rounded-full"
         onClick={() =>
           void run((shell) => shell.readActivityLog()).then((exit) => {
-            if (Exit.isSuccess(exit)) setRecords(exit.value.slice(-6));
+            if (Exit.isSuccess(exit)) setRecords(exit.value);
           })
         }
       >
@@ -52,10 +54,16 @@ export function ActivitySection() {
           {records.map((entry) => (
             <div
               key={entry.seq}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3.5 py-2 text-detail"
+              className="flex flex-col gap-0.5 rounded-tile bg-surface-subtle px-3.5 py-2.5 text-detail"
             >
-              <span className="font-semibold text-foreground">{formatAuditAction(entry.actionCode)}</span>
-              <span className="text-mark text-muted-foreground">{auditCategoryLabel(entry.category)}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">{formatAuditAction(entry.actionCode)}</span>
+                <span className="text-mark text-muted-foreground">{auditCategoryLabel(entry.category)}</span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-mark text-muted-foreground">
+                <span>{formatAuditActor(entry.actor)}</span>
+                <span>{formatIsoTimestamp(entry.timestampIso)}</span>
+              </div>
             </div>
           ))}
         </div>

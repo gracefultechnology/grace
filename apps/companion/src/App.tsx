@@ -9,6 +9,7 @@ import { CompanionContext, type PrimedCompanion } from "./useCompanion.ts";
 export interface AppProps {
   readonly companion: PrimedCompanion;
   readonly initialTab?: CompanionTab;
+  readonly initialPath?: string;
 }
 
 const CalendarTab = lazy(() =>
@@ -16,6 +17,9 @@ const CalendarTab = lazy(() =>
 );
 const VaultCircleTab = lazy(() =>
   import("./tabs/VaultCircleTab.tsx").then((mod) => ({ default: mod.VaultCircleTab })),
+);
+const ConciergeConsole = lazy(() =>
+  import("./concierge/ConciergeConsole.tsx").then((mod) => ({ default: mod.ConciergeConsole })),
 );
 
 const tabLoadingFallback = (
@@ -53,6 +57,36 @@ class CompanionErrorBoundary extends Component<{ readonly children: ReactNode },
   }
 }
 
+function resolveRoutePath(initialPath?: string): string {
+  if (initialPath !== undefined) return initialPath.trim().toLowerCase();
+  if (typeof window !== "undefined" && window.location !== undefined) {
+    return window.location.pathname.trim().toLowerCase();
+  }
+  return "/";
+}
+
+function tabFromPath(path: string, fallback: CompanionTab): CompanionTab {
+  if (path === "/calendar" || path.startsWith("/calendar/")) return "CalendarTab";
+  if (path === "/people" || path.startsWith("/people/")) return "PeopleTab";
+  if (path === "/" || path === "/home" || path.startsWith("/home/")) return "HomeTab";
+  return fallback;
+}
+
+function pathForTab(tab: CompanionTab): string {
+  switch (tab) {
+    case "HomeTab":
+      return "/";
+    case "CalendarTab":
+      return "/calendar";
+    case "PeopleTab":
+      return "/people";
+  }
+}
+
+function isKnownAppPath(path: string): boolean {
+  return path === "/" || path === "/home" || path === "/calendar" || path === "/people";
+}
+
 function CompanionTabBarConnected({
   activeTab,
   onSelectTab,
@@ -61,14 +95,42 @@ function CompanionTabBarConnected({
   readonly onSelectTab: (tab: CompanionTab) => void;
 }) {
   return (
-    <div className="fixed right-0 bottom-0 left-0 z-30 mx-auto w-full max-w-2xl px-3 pb-3">
+    <div className="fixed right-0 bottom-0 left-0 z-30 mx-auto w-full max-w-2xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       <CompanionTabBar activeTab={activeTab} onSelectTab={onSelectTab} />
     </div>
   );
 }
 
-function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab }) {
-  const [activeTab, setActiveTab] = useState<CompanionTab>(initialTab);
+function CompanionShellView({
+  initialTab,
+  initialPath,
+}: {
+  readonly initialTab: CompanionTab;
+  readonly initialPath?: string;
+}) {
+  const bootPath = resolveRoutePath(initialPath);
+  const isConciergeRoute = bootPath === "/concierge" || bootPath.startsWith("/concierge/");
+  const [activeTab, setActiveTab] = useState<CompanionTab>(() => tabFromPath(bootPath, initialTab));
+
+  if (isConciergeRoute) {
+    return (
+      <Suspense fallback={tabLoadingFallback}>
+        <ConciergeConsole />
+      </Suspense>
+    );
+  }
+
+  const selectTab = (next: CompanionTab) => {
+    setActiveTab(next);
+    if (
+      initialPath === undefined &&
+      typeof window !== "undefined" &&
+      typeof window.history?.replaceState === "function" &&
+      isKnownAppPath(window.location.pathname.trim().toLowerCase())
+    ) {
+      window.history.replaceState(null, "", pathForTab(next));
+    }
+  };
 
   return (
     <div
@@ -76,11 +138,11 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
       className="h-dvh w-full overflow-y-auto scroll-pb-32 bg-background font-sans text-foreground"
     >
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
-        <main className="flex flex-1 flex-col gap-4 scroll-pb-32 px-4 pt-6 pb-36">
+        <main className="flex flex-1 flex-col gap-4 scroll-pb-32 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-36">
           <CallOverlay />
           <Suspense fallback={tabLoadingFallback}>
             {activeTab === "HomeTab" ? (
-              <TodayTab onOpenCalendar={() => setActiveTab("CalendarTab")} />
+              <TodayTab onOpenCalendar={() => selectTab("CalendarTab")} />
             ) : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
             {activeTab === "PeopleTab" ? <VaultCircleTab /> : null}
@@ -88,16 +150,16 @@ function CompanionShellView({ initialTab }: { readonly initialTab: CompanionTab 
         </main>
       </div>
 
-      <CompanionTabBarConnected activeTab={activeTab} onSelectTab={setActiveTab} />
+      <CompanionTabBarConnected activeTab={activeTab} onSelectTab={selectTab} />
     </div>
   );
 }
 
-export function App({ companion, initialTab = "HomeTab" }: AppProps) {
+export function App({ companion, initialTab = "HomeTab", initialPath }: AppProps) {
   return (
     <CompanionContext value={companion}>
       <CompanionErrorBoundary>
-        <CompanionShellView initialTab={initialTab} />
+        <CompanionShellView initialTab={initialTab} initialPath={initialPath} />
       </CompanionErrorBoundary>
     </CompanionContext>
   );

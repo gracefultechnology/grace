@@ -6,13 +6,16 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Input,
+  Label,
   SignalBadge,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { CalendarDays, Camera, Check, Monitor, Pill, Send, Smartphone, Video } from "lucide-react";
+import { CalendarDays, Camera, Check, Monitor, Phone, Pill, Send, Video } from "lucide-react";
 import { useState } from "react";
 import type { OutcomeWord } from "../../gen/app__calendar.ts";
 import type { CompanionPairing } from "../../gen/companion.ts";
+import type { SharedCalendar } from "../../gen/companion__sharedCalendar.ts";
 import {
   hazardRowWords,
   heroLine,
@@ -31,25 +34,34 @@ import {
   type StuckTaskKind,
   type TodayDigest,
 } from "../../gen/companion__todayDigest.ts";
-import type { Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
+import { canCancelGroceryOrder, type Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
 import { canCancelService, canMarkArrived, type Services } from "../../gen/concierge__homeServices.ts";
 import { canCancelRide, type Rides } from "../../gen/concierge__ridePlanning.ts";
-import type { CareCircle } from "../../gen/shared__careCircle.ts";
+import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import {
   EDITOR_ROLES,
   areaConnected,
+  formatCents,
   formatMinuteOfDay,
+  formatProName,
+  formatVendorChannel,
+  hashPhotoFile,
+  resolveMemberId,
   roleIn,
+  type ApplicationCoSignItem,
   type BillCoSignItem,
   type CoSignTarget,
 } from "../companionTypes.ts";
-import { NotConnected } from "../NotConnected.tsx";
+import { JoinCirclePrompt } from "../NotConnected.tsx";
 import { CoSignSheet } from "../sheets/CoSignSheet.tsx";
 import { PairingFlow } from "../sheets/PairingFlow.tsx";
 import { SendMediaSheet } from "../sheets/SendMediaSheet.tsx";
 import {
+  useAboutHerState,
   useActionFeedback,
   useBillCoSignState,
+  useCalendarMeta,
+  useCalendarSelector,
   useCareCircleSelector,
   useDeliveriesSelector,
   usePairingSelector,
@@ -63,6 +75,7 @@ import {
 const selectToday = (today: TodayDigest) => today;
 const selectCircle = (circle: CareCircle) => circle;
 const selectPairing = (pairing: CompanionPairing) => pairing;
+const selectCalendar = (calendar: SharedCalendar) => calendar;
 const selectRides = (rides: Rides) => rides;
 const selectDeliveries = (deliveries: Deliveries) => deliveries;
 const selectServices = (services: Services) => services;
@@ -147,7 +160,9 @@ function topLine(today: TodayDigest): string {
     case "HeroOnCall":
       return "On a call";
     case "HeroTalkedToGrace":
-      return `Talked to Grace at ${formatMinuteOfDay(today.health.lastGraceTalkMin)}`;
+      return today.health.lastGraceTalkMin > 0
+        ? `Talked to Grace at ${formatMinuteOfDay(today.health.lastGraceTalkMin)}`
+        : "Tablet online";
   }
 }
 
@@ -157,6 +172,7 @@ function resolveCoSignTarget(
   deliveries: Deliveries,
   services: Services,
   bills: readonly BillCoSignItem[],
+  applications: readonly ApplicationCoSignItem[],
 ): CoSignTarget | null {
   const ride = rides.rides.find((item) => item.id === refId) ?? rides.rides.find((item) => item.phase === "AwaitingCoSign");
   if (ride && (ride.id === refId || refId === "")) return { kind: "ride", id: ride.id };
@@ -164,12 +180,34 @@ function resolveCoSignTarget(
   if (order && (order.id === refId || refId === "")) return { kind: "order", id: order.id };
   const job = services.jobs.find((item) => item.id === refId) ?? services.jobs.find((item) => item.phase === "AwaitingCoSign");
   if (job && (job.id === refId || refId === "")) return { kind: "hire", jobId: job.id, proId: job.pickedPro };
+  const application = applications.find((item) => item.caseId === refId) ?? applications.find((item) => item.status === "NeedsYourOk");
+  if (application && (application.caseId === refId || refId === "")) return { kind: "application", caseId: application.caseId };
   const bill = bills.find((item) => item.id === refId) ?? bills.find((item) => item.status === "NeedsYourOk");
   if (bill) return { kind: "bill", id: bill.id };
   if (ride) return { kind: "ride", id: ride.id };
   if (order) return { kind: "order", id: order.id };
   if (job) return { kind: "hire", jobId: job.id, proId: job.pickedPro };
+  if (application) return { kind: "application", caseId: application.caseId };
   return null;
+}
+
+function entryDisplayTitle(
+  entry: DigestEntry,
+  calendar: SharedCalendar,
+  extraEvents: readonly { readonly kind: string; readonly title: string }[],
+): string {
+  if (entry.kind === "ReminderItem") {
+    if (calendar.phase === "ActiveEvent" && calendar.kind === "Reminder" && calendar.title.trim() !== "") {
+      return calendar.title;
+    }
+    const extra = extraEvents.find((ev) => ev.kind === "Reminder");
+    return extra?.title || `Reminder (${formatMinuteOfDay(entry.minuteOfDay)})`;
+  }
+  if (calendar.phase === "ActiveEvent" && calendar.kind !== "Reminder" && calendar.title.trim() !== "") {
+    return calendar.title;
+  }
+  const extra = extraEvents.find((ev) => ev.kind !== "Reminder");
+  return extra?.title || `Appointment (${formatMinuteOfDay(entry.minuteOfDay)})`;
 }
 
 function NeedsYouRow({
@@ -257,6 +295,7 @@ function NowDetailDialog({
   onOpenChange,
   today,
   rides,
+  deliveries,
   services,
   seniorLabel,
   onVideoCall,
@@ -265,17 +304,19 @@ function NowDetailDialog({
   readonly onOpenChange: (open: boolean) => void;
   readonly today: TodayDigest;
   readonly rides: Rides;
+  readonly deliveries: Deliveries;
   readonly services: Services;
   readonly seniorLabel: string;
   readonly onVideoCall: () => void;
 }) {
   const session = useSession();
-  const { error, run } = useActionFeedback();
+  const { error, busy, run } = useActionFeedback();
   if (!open || !showsNowCard(today)) return null;
 
   const editor = roleIn(session, "services", EDITOR_ROLES);
   const nameForHer = seniorLabel || "her";
   const ride = today.now.nowKind === "RideOnItsWay" ? rides.rides.find((item) => item.id === today.now.nowRef) : undefined;
+  const order = today.now.nowKind === "DeliveryArriving" ? deliveries.orders.find((item) => item.id === today.now.nowRef) : undefined;
   const job = today.now.nowKind === "VisitUnderway" ? services.jobs.find((item) => item.id === today.now.nowRef) : undefined;
 
   return (
@@ -290,10 +331,19 @@ function NowDetailDialog({
             {ride.vendorRef ? <span>Reference: #{ride.vendorRef}</span> : null}
           </div>
         ) : null}
+        {order ? (
+          <div className="flex flex-col gap-1.5 text-detail text-muted-foreground">
+            <span className="font-bold text-foreground">
+              {formatVendorChannel(order.channel)} · {order.itemCount} items ({formatCents(order.totalCents)})
+            </span>
+            {order.deliveryNote ? <span>Delivery note: {order.deliveryNote}</span> : null}
+            {order.receiptRef ? <span>Order #{order.receiptRef}</span> : null}
+          </div>
+        ) : null}
         {job ? (
           <div className="flex flex-col gap-1.5 text-detail text-muted-foreground">
             <span className="font-bold text-foreground">{job.summary}</span>
-            {job.pickedPro ? <span>Business: {job.pickedPro}</span> : null}
+            {job.pickedPro ? <span>Business: {formatProName(job.pickedPro)}</span> : null}
           </div>
         ) : null}
         <DialogActions>
@@ -301,6 +351,7 @@ function NowDetailDialog({
             <Button
               variant="destructive"
               size="md"
+              disabled={busy}
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
                 void run((shell) => shell.cancelRide(ride.id)).then((exit) => {
@@ -311,10 +362,26 @@ function NowDetailDialog({
               Cancel ride
             </Button>
           ) : null}
+          {order && editor !== undefined && canCancelGroceryOrder(deliveries, order.id, editor) ? (
+            <Button
+              variant="destructive"
+              size="md"
+              disabled={busy}
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() => {
+                void run((shell) => shell.cancelOrder(order.id)).then((exit) => {
+                  if (Exit.isSuccess(exit)) onOpenChange(false);
+                });
+              }}
+            >
+              Cancel order
+            </Button>
+          ) : null}
           {job && editor !== undefined && canMarkArrived(services, job.id, editor) ? (
             <Button
               variant="prominent"
               size="md"
+              disabled={busy}
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => void run((shell) => shell.markServiceArrived(job.id))}
             >
@@ -325,6 +392,7 @@ function NowDetailDialog({
             <Button
               variant="outline"
               size="md"
+              disabled={busy}
               className="min-h-12 rounded-full border-destructive/35 text-destructive"
               onClick={() => {
                 void run((shell) => shell.cancelServiceVisit(job.id)).then((exit) => {
@@ -345,37 +413,242 @@ function NowDetailDialog({
   );
 }
 
+function TodayHeroHeader({
+  label,
+  today,
+  dimmed,
+  isOffline,
+  isOnlineReported,
+  canSeeScreen,
+  telHref,
+  busy,
+  onVideoCall,
+  onSeeScreen,
+  onSend,
+}: {
+  readonly label: string;
+  readonly today: TodayDigest;
+  readonly dimmed: boolean;
+  readonly isOffline: boolean;
+  readonly isOnlineReported: boolean;
+  readonly canSeeScreen: boolean;
+  readonly telHref: string;
+  readonly busy: boolean;
+  readonly onVideoCall: () => void;
+  readonly onSeeScreen: () => void;
+  readonly onSend: () => void;
+}) {
+  return (
+    <section aria-label={label || "Home"} className="flex flex-col gap-3">
+      <div className="flex items-center gap-3">
+        {label ? (
+          <div
+            aria-hidden
+            data-photo-dimmed={dimmed ? "true" : "false"}
+            data-status-ring={isOnlineReported ? "online" : isOffline ? "offline" : "idle"}
+            className={`flex size-12 shrink-0 items-center justify-center rounded-full bg-lavender-soft text-body font-bold text-primary ring-2 ring-offset-2 ring-offset-background ${
+              dimmed ? "opacity-50 ring-border" : isOnlineReported ? "ring-signal" : "ring-border"
+            }`}
+          >
+            {label.slice(0, 1).toUpperCase()}
+          </div>
+        ) : null}
+        <div className="flex flex-col gap-0.5">
+          <h1 className="m-0 text-title-sm font-bold text-foreground">{label || "Home"}</h1>
+          <p className="m-0 text-detail text-muted-foreground">
+            {topLine(today)}
+            {showsBatteryLow(today) ? " · Battery low" : ""}
+          </p>
+        </div>
+      </div>
+      {label ? (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="prominent"
+            size="sm"
+            disabled={busy || isOffline}
+            className="min-h-11 rounded-full font-bold"
+            onClick={onVideoCall}
+          >
+            <Video aria-hidden size={16} />
+            Video call {label}
+          </Button>
+          {isOffline ? (
+            <a
+              href={telHref}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-border bg-card px-4 text-detail font-bold text-foreground no-underline"
+            >
+              <Phone aria-hidden size={16} />
+              Call her phone
+            </a>
+          ) : canSeeScreen ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              className="min-h-11 rounded-full font-bold"
+              onClick={onSeeScreen}
+            >
+              <Monitor aria-hidden size={16} />
+              See screen
+            </Button>
+          ) : null}
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-h-11 rounded-full font-bold"
+            onClick={onSend}
+          >
+            <Send aria-hidden size={16} />
+            Send to {label}
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function TodayExtraDialogs({
+  label,
+  nameForHer,
+  today,
+  selectedReminder,
+  onCloseReminder,
+  onOpenCalendar,
+  photoDialogOpen,
+  onPhotoDialogChange,
+  busy,
+  run,
+}: {
+  readonly label: string;
+  readonly nameForHer: string;
+  readonly today: TodayDigest;
+  readonly selectedReminder: DigestEntry | null;
+  readonly onCloseReminder: () => void;
+  readonly onOpenCalendar?: () => void;
+  readonly photoDialogOpen: boolean;
+  readonly onPhotoDialogChange: (open: boolean) => void;
+  readonly busy: boolean;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  const [nudgePhotoHash, setNudgePhotoHash] = useState("");
+  const [nudgePhotoName, setNudgePhotoName] = useState("");
+
+  return (
+    <>
+      <Dialog open={selectedReminder !== null} onOpenChange={(open) => { if (!open) onCloseReminder(); }}>
+        <DialogContent closeLabel="Close reminder details">
+          <DialogTitle>Reminder · {selectedReminder ? formatMinuteOfDay(selectedReminder.minuteOfDay) : ""}</DialogTitle>
+          {selectedReminder ? (
+            <p className="m-0 text-detail text-muted-foreground">
+              Status: {outcomeText(shownWord(today, selectedReminder), selectedReminder.minuteOfDay)}
+            </p>
+          ) : null}
+          <DialogActions>
+            <Button
+              variant="prominent"
+              size="md"
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() => {
+                onCloseReminder();
+                onOpenCalendar?.();
+              }}
+            >
+              Add it again
+            </Button>
+            <Button
+              variant="outline"
+              size="md"
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() => {
+                onCloseReminder();
+                void run((shell) => shell.startVideoCall(false, "reminder"));
+              }}
+            >
+              <Video aria-hidden size={18} />
+              Video call {nameForHer}
+            </Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={photoDialogOpen} onOpenChange={onPhotoDialogChange}>
+        <DialogContent closeLabel="Close photo upload">
+          <DialogTitle>Add your calling photo</DialogTitle>
+          <p className="m-0 text-detail text-muted-foreground">
+            {label || "She"} will see this photo whenever you call.
+          </p>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="nudge-photo-file">Choose a photo</Label>
+            <Input
+              id="nudge-photo-file"
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (!file) return;
+                setNudgePhotoName(file.name);
+                setNudgePhotoHash(hashPhotoFile(file));
+              }}
+            />
+            {nudgePhotoName ? <span className="text-detail text-muted-foreground">Selected: {nudgePhotoName}</span> : null}
+          </div>
+          <DialogActions>
+            <Button
+              variant="prominent"
+              size="md"
+              loading={busy}
+              disabled={busy || nudgePhotoHash === ""}
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() => {
+                void run((shell) => shell.storeCallingPhoto(nudgePhotoHash)).then((exit) => {
+                  if (Exit.isSuccess(exit)) {
+                    setNudgePhotoHash("");
+                    setNudgePhotoName("");
+                    onPhotoDialogChange(false);
+                  }
+                });
+              }}
+            >
+              <Camera aria-hidden size={18} />
+              Save photo
+            </Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => void } = {}) {
   const session = useSession();
   const today = useTodayDigestSelector(selectToday);
   const circle = useCareCircleSelector(selectCircle);
   const pairing = usePairingSelector(selectPairing);
+  const calendar = useCalendarSelector(selectCalendar);
+  const calendarMeta = useCalendarMeta();
   const rides = useRidesSelector(selectRides);
   const deliveries = useDeliveriesSelector(selectDeliveries);
   const services = useServicesSelector(selectServices);
   const billState = useBillCoSignState();
+  const aboutHer = useAboutHerState();
   const label = useSeniorLabel();
-  const { error, run } = useActionFeedback();
+  const { error, busy, run } = useActionFeedback();
 
   const [coSignTarget, setCoSignTarget] = useState<CoSignTarget | null>(null);
   const [nowDialogOpen, setNowDialogOpen] = useState(false);
   const [selectedReminder, setSelectedReminder] = useState<DigestEntry | null>(null);
   const [sendOpen, setSendOpen] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
+  const [photoDialogOpen, setPhotoDialogOpen] = useState(false);
 
   if (!areaConnected(session, "today")) {
     return (
       <div data-companion-tab="today" className="flex flex-col gap-4">
-        <NotConnected />
-        <Button
-          variant="prominent"
-          size="md"
-          className="min-h-12 self-start rounded-full text-control font-bold"
-          onClick={() => setPairingOpen(true)}
-        >
-          <Smartphone aria-hidden size={18} />
-          Join a circle
-        </Button>
+        <h1 className="m-0 text-title-sm font-bold text-foreground">Home</h1>
+        <JoinCirclePrompt onJoin={() => setPairingOpen(true)} />
         <PairingFlow open={pairingOpen} onOpenChange={setPairingOpen} />
       </div>
     );
@@ -384,53 +657,30 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const needs = needsShown(today);
   const nameForHer = label || "her";
   const dimmed = photoDimmed(today);
+  const isOffline = heroLine(today) === "HeroOfflineSince";
+  const isOnlineReported = today.tabletReported && !isOffline;
+  const memberId = resolveMemberId(session, circle);
+  const myAccess = personOf(circle, memberId).access;
+  const canSeeScreen = myAccess === "SeeScreen" || myAccess === "HelpOnScreen";
+  const telHref = aboutHer.phoneNumber.trim() !== "" ? `tel:${aboutHer.phoneNumber.trim()}` : "tel:";
 
   return (
     <div data-companion-tab="today" className="flex flex-col gap-6">
       {error ? <Alert variant="caution">{error}</Alert> : null}
 
-      <section aria-label={label || "Home"} className="flex flex-col gap-3">
-        <div className="flex items-center gap-3">
-          {label ? (
-            <div
-              aria-hidden
-              data-photo-dimmed={dimmed ? "true" : "false"}
-              className={`flex size-12 shrink-0 items-center justify-center rounded-full bg-lavender-soft text-body font-bold text-primary ${dimmed ? "opacity-50" : ""}`}
-            >
-              {label.slice(0, 1).toUpperCase()}
-            </div>
-          ) : null}
-          <div className="flex flex-col gap-0.5">
-            <h2 className="m-0 text-title-sm font-bold text-foreground">{label}</h2>
-            <p className="m-0 text-detail text-muted-foreground">
-              {topLine(today)}
-              {showsBatteryLow(today) ? " · Battery low" : ""}
-            </p>
-          </div>
-        </div>
-        {label ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="prominent"
-              size="sm"
-              className="min-h-11 rounded-full font-bold"
-              onClick={() => void run((shell) => shell.startVideoCall(false, "check-in"))}
-            >
-              <Video aria-hidden size={16} />
-              Video call {label}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="min-h-11 rounded-full font-bold"
-              onClick={() => setSendOpen(true)}
-            >
-              <Send aria-hidden size={16} />
-              Send to {label}
-            </Button>
-          </div>
-        ) : null}
-      </section>
+      <TodayHeroHeader
+        label={label}
+        today={today}
+        dimmed={dimmed}
+        isOffline={isOffline}
+        isOnlineReported={isOnlineReported}
+        canSeeScreen={canSeeScreen}
+        telHref={telHref}
+        busy={busy}
+        onVideoCall={() => void run((shell) => shell.startVideoCall(false, "check-in"))}
+        onSeeScreen={() => void run((shell) => shell.startVideoCall(true, "screen-help"))}
+        onSend={() => setSendOpen(true)}
+      />
 
       {pairing.stage === "Paired" && !pairing.hasPhoto && pairing.photoNudgeCount === 1 ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-info-soft px-4 py-3">
@@ -441,7 +691,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
             variant="outline"
             size="sm"
             className="min-h-11 rounded-full"
-            onClick={() => setPairingOpen(true)}
+            onClick={() => setPhotoDialogOpen(true)}
           >
             <Camera aria-hidden size={15} />
             Add photo
@@ -453,6 +703,8 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         <h2 className="m-0 text-body font-bold text-foreground">Needs you</h2>
         {nothingNeedsYou(today) ? (
           <p className="m-0 text-detail text-muted-foreground">Nothing needs you</p>
+        ) : needs.length === 0 ? (
+          <p className="m-0 text-detail text-muted-foreground">Waiting for her tablet to reconnect.</p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {needs.map((need) => (
@@ -471,7 +723,14 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
                   else if (need.kind === "SheAskedNeed") void run((shell) => shell.closeHelpAlert());
                 }}
                 onOpenCoSign={() => {
-                  const target = resolveCoSignTarget(need.refId, rides, deliveries, services, billState.bills);
+                  const target = resolveCoSignTarget(
+                    need.refId,
+                    rides,
+                    deliveries,
+                    services,
+                    billState.bills,
+                    billState.applications,
+                  );
                   if (target) setCoSignTarget(target);
                 }}
                 onOpenReminder={() => {
@@ -507,76 +766,65 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
           <p className="m-0 text-detail text-muted-foreground">Nothing on today</p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {today.entries.map((entry) => (
-              <li key={entry.seqNum}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (entry.kind === "ReminderItem") setSelectedReminder(entry);
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-row border border-border bg-card px-4 py-3 text-left"
+            {today.entries.map((entry) => {
+              const title = entryDisplayTitle(entry, calendar, calendarMeta.extraEvents);
+              const timeLabel =
+                entry.kind === "ReminderItem"
+                  ? outcomeText(shownWord(today, entry), entry.minuteOfDay)
+                  : formatMinuteOfDay(entry.minuteOfDay);
+              if (entry.kind === "ReminderItem") {
+                return (
+                  <li key={entry.seqNum}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedReminder(entry)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-row border border-border bg-card px-4 py-3 text-left"
+                    >
+                      <span className="flex items-center gap-3 text-control font-bold text-foreground">
+                        <Pill aria-hidden size={18} strokeWidth={2.2} />
+                        {title}
+                      </span>
+                      <span className="text-detail text-muted-foreground tabular-nums">{timeLabel}</span>
+                    </button>
+                  </li>
+                );
+              }
+              return (
+                <li
+                  key={entry.seqNum}
+                  className="flex items-center justify-between gap-3 rounded-row border border-border bg-card px-4 py-3"
                 >
                   <span className="flex items-center gap-3 text-control font-bold text-foreground">
-                    {entry.kind === "ReminderItem" ? (
-                      <Pill aria-hidden size={18} strokeWidth={2.2} />
-                    ) : (
-                      <CalendarDays aria-hidden size={18} strokeWidth={2.2} />
-                    )}
-                    {entry.kind === "ReminderItem" ? "Reminder" : "Appointment"}
+                    <CalendarDays aria-hidden size={18} strokeWidth={2.2} />
+                    {title}
                   </span>
-                  <span className="text-detail text-muted-foreground tabular-nums">
-                    {entry.kind === "ReminderItem"
-                      ? outcomeText(shownWord(today, entry), entry.minuteOfDay)
-                      : formatMinuteOfDay(entry.minuteOfDay)}
-                  </span>
-                </button>
-              </li>
-            ))}
+                  <span className="text-detail text-muted-foreground tabular-nums">{timeLabel}</span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
 
-      <Dialog open={selectedReminder !== null} onOpenChange={(open) => { if (!open) setSelectedReminder(null); }}>
-        <DialogContent closeLabel="Close reminder details">
-          <DialogTitle>Reminder · {selectedReminder ? formatMinuteOfDay(selectedReminder.minuteOfDay) : ""}</DialogTitle>
-          {selectedReminder ? (
-            <p className="m-0 text-detail text-muted-foreground">
-              Status: {outcomeText(shownWord(today, selectedReminder), selectedReminder.minuteOfDay)}
-            </p>
-          ) : null}
-          <DialogActions>
-            <Button
-              variant="prominent"
-              size="md"
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={() => {
-                setSelectedReminder(null);
-                onOpenCalendar?.();
-              }}
-            >
-              Add it again
-            </Button>
-            <Button
-              variant="outline"
-              size="md"
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={() => {
-                setSelectedReminder(null);
-                void run((shell) => shell.startVideoCall(false, "reminder"));
-              }}
-            >
-              <Video aria-hidden size={18} />
-              Video call {nameForHer}
-            </Button>
-          </DialogActions>
-        </DialogContent>
-      </Dialog>
+      <TodayExtraDialogs
+        label={label}
+        nameForHer={nameForHer}
+        today={today}
+        selectedReminder={selectedReminder}
+        onCloseReminder={() => setSelectedReminder(null)}
+        onOpenCalendar={onOpenCalendar}
+        photoDialogOpen={photoDialogOpen}
+        onPhotoDialogChange={setPhotoDialogOpen}
+        busy={busy}
+        run={run}
+      />
 
       <NowDetailDialog
         open={nowDialogOpen}
         onOpenChange={setNowDialogOpen}
         today={today}
         rides={rides}
+        deliveries={deliveries}
         services={services}
         seniorLabel={label}
         onVideoCall={() => {
@@ -586,7 +834,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
       />
       <CoSignSheet target={coSignTarget} onClose={() => setCoSignTarget(null)} />
       <SendMediaSheet open={sendOpen} onOpenChange={setSendOpen} />
-      <PairingFlow open={pairingOpen} onOpenChange={setPairingOpen} />
     </div>
   );
 }
