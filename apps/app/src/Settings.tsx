@@ -304,6 +304,8 @@ function PeopleWhoHelpPage() {
 }
 
 function RememberedSettingsPage() {
+  const runtime = useRuntime();
+  const saved = useSavedDetails();
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
   const website = useWebsiteRequests();
@@ -313,7 +315,7 @@ function RememberedSettingsPage() {
   const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
   const [forgottenFact, setForgottenFact] = useState<PersonalFact | null>(null);
 
-  const facts = care.savedDetails.facts;
+  const facts = saved.facts;
   const storedFacts = facts.filter((f) => f.status === "Stored");
   const proposedFacts = facts.filter((f) => f.proposed);
   const clear = (confirmed: boolean) => {
@@ -322,19 +324,31 @@ function RememberedSettingsPage() {
   };
 
   const saveFactValue = (factKey: string, kind: PersonalFact["kind"], scope: string, value: string) => {
-    const existing = facts.find((f) => f.factKey === factKey);
-    const version = existing?.revision ?? 0;
-    void run((s) => s.proposeSavedDetail({
-      factKey,
-      kind,
-      scope,
-      value,
-      source: "FreshUserChoice",
-      version,
-    })).then((updated) => {
-      const nextRev = updated.savedDetails.facts.find((f) => f.factKey === factKey)?.revision ?? version + 1;
-      return run((s) => s.rememberSavedDetail(factKey, nextRev));
-    });
+    void runtime.runPromise(
+      Effect.flatMap(SavedDetailsService, (svc) =>
+        Effect.flatMap(svc.get(), (current) => {
+          const existing = current.facts.find((f) => f.factKey === factKey);
+          const version = existing?.revision ?? 0;
+          return Effect.flatMap(
+            svc.propose({
+              factKey,
+              kind,
+              scope,
+              value,
+              source: "FreshUserChoice",
+              version,
+            }),
+            (proposed) =>
+              proposed
+                ? Effect.flatMap(svc.get(), (after) => {
+                    const nextRev = after.facts.find((f) => f.factKey === factKey)?.revision ?? version + 1;
+                    return svc.remember(factKey, nextRev);
+                  })
+                : Effect.succeed(false),
+          );
+        }),
+      ),
+    );
   };
 
   return (
@@ -353,10 +367,10 @@ function RememberedSettingsPage() {
                 <div className="text-body text-muted-foreground">{fact.proposal}</div>
               </div>
               <div className="flex gap-2.5">
-                <Button variant="tinted" size="pill" onClick={() => void run((s) => s.rememberSavedDetail(fact.factKey, fact.revision))}>
+                <Button variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
                   Keep
                 </Button>
-                <Button variant="tinted" size="pill" onClick={() => void run((s) => s.declineSavedDetail(fact.factKey, fact.revision))}>
+                <Button variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.decline(fact.factKey, fact.revision)))}>
                   Not now
                 </Button>
               </div>
@@ -375,7 +389,7 @@ function RememberedSettingsPage() {
               <ListRow
                 key={fact.factKey}
                 title={factKeyLabel(fact.factKey, fact.kind)}
-                subtitle={fact.value}
+                subtitle={fact.scope ? `${fact.value} · ${fact.scope}` : fact.value}
                 trailing={
                   <Button variant="tinted-warn" size="pill" onClick={() => setConfirmForgetFact(fact)}>
                     Forget this
@@ -465,7 +479,7 @@ function RememberedSettingsPage() {
                   const target = confirmForgetFact;
                   setConfirmForgetFact(null);
                   setForgottenFact(target);
-                  void run((s) => s.forgetSavedDetail(target.factKey, target.revision));
+                  void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forget(target.factKey, target.revision)));
                 }
               }}
             >
@@ -489,7 +503,8 @@ function RememberedSettingsPage() {
               onClick={() => {
                 setConfirmForgetAll(false);
                 setForgottenFact(null);
-                void run((s) => s.forgetAllSavedDetails());
+                void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forgetAll()));
+                if (care.savedDetails.facts.length > 0) void run((s) => s.forgetAllSavedDetails());
               }}
             >
               Forget everything
@@ -641,10 +656,6 @@ function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
   const runtime = useRuntime();
   const website = useWebsiteRequests();
   const updateView = useUpdates();
-  const saved = useSavedDetails();
-  const [removing, setRemoving] = useState<{ readonly factKey: string; readonly version: number } | "all">();
-  const stored = saved.facts.filter((fact) => fact.status === "Stored");
-  const proposed = saved.facts.filter((fact) => fact.proposed);
   const clear = (confirmed: boolean) => {
     const event = { type: "answerClearBrowsingData", confirmed } as const;
     if (website.can(event)) void website.send(event);
@@ -659,62 +670,6 @@ function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
           Run set-up again
         </Button>
       )}
-      <PageHeading level="section" className="mt-6 mb-2.5">Saved details</PageHeading>
-      {proposed.length > 0 && (
-        <div className="mb-3 flex flex-col gap-2.5">
-          {proposed.map((fact) => (
-            <ListRow
-              key={`proposed-${fact.factKey}`}
-              title={`Save ${fact.factKey === "name" ? "Name" : fact.factKey}?`}
-              subtitle={fact.proposal}
-              trailing={
-                <div className="flex gap-2">
-                  <Button variant="prominent" size="pill" className="h-13" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
-                    Remember
-                  </Button>
-                  <Button variant="tinted" size="pill" className="h-13" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.decline(fact.factKey, fact.revision)))}>
-                    Not now
-                  </Button>
-                </div>
-              }
-            />
-          ))}
-        </div>
-      )}
-      {stored.length === 0 ? (
-        <EmptyState title="Nothing saved yet." className="py-2" />
-      ) : (
-        <div className="flex flex-col gap-2.5">
-          {stored.map((fact) => (
-            <ListRow
-              key={fact.factKey}
-              title={fact.factKey === "name" ? "Name" : fact.factKey}
-              subtitle={fact.scope ? `${fact.value} · ${fact.scope}` : fact.value}
-              trailing={
-                <Button variant="tinted" size="pill" className="h-13" onClick={() => setRemoving({ factKey: fact.factKey, version: fact.revision })}>
-                  Remove
-                </Button>
-              }
-            />
-          ))}
-          <Button variant="tinted-warn" size="pill" className="mt-2 self-start" onClick={() => setRemoving("all")}>Clear all</Button>
-        </div>
-      )}
-      <Dialog open={removing !== undefined} onOpenChange={(open) => { if (!open) setRemoving(undefined); }}>
-        <DialogContent className="gap-0">
-          <DialogTitle>{removing === "all" ? "Remove every saved detail?" : "Remove this saved detail?"}</DialogTitle>
-          <p className="m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground">Grace won’t offer it after that.</p>
-          <div className="mt-6 flex flex-col gap-3">
-            <Button variant="tinted-warn" size="pill" className="w-full" onClick={() => {
-              const target = removing;
-              setRemoving(undefined);
-              if (target === "all") void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forgetAll()));
-              else if (target) void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forget(target.factKey, target.version)));
-            }}>Yes, remove it</Button>
-            <Button variant="tinted" size="pill" className="w-full" onClick={() => setRemoving(undefined)}>Keep it</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
       <ListRow className="mt-6" title="Clear browsing data" leading={<Trash size={26} strokeWidth={2} aria-hidden />}
         onClick={() => { if (website.can({ type: "requestClearBrowsingData" })) void website.send({ type: "requestClearBrowsingData" }); }} />
       {website.requests?.clearing === "ClearFailed" && (

@@ -9,7 +9,7 @@ import { lazy, type ReactNode, Suspense, use, useCallback, useMemo, useRef, useS
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { Turn } from "../gen/app__conversation.ts";
-import { type BackAction, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
+import { type BackAction, type CallOrSheet, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
 import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
 import { greetingName as savedGreetingName } from "../gen/app__savedDetails.ts";
 import { canResume, managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
@@ -1217,9 +1217,10 @@ function Screen() {
     const care = carePlatformActionsFor(runtime);
     const back = (event: Event) => {
       const currentCare = care.current();
-      if (currentCare.remote.phase === "Ringing" && currentCare.remote.caller !== "" && currentCare.remote.caller !== "senior") {
+      const now = actions.current();
+      const callPhase = currentCare.remote.phase;
+      if (callPhase === "Ringing") {
         event.preventDefault();
-        void care.run((service) => service.declineCall());
         return;
       }
       if (currentCare.remote.sharePhase === "ShareAsked") {
@@ -1234,11 +1235,22 @@ function Screen() {
         modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         return;
       }
-      const now = actions.current();
       if (now.device.readiness !== "Ready") return;
       const requests = website.current();
       const layer = currentPageLayer(runtime);
-      const outcome = deviceBack(now.device, now.assistant, now.browser, requests, layer, "NoCallOrSheet");
+      const held: CallOrSheet = callPhase === "Live" && now.device.surface === "VideoCalling"
+        ? "CallOnItsScreen"
+        : "NoCallOrSheet";
+      const outcome = deviceBack(now.device, now.assistant, now.browser, requests, layer, held);
+      if (outcome.tag === "BackDoesNothing") {
+        event.preventDefault();
+        return;
+      }
+      if (outcome.tag === "BackLeavesTheCallScreen") {
+        event.preventDefault();
+        if (enabled(now, visitHome, "Person")) void actions.send(visitHome);
+        return;
+      }
       if (outcome.tag === "LeaveFullscreen") {
         event.preventDefault();
         void leaveFullscreenPage(runtime);

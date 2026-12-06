@@ -95,52 +95,63 @@ function makeBaseNativePage(
   }
 }
 
-function makeStubPage(url: string, heading: string, targetId: string, label: string, outcomeText?: string) {
+function makeStubPage(
+  url: string,
+  heading: string,
+  targetId: string,
+  label: string,
+  outcomeText?: string,
+  isSubmitted?: () => boolean,
+) {
   let submitted = false
   let revision = 1
-  const makeObs = (): LinkObservation => ({
-    documentId: "doc-1",
-    frameScope: "main",
-    result: {
-      snapshotId: `snap-${revision}`,
-      url: submitted ? `${url}/confirmed` : url,
-      complete: true,
-      readyState: "complete",
-      title: submitted ? "Confirmed" : heading,
-      text: submitted ? (outcomeText ?? "Payment confirmed. Reference REF-12345.") : `${heading} ${label}`,
-      domRevision: revision,
-      blockers: [],
-      elements: submitted ? [] : [
-        {
-          id: "e-name",
-          tag: "input",
-          type: "text",
-          label: "Full name",
-          fieldName: "name",
-          role: "textbox",
-          targetSelector: "#name",
-          href: null,
-          inViewport: true,
-          consequence: "stage",
-          actionTier: "stage",
-          disabled: false,
-        },
-        {
-          id: targetId,
-          tag: "button",
-          type: "submit",
-          label,
-          role: "button",
-          targetSelector: `#${targetId}`,
-          href: null,
-          inViewport: true,
-          consequence: "commit",
-          actionTier: "commit",
-          disabled: false,
-        },
-      ],
-    },
-  })
+  const makeObs = (): LinkObservation => {
+    const done = submitted || (isSubmitted?.() ?? false)
+    const domRevision = done ? revision + 1 : revision
+    return {
+      documentId: "doc-1",
+      frameScope: "main",
+      result: {
+        snapshotId: `snap-${domRevision}`,
+        url: done ? `${url}/confirmed` : url,
+        complete: true,
+        readyState: "complete",
+        title: done ? "Confirmed" : heading,
+        text: done ? (outcomeText ?? "Payment confirmed. Reference REF-12345.") : `${heading} ${label}`,
+        domRevision,
+        blockers: [],
+        elements: done ? [] : [
+          {
+            id: "e-name",
+            tag: "input",
+            type: "text",
+            label: "Full name",
+            fieldName: "name",
+            role: "textbox",
+            targetSelector: "#name",
+            href: null,
+            inViewport: true,
+            consequence: "stage",
+            actionTier: "stage",
+            disabled: false,
+          },
+          {
+            id: targetId,
+            tag: "button",
+            type: "submit",
+            label,
+            role: "button",
+            targetSelector: `#${targetId}`,
+            href: null,
+            inViewport: true,
+            consequence: "commit",
+            actionTier: "commit",
+            disabled: false,
+          },
+        ],
+      },
+    }
+  }
   const stubService = makeBaseNativePage(Stream.empty, {
     observeLinks: () => Effect.succeed(makeObs()),
     observePage: () => Effect.succeed(makeObs()),
@@ -1062,9 +1073,10 @@ describe("Grace story-driven QA coverage", () => {
     }
     provide application(undefined, undefined, { native: false, vault, backup }) {
       const desk = try Workspace.Machine
+      const view = try PasswordViews.Machine
       const pw = try Passwords
       try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
-      try Effect.sleep("20 millis")
+      try Stream.runHead(Stream.filter(view.changes, (state) => state.backupReady))
       try pw.act({ kind: "Backup" })
       try Effect.try(() => {
         assert.equal(missingOrg.kind, "unavailable")
@@ -1165,14 +1177,64 @@ describe("Grace story-driven QA coverage", () => {
   )
 
   // spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
-  it.effect("taskCalendar records only confirmed booked visits with matching time", () => effect {
-    const daySpan = startDay(1000)
-    try Effect.try(() => {
-      assert.isTrue(daySpan.verified)
-      assert.isTrue(TaskCalendar.recordAllowed(TaskCalendar.bookedVisit))
-      assert.isTrue(TaskCalendar.lawUnsavedOrUncertainOutcomeRecordsNothing(Commitment.initial))
-      assert.isTrue(TaskCalendar.lawRecordCarriesTheBookedTime(TaskCalendar.bookedVisit, "primary", "UTC"))
-    })
+  it.live("Walkthrough produces a calendar appointment seed after a confirmed saved booking", () => effect {
+    const url = "https://clinic.example/book"
+    let submitted = false
+    const layer = Layer.provideMerge(
+      walkthrough,
+      Layer.mergeAll(
+        Workspace.machine(),
+        makeStubPage(url, "Book Visit", "e-book", "Confirm Booking", "Appointment scheduled. Confirmation CONF-8821.", () => submitted),
+        KeyValueStore.layerMemory,
+      ),
+    )
+    provide layer {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      const review = makeBookingReviewFixture(url)
+      assert.isDefined(review)
+      if (!review) return
+      try beginPreparedWalkthrough(guide, "BookAppointment", "Book clinic visit", url, review)
+      const staged = try guide.stageCommitment(review)
+      const approved = try guide.approveCommitment()
+      const tapped = try guide.observeCommitmentTap()
+      submitted = true
+      const w = try desk.get()
+      const destination = `${url}/confirmed`
+      const progress = {
+        kind: "CommitmentProgress" as const,
+        destination,
+        owner: w.execution.owner,
+        task: w.assistant.taskId,
+        deviceVersion: w.device.contextVersion,
+        browserRevision: w.browser.revision,
+        taskVersion: w.assistant.workVersion,
+        generation: w.execution.generation,
+        observation: w.execution.observation,
+        commitmentRevision: w.commitment.revision,
+        attempt: w.commitment.attempt,
+      }
+      if (Workspace.canReceiveProgress(w, progress, "Host")) {
+        const moved = try desk.send({ type: "receiveProgress", progress }, sentBy("Host"))
+        const tab = Browser.activeTab(moved.state.browser)
+        try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host"))
+      }
+      const checked = try guide.checkCommitmentOutcome()
+      const seed = try guide.bookedAppointment()
+      const daySpan = startDay(1000)
+      try Effect.try(() => {
+        assert.isTrue(staged)
+        assert.isTrue(approved)
+        assert.isTrue(tapped)
+        assert.isTrue(checked)
+        assert.isDefined(seed)
+        assert.equal(seed?.details.title, BookingKind.suggestedBooking(BookingKind.sampleVisit).service)
+        assert.isTrue(daySpan.verified)
+        assert.isTrue(TaskCalendar.recordAllowed(TaskCalendar.bookedVisit))
+        assert.isTrue(TaskCalendar.lawUnsavedOrUncertainOutcomeRecordsNothing(Commitment.initial))
+        assert.isTrue(TaskCalendar.lawRecordCarriesTheBookedTime(TaskCalendar.bookedVisit, "primary", "UTC"))
+      })
+    }
   })
 
   // spec/app/taskKinds.md, "Story: Ask every kind the same questions"

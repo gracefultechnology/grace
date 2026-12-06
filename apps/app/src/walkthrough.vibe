@@ -83,6 +83,7 @@ import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
 import { sameLoadedSite, websiteAddress } from "./origin.ts"
 import { withhold } from "./private.ts"
+import { recordWorkspaceReceipt } from "./receipts.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { desktopHost } from "./surfacePlugin.ts"
 import {
@@ -1675,6 +1676,7 @@ effect function approveTaskCommitment(deps: WalkthroughDeps): boolean!! {
         (event, by) => deps.workspace.send(event, by),
       ) catch () => undefined)
     : undefined
+  if (confirmed !== undefined) try recordWorkspaceReceipt("submit-commitment", confirmed)
   const pending = try Ref.get(deps.pendingCommit)
   const summary = try Ref.get(deps.lastSummary)
   try recordTrace(deps, {

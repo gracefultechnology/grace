@@ -4,7 +4,7 @@ import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, E
 import { Effect } from "effect";
 import { Camera, ChevronRight, FileText, Folder, Image as ImageIcon, Play, Receipt, Search, Share2, Square, Trash2, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { deviceOrigin, enabled, type Event, fileAt, type Files as Library, highlightedFile, photos as libraryPhotos, type SavedFile } from "../gen/app__files.ts";
+import { enabled, type Event, fileAt, type Files as Library, highlightedFile, photos as libraryPhotos, type SavedFile } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
 import { WindowNotice } from "./Notices.tsx";
@@ -280,7 +280,7 @@ function SelectedPhotoView({
   }
   const idle = (event: Event, act: () => void) => (waiting ? undefined : offered(model, event, act));
   const canShareFamily = !waiting && enabled(model, { type: "sendToFamily", ...dialogs.target, member: "primary" }, "FileUser");
-  const emailShare = selected.origin === deviceOrigin ? undefined : idle({ type: "sharePhoto", ...dialogs.target }, () => run({ kind: "sharePhoto", ...dialogs.target }));
+  const emailShare = idle({ type: "sharePhoto", ...dialogs.target }, () => run({ kind: "sharePhoto", ...dialogs.target }));
   const share = canShareFamily || emailShare !== undefined ? dialogs.openShare : undefined;
   const previous = idle({ type: "movePhoto", direction: -1 }, () => run({ kind: "photo", direction: -1 }));
   const next = idle({ type: "movePhoto", direction: 1 }, () => run({ kind: "photo", direction: 1 }));
@@ -416,7 +416,7 @@ function SelectedDocumentView(props: SelectedItemProps) {
             })}
           </div>
           {readySnapshot.image?.startsWith("data:application/pdf;") ?
-            <object data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
+            <object key={model.page} data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
             readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto max-w-full" />}
         </div>
       </PdfViewer>
