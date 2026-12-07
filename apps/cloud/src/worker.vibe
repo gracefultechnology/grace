@@ -178,9 +178,13 @@ const browserApiEndpoints: readonly Endpoint[] = [
   authSmsVerifyRoute.instance,
 ]
 
+function browserApiEndpoint(method: string, pathname: string): Endpoint | undefined {
+  return browserApiEndpoints.find((endpoint) => matchesEndpoint(endpoint, method, pathname, validateGatewayParam))
+}
+
 function browserPreflight(request: Request, url: URL, webOrigin: string): Response {
   const method = request.headers.get("access-control-request-method") ?? ""
-  const endpoint = browserApiEndpoints.find((candidate) => matchesEndpoint(candidate, method, url.pathname, validateGatewayParam))
+  const endpoint = browserApiEndpoint(method, url.pathname)
   if (endpoint === undefined) return scopeResponse(404, { error: "not_found" })
   if (request.headers.get("origin") !== webOrigin) return scopeResponse(403, { error: "forbidden_origin" })
   return HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 204, headers: {
@@ -191,6 +195,15 @@ function browserPreflight(request: Request, url: URL, webOrigin: string): Respon
     "cache-control": "no-store",
     "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
   } }))
+}
+
+function browserRefusal(request: Request, url: URL, webOrigin: string, response: Response): Response {
+  if (request.headers.get("origin") !== webOrigin || browserApiEndpoint(request.method, url.pathname) === undefined) return response
+  return HttpServerResponse.toWeb(HttpServerResponse.setHeaders(HttpServerResponse.fromWeb(response), {
+    "access-control-allow-origin": webOrigin,
+    "access-control-allow-credentials": "true",
+    "vary": "Origin",
+  }))
 }
 
 export const gatewayRoutes = [
@@ -452,7 +465,7 @@ export effect function handleGatewayRequest(
     return { ok: false as const, response: scopeResponse(404, { error: "not_found" }) }
   }
   if (!admitted.ok) {
-    return { response: admitted.response, receipts: [] }
+    return { response: browserRefusal(request, url, env.WEB_ORIGIN, admitted.response), receipts: [] }
   }
   const response = try promise(() => upstream(stripeWebhookRequest(prepared, url), env, lifetime))
   return { response, receipts: [admitted.receipt] }

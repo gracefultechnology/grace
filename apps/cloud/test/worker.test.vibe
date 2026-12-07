@@ -259,13 +259,33 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
     const isolated = createGatewayWorker(okUpstream)
     const validCookie = "__Host-eliza-session=eliza_session_" + "s".repeat(43)
     const validHeaders = { origin: gatewayFixtureEnv.WEB_ORIGIN, cookie: validCookie }
-    effect function post(path: string, headers: Readonly<Record<string, string>> = {}) {
+    effect function postResponse(path: string, headers: Readonly<Record<string, string>> = {}) {
       const req = HttpClientRequest.post(gatewayFixtureEnv.PUBLIC_API_ORIGIN + path, { headers }).pipe(HttpClientRequest.bodyText("{}", "application/json"))
       const web = try HttpClientRequest.toWeb(req)
-      const res = try promise(() => isolated.fetch(web, gatewayFixtureEnv))
+      return try promise(() => isolated.fetch(web, gatewayFixtureEnv))
+    }
+    effect function post(path: string, headers: Readonly<Record<string, string>> = {}) {
+      const res = try postResponse(path, headers)
       return { status: res.status, body: try promise(() => res.json()) }
     }
     try ensuring(effect {
+      const web = gatewayFixtureEnv.WEB_ORIGIN
+      const refresh = try postResponse("/api/auth/refresh", { origin: web })
+      assert.strictEqual(refresh.status, 401)
+      assert.deepStrictEqual(try promise(() => refresh.json()), { error: "authentication_required" })
+      assert.strictEqual(refresh.headers.get("access-control-allow-origin"), web)
+      assert.strictEqual(refresh.headers.get("access-control-allow-credentials"), "true")
+      assert.strictEqual(refresh.headers.get("vary"), "Origin")
+      assert.strictEqual(refresh.headers.get("cache-control"), "private, no-store")
+      const foreign = try postResponse("/api/auth/refresh", { origin: "https://foreign.example.test" })
+      assert.strictEqual(foreign.status, 401)
+      assert.strictEqual(foreign.headers.get("access-control-allow-origin"), null)
+      const webhook = try postResponse("/api/v1/billing/webhook", { origin: web })
+      assert.strictEqual(webhook.status, 403)
+      assert.strictEqual(webhook.headers.get("access-control-allow-origin"), null)
+      const undeclared = try postResponse("/api/v1/undeclared/mutation", validHeaders)
+      assert.strictEqual(undeclared.status, 404)
+      assert.strictEqual(undeclared.headers.get("access-control-allow-origin"), null)
       assert.deepStrictEqual(try post("/api/v1/chat/completions"), { status: 401, body: { error: "authentication_required" } })
       assert.deepStrictEqual(try post("/api/v1/chat/completions", { cookie: "__Host-eliza-session=" }), { status: 401, body: { error: "authentication_required" } })
       assert.deepStrictEqual(try post("/api/v1/chat/completions", { authorization: "Bearer   " }), { status: 401, body: { error: "authentication_required" } })
