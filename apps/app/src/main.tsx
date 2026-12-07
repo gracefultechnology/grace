@@ -8,7 +8,9 @@ import { createAppRuntime } from "./runtime.ts";
 import { primeRuntime } from "./useApp.ts";
 import "./main.css";
 
-const root = createRoot(document.getElementById("root")!);
+const rootEl = document.getElementById("root");
+if (!rootEl) throw new Error("Missing #root mount element");
+const root = createRoot(rootEl);
 const native = Capacitor.isNativePlatform();
 const mayBeApproval = !native && (
   window.location.pathname === "/android/passwords/approve" ||
