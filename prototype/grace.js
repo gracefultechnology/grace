@@ -933,7 +933,7 @@ $('bwin').insertAdjacentHTML('afterend','<div class="bwin appw" id="awin" data-p
 $('screen').insertAdjacentHTML('beforeend','<div class="axdim" id="axDim"></div><div id="axPop"></div><div id="axBan"></div><div id="axScrim"></div><div class="zzsleep" id="axSleep" data-proto-id="sleep-screen" hidden></div><div class="axtoast" id="axToast" role="status"></div>');
 
 /* ---------- helpers ---------- */
-function axToast(html,undo){if(/^No internet/.test(html))return;const net=/online|^Connected to/i.test(html),err=/couldn|didn.t/i.test(html);notice({i:net?railSig(3):err?axi('alert',30,2.2):axi('check',30,2.8),c:err?'err':net?'':'ok',t:html.replace('. Grace can talk again.',''),l:net?'Grace can talk again.':'',b:undo?[['Undo','undo',1]]:[]},undo?10000:8000);}
+function axToast(html,undo){if(/^No internet/.test(html))return;const net=/online|^Connected to/i.test(html),err=/couldn|didn.t/i.test(html);notice({i:net?railSig(3):err?axi('alert',30,2.2):axi('check',30,2.8),c:err?'err':net?'':'ok',t:html.replace('. Grace can talk again.',''),l:net?'Grace can talk again.':'',b:undo?[['Undo','undo',1]]:[]},10000);}
 function axTell(forGrace,line){ /* something Margaret did in an app, for Grace's record */ if(S.open&&S.task)siteEvent(forGrace,line,false);else S.history.push({role:'user',content:'[Event] '+forGrace});}
 function axOpen(app,sub){X.view=app;S.view=app;if(sub)Object.assign(X[app==='calendar'?'cal':app==='email'?'mail':'set'],sub);render();}
 function rings(){ /* Grace's pointers inside an app: anchored to the element, so they stay put */ }
@@ -985,7 +985,8 @@ function resumeGrace(){if((S.queue||[]).length){sendWaiting();return;}const q=S.
 function netFix(){X.pop=null;drawPop();Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:noInet()});X.netCheck=null;S.view='settings';X.set.page='Wi-Fi';if(S.open){S.expanded=false;hideGrace();}else render();}
 $('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();const w=e.target.closest('[data-wx]');if(w){S.queue.splice(+w.dataset.wx,1);if(!S.queue.length)S.sys=null;render();}});
 $('pg').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
-function railWifi(){const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
+function acNeeds(){return !mailAccs().length||X.acc.list.some(a=>(a.mail||a.cal)&&!a.ok);}
+function railWifi(){{const st=document.querySelector('.rail [data-rail="Settings"]');if(st){let d=st.querySelector('.ndot');if(acNeeds()&&!d){d=document.createElement('span');d.className='ndot';d.setAttribute('aria-hidden','true');st.appendChild(d);}else if(!acNeeds()&&d)d.remove();}}const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
  const [ic,lab]=W&&W.busy?[railSig(0,'rwc'),'Wi-Fi, connecting to '+W.busy]:W&&W.signin?[wifiSlash(28),'Wi-Fi, sign-in needed']:X.online?[railSig(cur?cur.sig:3),'Wi-Fi, connected'+(cur?', '+sig[cur.sig]+' signal':'')]:noInet()?[noNet(28),'Wi-Fi, connected, but no internet']:[wifiSlash(28),'Wi-Fi, not connected'];
  t.innerHTML=ic+'Wi-Fi';t.setAttribute('aria-label',lab);
  const a=$('askB');if(a){a.classList.toggle('off',!X.online);a.setAttribute('aria-label',X.online?'Ask Grace':'Ask Grace. Grace is offline: she needs the internet to talk.');if(X.online&&X.pop==='Ask'){X.pop=null;drawPop();}}}
@@ -1008,13 +1009,17 @@ function drawPop(){const box=$('axPop');$('screen').classList.toggle('popup',!!X
 function drawBanner(){const b=$('axBan');if(X.sleep){b.innerHTML='';X._nk='';return;}
  const out=X.acc.list.find(a=>(a.mail||a.cal)&&!a.ok),told=S.open&&!!sysNow(),says=!S.open&&['email','browser'].includes(S.view)||(!S.open&&S.view==='settings'&&X.set.page==='Wi-Fi'),ev=X.cal.events.find(e=>e.id===1);
  let n=X.ntc;
- if(!n){if(X.banner)n={i:axi('bell',30,2.2),c:'',t:ev?ev.title:'Reminder',l:ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',b:[['See details','bandetail',1],['Later','bandismiss']],x:'bandismiss'};
-  else if(!X.online&&X.netBan&&!X.netBanX&&!told&&!(says&&Date.now()-X.netBanNew>8000))n={i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'};
-  else if(out&&!X.outX)n={i:axi('alert',30,2.2),c:'err',t:out.name+' needs you to sign in',l:'New email won’t come in until you do.',b:[['Sign in','acresign:'+out.id,1]],x:'outx'};}
+ /* a notice announces; the need keeps its home on screen. Each one leaves after 10 s except a reminder, which stays until she taps */
+ if(!n){const now=Date.now(),C=[];X.ann=X.ann||{};
+  if(X.banner)C.push({stay:1,n:{i:axi('bell',30,2.2),c:'',t:ev?ev.title:'Reminder',l:ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',b:[['See details','bandetail',1]],x:'bandismiss'}});
+  if(!X.online&&X.netBan&&!X.netBanX&&!told&&!says)C.push({k:'net:'+X.cause,n:{i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'}});
+  if(out&&!X.outX&&X.online)C.push({k:'out:'+out.id,n:{i:axi('alert',30,2.2),c:'err',t:out.name+' needs you to sign in',l:'New email won’t come in until you do.',b:[['Sign in','acresign:'+out.id,1]],x:'outx'}});
+  if(!mailAccs().length&&!X.addX&&!S.open&&S.view==='home')C.push({k:'add',n:{i:axi('mail',30,2.2),c:'',t:'Add your email',l:'Then your messages, appointments and photos show up here.',b:[['Add email','addemail',1]],x:'addx'}});
+  for(const c of C){if(c.stay){n=c.n;break;}const t=X.ann[c.k]??(X.ann[c.k]=now);if(now-t<10000){n=c.n;clearTimeout(X._annT);X._annT=setTimeout(()=>{X._nk='';drawBanner();},10050-(now-t));break;}}}
  if(!n){b.innerHTML='';X._nk='';return;}
  const bottom=24,k=n.t,pid=!X.ntc&&!X.banner&&!X.online?'offline-banner':'home-banner';
  b.innerHTML=`<div class="ntc${X._nk===k?' still':''}" data-proto-id="${pid}" role="${n.c==='err'?'alert':'status'}" style="bottom:${bottom}px"><span class="ni ${n.c}">${n.i}</span><span class="nt"><b>${n.t}</b>${n.l?`<span>${n.l}</span>`:''}</span>${(n.b||[]).map(([t,a,p])=>`<button class="nb${p?' p':''}" data-ax="${a}">${t}</button>`).join('')}${`<button class="nx" data-ax="${n.x||'ntcx'}" aria-label="Close">${axi('x',26,2.2)}</button>`}</div>`;X._nk=k;}
-function notice(n,ms=8000){X.ntc=n;clearTimeout(X._tt);drawBanner();if(ms)X._tt=setTimeout(()=>{X.ntc=null;X.mail.undo=null;drawBanner();},ms);}
+function notice(n,ms=10000){X.ntc=n;clearTimeout(X._tt);drawBanner();if(ms)X._tt=setTimeout(()=>{X.ntc=null;X.mail.undo=null;drawBanner();},ms);}
 
 /* ---------- Home cards follow the data ---------- */
 /* an empty card keeps its shape: faded rows where its rows would be */
@@ -1023,11 +1028,11 @@ const SPARK='<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke=
 function homeCards(){const cc=document.querySelector('.lc[data-app="Calendar"]');if(cc){const box=cc.querySelector('.lpanel')?.parentElement||cc.querySelector('.lghost')?.parentElement;if(box){
   const up=vEv().filter(e=>e.day>=D0).sort((a,b)=>a.day-b.day||a.start-b.start).slice(0,3);
   box.innerHTML=!up.length?hmGhost()+`<div class="lwait" style="margin-top:auto"><span style="display:flex;color:var(--lavender)">${SPARK}</span><span>Ask Grace to add an appointment.</span></div>`:up.map(e=>`<div class="lpanel" data-ev="${e.id}" style="display:flex;align-items:center;gap:18px;padding:16px 20px"><div style="width:74px;flex:none;text-align:center"><b style="display:block;font-size:18px;line-height:22px;letter-spacing:.06em;color:${e.red?'var(--rose)':'var(--muted-foreground)'}">${sameD(e.day,D0)?'TODAY':WK[e.day.getDay()].toUpperCase()}</b><span style="display:block;font-size:22px;line-height:28px;font-weight:700">${tLab(e.start)}</span></div><div style="width:2px;align-self:stretch;border-radius:1px;background:${e.red?'var(--rose)':'var(--lavender)'}"></div><div><b style="display:block;font-size:24px;line-height:30px">${esc(e.title)}</b><span style="display:block;font-size:20px;line-height:26px;color:var(--muted-foreground)">${esc(e.who?e.who+' · '+e.where.split(' · ')[0]:e.where)}</span></div></div>`).join('');
-  const st=cc.querySelector('.st');if(st){st.textContent=!X.online||calAccs().some(a=>!a.ok)?'Last updated a few minutes ago':!up.length?'Nothing planned':vEv().some(e=>sameD(e.day,D0))?'Today':'Nothing today';cc.setAttribute('aria-label','Calendar: '+st.textContent);}}}
+  const st=cc.querySelector('.st');if(st){const cOut=X.online&&calAccs().find(a=>!a.ok);st.style.color=cOut?'var(--destructive)':'';st.textContent=cOut?cOut.name+' needs you to sign in':!X.online?'Last updated a few minutes ago':!up.length?'Nothing planned':vEv().some(e=>sameD(e.day,D0))?'Today':'Nothing today';cc.setAttribute('aria-label','Calendar: '+st.textContent);}}}
  const ec=document.querySelector('.lc[data-app="Email"]');if(ec){const st=ec.querySelector('.st'),un=vMail().filter(m=>m.folder==='inbox'&&m.unread);
   const box=ec.querySelector('.lpanel')?.parentElement||ec.querySelector('.lghost')?.parentElement;
-  if(box){if(!mailAccs().length){box.innerHTML=hmGhost(true);st.textContent='No email added yet';}
-   else{box.innerHTML=(un.length?un:vMail().filter(m=>m.folder==='inbox')).slice(0,2).map(m=>`<div class="lpanel" style="display:flex;align-items:center;gap:16px;padding:14px 18px">${av(m.av,52).replace('class="a-av"','class="a-av hav"')}<div style="min-width:0"><b style="display:block;font-size:22px;line-height:28px">${esc(m.from)}${m.unread?' <span style="display:inline-block;width:10px;height:10px;margin-left:6px;border-radius:50%;background:var(--unread);vertical-align:middle"></span>':''}</b><span style="display:block;font-size:20px;line-height:26px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.subj)}</span></div></div>`).join('')||hmGhost(true);st.textContent=!X.online||mailAccs().some(a=>!a.ok)?'Last updated a few minutes ago':un.length?un.length+' new':'All caught up';}ec.setAttribute('aria-label','Email: '+st.textContent);}}
+  if(box){if(!mailAccs().length){box.innerHTML=hmGhost(true);st.style.color='';st.textContent='No email added yet';}
+   else{box.innerHTML=(un.length?un:vMail().filter(m=>m.folder==='inbox')).slice(0,2).map(m=>`<div class="lpanel" style="display:flex;align-items:center;gap:16px;padding:14px 18px">${av(m.av,52).replace('class="a-av"','class="a-av hav"')}<div style="min-width:0"><b style="display:block;font-size:22px;line-height:28px">${esc(m.from)}${m.unread?' <span style="display:inline-block;width:10px;height:10px;margin-left:6px;border-radius:50%;background:var(--unread);vertical-align:middle"></span>':''}</b><span style="display:block;font-size:20px;line-height:26px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.subj)}</span></div></div>`).join('')||hmGhost(true);const mOut=X.online&&mailAccs().find(a=>!a.ok);st.style.color=mOut?'var(--destructive)':'';st.textContent=mOut?mOut.name+' needs you to sign in':!X.online?'Last updated a few minutes ago':un.length?un.length+' new':'All caught up';}ec.setAttribute('aria-label','Email: '+st.textContent);}}
  requestAnimationFrame(()=>{const ic=document.querySelector('.lc[data-app="internet"]');if(ic){/* no Open button: the whole card opens the browser; offline, a tap explains */if(!X.online)$('netSub').textContent='';}});}
 
 /* ---------- app header ---------- */
@@ -1214,7 +1219,7 @@ function trustDlg(){const n=X.wifi.trust;if(!n)return '';
   <div class="a-s" style="margin-top:14px">Only trust it if you are at ${esc(n)} now. If you’re not sure, ask Grace.</div>
   <div class="a-btns"><button class="a-btn prom" data-ax="wtrust">${axi('check',22,2.4)}Trust and join</button><button class="a-btn" data-ax="wtrustgrace">Ask Grace</button><button class="a-btn" data-ax="wtrustno">Cancel</button></div></div></div>`;}
 /* Joining: the password page and sign-in sheet close at once and the network waits in the top row. A network that needs web sign-in opens its sign-in page by itself; closing it leaves Sign in in the top row. */
-function wifiConnect(n){const W=X.wifi;Object.assign(W,{busy:n,fail:null,signin:null,join:null,portal:null,show:false});render();setTimeout(()=>{const nt=W.nets.find(x=>x.n===n);W.busy=null;if(nt&&nt.fails&&!nt.failed){nt.failed=true;W.fail=n;render();notice({i:axi('alert',30,2.2),c:'err',t:'Couldn’t join '+esc(n),l:'Move closer to the internet box and try again.',b:[['Try again','wretry',1]],x:'ntcx'},0);return;}if(nt&&nt.portal&&!nt.signed){W.signin=n;W.portal=n;W.user='';W.pw='';W.agree=false;render();return;}W.err=0;W.show=false;W.portal=null;W.signin=null;W.cur=n;W.join=null;W.pw='';const k=W.nets.find(x=>x.n===n);if(k)k.known=true;netUp('Connected to '+esc(n)+'. Grace can talk again.');axTell('Margaret joined the Wi-Fi network “'+n+'”. The tablet is online.','You joined '+n+'.');},1600);}
+function wifiConnect(n){const W=X.wifi;Object.assign(W,{busy:n,fail:null,signin:null,join:null,portal:null,show:false});render();setTimeout(()=>{const nt=W.nets.find(x=>x.n===n);W.busy=null;if(nt&&nt.fails&&!nt.failed){nt.failed=true;W.fail=n;render();if(!(S.view==='settings'&&X.set.page==='Wi-Fi'))notice({i:axi('alert',30,2.2),c:'err',t:'Couldn’t join '+esc(n),l:'Move closer to the internet box and try again.',b:[['Try again','wretry',1]],x:'ntcx'},0);return;}if(nt&&nt.portal&&!nt.signed){W.signin=n;W.portal=n;W.user='';W.pw='';W.agree=false;render();return;}W.err=0;W.show=false;W.portal=null;W.signin=null;W.cur=n;W.join=null;W.pw='';const k=W.nets.find(x=>x.n===n);if(k)k.known=true;netUp('Connected to '+esc(n)+'. Grace can talk again.');axTell('Margaret joined the Wi-Fi network “'+n+'”. The tablet is online.','You joined '+n+'.');},1600);}
 /* ---------- EMAIL ACCOUNTS (Settings › Email & calendar) ---------- */
 const PROVS=[['G','Gmail','','gmail.com'],['O','Outlook','Also Hotmail, Live and MSN','outlook.com'],['Y','Yahoo','','yahoo.com'],['i','iCloud','Apple’s email','icloud.com'],['A','AOL','','aol.com'],['@','Other email','','']];
 const PURL={Gmail:'accounts.google.com',Outlook:'login.live.com',Yahoo:'login.yahoo.com',iCloud:'appleid.apple.com',AOL:'login.aol.com'};
@@ -1331,7 +1336,7 @@ function meDlg(){if(!X.me.dlg)return '';
 function setView(){const P=X.set.page,PIC={'Account':'users','Text size':'type','Brightness':'sun','Grace’s voice':'spk','Wi-Fi':'wifi','Email & calendar':'mail','About this tablet':'info'};
  if(P==='Account')hdr(meDone()?'Account':'Set up Grace',{icon:'users'});else if(P==='Email & calendar'){const o=acHdr();hdr(o.title||'Email & calendar',o.title?o:{icon:'mail'});}else if(P==='Wi-Fi'&&X.wifi.join)hdr('Join '+X.wifi.join,{back:['Wi-Fi','wcancel']});else if(P==='Wi-Fi'&&X.wifi.steps&&noInet())hdr('No internet',{back:['Wi-Fi','wstepsx']});else if(P==='Wi-Fi'&&X.wifi.detail)hdr(X.wifi.detail,{back:['Wi-Fi','wdetailx']});else hdr(P,{icon:PIC[P]||'gear'});
  const M=X.me,prof=`<div class="a-prof${P==='Account'?' sel':''}" data-ax="spage:Account" data-t="nav-Account"><span class="pav">${M.signed?'M':axi('users',26,2)}</span><div><div class="pn">${M.signed?esc(M.num):'Set up Grace'}</div><div class="ps">${meDone()?'Signed in to Grace':M.signed?'One more step':'So she can talk with you'}</div></div></div>`;
- const nav=`<div class="a-nav" data-proto-id="settings-nav">${prof}${[['type','Text size'],['sun','Brightness'],['spk','Grace’s voice'],['wifi','Wi-Fi'],['mail','Email & calendar'],['info','About this tablet']].map(([i,t])=>`<div class="a-ni${t===P?' sel':''}" data-ax="spage:${t}" data-t="nav-${t}">${axi(i,26,2)}${t}</div>`).join('')}</div>`;
+ const nav=`<div class="a-nav" data-proto-id="settings-nav">${prof}${[['type','Text size'],['sun','Brightness'],['spk','Grace’s voice'],['wifi','Wi-Fi'],['mail','Email & calendar'],['info','About this tablet']].map(([i,t])=>`<div class="a-ni${t===P?' sel':''}" data-ax="spage:${t}" data-t="nav-${t}">${axi(i,26,2)}${t}${t==='Email & calendar'&&acNeeds()?'<span class="ndot" aria-label="needs you"></span>':''}</div>`).join('')}</div>`;
  let r='';
  if(P==='Text size')r=`<div class="a-s">Changes the size of words everywhere on the tablet: Home, every app, websites, the left side and Grace’s messages.</div>
   <div class="a-panel" style="margin-top:22px;display:flex;flex-direction:column;gap:14px"><div style="font:700 var(--text-title-sm)/1.25 var(--font-sans);color:var(--chrome)">Good morning, Margaret</div><div style="display:flex;align-items:center;gap:14px;padding:10px 16px;border-radius:var(--radius-tab);background:var(--card);font:700 var(--text-body-lg)/1.25 var(--font-sans);color:var(--chrome)"><span style="color:var(--alert)">${WK[addD(D0,1).getDay()].toUpperCase()} 10 am</span>Doctor’s appointment</div><div style="display:flex"><div class="gb" style="padding:12px 22px;border-radius:var(--radius-day);background:var(--bubble)">Your doctor’s appointment is tomorrow at 10 am.</div></div></div>
@@ -1588,6 +1593,8 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'gclose':X.guide=null;break;
   case 'popnet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,forgetAsk:null,steps:false,detail:X.online?X.wifi.cur:null});if(S.open)hideGrace();break;
   case 'toastx':clearTimeout(X._tt);$('axToast').classList.remove('on');X.mail.undo=null;return;
+  case 'addemail':S.view='settings';X.set.page='Email & calendar';X.acc.page='add';break;
+  case 'addx':X.addX=true;drawBanner();return;
   case 'outx':X.outX=true;drawBanner();return;
   case 'ntcx':X.ntc=null;X.mail.undo=null;clearTimeout(X._tt);drawBanner();return;
   case 'popclose':X.pop=null;drawPop();render();return;
@@ -1614,7 +1621,7 @@ $('axSleep').addEventListener('click',()=>axWakeUp(false));
 /* ---------- rail and home ---------- */
 function axRail(name){if(name==='Settings'){X.pop=null;drawPop();S.view='settings';render();return;}
  if(name==='Volume'||name==='Wi-Fi'){X.pop=X.pop===name?null:name;drawPop();return;}}
-function axHome(app){if(app==='internet'&&!X.online){S._offPage=true;showBrowser();return true;}const a=app==='Calendar'?'calendar':app==='Email'?'email':app==='Files'?'files':null;if(a==='files'){X.files.view=null;X.files.pdf=null;}if(!a)return false;
+function axHome(app){if(app==='Email'&&!mailAccs().length){S.view='settings';X.set.page='Email & calendar';X.acc.page='add';render();return true;}if(app==='internet'&&!X.online){S._offPage=true;showBrowser();return true;}const a=app==='Calendar'?'calendar':app==='Email'?'email':app==='Files'?'files':null;if(a==='files'){X.files.view=null;X.files.pdf=null;}if(!a)return false;
  S.view=a;X.guide=null;render();return true;}
 $('home').addEventListener('click',e=>{const p=e.target.closest('[data-ev]');if(p){e.stopPropagation();S.view='calendar';X.cal.detail=+p.dataset.ev;render();}},true);
 
@@ -1639,15 +1646,15 @@ function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep
 
 $('axHeyB').addEventListener('click',()=>axHeyGrace());
 $('axSleepB').addEventListener('click',()=>axSleep());
-function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online&&X.cause==='inet';$('nbDay').disabled=X.online||!X.netBanX;$('nbTalk').disabled=!S.open||!X.online;$('nbAsk').disabled=!S.open;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
+function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online&&X.cause==='inet';$('nbDay').disabled=false;$('nbTalk').disabled=!S.open||!X.online;$('nbAsk').disabled=!S.open;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
 $('axNetB').addEventListener('click',()=>X.online?netDown('wifi'):netUp());
 $('axInetB').addEventListener('click',()=>netDown('inet'));
 $('nbDown').addEventListener('click',()=>$('axNetB').click());
 $('nbInet').addEventListener('click',()=>netDown('inet'));
-{$('ntOut').addEventListener('click',()=>{const a=X.acc.list[0];if(a){a.ok=!a.ok;X.outX=false;render();}});$('ntOk').addEventListener('click',()=>axToast('Saved to Files'));$('ntUndo').addEventListener('click',()=>axToast('Moved to Trash',1));$('ntErr').addEventListener('click',()=>notice({i:axi('alert',30,2.2),c:'err',t:'Your email wasn’t sent',l:'Something went wrong. It’s still in Drafts.',b:[['Try again','ntcx',1],['Open Drafts','ntcx']],x:'ntcx'},0));}
+{$('ntNoMail').addEventListener('click',()=>{const A=X.acc;if(A.list.length){A.saved=A.list;A.list=[];}else if(A.saved){A.list=A.saved;A.saved=null;}$('ntNoMail').textContent=A.list.length?'No email yet':'Email comes back';render();});$('ntOut').addEventListener('click',()=>{const a=X.acc.list[0];if(a){a.ok=!a.ok;X.outX=false;render();}});$('ntOk').addEventListener('click',()=>axToast('Saved to Files'));$('ntUndo').addEventListener('click',()=>axToast('Moved to Trash',1));$('ntErr').addEventListener('click',()=>notice({i:axi('alert',30,2.2),c:'err',t:'Your email wasn’t sent',l:'Something went wrong. It’s still in Drafts.',b:[['Try again','ntcx',1]],x:'ntcx'}));}
 {let q=0;const Q=['What will the weather be like?','Remind me to bring my glasses to the doctor','How much is my Chase bill?','Thank you, Grace'];$('nbAsk').addEventListener('click',()=>{if(field.value.trim())return send();const t=Q[q++%Q.length];let k=0;clearInterval(X._ty);X._ty=setInterval(()=>{field.value=t.slice(0,++k);dock();if(k>=t.length){clearInterval(X._ty);renderGrace();setTimeout(send,500);}},28);});}
 $('nbRem').addEventListener('click',()=>{X.banner='rem';render();});
-$('nbDay').addEventListener('click',()=>{X.netBanX=false;render();});
+$('nbDay').addEventListener('click',()=>{X.netBanX=false;X.outX=false;X.addX=false;X.ann={};X._nk='';render();});
 $('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
 $('axRemB').addEventListener('click',()=>{X.banner='rem';if(S.view!=='home'){axToast('Reminder: '+esc(X.cal.events[0].title)+' '+dRel(X.cal.events[0].day).toLowerCase()+' at '+tLab(X.cal.events[0].start));}render();});
 
@@ -1779,7 +1786,7 @@ function applyHashRoute(){
  if(!h)return;
  stopTTS();stopListening();clearTimeout(workTimer);if(S.kb)closeKb();
  clearTimeout(X._nb);clearTimeout(X._nt);clearTimeout(X._tt);
- X.pop=null;X.sleep=false;X.guide=null;X.banner=null;X.online=true;X.cause=null;X.fix=false;X.netBan=false;X.netBanX=false;X.netCheck=null;X.ntc=null;X.outX=false;X._nk='';
+ X.pop=null;X.sleep=false;X.guide=null;X.banner=null;X.online=true;X.cause=null;X.fix=false;X.netBan=false;X.netBanX=false;X.netCheck=null;X.ntc=null;X.outX=false;X.addX=false;X.ann={};X._nk='';
  X.cal.detail=null;X.cal.form=null;X.cal.dlg=null;X.cal.pick=null;
  X.mail.read=null;X.mail.compose=null;X.mail.viewer=null;X.mail.pdf=null;
  X.files.view=null;X.files.pdf=null;
