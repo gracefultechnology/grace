@@ -9,7 +9,7 @@ import { auditEnclaveService } from "../../src/callers.auth.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
 import { jsonResponse } from "../../src/enclaveRequest.ts"
 import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
-import { MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../../src/enclaveSchemas.ts"
+import { EnclaveServerEnvSchema, MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../../src/enclaveSchemas.ts"
 import { type EnclaveFetchOptions, enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
 import { loadAuditRecords, persistedAuditLogLayer } from "../../src/enclaveStore.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
@@ -809,6 +809,34 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
 })
 
 describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2 scrubbing, and crypto-shred (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event")`, () => {
+  it.effect("keeps pilot journeys on their own database and outside protected routes", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      try setupEnclaveDatabase()
+      try seedHousehold("hh_alpha", "acc_alpha", "SeniorOwner")
+      const env: EnclaveEnv = {
+        ...defaultEnclaveEnv, ENCLAVE_ZONE_MODE: "synthetic-pilot", ZONE1_BAA_EXECUTED: "false",
+      }
+      const pilotDb = "postgres://grace_app:fixture@database.example.test/grace_pilot"
+      const valid = Schema.is(EnclaveServerEnvSchema)
+      try expectDeep(valid({ ...env, DATABASE_URL: pilotDb }), true)
+      try expectDeep(valid({ ...env, DATABASE_URL: pilotDb.replace("grace_pilot", "grace_production") }), false)
+      try expectDeep(valid({ ...env, DATABASE_URL: pilotDb, ZONE1_BAA_EXECUTED: "true" }), false)
+      try expectDeep(valid({ ...env, DATABASE_URL: pilotDb, TELNYX_BAA_EXECUTED: "true" }), false)
+
+      const live = try callEnclave("GET", "/health", undefined, { env, unauthenticated: true })
+      try expectDeep([live.status, live.body.zone], [200, "synthetic-pilot"])
+      const admitted = try callEnclave("GET", "/api/product/enclave/health", undefined, { env })
+      try expectDeep([admitted.status, admitted.body.enclaveHostZone, admitted.body.rlsEnforced], [200, "synthetic-pilot", true])
+      const unrelated = try callEnclave("GET", "/api/product/enclave/health", undefined, { env, account: "acc_beta" })
+      try expectDeep(unrelated.status, 403)
+      const missingSession = try callEnclave("GET", "/api/product/enclave/concierge/grocery", undefined, { env, unauthenticated: true })
+      try expectDeep(missingSession.status, 401)
+      for (const path of ["documents", "vault/envelopes", "wellness", "concierge/medications", "privacy/shred", "phi/route", "zone2/dispatch"]) {
+        const blocked = try callEnclave("POST", `/api/product/enclave/${path}`, {}, { env })
+        try expectDeep([blocked.status, blocked.body.error], [404, "pilot_route_unavailable"])
+      }
+    }
+  })
   it.effect("enforces Zone-1 ALB auth/CORS/413, BAA routing, Zone-2 PHI redaction, SHA-256 Merkle chains, and complete H-DEK crypto-shredding under grace_app", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store

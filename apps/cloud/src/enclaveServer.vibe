@@ -8,6 +8,7 @@ import {
   companionPairingInviteRoute,
   declassifyEnclaveSessionPresent,
   livenessHealthRoute,
+  syntheticPilotPath,
   type SecretEnclaveSessionToken,
 } from "../gen/cloud__enclave.effect.vibe"
 import { withEnclaveSessionBearer } from "./enclave/session.egress.vibe"
@@ -189,11 +190,12 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
   const requestId = resolveRequestId(request)
   const url = new URL(request.url)
   const route = `${request.method} ${url.pathname}`
+  const syntheticPilot = env.ENCLAVE_ZONE_MODE === "synthetic-pilot"
   if (matchesEnclaveEndpoint(livenessHealthRoute.instance, request.method, url.pathname)) {
     const probe = tryPromise(() => db.query("SELECT 1"))
     return map(probe, () => responseJson(200, {
       status: "ok",
-      zone: "zone-1-hipaa-phi-enclave",
+      zone: syntheticPilot ? "synthetic-pilot" : "zone-1-hipaa-phi-enclave",
       zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
     }, requestId)) catch effect (cause) => {
       try logServerError("enclave_health_db_failed", requestId, route, String(cause.cause))
@@ -207,6 +209,9 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
 
   const { foreign, headers: cors } = corsHeadersFor(request, allowedOrigins)
   if (foreign) return responseJson(403, { error: "forbidden_origin" }, requestId)
+  if (syntheticPilot && !syntheticPilotPath(url.pathname)) {
+    return responseJson(404, { error: "pilot_route_unavailable" }, requestId, cors)
+  }
   if (request.method === "OPTIONS") return emptyResponse(204, { ...cors, "x-request-id": requestId })
   if (!url.pathname.startsWith(ENCLAVE_PATH)) return responseJson(404, { error: "not_found" }, requestId, cors)
 

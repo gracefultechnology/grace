@@ -101,12 +101,13 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
     },
     { lock: "shared" },
   )
-  const allZoneOneVerified = ZONE_ONE_BAA_ENDPOINTS.every((ep) => isEndpointZoneOneBaa(ep))
+  const syntheticPilot = env.ENCLAVE_ZONE_MODE === "synthetic-pilot"
+  const allZoneOneVerified = !syntheticPilot && ZONE_ONE_BAA_ENDPOINTS.every((ep) => isEndpointZoneOneBaa(ep))
   const orangeProxyBlocked = !isEndpointZoneOneBaa("CloudflareOrangeProxy")
   return enclaveJson(200, {
     status: "ok",
     zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
-    enclaveHostZone: "zone-1-aws-alb",
+    enclaveHostZone: syntheticPilot ? "synthetic-pilot" : "zone-1-aws-alb",
     householdId: result.caller.householdId,
     actorRole: result.caller.actorRole,
     hdekStatus: result.caller.hdekStatus,
@@ -114,7 +115,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
     rlsActiveHousehold: result.activeRls,
     baaPosture: {
       twoZoneIsolation: allZoneOneVerified && orangeProxyBlocked,
-      zone1BaaEndpoints: ZONE_ONE_BAA_ENDPOINTS,
+      zone1BaaEndpoints: syntheticPilot ? [] : ZONE_ONE_BAA_ENDPOINTS,
       orangeCloudProxyBlocked: orangeProxyBlocked,
       legacyUnattestedSmsRemoved: true,
     },

@@ -13,6 +13,15 @@ Zone-1 BAA posture, distinct `(method, path)`, anonymous-access restriction,
 and sender admission. Every enclave credential stays secret behind a named
 `*.egress.vibe` module.
 
+The synthetic pilot runs separately with the `grace_pilot` database and both
+BAA flags false. It serves liveness, authenticated household access and
+audit reads, household invitations and service preferences, and synthetic
+ride, grocery, bill and home-service journeys. Pilot clients enter fictional
+records. Only approved development and sandbox services are configured.
+Health and medication records, document uploads, vault, carrier and
+protected compliance endpoints are excluded. The pilot uses the same
+sign-in and household checks as the protected enclave.
+
 ## Domain
 
 ### Enclave HTTP actors and mutation counters
@@ -547,6 +556,19 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/compliance/b2b-questionnaire", does: "mutateComplianceB2b", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
+
+pure def syntheticPilotPath(path: str): bool = Set(
+  enclaveHealthRoute.path,
+  auditChainRoute.path,
+  circleGetRoute.path,
+  companionPairingGetRoute.path,
+  companionPairingInviteRoute.path,
+  companionServicesGetRoute.path,
+  conciergeRidesGetRoute.path,
+  conciergeGroceryGetRoute.path,
+  conciergeBillPayGetRoute.path,
+  conciergeHomeServicesGetRoute.path
+).contains(path)
 ```
 
 ## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks

@@ -123,6 +123,66 @@ upgrade. Restart any tablet pairing that was still in progress. If the new
 Worker has accepted writes, preserve them and reconcile any provider effects
 before recovering.
 
+## Synthetic pilot on Railway
+
+The pilot uses the same enclave API and migrations with a dedicated
+`grace_pilot` PostgreSQL database and the `synthetic-pilot` server profile.
+Use fictional household data with invited testers and accounts controlled
+for testing. Keep private health information, real medication records, personal
+mailboxes and payment details out of the pilot. Production credentials and
+pilot databases belong in separate environments.
+
+1. Run `pnpm all @grace/cloud#build` and
+   `pnpm --filter @grace/cloud test test/enclave` against disposable local data.
+   The `enclave-image` PR workflow also migrates real PostgreSQL, runs the
+   enclave suite and emits a verified `grace-railway-pilot-<sha>` bundle.
+   Use `pnpm cli emulate serve --web-origin http://localhost:5173` to rehearse
+   provider journeys with the local emulators.
+2. When physical devices or callbacks need a reachable service, create a
+   separate Railway pilot environment with private PostgreSQL and a service
+   for the verified bundle. Use the unpacked bundle as the Railway source
+   directory. Set `WEB_ORIGIN` and `PUBLIC_API_ORIGIN` to Grace's staging
+   web and identity API origins, plus `COMPANION_ORIGIN` for a separate
+   Companion web host if needed. Set `DATABASE_URL` to the private
+   `grace_pilot` connection as `grace_app`. Keep the protected-service BAA
+   flags unset or false. Railway supplies `PORT` and external HTTPS.
+3. Deploy the same bundle to a private migration service with the Custom
+   Config File Path `/railway.migrate.toml` and the same `DATABASE_URL`. This
+   service runs `node enclaveMigrate.js` once. Set `RDS_HOST`, `RDS_PORT`,
+   `RDS_DATABASE=grace_pilot`, `RDS_SSLMODE`, `MIGRATOR_USERNAME` and
+   `MIGRATOR_PASSWORD` there. The `RDS_` names are the migrator's existing
+   inputs and accept the Railway database host. Select the TLS mode appropriate
+   to the database endpoint. A synthetic deployment can use
+   `RDS_SSLMODE=disable` over Railway's encrypted private network. Keep owner
+   credentials out of the running API. Use the included
+   `provision-household.sql` as a privileged operator on that private database
+   with `psql` variables `household_id` and `senior_account_id`. Get the
+   account ID from the tester's Grace staging account. Add the caregiver via
+   the app invitation flow.
+4. Give the API a Railway HTTPS domain when needed. Check that `/health`
+   returns `zoneMode: synthetic-pilot`, a signed-in owner can reach their
+   household, and an unrelated account is denied. Build the staging tablet
+   with `GRACE_ENCLAVE_ORIGIN` and Companion with `VITE_ENCLAVE_API_ORIGIN`
+   pointing to that domain. Verify fresh sign-in and pairing on both devices
+   before inviting customers. Never bundle a session token as a Vite variable.
+5. Enable one provider sandbox at a time. Record the verified provider
+   reference, resulting Grace state and audit entry. Check that a decline or
+   repeat request cannot cause a second transaction. Instacart development
+   links can lead to actual Marketplace checkout, so stop at the link handoff
+   unless the merchant supplies a checkout sandbox.
+
+Keep provider credentials on the service that consumes them. GitHub Actions
+secret names establish availability to a workflow. Their values cannot be
+read back or transferred into another service later. Use an environment-scoped
+`RAILWAY_TOKEN` only if automating Railway deployments through Actions.
+
+| Where | Setup and verification |
+| --- | --- |
+| Cloudflare staging Worker | Preserve the existing Google sign-in, email, lease and signing bindings. Verify `CEREBRAS_API_KEY`, `CARTESIA_API_KEY`, `INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN`. The Worker needs a staging Google profile and `GOOGLE_CONNECT_TOKEN_KEY` for Gmail/Calendar, and a sandbox Stripe profile plus `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` for billing. |
+| Railway pilot enclave | Configure the identity and database values above. Keep `ENCLAVE_SYSTEM_SECRET` server-side when enabling trusted callback adapters. `GOOGLE_PLACES_API_URL` and `GOOGLE_PLACES_API_KEY` enable live Places lookup. Public RxNav and openFDA can be checked with synthetic inputs, with optional `OPENFDA_API_KEY` for quota. |
+| Provider sandboxes and adapters | Obtain Instacart developer access, Uber Health sandbox OAuth and optionally Lyft Concierge API access, Checkbook Sandbox and Plaid Sandbox. Put direct provider credentials in their adapter services. The enclave's `GROCERY_API_*`, `UBER_HEALTH_API_*`, `LYFT_HEALTHCARE_API_*`, `CHECKBOOK_API_*` and `PLAID_API_*` refer to Grace adapter contracts. Real cart/checkout, quote/dispatch/cancel, account linking, and signed status callbacks require their corresponding adapter work. |
+| Device push, calling and other services | Verify native enrollment and push token registration first. Exercise signing, refresh, and receiving on a test phone before enabling APNs/FCM. LiveKit room grants require compatible app signaling. Carrier callbacks need a verified provider adapter. Keep medical refills and the protected health data path outside this pilot. |
+
 The reference documentation for Vibestack follows.
 
 <div align="center">

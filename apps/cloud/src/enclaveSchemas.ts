@@ -19,7 +19,7 @@ const ServiceOrigin = Schema.String.check(
 )
 
 export const EnclaveEnvSchema = Schema.Struct({
-  ENCLAVE_ZONE_MODE: Schema.optionalKey(Schema.String),
+  ENCLAVE_ZONE_MODE: Schema.optionalKey(Schema.Literals(["two-zone-hipaa", "synthetic-pilot"])),
   WEB_ORIGIN: ServiceOrigin,
   PUBLIC_API_ORIGIN: ServiceOrigin,
   APP_ORIGIN: Schema.optionalKey(ServiceOrigin),
@@ -83,7 +83,11 @@ export const EnclaveServerEnvSchema = Schema.Struct({
   TLS_KEY_PATH: Schema.optionalKey(Schema.String),
   TLS_CERT_PEM: Schema.optionalKey(Schema.String),
   TLS_KEY_PEM: Schema.optionalKey(Schema.String),
-})
+}).check(Schema.makeFilter((env) => env.ENCLAVE_ZONE_MODE !== "synthetic-pilot" || (
+  URL.parse(env.DATABASE_URL)?.pathname === "/grace_pilot" &&
+  env.ZONE1_BAA_EXECUTED !== "true" &&
+  env.TELNYX_BAA_EXECUTED !== "true"
+), { message: "Synthetic pilot requires the grace_pilot database and inactive BAA flags" }))
 
 export const ElizaUserSchema = Schema.Struct({
   success: Schema.Literal(true),
