@@ -152,7 +152,9 @@ pilot databases belong in separate environments.
    flags unset or false. Railway supplies `PORT` and external HTTPS.
 3. Deploy the same bundle to a private migration service with the Custom
    Config File Path `/railway.migrate.toml` and the same `DATABASE_URL`. This
-   service runs `node enclaveMigrate.js` once. Set `RDS_HOST`, `RDS_PORT`,
+   service runs `node enclaveMigrate.js` once. For a CLI-only upload, use a
+   separate copy of the bundle with `CMD ["node", "enclaveMigrate.js"]` in
+   its Dockerfile so Railway selects the one-shot entry point. Set `RDS_HOST`, `RDS_PORT`,
    `RDS_DATABASE=grace_pilot`, `RDS_SSLMODE`, `MIGRATOR_USERNAME` and
    `MIGRATOR_PASSWORD` there. The `RDS_` names are the migrator's existing
    inputs and accept the Railway database host. Select the TLS mode appropriate
