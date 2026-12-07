@@ -224,8 +224,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       const button = (name: string) => page.getByRole("button", { name, exact: true });
       await press(button("Settings"));
       await press(button("Grace’s voice"));
-      await press(button("Set up “Hey Grace”"));
-      await press(button("Continue"));
+      await press(button("Allow microphone"));
       await expect.poll(wake.armed).not.toBeNull();
       await act(() => runtime.runPromise(TestClock.adjust("3 seconds")));
       const hearWake = async () => {
