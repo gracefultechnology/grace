@@ -1,5 +1,5 @@
 // spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/medicationsAndRefills.md, "Refills go to a person on zero refills, controlled substances or copay spikes, are ready only on the pharmacy's confirmation, and add supply when picked up or delivered"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
   type EscalationTarget,
@@ -15,6 +15,7 @@ import {
   type EscalationReason,
   type Event as MedEvent,
   Machine,
+  type NotAnEvent,
   type MedActor,
   type MedEffect,
   type MedStep,
@@ -28,12 +29,21 @@ import {
   allowedNonSamdAction,
   canLookupDrugInfo,
   canRequestPharmacyRefill,
+  decodeEvent,
   decodeState as decodeMedicationsState,
   initial as medicationsInitial,
   machine,
   medicinesToRefill,
   requestPharmacyRefill as previewPharmacyRefill,
 } from "../gen/concierge__medicationsAndRefills.effect.vibe"
+
+type MedsReceipt = Receipt<"concierge__medicationsAndRefills", "rx-refill-request" | "rx-label-lookup", MedEvent["type"]>
+
+export type MedicationsStepWithReceipts = {
+  readonly state: Medicines
+  readonly out: readonly MedEffect[]
+  readonly receipts: readonly MedsReceipt[]
+}
 import { placeVoiceCallAndCommit, requireAuditHouseholdId, sendAuditedStep } from "./auditedMachine.vibe"
 import { recordMedicationsReceipt } from "./receipts.vibe"
 import { type OutboundVoiceError, OutboundVoicePoolService } from "./outboundVoice.vibe"
@@ -156,6 +166,7 @@ export service MedicationsService {
   reportPharmacyResponse(req: ReportPharmacyResponseRequest): MedStep!(MedicationsRejected | AuditLogRejected)
   resolveEscalatedRefill(householdId: string, medId: string, confirmationRef: string, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
   completeRefill(householdId: string, medId: string, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+  receiveWithReceipts(raw: unknown, by: Sender<MedActor>): MedicationsStepWithReceipts!(MedicationsRejected | NotAnEvent)
 }
 
 export const medicationsFromMachine = Layer.effect(
@@ -350,9 +361,31 @@ export const medicationsFromMachine = Layer.effect(
         sendAudited(householdId, { type: "resolveEscalatedRefill", medId, confirmationRef: confirmationRef.trim() }, by, "med_escalated_refill_resolved"),
       completeRefill: (householdId, medId, by) =>
         sendAudited(householdId, { type: "completeRefill", medId }, by, "med_refill_completed"),
+      effect receiveWithReceipts(raw: unknown, by: Sender<MedActor>) {
+        return try gate.withPermits(1)(
+          effect {
+            const event = try decodeEvent(raw)
+            const proven = try medMachine.receive(event, by)
+            const receipts: readonly MedsReceipt[] = event.type === "requestPharmacyRefill"
+              ? [try recordMedicationsReceipt("rx-refill-request", proven)]
+              : event.type === "lookupDrugInfo"
+                ? [try recordMedicationsReceipt("rx-label-lookup", proven)]
+                : []
+            return { state: proven.state, out: proven.out, receipts }
+          },
+        )
+      },
     }
   },
 )
 
 export const medicationsLive = (start: Medicines = medicationsInitial) =>
   Layer.provide(medicationsFromMachine, machine(start))
+
+export effect function readMedicationsService() {
+  return try (try MedicationsService).state()
+}
+
+export effect function receiveMedicationsService(raw: unknown, actor: MedActor) {
+  return try (try MedicationsService).receiveWithReceipts(raw, sentBy(actor))
+}

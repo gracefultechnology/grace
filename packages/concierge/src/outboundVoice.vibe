@@ -1,5 +1,6 @@
 // spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/outboundVoice.md, "Mandatory AI and all-party transcription disclosure precedes any active conversation"; spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"; spec/concierge/outboundVoice.md, "Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import {
   type CloudEndpoint,
   type PhiEnclaveRejected,
@@ -17,6 +18,7 @@ import {
   type Event as VoiceEvent,
   type InboundKind,
   Machine,
+  type NotAnEvent,
   type OutboundCall,
   Rejected as OutboundVoiceRejected,
   Schemas,
@@ -29,11 +31,19 @@ import {
   canLeaveZeroPhiVoicemail,
   canPlaceOutboundCall,
   canResumeFromHold,
+  decodeEvent,
   initial as outboundVoiceInitial,
   leaveZeroPhiVoicemail as previewLeaveVoicemail,
   machine,
   placeOutboundCall as previewPlaceOutboundCall,
 } from "../gen/concierge__outboundVoice.effect.vibe"
+
+type VoiceReceipt = Receipt<"concierge__outboundVoice", "voice-dial" | "voice-bridge" | "voice-hangup", VoiceEvent["type"]>
+
+export type OutboundVoiceStepWithReceipts = {
+  readonly state: OutboundCall
+  readonly receipts: readonly VoiceReceipt[]
+}
 import { requireAuditHouseholdId } from "./auditedMachine.vibe"
 import { recordOutboundVoiceReceipt } from "./receipts.vibe"
 import {
@@ -193,6 +203,7 @@ export service OutboundVoicePoolService {
   bridgeWarmConference(req: BridgeWarmConferenceRequest): BridgeWarmConferenceResult!OutboundVoiceError
   leaveZeroPhiVoicemail(req: LeaveVoicemailRequest): LeaveVoicemailResult!(OutboundVoiceRejected | OutboundVoicePolicyError | ProviderBoundaryError | AuditLogRejected)
   endCall(householdId: string, by: Sender<VoiceActor>): EndCallResult!(OutboundVoiceRejected | ProviderBoundaryError | AuditLogRejected)
+  receiveWithReceipts(raw: unknown, by: Sender<VoiceActor>): OutboundVoiceStepWithReceipts!(OutboundVoiceRejected | NotAnEvent)
 }
 
 export const outboundVoicePoolFromMachine = Layer.effect(
@@ -424,9 +435,36 @@ export const outboundVoicePoolFromMachine = Layer.effect(
       },
       endCall: (householdId, by) =>
         gatedCallRefStep(householdId, { type: "endCall" }, by, canEndCall, "outbound_voice_call_ended", (ref) => provider.hangup(ref), true),
+      effect receiveWithReceipts(raw: unknown, by: Sender<VoiceActor>) {
+        return try gate.withPermits(1)(
+          effect {
+            const event = try decodeEvent(raw)
+            const proven = callMachine.receive(event, by) catch effect (err) => {
+              if (err instanceof OutboundVoiceRejected) throw redactVoiceRejected(err)
+              throw err
+            }
+            const receipts: readonly VoiceReceipt[] = event.type === "placeOutboundCall"
+              ? [try recordOutboundVoiceReceipt("voice-dial", proven)]
+              : event.type === "bridgeWarmConference"
+                ? [try recordOutboundVoiceReceipt("voice-bridge", proven)]
+                : event.type === "endCall"
+                  ? [try recordOutboundVoiceReceipt("voice-hangup", proven)]
+                  : []
+            return { state: proven, receipts }
+          },
+        )
+      },
     }
   },
 )
 
 export const outboundVoicePoolLive = (start: OutboundCall = outboundVoiceInitial) =>
   Layer.provide(outboundVoicePoolFromMachine, machine(start))
+
+export effect function readOutboundVoiceService() {
+  return try (try OutboundVoicePoolService).state()
+}
+
+export effect function receiveOutboundVoiceService(raw: unknown, actor: VoiceActor) {
+  return try (try OutboundVoicePoolService).receiveWithReceipts(raw, sentBy(actor))
+}

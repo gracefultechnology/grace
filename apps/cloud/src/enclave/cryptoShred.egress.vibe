@@ -2,10 +2,16 @@
 import { isAllowedProviderUrl } from "@repo/concierge"
 import {
   Schemas,
+  declassifyAwsSecretAccessKeyPresent,
+  declassifyAwsSessionTokenPresent,
   declassifyKmsApiKeyPresent,
   declassifyS3ApiKeyPresent,
+  declassifyToAwsSecurityTokenHeader,
+  declassifyToAwsSigV4Signing,
   declassifyToKmsBearerHeader,
   declassifyToS3BearerHeader,
+  type SecretAwsSecretAccessKey,
+  type SecretAwsSessionToken,
   type SecretKmsApiKey,
   type SecretS3ApiKey,
 } from "../../gen/cloud__enclave.effect.vibe"
@@ -171,11 +177,9 @@ module node {
   /** @throws {Error} */
   export async function executeSignedAwsHttp(
     request: SignedAwsRequest,
-    fetchImpl?: typeof fetch,
   ): Promise<Response> {
     const signedHeaders = await signAwsSigV4Headers(request)
-    const doFetch = fetchImpl ?? globalThis.fetch
-    return doFetch(request.url, {
+    return globalThis.fetch(request.url, {
       method: request.method,
       headers: signedHeaders,
       ...(request.body === undefined ? {} : { body: request.body }),
@@ -228,6 +232,20 @@ function parseS3Key(raw: string | undefined): SecretS3ApiKey | undefined {
   return decoded !== undefined && declassifyS3ApiKeyPresent(decoded) ? decoded : undefined
 }
 
+function parseAwsSecretAccessKey(raw: string | undefined): SecretAwsSecretAccessKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretAwsSecretAccessKey)(trimmed))
+  return decoded !== undefined && declassifyAwsSecretAccessKeyPresent(decoded) ? decoded : undefined
+}
+
+function parseAwsSessionToken(raw: string | undefined): SecretAwsSessionToken | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretAwsSessionToken)(trimmed))
+  return decoded !== undefined && declassifyAwsSessionTokenPresent(decoded) ? decoded : undefined
+}
+
 function decodeXmlEntities(text: string): string {
   return text
     .replaceAll("&apos;", "'")
@@ -267,7 +285,6 @@ function buildDeleteObjectsXml(keys: readonly string[]): string {
 
 export function createHttpCryptoShredPort(
   env: EnclaveEnv,
-  fetchImpl?: typeof fetch,
 ): HttpCryptoShredPort | undefined {
   const kmsUrl = parseAllowedOrigin(env.KMS_ENDPOINT_URL)
   const s3Url = parseAllowedOrigin(env.S3_ENDPOINT_URL)
@@ -276,37 +293,35 @@ export function createHttpCryptoShredPort(
   const region = env.AWS_REGION?.trim() || "us-east-1"
   const kmsKey = parseKmsKey(env.KMS_API_KEY)
   const s3Key = parseS3Key(env.S3_API_KEY)
-  const hasAmbientAwsCreds =
-    (env.AWS_ACCESS_KEY_ID?.trim().length ?? 0) > 0 &&
-    (env.AWS_SECRET_ACCESS_KEY?.trim().length ?? 0) > 0
+  const awsAccessKeyId = env.AWS_ACCESS_KEY_ID?.trim() || undefined
+  const awsSecretAccessKey = parseAwsSecretAccessKey(env.AWS_SECRET_ACCESS_KEY)
+  const awsSessionToken = parseAwsSessionToken(env.AWS_SESSION_TOKEN)
+  const hasAmbientAwsCreds = awsAccessKeyId !== undefined && awsSecretAccessKey !== undefined
   if ((kmsKey === undefined && !hasAmbientAwsCreds) || (s3Key === undefined && !hasAmbientAwsCreds)) {
     return undefined
   }
-  const sharedAwsMeta = {
-    ...(env.AWS_ACCESS_KEY_ID === undefined ? {} : { accessKeyId: env.AWS_ACCESS_KEY_ID }),
-    ...(env.AWS_SECRET_ACCESS_KEY === undefined ? {} : { secretAccessKey: env.AWS_SECRET_ACCESS_KEY }),
-    ...(env.AWS_SESSION_TOKEN === undefined ? {} : { sessionToken: env.AWS_SESSION_TOKEN }),
+  const baseAwsMeta = {
+    ...(awsAccessKeyId === undefined ? {} : { accessKeyId: awsAccessKeyId }),
     region,
   }
 
   return {
     async shredHousehold({ householdId, kmsKeyArn }) {
-      const kmsRes = await executeSignedAwsHttp(
-        {
-          method: "POST",
-          url: new URL("/", kmsUrl),
-          service: "kms",
-          headers: KMS_BASE_HEADERS,
-          body: JSON.stringify({
-            KeyId: kmsKeyArn,
-            PendingWindowInDays: 7,
-          }),
-          ...sharedAwsMeta,
-          ...(kmsKey === undefined ? {} : { rawSecret: declassifyToKmsBearerHeader(kmsKey) }),
-          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
-        },
-        fetchImpl,
-      )
+      const kmsRes = await executeSignedAwsHttp({
+        method: "POST",
+        url: new URL("/", kmsUrl),
+        service: "kms",
+        headers: KMS_BASE_HEADERS,
+        body: JSON.stringify({
+          KeyId: kmsKeyArn,
+          PendingWindowInDays: 7,
+        }),
+        ...baseAwsMeta,
+        ...(awsSecretAccessKey === undefined ? {} : { secretAccessKey: declassifyToAwsSigV4Signing(awsSecretAccessKey) }),
+        ...(awsSessionToken === undefined ? {} : { sessionToken: declassifyToAwsSecurityTokenHeader(awsSessionToken) }),
+        ...(kmsKey === undefined ? {} : { rawSecret: declassifyToKmsBearerHeader(kmsKey) }),
+        timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+      })
       if (!kmsRes.ok) {
         await kmsRes.body?.cancel().catch(() => undefined)
         throw new Error(`KMS ScheduleKeyDeletion failed with HTTP ${String(kmsRes.status)}`)
@@ -323,17 +338,16 @@ export function createHttpCryptoShredPort(
         if (continuationToken !== undefined) {
           listUrl.searchParams.set("continuation-token", continuationToken)
         }
-        const listRes = await executeSignedAwsHttp(
-          {
-            method: "GET",
-            url: listUrl,
-            service: "s3",
-            ...sharedAwsMeta,
-            ...(s3Key === undefined ? {} : { rawSecret: declassifyToS3BearerHeader(s3Key) }),
-            timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
-          },
-          fetchImpl,
-        )
+        const listRes = await executeSignedAwsHttp({
+          method: "GET",
+          url: listUrl,
+          service: "s3",
+          ...baseAwsMeta,
+          ...(awsSecretAccessKey === undefined ? {} : { secretAccessKey: declassifyToAwsSigV4Signing(awsSecretAccessKey) }),
+          ...(awsSessionToken === undefined ? {} : { sessionToken: declassifyToAwsSecurityTokenHeader(awsSessionToken) }),
+          ...(s3Key === undefined ? {} : { rawSecret: declassifyToS3BearerHeader(s3Key) }),
+          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+        })
         if (!listRes.ok) {
           await listRes.body?.cancel().catch(() => undefined)
           throw new Error(`S3 ListObjectsV2 failed with HTTP ${String(listRes.status)}`)
@@ -344,22 +358,21 @@ export function createHttpCryptoShredPort(
           const batch = parsed.keys.slice(offset, offset + DELETE_BATCH_SIZE)
           const deleteXml = buildDeleteObjectsXml(batch)
           const deleteUrl = new URL(`${bucketPath}?delete`, s3Url)
-          const deleteRes = await executeSignedAwsHttp(
-            {
-              method: "POST",
-              url: deleteUrl,
-              service: "s3",
-              headers: {
-                "content-type": "application/xml",
-                "content-md5": md5Base64(deleteXml),
-              },
-              body: deleteXml,
-              ...sharedAwsMeta,
-              ...(s3Key === undefined ? {} : { rawSecret: declassifyToS3BearerHeader(s3Key) }),
-              timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+          const deleteRes = await executeSignedAwsHttp({
+            method: "POST",
+            url: deleteUrl,
+            service: "s3",
+            headers: {
+              "content-type": "application/xml",
+              "content-md5": md5Base64(deleteXml),
             },
-            fetchImpl,
-          )
+            body: deleteXml,
+            ...baseAwsMeta,
+            ...(awsSecretAccessKey === undefined ? {} : { secretAccessKey: declassifyToAwsSigV4Signing(awsSecretAccessKey) }),
+            ...(awsSessionToken === undefined ? {} : { sessionToken: declassifyToAwsSecurityTokenHeader(awsSessionToken) }),
+            ...(s3Key === undefined ? {} : { rawSecret: declassifyToS3BearerHeader(s3Key) }),
+            timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+          })
           if (!deleteRes.ok) {
             await deleteRes.body?.cancel().catch(() => undefined)
             throw new Error(`S3 DeleteObjects failed with HTTP ${String(deleteRes.status)}`)

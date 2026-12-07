@@ -7,7 +7,6 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock } from "effect/testing"
 import { auditEnclaveService } from "../../src/callers.auth.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
-import { jsonResponse } from "../../src/enclaveRequest.ts"
 import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
 import { MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../../src/enclaveSchemas.ts"
 import { type EnclaveFetchOptions, enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
@@ -1042,33 +1041,29 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try expectDeep(phiCrossTenant.status, 403)
       try expectDeep(phiCrossTenant.body.reason, "CrossTenantRlsMismatch")
 
-      const zone2StripeCalls: string[] = []
-      const zone2Clean = try callEnclave(
-        "POST",
-        "/api/product/enclave/zone2/dispatch",
-        {
-          vendor: "StripeVendor",
-          payload: { householdId: "hh_opaque_alpha", planCode: "grace_care_plus" },
-          zoneOnePhi: "SECRET-ONCOLOGY-CONTEXT-DO-NOT-ECHO",
-        },
-        {
-          env: { ...defaultEnclaveEnv, STRIPE_API_URL: "https://stripe.example.test", STRIPE_API_KEY: "sk_test_1" },
-          deps: {
-            externalFetch: async (input) => {
-              zone2StripeCalls.push(input instanceof URL ? input.toString() : String(input))
-              return jsonResponse(200, { id: "cus_1" })
-            },
+      const stripeUpstream = try promise(() => startLoopbackEnclaveUpstreams())
+      try ensuring(effect {
+        const zone2Clean = try callEnclave(
+          "POST",
+          "/api/product/enclave/zone2/dispatch",
+          {
+            vendor: "StripeVendor",
+            payload: { householdId: "hh_opaque_alpha", planCode: "grace_care_plus" },
+            zoneOnePhi: "SECRET-ONCOLOGY-CONTEXT-DO-NOT-ECHO",
           },
-        },
-      )
-      try expectDeep(zone2Clean.status, 200)
-      try expectDeep(zone2Clean.body.dispatched, true)
-      try expectDeep(zone2Clean.body.status, 200)
-      try expectDeep(zone2Clean.body.target, "https://stripe.example.test/v1/customers")
-      try expectDeep(zone2StripeCalls, ["https://stripe.example.test/v1/customers"])
-      try expectDeep(zone2Clean.body.decision, "DispatchedClean")
-      try expectDeep(JSON.stringify(zone2Clean.body).includes("SECRET-ONCOLOGY-CONTEXT-DO-NOT-ECHO"), false)
-      try expectDeep("zoneOnePhiContext" in (zone2Clean.body.state as Record<string, unknown>), false)
+          {
+            env: { ...defaultEnclaveEnv, STRIPE_API_URL: stripeUpstream.url, STRIPE_API_KEY: "sk_test_1" },
+          },
+        )
+        try expectDeep(zone2Clean.status, 200)
+        try expectDeep(zone2Clean.body.dispatched, true)
+        try expectDeep(zone2Clean.body.status, 200)
+        try expectDeep(zone2Clean.body.target, `${stripeUpstream.url}/v1/customers`)
+        try expectDeep(stripeUpstream.requests, ["POST /v1/customers"])
+        try expectDeep(zone2Clean.body.decision, "DispatchedClean")
+        try expectDeep(JSON.stringify(zone2Clean.body).includes("SECRET-ONCOLOGY-CONTEXT-DO-NOT-ECHO"), false)
+        try expectDeep("zoneOnePhiContext" in (zone2Clean.body.state as Record<string, unknown>), false)
+      }, Effect.sync(() => stripeUpstream.close()))
 
       const zone2PhiBlocked = try callEnclave("POST", "/api/product/enclave/zone2/dispatch", {
         vendor: "StripeVendor",
@@ -1096,6 +1091,10 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       const shredUnconfigured = try callEnclave("POST", "/api/product/enclave/privacy/shred", {})
       try expectDeep(shredUnconfigured.status, 503)
       try expectDeep(shredUnconfigured.body.error, "crypto_shred_unavailable")
+
+      const preShredStillActive = try callEnclave("GET", "/api/product/enclave/health")
+      try expectDeep(preShredStillActive.status, 200)
+      try expectDeep(preShredStillActive.body.hdekStatus, "HdekActive")
 
       const shredPartialS3 = try callEnclave(
         "POST",
@@ -1131,9 +1130,9 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try expectDeep(shredPartialKms.status, 503)
       try expectDeep(shredPartialKms.body.error, "crypto_shred_unavailable")
 
-      const preShredStillActive = try callEnclave("GET", "/api/product/enclave/health")
-      try expectDeep(preShredStillActive.status, 200)
-      try expectDeep(preShredStillActive.body.hdekStatus, "HdekActive")
+      const pendingHealth = try callEnclave("GET", "/api/product/enclave/health")
+      try expectDeep(pendingHealth.status, 403)
+      try expectDeep(pendingHealth.body.hdekStatus, "HdekShredPending")
 
       const shredCalls: Array<{ readonly householdId: string; readonly kmsKeyArn: string }> = []
       const shredded = try callEnclave(

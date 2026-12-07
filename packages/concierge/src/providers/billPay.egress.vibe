@@ -21,11 +21,9 @@ module node {
     payload: Readonly<Record<string, unknown>>,
     idempotencyKey: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<string> {
     const url = buildProviderUrl(apiUrl, endpointPath)
-    const doFetch = fetchImpl ?? globalThis.fetch
-    const response = await doFetch(url, {
+    const response = await globalThis.fetch(url, {
       method: "POST",
       headers: {
         authorization: `Bearer ${declassifyToCheckbookHeader(apiKey)}`,
@@ -45,11 +43,9 @@ module node {
     apiKey: SecretPlaidApiKey,
     householdOpaqueId: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<number> {
     const url = buildProviderUrl(apiUrl, "/v1/rolling-average")
-    const doFetch = fetchImpl ?? globalThis.fetch
-    const response = await doFetch(url, {
+    const response = await globalThis.fetch(url, {
       method: "POST",
       headers: {
         authorization: `Bearer ${declassifyToPlaidHeader(apiKey)}`,

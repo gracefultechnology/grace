@@ -1,5 +1,6 @@
 // spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/billPayGuardrails.md, "Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/billPayGuardrails.md, "Raw card data never enters server records or dispatch effects and is cleared before dispatch"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import {
   type ScrubDecision,
   type ZoneTwoRejected,
@@ -17,6 +18,7 @@ import {
   type CheckDeliveryMode,
   type Event as BillEvent,
   Machine,
+  type NotAnEvent,
   type PayChannel,
   Rejected as BillPayRejected,
   Schemas,
@@ -24,6 +26,7 @@ import {
   type ServerBillRecord,
   canDispatchPayment,
   channelForPayee,
+  decodeEvent,
   decodeState as decodeBillPayState,
   dispatchPayment as previewDispatchPayment,
   initial as billPayInitial,
@@ -32,6 +35,14 @@ import {
   machine,
   requiresCoSign,
 } from "../gen/concierge__billPayGuardrails.effect.vibe"
+
+type BillPayReceipt = Receipt<"concierge__billPayGuardrails", "bill-pay-dispatch" | "bill-pay-confirm", BillEvent["type"]>
+
+export type BillPayStepWithReceipts = {
+  readonly state: BillPayPolicy
+  readonly out: readonly BillPayEffect[]
+  readonly receipts: readonly BillPayReceipt[]
+}
 import { requireAuditHouseholdId, sendAuditedStep } from "./auditedMachine.vibe"
 import { recordBillPayReceipt } from "./receipts.vibe"
 import { deterministicIdempotencyKey } from "./providerHttp.ts"
@@ -118,6 +129,7 @@ export service BillPayGuardrailService {
   dispatchPayment(householdId: string, by: Sender<BillGuardActor>): DispatchedBillPaymentResult!(BillPayRejected | ProviderBoundaryError | AuditLogRejected)
   confirmBillPayment(householdId: string, confirmationRef: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
   haltBillPayment(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
+  receiveWithReceipts(raw: unknown, by: Sender<BillGuardActor>): BillPayStepWithReceipts!(BillPayRejected | NotAnEvent)
 }
 
 export const billPayGuardrailFromMachine = Layer.effect(
@@ -311,9 +323,40 @@ export const billPayGuardrailFromMachine = Layer.effect(
         ),
       haltBillPayment: (householdId, by) =>
         sendBillAudited(householdId, { type: "haltBillPayment" }, by, "Phi", "bill_pay_halted", "DenyAudit"),
+      effect receiveWithReceipts(raw: unknown, by: Sender<BillGuardActor>) {
+        return try gate.withPermits(1)(
+          effect {
+            const event = try decodeEvent(raw)
+            const proven = billMachine.receive(event, by) catch effect (err) => {
+              if (err instanceof BillPayRejected) {
+                const safeState: BillPayPolicy = { ...err.state, clientCardBuffer: sealCardPan("[REDACTED_CARD_STAGED]") }
+                const safeEvent: BillEvent = err.event.type === "stageClientCard"
+                  ? { type: "stageClientCard", rawPan: sealCardPan("[REDACTED_CARD_STAGED]") }
+                  : err.event
+                throw new BillPayRejected({ event: safeEvent, state: safeState, by: err.by })
+              }
+              throw err
+            }
+            const receipts: readonly BillPayReceipt[] = event.type === "dispatchPayment"
+              ? [try recordBillPayReceipt("bill-pay-dispatch", proven)]
+              : event.type === "confirmBillPayment"
+                ? [try recordBillPayReceipt("bill-pay-confirm", proven)]
+                : []
+            return { state: proven.state, out: proven.out, receipts }
+          },
+        )
+      },
     }
   },
 )
 
 export const billPayGuardrailLive = (start: BillPayPolicy = billPayInitial) =>
   Layer.provide(billPayGuardrailFromMachine, machine(start))
+
+export effect function readBillPayService() {
+  return try (try BillPayGuardrailService).state()
+}
+
+export effect function receiveBillPayService(raw: unknown, actor: BillGuardActor) {
+  return try (try BillPayGuardrailService).receiveWithReceipts(raw, sentBy(actor))
+}

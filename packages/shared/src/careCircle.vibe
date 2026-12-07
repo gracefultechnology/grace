@@ -3,6 +3,7 @@
 import {
   Machine,
   machine,
+  type NotAnEvent,
   NotAState,
   Rejected,
   type admits,
@@ -14,6 +15,7 @@ import {
   callable,
   callsHerFor,
   carePlanName,
+  decodeEvent,
   decodeState,
   deliveryOf,
   hasPermission,
@@ -35,6 +37,7 @@ import {
   type CareCircle,
   type CarePlanMode,
   type Delivery,
+  type Event as CareCircleEvent,
   type HazardKind,
   type MemberStatus,
   type Person,
@@ -43,10 +46,17 @@ import {
   type VaultMode,
   type VisitTrade,
 } from "../gen/shared__careCircle.effect.vibe"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import { recordCareCircleReceipt } from "./receipts.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+type CircleReceipt = Receipt<"shared__careCircle", "circle-grant-change", CareCircleEvent["type"]>
+
+export interface CareCircleStepWithReceipts {
+  readonly state: CareCircle
+  readonly receipts: readonly CircleReceipt[]
+}
 
 export {
   NotAState as CareCircleNotAState,
@@ -120,6 +130,7 @@ export service CareCircleService {
   closeHelpAlert(by: By<"closeHelpAlert">): CareCircle!Rejected
   canAct(memberId: string, action: CareAction): boolean!!
   isCallable(memberId: string): boolean!!
+  receiveWithReceipts(input: unknown, by: Sender<ActorRole>): CareCircleStepWithReceipts!(Rejected | NotAnEvent)
 }
 
 export const careCircleLive = (start?: CareCircle) =>
@@ -182,8 +193,28 @@ export const careCircleLive = (start?: CareCircle) =>
             effect {
               return callable(try m.get(), memberId)
             },
+          receiveWithReceipts: (input, by) =>
+            effect {
+              const event = try decodeEvent(input)
+              const proven = try m.receive(event, by)
+              const grantChanged = event.type === "acceptInvite"
+                || event.type === "revokeMember"
+                || event.type === "setAccess"
+                || event.type === "changeCarePlanMode"
+                || event.type === "setVaultMode"
+              const receipts: readonly CircleReceipt[] = grantChanged ? [try recordCareCircleReceipt(proven)] : []
+              return { state: proven, receipts }
+            },
         }
       },
     ),
     machine(start),
   )
+
+export effect function readCareCircleService() {
+  return try (try CareCircleService).state()
+}
+
+export effect function receiveCareCircleService(raw: unknown, actor: ActorRole) {
+  return try (try CareCircleService).receiveWithReceipts(raw, sentBy(actor))
+}

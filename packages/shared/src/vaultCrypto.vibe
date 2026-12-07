@@ -3,12 +3,15 @@
 import {
   Machine,
   machine,
+  type NotAnEvent,
   Rejected,
   Schemas,
   type admits,
   canCompleteExecutorRecovery,
   canStoreVaultItem,
+  decodeEvent,
   recoveryDelayHours,
+  type Event as VaultEvent,
   type RecoveryPhase,
   type SecretVaultItem,
   type SecretVaultPassphrase,
@@ -18,10 +21,18 @@ import {
   type VaultMode,
   type VaultStepResult,
 } from "../gen/shared__vaultCrypto.effect.vibe"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import { recordVaultCryptoReceipt } from "./receipts.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+type VaultReceipt = Receipt<"shared__vaultCrypto", "vault-envelope-commit", VaultEvent["type"]>
+
+export interface VaultStepWithReceipts {
+  readonly state: SharedVault
+  readonly out: readonly VaultEffect[]
+  readonly receipts: readonly VaultReceipt[]
+}
 import {
   UnsupportedBrowserKdfError,
   assertEnvelopeScope,
@@ -109,6 +120,7 @@ export service VaultCryptoService {
   advanceRecoveryClock(deltaHours: number, by: By<"advanceRecoveryClock">): VaultStepResult!Rejected
   vetoRecovery(by: By<"vetoExecutorRecovery">): VaultStepResult!Rejected
   completeRecovery(by: By<"completeExecutorRecovery">): CompletedRecoveryResult!(Rejected | VaultCryptoError)
+  receiveWithReceipts(input: unknown, by: Sender<VaultActor>): VaultStepWithReceipts!(Rejected | NotAnEvent)
 }
 
 export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVault) =>
@@ -304,8 +316,29 @@ export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVaul
                 return { step, recoveredKek }
               },
             ),
+          receiveWithReceipts: (input, by) =>
+            lock.withPermits(1)(
+              effect {
+                const event = try decodeEvent(input)
+                const proven = try m.receive(event, by)
+                const committed = event.type === "grantMemberKey"
+                  || event.type === "storeVaultItem"
+                  || event.type === "revokeMemberAndRotateEpoch"
+                  || event.type === "completeExecutorRecovery"
+                const receipts: readonly VaultReceipt[] = committed ? [try recordVaultCryptoReceipt(proven)] : []
+                return { state: proven.state, out: proven.out, receipts }
+              },
+            ),
         }
       },
     ),
     machine(start),
   )
+
+export effect function readVaultCryptoService() {
+  return try (try VaultCryptoService).state()
+}
+
+export effect function receiveVaultCryptoService(raw: unknown, actor: VaultActor) {
+  return try (try VaultCryptoService).receiveWithReceipts(raw, sentBy(actor))
+}

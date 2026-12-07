@@ -3,8 +3,10 @@
 import {
   Machine,
   machine,
+  type NotAnEvent,
   Rejected,
   type admits,
+  decodeEvent,
   visibleToSeniorPrompt,
   seniorMayOpen,
   eligibleForAgentRetrieval,
@@ -16,11 +18,19 @@ import {
   type DocStatus,
   type DocVisibility,
   type DocumentVault,
+  type Event as DocEvent,
 } from "../gen/shared__documentVault.effect.vibe"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import { recordDocumentVaultReceipt } from "./receipts.vibe"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+type DocReceipt = Receipt<"shared__documentVault", "doc-visibility-change", DocEvent["type"]>
+
+export interface DocumentVaultStepWithReceipts {
+  readonly state: DocumentVault
+  readonly receipts: readonly DocReceipt[]
+}
 import { scanForLeakedSecrets, type SecretScanResult } from "./quarantine.ts"
 
 export {
@@ -85,6 +95,7 @@ export service DocumentVaultService {
   tickStepUpLease(elapsedMin: number, by: By<"tickStepUpLease">): DocumentVault!Rejected
   archive(by: By<"archiveDocument">): DocumentVault!Rejected
   retrievalFlags(forSeniorChat?: boolean): DocumentRetrievalFlags!!
+  receiveWithReceipts(input: unknown, by: Sender<DocActor>): DocumentVaultStepWithReceipts!(Rejected | NotAnEvent)
 }
 
 export const documentVaultLive = (start?: DocumentVault) =>
@@ -162,8 +173,27 @@ export const documentVaultLive = (start?: DocumentVault) =>
                 existencePointerOnly: existencePointerOnly(current),
               }
             },
+          receiveWithReceipts: (input, by) =>
+            effect {
+              const event = try decodeEvent(input)
+              const proven = try m.receive(event, by)
+              const visibilityChanged = event.type === "ingestDocument"
+                || event.type === "verifyExtraction"
+                || event.type === "updateScopes"
+                || event.type === "grantStepUpLease"
+              const receipts: readonly DocReceipt[] = visibilityChanged ? [try recordDocumentVaultReceipt(proven)] : []
+              return { state: proven, receipts }
+            },
         }
       },
     ),
     machine(start),
   )
+
+export effect function readDocumentVaultService() {
+  return try (try DocumentVaultService).state()
+}
+
+export effect function receiveDocumentVaultService(raw: unknown, actor: DocActor) {
+  return try (try DocumentVaultService).receiveWithReceipts(raw, sentBy(actor))
+}

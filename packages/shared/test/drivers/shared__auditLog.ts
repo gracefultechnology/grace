@@ -1,7 +1,8 @@
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/shared__auditLog.conformance.ts";
+import { readAuditLogService, receiveAuditLogService } from "../../src/auditLog.vibe";
 import { createEffectDriverApp } from "../../src/conformanceStep.ts";
-import { auditLogDriverLayer, readAuditLogDriver, receiveAuditLogDriver } from "../../src/receipts.vibe";
+import { auditLogLive } from "../../src/index.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -14,11 +15,11 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  auditLogDriverLayer,
+  auditLogLive(),
   createEffectDriverApp({
     actors: ["AuditSenior", "AuditPrimaryCaregiver", "AuditCaregiver", "AuditConcierge", "AuditEnclaveService"] as const,
-    read: readAuditLogDriver,
-    receive: receiveAuditLogDriver,
+    read: readAuditLogService,
+    receive: receiveAuditLogService,
     withOutput: true,
   }),
 );

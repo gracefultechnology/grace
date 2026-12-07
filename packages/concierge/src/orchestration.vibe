@@ -1,5 +1,6 @@
 // spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/orchestration.md, "No spend or submission occurs without approval of the current quote"; spec/concierge/orchestration.md, "Story: Lock uncertain outcomes and complete only on observed confirmation"; spec/concierge/orchestration.md, "Uncertain submissions block duplicate execution until an authoritative outcome is observed"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import { type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind, sentBy as sharedSentBy } from "@repo/shared"
 import {
   type CarePlanMode,
@@ -8,17 +9,27 @@ import {
   type ContextSlice,
   type Event as OrchestrationEvent,
   Machine,
+  type NotAnEvent,
   type OrchestrationEffect,
   type OrchestrationStep,
   Rejected as OrchestrationRejected,
   type TaskPhase,
   approvalSatisfied,
+  decodeEvent,
   initial as orchestrationInitial,
   isCaregiverApprover,
   isHouseholdAuthor,
   machine,
   needsCaregiverApproval,
 } from "../gen/concierge__orchestration.effect.vibe"
+
+type OrchReceipt = Receipt<"concierge__orchestration", "concierge-task-submit" | "concierge-human-escalate", OrchestrationEvent["type"]>
+
+export type OrchestrationStepWithReceipts = {
+  readonly state: ConciergeTask
+  readonly out: readonly OrchestrationEffect[]
+  readonly receipts: readonly OrchReceipt[]
+}
 import { sendAuditedStep } from "./auditedMachine.vibe"
 import { recordOrchestrationReceipt } from "./receipts.vibe"
 
@@ -91,6 +102,7 @@ export service ConciergeOrchestrator {
   escalateToHuman(householdId: string, by: Sender<ConciergeActor>): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
   observeProviderOutcome(req: ObserveOutcomeRequest): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
   cancelTask(householdId: string, by: Sender<ConciergeActor>): OrchestrationStep!(OrchestrationRejected | AuditLogRejected)
+  receiveWithReceipts(raw: unknown, by: Sender<ConciergeActor>): OrchestrationStepWithReceipts!(OrchestrationRejected | NotAnEvent)
 }
 
 export const conciergeOrchestratorFromMachine = Layer.effect(
@@ -194,9 +206,31 @@ export const conciergeOrchestratorFromMachine = Layer.effect(
         ),
       cancelTask: (householdId, by) =>
         sendAudited(householdId, { type: "cancelTask" }, by, "Phi", "concierge_task_cancelled"),
+      effect receiveWithReceipts(raw: unknown, by: Sender<ConciergeActor>) {
+        return try serial.withPermits(1)(
+          effect {
+            const event = try decodeEvent(raw)
+            const proven = try taskMachine.receive(event, by)
+            const receipts: readonly OrchReceipt[] = event.type === "submitApprovedTask"
+              ? [try recordOrchestrationReceipt("concierge-task-submit", proven)]
+              : event.type === "escalateToHuman"
+                ? [try recordOrchestrationReceipt("concierge-human-escalate", proven)]
+                : []
+            return { state: proven.state, out: proven.out, receipts }
+          },
+        )
+      },
     }
   },
 )
 
 export const conciergeOrchestratorLive = (start: ConciergeTask = orchestrationInitial) =>
   Layer.provide(conciergeOrchestratorFromMachine, machine(start))
+
+export effect function readOrchestrationService() {
+  return try (try ConciergeOrchestrator).state()
+}
+
+export effect function receiveOrchestrationService(raw: unknown, actor: ConciergeActor) {
+  return try (try ConciergeOrchestrator).receiveWithReceipts(raw, sentBy(actor))
+}

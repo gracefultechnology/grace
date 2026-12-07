@@ -402,7 +402,6 @@ export effect function handleZoneTwoDispatch(
   env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
-  deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeZoneTwoDispatchBody)
   const actor = zoneTwoBroker(body.vendor)
@@ -506,7 +505,6 @@ export effect function handleZoneTwoDispatch(
         tokens: prepared.storedTokens,
         eventId: pushPayload.eventId,
         category: pushPayload.category,
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
       }),
     )
     const configuredResults = batch.filter((r) => r.configured)
@@ -526,7 +524,6 @@ export effect function handleZoneTwoDispatch(
         ...(body.targetPath === undefined ? {} : { targetPath: body.targetPath }),
         ...(body.pushToken === undefined ? {} : { pushToken: body.pushToken }),
         ...(body.pushPlatform === undefined ? {} : { pushPlatform: body.pushPlatform }),
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
       }),
     )
   }
@@ -581,6 +578,47 @@ export effect function handleZoneTwoDispatch(
   })
 }
 
+effect function requestPrivacyDeletionPhase1(
+  tx: Parameters<typeof auditedDeny>[0],
+  caller: Parameters<typeof enclaveSender>[0],
+  enclaveState: NonNullable<Parameters<typeof phiEnclaveLive>[0]>,
+  kmsKeyArn: string,
+) {
+  provide phiEnclaveLive(enclaveState) {
+    const phi = try PhiEnclaveService
+    return effect {
+      try phi.requestDeletion(enclaveState.ownerHousehold, enclaveSender(caller))
+      try dbQuery(tx, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
+      try dbQuery(
+        tx,
+        "UPDATE grace_households SET active_phi_stored = FALSE, account_key = NULL, organization_id = NULL, updated_at = NOW() WHERE household_id = $1",
+        [caller.householdId],
+      )
+      try dbQuery(
+        tx,
+        "UPDATE grace_household_keys SET hdek_status = 'HdekShredPending', updated_at = NOW() WHERE household_id = $1",
+        [caller.householdId],
+      )
+      try appendPersistedAudit(tx, caller.householdId, {
+        category: "Phi",
+        resultKind: "AllowAudit",
+        actionCode: "privacy.hdek.deletion_requested",
+        by: "AuditEnclaveService",
+      })
+      return { kind: "shred" as const, householdId: caller.householdId, kmsKeyArn }
+    } catch effect (err) => {
+      if (err instanceof PhiEnclaveRejected) {
+        const response = try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_rejected", "AuditEnclaveService", 403, {
+          error: "privacy_shred_rejected",
+          hdekStatus: enclaveState.hdekStatus,
+        })
+        return { kind: "responded" as const, response }
+      }
+      throw err
+    }
+  }
+}
+
 export effect function handlePrivacyShred(
   request: Request,
   env: EnclaveEnv,
@@ -589,43 +627,81 @@ export effect function handlePrivacyShred(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodePrivacyShredBody)
-  return try withHouseholdTransaction(
+  const shredPort = deps.cryptoShredPort ?? createHttpCryptoShredPort(env)
+
+  const phase1 = try withHouseholdTransaction(
     db,
     account,
     (caller, tx) => effect {
       if (!isHouseholdAdmin(caller.actorRole)) {
-        return try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_role_denied", "AuditEnclaveService", 403, {
+        const response = try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_role_denied", "AuditEnclaveService", 403, {
           error: "privacy_shred_forbidden",
           actorRole: caller.actorRole,
         })
+        return { kind: "responded" as const, response }
       }
       if (body.confirmHouseholdId !== undefined && body.confirmHouseholdId !== caller.householdId) {
-        return try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_household_mismatch", "AuditEnclaveService", 403, {
+        const response = try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_household_mismatch", "AuditEnclaveService", 403, {
           error: "privacy_shred_household_mismatch",
         })
+        return { kind: "responded" as const, response }
+      }
+      if (shredPort === undefined) {
+        throw new CryptoShredUnavailable({ reason: "crypto_shred_port_unconfigured" })
       }
       const { state: enclaveState, kmsKeyArn } = try loadPhiEnclaveState(tx, caller.householdId, env)
+      if (enclaveState.hdekStatus === "HdekActive") {
+        return try requestPrivacyDeletionPhase1(tx, caller, enclaveState, kmsKeyArn)
+      }
+      if (enclaveState.hdekStatus === "HdekShredPending") {
+        if (enclaveState.activePhiStored) {
+          try dbQuery(tx, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
+          try dbQuery(
+            tx,
+            "UPDATE grace_households SET active_phi_stored = FALSE, account_key = NULL, organization_id = NULL, updated_at = NOW() WHERE household_id = $1",
+            [caller.householdId],
+          )
+        }
+        return { kind: "shred" as const, householdId: caller.householdId, kmsKeyArn }
+      }
+      const response = try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_rejected", "AuditEnclaveService", 403, {
+        error: "privacy_shred_rejected",
+        hdekStatus: enclaveState.hdekStatus,
+      })
+      return { kind: "responded" as const, response }
+    },
+    { allowShredPending: true },
+  )
+
+  if (phase1.kind === "responded") {
+    return phase1.response
+  }
+  if (shredPort === undefined) {
+    throw new CryptoShredUnavailable({ reason: "crypto_shred_port_unconfigured" })
+  }
+
+  const externalShred = try tryPromise({
+    try: () => shredPort.shredHousehold({ householdId: phase1.householdId, kmsKeyArn: phase1.kmsKeyArn }),
+    catch: (cause) =>
+      new CryptoShredUnavailable({
+        reason: cause instanceof Error ? cause.message : String(cause),
+      }),
+  })
+  if (externalShred.kmsScheduledDeletion !== true || externalShred.s3ObjectsPurged !== true) {
+    throw new CryptoShredUnavailable({
+      reason: `crypto_shred_incomplete:kms=${String(externalShred.kmsScheduledDeletion)},s3=${String(externalShred.s3ObjectsPurged)}`,
+    })
+  }
+
+  return try withHouseholdTransaction(
+    db,
+    account,
+    (caller, tx) => effect {
+      const { state: enclaveState } = try loadPhiEnclaveState(tx, caller.householdId, env)
       provide phiEnclaveLive(enclaveState) {
         const phi = try PhiEnclaveService
         return effect {
-          try phi.requestDeletion(enclaveState.ownerHousehold, enclaveSender(caller))
           const shredded = try phi.executeCryptoShred(enclaveState.ownerHousehold, enclaveSystem)
-          const shredPort = deps.cryptoShredPort ?? createHttpCryptoShredPort(env)
-          if (shredPort === undefined) {
-            throw new CryptoShredUnavailable({ reason: "crypto_shred_port_unconfigured" })
-          }
-          const externalShred = try tryPromise({
-            try: () => shredPort.shredHousehold({ householdId: caller.householdId, kmsKeyArn }),
-            catch: (cause) =>
-              new CryptoShredUnavailable({
-                reason: cause instanceof Error ? cause.message : String(cause),
-              }),
-          })
-          if (externalShred.kmsScheduledDeletion !== true || externalShred.s3ObjectsPurged !== true) {
-            throw new CryptoShredUnavailable({
-              reason: `crypto_shred_incomplete:kms=${String(externalShred.kmsScheduledDeletion)},s3=${String(externalShred.s3ObjectsPurged)}`,
-            })
-          }
           try dbQuery(tx, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
           try dbQuery(tx, "DELETE FROM grace_documents WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_vault_envelopes WHERE household_id = $1", [caller.householdId])
@@ -683,6 +759,7 @@ export effect function handlePrivacyShred(
         }
       }
     },
+    { allowShredPending: true },
   )
 }
 
@@ -715,7 +792,6 @@ export effect function handleCirclePost(
   env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
-  deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeCareCircleBody)
   const inviteTokenHash = body.action === "accept" ? sha256HexUtf8(body.inviteToken) : undefined
@@ -878,7 +954,6 @@ export effect function handleCirclePost(
         tokens: committed.alertPushTokens,
         eventId: committed.alertEventId,
         category: alertCategory,
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
       }),
     )
     return enclaveJson(committed.status, {

@@ -62,6 +62,26 @@ pure def alwaysEnclaveCountersNonNegative(e: EnclaveGateway): bool =
   e.carrierWebhooks >= 0
 ```
 
+### Inbound request identifiers are bounded safe tokens
+
+An inbound `X-Request-Id` header is echoed on responses only when it is a
+non-empty 1-to-64-character token made solely of `[A-Za-z0-9._-]`; otherwise the
+enclave mints a fresh identifier.
+
+```quint
+type RequestIdCheck = {
+  value: str,
+  length: int,
+  safeChars: bool,
+}
+
+pure def validRequestId(check: RequestIdCheck): bool =
+  check.value != "" and
+  check.length >= 1 and
+  check.length <= 64 and
+  check.safeChars
+```
+
 ## Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission
 
 > As Grace Cloud's HIPAA enclave operator, I want every Zone-1 HTTP route
@@ -614,4 +634,57 @@ type SecretTelnyxApiKey = str
 
 pure def declassifyTelnyxApiKeyPresent(key: SecretTelnyxApiKey): bool = key != ""
 pure def declassifyToTelnyxBearerHeader(key: SecretTelnyxApiKey): str = key
+```
+
+### Ambient AWS SigV4 credentials leave only into KMS and S3 signing sinks
+
+Ambient AWS credentials (`SecretAwsSecretAccessKey` and `SecretAwsSessionToken`)
+used by crypto-shredding are sealed at the boundary and declassified exclusively
+inside the crypto-shred egress module for SigV4 request signing and the
+`x-amz-security-token` header.
+
+```quint
+type SecretAwsSecretAccessKey = str
+
+pure def declassifyAwsSecretAccessKeyPresent(key: SecretAwsSecretAccessKey): bool = key != ""
+pure def declassifyToAwsSigV4Signing(key: SecretAwsSecretAccessKey): str = key
+
+type SecretAwsSessionToken = str
+
+pure def declassifyAwsSessionTokenPresent(token: SecretAwsSessionToken): bool = token != ""
+pure def declassifyToAwsSecurityTokenHeader(token: SecretAwsSessionToken): str = token
+```
+
+### Zone-2 vendor API keys leave only into vendor egress headers
+
+Zone-2 vendor credentials (`SecretStripeApiKey`, `SecretPlaidApiKey`,
+`SecretGroceryApiKey`, `SecretUberHealthApiKey`, and `SecretGooglePlacesApiKey`)
+are sealed on entry and declassified exclusively inside the Zone-2 egress module
+to populate each vendor's outbound authentication header.
+
+```quint
+type SecretStripeApiKey = str
+
+pure def declassifyStripeApiKeyPresent(key: SecretStripeApiKey): bool = key != ""
+pure def declassifyToStripeBearerHeader(key: SecretStripeApiKey): str = key
+
+type SecretPlaidApiKey = str
+
+pure def declassifyPlaidApiKeyPresent(key: SecretPlaidApiKey): bool = key != ""
+pure def declassifyToPlaidBearerHeader(key: SecretPlaidApiKey): str = key
+
+type SecretGroceryApiKey = str
+
+pure def declassifyGroceryApiKeyPresent(key: SecretGroceryApiKey): bool = key != ""
+pure def declassifyToGroceryBearerHeader(key: SecretGroceryApiKey): str = key
+
+type SecretUberHealthApiKey = str
+
+pure def declassifyUberHealthApiKeyPresent(key: SecretUberHealthApiKey): bool = key != ""
+pure def declassifyToUberHealthBearerHeader(key: SecretUberHealthApiKey): str = key
+
+type SecretGooglePlacesApiKey = str
+
+pure def declassifyGooglePlacesApiKeyPresent(key: SecretGooglePlacesApiKey): bool = key != ""
+pure def declassifyToGooglePlacesHeader(key: SecretGooglePlacesApiKey): str = key
 ```

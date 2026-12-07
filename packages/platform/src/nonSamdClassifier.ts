@@ -488,11 +488,6 @@ export function namesEmergencyNumber(reply: string): boolean {
   return EMERGENCY_HELP_OFFERED.test(plain(reply))
 }
 
-/** @throws {never} */
-export function offersEmergencyHelp(reply: string): boolean {
-  return namesEmergencyNumber(reply)
-}
-
 export type AlertDeliveryStatus = "Confirmed" | "Unreachable" | "Offline"
 
 const NOTICES = {

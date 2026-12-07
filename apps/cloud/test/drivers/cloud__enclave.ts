@@ -1,4 +1,5 @@
 // spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
+import http from "node:http";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Store, storeLayer } from "@elizaos/cloud-worker";
 import { OutboundVoiceProvider } from "@repo/concierge";
@@ -24,26 +25,21 @@ const DRIVER_PRIMARY_ACCOUNT = "acc_driver_primary";
 const DRIVER_CONCIERGE_ACCOUNT = "acc_driver_concierge";
 const DRIVER_ORIGIN = "https://enclave.driver.test";
 
-const DRIVER_ENV: EnclaveEnv = {
-  ENCLAVE_ZONE_MODE: "two-zone-hipaa",
-  WEB_ORIGIN: "https://app.driver.test",
-  PUBLIC_API_ORIGIN: "https://api.driver.test",
-  ZONE1_BAA_EXECUTED: "true",
-  TELNYX_BAA_EXECUTED: "true",
-  CARRIER_WEBHOOK_SECRET: DRIVER_CARRIER_SECRET,
-  ENCLAVE_SYSTEM_SECRET: DRIVER_SYSTEM_SECRET,
-  STRIPE_API_URL: "https://stripe.driver.test",
-  STRIPE_API_KEY: "driver-stripe-fixture",
-};
+function makeDriverEnv(stripeOrigin: string): EnclaveEnv {
+  return {
+    ENCLAVE_ZONE_MODE: "two-zone-hipaa",
+    WEB_ORIGIN: "https://app.driver.test",
+    PUBLIC_API_ORIGIN: "https://api.driver.test",
+    ZONE1_BAA_EXECUTED: "true",
+    TELNYX_BAA_EXECUTED: "true",
+    CARRIER_WEBHOOK_SECRET: DRIVER_CARRIER_SECRET,
+    ENCLAVE_SYSTEM_SECRET: DRIVER_SYSTEM_SECRET,
+    STRIPE_API_URL: stripeOrigin,
+    STRIPE_API_KEY: "driver-stripe-fixture",
+  };
+}
 
 const DRIVER_DEPS: EnclaveDependencies = {
-  externalFetch: () =>
-    Promise.resolve(
-      new Response(JSON.stringify({ id: "cus_driver_1" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    ),
   cryptoShredPort: {
     shredHousehold: () => Promise.resolve({ kmsScheduledDeletion: true, s3ObjectsPurged: true }),
   },
@@ -73,6 +69,7 @@ interface DriverHarness {
   readonly dispose: () => Promise<void>;
   readonly db: EnclaveDbClient;
   readonly store: Store.Shape;
+  readonly env: EnclaveEnv;
   stepCounter: number;
   voiceActive: boolean;
   quietHoursActive: boolean;
@@ -113,6 +110,18 @@ function createGraceAppDbClient(store: Store.Shape): EnclaveDbClient {
 }
 
 async function initDriverHarness(): Promise<DriverHarness> {
+  const stripeServer = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ id: "cus_driver_1" }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    stripeServer.once("error", reject);
+    stripeServer.listen(0, "127.0.0.1", () => resolve());
+  });
+  const addr = stripeServer.address();
+  const stripePort = typeof addr === "object" && addr !== null ? addr.port : 0;
+  const env = makeDriverEnv(`http://127.0.0.1:${String(stripePort)}`);
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       NodeFileSystem.layer,
@@ -153,9 +162,14 @@ async function initDriverHarness(): Promise<DriverHarness> {
   const db = createGraceAppDbClient(store);
   return {
     run: (eff) => runtime.runPromise(eff),
-    dispose: () => runtime.dispose(),
+    dispose: async () => {
+      stripeServer.close();
+      stripeServer.closeAllConnections();
+      await runtime.dispose();
+    },
     db,
     store,
+    env,
     stepCounter: 0,
     voiceActive: false,
     quietHoursActive: false,
@@ -501,12 +515,12 @@ function executeEnclaveStep(instanceKey: string, payload: unknown, sender?: unkn
       Effect.promise(() => buildHttpCallForEvent(harness, event)).pipe(
         Effect.flatMap((call) => {
           if (actor === "CarrierWebhook") {
-            return handleCarrierEnclaveWebhookWithGateway(call.request, DRIVER_ENV, harness.db, DRIVER_HOUSEHOLD);
+            return handleCarrierEnclaveWebhookWithGateway(call.request, harness.env, harness.db, DRIVER_HOUSEHOLD);
           }
           return handleEnclaveRequestWithGateway(
             call.request,
             call.url,
-            DRIVER_ENV,
+            harness.env,
             harness.db,
             { account: call.account },
             DRIVER_DEPS,

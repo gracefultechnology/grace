@@ -1,5 +1,5 @@
 // spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"; spec/platform/nonSamdGuardrails.md, "B2B questionnaire exports require B2B channel enrollment and forbid algorithmic scoring"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
 import {
   type EscalationTarget,
   type GuardActor,
@@ -7,16 +7,19 @@ import {
   type GuardStep,
   type Event,
   Machine,
+  type NotAnEvent,
   type NonSamdGuard,
   type ProgramChannel,
   type ProposedOutputKind,
   type QueryTopic,
   Rejected as NonSamdRejected,
+  decodeEvent,
   initial as nonSamdInitial,
   isClinicalQuery,
   isUrgentTopic,
   machine,
 } from "../gen/platform__nonSamdGuardrails.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 import {
   type HealthQueryClassification,
   type ProposedOutputClassification,
@@ -24,6 +27,14 @@ import {
   classifyProposedOutput,
 } from "./nonSamdClassifier.ts"
 import { recordNonSamdReceipt } from "./receipts.vibe"
+
+type NonSamdReceipt = Receipt<"platform__nonSamdGuardrails", "non-samd-block" | "non-samd-b2b-export", Event["type"]>
+
+export type NonSamdStepWithReceipts = {
+  readonly state: NonSamdGuard
+  readonly out: readonly GuardEffect[]
+  readonly receipts: readonly NonSamdReceipt[]
+}
 
 export {
   type EscalationTarget,
@@ -63,6 +74,7 @@ export service NonSamdGuardrailService {
   switchChannel(channel: ProgramChannel, by: Sender<GuardActor>): GuardStep!NonSamdRejected
   evaluateAndEmit(req: EvaluateHealthOutputRequest): EvaluateHealthOutputResult!NonSamdRejected
   exportB2bQuestionnaire(req: B2bQuestionnaireExportRequest): GuardStep!NonSamdRejected
+  receiveWithReceipts(raw: unknown, by: Sender<GuardActor>): NonSamdStepWithReceipts!(NonSamdRejected | NotAnEvent)
 }
 
 export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService, effect {
@@ -113,8 +125,28 @@ export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService,
         return proven
       })
     },
+    effect receiveWithReceipts(raw: unknown, by: Sender<GuardActor>) {
+      return try serial.withPermits(1)(effect {
+        const event = try decodeEvent(raw)
+        const proven = try guard.receive(event, by)
+        const receipts: readonly NonSamdReceipt[] = event.type === "blockForbiddenOutput"
+          ? [try recordNonSamdReceipt("non-samd-block", proven)]
+          : event.type === "exportB2bQuestionnaire"
+            ? [try recordNonSamdReceipt("non-samd-b2b-export", proven)]
+            : []
+        return { state: proven.state, out: proven.out, receipts }
+      })
+    },
   }
 })
 
 export const nonSamdGuardrailLive = (start: NonSamdGuard = nonSamdInitial) =>
   Layer.provide(nonSamdGuardrailFromMachine, machine(start))
+
+export effect function readNonSamdService() {
+  return try (try NonSamdGuardrailService).state()
+}
+
+export effect function receiveNonSamdService(raw: unknown, actor: GuardActor) {
+  return try (try NonSamdGuardrailService).receiveWithReceipts(raw, sentBy(actor))
+}

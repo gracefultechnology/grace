@@ -1,5 +1,5 @@
 import type { Driver, Options } from "../../gen/platform__phiEnclave.conformance.ts";
-import { phiEnclaveDriverLayer, readPhiEnclaveDriver, receivePhiEnclaveDriver } from "../../src/receipts.vibe";
+import { phiEnclaveLive, readPhiEnclaveService, receivePhiEnclaveService } from "../../src/phiEnclave.vibe";
 import { platformDriver, platformWalks } from "./shared/harness.ts";
 
 export const options: Options = {
@@ -11,9 +11,9 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = platformDriver({
-  layer: phiEnclaveDriverLayer,
+  layer: phiEnclaveLive(),
   actors: ["HouseholdMember", "CaregiverAdmin", "PrivacyOfficer", "EnclaveSystem"] as const,
-  read: readPhiEnclaveDriver,
-  receive: receivePhiEnclaveDriver,
+  read: readPhiEnclaveService,
+  receive: receivePhiEnclaveService,
   emitOutput: true,
 });

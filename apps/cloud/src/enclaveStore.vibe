@@ -32,6 +32,7 @@ import {
   AuditLogRejected,
   AuditLogService,
   type AuditResultKind,
+  auditLogLive,
   type Benefits,
   type Call,
   type CareCircle,
@@ -107,6 +108,7 @@ export type HouseholdLockMode = "exclusive" | "shared"
 
 export interface HouseholdTxOptions {
   readonly lock?: HouseholdLockMode
+  readonly allowShredPending?: boolean
   readonly inviteAcceptance?: {
     readonly memberId: string
     readonly tokenHash: string
@@ -456,7 +458,7 @@ effect function resolveHouseholdCaller(
   if (activeMemberRow !== undefined) {
     const householdId = try decodeText(activeMemberRow, "household_id")
     const hdekStatus = try lockHouseholdRequireHdekStatus(db, householdId, "household_key_missing", options.lock)
-    if (hdekStatus !== "HdekActive") {
+    if (hdekStatus !== "HdekActive" && !(options.allowShredPending === true && hdekStatus === "HdekShredPending")) {
       throw new HouseholdShreddedError({ householdId, hdekStatus })
     }
     const lockedMemberRow = (try dbQuery(
@@ -928,6 +930,11 @@ export function persistedAuditLogLayer(db: EnclaveDbQueryable, householdId: stri
         return try Effect.die(dbErr)
       }
       return verifyAuditChain(defaultCryptoBackend.sha256Hex, loaded.records, expectedRootHex)
+    },
+    effect receiveWithReceipts(input, by) {
+      provide auditLogLive() {
+        return try (try AuditLogService).receiveWithReceipts(input, by)
+      }
     },
   })
 }

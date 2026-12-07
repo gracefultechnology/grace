@@ -1,5 +1,5 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Only executed-BAA Zone-1 endpoints matching both RLS and KMS household context admit PHI"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/phiEnclave.md, "Deletion purges active PHI first, then shreds the household H-DEK and identity mapping irreversibly"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { recordPhiEnclaveReceipt } from "./receipts.vibe"
 import {
@@ -10,15 +10,25 @@ import {
   type HdekStatus,
   type Event,
   Machine,
+  type NotAnEvent,
   type PhiEnclave,
   Rejected as PhiEnclaveRejected,
   canAccessPhi,
   canRejectUnsafeRoute,
+  decodeEvent,
   initial as phiEnclaveInitial,
   isExecutedBaaZoneOne,
   machine,
   minWormRetentionDays,
 } from "../gen/platform__phiEnclave.effect.vibe"
+
+type PhiReceipt = Receipt<"platform__phiEnclave", "phi-access" | "crypto-shred", Event["type"]>
+
+export type PhiStepWithReceipts = {
+  readonly state: PhiEnclave
+  readonly out: readonly EnclaveEffect[]
+  readonly receipts: readonly PhiReceipt[]
+}
 
 export {
   type CloudEndpoint,
@@ -78,6 +88,7 @@ export service PhiEnclaveService {
   requestDeletion(targetHousehold: number, by: Sender<EnclaveActor>): EnclaveStep!PhiEnclaveRejected
   executeCryptoShred(targetHousehold: number, by: Sender<EnclaveActor>): EnclaveStep!PhiEnclaveRejected
   isEndpointZoneOneBaa(ep: CloudEndpoint): boolean
+  receiveWithReceipts(raw: unknown, by: Sender<EnclaveActor>): PhiStepWithReceipts!(PhiEnclaveRejected | NotAnEvent)
 }
 
 export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
@@ -137,8 +148,28 @@ export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
       })
     },
     isEndpointZoneOneBaa: isExecutedBaaZoneOne,
+    effect receiveWithReceipts(raw: unknown, by: Sender<EnclaveActor>) {
+      return try gate.withPermits(1)(effect {
+        const event = try decodeEvent(raw)
+        const proven = try enclave.receive(event, by)
+        const receipts: readonly PhiReceipt[] = event.type === "accessPhi"
+          ? [try recordPhiEnclaveReceipt("phi-access", proven)]
+          : event.type === "executeCryptoShred"
+            ? [try recordPhiEnclaveReceipt("crypto-shred", proven)]
+            : []
+        return { state: proven.state, out: proven.out, receipts }
+      })
+    },
   }
 })
 
 export const phiEnclaveLive = (start: PhiEnclave = phiEnclaveInitial) =>
   Layer.provide(phiEnclaveFromMachine, machine(start))
+
+export effect function readPhiEnclaveService() {
+  return try (try PhiEnclaveService).state()
+}
+
+export effect function receivePhiEnclaveService(raw: unknown, actor: EnclaveActor) {
+  return try (try PhiEnclaveService).receiveWithReceipts(raw, sentBy(actor))
+}

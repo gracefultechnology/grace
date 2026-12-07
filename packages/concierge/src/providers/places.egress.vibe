@@ -15,11 +15,9 @@ module node {
     apiKey: SecretPlacesApiKey,
     query: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<readonly FetchedPlaceCandidate[]> {
     const url = buildProviderUrl(apiUrl, "/v1/places:searchText")
-    const doFetch = fetchImpl ?? globalThis.fetch
-    const response = await doFetch(url, {
+    const response = await globalThis.fetch(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",

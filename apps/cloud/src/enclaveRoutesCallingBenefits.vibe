@@ -29,7 +29,6 @@ import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import { generateRequestId } from "./enclaveRequest.ts"
 import {
-  type EnclaveDependencies,
   InvalidRequestBody,
   auditedDeny,
   decodeBodyWith,
@@ -130,7 +129,6 @@ effect function provisionCallingLiveKitGrant(
   env: EnclaveEnv,
   householdId: string,
   memberId: string,
-  deps: EnclaveDependencies,
 ): (
   | { readonly ok: true; readonly grant: { readonly url: string; readonly roomName: string; readonly token: string } | undefined }
   | { readonly ok: false; readonly reason: string }
@@ -145,7 +143,6 @@ effect function provisionCallingLiveKitGrant(
           env,
           householdId,
           identity: memberId,
-          ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
         }),
       catch: (cause) => cause instanceof Error ? cause.message : String(cause),
     })
@@ -157,7 +154,6 @@ effect function handleCallingJoinPost(
   env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
-  deps: EnclaveDependencies,
 ) {
   const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     const who = callingParticipantFor(caller)
@@ -179,7 +175,7 @@ effect function handleCallingJoinPost(
     return prepared.response
   }
 
-  const provisioned = try provisionCallingLiveKitGrant(env, prepared.householdId, prepared.memberId, deps)
+  const provisioned = try provisionCallingLiveKitGrant(env, prepared.householdId, prepared.memberId)
   if (!provisioned.ok) {
     return enclaveJson(503, {
       householdId: prepared.householdId,
@@ -249,11 +245,10 @@ export effect function handleCallingPost(
   env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
-  deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeCallingBody)
   if ("action" in body && body.action === "joinCall") {
-    return try handleCallingJoinPost(env, db, account, deps)
+    return try handleCallingJoinPost(env, db, account)
   }
   const trustedSystem = hasTrustedSystemActor(request, env)
   const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
@@ -355,7 +350,7 @@ export effect function handleCallingPost(
 
   let livekit: { readonly url: string; readonly roomName: string; readonly token: string } | undefined
   if (committed.needsLiveKit) {
-    const provisioned = try provisionCallingLiveKitGrant(env, committed.householdId, committed.memberId, deps)
+    const provisioned = try provisionCallingLiveKitGrant(env, committed.householdId, committed.memberId)
     if (!provisioned.ok) {
       return enclaveJson(503, {
         ...committed.payload,
@@ -375,7 +370,6 @@ export effect function handleCallingPost(
         tokens: committed.pushTokens,
         eventId: committed.pushEventId,
         category: pushCategory,
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
       }),
     )
     pushDispatched = results.filter((r) => r.ok).length

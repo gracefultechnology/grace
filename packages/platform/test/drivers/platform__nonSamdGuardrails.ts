@@ -1,5 +1,5 @@
 import type { Driver, Options } from "../../gen/platform__nonSamdGuardrails.conformance.ts";
-import { nonSamdDriverLayer, readNonSamdDriver, receiveNonSamdDriver } from "../../src/receipts.vibe";
+import { nonSamdGuardrailLive, readNonSamdService, receiveNonSamdService } from "../../src/nonSamdGuardrail.vibe";
 import { platformDriver, platformWalks } from "./shared/harness.ts";
 
 export const options: Options = {
@@ -11,9 +11,9 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = platformDriver({
-  layer: nonSamdDriverLayer,
+  layer: nonSamdGuardrailLive(),
   actors: ["GraceRuntime", "B2bProgramAdmin"] as const,
-  read: readNonSamdDriver,
-  receive: receiveNonSamdDriver,
+  read: readNonSamdService,
+  receive: receiveNonSamdService,
   emitOutput: true,
 });

@@ -1,6 +1,7 @@
 // spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/calling.md, "Story: Keep calls quiet at night"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"; spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"
 import { assert, it } from "@effect/vitest"
 import {
+  auditLogLive,
   CallingService,
   DocumentVaultService,
   VaultCryptoService,
@@ -14,10 +15,7 @@ import {
   sentBy,
   vaultCryptoLive,
 } from "../src/index.vibe"
-import {
-  auditLogDriverLayer,
-  receiveAuditLogDriver,
-} from "../src/receipts.vibe"
+import { receiveAuditLogService } from "../src/auditLog.vibe"
 
 it.effect('Video calling Home card, quiet hours ring-anyway, ask-to-join, and Grace Help tap consent (spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/calling.md, "Story: Keep calls quiet at night"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help")', () => effect {
   provide callingLive() {
@@ -99,8 +97,8 @@ it.effect('Branded SecretVaultPassphrase derives KEK via vaultCrypto.egress and 
     const key = try vault.deriveKey(sealVaultPassphrase("household-vault-passphrase"), nonce, MOBILE_FLOOR_ARGON2_PROFILE)
     try Effect.try(() => assert.strictEqual(key.byteLength, 32))
   }
-  provide auditLogDriverLayer {
-    const appended = try receiveAuditLogDriver(
+  provide auditLogLive() {
+    const appended = try receiveAuditLogService(
       { type: "appendAudit", category: "Vault", resultKind: "AllowAudit", actionCode: "vault_kdf_derived", rawPayload: "" },
       "AuditPrimaryCaregiver",
     )

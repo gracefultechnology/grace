@@ -8,7 +8,7 @@ import { makeBillPayProviderHttp } from "./providers/billPay.vibe"
 import { makePlaceSearchProviderHttp } from "./providers/places.vibe"
 import type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 
-export { RXCUI_VALIDATION_ERROR, isAllowedProviderUrl, isSafePathSegmentId, isValidRxCui, verifyPathSegmentId, verifyProviderUrl, verifyRxcui, type RxNormOpenFdaOptions } from "./providerHttp.ts"
+export { GOOGLE_PLACES_FIELD_MASK, RXCUI_VALIDATION_ERROR, isAllowedProviderUrl, isSafePathSegmentId, isValidRxCui, verifyPathSegmentId, verifyProviderUrl, verifyRxcui, type RxNormOpenFdaOptions } from "./providerHttp.ts"
 export { ProviderBoundaryError } from "./providers/boundary.vibe"
 export type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 export { type SharedPoolDialRequest, type OutboundDialReceipt, type DisclosureReceipt, type HoldMonitorReceipt, type ConferenceBridgeReceipt, type VoicemailReceipt, type HangupReceipt, OutboundVoiceProvider } from "./providers/voice.vibe"
@@ -20,7 +20,6 @@ export { type PlaceCandidate, PlaceSearchProvider } from "./providers/places.vib
 
 export const makeConciergeProvidersHttpLayer = (
   env: ConciergeProvidersHttpEnv = {},
-  fetchImpl?: typeof fetch,
 ) => {
   const timeoutMs = parseHttpTimeoutMs(env.CONCIERGE_HTTP_TIMEOUT_MS)
   const drugOptions: RxNormOpenFdaOptions = {
@@ -28,14 +27,13 @@ export const makeConciergeProvidersHttpLayer = (
     ...(env.OPENFDA_BASE_URL === undefined ? {} : { openFdaBaseUrl: env.OPENFDA_BASE_URL }),
     ...(env.OPENFDA_API_KEY === undefined ? {} : { openFdaApiKey: env.OPENFDA_API_KEY }),
     timeoutMs,
-    ...(fetchImpl === undefined ? {} : { fetchImpl }),
   }
   return Layer.mergeAll(
-    makeOutboundVoiceProviderHttp(env, timeoutMs, fetchImpl),
+    makeOutboundVoiceProviderHttp(env, timeoutMs),
     makeRxNormOpenFdaDrugLookupProvider(drugOptions),
-    makeRideDispatchProviderHttp(env, timeoutMs, fetchImpl),
-    makeGroceryMerchantProviderHttp(env, timeoutMs, fetchImpl),
-    makeBillPayProviderHttp(env, timeoutMs, fetchImpl),
-    makePlaceSearchProviderHttp(env, timeoutMs, fetchImpl),
+    makeRideDispatchProviderHttp(env, timeoutMs),
+    makeGroceryMerchantProviderHttp(env, timeoutMs),
+    makeBillPayProviderHttp(env, timeoutMs),
+    makePlaceSearchProviderHttp(env, timeoutMs),
   )
 }

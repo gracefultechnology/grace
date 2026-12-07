@@ -3,8 +3,10 @@
 import {
   Machine,
   machine,
+  type NotAnEvent,
   Rejected,
   Schemas,
+  decodeEvent,
   type admits,
   minRetentionDays,
   type AuditActor,
@@ -14,11 +16,19 @@ import {
   type AuditLog,
   type AuditResultKind,
   type AuditStepResult,
+  type Event as AuditEvent,
   type SecretAuditPayload,
 } from "../gen/shared__auditLog.effect.vibe"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
 
 type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+type AuditReceipt = Receipt<"shared__auditLog", "audit-worm-append" | "audit-batch-seal", AuditEvent["type"]>
+
+export interface AuditStepWithReceipts {
+  readonly state: AuditLog
+  readonly out: readonly AuditEffect[]
+  readonly receipts: readonly AuditReceipt[]
+}
 import { sentBy } from "./actors.auth.vibe"
 import { recordAuditLogReceipt } from "./receipts.vibe"
 import type { CryptoBackend } from "./cryptoTypes.ts"
@@ -77,6 +87,7 @@ export service AuditLogService {
   sealBatch(by: By<"sealMerkleBatch">): SealBatchOutput!Rejected
   extendRetention(targetDays: number, by: By<"extendRetention">): AuditStepResult!Rejected
   verifyChain(expectedRootHex?: string): AuditChainVerification!!
+  receiveWithReceipts(input: unknown, by: Sender<AuditActor>): AuditStepWithReceipts!(Rejected | NotAnEvent)
 }
 
 export const createAuditLogLive = (
@@ -156,8 +167,29 @@ export const createAuditLogLive = (
           extendRetention: (targetDays, by) => lock.withPermits(1)(m.send({ type: "extendRetention", targetDays }, by)),
           verifyChain: (expectedRootHex) =>
             sync(() => verifyAuditChain(crypto.sha256Hex, records, expectedRootHex)),
+          receiveWithReceipts: (input, by) =>
+            lock.withPermits(1)(
+              effect {
+                const event = try decodeEvent(input)
+                const proven = try m.receive(event, by)
+                const receipts: readonly AuditReceipt[] = event.type === "appendAudit"
+                  ? [try recordAuditLogReceipt("audit-worm-append", proven)]
+                  : event.type === "sealMerkleBatch"
+                    ? [try recordAuditLogReceipt("audit-batch-seal", proven)]
+                    : []
+                return { state: proven.state, out: proven.out, receipts }
+              },
+            ),
         }
       },
     ),
     machine(start),
   )
+
+export effect function readAuditLogService() {
+  return try (try AuditLogService).state()
+}
+
+export effect function receiveAuditLogService(raw: unknown, actor: AuditActor) {
+  return try (try AuditLogService).receiveWithReceipts(raw, sentBy(actor))
+}

@@ -20,8 +20,10 @@ import {
   MedicationNonSamdBlocked,
   MedicationsRejected,
   MedicationsService,
+  type OutboundCall,
   type OutboundDialReceipt,
   OutboundVoicePolicyError,
+  OutboundVoicePoolService,
   OutboundVoiceProvider,
   OutboundVoiceRejected,
   type PlaceCandidate,
@@ -51,6 +53,7 @@ import {
   makeConciergeProvidersHttpLayer,
   medicationsInitial,
   medicationsLive,
+  outboundVoiceInitial,
   outboundVoicePoolLive,
   rideGlance,
   ridePlanningInitial,
@@ -97,16 +100,28 @@ import {
   appendPersistedAudit,
   createAuditPersistenceSink,
   loadConciergeVerticalState,
+  loadConciergeVoiceState,
   loadPhiEnclaveState,
   loadPushTokens,
   persistConciergeVerticalState,
+  persistConciergeVoiceState,
   persistedAuditLogLayer,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
 
 function verticalProvidersLayer(env: EnclaveEnv, deps: EnclaveDependencies) {
-  const base = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env, deps.externalFetch)
+  const base = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env)
   return deps.voiceProvider !== undefined ? Layer.merge(base, deps.voiceProvider) : base
+}
+
+function voiceStateForNewDial(persistedState: OutboundCall): OutboundCall {
+  return persistedState.phase === "CallEnded"
+    ? {
+        ...outboundVoiceInitial,
+        inboundRejectedCount: persistedState.inboundRejectedCount,
+        redialRoutedCount: persistedState.redialRoutedCount,
+      }
+    : persistedState
 }
 
 function unexpectedVerticalProviderCall(provider: string, operation: string): ProviderBoundaryError {
@@ -383,7 +398,6 @@ effect function loadOtherMemberPushTokens(
 
 effect function dispatchCoSignPushes(
   env: EnclaveEnv,
-  deps: EnclaveDependencies,
   tokens: ReadonlyArray<{ readonly platform: "apns" | "apns_voip" | "fcm"; readonly token: string }>,
   eventPrefix: string,
   householdId: string,
@@ -397,7 +411,6 @@ effect function dispatchCoSignPushes(
         tokens,
         eventId: `${eventPrefix}-${householdId}-${String(auditSeq)}`,
         category: "caregiver_cosign_requested",
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
       }),
     ),
   )
@@ -506,6 +519,7 @@ function buildPhiAuditDeps<L1, L2>(
   phiLoaded: { readonly state: Parameters<typeof phiEnclaveLive>[0] } | undefined,
   replayPrimary: Layer.Layer<L1>,
   replayVoice: Layer.Layer<L2>,
+  initialVoiceState?: OutboundCall,
 ) {
   const phiLayer = phiLoaded !== undefined ? phiEnclaveLive(phiLoaded.state) : undefined
   const baseLayer = Layer.mergeAll(
@@ -515,7 +529,7 @@ function buildPhiAuditDeps<L1, L2>(
     persistedAuditLogLayer(tx, householdId, auditSink),
     ...(phiLayer === undefined ? [] : [phiLayer]),
   )
-  return Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
+  return Layer.provideMerge(outboundVoicePoolLive(initialVoiceState), baseLayer)
 }
 
 function captureExternalOutcome<A, E>(
@@ -543,14 +557,14 @@ effect function finishCoSignVertical<S>(
         readonly coSignTokens: ReadonlyArray<{ readonly platform: "apns" | "apns_voip" | "fcm"; readonly token: string }>
       },
   env: EnclaveEnv,
-  deps: EnclaveDependencies,
+  _deps: EnclaveDependencies,
   vertical: string,
   eventPrefix: string,
   action: string,
   glanceOf: (state: S) => unknown,
 ): Response!! {
   if (committed.kind === "responded") return committed.response
-  const pushDispatched = try dispatchCoSignPushes(env, deps, committed.coSignTokens, eventPrefix, committed.householdId, committed.auditSeq)
+  const pushDispatched = try dispatchCoSignPushes(env, committed.coSignTokens, eventPrefix, committed.householdId, committed.auditSeq)
   return verticalOkJson(committed.householdId, vertical, action, committed.next, undefined, committed.auditSeq, {
     glance: glanceOf(committed.next),
     ...(pushDispatched === undefined ? {} : { pushDispatched }),
@@ -597,6 +611,7 @@ function buildExternalHomeDepsLayer(
   phiLoaded: { readonly state: Parameters<typeof phiEnclaveLive>[0] } | undefined,
   env: EnclaveEnv,
   deps: EnclaveDependencies,
+  initialVoiceState?: OutboundCall,
 ) {
   const phiLayer = phiLoaded !== undefined ? phiEnclaveLive(phiLoaded.state) : undefined
   const baseLayer = Layer.mergeAll(
@@ -605,7 +620,7 @@ function buildExternalHomeDepsLayer(
     auditLogLive(),
     ...(phiLayer === undefined ? [] : [phiLayer]),
   )
-  return Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
+  return Layer.provideMerge(outboundVoicePoolLive(initialVoiceState), baseLayer)
 }
 
 effect function loadFreshHomeOrDeny(
@@ -1550,12 +1565,23 @@ effect function handleHomeServicesExternalPost(
       }
       const current = try loadConciergeVerticalState(tx, caller.householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
       const phiLoaded = body.action === "placeVendorQuoteCall" ? try loadPhiEnclaveState(tx, caller.householdId, env) : undefined
-      return { kind: "run" as const, caller, actor, current, snapshotJson: JSON.stringify(current), phiLoaded }
+      const voiceLoaded = body.action === "placeVendorQuoteCall" ? try loadConciergeVoiceState(tx, caller.householdId) : undefined
+      return {
+        kind: "run" as const,
+        caller,
+        actor,
+        current,
+        snapshotJson: JSON.stringify(current),
+        phiLoaded,
+        voiceLoaded,
+        voiceSnapshotJson: voiceLoaded === undefined ? undefined : JSON.stringify(voiceLoaded.state),
+      }
     })
     if (prepared.kind === "responded") return prepared.response
 
     const externalOutcome = try captureExternalOutcome(effect {
-      provide Layer.provideMerge(homeServicesLive(prepared.current), buildExternalHomeDepsLayer(prepared.phiLoaded, env, deps)) {
+      const startVoice = prepared.voiceLoaded === undefined ? undefined : voiceStateForNewDial(prepared.voiceLoaded.state)
+      provide Layer.provideMerge(homeServicesLive(prepared.current), buildExternalHomeDepsLayer(prepared.phiLoaded, env, deps, startVoice)) {
         const home = try HomeServicesService
         if (body.action === "searchGooglePlaces") {
           const searched = try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.categoryQuery })
@@ -1573,6 +1599,14 @@ effect function handleHomeServicesExternalPost(
       if (loaded.kind === "responded") return loaded.response
       if (!externalOutcome.ok) throw externalOutcome.error
       const fresh = loaded.fresh
+      const freshVoice = body.action === "placeVendorQuoteCall" ? try loadConciergeVoiceState(tx, caller.householdId) : undefined
+      if (
+        body.action === "placeVendorQuoteCall" &&
+        freshVoice !== undefined &&
+        JSON.stringify(freshVoice.state) !== prepared.voiceSnapshotJson
+      ) {
+        return try denyVerticalConflict(tx, caller.householdId, `concierge.home_services.${body.action}`, "home-services", body.action)
+      }
       const auditSink = createAuditPersistenceSink()
       const fullDeps = buildPhiAuditDeps(
         tx,
@@ -1581,6 +1615,7 @@ effect function handleHomeServicesExternalPost(
         prepared.phiLoaded,
         externalOutcome.value.kind === "places" ? replayPlaceSearchLayer(externalOutcome.value.candidates) : replayPlaceSearchLayer(),
         externalOutcome.value.kind === "quoteCall" ? replayOutboundVoiceLayer(externalOutcome.value.receipt) : replayOutboundVoiceLayer(),
+        freshVoice === undefined ? undefined : voiceStateForNewDial(freshVoice.state),
       )
       provide Layer.provideMerge(homeServicesLive(fresh), fullDeps) {
         const home = try HomeServicesService
@@ -1599,6 +1634,7 @@ effect function handleHomeServicesExternalPost(
             )
             if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
             try persistConciergeVerticalState(tx, caller.householdId, "home-services", called.state)
+            try persistConciergeVoiceState(tx, caller.householdId, called.call.state, called.call.receipt.callRef, undefined)
             return verticalOkJson(
               caller.householdId,
               "home-services",
@@ -1638,7 +1674,17 @@ effect function handleHomeServicesRequestQuotesPost(
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
     const phiLoaded = try loadPhiEnclaveState(tx, caller.householdId, env)
-    return { kind: "run" as const, caller, by, current, snapshotJson: JSON.stringify(current), phiLoaded }
+    const voiceLoaded = try loadConciergeVoiceState(tx, caller.householdId)
+    return {
+      kind: "run" as const,
+      caller,
+      by,
+      current,
+      snapshotJson: JSON.stringify(current),
+      phiLoaded,
+      voiceLoaded,
+      voiceSnapshotJson: JSON.stringify(voiceLoaded.state),
+    }
   })
   if (prepared.kind === "responded") return prepared.response
 
@@ -1653,10 +1699,11 @@ effect function handleHomeServicesRequestQuotesPost(
   const hasPlacesProvider =
     deps.conciergeProviders !== undefined ||
     (env.GOOGLE_PLACES_API_URL?.trim() ?? "") !== ""
-  const poolDid = env.TELNYX_VOICE?.trim() || "+18005550100"
+  const poolDid = env.TELNYX_POOL_DID?.trim() || "+18005550100"
 
   const externalOutcome = try captureExternalOutcome(effect {
-    provide Layer.provideMerge(homeServicesLive(prepared.current), buildExternalHomeDepsLayer(prepared.phiLoaded, env, deps)) {
+    const startVoice = voiceStateForNewDial(prepared.voiceLoaded.state)
+    provide Layer.provideMerge(homeServicesLive(prepared.current), buildExternalHomeDepsLayer(prepared.phiLoaded, env, deps, startVoice)) {
       const home = try HomeServicesService
       try home.askForHelp({ jobId: body.jobId, category: body.category, summary: body.summary, by: prepared.by })
       const afterTrusted = try home.checkTrustedPros(body.jobId)
@@ -1728,6 +1775,10 @@ effect function handleHomeServicesRequestQuotesPost(
     if (!externalOutcome.ok) throw externalOutcome.error
     const fresh = loaded.fresh
     const ext = externalOutcome.value
+    const freshVoice = try loadConciergeVoiceState(tx, caller.householdId)
+    if (ext.dialReceipt !== undefined && JSON.stringify(freshVoice.state) !== prepared.voiceSnapshotJson) {
+      return try denyVerticalConflict(tx, caller.householdId, "concierge.home_services.requestQuotes", "home-services", "requestQuotes")
+    }
     const auditSink = createAuditPersistenceSink()
     const fullDeps = buildPhiAuditDeps(
       tx,
@@ -1736,6 +1787,7 @@ effect function handleHomeServicesRequestQuotesPost(
       prepared.phiLoaded,
       ext.searchedPlaces ? replayPlaceSearchLayer(ext.candidates) : replayPlaceSearchLayer(),
       ext.dialReceipt !== undefined ? replayOutboundVoiceLayer(ext.dialReceipt) : replayOutboundVoiceLayer(),
+      voiceStateForNewDial(freshVoice.state),
     )
     provide Layer.provideMerge(homeServicesLive(fresh), fullDeps) {
       const home = try HomeServicesService
@@ -1745,8 +1797,9 @@ effect function handleHomeServicesRequestQuotesPost(
         if (ext.searchedPlaces) {
           next = (try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.category })).state
         }
+        let calledVoice: { readonly state: OutboundCall; readonly callRef: string } | undefined
         if (ext.dialReceipt !== undefined && ext.chosenProId !== undefined) {
-          next = (try home.placeVendorQuoteCall({
+          const called = try home.placeVendorQuoteCall({
             jobId: body.jobId,
             proId: ext.chosenProId,
             source: ext.chosenSource,
@@ -1757,7 +1810,9 @@ effect function handleHomeServicesRequestQuotesPost(
             poolDid,
             destinationRef: ext.chosenProId,
             by: agentActor,
-          })).state
+          })
+          next = called.state
+          calledVoice = { state: called.call.state, callRef: called.call.receipt.callRef }
         }
         if (ext.recordedQuote !== undefined) {
           next = try home.recordVendorQuote({
@@ -1771,6 +1826,9 @@ effect function handleHomeServicesRequestQuotesPost(
           })
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+        if (calledVoice !== undefined) {
+          try persistConciergeVoiceState(tx, caller.householdId, calledVoice.state, calledVoice.callRef, undefined)
+        }
         const auditSeq = try persistAndAuditVertical(tx, caller, "home-services", "concierge.home_services.requestQuotes", next)
         return verticalOkJson(
           caller.householdId,
@@ -1834,6 +1892,8 @@ export effect function handleConciergeHomeServicesPost(
       return { kind: "responded" as const, response }
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "home-services", homeServicesInitial, decodeHomeServicesState)
+    const voiceLoaded = try loadConciergeVoiceState(tx, caller.householdId)
+    const voiceSnapshotJson = JSON.stringify(voiceLoaded.state)
     const auditSink = createAuditPersistenceSink()
     const baseLayer = Layer.mergeAll(
       replayPlaceSearchLayer(),
@@ -1841,9 +1901,10 @@ export effect function handleConciergeHomeServicesPost(
       platformLive(),
       persistedAuditLogLayer(tx, caller.householdId, auditSink),
     )
-    const fullDeps = Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
+    const fullDeps = Layer.provideMerge(outboundVoicePoolLive(voiceLoaded.state), baseLayer)
     provide Layer.provideMerge(homeServicesLive(current), fullDeps) {
       const home = try HomeServicesService
+      const voicePool = try OutboundVoicePoolService
       return effect {
         const actor = by ?? homeServiceSender({ ...caller, actorRole: "ConciergeAgent" })
         if (actor === undefined) {
@@ -1878,6 +1939,10 @@ export effect function handleConciergeHomeServicesPost(
           when { action: "observeHomeProblem", let kind, let open }: try home.observeHomeProblem(kind, open);
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+        const nextVoice = try voicePool.state()
+        if (JSON.stringify(nextVoice) !== voiceSnapshotJson) {
+          try persistConciergeVoiceState(tx, caller.householdId, nextVoice, voiceLoaded.callRef, voiceLoaded.callSeq)
+        }
         const auditSeq = try persistAndAuditVertical(tx, caller, "home-services", `concierge.home_services.${body.action}`, next)
         const coSignTokens = try loadOtherMemberPushTokens(tx, caller.householdId, caller.memberId, body.action === "requestHireCoSign")
         return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }

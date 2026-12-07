@@ -1,6 +1,6 @@
 // spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Only the person's own tap, or a caregiver's in the Companion, hires and releases the address"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"
 import { sentBy } from "./actors.auth.vibe"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
 import { recordHomeServicesReceipt } from "./receipts.vibe"
 import {
   detectPhiLeak,
@@ -16,6 +16,7 @@ import {
   type Job,
   type JobPhase,
   Machine,
+  type NotAnEvent,
   type PriceKind,
   type ProAsk,
   type ProSource,
@@ -26,6 +27,7 @@ import {
   type ServicesGlance,
   canPlaceVendorQuoteCall,
   canSelectGooglePlacesVendor,
+  decodeEvent,
   decodeState as decodeHomeServicesState,
   initial as homeServicesInitial,
   isHomeCaregiver,
@@ -33,6 +35,13 @@ import {
   machine,
   servicesGlance,
 } from "../gen/concierge__homeServices.effect.vibe"
+
+type HomeServiceReceipt = Receipt<"concierge__homeServices", "home-service-dispatch" | "home-service-cancel", HomeServiceEvent["type"]>
+
+export type HomeServicesStepWithReceipts = {
+  readonly state: Services
+  readonly receipts: readonly HomeServiceReceipt[]
+}
 import { placeVoiceCallAndCommit } from "./auditedMachine.vibe"
 import {
   type OutboundVoiceError,
@@ -152,6 +161,7 @@ export service HomeServicesService {
   cancelService(jobId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   recordCancelResult(jobId: string, confirmed: boolean): Services!HomeServicesRejected
   observeHomeProblem(kind: HazardKind, open: boolean): Services!HomeServicesRejected
+  receiveWithReceipts(raw: unknown, by: Sender<HomeActor>): HomeServicesStepWithReceipts!(HomeServicesRejected | NotAnEvent)
 }
 
 function jobOf(s: Services, jobId: string): Job | undefined {
@@ -356,9 +366,31 @@ export const homeServicesFromMachine = Layer.effect(
       effect observeHomeProblem(kind: HazardKind, open: boolean) {
         return try send({ type: "observeHomeProblem", kind, open }, sentBy("CareCircleRelay"))
       },
+      effect receiveWithReceipts(raw: unknown, by: Sender<HomeActor>) {
+        return try gate.withPermits(1)(
+          effect {
+            const event = try decodeEvent(raw)
+            const proven = try homeMachine.receive(event, by)
+            const receipts: readonly HomeServiceReceipt[] = event.type === "releaseAddressAndDispatch"
+              ? [try recordHomeServicesReceipt("home-service-dispatch", proven)]
+              : event.type === "cancelService"
+                ? [try recordHomeServicesReceipt("home-service-cancel", proven)]
+                : []
+            return { state: proven, receipts }
+          },
+        )
+      },
     }
   },
 )
 
 export const homeServicesLive = (start: Services = homeServicesInitial) =>
   Layer.provide(homeServicesFromMachine, machine(start))
+
+export effect function readHomeServicesService() {
+  return try (try HomeServicesService).state()
+}
+
+export effect function receiveHomeServicesService(raw: unknown, actor: HomeActor) {
+  return try (try HomeServicesService).receiveWithReceipts(raw, sentBy(actor))
+}

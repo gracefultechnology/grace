@@ -1,5 +1,6 @@
 // spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/humanDesk.md, "Claiming a ticket requires verified FIDO2 and VDI posture, and JIT context exists only for an assigned open ticket"; spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"; spec/concierge/humanDesk.md, "Ticket close, reassignment and posture loss revoke context immediately and Shared Password Vault is always hard-denied"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
 import { type AuditCategory, type AuditLogRejected, AuditLogService, type AuditResultKind, sentBy as sharedSentBy } from "@repo/shared"
 import {
   type AccessDecision,
@@ -9,14 +10,23 @@ import {
   type Event as DeskEvent,
   type HumanConciergeSession,
   Machine,
+  type NotAnEvent,
   Rejected as HumanDeskRejected,
   type TicketPhase,
   type VaultTarget,
+  decodeEvent,
   decodeState as decodeHumanDeskState,
   evaluateDeskAccess,
   initial as humanDeskInitial,
   machine,
 } from "../gen/concierge__humanDesk.effect.vibe"
+
+type DeskReceipt = Receipt<"concierge__humanDesk", "human-desk-jit-grant" | "human-desk-ticket-close", DeskEvent["type"]>
+
+export type HumanDeskStepWithReceipts = {
+  readonly state: HumanConciergeSession
+  readonly receipts: readonly DeskReceipt[]
+}
 import { sendAuditedStep } from "./auditedMachine.vibe"
 import { recordHumanDeskReceipt } from "./receipts.vibe"
 
@@ -76,6 +86,7 @@ export service HumanDeskService {
   closeTicket(householdId: string, by: Sender<DeskActor>): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
   revokePosture(householdId: string, by: Sender<DeskActor>): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
   resetClosedSession(householdId: string, by: Sender<DeskActor>): HumanConciergeSession!(HumanDeskRejected | AuditLogRejected)
+  receiveWithReceipts(raw: unknown, by: Sender<DeskActor>): HumanDeskStepWithReceipts!(HumanDeskRejected | NotAnEvent)
 }
 
 export const humanDeskFromMachine = Layer.effect(
@@ -167,9 +178,31 @@ export const humanDeskFromMachine = Layer.effect(
         sendAudited(householdId, { type: "revokePosture" }, by, "Auth", "human_desk_posture_revoked", "DenyAudit"),
       resetClosedSession: (householdId, by) =>
         sendAudited(householdId, { type: "resetClosedSession" }, by, "Auth", "human_desk_closed_session_reset"),
+      effect receiveWithReceipts(raw: unknown, by: Sender<DeskActor>) {
+        return try lock.withPermits(1)(
+          effect {
+            const event = try decodeEvent(raw)
+            const proven = try deskMachine.receive(event, by)
+            const receipts: readonly DeskReceipt[] = event.type === "grantJitTaskContext"
+              ? [try recordHumanDeskReceipt("human-desk-jit-grant", proven)]
+              : event.type === "closeTicket"
+                ? [try recordHumanDeskReceipt("human-desk-ticket-close", proven)]
+                : []
+            return { state: proven, receipts }
+          },
+        )
+      },
     }
   },
 )
 
 export const humanDeskLive = (start: HumanConciergeSession = humanDeskInitial) =>
   Layer.provide(humanDeskFromMachine, machine(start))
+
+export effect function readHumanDeskService() {
+  return try (try HumanDeskService).state()
+}
+
+export effect function receiveHumanDeskService(raw: unknown, actor: DeskActor) {
+  return try (try HumanDeskService).receiveWithReceipts(raw, sentBy(actor))
+}

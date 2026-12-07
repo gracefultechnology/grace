@@ -1,7 +1,10 @@
-import { createEffectDriverApp } from "@repo/shared";
+import { platformLive } from "@repo/platform";
+import { auditLogLive, createEffectDriverApp } from "@repo/shared";
+import { Layer } from "effect";
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/concierge__outboundVoice.conformance.ts";
-import { outboundVoiceDriverLayer, readOutboundVoiceDriver, receiveOutboundVoiceDriver } from "../../src/receipts.vibe";
+import { outboundVoicePoolLive, readOutboundVoiceService, receiveOutboundVoiceService } from "../../src/outboundVoice.vibe";
+import { makeConciergeProvidersHttpLayer } from "../../src/providers.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -15,10 +18,10 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  outboundVoiceDriverLayer,
+  Layer.provide(outboundVoicePoolLive(), Layer.mergeAll(makeConciergeProvidersHttpLayer(), platformLive(), auditLogLive())),
   createEffectDriverApp({
     actors: ["SeniorOwner", "PrimaryCaregiver", "ConciergeAi", "ConciergeHuman", "CalleeParty", "CarrierSystem"] as const,
-    read: readOutboundVoiceDriver,
-    receive: receiveOutboundVoiceDriver,
+    read: readOutboundVoiceService,
+    receive: receiveOutboundVoiceService,
   }),
 );

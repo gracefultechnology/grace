@@ -14,10 +14,8 @@ module node {
     bearerToken: string,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<unknown> {
-    const doFetch = fetchImpl ?? globalThis.fetch
-    const response = await doFetch(buildProviderUrl(apiUrl, path), {
+    const response = await globalThis.fetch(buildProviderUrl(apiUrl, path), {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${bearerToken}` },
       body: JSON.stringify(payload),
@@ -33,9 +31,8 @@ module node {
     apiKey: SecretUberHealthApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<string> {
-    return parseRideTripRef(await dispatchRidePost(apiUrl, "/v1/trips", declassifyToUberHealthHeader(apiKey), payload, timeoutMs, fetchImpl))
+    return parseRideTripRef(await dispatchRidePost(apiUrl, "/v1/trips", declassifyToUberHealthHeader(apiKey), payload, timeoutMs))
   }
 
   /** @throws {never} */
@@ -44,9 +41,8 @@ module node {
     apiKey: SecretUberHealthApiKey,
     tripRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<unknown> {
-    return dispatchRidePost(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, declassifyToUberHealthHeader(apiKey), {}, timeoutMs, fetchImpl)
+    return dispatchRidePost(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, declassifyToUberHealthHeader(apiKey), {}, timeoutMs)
   }
 
   /** @throws {never} */
@@ -55,9 +51,8 @@ module node {
     apiKey: SecretLyftHealthcareApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<string> {
-    return parseRideTripRef(await dispatchRidePost(apiUrl, "/v1/trips", declassifyToLyftHealthcareHeader(apiKey), payload, timeoutMs, fetchImpl))
+    return parseRideTripRef(await dispatchRidePost(apiUrl, "/v1/trips", declassifyToLyftHealthcareHeader(apiKey), payload, timeoutMs))
   }
 
   /** @throws {never} */
@@ -66,9 +61,8 @@ module node {
     apiKey: SecretLyftHealthcareApiKey,
     tripRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<unknown> {
-    return dispatchRidePost(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, declassifyToLyftHealthcareHeader(apiKey), {}, timeoutMs, fetchImpl)
+    return dispatchRidePost(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, declassifyToLyftHealthcareHeader(apiKey), {}, timeoutMs)
   }
 }
 

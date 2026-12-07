@@ -65,7 +65,7 @@ export service OutboundVoiceProvider {
   hangup(callRef: string): HangupReceipt!ProviderBoundaryError
 }
 
-export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
   effect function requireTelnyxBaa(operation: string) {
     if (env.TELNYX_BAA_EXECUTED !== "true") {
       throw new ProviderBoundaryError({
@@ -105,7 +105,6 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
           config.apiKey,
           { connection_id: connectionId, from: poolDid, to: destinationRef, brandedReason, record: "none" },
           timeoutMs,
-          fetchImpl,
         ),
       )
       return { callRef, poolDid, attestation: req.attestation, brandedReason }
@@ -122,7 +121,6 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
           `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
           { payload: text, voice, language: "en-US" },
           timeoutMs,
-          fetchImpl,
         ),
       )
       return { callRef: ref, disclosed: true as const, disclosureText: text }
@@ -137,7 +135,6 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
           `/v2/calls/${encodeURIComponent(ref)}/actions/${active ? "transcription_stop" : "transcription_start"}`,
           {},
           timeoutMs,
-          fetchImpl,
         ),
       )
       return { callRef: ref, holdMonitorActive: active }
@@ -161,7 +158,6 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
           `/v2/calls/${encodeURIComponent(ref)}/actions/bridge`,
           { call_control_id: participant, sfu_url: livekitSfu.origin },
           timeoutMs,
-          fetchImpl,
         ),
       )
       return { callRef: ref, participantRef: participant, bridged: true as const }
@@ -178,7 +174,6 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
           `/v2/calls/${encodeURIComponent(ref)}/actions/speak`,
           { payload: message, voice, language: "en-US" },
           timeoutMs,
-          fetchImpl,
         ),
       )
       return { callRef: ref, message }
@@ -187,7 +182,7 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
       const ref = try requireSafePathSegmentId("TelnyxBaaVoiceProvider", "hangup", "callRef", callRef)
       const { config } = try requireTelnyxBaa("hangup")
       try runProviderHttp("TelnyxBaaVoiceProvider", "hangup", () =>
-        sendTelnyxAction(config.apiUrl, config.apiKey, `/v2/calls/${encodeURIComponent(ref)}/actions/hangup`, {}, timeoutMs, fetchImpl),
+        sendTelnyxAction(config.apiUrl, config.apiKey, `/v2/calls/${encodeURIComponent(ref)}/actions/hangup`, {}, timeoutMs),
       )
       return { callRef: ref, ended: true as const }
     },

@@ -8,6 +8,7 @@ import {
   companionPairingInviteRoute,
   declassifyEnclaveSessionPresent,
   livenessHealthRoute,
+  validRequestId,
   type SecretEnclaveSessionToken,
 } from "../gen/cloud__enclave.effect.vibe"
 import { withEnclaveSessionBearer } from "./enclave/session.egress.vibe"
@@ -53,11 +54,20 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "cache-control": "private, no-store",
 }
 
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/
+const SAFE_REQUEST_ID_CHARS = /^[A-Za-z0-9._-]+$/
 
 function resolveRequestId(request: Request): string {
   const inbound = request.headers.get("x-request-id")?.trim()
-  if (inbound !== undefined && REQUEST_ID_PATTERN.test(inbound)) return inbound
+  if (
+    inbound !== undefined &&
+    validRequestId({
+      value: inbound,
+      length: inbound.length,
+      safeChars: SAFE_REQUEST_ID_CHARS.test(inbound),
+    })
+  ) {
+    return inbound
+  }
   return generateRequestId()
 }
 
@@ -102,8 +112,7 @@ function corsHeadersFor(
   }
   if (request.method === "OPTIONS") {
     headers["access-control-allow-methods"] = "GET, POST, DELETE, OPTIONS"
-    headers["access-control-allow-headers"] =
-      "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-System-Actor, X-Grace-System-Secret, X-Grace-System-Signature, X-Grace-System-Timestamp"
+    headers["access-control-allow-headers"] = "Authorization, Content-Type, Idempotency-Key, X-Request-Id"
   }
   return { foreign, headers }
 }

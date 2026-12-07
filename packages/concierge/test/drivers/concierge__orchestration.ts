@@ -1,7 +1,8 @@
-import { createEffectDriverApp } from "@repo/shared";
+import { auditLogLive, createEffectDriverApp } from "@repo/shared";
+import { Layer } from "effect";
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/concierge__orchestration.conformance.ts";
-import { orchestrationDriverLayer, readOrchestrationDriver, receiveOrchestrationDriver } from "../../src/receipts.vibe";
+import { conciergeOrchestratorLive, readOrchestrationService, receiveOrchestrationService } from "../../src/orchestration.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -14,11 +15,11 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  orchestrationDriverLayer,
+  Layer.provide(conciergeOrchestratorLive(), auditLogLive()),
   createEffectDriverApp({
     actors: ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "ConciergeAi", "ConciergeHuman", "ProviderObserver"] as const,
-    read: readOrchestrationDriver,
-    receive: receiveOrchestrationDriver,
+    read: readOrchestrationService,
+    receive: receiveOrchestrationService,
     withOutput: true,
   }),
 );

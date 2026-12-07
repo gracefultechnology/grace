@@ -1,7 +1,7 @@
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/shared__careCircle.conformance.ts";
+import { careCircleLive, readCareCircleService, receiveCareCircleService } from "../../src/careCircle.vibe";
 import { createEffectDriverApp } from "../../src/conformanceStep.ts";
-import { careCircleDriverLayer, readCareCircleDriver, receiveCareCircleDriver } from "../../src/receipts.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -17,10 +17,10 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  careCircleDriverLayer,
+  careCircleLive(),
   createEffectDriverApp({
     actors: ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper", "ConciergeAgent"] as const,
-    read: readCareCircleDriver,
-    receive: receiveCareCircleDriver,
+    read: readCareCircleService,
+    receive: receiveCareCircleService,
   }),
 );

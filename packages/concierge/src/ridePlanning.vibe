@@ -1,5 +1,5 @@
 // spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it"; spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "Story: The ride home"; spec/concierge/ridePlanning.md, "Story: No car came"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
 import { recordRideReceipt } from "./receipts.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { detectPhiLeak } from "@repo/platform"
@@ -7,6 +7,7 @@ import {
   type Driver,
   Machine,
   type Mobility,
+  type NotAnEvent,
   Rejected as RidePlanningRejected,
   type ReturnMode,
   type Ride,
@@ -26,6 +27,7 @@ import {
   boardingBufferFor,
   canBookRide,
   canCancelRide,
+  decodeEvent,
   decodeState as decodeRidesState,
   homeLegNeeded,
   initial as ridePlanningInitial,
@@ -33,6 +35,13 @@ import {
   rideForEvent,
   rideGlance,
 } from "../gen/concierge__ridePlanning.effect.vibe"
+
+type RideReceipt = Receipt<"concierge__ridePlanning", "ride-book" | "ride-cancel", RideEvent["type"]>
+
+export type RidePlanningStepWithReceipts = {
+  readonly state: Rides
+  readonly receipts: readonly RideReceipt[]
+}
 import {
   ProviderBoundaryError,
   type RideCancelReceipt,
@@ -132,6 +141,7 @@ export service RidePlanningService {
   advanceRideClock(minutes: number): Rides!RidePlanningRejected
   triggerReadyToGoHome(id: string, homeId: string, by: Sender<RideActor>): Rides!RidePlanningRejected
   riderSaidReady(id: string, homeId: string, vendorRef: string): Rides!RidePlanningRejected
+  receiveWithReceipts(raw: unknown, by: Sender<RideActor>): RidePlanningStepWithReceipts!(RidePlanningRejected | NotAnEvent)
 }
 
 export const ridePlanningFromMachine = Layer.effect(
@@ -280,9 +290,31 @@ export const ridePlanningFromMachine = Layer.effect(
           },
         )
       },
+      effect receiveWithReceipts(raw: unknown, by: Sender<RideActor>) {
+        return try gate.withPermits(1)(
+          effect {
+            const event = try decodeEvent(raw)
+            const proven = try rides.receive(event, by)
+            const receipts: readonly RideReceipt[] = event.type === "bookRide"
+              ? [try recordRideReceipt("ride-book", proven)]
+              : event.type === "cancelRide"
+                ? [try recordRideReceipt("ride-cancel", proven)]
+                : []
+            return { state: proven, receipts }
+          },
+        )
+      },
     }
   },
 )
 
 export const ridePlanningLive = (start: Rides = ridePlanningInitial) =>
   Layer.provide(ridePlanningFromMachine, machine(start))
+
+export effect function readRidePlanningService() {
+  return try (try RidePlanningService).state()
+}
+
+export effect function receiveRidePlanningService(raw: unknown, actor: RideActor) {
+  return try (try RidePlanningService).receiveWithReceipts(raw, sentBy(actor))
+}

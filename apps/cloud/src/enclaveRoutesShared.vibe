@@ -80,7 +80,6 @@ export interface EnclaveDependencies {
     | PlaceSearchProvider
   >
   readonly cryptoShredPort?: CryptoShredPort
-  readonly externalFetch?: typeof fetch
 }
 
 export function enclaveJson(status: number, payload: unknown): Response {
