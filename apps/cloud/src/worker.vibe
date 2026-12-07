@@ -10,7 +10,7 @@ import {
   type SecretRefreshToken, type SecretSessionToken, type SessionCookieClaim, type ValidPathSegment,
   type ValidRefreshToken, type ValidSessionToken, type ValidUuidParam, type admits,
   Machine, Rejected, Schemas, androidCallbackRoute, androidFilesImportRoute, assetLinksRoute,
-  authDeviceAuthorizeRoute, authEmailSendRoute, authEmailVerifyRoute, authGoogleStartRoute,
+  authDeviceAuthorizeRoute, authEmailSendRoute, authEmailVerifyRoute, authGoogleCallbackRoute, authGoogleStartRoute,
   authLogoutRoute, authProvidersRoute, authRefreshRoute, authSessionRoute, authSmsSendRoute,
   authSmsVerifyRoute, billingLimitsRoute, calendarRemindersDeviceReadRoute,
   calendarRemindersDeviceWriteRoute, chatCompletionsRoute, decisionsRoute,
@@ -69,6 +69,7 @@ const publicReadOnlyEndpoints = [
   authProvidersRoute.instance,
   authSessionRoute.instance,
   authGoogleStartRoute.instance,
+  authGoogleCallbackRoute.instance,
   mobileConfigRoute.instance,
   speechWsRoute.instance,
   googleConnectCallbackRoute.instance,
@@ -166,6 +167,31 @@ const hostedSessionEndpoints: readonly Endpoint[] = [
   ...sessionReadOnlyEndpoints,
   ...signedInBrowserRoutes.map((candidate) => candidate.endpoint),
 ]
+
+const browserApiEndpoints: readonly Endpoint[] = [
+  ...hostedSessionEndpoints,
+  authSessionRoute.instance,
+  authProvidersRoute.instance,
+  authEmailSendRoute.instance,
+  authEmailVerifyRoute.instance,
+  authSmsSendRoute.instance,
+  authSmsVerifyRoute.instance,
+]
+
+function browserPreflight(request: Request, url: URL, webOrigin: string): Response {
+  const method = request.headers.get("access-control-request-method") ?? ""
+  const endpoint = browserApiEndpoints.find((candidate) => matchesEndpoint(candidate, method, url.pathname, validateGatewayParam))
+  if (endpoint === undefined) return scopeResponse(404, { error: "not_found" })
+  if (request.headers.get("origin") !== webOrigin) return scopeResponse(403, { error: "forbidden_origin" })
+  return HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 204, headers: {
+    "access-control-allow-origin": webOrigin,
+    "access-control-allow-credentials": "true",
+    "access-control-allow-methods": endpoint.method.toUpperCase(),
+    "access-control-allow-headers": "Authorization, Content-Type, Idempotency-Key",
+    "cache-control": "no-store",
+    "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+  } }))
+}
 
 export const gatewayRoutes = [
   ...signedInBrowserRoutes,
@@ -398,6 +424,7 @@ export effect function handleGatewayRequest(
   if (url.origin !== env.PUBLIC_API_ORIGIN) {
     return { response: HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 404 })), receipts: [] }
   }
+  if (request.method === "OPTIONS") return { response: browserPreflight(request, url, env.WEB_ORIGIN), receipts: [] }
   const forwarded = request.headers.has("x-forwarded-host")
     ? try Effect.try(() => forwardedRequest(request, "x-forwarded-host", url.host))
     : request
