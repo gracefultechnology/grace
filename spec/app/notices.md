@@ -89,13 +89,14 @@ pure def withShown(shown: List[Notice], n: Notices): Notices =
   if (shown.length() == 0 and not(n.blocked) and n.place != Background and n.waiting.length() > 0)
     { ...n, shown: List(n.waiting.head()), waiting: n.waiting.tail() }
   else { ...n, shown: shown }
-pure def withoutNews(n: Notices): Notices =
-  withShown(n.shown.select(x => not(isBackOnline(x))), { ...n, waiting: n.waiting.select(x => not(isBackOnline(x))) })
+pure def notNews(line: List[Notice]): List[Notice] = line.select(x => not(isBackOnline(x)))
+pure def withoutNews(shown: List[Notice], n: Notices): Notices =
+  withShown(notNews(shown), { ...n, waiting: notNews(n.waiting) })
 pure def joined(source: Source, offer: Offer, subject: str, id: int, quiet: Notices): Notices =
   withShown(quiet.shown, { ...quiet,
     waiting: quiet.waiting.append({ id: id, source: source, offer: offer, subject: subject }), nextId: id + 1 })
 pure def withNotice(source: Source, offer: Offer, subject: str, n: Notices): Notices =
-  if (n.place == Background) n else joined(source, offer, subject, n.nextId, withoutNews(n))
+  if (n.place == Background) n else joined(source, offer, subject, n.nextId, withoutNews(n.shown, n))
 pure def canRaise(n: Notices, source: Source, offer: Offer, subject: str, by: NoticeActor): bool =
   by == App and subject != "" and offerFits(source, offer) and
     not(isBackOnline({ id: n.nextId, source: source, offer: offer, subject: subject }))
@@ -106,7 +107,7 @@ pure def alwaysOneToastAtATime(n: Notices): bool = n.shown.length() <= 1
 pure def lawANewNoticeJoinsTheEndOfTheLine(source: Source, offer: Offer, subject: str, n: Notices): bool =
   n.place != Background implies
     queued(withNotice(source, offer, subject, n)) ==
-      queued(n).select(x => not(isBackOnline(x))).append({ id: n.nextId, source: source, offer: offer, subject: subject })
+      notNews(queued(n)).append({ id: n.nextId, source: source, offer: offer, subject: subject })
 pure def lawClosingLeavesTheRestInOrder(n: Notices): bool = queued(withShown(List(), n)) == n.waiting
 pure def alwaysAWaitingToastShowsWhenItCan(n: Notices): bool =
   (n.waiting.length() > 0 and not(n.blocked) and n.place != Background) implies n.shown.length() == 1
@@ -299,7 +300,7 @@ pure def canObserveAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeAc
 pure def observeAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor): Notices =
   val after = { ...n, signIn: signIn, noEmail: noEmail, emailDays: if (noEmail) n.emailDays else 0,
     told: n.told.select(b => stillTrue(b, signIn, noEmail)), toldToday: n.toldToday.select(b => stillTrue(b, signIn, noEmail)) }
-  if (bannerOf(after).kind != NoBanner) withoutNews(after) else after
+  if (bannerOf(after).kind != NoBanner) withoutNews(after.shown, after) else after
 pure def settingsNeedsYou(n: Notices): bool = n.signIn != "" or n.noEmail
 pure def alwaysTheNoticeShownIsTrue(n: Notices): bool =
   val shown = bannerOf(n)
@@ -362,11 +363,11 @@ the last one.
 pure def canObserveConnection(n: Notices, online: bool, by: NoticeActor): bool = by == Host
 pure def droppedLine(x: Notice, online: bool): bool = online or not(isBackOnline(x))
 pure def forgetOffline(b: Banner): bool = b.kind != OfflineBanner
-pure def backOnline(back: Notices): Notices =
-  if (queued(back).length() == 0 and bannerOf(back).kind == NoBanner) withNotice(Connectivity, NoOffer, "online", back) else back
+pure def sayBackOnline(subject: str, back: Notices): Notices =
+  if (queued(back).length() == 0 and bannerOf(back).kind == NoBanner) withNotice(Connectivity, NoOffer, subject, back) else back
 pure def observeConnection(n: Notices, online: bool, by: NoticeActor): Notices =
   if (online == n.online) n
-  else if (online) backOnline({ ...n, online: true, told: n.told.select(b => forgetOffline(b)), toldToday: n.toldToday.select(b => forgetOffline(b)) })
+  else if (online) sayBackOnline("online", { ...n, online: true, told: n.told.select(b => forgetOffline(b)), toldToday: n.toldToday.select(b => forgetOffline(b)) })
   else withShown(n.shown.select(x => droppedLine(x, false)),
     { ...n, online: false, waiting: n.waiting.select(x => droppedLine(x, false)) })
 pure def sometimesBackOnline(n: Notices): bool = n.online and queued(n).some(x => isBackOnline(x))
@@ -402,7 +403,7 @@ Android.
 pure def canRemind(n: Notices, subject: str, by: NoticeActor): bool =
   by == App and subject != "" and not(n.reminders.includes(subject))
 pure def remind(n: Notices, subject: str, by: NoticeActor): Notices = {
-  val due = withoutNews({ ...n, reminders: n.reminders.append(subject) })
+  val due = withoutNews(n.shown, { ...n, reminders: n.reminders.append(subject) })
   if (n.place == Background) { ...due, androidNotifications: n.androidNotifications.append(subject) }
   else due
 }

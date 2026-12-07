@@ -18,10 +18,10 @@ lemma raise_ensures(n: Notices, source: Source, offer: Offer, subject: string, b
     var after := raise(n, source, offer, subject, by_);
     BannerIsTrue(after);
     if !n.place.Background? {
-      var q := withoutNews(n);
+      var q := withoutNews(n.shown, n);
       NewsDropped(n);
       NumbersKeptFilter(n, q, (x: Notice) => !(isBackOnline(x)));
-      lawANewNoticeJoinsTheEndOfTheLine_ensures(source, offer, subject, n);
+      Joined(source, offer, subject, n.nextId, q);
       NumbersKeptAppend(q, after, Notice(n.nextId, source, offer, subject));
     }
   }
@@ -296,10 +296,11 @@ lemma observeConnection_ensures(n: Notices, online: bool, by_: NoticeActor)
         toldToday := ProofLib.Filter((b: Banner) => forgetOffline(b), n.toldToday));
       NumbersKeptSame(n, back);
       if |queued(back)| == 0 && bannerOf(back).kind == NoBanner && !back.place.Background? {
+        var q := withoutNews(back.shown, back);
         NewsDropped(back);
-        ProofLib.FilterNil((x: Notice) => !(isBackOnline(x)), queued(back));
-        lawANewNoticeJoinsTheEndOfTheLine_ensures(Connectivity, NoOffer, "online", back);
-        NumbersKeptAppend(back, after, Notice(n.nextId, Connectivity, NoOffer, "online"));
+        NumbersKeptFilter(back, q, (x: Notice) => !(isBackOnline(x)));
+        Joined(Connectivity, NoOffer, "online", n.nextId, q);
+        NumbersKeptAppend(q, after, Notice(n.nextId, Connectivity, NoOffer, "online"));
       } else {
         NumbersKeptSame(n, after);
       }
@@ -340,7 +341,7 @@ lemma remind_ensures(n: Notices, subject: string, by_: NoticeActor)
     var after := remind(n, subject, by_);
     BannerIsTrue(after);
     var due := n.(reminders := n.reminders + [subject]);
-    var quiet := withoutNews(due);
+    var quiet := withoutNews(due.shown, due);
     NewsDropped(due);
     NumbersKeptSame(n, due);
     NumbersKeptFilter(due, quiet, (x: Notice) => !(isBackOnline(x)));
@@ -519,18 +520,44 @@ lemma BannerIsTrue(n: Notices)
   }
 }
 
+lemma QueuedWithShown(sh: seq<Notice>, m: Notices)
+  ensures queued(withShown(sh, m)) == sh + m.waiting
+{
+  if |m.waiting| > 0 { assert [m.waiting[0]] + m.waiting[1..] == m.waiting; }
+  assert [] + m.waiting == m.waiting;
+}
+
 lemma NewsDropped(n: Notices)
-  requires alwaysOneToastAtATime(n)
-  ensures queued(withoutNews(n)) == ProofLib.Filter((x: Notice) => !(isBackOnline(x)), queued(n))
-  ensures withoutNews(n).nextId == n.nextId
+  ensures queued(withoutNews(n.shown, n)) == ProofLib.Filter((x: Notice) => !(isBackOnline(x)), queued(n))
+  ensures queued(withoutNews(n.shown, n)) == notNews(queued(n))
+  ensures withoutNews(n.shown, n).nextId == n.nextId
 {
   var p := (x: Notice) => !(isBackOnline(x));
+  assert notNews(n.shown) == ProofLib.Filter(p, n.shown);
+  assert notNews(n.waiting) == ProofLib.Filter(p, n.waiting);
+  assert notNews(queued(n)) == ProofLib.Filter(p, queued(n));
+  QueuedWithShown(notNews(n.shown), n.(waiting := notNews(n.waiting)));
   FilterConcat(p, n.shown, n.waiting);
-  ShownFilter(p, n.shown);
-  var fw := ProofLib.Filter(p, n.waiting);
-  if |fw| > 0 { assert [fw[0]] + fw[1..] == fw; }
-  assert [] + fw == fw;
 }
+
+lemma Joined(source: Source, offer: Offer, subject: string, id: int, q: Notices)
+  ensures queued(joined(source, offer, subject, id, q)) == queued(q) + [Notice(id, source, offer, subject)]
+  ensures joined(source, offer, subject, id, q).nextId == id + 1
+{
+  var x := Notice(id, source, offer, subject);
+  QueuedWithShown(q.shown, q.(waiting := q.waiting + [x], nextId := id + 1));
+  assert q.shown + (q.waiting + [x]) == (q.shown + q.waiting) + [x];
+}
+
+lemma lawANewNoticeJoinsTheEndOfTheLine_ensures(source: Source, offer: Offer, subject: string, n: Notices)
+  ensures (lawANewNoticeJoinsTheEndOfTheLine(source, offer, subject, n) == true)
+{
+  if !n.place.Background? {
+    NewsDropped(n);
+    Joined(source, offer, subject, n.nextId, withoutNews(n.shown, n));
+  }
+}
+
 
 lemma FilterConcat(p: Notice -> bool, a: seq<Notice>, b: seq<Notice>)
   ensures ProofLib.Filter(p, a + b) == ProofLib.Filter(p, a) + ProofLib.Filter(p, b)

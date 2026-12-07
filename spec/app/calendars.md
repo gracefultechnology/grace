@@ -164,11 +164,13 @@ pure def shownProviderCalendars(registry: A::Accounts, calendars: List[CalendarS
   calendars.select(s => s.key != tabletKey and showsCalendar(registry, s.key))
 pure def homeCalendarSignIn(registry: A::Accounts, calendars: List[CalendarSource]): int =
   shownProviderCalendars(registry, calendars).select(s => s.view.feedNeedsSignIn).nthOr(0, noCalendar).key
+pure def needsSignInShown(registry: A::Accounts, calendars: List[CalendarSource]): bool =
+  shownProviderCalendars(registry, calendars).some(s => s.view.feedNeedsSignIn)
 pure def cantUpdate(registry: A::Accounts, calendars: List[CalendarSource], online: bool): bool =
   shownProviderCalendars(registry, calendars).some(s => not(online) or s.view.feedNeedsSignIn)
 pure def homeCalendarStatus(registry: A::Accounts, calendars: List[CalendarSource], online: bool, fromTime: int, untilTime: int, dayStart: int, dayEnd: int): HomeCalendarStatus =
   val shown = upcoming(registry, calendars, fromTime, untilTime)
-  if (online and homeCalendarSignIn(registry, calendars) != noCalendar.key) CalendarNeedsSignIn
+  if (online and needsSignInShown(registry, calendars)) CalendarNeedsSignIn
   else if (cantUpdate(registry, calendars, online)) CalendarLastUpdated
   else if (shown.length() == 0) NothingPlanned
   else if (shown.some(r => r.details.startAt >= dayStart and r.details.startAt < dayEnd)) CalendarToday
@@ -176,8 +178,9 @@ pure def homeCalendarStatus(registry: A::Accounts, calendars: List[CalendarSourc
 pure def homeCalendarHint(status: HomeCalendarStatus): bool = status == NothingPlanned
 pure def lawLastUpdatedOnlyWhileItCantUpdate(registry: A::Accounts, calendars: List[CalendarSource], online: bool, fromTime: int, untilTime: int, dayStart: int, dayEnd: int): bool =
   val status = homeCalendarStatus(registry, calendars, online, fromTime, untilTime, dayStart, dayEnd)
-  (status == CalendarLastUpdated iff cantUpdate(registry, calendars, online)) and
-  (shownProviderCalendars(registry, calendars).length() == 0 implies status != CalendarLastUpdated) and
+  ((status == CalendarLastUpdated or status == CalendarNeedsSignIn) iff cantUpdate(registry, calendars, online)) and
+  (status == CalendarNeedsSignIn iff (online and needsSignInShown(registry, calendars))) and
+  (shownProviderCalendars(registry, calendars).length() == 0 implies (status != CalendarLastUpdated and status != CalendarNeedsSignIn)) and
   (homeCalendarHint(status) implies upcoming(registry, calendars, fromTime, untilTime).length() == 0)
 ```
 

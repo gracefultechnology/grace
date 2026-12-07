@@ -134,7 +134,7 @@ pure def homeStatus(registry: A::Accounts, sources: List[MailSource], online: bo
   else if (count > 0) NewCount({ count: count })
   else AllCaughtUp
 pure def lawSignedOutIsSaidOnlyOnline(registry: A::Accounts, sources: List[MailSource], online: bool): bool =
-  homeStatus(registry, sources, online) == HomeNeedsSignIn implies (online and homeSignIn(registry, sources) != 0)
+  homeStatus(registry, sources, online) == HomeNeedsSignIn implies (online and signedOut(registry, sources).length() > 0)
 pure def noEmailAdded(status: HomeMailStatus): bool = match status { | NoEmailAdded => true | _ => false }
 pure def lastUpdated(status: HomeMailStatus): bool = match status { | LastUpdated => true | _ => false }
 pure def homeRows(registry: A::Accounts, sources: List[MailSource]): List[Row] =
@@ -144,8 +144,8 @@ pure def homeRows(registry: A::Accounts, sources: List[MailSource]): List[Row] =
 pure def lawHomeAgreesWithEmail(registry: A::Accounts, sources: List[MailSource], online: bool): bool =
   val status = homeStatus(registry, sources, online)
   (noEmailAdded(status) iff mailScreen(registry) == ConnectEmail) and
-  (lastUpdated(status) iff (mailScreen(registry) == MailFolders and
-    (not(online) or signedOut(registry, sources).length() > 0)))
+  (lastUpdated(status) iff (mailScreen(registry) == MailFolders and not(online))) and
+  (status == HomeNeedsSignIn iff (mailScreen(registry) == MailFolders and online and signedOut(registry, sources).length() > 0))
 pure def lawHomeCountsOnlyShownMail(registry: A::Accounts, sources: List[MailSource], online: bool): bool =
   homeStatus(registry, sources, online) == homeStatus(registry, shown(registry, sources), online) and
   homeRows(registry, sources).every(r => showsMail(registry, r.account) and r.record.folder == I::InboxFolder)
