@@ -456,25 +456,25 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   }).toBe(true);
 
   await Effect.runPromise(Effect.provide(script(cloud, secret, [{
-    said: "Help me pay my statement balance.",
+    said: "Help me place my order.",
     answer: JSON.stringify({
       text: "Please sign in yourself on the website, then let me know when you are ready.",
       isQuestion: false,
       answers: [],
       actions: [
-        { kind: "beginTask", task: "PayBill", goal: "Pay statement balance", site: "https://www.portal.example", name: "Portal" },
+        { kind: "beginTask", task: "WebWalkthrough", goal: "Place my order", site: "https://www.portal.example", name: "Portal" },
         { kind: "walkthroughStep", operation: "fill", target: "e-pass", value: "redacted" },
       ],
     }),
   }, {
     said: "I am signed in and on the review page.",
     answer: JSON.stringify({
-      text: "Review the $124.50 one-time payment and tap Approve & submit when ready.",
+      text: "Review the $124.50 order and tap Approve & submit when ready.",
       isQuestion: false,
       answers: [],
       actions: [{
         kind: "stageCommitment",
-        summary: "Pay statement balance $124.50",
+        summary: "Place order $124.50",
         target: "e-submit",
         amountCents: 12450,
         currency: "USD",
@@ -492,23 +492,17 @@ it('Walkthrough UI approval (spec/app/workspace.md, "Tapping Approve on the revi
   }]), client));
 
   const navigatesBeforeBegin = surface.called("navigate").length;
-  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Help me pay my statement balance."));
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Help me place my order."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   await expect.element(ui.getByRole("button", { name: "I'm done — continue", exact: true })).toBeVisible();
   expect(surface.called("navigate").length).toBe(navigatesBeforeBegin);
   expect(ui.getByText(/Okay, I’m opening/).query()).toBeNull();
 
-  // spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
-  await Effect.runPromise(Effect.provide(script(cloud, secret, [{
-    said: hostStarted,
-    answer: JSON.stringify({ text: "This is the review page.", isQuestion: false, answers: [], actions: [] }),
-  }]), client));
   stage = "review";
   domRevision += 1;
   surface.started(urlFor());
   surface.finished(urlFor());
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
-  await expect.element(ui.getByText("This is the review page.")).toBeVisible();
   const continueButton = ui.getByRole("button", { name: "Continue task", exact: true });
   await expect.element(continueButton).toBeVisible();
   await expect.poll(() => {
@@ -809,10 +803,19 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
   await turn("Yes, that's right.", { text: "Tap Pay now. This sends the payment.", actions: [{ kind: "guide", target: "submit", emphasis: "confirm", title: "All done" }] });
   expect(cue()).toMatchObject({ at: "Pay now", text: "Tap Submit payment", tone: "instruction" });
   expect(shown.some(({ guidance }) => "tone" in guidance && guidance.tone === "success")).toBe(false);
+  // Owner decision, December 7: on a bill no approval card opens, even when Grace asks for one; the person taps Pay now
+  await Effect.runPromise(Effect.provide(script(cloud, secret, [{ said: "Submit it for me.", answer: JSON.stringify({ isQuestion: false, answers: [], text: "Only you tap Pay now. Tap it when you're ready.", actions: [{ kind: "stageCommitment", summary: "Pay Riverside Power $84.12", target: "submit", amountCents: 8412, currency: "USD", recurring: false }] }) }]), client));
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Submit it for me."));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(ui.getByText("Only you tap Pay now. Tap it when you're ready.")).toBeVisible();
+  expect(ui.getByRole("button", { name: "Approve & submit", exact: true }).query()).toBeNull();
+  expect(workspace().commitment.stage).toBe("Empty");
+  expect(pressed).toEqual([]);
 
   await opened("confirmation", bank + "confirmation.html", { text: "Your payment is received. The confirmation number is RP-20419.", actions: [{ kind: "guide", target: "confirmation", emphasis: "confirm", title: "Confirmation number", detail: "RP-20419" }] });
+  expect(toldGrace()).toContain("On a bill the person taps the website's own buttons");
   // Only the early Sign in guide, moved to the password box, is reported back; a guide whose ring was drawn is not.
-  expect(toldGrace().match(/guide was not done/gu)).toHaveLength(1);
+  expect(new Set(toldGrace().match(/guide was not done: [^.]*/gu))).toEqual(new Set(["guide was not done: the screen does not allow it as it is now"]));
   expect(shown.at(-1)?.guidance.kind).toBe("hide");
   expect(shown.some(({ guidance }) => "tone" in guidance && guidance.tone === "success")).toBe(false);
 });

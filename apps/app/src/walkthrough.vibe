@@ -22,7 +22,6 @@ import {
   canInspectAccess,
   canReadFacts,
   machine as prepMachine,
-  type FillBy,
 } from "../gen/app__prep.effect.vibe"
 import { personOnlyPress } from "./billPage.ts"
 import {
