@@ -73,6 +73,7 @@ export const meta: ComponentMeta<RailProps> = {
     "Settings open": homeRail("Settings"),
     Offline: homeRail("Home", { online: false }),
     Muted: homeRail("Home", { muted: true }),
+    "Settings needs you": { ...homeRail("Home"), footer: <RailButton icon={<GearIcon {...icon} />} label="Settings" dot aria-description="Needs you" /> },
   },
   decorator: (story) => <TabletScreen>{story()}</TabletScreen>,
 };
