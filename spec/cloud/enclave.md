@@ -558,16 +558,16 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
 }
 
 pure def syntheticPilotPath(path: str): bool = Set(
-  enclaveHealthRoute.path,
-  auditChainRoute.path,
-  circleGetRoute.path,
-  companionPairingGetRoute.path,
-  companionPairingInviteRoute.path,
-  companionServicesGetRoute.path,
-  conciergeRidesGetRoute.path,
-  conciergeGroceryGetRoute.path,
-  conciergeBillPayGetRoute.path,
-  conciergeHomeServicesGetRoute.path
+  "/api/product/enclave/health",
+  "/api/product/enclave/audit/chain",
+  "/api/product/enclave/circle",
+  "/api/product/enclave/companion/pairing",
+  "/api/product/enclave/companion/pairing/invite",
+  "/api/product/enclave/companion/services",
+  "/api/product/enclave/concierge/rides",
+  "/api/product/enclave/concierge/grocery",
+  "/api/product/enclave/concierge/bill-pay",
+  "/api/product/enclave/concierge/home-services"
 ).contains(path)
 ```
 
