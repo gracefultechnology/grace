@@ -215,7 +215,7 @@ effect function speechConnection(native: boolean) {
 
 effect function submitSpokenTurn(workspace: Workspaces.Shape, passwords: Passwords.Shape, turns: Conversation.Shape, token: number, text: string) {
   if (!text) {
-    workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
+    workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, text: "", owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
     return
   }
   const input = { tag: "Hear", token, text, owner: "HumanAudio" } as const
@@ -223,7 +223,7 @@ effect function submitSpokenTurn(workspace: Workspaces.Shape, passwords: Passwor
   const asked = (try workspace.get()).assistant.conversation
   const reply = (try Effect.orDie(Effect.try(() => spokenAnswer(text, currentQuestionText(asked), asked.question ? [...asked.answers] : [])))).kind
   if (unclearSpokenAnswer(asked, reply === "Unclear" ? "UnclearAnswer" : reply === "Answer" ? "SaysOneAnswer" : "NewRequest")) {
-    workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
+    workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, text, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
     return
   }
   try turns.hear(input)
