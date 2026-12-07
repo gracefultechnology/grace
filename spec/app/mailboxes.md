@@ -98,15 +98,19 @@ pure def lawLastEmailOffShowsConnect(registry: A::Accounts, account: int, use: A
     mailScreen(A::setUse(registry, account, use, A::AccountPerson)) == ConnectEmail
 ```
 
-### The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new
+### The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new
 
 With no account’s Email on, the Home Email card shows faded rows where its
-emails would be and says "No email added yet", and the notice asks her to
-add email ([Notices](./notices.md)). Otherwise, while the card can’t update,
-because the tablet is offline or a shown account needs her to sign in again,
-it keeps the email it has and says "Last updated" with when it last did; the
-banner says why, so the card has no note or button of its own. Only then does
-it say "Last updated". Otherwise it shows "N new", the unread count of the
+emails would be and says "No email added yet", and a tap on it opens Settings ›
+Email & calendar › Add an email instead of Email; on her first days the notice
+also asks her to add email ([Notices](./notices.md)). Otherwise, while a shown
+account needs her to sign in again and the tablet is online, the card keeps the
+email it has and says "<Name> needs you to sign in" in the destructive colour,
+naming the first such account, until she does: that line is the need's home,
+which stays after the notice leaves. While the tablet is offline it keeps the
+email it has and says "Last updated" with when it last did; the rail's mark
+says why, so the card has no note or button of its own. Only then does it say
+"Last updated". Otherwise it shows "N new", the unread count of the
 shown accounts’ inboxes, or "All caught up". Its rows come from what Grace is
 shown of the inboxes: the unread ones when there are any, else every inbox
 row; the shell shows the first two in the list’s newest-first order
@@ -117,7 +121,7 @@ sign in again is the one the notice names, and no email added is the
 banner’s Add email.
 
 ```quint
-type HomeMailStatus = NoEmailAdded | LastUpdated | NewCount({ count: int }) | AllCaughtUp
+type HomeMailStatus = NoEmailAdded | HomeNeedsSignIn | LastUpdated | NewCount({ count: int }) | AllCaughtUp
 pure def signedOut(registry: A::Accounts, sources: List[MailSource]): List[MailSource] =
   shown(registry, sources).select(s => needsSignIn(s.mailbox))
 pure def homeSignIn(registry: A::Accounts, sources: List[MailSource]): int =
@@ -125,9 +129,12 @@ pure def homeSignIn(registry: A::Accounts, sources: List[MailSource]): int =
 pure def homeStatus(registry: A::Accounts, sources: List[MailSource], online: bool): HomeMailStatus =
   val count = unreadIn(registry, shown(registry, sources), 0)
   if (showsConnect(registry)) NoEmailAdded
-  else if (not(online) or signedOut(registry, sources).length() > 0) LastUpdated
+  else if (not(online)) LastUpdated
+  else if (signedOut(registry, sources).length() > 0) HomeNeedsSignIn
   else if (count > 0) NewCount({ count: count })
   else AllCaughtUp
+pure def lawSignedOutIsSaidOnlyOnline(registry: A::Accounts, sources: List[MailSource], online: bool): bool =
+  homeStatus(registry, sources, online) == HomeNeedsSignIn implies (online and homeSignIn(registry, sources) != 0)
 pure def noEmailAdded(status: HomeMailStatus): bool = match status { | NoEmailAdded => true | _ => false }
 pure def lastUpdated(status: HomeMailStatus): bool = match status { | LastUpdated => true | _ => false }
 pure def homeRows(registry: A::Accounts, sources: List[MailSource]): List[Row] =

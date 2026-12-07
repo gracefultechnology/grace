@@ -11,6 +11,7 @@ import { canRunAgain, isSetUp, type Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { allowsSilentInstall, showsOsUpdates } from "../gen/app__updates.ts";
 import { enabled } from "../gen/app__workspace.ts";
+import { useSettingsNeedsYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
@@ -329,6 +330,7 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
  * @model spec/app/accounts.md
  * @model spec/app/updates.md */
 export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"div">, "inert" | "aria-hidden"> & { hostedAppointment?: HostedAppointment }) {
+  const needsYou = useSettingsNeedsYou();
   const { workspace, can, current, send, guide } = useWorkspace();
   const runtime = useRuntime();
   const { owner, setUp, canRerunSetup } = useSetupSelector(selectSettingsSetup, shallowEqual);
@@ -354,6 +356,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
     page: names[page],
     labels: { account: setUp ? "Account" : "Set up Grace" },
     onPageChange: choose,
+    needsYou: needsYou ? ["email-calendar"] : [],
     guide: guide((target) => navTargets.get(target)),
     onClose: () => { if (can({ type: "returnToApplication" })) void send({ type: "returnToApplication" }); },
     ...props,

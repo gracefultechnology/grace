@@ -58,8 +58,8 @@ import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
 import type { Handoffs } from "./handoffs.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
-import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
-import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
+import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
+import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
@@ -1134,7 +1134,7 @@ function opensOccurrence(views: readonly CalendarInstance[], r: CalRow, how: Ope
   return !!lead && !!box && openingPlan(lead.state, box.state, lead === box, dayOf(r.details.startAt), how, r.identity.occurrenceId) !== undefined;
 }
 
-const calendarStatusText: Record<Exclude<HomeCalendarStatus, "CalendarLastUpdated">, string> = {
+const calendarStatusText: Record<Exclude<HomeCalendarStatus, "CalendarLastUpdated" | "CalendarNeedsSignIn">, string> = {
   CalendarToday: "Today",
   NothingToday: "Nothing today",
   NothingPlanned: "Nothing planned",
@@ -1162,11 +1162,15 @@ export function homeCalendar(
   now: number,
   updated: UpdatedAt,
   actions: CalendarActions | undefined,
-): { events: HomeEvent[]; status: string; hint?: string } {
+): { events: HomeEvent[]; status: string; statusTone?: "needs"; hint?: string } {
   const today = dayOf(now);
   const sources = calendarSourcesOf(views);
   const status = homeCalendarStatus(registry, sources, online, now, now + horizon, midnight(today), midnight(today + 1));
   const accounts = views.filter((v) => v.key !== tabletKey && registry.accounts.some((a) => a.id === v.key && a.use.calendar)).map((v) => v.key);
+  if (status === "CalendarNeedsSignIn") {
+    const named = registry.accounts.find((a) => a.id === homeCalendarSignIn(registry, sources));
+    return { events: homeEvents(registry, views, now, actions), status: `${named?.name || named?.address || "An account"} needs you to sign in`, statusTone: "needs" };
+  }
   return {
     events: homeEvents(registry, views, now, actions),
     status: status === "CalendarLastUpdated" ? lastUpdated(oldest("calendar", accounts, updated), now) : calendarStatusText[status],
@@ -1219,7 +1223,7 @@ export function homeMail(
   online: boolean,
   now: number,
   updated: UpdatedAt,
-): Pick<HomeEmailCardProps, "messages" | "status" | "notConnected"> {
+): Pick<HomeEmailCardProps, "messages" | "status" | "statusTone" | "notConnected"> {
   const sources = mailSourcesOf(boxes);
   const newest = (a: MailRow, b: MailRow) =>
     (read(b.account, b.record.identity.ref)?.receivedAt ?? 0) - (read(a.account, a.record.identity.ref)?.receivedAt ?? 0);
@@ -1230,6 +1234,10 @@ export function homeMail(
   const status: HomeMailStatus = homeStatus(registry, sources, online);
   switch (status.tag) {
     case "NoEmailAdded": return { messages, notConnected: true };
+    case "HomeNeedsSignIn": {
+      const named = registry.accounts.find((a) => a.id === homeSignIn(registry, sources));
+      return { messages, status: `${named?.name || named?.address || "An account"} needs you to sign in`, statusTone: "needs" };
+    }
     case "LastUpdated": return { messages, status: lastUpdated(oldest("mail", boxes.filter((b) => showsMail(registry, b.id)).map((b) => b.id), updated), now) };
     case "NewCount": return { messages, status: `${status.count} new` };
     case "AllCaughtUp": return { messages, status: "All caught up" };
@@ -1252,7 +1260,7 @@ export function managedHomeMail(cards: HomeCards | undefined, readable: boolean 
     case "NoEmailAdded": return { messages, notConnected: true };
     case "NewCount": return { messages, status: `${status.count} new` };
     case "AllCaughtUp": return { messages, status: "All caught up" };
-    case "LastUpdated": return { messages };
+    case "LastUpdated": case "HomeNeedsSignIn": return { messages };
     default: {
       const _exhaustive: never = status;
       return _exhaustive;
@@ -1268,7 +1276,7 @@ export function managedHomeCalendar(starts: readonly number[] | undefined, reada
   if (says.tag === "CalendarSaysNothing") return {};
   const { status } = says;
   return {
-    status: status === "CalendarLastUpdated" ? undefined : calendarStatusText[status],
+    status: status === "CalendarLastUpdated" || status === "CalendarNeedsSignIn" ? undefined : calendarStatusText[status],
     hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
   };
 }

@@ -18,8 +18,11 @@ lemma raise_ensures(n: Notices, source: Source, offer: Offer, subject: string, b
     var after := raise(n, source, offer, subject, by_);
     BannerIsTrue(after);
     if !n.place.Background? {
+      var q := withoutNews(n);
+      NewsDropped(n);
+      NumbersKeptFilter(n, q, (x: Notice) => !(isBackOnline(x)));
       lawANewNoticeJoinsTheEndOfTheLine_ensures(source, offer, subject, n);
-      NumbersKeptAppend(n, after, Notice(n.nextId, source, offer, subject));
+      NumbersKeptAppend(q, after, Notice(n.nextId, source, offer, subject));
     }
   }
 }
@@ -191,24 +194,47 @@ lemma startDay_ensures(n: Notices, by_: NoticeActor)
   }
 }
 
-lemma observeChat_ensures(n: Notices, told: bool, by_: NoticeActor)
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysOneToastAtATime(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysAWaitingToastShowsWhenItCan(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysEachActionFitsItsSource(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysEachNoticeHasItsOwnNumber(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysNothingCoversADecision(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysTheNoticeShownIsTrue(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysNotificationsAreDueReminders(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> alwaysNoToastInTheBackground(observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepBackOnlineIsToldOnce(n, "observeChat", observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepADropTakesBackOnlineAway(n, "observeChat", observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "observeChat", observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepAndroidOnlyInTheBackground(n, observeChat(n, told, by_)))
-  ensures (inv(n) ==> canObserveChat(n, told, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "observeChat", observeChat(n, told, by_)))
+lemma observeScreen_ensures(n: Notices, says: bool, by_: NoticeActor)
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysOneToastAtATime(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysAWaitingToastShowsWhenItCan(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysEachActionFitsItsSource(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysEachNoticeHasItsOwnNumber(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysNothingCoversADecision(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysTheNoticeShownIsTrue(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysNotificationsAreDueReminders(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> alwaysNoToastInTheBackground(observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> stepBackOnlineIsToldOnce(n, "observeScreen", observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> stepADropTakesBackOnlineAway(n, "observeScreen", observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "observeScreen", observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> stepAndroidOnlyInTheBackground(n, observeScreen(n, says, by_)))
+  ensures (inv(n) ==> canObserveScreen(n, says, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "observeScreen", observeScreen(n, says, by_)))
 {
-  if inv(n) && canObserveChat(n, told, by_) {
-    var after := observeChat(n, told, by_);
+  if inv(n) && canObserveScreen(n, says, by_) {
+    var after := observeScreen(n, says, by_);
+    BannerIsTrue(after);
+    NumbersKeptSame(n, after);
+  }
+}
+
+lemma observeCause_ensures(n: Notices, cause: string, by_: NoticeActor)
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysOneToastAtATime(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysAWaitingToastShowsWhenItCan(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysEachActionFitsItsSource(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysEachNoticeHasItsOwnNumber(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysNothingCoversADecision(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysTheNoticeShownIsTrue(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysNotificationsAreDueReminders(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysEveryDueReminderReachesAndroidInTheBackground(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> alwaysNoToastInTheBackground(observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> stepBackOnlineIsToldOnce(n, "observeCause", observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> stepADropTakesBackOnlineAway(n, "observeCause", observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> stepOnlyReconnectingSaysBackOnline(n, "observeCause", observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> stepAndroidOnlyInTheBackground(n, observeCause(n, cause, by_)))
+  ensures (inv(n) ==> canObserveCause(n, cause, by_) ==> stepGraceSpeaksOnlyWhenAsked(n, "observeCause", observeCause(n, cause, by_)))
+{
+  if inv(n) && canObserveCause(n, cause, by_) {
+    var after := observeCause(n, cause, by_);
     BannerIsTrue(after);
     NumbersKeptSame(n, after);
   }
@@ -233,7 +259,16 @@ lemma observeAccounts_ensures(n: Notices, signIn: string, noEmail: bool, by_: No
   if inv(n) && canObserveAccounts(n, signIn, noEmail, by_) {
     var after := observeAccounts(n, signIn, noEmail, by_);
     BannerIsTrue(after);
-    NumbersKeptSame(n, after);
+    var a := n.(signIn := signIn, noEmail := noEmail, emailDays := if noEmail then n.emailDays else 0,
+      told := ProofLib.Filter((b: Banner) => stillTrue(b, signIn, noEmail), n.told),
+      toldToday := ProofLib.Filter((b: Banner) => stillTrue(b, signIn, noEmail), n.toldToday));
+    if bannerOf(a).kind != NoBanner {
+      NewsDropped(a);
+      NumbersKeptSame(n, a);
+      NumbersKeptFilter(a, after, (x: Notice) => !(isBackOnline(x)));
+    } else {
+      NumbersKeptSame(n, after);
+    }
   }
 }
 
@@ -256,10 +291,18 @@ lemma observeConnection_ensures(n: Notices, online: bool, by_: NoticeActor)
   if inv(n) && canObserveConnection(n, online, by_) {
     var after := observeConnection(n, online, by_);
     BannerIsTrue(after);
-    if online && !n.online && !n.place.Background? {
-      var m := n.(online := true, closed := after.closed);
-      lawANewNoticeJoinsTheEndOfTheLine_ensures(Connectivity, NoOffer, "online", m);
-      NumbersKeptAppend(n, after, Notice(n.nextId, Connectivity, NoOffer, "online"));
+    if online && !n.online {
+      var back := n.(online := true, told := ProofLib.Filter((b: Banner) => forgetOffline(b), n.told),
+        toldToday := ProofLib.Filter((b: Banner) => forgetOffline(b), n.toldToday));
+      NumbersKeptSame(n, back);
+      if |queued(back)| == 0 && bannerOf(back).kind == NoBanner && !back.place.Background? {
+        NewsDropped(back);
+        ProofLib.FilterNil((x: Notice) => !(isBackOnline(x)), queued(back));
+        lawANewNoticeJoinsTheEndOfTheLine_ensures(Connectivity, NoOffer, "online", back);
+        NumbersKeptAppend(back, after, Notice(n.nextId, Connectivity, NoOffer, "online"));
+      } else {
+        NumbersKeptSame(n, after);
+      }
     } else if !online && n.online {
       var p := (x: Notice) => droppedLine(x, false);
       FilterConcat(p, n.shown, n.waiting);
@@ -296,7 +339,12 @@ lemma remind_ensures(n: Notices, subject: string, by_: NoticeActor)
   if inv(n) && canRemind(n, subject, by_) {
     var after := remind(n, subject, by_);
     BannerIsTrue(after);
-    NumbersKeptSame(n, after);
+    var due := n.(reminders := n.reminders + [subject]);
+    var quiet := withoutNews(due);
+    NewsDropped(due);
+    NumbersKeptSame(n, due);
+    NumbersKeptFilter(due, quiet, (x: Notice) => !(isBackOnline(x)));
+    NumbersKeptSame(quiet, after);
   }
 }
 
@@ -465,10 +513,23 @@ lemma BannerIsTrue(n: Notices)
 {
   var open := openReminders(n);
   if |open| > 0 {
-    assert open == ProofLib.Filter((r: string) => !(isClosed(BannerKind.ReminderBanner, r, n)), n.reminders);
+    assert open == ProofLib.Filter((r: string) => !(isTold(BannerKind.ReminderBanner, r, n)), n.reminders);
     assert open[0] in open;
-    ProofLib.FilterMember((r: string) => !(isClosed(BannerKind.ReminderBanner, r, n)), n.reminders, open[0]);
+    ProofLib.FilterMember((r: string) => !(isTold(BannerKind.ReminderBanner, r, n)), n.reminders, open[0]);
   }
+}
+
+lemma NewsDropped(n: Notices)
+  requires alwaysOneToastAtATime(n)
+  ensures queued(withoutNews(n)) == ProofLib.Filter((x: Notice) => !(isBackOnline(x)), queued(n))
+  ensures withoutNews(n).nextId == n.nextId
+{
+  var p := (x: Notice) => !(isBackOnline(x));
+  FilterConcat(p, n.shown, n.waiting);
+  ShownFilter(p, n.shown);
+  var fw := ProofLib.Filter(p, n.waiting);
+  if |fw| > 0 { assert [fw[0]] + fw[1..] == fw; }
+  assert [] + fw == fw;
 }
 
 lemma FilterConcat(p: Notice -> bool, a: seq<Notice>, b: seq<Notice>)

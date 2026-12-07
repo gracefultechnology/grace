@@ -29,6 +29,7 @@ import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe"
 import { NetworkMark } from "./NoInternet.tsx";
 import { networkReading, networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { showJoinedNetwork, showNetworkList } from "./wifiStore.ts";
+import { useAddEmail, useSettingsNeedsYou } from "./needs.ts";
 import { Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
@@ -340,6 +341,7 @@ function railWifi(connectivity: Connectivity, bars: number | undefined): { icon:
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"
 function RailSection() {
   const slice = useWorkspaceSelector(selectRailSlice, sameOptionalSlice);
+  const needsYou = useSettingsNeedsYou();
   const now = useMinute();
   const battery = useBattery();
   const bars = useSyncExternalStore(railSignal.subscribe, railSignal.get, railSignal.get);
@@ -379,7 +381,7 @@ function RailSection() {
       <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
         status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} {...toggle("WifiPopover", slice.canWifi)} />}
-        footer={<RailButton icon={<Gear {...tile} />} label="Settings" selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
+        footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
         ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen ? "off" : "rest"}
           onClick={() => {
             if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
@@ -491,11 +493,17 @@ function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClic
 
 const selectResumeSetup = (setup: Setup | undefined) => setup !== undefined && canResume(setup);
 
-// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/setup.md, "Story: Set up my tablet"
+// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/setup.md, "Story: Set up my tablet"
+// spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
+function withAddEmail<T extends { notConnected?: boolean; disabled?: boolean; onClick?: () => void }>(card: T, add: ReturnType<typeof useAddEmail> | undefined): T {
+  return card.notConnected && add?.canOpen ? { ...card, disabled: false, onClick: add.open } : card;
+}
+
 function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
   const { current, send, help } = useWorkspaceActions();
+  const addEmail = useAddEmail();
   const owner = useSetupSelector(selectOwner);
   const canResumeSetup = useSetupSelector(selectResumeSetup);
   const savedDetailsState = useSavedDetails();
@@ -570,11 +578,11 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
               ...visitProps.calendar,
               onAskGrace: slice.canAskGrace ? () => void help("addToCalendar") : undefined,
             }}
-            email={{
+            email={withAddEmail({
               ...ours && accounts ? homeMail(accounts, boxes, read, slice.online, nowMs, updated)
                 : owner === "Hosted" ? managedHomeMail(cards, readable?.mail) : { messages: [] },
               ...visitProps.email,
-            }}
+            }, ours ? addEmail : undefined)}
             internet={{ ...visitProps.browser, "aria-label": "Internet", status: internetStatus }}
             files={{
               photos,
