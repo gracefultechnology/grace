@@ -715,6 +715,11 @@ async function handleBillingRoutes(
   }
 
   if (req.method === "GET" && req.pathname === "/api/v1/subscriptions/plans") {
+    const session = resolveSession(req, state);
+    if (!session) {
+      jsonReply(req, res, 401, { error: "authentication_required" });
+      return true;
+    }
     jsonReply(req, res, 200, {
       plans: [{ key: "plus_monthly", id: "plus_monthly", name: "Grace Plus", priceCents: 1900, interval: "month" }],
     });
@@ -809,6 +814,11 @@ async function handleBillingRoutes(
   }
 
   if (req.method === "POST" && STRIPE_WEBHOOK_PATHS.has(req.pathname)) {
+    const signature = typeof req.headers["stripe-signature"] === "string" ? req.headers["stripe-signature"].trim() : "";
+    if (!signature) {
+      jsonReply(req, res, 400, { error: "missing_stripe_signature" });
+      return true;
+    }
     const type = asString(body?.type) ?? "customer.subscription.updated";
     const dataObj = asRecord(asRecord(body?.data)?.object);
     const subStatus = asString(dataObj?.status);
@@ -988,6 +998,11 @@ export async function createGraceCloudEmulator(
     onControl: handleGraceCloudControl,
     onRequest: async (req, res, ctx) => {
       const state = ctx.getState();
+
+      if (req.pathname.startsWith("/api/product/enclave/")) {
+        jsonReply(req, res, 403, { error: "enclave_route_not_served_here" });
+        return;
+      }
 
       if (req.method === "GET" && req.pathname === "/api/health") {
         jsonReply(req, res, 200, { ok: true, status: "ok", service: "grace-cloud-emulator" });

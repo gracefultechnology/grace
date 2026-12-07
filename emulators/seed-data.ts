@@ -1033,6 +1033,7 @@ export interface BuildPhase2SeedGuideOrigins {
   readonly telnyxOrigin: string;
   readonly livekitOrigin: string;
   readonly awsKmsS3Origin: string;
+  readonly pushOrigin?: string;
 }
 
 export function buildSeedGuide(args: {
@@ -1134,6 +1135,12 @@ export function buildSeedGuide(args: {
           rxnormLookup: `${args.phase2Origins.rxnormOpenfdaOrigin}/REST/rxcui/11289/properties.json`,
           googlePlacesSearch: `${args.phase2Origins.googlePlacesOrigin}/v1/places:searchText`,
           awsKmsS3List: `${args.phase2Origins.awsKmsS3Origin}/${SEED_PHASE2.kmsS3.s3PhiBucket}`,
+          ...(args.phase2Origins.pushOrigin
+            ? {
+                push: `${args.phase2Origins.pushOrigin}/__control/deliveries`,
+                pushUnregistered: `${args.phase2Origins.pushOrigin}/__control/unregistered`,
+              }
+            : {}),
         },
       }
     : undefined;

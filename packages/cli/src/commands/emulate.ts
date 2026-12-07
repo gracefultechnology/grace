@@ -25,6 +25,7 @@ interface ServedEmulators {
   readonly checkbookPlaid: { readonly origin: string };
   readonly googlePlaces: { readonly origin: string };
   readonly awsKmsS3: { readonly origin: string };
+  readonly push: { readonly origin: string };
   readonly graceEnclave: { readonly origin: string };
   readonly defaultSessionToken: string;
   readonly defaultAccountId: string;
@@ -74,6 +75,7 @@ async function runServeSubcommand(
       checkbookPlaid: emulators.checkbookPlaid.origin,
       googlePlaces: emulators.googlePlaces.origin,
       awsKmsS3: emulators.awsKmsS3.origin,
+      push: emulators.push.origin,
       graceEnclave: emulators.graceEnclave.origin,
     },
     env: {

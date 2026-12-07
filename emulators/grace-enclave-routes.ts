@@ -13,6 +13,7 @@ import {
   decodeBenefitsBody,
   decodeCallingBody,
   decodeCareCircleBody,
+  decodeCompanionPairingBody,
   decodeCompanionPushTokenBody,
   decodeCompanionSyncBody,
   decodeConciergeBillPayBody,
@@ -53,6 +54,7 @@ import {
   type DocCategory,
   type DocVisibilityScope,
   type EnclaveCallerRole,
+  type PushPlatform,
   type VaultMode,
 } from "./grace-enclave-schemas.ts";
 
@@ -95,6 +97,13 @@ export interface EnclaveInviteRecord {
   readonly role: ActorRole;
   readonly invitedBy: string;
   readonly firstName: string;
+  readonly grants?: {
+    readonly call: boolean;
+    readonly screen: boolean;
+    readonly help: boolean;
+    readonly calendar: boolean;
+    readonly alerts: boolean;
+  };
   used: boolean;
 }
 
@@ -135,7 +144,8 @@ export interface EnclaveHouseholdState {
   calling: Record<string, unknown>;
   benefits: {
     facts: Record<string, unknown>;
-    cases: Record<string, Record<string, unknown>>;
+    cases: Record<string, unknown>[];
+    catalog: Record<string, unknown>[];
     alreadyHas: string[];
     notForMe: string[];
     editorAccess: boolean;
@@ -161,7 +171,10 @@ export interface EnclaveHouseholdState {
   reminders: Record<string, Record<string, unknown>>;
   remindersRevision: number;
   wellness: Record<string, unknown>;
+  wellnessRevision: number;
   deviceHardening: Record<string, unknown>;
+  deviceHardeningRevision: number;
+  b2bEnrolled: boolean;
   b2bQuestionnaires: Record<string, unknown>[];
   zoneTwoState: {
     dispatchedCount: number;
@@ -213,6 +226,7 @@ export interface GraceEnclaveEmulatorOptions {
   readonly livekitApiSecret?: string;
   readonly apnsOrigin?: string;
   readonly fcmOrigin?: string;
+  readonly stripeOrigin?: string;
   readonly allowedStaticTokens?: Readonly<Record<string, StaticTokenEntry>>;
 }
 
@@ -233,6 +247,48 @@ export interface RouteContext {
   readonly session: EnclaveSessionInfo;
   readonly options: GraceEnclaveEmulatorOptions;
   readonly reply: ReplyFn;
+  readonly namespace?: string;
+}
+
+function nsHeaders(namespace?: string): Readonly<Record<string, string>> {
+  return namespace ? { "x-vibestack-namespace": namespace } : {};
+}
+
+export function replyInviteLookup(code: string, state: GraceEnclaveEmulatorState, reply: ReplyFn): void {
+  const cleanCode = code.trim();
+  if (!cleanCode) {
+    reply(400, { error: "invalid_request", detail: "missing_invite_code" });
+    return;
+  }
+  const invite = state.invites[cleanCode];
+  if (!invite || invite.used) {
+    reply(404, { valid: false, status: "invalid" });
+    return;
+  }
+  const seniorDisplayName = invite.invitedBy;
+  const grants = invite.grants ?? {
+    call: true,
+    screen: invite.role !== "FamilyMember",
+    help: invite.role === "PrimaryCaregiver",
+    calendar: true,
+    alerts: true,
+  };
+  reply(200, {
+    valid: true,
+    status: "valid",
+    inviteId: invite.code,
+    code: invite.code,
+    householdId: invite.householdId,
+    memberId: invite.memberId,
+    role: invite.role,
+    invitedBy: invite.invitedBy,
+    invitedName: invite.name,
+    firstName: invite.firstName,
+    seniorName: seniorDisplayName,
+    seniorDisplayName,
+    expiresAt: new Date(1764000000000 + 7 * 86_400_000).toISOString(),
+    grants,
+  });
 }
 
 const COMPANION_AREAS = new Set(["digest", "calendar", "services", "notifications", "pairing", "media"]);
@@ -363,7 +419,9 @@ function escapeXml(raw: string): string {
 async function runSigV4KmsAndS3Shred(
   hh: EnclaveHouseholdState,
   options: GraceEnclaveEmulatorOptions,
+  namespace?: string,
 ): Promise<{ readonly ok: true } | { readonly ok: false }> {
+  const ns = nsHeaders(namespace);
   if (options.kmsEndpointUrl) {
     const kmsUrl = new URL("/", options.kmsEndpointUrl);
     const body = JSON.stringify({ KeyId: hh.kmsKeyArn, PendingWindowInDays: 7 });
@@ -377,7 +435,7 @@ async function runSigV4KmsAndS3Shred(
         "x-amz-target": "TrentService.ScheduleKeyDeletion",
       },
     });
-    const kmsRes = await fetch(kmsUrl, { method: "POST", headers: signed, body });
+    const kmsRes = await fetch(kmsUrl, { method: "POST", headers: { ...signed, ...ns }, body });
     if (!kmsRes.ok) return { ok: false };
   }
   if (options.s3EndpointUrl) {
@@ -391,7 +449,7 @@ async function runSigV4KmsAndS3Shred(
       listUrl.searchParams.set("prefix", prefix);
       if (token) listUrl.searchParams.set("continuation-token", token);
       const listHeaders = signAwsSigV4Headers({ method: "GET", url: listUrl, service: "s3" });
-      const listRes = await fetch(listUrl, { method: "GET", headers: listHeaders });
+      const listRes = await fetch(listUrl, { method: "GET", headers: { ...listHeaders, ...ns } });
       if (!listRes.ok) return { ok: false };
       const xml = await listRes.text();
       allKeys.push(...parseXmlKeys(xml));
@@ -409,11 +467,125 @@ async function runSigV4KmsAndS3Shred(
         body: deleteXml,
         extraHeaders: { "content-type": "application/xml" },
       });
-      const delRes = await fetch(deleteUrl, { method: "POST", headers: deleteHeaders, body: deleteXml });
+      const delRes = await fetch(deleteUrl, { method: "POST", headers: { ...deleteHeaders, ...ns }, body: deleteXml });
       if (!delRes.ok) return { ok: false };
     }
   }
   return { ok: true };
+}
+
+function safeTargetPath(raw: string | undefined, fallback: string): string {
+  if (raw === undefined) return fallback;
+  const trimmed = raw.trim();
+  return trimmed.startsWith("/") && !trimmed.startsWith("//") ? trimmed : fallback;
+}
+
+async function forwardZoneTwoPush(
+  options: GraceEnclaveEmulatorOptions,
+  platform: PushPlatform,
+  token: string,
+  payload: Record<string, unknown>,
+  namespace?: string,
+): Promise<{ readonly target: string | null; readonly status: number | null; readonly ok: boolean }> {
+  const ns = nsHeaders(namespace);
+  if (platform === "fcm") {
+    if (!options.fcmOrigin) return { target: null, status: null, ok: true };
+    const url = new URL("/v1/projects/grace-emu/messages:send", options.fcmOrigin);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer emu-fcm-oauth-token",
+        "content-type": "application/json",
+        ...ns,
+      },
+      body: JSON.stringify({
+        message: {
+          token,
+          data: {
+            eventId: asString(payload.eventId) ?? "",
+            category: asString(payload.category) ?? "",
+          },
+        },
+      }),
+    });
+    return { target: url.toString(), status: res.status, ok: res.ok };
+  }
+  if (!options.apnsOrigin) return { target: null, status: null, ok: true };
+  const url = new URL(`/3/device/${encodeURIComponent(token)}`, options.apnsOrigin);
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer emu-apns-token",
+      "content-type": "application/json",
+      "apns-topic": platform === "apns_voip" ? "technology.graceful.companion.voip" : "technology.graceful.companion",
+      "apns-push-type": platform === "apns_voip" ? "voip" : "alert",
+      ...ns,
+    },
+    body: JSON.stringify({
+      aps: { alert: asString(payload.category) ?? "notification", "content-available": 1 },
+      eventId: asString(payload.eventId) ?? "",
+      category: asString(payload.category) ?? "",
+    }),
+  });
+  return { target: url.toString(), status: res.status, ok: res.ok };
+}
+
+async function forwardZoneTwoVendor(
+  ctx: RouteContext,
+  vendor: "StripeVendor" | "PlaidVendor" | "InstacartVendor" | "UberGuestVendor" | "GooglePlacesVendor" | "ApnsFcmVendor",
+  projectedPayload: Record<string, unknown>,
+  extras: { readonly targetPath?: string; readonly pushToken?: string; readonly pushPlatform?: PushPlatform },
+): Promise<{ readonly target: string | null; readonly status: number | null; readonly ok: boolean }> {
+  const { options, hh, namespace } = ctx;
+  const ns = nsHeaders(namespace);
+  if (vendor === "ApnsFcmVendor") {
+    if (extras.pushToken) {
+      const platform: PushPlatform = extras.pushPlatform ?? (options.apnsOrigin ? "apns" : "fcm");
+      return forwardZoneTwoPush(options, platform, extras.pushToken, projectedPayload, namespace);
+    }
+    if (hh.pushTokens.length > 0) {
+      let last: { readonly target: string | null; readonly status: number | null; readonly ok: boolean } = { target: null, status: null, ok: true };
+      for (const entry of hh.pushTokens) {
+        const res = await forwardZoneTwoPush(options, entry.platform, entry.token, projectedPayload, namespace);
+        last = res;
+        if (!res.ok) return res;
+      }
+      return last;
+    }
+    return { target: null, status: null, ok: true };
+  }
+  let targetUrl: URL | undefined;
+  let headers: Record<string, string> = { "content-type": "application/json", ...ns };
+  let body: unknown = projectedPayload;
+  if (vendor === "StripeVendor" && options.stripeOrigin) {
+    targetUrl = new URL(safeTargetPath(extras.targetPath, "/v1/customers"), options.stripeOrigin);
+    headers = { ...headers, authorization: "Bearer emu-stripe-key" };
+    body = { metadata: projectedPayload };
+  } else if (vendor === "PlaidVendor" && options.checkbookPlaidOrigin) {
+    targetUrl = new URL(safeTargetPath(extras.targetPath, "/v1/rolling-average"), options.checkbookPlaidOrigin);
+    headers = { ...headers, authorization: "Bearer emu-plaid-key" };
+  } else if (vendor === "InstacartVendor" && options.groceryOrigin) {
+    targetUrl = new URL(safeTargetPath(extras.targetPath, "/v1/orders"), options.groceryOrigin);
+    headers = { ...headers, authorization: "Bearer emu-grocery-key" };
+  } else if (vendor === "UberGuestVendor" && options.uberHealthOrigin) {
+    targetUrl = new URL(safeTargetPath(extras.targetPath, "/v1/trips"), options.uberHealthOrigin);
+    headers = { ...headers, authorization: "Bearer emu-uber-health-key" };
+  } else if (vendor === "GooglePlacesVendor" && options.googlePlacesOrigin) {
+    targetUrl = new URL(safeTargetPath(extras.targetPath, "/v1/places:searchText"), options.googlePlacesOrigin);
+    headers = {
+      ...headers,
+      "x-goog-api-key": "emu-google-places-key",
+      "x-goog-fieldmask": "places.id,places.displayName,places.primaryType,places.rating",
+    };
+    body = { textQuery: asString(projectedPayload.placeCategoryQuery) ?? "" };
+  }
+  if (!targetUrl) return { target: null, status: null, ok: true };
+  try {
+    const res = await fetch(targetUrl, { method: "POST", headers, body: JSON.stringify(body) });
+    return { target: targetUrl.toString(), status: res.status, ok: res.ok };
+  } catch {
+    return { target: targetUrl.toString(), status: null, ok: false };
+  }
 }
 
 export function handleHealthRoute(ctx: RouteContext): boolean {
@@ -489,6 +661,87 @@ export function handleAuditChainRoute(ctx: RouteContext): boolean {
     records: ctx.hh.audit,
   });
   return true;
+}
+
+function purgeHouseholdPhi(hh: EnclaveHouseholdState): void {
+  hh.hdekStatus = "HdekDestroyed";
+  hh.documents = {};
+  hh.vaultEnvelopes = {};
+  hh.vaultRecovery = {
+    escrowed: false,
+    recoveryPhase: "RecoveryIdle",
+    recoveryElapsedHours: 0,
+    vetoCount: 0,
+    enclaveShareCommitmentHex: null,
+    executorShareCommitmentHex: null,
+  };
+  hh.conciergeTasks = {};
+  hh.conciergeVoice = {
+    phase: "CallIdle",
+    callerIdSource: "SharedAttestedPoolDid",
+    attestation: "StirShakenA",
+    brandedActive: false,
+    brandedReason: "",
+    dedicatedAgentNumberIssued: false,
+    openingDisclosurePlayed: false,
+    consent: "ConsentPending",
+    persistentNotesEnabled: false,
+    rawAudioRetentionSeconds: 0,
+    llmActive: false,
+    holdMinutes: 0,
+    conferenceBridged: false,
+    voicemailLeft: false,
+    voicemailMessage: "",
+    inboundRejectedCount: 0,
+    redialRoutedCount: 0,
+  };
+  hh.conciergeVoiceHistory = [];
+  hh.conciergeVerticals = {
+    rides: { trips: [] },
+    grocery: { orders: [] },
+    medications: { meds: [] },
+    "bill-pay": { payments: [], rollingAvgCents: 0 },
+    "home-services": { searches: [], jobs: [] },
+    "human-desk": { tickets: [], verified: false },
+  };
+  hh.companion = {
+    digest: { revision: 0, data: {} },
+    calendar: { revision: 0, data: {} },
+    services: { revision: 0, data: {} },
+    notifications: { revision: 0, data: {} },
+    pairing: { revision: 0, data: {} },
+    media: { revision: 0, data: {} },
+  };
+  hh.benefits = {
+    facts: {},
+    cases: [],
+    catalog: [],
+    alreadyHas: [],
+    notForMe: [],
+    editorAccess: false,
+    today: 1,
+    catalogLoaded: false,
+  };
+  hh.calling = {
+    callId: 0,
+    configured: false,
+    phase: "NoCall",
+    endReason: "NotEnded",
+    withWhom: "",
+    wantsScreen: false,
+    ringSec: 0,
+    joined: [],
+    seniorAnswered: false,
+    sharePhase: "NotSharing",
+    missedNotified: false,
+  };
+  hh.wellness = { quietHours: false, optedOut: false, checkInsToday: 0, activeModule: null };
+  hh.wellnessRevision = 0;
+  hh.pushTokens = [];
+  hh.reminders = {};
+  hh.remindersRevision = 0;
+  hh.b2bQuestionnaires = [];
+  hh.b2bEnrolled = false;
 }
 
 export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boolean> {
@@ -634,6 +887,24 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
         out: [],
       });
     }
+    const forwarded = await forwardZoneTwoVendor(ctx, body.vendor, projected.payload, {
+      targetPath: body.targetPath,
+      pushToken: body.pushToken,
+      pushPlatform: body.pushPlatform,
+    });
+    if (!forwarded.ok) {
+      const { record } = appendAudit(hh, "Phi", "ErrorAudit", "AuditEnclaveService", `zone2.dispatch_failed.${body.vendor}`);
+      reply(502, {
+        dispatched: false,
+        error: "zone2_upstream_failed",
+        vendor: body.vendor,
+        target: forwarded.target,
+        status: forwarded.status,
+        projectedPayload: projected.payload,
+        auditSeq: record.seq,
+      });
+      return true;
+    }
     hh.zoneTwoState.dispatchedCount += 1;
     if (body.vendor === "StripeVendor") hh.zoneTwoState.stripeSentCount += 1;
     if (body.vendor === "ApnsFcmVendor") hh.zoneTwoState.pushSentCount += 1;
@@ -646,6 +917,7 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
     reply(200, {
       dispatched: true,
       vendor: body.vendor,
+      ...(forwarded.target !== null ? { target: forwarded.target, status: forwarded.status } : {}),
       decision: "DispatchedClean",
       projectedPayload: projected.payload,
       state: { ...hh.zoneTwoState },
@@ -669,17 +941,12 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
         error: "privacy_shred_household_mismatch",
       });
     }
-    const external = await runSigV4KmsAndS3Shred(hh, options);
+    const external = await runSigV4KmsAndS3Shred(hh, options, ctx.namespace);
     if (!external.ok) {
       reply(503, { error: "crypto_shred_unavailable" });
       return true;
     }
-    hh.hdekStatus = "HdekDestroyed";
-    hh.documents = {};
-    hh.vaultEnvelopes = {};
-    hh.conciergeTasks = {};
-    hh.reminders = {};
-    hh.remindersRevision = 0;
+    purgeHouseholdPhi(hh);
     const outcome = appendAudit(hh, "Phi", "AllowAudit", "AuditEnclaveService", "privacy.hdek.crypto_shred", true);
     const shreddedState = {
       ownerHousehold: hh.ownerHouseholdNum,
@@ -906,12 +1173,21 @@ async function buildLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveS
   return { url, roomName, token };
 }
 
-async function ensureLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSessionInfo, options: GraceEnclaveEmulatorOptions) {
+async function ensureLiveKitMetadata(
+  hh: EnclaveHouseholdState,
+  session: EnclaveSessionInfo,
+  options: GraceEnclaveEmulatorOptions,
+  namespace?: string,
+) {
   const livekit = await buildLiveKitMetadata(hh, session, options);
   if (livekit && options.livekitOrigin) {
     await fetch(new URL("/twirp/livekit.RoomService/CreateRoom", options.livekitOrigin), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${livekit.token}`,
+        "content-type": "application/json",
+        ...nsHeaders(namespace),
+      },
       body: JSON.stringify({ name: livekit.roomName }),
     }).catch(() => undefined);
   }
@@ -1033,7 +1309,7 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
           hh.calling.joined = joined;
           if (who === "senior") hh.calling.seniorAnswered = true;
           hh.calling.phase = "Live";
-          const livekit = await ensureLiveKitMetadata(hh, session, options);
+          const livekit = await ensureLiveKitMetadata(hh, session, options, ctx.namespace);
           return replyCallingState(resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "calling.joinCall", livekit);
         }
         if (session.actorRole !== "SystemService") {
@@ -1086,7 +1362,7 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
       } else if (eventType === "stopSharing" || eventType === "seniorKillSwitch") {
         hh.calling.sharePhase = "NotSharing";
       }
-      const livekit = await ensureLiveKitMetadata(hh, session, options);
+      const livekit = await ensureLiveKitMetadata(hh, session, options, ctx.namespace);
       return replyCallingState(resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "calling.event", livekit);
     }
   }
@@ -1095,15 +1371,16 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
     if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
       return auditedDeny(ctx, "Phi", "benefits.role_denied", 403, { error: "benefits_access_denied" });
     }
+    const activeCasesCount = () => hh.benefits.cases.filter((item) => item.phase !== "Withdrawn").length;
     const buildGlance = () => ({
-      caseCount: Object.keys(hh.benefits.cases).length,
+      caseCount: activeCasesCount(),
       factCount: Object.keys(hh.benefits.facts).length,
-      mayQualifyCount: hh.benefits.catalogLoaded ? 1 : 0,
+      mayQualifyCount: hh.benefits.catalog.length,
     });
     if (req.method === "GET") {
       reply(200, {
         connected: true,
-        activeCases: Object.keys(hh.benefits.cases).length,
+        activeCases: activeCasesCount(),
         householdId,
         glance: buildGlance(),
         nextQuestion: null,
@@ -1117,9 +1394,14 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
       if (body.action === "setFact" || body.action === "proposeFact") {
         hh.benefits.facts[body.key] = body.value;
       } else if (body.action === "prepareCase") {
-        hh.benefits.cases[body.caseId] = { caseId: body.caseId, programId: body.programId, phase: "Prepared" };
+        const existingIdx = hh.benefits.cases.findIndex((item) => item.caseId === body.caseId);
+        const catEntry = hh.benefits.catalog.find((item) => item.programId === body.programId);
+        const programName = asString(catEntry?.programName) ?? body.programId;
+        const nextCase = { caseId: body.caseId, programId: body.programId, programName, phase: "Prepared" };
+        if (existingIdx >= 0) hh.benefits.cases[existingIdx] = nextCase;
+        else hh.benefits.cases.push(nextCase);
       } else if (body.action === "withdrawCase") {
-        delete hh.benefits.cases[body.caseId];
+        hh.benefits.cases = hh.benefits.cases.filter((item) => item.caseId !== body.caseId);
       } else if (body.action === "observeDay") {
         hh.benefits.today = body.day;
       } else if (body.action === "syncEditorAccess") {
@@ -1128,11 +1410,16 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
         hh.benefits.alreadyHas.push(body.programId);
       } else if (body.action === "sayNotForMe" && !hh.benefits.notForMe.includes(body.programId)) {
         hh.benefits.notForMe.push(body.programId);
+      } else if (body.action === "loadCatalog") {
+        if (Array.isArray(body.cat)) {
+          hh.benefits.catalog = body.cat.filter((entry): entry is Record<string, unknown> => asRecord(entry) !== undefined);
+        }
+        hh.benefits.catalogLoaded = true;
       }
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `benefits.${body.action}`);
       reply(200, {
         connected: true,
-        activeCases: Object.keys(hh.benefits.cases).length,
+        activeCases: activeCasesCount(),
         householdId,
         action: body.action,
         glance: buildGlance(),
@@ -1263,6 +1550,7 @@ export function handleVaultRoutes(ctx: RouteContext): boolean {
       }
       if (body.action === "initiate") {
         hh.vaultRecovery.recoveryPhase = "RecoveryPending72h";
+        hh.vaultRecovery.recoveryElapsedHours = 0;
         hh.vaultRecovery.executorShareCommitmentHex = body.executorShare.commitmentHex;
         const { record } = appendAudit(hh, "Vault", "AllowAudit", "AuditEnclaveService", "vault.recovery.initiated_72h");
         reply(200, {
@@ -1278,6 +1566,7 @@ export function handleVaultRoutes(ctx: RouteContext): boolean {
       }
       if (body.action === "veto") {
         hh.vaultRecovery.recoveryPhase = "RecoveryVetoed";
+        hh.vaultRecovery.recoveryElapsedHours = 0;
         hh.vaultRecovery.vetoCount += 1;
         const { record } = appendAudit(hh, "Vault", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "vault.recovery.vetoed");
         reply(200, {
@@ -1289,6 +1578,36 @@ export function handleVaultRoutes(ctx: RouteContext): boolean {
           auditSeq: record.seq,
         });
         return true;
+      }
+      const isExecutor =
+        session.isVaultExecutor ||
+        hh.circleMembers[session.memberId]?.isVaultExecutor === true ||
+        session.actorRole === "SystemService";
+      if (!isExecutor) {
+        return auditedDeny(ctx, "Vault", "vault.recovery.complete_not_executor", 403, {
+          error: "vault_recovery_rejected",
+          action: "complete",
+        });
+      }
+      if (
+        !hh.vaultRecovery.escrowed ||
+        hh.vaultRecovery.recoveryPhase !== "RecoveryPending72h" ||
+        hh.vaultRecovery.recoveryElapsedHours < RECOVERY_DELAY_HOURS
+      ) {
+        return auditedDeny(ctx, "Vault", "vault.recovery.complete.rejected", 403, {
+          error: "vault_recovery_rejected",
+          action: "complete",
+          recoveryDelayHours: RECOVERY_DELAY_HOURS,
+          elapsedHours: hh.vaultRecovery.recoveryElapsedHours,
+        });
+      }
+      if (
+        body.executorShare.commitmentHex !== hh.vaultRecovery.executorShareCommitmentHex ||
+        body.enclaveShare.commitmentHex !== hh.vaultRecovery.enclaveShareCommitmentHex
+      ) {
+        return auditedDeny(ctx, "Vault", "vault.recovery.commitment_mismatch", 403, {
+          error: "vault_recovery_commitment_mismatch",
+        });
       }
       hh.vaultRecovery.recoveryPhase = "RecoveryCompleted";
       const { record } = appendAudit(hh, "Vault", "AllowAudit", "AuditEnclaveService", "vault.recovery.completed_2of2");
@@ -1498,17 +1817,176 @@ function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly act
   }
 }
 
+type VerticalExtraResult = {
+  readonly errorStatus?: number;
+  readonly errorBody?: Record<string, unknown>;
+  readonly extra: Record<string, unknown>;
+};
+
+async function buildMedicationLookupExtra(
+  decoded: { readonly action: string; readonly raw: Record<string, unknown> },
+  ctx: RouteContext,
+): Promise<VerticalExtraResult> {
+  const { options, namespace } = ctx;
+  const ns = nsHeaders(namespace);
+  const extra: Record<string, unknown> = {};
+  const queryRxCui = (asString(decoded.raw.queryRxCui) ?? "").trim();
+  let genericName: string | undefined;
+  let labelSummary: string | undefined;
+  let storageGuidance: string | undefined;
+  if (options.rxnormOpenfdaOrigin) {
+    try {
+      const rxRes = await fetch(
+        `${options.rxnormOpenfdaOrigin}/REST/rxcui/${encodeURIComponent(queryRxCui)}/properties.json`,
+        { headers: ns },
+      );
+      if (rxRes.ok) {
+        const rxJson = asRecord((await rxRes.json()) as unknown);
+        const props = asRecord(rxJson?.properties);
+        genericName = asString(props?.name);
+      }
+      const fdaUrl = new URL("/drug/label.json", options.rxnormOpenfdaOrigin);
+      fdaUrl.searchParams.set("search", `openfda.rxcui:"${queryRxCui}"`);
+      fdaUrl.searchParams.set("limit", "1");
+      const fdaRes = await fetch(fdaUrl, { headers: ns });
+      if (fdaRes.ok) {
+        const fdaJson = asRecord((await fdaRes.json()) as unknown);
+        const firstResult = Array.isArray(fdaJson?.results) ? asRecord(fdaJson.results[0]) : undefined;
+        const openfda = asRecord(firstResult?.openfda);
+        if (!genericName && Array.isArray(openfda?.generic_name) && typeof openfda.generic_name[0] === "string") {
+          genericName = openfda.generic_name[0];
+        }
+        if (Array.isArray(firstResult?.indications_and_usage) && typeof firstResult.indications_and_usage[0] === "string") {
+          labelSummary = firstResult.indications_and_usage[0];
+        } else if (Array.isArray(firstResult?.warnings) && typeof firstResult.warnings[0] === "string") {
+          labelSummary = firstResult.warnings[0];
+        }
+        if (Array.isArray(firstResult?.storage_and_handling) && typeof firstResult.storage_and_handling[0] === "string") {
+          storageGuidance = firstResult.storage_and_handling[0];
+        }
+      } else if (fdaRes.status === 404) {
+        return { errorStatus: 404, errorBody: { error: "drug_label_not_found", queryRxCui }, extra };
+      }
+    } catch {
+      extra.upstreamFallback = true;
+    }
+  }
+  extra.label = {
+    rxcui: queryRxCui,
+    genericName: genericName ?? `Medication ${queryRxCui}`,
+    labelSummary: labelSummary ?? "Review pharmacy label with your prescribing clinician.",
+    storageGuidance: storageGuidance ?? "Store at controlled room temperature away from moisture.",
+    source: "RxNormOpenFda" as const,
+  };
+  extra.out = [];
+  return { extra };
+}
+
+async function buildBillPayVerticalExtra(
+  decoded: { readonly action: string; readonly raw: Record<string, unknown> },
+  vState: Record<string, unknown>,
+  ctx: RouteContext,
+): Promise<VerticalExtraResult> {
+  const { options, hh, namespace } = ctx;
+  const ns = nsHeaders(namespace);
+  const extra: Record<string, unknown> = {};
+  if (decoded.action === "evaluateBill") {
+    let rollingAvgCents =
+      typeof decoded.raw.rollingAvgCents === "number"
+        ? decoded.raw.rollingAvgCents
+        : typeof vState.rollingAvgCents === "number"
+          ? vState.rollingAvgCents
+          : 14250;
+    const needsPlaid = decoded.raw.usePlaidRollingAvg === true || decoded.raw.rollingAvgCents === undefined;
+    if (needsPlaid && options.checkbookPlaidOrigin) {
+      try {
+        const plaidRes = await fetch(`${options.checkbookPlaidOrigin}/v1/rolling-average`, {
+          method: "POST",
+          headers: { authorization: "Bearer emu-plaid-key", "content-type": "application/json", ...ns },
+          body: JSON.stringify({ householdId: hh.householdId }),
+        });
+        if (plaidRes.ok) {
+          const plaidJson = asRecord((await plaidRes.json()) as unknown);
+          const avg = plaidJson?.rollingAverageCents ?? plaidJson?.rolling_average_cents;
+          if (typeof avg === "number" && Number.isFinite(avg)) rollingAvgCents = avg;
+        }
+      } catch {
+        extra.upstreamFallback = true;
+      }
+    }
+    vState.rollingAvgCents = rollingAvgCents;
+    vState.pendingBill = {
+      payeeRef: asString(decoded.raw.payeeRef) ?? "Utility Co",
+      amountCents: typeof decoded.raw.amountCents === "number" ? decoded.raw.amountCents : 8420,
+      portalSupported: decoded.raw.portalSupported === true,
+      preferDigitalCheck: decoded.raw.preferDigitalCheck === true,
+      fundingTokenRef: asString(decoded.raw.fundingTokenRef) ?? "fund-emu-1",
+    };
+    extra.rollingAvgCents = rollingAvgCents;
+    return { extra };
+  }
+  const pending = asRecord(vState.pendingBill);
+  const payeeRef = asString(pending?.payeeRef) ?? "Pacific Power";
+  const amountCents = typeof pending?.amountCents === "number" ? pending.amountCents : 8420;
+  const portalSupported = pending?.portalSupported !== false;
+  const preferDigitalCheck = pending?.preferDigitalCheck === true;
+  const fundingTokenRef = asString(pending?.fundingTokenRef) ?? "fund-emu-1";
+  const railPath = portalSupported
+    ? "/v3/payment/portal"
+    : preferDigitalCheck
+      ? "/v3/check/digital"
+      : "/v3/check/physical";
+  const rail = portalSupported ? "OnlinePortal" : preferDigitalCheck ? "DigitalCheck" : "PhysicalCheck";
+  let paymentRef = `cb-portal-${String((Array.isArray(vState.payments) ? vState.payments.length : 0) + 1)}`;
+  let status = "dispatched";
+  if (options.checkbookPlaidOrigin) {
+    try {
+      const upRes = await fetch(`${options.checkbookPlaidOrigin}${railPath}`, {
+        method: "POST",
+        headers: { authorization: "Bearer emu-checkbook-key", "content-type": "application/json", ...ns },
+        body: JSON.stringify({ payeeRef, amountCents, fundingTokenRef }),
+      });
+      if (upRes.ok) {
+        const upJson = asRecord((await upRes.json()) as unknown);
+        const ref = asString(upJson?.paymentRef) ?? asString(upJson?.id) ?? asString(upJson?.check_id);
+        if (ref) paymentRef = ref;
+        const upStatus = asString(upJson?.status);
+        if (upStatus) status = upStatus;
+      }
+    } catch {
+      extra.upstreamFallback = true;
+    }
+  }
+  const receipt = { paymentRef, payeeRef, amountCents, rail, status };
+  const payments = Array.isArray(vState.payments) ? [...(vState.payments as unknown[]), receipt] : [receipt];
+  vState.payments = payments;
+  extra.receipt = receipt;
+  extra.paymentRef = paymentRef;
+  extra.confirmationRef = paymentRef;
+  extra.rollingAvgCents = typeof vState.rollingAvgCents === "number" ? vState.rollingAvgCents : 14250;
+  extra.out = [];
+  return { extra };
+}
+
 async function buildConciergeVerticalExtra(
   vertical: string,
   decoded: { readonly action: string; readonly raw: Record<string, unknown> },
   vState: Record<string, unknown>,
   reqBody: unknown,
-  options: RouteContext["options"],
-): Promise<Record<string, unknown>> {
+  ctx: RouteContext,
+): Promise<VerticalExtraResult> {
+  if (vertical === "medications" && decoded.action === "lookupDrugInfo") {
+    return buildMedicationLookupExtra(decoded, ctx);
+  }
+  if (vertical === "bill-pay" && (decoded.action === "evaluateBill" || decoded.action === "dispatchPayment")) {
+    return buildBillPayVerticalExtra(decoded, vState, ctx);
+  }
+  const { options, hh, namespace } = ctx;
+  const ns = nsHeaders(namespace);
   const extra: Record<string, unknown> = {};
   if (vertical === "rides" && decoded.action === "quoteRide") {
     extra.quote = decoded.raw;
-    return extra;
+    return { extra };
   }
   if (vertical === "rides" && decoded.action === "bookRide") {
     const provider = asString(asRecord(reqBody)?.provider) ?? "UberHealth";
@@ -1518,7 +1996,7 @@ async function buildConciergeVerticalExtra(
       try {
         const upstream = await fetch(`${origin}/v1/trips`, {
           method: "POST",
-          headers: { authorization: "Bearer emu-ride-key", "content-type": "application/json" },
+          headers: { authorization: "Bearer emu-ride-key", "content-type": "application/json", ...ns },
           body: JSON.stringify({ provider, rideId: decoded.raw.id }),
         });
         if (upstream.ok) {
@@ -1534,25 +2012,77 @@ async function buildConciergeVerticalExtra(
     vState.trips = trips;
     extra.tripRef = tripRef;
     extra.glance = { activeCount: trips.length };
-    return extra;
+    return { extra };
+  }
+  if (vertical === "grocery" && decoded.action === "submitGroceryCart") {
+    const cartId = asString(decoded.raw.id) ?? "cart-1";
+    const deliveryAddress = asString(decoded.raw.deliveryAddress) ?? "412 Maple Street, Oakridge, OH 45202";
+    const itemSkus = Array.isArray(decoded.raw.itemSkus)
+      ? decoded.raw.itemSkus.filter((item): item is string => typeof item === "string")
+      : ["sku-milk-2pct"];
+    let orderRef = `groc-ord-${cartId}`;
+    if (options.groceryOrigin) {
+      try {
+        const upstream = await fetch(`${options.groceryOrigin}/v1/orders`, {
+          method: "POST",
+          headers: { authorization: "Bearer emu-grocery-key", "content-type": "application/json", ...ns },
+          body: JSON.stringify({
+            householdId: hh.householdId,
+            channel: "InstacartList",
+            deliveryAddress,
+            itemSkus,
+          }),
+        });
+        if (upstream.ok) {
+          const upJson = asRecord((await upstream.json()) as unknown);
+          const ref = asString(upJson?.orderRef) ?? asString(upJson?.order_id) ?? asString(upJson?.id);
+          if (ref) orderRef = ref;
+        }
+      } catch {
+        extra.upstreamFallback = true;
+      }
+    }
+    const orders = Array.isArray(vState.orders)
+      ? [...(vState.orders as unknown[]), { id: cartId, orderRef, deliveryAddress, itemSkus, status: "placed" }]
+      : [{ id: cartId, orderRef, deliveryAddress, itemSkus, status: "placed" }];
+    vState.orders = orders;
+    extra.orderRef = orderRef;
+    extra.receiptRef = orderRef;
+    extra.out = [];
+    return { extra };
   }
   if (vertical === "home-services" && decoded.action === "searchGooglePlaces") {
     const categoryQuery = asString(decoded.raw.categoryQuery) ?? "plumber";
-    let candidates: unknown[] = [];
+    let candidates: Record<string, unknown>[] = [];
     if (options.googlePlacesOrigin) {
       try {
         const upstream = await fetch(`${options.googlePlacesOrigin}/v1/places:searchText`, {
           method: "POST",
           headers: {
             "x-goog-api-key": "emu-places-key",
-            "x-goog-fieldmask": "places.*",
+            "x-goog-fieldmask": "places.id,places.displayName,places.primaryType,places.rating",
             "content-type": "application/json",
+            ...ns,
           },
           body: JSON.stringify({ textQuery: categoryQuery }),
         });
         if (upstream.ok) {
           const upJson = asRecord((await upstream.json()) as unknown);
-          if (Array.isArray(upJson?.places)) candidates = upJson.places as unknown[];
+          if (Array.isArray(upJson?.places)) {
+            candidates = upJson.places
+              .map((entry, idx) => {
+                const place = asRecord(entry);
+                if (!place) return undefined;
+                const vendorId = asString(place.id) ?? `place-${String(idx + 1)}`;
+                const displayNameRec = asRecord(place.displayName);
+                const displayName = asString(displayNameRec?.text) ?? asString(place.displayName) ?? vendorId;
+                const category = asString(place.primaryType) ?? categoryQuery;
+                const ratingNum = typeof place.rating === "number" && Number.isFinite(place.rating) ? place.rating : 4.5;
+                const ratingTenths = Math.round(ratingNum * 10);
+                return { vendorId, displayName, category, ratingTenths };
+              })
+              .filter((item): item is { vendorId: string; displayName: string; category: string; ratingTenths: number } => item !== undefined);
+          }
         }
       } catch {
         candidates = [];
@@ -1562,7 +2092,7 @@ async function buildConciergeVerticalExtra(
     vState.jobs = jobs;
     extra.candidates = candidates;
     extra.glance = { openJobCount: jobs.length };
-    return extra;
+    return { extra };
   }
   if (vertical === "home-services" && decoded.action === "requestQuotes") {
     const jobId = asString(decoded.raw.jobId) ?? "job-1";
@@ -1575,12 +2105,133 @@ async function buildConciergeVerticalExtra(
     extra.call = { receipt: { callRef: `emu-quote-${jobId}`, poolDid: "+18005550100", attestation: "StirShakenA", brandedReason: "Home Service Quote Request" } };
     extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
   }
-  return extra;
+  return { extra };
+}
+
+async function handleConciergeVoiceRoute(ctx: RouteContext): Promise<boolean> {
+  const { req, hh, session, options, reply } = ctx;
+  const { householdId } = hh;
+  if (req.pathname !== "/api/product/enclave/concierge/voice") return false;
+  if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+    return auditedDeny(ctx, "VoiceCall", "concierge.voice.role_denied", 403, { error: "forbidden_actor" });
+  }
+  if (req.method === "GET") {
+    reply(200, {
+      householdId,
+      currentCall: hh.conciergeVoice,
+      callSeq: hh.conciergeVoiceHistory.length || null,
+      callRef: asString(hh.conciergeVoice.callRef) ?? null,
+      history: hh.conciergeVoiceHistory,
+    });
+    return true;
+  }
+  if (req.method !== "POST") return false;
+  const body = parseBodyOrReject(ctx, decodeConciergeVoiceBody);
+  if (!body) return true;
+  if (body.action === "inbound") {
+    return auditedDeny(ctx, "VoiceCall", "concierge.voice.inbound_forbidden", 403, { error: "outbound_voice_rejected" });
+  }
+  if (body.action !== "end" && session.actorRole !== "ConciergeAgent" && session.actorRole !== "SystemService") {
+    return auditedDeny(ctx, "VoiceCall", `concierge.voice.${body.action}.role_denied`, 403, {
+      error: "forbidden_actor",
+      action: body.action,
+      actorRole: session.actorRole,
+    });
+  }
+  if (body.action === "dial" && detectPhiLeak(body.brandedReason)) {
+    return auditedDeny(ctx, "VoiceCall", "concierge.voice.policy_blocked.PhiDetectedInBrandedReason", 422, {
+      error: "outbound_voice_policy_blocked",
+      violation: "PhiDetectedInBrandedReason",
+      detail: "Branded Calling reason must contain zero PHI",
+    });
+  }
+  if (body.action === "voicemail" && detectPhiLeak(body.callbackDisplay)) {
+    return auditedDeny(ctx, "VoiceCall", "concierge.voice.policy_blocked.PhiDetectedInVoicemail", 422, {
+      error: "outbound_voice_policy_blocked",
+      violation: "PhiDetectedInVoicemail",
+      detail: "Voicemail callback message must contain zero PHI",
+    });
+  }
+  const voicePhaseMap: Record<string, string> = {
+    dial: "Dialing",
+    disclose: "Disclosing",
+    consent: "ActiveConversation",
+    enterHoldMonitor: "HoldMonitor",
+    advanceHoldTick: "HoldMonitor",
+    resumeFromHold: "ActiveConversation",
+    bridgeWarmConference: "WarmConference",
+    escalateCallToHuman: "HumanTransferred",
+    voicemail: "LeavingVoicemail",
+    end: "CallEnded",
+  };
+  const prevHold = typeof hh.conciergeVoice.holdMinutes === "number" ? hh.conciergeVoice.holdMinutes : 0;
+  const ns = nsHeaders(ctx.namespace);
+  let callRef = asString(hh.conciergeVoice.callRef);
+  if (options.telnyxOrigin) {
+    const telnyxHeaders = { authorization: "Bearer emu-telnyx-baa-key", "content-type": "application/json", ...ns };
+    if (body.action === "dial") {
+      try {
+        const dialRes = await fetch(`${options.telnyxOrigin}/v2/calls`, {
+          method: "POST",
+          headers: telnyxHeaders,
+          body: JSON.stringify({
+            connection_id: "conn-emu-1",
+            from: body.poolDid,
+            to: body.destinationRef,
+            record: "none",
+          }),
+        });
+        if (dialRes.ok) {
+          const dialJson = asRecord((await dialRes.json()) as unknown);
+          const dataRec = asRecord(dialJson?.data);
+          const ccid = asString(dataRec?.call_control_id);
+          if (ccid) callRef = ccid;
+        }
+      } catch {
+        callRef = undefined;
+      }
+    } else if (callRef && (body.action === "disclose" || body.action === "voicemail")) {
+      const text =
+        body.action === "disclose"
+          ? (body.disclosureText ?? "Hello, this is Grace calling on behalf of our member.")
+          : body.callbackDisplay;
+      await fetch(`${options.telnyxOrigin}/v2/calls/${encodeURIComponent(callRef)}/actions/speak`, {
+        method: "POST",
+        headers: telnyxHeaders,
+        body: JSON.stringify({ payload: text }),
+      }).catch(() => undefined);
+    } else if (callRef && body.action === "end") {
+      await fetch(`${options.telnyxOrigin}/v2/calls/${encodeURIComponent(callRef)}/actions/hangup`, {
+        method: "POST",
+        headers: telnyxHeaders,
+        body: JSON.stringify({}),
+      }).catch(() => undefined);
+    }
+  }
+  const nextCallRef =
+    body.action === "dial"
+      ? (callRef ?? `emu-call-${String(hh.conciergeVoiceHistory.length + 1)}`)
+      : callRef;
+  hh.conciergeVoice = {
+    ...hh.conciergeVoice,
+    phase: voicePhaseMap[body.action] ?? "CallIdle",
+    ...(body.action === "dial" ? { callRef: nextCallRef, brandedReason: body.brandedReason, brandedActive: true } : {}),
+    ...(body.action === "disclose" ? { openingDisclosurePlayed: true } : {}),
+    ...(body.action === "consent" ? { consent: body.consentChoice } : {}),
+    ...(body.action === "advanceHoldTick" ? { holdMinutes: prevHold + body.minutes } : {}),
+    ...(body.action === "bridgeWarmConference" ? { conferenceBridged: true } : {}),
+    ...(body.action === "voicemail" ? { voicemailLeft: true, voicemailMessage: body.callbackDisplay } : {}),
+  };
+  if (body.action === "dial") hh.conciergeVoiceHistory.unshift({ callSeq: hh.conciergeVoiceHistory.length + 1, callRef: hh.conciergeVoice.callRef, state: { ...hh.conciergeVoice } });
+  const { record } = appendAudit(hh, "VoiceCall", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.voice.${body.action}`);
+  reply(200, { householdId, action: body.action, ...(nextCallRef ? { callRef: nextCallRef } : {}), state: hh.conciergeVoice, auditSeq: record.seq });
+  return true;
 }
 
 export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, hh, session, options, reply } = ctx;
   const { householdId } = hh;
+  if (await handleConciergeVoiceRoute(ctx)) return true;
 
   if (req.pathname === "/api/product/enclave/concierge/tasks") {
     if (req.method === "GET") {
@@ -1636,77 +2287,6 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
     }
   }
 
-  if (req.pathname === "/api/product/enclave/concierge/voice") {
-    if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
-      return auditedDeny(ctx, "VoiceCall", "concierge.voice.role_denied", 403, { error: "forbidden_actor" });
-    }
-    if (req.method === "GET") {
-      reply(200, {
-        householdId,
-        currentCall: hh.conciergeVoice,
-        callSeq: hh.conciergeVoiceHistory.length || null,
-        callRef: asString(hh.conciergeVoice.callRef) ?? null,
-        history: hh.conciergeVoiceHistory,
-      });
-      return true;
-    }
-    if (req.method === "POST") {
-      const body = parseBodyOrReject(ctx, decodeConciergeVoiceBody);
-      if (!body) return true;
-      if (body.action === "inbound") {
-        return auditedDeny(ctx, "VoiceCall", "concierge.voice.inbound_forbidden", 403, { error: "outbound_voice_rejected" });
-      }
-      if (body.action !== "end" && session.actorRole !== "ConciergeAgent" && session.actorRole !== "SystemService") {
-        return auditedDeny(ctx, "VoiceCall", `concierge.voice.${body.action}.role_denied`, 403, {
-          error: "forbidden_actor",
-          action: body.action,
-          actorRole: session.actorRole,
-        });
-      }
-      if (body.action === "dial" && detectPhiLeak(body.brandedReason)) {
-        return auditedDeny(ctx, "VoiceCall", "concierge.voice.policy_blocked.PhiDetectedInBrandedReason", 422, {
-          error: "outbound_voice_policy_blocked",
-          violation: "PhiDetectedInBrandedReason",
-          detail: "Branded Calling reason must contain zero PHI",
-        });
-      }
-      if (body.action === "voicemail" && detectPhiLeak(body.callbackDisplay)) {
-        return auditedDeny(ctx, "VoiceCall", "concierge.voice.policy_blocked.PhiDetectedInVoicemail", 422, {
-          error: "outbound_voice_policy_blocked",
-          violation: "PhiDetectedInVoicemail",
-          detail: "Voicemail callback message must contain zero PHI",
-        });
-      }
-      const voicePhaseMap: Record<string, string> = {
-        dial: "Dialing",
-        disclose: "Disclosing",
-        consent: "ActiveConversation",
-        enterHoldMonitor: "HoldMonitor",
-        advanceHoldTick: "HoldMonitor",
-        resumeFromHold: "ActiveConversation",
-        bridgeWarmConference: "WarmConference",
-        escalateCallToHuman: "HumanTransferred",
-        voicemail: "LeavingVoicemail",
-        end: "CallEnded",
-      };
-      const prevHold = typeof hh.conciergeVoice.holdMinutes === "number" ? hh.conciergeVoice.holdMinutes : 0;
-      hh.conciergeVoice = {
-        ...hh.conciergeVoice,
-        phase: voicePhaseMap[body.action] ?? "CallIdle",
-        ...(body.action === "dial" ? { callRef: `emu-call-${String(hh.conciergeVoiceHistory.length + 1)}`, brandedReason: body.brandedReason, brandedActive: true } : {}),
-        ...(body.action === "disclose" ? { openingDisclosurePlayed: true } : {}),
-        ...(body.action === "consent" ? { consent: body.consentChoice } : {}),
-        ...(body.action === "advanceHoldTick" ? { holdMinutes: prevHold + body.minutes } : {}),
-        ...(body.action === "bridgeWarmConference" ? { conferenceBridged: true } : {}),
-        ...(body.action === "voicemail" ? { voicemailLeft: true, voicemailMessage: body.callbackDisplay } : {}),
-      };
-      if (body.action === "dial") hh.conciergeVoiceHistory.unshift({ callSeq: hh.conciergeVoiceHistory.length + 1, callRef: hh.conciergeVoice.callRef, state: { ...hh.conciergeVoice } });
-      const { record } = appendAudit(hh, "VoiceCall", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.voice.${body.action}`);
-      reply(200, { householdId, action: body.action, state: hh.conciergeVoice, auditSeq: record.seq });
-      return true;
-    }
-  }
-
   const verticalPrefix = "/api/product/enclave/concierge/";
   if (req.pathname.startsWith(verticalPrefix)) {
     const vertical = req.pathname.slice(verticalPrefix.length);
@@ -1716,6 +2296,28 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       return auditedDeny(ctx, "Phi", `concierge.${vertical}.role_denied`, 403, { error: "forbidden_actor", vertical });
     }
     if (req.method === "GET") {
+      if (vertical === "bill-pay") {
+        if (options.checkbookPlaidOrigin) {
+          try {
+            const plaidRes = await fetch(`${options.checkbookPlaidOrigin}/v1/rolling-average`, {
+              method: "POST",
+              headers: { authorization: "Bearer emu-plaid-key", "content-type": "application/json", ...nsHeaders(ctx.namespace) },
+              body: JSON.stringify({ householdId }),
+            });
+            if (plaidRes.ok) {
+              const plaidJson = asRecord((await plaidRes.json()) as unknown);
+              const avg = plaidJson?.rollingAverageCents ?? plaidJson?.rolling_average_cents;
+              if (typeof avg === "number" && Number.isFinite(avg)) vState.rollingAvgCents = avg;
+            }
+          } catch {
+            vState.rollingAvgCents = typeof vState.rollingAvgCents === "number" ? vState.rollingAvgCents : 14250;
+          }
+        }
+        const rollingAvgCents = typeof vState.rollingAvgCents === "number" ? vState.rollingAvgCents : 14250;
+        vState.rollingAvgCents = rollingAvgCents;
+        reply(200, { householdId, vertical, rollingAvgCents, state: vState });
+        return true;
+      }
       reply(200, { householdId, vertical, state: vState });
       return true;
     }
@@ -1768,15 +2370,197 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       }
       vState.lastAction = decoded.action;
       vState.lastPayload = decoded.raw;
+      const outcome = await buildConciergeVerticalExtra(vertical, decoded, vState, req.body, ctx);
+      if (outcome.errorStatus !== undefined && outcome.errorBody !== undefined) {
+        return auditedDeny(ctx, "Phi", `concierge.${vertical}.${decoded.action}.failed`, outcome.errorStatus, outcome.errorBody);
+      }
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.${vertical}.${decoded.action}`);
-      const extra = await buildConciergeVerticalExtra(vertical, decoded, vState, req.body, options);
       reply(200, {
         householdId,
         vertical,
         action: decoded.action,
         state: vState,
-        result: { ok: true, ...extra },
-        ...extra,
+        result: { ok: true, ...outcome.extra },
+        ...outcome.extra,
+        auditSeq: record.seq,
+      });
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function handlePlatformComplianceRoutes(ctx: RouteContext): boolean {
+  const { req, hh, session, reply } = ctx;
+  const { householdId } = hh;
+
+  if (req.pathname === "/api/product/enclave/wellness") {
+    if (req.method === "GET") {
+      reply(200, { householdId, revision: hh.wellnessRevision, state: hh.wellness });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = parseBodyOrReject(ctx, decodeWellnessBody);
+      if (!body) return true;
+      const trustedSystem = session.actorRole === "SystemService";
+      const isSchedulerAction = body.action === "offerCheckIn" || body.action === "resetDailyCheckIns";
+      if (isSchedulerAction && !trustedSystem) {
+        return auditedDeny(ctx, "Phi", `wellness.${body.action}.role_denied`, 403, { error: "forbidden_actor", action: body.action });
+      }
+      const isPrimaryOnly = body.action === "setCarePlanTier" || body.action === "applyApprovedTileChange" || body.action === "attemptCallOverlay";
+      if (isPrimaryOnly && session.actorRole !== "PrimaryCaregiver" && !trustedSystem) {
+        return auditedDeny(ctx, "Phi", `wellness.${body.action}.role_denied`, 403, { error: "forbidden_actor", action: body.action });
+      }
+      const isSeniorOnly =
+        body.action === "setProactiveOptOut" ||
+        body.action === "snoozeCheckIn" ||
+        body.action === "completeCheckIn" ||
+        body.action === "openModule" ||
+        body.action === "closeModule";
+      if (isSeniorOnly && session.actorRole !== "SeniorOwner") {
+        return auditedDeny(ctx, "Phi", `wellness.${body.action}.role_denied`, 403, { error: "forbidden_actor", action: body.action });
+      }
+      if (
+        (body.action === "setQuietHours" || body.action === "toggleModule") &&
+        session.actorRole !== "SeniorOwner" &&
+        session.actorRole !== "PrimaryCaregiver"
+      ) {
+        return auditedDeny(ctx, "Phi", `wellness.${body.action}.role_denied`, 403, { error: "forbidden_actor", action: body.action });
+      }
+      hh.wellness = { ...hh.wellness, lastAction: body.action, ...body };
+      hh.wellnessRevision += 1;
+      const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `wellness.${body.action}`);
+      reply(200, { householdId, action: body.action, revision: hh.wellnessRevision, state: hh.wellness, out: [], auditSeq: record.seq });
+      return true;
+    }
+  }
+
+  if (req.pathname === "/api/product/enclave/device/hardening") {
+    if (req.method === "GET") {
+      if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+        return auditedDeny(ctx, "Auth", "device.hardening.read.role_denied", 403, { error: "forbidden_actor", action: "read" });
+      }
+      reply(200, { householdId, deviceId: req.query.deviceId ?? "primary-tablet", revision: hh.deviceHardeningRevision, state: hh.deviceHardening });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = parseBodyOrReject(ctx, decodeDeviceHardeningBody);
+      if (!body) return true;
+      const trustedSystem = session.actorRole === "SystemService";
+      const isAttesterAction = body.action === "issueAttestedLease" || body.action === "failAttestation";
+      if (isAttesterAction && !trustedSystem) {
+        return auditedDeny(ctx, "Auth", `device.hardening.${body.action}.role_denied`, 403, { error: "forbidden_actor", action: body.action });
+      }
+      const isWipeOrLockAdmin =
+        body.action === "destroyHardwareKeystore" ||
+        body.action === "destroyKeystoreThenErase" ||
+        body.action === "remoteLockStolen";
+      if (isWipeOrLockAdmin && session.actorRole !== "PrimaryCaregiver" && !trustedSystem) {
+        return auditedDeny(ctx, "Auth", `device.hardening.${body.action}.role_denied`, 403, { error: "forbidden_actor", action: body.action });
+      }
+      if (session.actorRole !== "SeniorOwner" && session.actorRole !== "PrimaryCaregiver" && !trustedSystem) {
+        return auditedDeny(ctx, "Auth", `device.hardening.${body.action}.role_denied`, 403, { error: "forbidden_actor", action: body.action });
+      }
+      const enrolled = body.action === "enroll" ? true : hh.deviceHardening.enrolled;
+      hh.deviceHardening = { ...hh.deviceHardening, enrolled, lastAction: body.action, ...body };
+      hh.deviceHardeningRevision += 1;
+      const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `device.hardening.${body.action}`);
+      reply(200, {
+        householdId,
+        deviceId: body.deviceId ?? "primary-tablet",
+        action: body.action,
+        revision: hh.deviceHardeningRevision,
+        state: hh.deviceHardening,
+        out: [],
+        auditSeq: record.seq,
+      });
+      return true;
+    }
+  }
+
+  if (req.pathname === "/api/product/enclave/compliance/b2b-questionnaire") {
+    if (req.method === "GET") {
+      const questionnaireId = (req.query.questionnaireId ?? "").trim();
+      if (questionnaireId.length === 0) {
+        reply(400, { error: "invalid_request", detail: "missing_questionnaire_id" });
+        return true;
+      }
+      const scoredRaw = (req.query.requestedScored ?? req.query.scored ?? "false").trim().toLowerCase();
+      if (scoredRaw !== "true" && scoredRaw !== "false") {
+        reply(400, { error: "invalid_request", detail: "invalid_requested_scored" });
+        return true;
+      }
+      if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+        return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.role_denied", 403, { error: "forbidden_actor" });
+      }
+      const requestedScored = scoredRaw === "true";
+      if (!hh.b2bEnrolled || requestedScored) {
+        return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.rejected", 403, {
+          error: "b2b_questionnaire_export_rejected",
+          b2bEnrolled: hh.b2bEnrolled,
+          requestedScored,
+        });
+      }
+      const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "compliance.b2b_questionnaire.exported");
+      reply(200, {
+        householdId,
+        questionnaireId,
+        channel: "B2bClinicianProgram",
+        scored: false,
+        rawCaptureOnly: true,
+        exports: hh.b2bQuestionnaires,
+        out: [],
+        auditSeq: record.seq,
+      });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = parseBodyOrReject(ctx, decodeB2bQuestionnaireBody);
+      if (!body) return true;
+      if (body.action === "setChannel") {
+        if (session.actorRole !== "SystemService") {
+          return auditedDeny(ctx, "Auth", "compliance.b2b_questionnaire.setChannel.role_denied", 403, {
+            error: "forbidden_actor",
+            action: "setChannel",
+          });
+        }
+        hh.b2bEnrolled = body.channel === "B2bClinicianProgram";
+        const { record } = appendAudit(hh, "Auth", "AllowAudit", "AuditEnclaveService", `compliance.b2b_channel.${body.channel}`);
+        reply(200, {
+          householdId,
+          channel: body.channel,
+          b2bEnrolled: hh.b2bEnrolled,
+          auditSeq: record.seq,
+        });
+        return true;
+      }
+      if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+        return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.role_denied", 403, { error: "forbidden_actor" });
+      }
+      const requestedScored = body.requestedScored === true;
+      if (!hh.b2bEnrolled || requestedScored) {
+        return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.rejected", 403, {
+          error: "b2b_questionnaire_export_rejected",
+          b2bEnrolled: hh.b2bEnrolled,
+          requestedScored,
+        });
+      }
+      const exported = {
+        questionnaireId: body.questionnaireId,
+        scored: false,
+        rawCaptureOnly: true,
+      };
+      hh.b2bQuestionnaires.push(exported);
+      const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "compliance.b2b_questionnaire.exported");
+      reply(200, {
+        householdId,
+        channel: "B2bClinicianProgram",
+        scored: false,
+        rawCaptureOnly: true,
+        questionnaireId: body.questionnaireId,
+        exports: hh.b2bQuestionnaires,
+        out: [],
         auditSeq: record.seq,
       });
       return true;
@@ -1787,6 +2571,7 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
 }
 
 export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
+  if (handlePlatformComplianceRoutes(ctx)) return true;
   const { req, hh, session, reply } = ctx;
   const { householdId } = hh;
 
@@ -1802,12 +2587,25 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         memberId: session.memberId,
         platform: body.platform,
         token: body.token,
-        ...(body.deviceId ? { deviceId: body.deviceId } : {}),
-        voip: body.voip === true,
+        deviceId: body.deviceId,
+        voip: body.voip === true || body.platform === "apns_voip",
       },
     ];
     const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "companion.push_token.registered");
-    reply(201, { householdId, registered: true, platform: body.platform, memberId: session.memberId, auditSeq: record.seq });
+    reply(200, {
+      householdId,
+      registered: true,
+      deviceId: body.deviceId,
+      platform: body.platform,
+      memberId: session.memberId,
+      auditSeq: record.seq,
+    });
+    return true;
+  }
+
+  if (req.method === "POST" && req.pathname === "/api/product/enclave/companion/pairing/lookup") {
+    const code = asString(asRecord(req.body)?.code) ?? "";
+    replyInviteLookup(code, ctx.state, reply);
     return true;
   }
 
@@ -1831,13 +2629,27 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           typeof recordArea.data.batteryPct === "number" && Number.isFinite(recordArea.data.batteryPct)
             ? recordArea.data.batteryPct
             : 92;
-        reply(200, { seniorName, online, batteryPct, householdId, area, revision: recordArea.revision, data: recordArea.data });
+        const enrichedData = { seniorName, online, batteryPct, ...recordArea.data };
+        reply(200, { seniorName, online, batteryPct, householdId, area, revision: recordArea.revision, data: enrichedData });
         return true;
       }
       reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data });
       return true;
     }
     if (req.method === "POST") {
+      if (area === "pairing") {
+        const decodedPairing = decodeCompanionPairingBody(req.body);
+        if (Option.isSome(decodedPairing) && decodedPairing.value.action === "lookupInvite") {
+          const code =
+            "code" in decodedPairing.value
+              ? decodedPairing.value.code
+              : "data" in decodedPairing.value && typeof decodedPairing.value.data.code === "string"
+                ? decodedPairing.value.data.code
+                : "";
+          replyInviteLookup(code, ctx.state, reply);
+          return true;
+        }
+      }
       if (
         (session.actorRole === "CareHelper" || session.actorRole === "FamilyMember") &&
         CARE_HELPER_BLOCKED_COMPANION_AREAS.has(area)
@@ -1914,100 +2726,6 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         action: body.action,
         revision: hh.remindersRevision,
         reminders: Object.values(hh.reminders),
-        auditSeq: record.seq,
-      });
-      return true;
-    }
-  }
-
-  if (req.pathname === "/api/product/enclave/wellness") {
-    if (req.method === "GET") {
-      reply(200, { householdId, state: hh.wellness });
-      return true;
-    }
-    if (req.method === "POST") {
-      const body = parseBodyOrReject(ctx, decodeWellnessBody);
-      if (!body) return true;
-      hh.wellness = { ...hh.wellness, lastAction: body.action, ...body };
-      const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `wellness.${body.action}`);
-      reply(200, { householdId, action: body.action, state: hh.wellness, auditSeq: record.seq });
-      return true;
-    }
-  }
-
-  if (req.pathname === "/api/product/enclave/device/hardening") {
-    if (req.method === "GET") {
-      reply(200, { householdId, deviceId: req.query.deviceId ?? "primary-tablet", state: hh.deviceHardening });
-      return true;
-    }
-    if (req.method === "POST") {
-      const body = parseBodyOrReject(ctx, decodeDeviceHardeningBody);
-      if (!body) return true;
-      const enrolled = body.action === "enroll" ? true : hh.deviceHardening.enrolled;
-      hh.deviceHardening = { ...hh.deviceHardening, enrolled, lastAction: body.action, ...body };
-      const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `device.hardening.${body.action}`);
-      reply(200, {
-        householdId,
-        deviceId: body.deviceId ?? "primary-tablet",
-        action: body.action,
-        state: hh.deviceHardening,
-        auditSeq: record.seq,
-      });
-      return true;
-    }
-  }
-
-  if (req.pathname === "/api/product/enclave/compliance/b2b-questionnaire") {
-    if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
-      return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.role_denied", 403, { error: "forbidden_actor" });
-    }
-    if (req.method === "GET") {
-      if (req.query.scored === "true" || req.query.requestedScored === "true") {
-        return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.scoring_forbidden", 422, {
-          error: "non_samd_b2b_scoring_forbidden",
-        });
-      }
-      reply(200, {
-        householdId,
-        channel: "B2bClinicianProgram",
-        scored: false,
-        rawCaptureOnly: true,
-        exports: hh.b2bQuestionnaires,
-      });
-      return true;
-    }
-    if (req.method === "POST") {
-      const body = parseBodyOrReject(ctx, decodeB2bQuestionnaireBody);
-      if (!body) return true;
-      if (body.action === "setChannel") {
-        const { record } = appendAudit(hh, "Auth", "AllowAudit", "AuditEnclaveService", `compliance.b2b_channel.${body.channel}`);
-        reply(200, {
-          householdId,
-          channel: body.channel,
-          b2bEnrolled: body.channel === "B2bClinicianProgram",
-          auditSeq: record.seq,
-        });
-        return true;
-      }
-      if (body.requestedScored === true) {
-        return auditedDeny(ctx, "Phi", "compliance.b2b_questionnaire.scoring_forbidden", 422, {
-          error: "non_samd_b2b_scoring_forbidden",
-        });
-      }
-      const exported = {
-        questionnaireId: body.questionnaireId,
-        scored: false,
-        rawCaptureOnly: true,
-      };
-      hh.b2bQuestionnaires.push(exported);
-      const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "compliance.b2b_questionnaire.exported");
-      reply(200, {
-        householdId,
-        channel: "B2bClinicianProgram",
-        scored: false,
-        rawCaptureOnly: true,
-        questionnaireId: body.questionnaireId,
-        exports: hh.b2bQuestionnaires,
         auditSeq: record.seq,
       });
       return true;

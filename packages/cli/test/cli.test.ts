@@ -4079,7 +4079,8 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       };
     };
     expect(served.ok).toBe(true);
-    expect(Object.keys(served.data.services).length).toBe(21);
+    expect(Object.keys(served.data.services).length).toBe(22);
+    expect(served.data.services.push).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_GRACE_CLOUD_WEB_ORIGIN).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_DNS_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_ENCLAVE_API_ORIGIN).toBe(served.data.services.graceEnclave);
@@ -4147,6 +4148,26 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       ).toBe(0);
       const liveOut = parseJson(liveRec.out()) as { readonly ok: boolean };
       expect(liveOut.ok).toBe(true);
+
+      const freshAuditRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "audit",
+            "verify-chain",
+            "--enclave-url",
+            startedLive.graceEnclave.origin,
+            "--token",
+            startedLive.defaultSessionToken,
+            "--json",
+          ],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: freshAuditRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(freshAuditRec.out())).toMatchObject({ ok: true, data: { ok: true } });
 
       const seedAuditRes = await fetch(`${startedLive.graceEnclave.origin}/api/product/enclave/audit`, {
         method: "POST",

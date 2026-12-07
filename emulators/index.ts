@@ -26,7 +26,7 @@ import { createOpenAiEmulator, type OpenAiEmulatorState } from "./openai.ts";
 import { createPushEmulator, type PushEmulatorState } from "./push.ts";
 import { createRedisRestEmulator, type RedisRestEmulatorState } from "./redis-rest.ts";
 import { createRxNormOpenFdaEmulator, type RxNormOpenFdaEmulatorState } from "./rxnorm-openfda.ts";
-import { buildSeedGuide, type EmulatorSeedGuide } from "./seed-data.ts";
+import { buildSeedGuide, SEED_PHASE2, type EmulatorSeedGuide } from "./seed-data.ts";
 import { createStripeEmulator, type StripeEmulatorState } from "./stripe.ts";
 import { createTelnyxEmulator, type TelnyxEmulatorState } from "./telnyx.ts";
 import { createUberHealthEmulator, type UberHealthEmulatorState } from "./uber-health.ts";
@@ -389,6 +389,7 @@ export async function startAllGraceEmulators(
     livekitOrigin: livekit.origin,
     apnsOrigin: push.origin,
     fcmOrigin: push.origin,
+    stripeOrigin: base.stripe.origin,
   });
 
   const phase2: readonly RunningEmulator<unknown>[] = [
@@ -407,6 +408,8 @@ export async function startAllGraceEmulators(
 
   const env: Readonly<Record<string, string>> = {
     ...base.env,
+    STRIPE_API_URL: base.stripe.origin,
+    STRIPE_API_KEY: "emu-stripe-key",
     UBER_HEALTH_API_URL: uberHealth.origin,
     UBER_HEALTH_API_KEY: "emu-uber-health-key",
     LYFT_HEALTHCARE_API_URL: lyftHealthcare.origin,
@@ -415,8 +418,11 @@ export async function startAllGraceEmulators(
     TELNYX_BAA_API_URL: telnyx.origin,
     TELNYX_BAA_API_KEY: "emu-telnyx-baa-key",
     TELNYX_CONNECTION_ID: "conn-emu-1",
+    TELNYX_POOL_DID: SEED_PHASE2.voice.poolDid,
     CARRIER_WEBHOOK_SECRET: "emu-carrier-webhook-secret",
     LIVEKIT_BAA_URL: livekit.origin,
+    LIVEKIT_API_KEY: "emu-livekit-key",
+    LIVEKIT_API_SECRET: "emu-livekit-secret-for-hs256-jwt",
     RXNAV_BASE_URL: rxnormOpenfda.origin,
     OPENFDA_BASE_URL: rxnormOpenfda.origin,
     OPENFDA_API_KEY: "emu-openfda-key",
@@ -435,10 +441,16 @@ export async function startAllGraceEmulators(
     S3_API_KEY: "emu-s3-key",
     S3_PHI_BUCKET: "grace-phi-enclave",
     APNS_ORIGIN: push.origin,
+    APNS_AUTH_TOKEN: "emu-apns-token",
+    APNS_BUNDLE_ID: "technology.graceful.companion",
     FCM_ORIGIN: push.origin,
+    FCM_AUTH_TOKEN: "emu-fcm-oauth-token",
+    FCM_PROJECT_ID: "grace-emu",
     GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
     GRACE_ENCLAVE_URL: graceEnclave.origin,
+    GRACE_ENCLAVE_TOKEN: base.defaultSessionToken,
     VITE_ENCLAVE_API_ORIGIN: graceEnclave.origin,
+    VITE_ENCLAVE_SESSION_TOKEN: base.defaultSessionToken,
   };
 
   const seedInfo = buildSeedGuide({
@@ -461,6 +473,7 @@ export async function startAllGraceEmulators(
       telnyxOrigin: telnyx.origin,
       livekitOrigin: livekit.origin,
       awsKmsS3Origin: awsKmsS3.origin,
+      pushOrigin: push.origin,
     },
   });
 
