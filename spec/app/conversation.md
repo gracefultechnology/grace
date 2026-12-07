@@ -191,7 +191,7 @@ anything.
 ```quint
 type SpokenReply = SaysOneAnswer | ClearYesOrNo | UnclearAnswer | NewRequest
 pure def interruptedLatest(c: Conversation): bool =
-  c.interrupted.exists(i => i.message == c.messages.length() - 1)
+  c.interrupted.foldl(false, (found, i) => found or i.message == c.messages.length() - 1)
 pure def unclearSpokenAnswer(c: Conversation, reply: SpokenReply): bool =
   c.question and c.answers.length() > 0 and reply == UnclearAnswer and not(interruptedLatest(c))
 ```
