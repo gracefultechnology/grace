@@ -125,6 +125,10 @@ before recovering.
 
 ## Synthetic pilot on Railway
 
+The [develop-next implementation plan](docs/implementation-acceptance.md#develop-next-implementation-plan)
+tracks the remaining code, dependencies, credential sessions and device
+acceptance for each service.
+
 The pilot uses the same enclave API and migrations with a dedicated
 `grace_pilot` PostgreSQL database and the `synthetic-pilot` server profile.
 Use fictional household data with invited testers and accounts controlled
