@@ -69,14 +69,15 @@ jobs:
           cp -R apps/cloud/dist/enclave/. "$pilot_dir/"
           cp apps/cloud/deploy/railway/{Dockerfile,railway.toml,railway.migrate.toml,provision-household.sql} "$pilot_dir/"
           docker build --tag grace-railway-pilot "$pilot_dir"
-          docker exec db psql --username postgres --set=ON_ERROR_STOP=1 --command "CREATE DATABASE grace_pilot OWNER grace_owner"
-          database_url="postgres://grace_app:ci@db:5432/grace_pilot"
+          docker run --detach --name pilot-db --network enclave --env POSTGRES_PASSWORD=pilot-local --env POSTGRES_DB=grace_pilot postgres:16-alpine
+          timeout 60 sh -c 'until docker exec pilot-db pg_isready --host 127.0.0.1 --username postgres --dbname grace_pilot; do sleep 1; done'
+          database_url="postgres://grace_app:ci@pilot-db:5432/grace_pilot"
           run=(--network enclave --read-only --env "DATABASE_URL=$database_url")
-          docker run --rm "${run[@]}" --env RDS_HOST=db --env RDS_DATABASE=grace_pilot --env RDS_SSLMODE=disable \
-            --env MIGRATOR_USERNAME=grace_owner --env MIGRATOR_PASSWORD=owner grace-railway-pilot node enclaveMigrate.js
-          docker exec -i db psql --username postgres --dbname grace_pilot --set=household_id=pilot-one \
+          docker run --rm "${run[@]}" --env RDS_HOST=pilot-db --env RDS_DATABASE=grace_pilot --env RDS_SSLMODE=disable \
+            --env MIGRATOR_USERNAME=postgres --env MIGRATOR_PASSWORD=pilot-local grace-railway-pilot node enclaveMigrate.js
+          docker exec -i pilot-db psql --username postgres --dbname grace_pilot --set=ON_ERROR_STOP=1 --set=household_id=pilot-one \
             --set=senior_account_id=pilot-senior-one < "$pilot_dir/provision-household.sql"
-          docker exec -i db psql --username postgres --dbname grace_pilot --set=household_id=pilot-two \
+          docker exec -i pilot-db psql --username postgres --dbname grace_pilot --set=ON_ERROR_STOP=1 --set=household_id=pilot-two \
             --set=senior_account_id=pilot-senior-two < "$pilot_dir/provision-household.sql"
           docker run "${run[@]}" --detach --name railway-pilot --publish 8444:8443 \
             --env WEB_ORIGIN=https://app.example.test --env PUBLIC_API_ORIGIN=https://api.example.test grace-railway-pilot
