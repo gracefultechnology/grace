@@ -175,7 +175,7 @@ function fileContents({ port, latest, advance, keep, exposeCatalog }: FileConten
       )
       if (succeeded) {
         if (enclave.configured) {
-          enclave.deleteDocument({ docId: id, householdId: "household-1" }) catch () => undefined
+          enclave.deleteDocument(id) catch () => undefined
         }
         const after = try SubscriptionRef.get(latest)
         if (after.kind === "ready" && after.lease === ready.lease) try exposeCatalog(after)

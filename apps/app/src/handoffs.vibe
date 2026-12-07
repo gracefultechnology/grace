@@ -6,11 +6,16 @@ import {
   canRequestOpen,
   canResolutionFailed,
   canResolve,
+  closeApp as closeAppTransition,
   currentCalendarSource,
   emailSource,
   machine as handoffMachine,
+  openHomeEvent as openHomeEventTransition,
   trySharePhoto,
   validOpening,
+  type AppClose,
+  type EventHandoff,
+  type EventRow,
   type PhotoHandoff,
   type PhotoShareRequest,
   type Registry,
@@ -20,6 +25,7 @@ import { billSelection, type Mailbox } from "../gen/app__email.effect.vibe"
 import { selectedOccurrence, type CalendarView } from "../gen/app__calendarView.effect.vibe"
 import type { Files } from "../gen/app__files.effect.vibe"
 import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
+import type { Surface } from "../gen/app__shell.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 
 function ownerOfAccount(account: GraceAccount | undefined): string {
@@ -30,6 +36,8 @@ export service Handoffs {
   get(): Registry!!
   openFromEmail(mailbox: Mailbox): boolean!!
   openFromCalendar(view: CalendarView): boolean!!
+  openHomeEvent(view: CalendarView, eventRow: EventRow): EventHandoff!!
+  closeApp(calendarView: CalendarView, mailbox: Mailbox, files: Files, app: Surface, draftId?: string): AppClose!!
   sharePhoto(files: Files, mailbox: Mailbox, request: PhotoShareRequest): PhotoHandoff!!
 }
 
@@ -111,6 +119,22 @@ export const handoffs = Layer.provide(
           },
         }
         return try openTask(opening)
+      },
+      openHomeEvent: effect (view, eventRow) => {
+        const w = try workspace.get()
+        const result = openHomeEventTransition(w.device, view, eventRow, "RegistryUser")
+        if (result.tag === "OpenedEvent") {
+          workspace.send({ type: "visit", destination: "Calendar" }, sentBy("Person")) catch () => undefined
+        }
+        return result
+      },
+      closeApp: effect (calendarView, mailbox, files, app, draftId = "") => {
+        const w = try workspace.get()
+        const result = closeAppTransition(w.device, calendarView, mailbox, files, app, draftId, "RegistryUser")
+        if (result.tag === "ClosedApp") {
+          workspace.send({ type: "visit", destination: "Home" }, sentBy("Person")) catch () => undefined
+        }
+        return result
       },
       sharePhoto: effect (files, mailbox, request) => trySharePhoto(files, mailbox, request, "RegistryUser"),
     }

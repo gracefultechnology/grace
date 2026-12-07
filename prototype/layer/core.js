@@ -1615,15 +1615,7 @@
     return out.slice(0, out.length - closing.length) + content + closing;
   }
 
-  function registerPlaceholders() {
-    for (const [id, entry] of Object.entries(CARD_TITLES)) {
-      if (entry.camillaApp) {
-        card(id, { glance: () => ({ status: '3 new photos from Susan' }) });
-        continue;
-      }
-      card(id, { glance: ui.notSetUpCard });
-      view(id, { title: entry.title, icon: entry.icon, render: () => ui.notSetUpPage(entry.icon) });
-    }
+  function registerCoreActions() {
     for (const answer of [putBackAnswer, deviceAnswer, abilitiesAnswer, sendPhotoAnswer, passwordAnswer]) cannedAnswers.push({ answer, events: false });
     act('notice-close', (key) => {
       closedNotices.add(key);
@@ -1774,5 +1766,5 @@
     pages: HOME_PAGES.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) })),
     start,
   };
-  registerPlaceholders();
+  registerCoreActions();
 })();

@@ -149,7 +149,7 @@ function makeOperatorAndHydrationActions(
       if (digestSnap !== undefined) {
         hydrated = true
         const currentToday = try today.get()
-        const seniorSender = seniorOwnerAckSender({ verifiedByEnclave: true })
+        const seniorSender = seniorOwnerAckSender(digestSnap.enclaveAck)
         if (
           seniorSender !== undefined &&
           digestSnap.seniorName !== "" &&
@@ -160,8 +160,8 @@ function makeOperatorAndHydrationActions(
         const afterRename = try today.get()
         const hasTabletTelemetry =
           digestSnap.data.tabletReported === true || typeof digestSnap.data.lastSeenMin === "number"
-        const tabletHost = tabletHostAckSender({ verifiedByEnclave: true })
-        const cloudRelay = cloudRelayAckSender({ verifiedByEnclave: true })
+        const tabletHost = tabletHostAckSender(digestSnap.enclaveAck)
+        const cloudRelay = cloudRelayAckSender(digestSnap.enclaveAck)
         if (hasTabletTelemetry && digestSnap.online && tabletHost !== undefined) {
           const reportedMin = typeof digestSnap.data.lastSeenMin === "number" ? digestSnap.data.lastSeenMin : 540
           const lastSeenMin = Math.max(afterRename.health.lastSeenMin, reportedMin)
@@ -207,10 +207,10 @@ function makeOperatorAndHydrationActions(
       }
 
       const docsSnap = enclave.fetchDocuments() catch effect () => undefined
-      const relay = enclaveRelayAckSender({ verifiedByEnclave: true })
+      const relay = docsSnap !== undefined ? enclaveRelayAckSender(docsSnap.enclaveAck) : undefined
       if (docsSnap !== undefined && relay !== undefined) {
         hydrated = true
-        for (const doc of docsSnap) {
+        for (const doc of docsSnap.items) {
           const status = doc.quarantineStatus === "QuarantinedSecret"
             ? "QuarantinedSecret"
             : doc.quarantineStatus === "VerifiedDoc"
@@ -252,12 +252,6 @@ function makeOperatorAndHydrationActions(
     },
     effect syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload) {
       return try enclave.syncConciergeVoice(payload)
-    },
-    effect simulateCarrierInbound(payload: {
-      readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
-      readonly householdId?: string
-    }) {
-      return try enclave.simulateCarrierInbound(payload)
     },
     effect fetchHumanDesk() {
       return try enclave.fetchHumanDesk()
@@ -484,7 +478,7 @@ export function companionApplication(options: CompanionOptions = {}) {
 
   const getToken = () => {
     const current = sessionStore.get()
-    return current.kind === "Connected" ? (current.sessionToken ?? "") : ""
+    return current.kind === "Connected" ? current.sessionToken : undefined
   }
 
   return Layer.provideMerge(

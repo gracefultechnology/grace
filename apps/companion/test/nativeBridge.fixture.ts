@@ -1,14 +1,16 @@
 import type { CaregiverRole, HouseholdSession } from "../src/companionTypes.ts";
 import { ALL_HOUSEHOLD_AREAS } from "../src/companionTypes.ts";
+import { parseEnclaveSessionToken } from "../src/enclave.egress.vibe";
 import { createCompanionNativeBridge, type CompanionNativeBridge } from "../src/nativePlugins.ts";
 
 /** @throws {never} */
 export function connectedAs(role: CaregiverRole): HouseholdSession {
+  const sessionToken = parseEnclaveSessionToken("eliza_session_test_token_12345");
   return {
     kind: "Connected",
     role,
     areas: ALL_HOUSEHOLD_AREAS,
-    sessionToken: "eliza_session_test_token_12345",
+    ...(sessionToken !== undefined ? { sessionToken } : {}),
   };
 }
 
@@ -33,10 +35,6 @@ export function permissiveNativeBridge(): CompanionNativeBridge {
         photoCounter += 1;
         return Promise.resolve({ photoRef: `photo-picked-${photoCounter}` });
       },
-    },
-    scanner: {
-      capturePhoto: () =>
-        Promise.resolve({ photoHash: "sha256:captured-test-photo", mimeType: "image/jpeg", label: "Test photo" }),
     },
   };
 }

@@ -27,8 +27,8 @@ import {
   enclaveRelayAckSender,
   enclaveRevocationSender,
   phoneOsPermissionSender,
-  type VerifiedRelayEnvelope,
 } from "../actors.auth.vibe"
+import type { EnclaveAck } from "../enclaveAck.ts"
 import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
@@ -235,14 +235,15 @@ export function makePairingActions(
       const trimmed = photoHash.trim()
       try ensureAllowed(trimmed !== "", "Choose a photo first.")
       const current = try pairing.get()
-      const sender = enclaveRelayAckSender({ verifiedByEnclave: true })
-      if (sender === undefined) throw new ActionRefused({ reason: "Your photo couldn't be verified." })
-      try ensureAllowed(canPhotoStored(current, sender), "Your photo is already saved.")
+      try ensureAllowed((current.stage === "PhotoStep" || current.stage === "Paired") && !current.hasPhoto, "Your photo is already saved.")
       const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
-      try enclave.syncPairing({
+      const ack = try enclave.syncPairing({
         action: "photoStored",
         data: { inviteCode: current.inviteCode, inviteToken, hash: trimmed },
       })
+      const sender = enclaveRelayAckSender(ack)
+      if (sender === undefined) throw new ActionRefused({ reason: "Your photo couldn't be verified." })
+      try ensureAllowed(canPhotoStored(current, sender), "Your photo is already saved.")
       try pairing.send({ type: "photoStored" }, sender)
       const session = try sessionSvc.get()
       if (session.kind === "Connected") {
@@ -309,9 +310,14 @@ export function makePairingActions(
       try recordPairingReceipt("remove-phone", proven)
       try resetLocalPairingState()
     },
-    effect revokeSession(envelope: VerifiedRelayEnvelope = { source: "EnclaveRelay", verifiedByEnclave: true }) {
+    effect revokeSession(ack?: EnclaveAck) {
       const current = try pairing.get()
-      const sender = enclaveRevocationSender(envelope)
+      const inviteToken = activeInvite?.inviteToken ?? current.inviteCode
+      const verifiedAck = ack ?? (try enclave.syncPairing({
+        action: "revokeSession",
+        data: { inviteCode: current.inviteCode, inviteToken },
+      }))
+      const sender = enclaveRevocationSender(verifiedAck)
       if (sender === undefined) throw new ActionRefused({ reason: "Revocation couldn't be verified." })
       try ensureAllowed(canRevokeSession(current, sender), "This phone isn't paired yet.")
       try pairing.send({ type: "revokeSession" }, sender)

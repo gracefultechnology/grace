@@ -735,19 +735,32 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/handoffs.md, "Story: Open an event from Home"
   it.effect("handoffs opens an event row only when it matches the live calendar view", () => effect {
-    provide Workspace.machine() {
+    provide application(undefined) {
       const desk = try Workspace.Machine
-      try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
-      const w = try desk.get()
-      const opened = HandoffsModel.openHomeEvent(w.device, HandoffsModel.savedEventView, {
+      const h = try Handoffs
+      const opened = try h.openHomeEvent(HandoffsModel.savedEventView, {
         owner: HandoffsModel.savedEventView.owner,
         calendarId: HandoffsModel.savedEventView.calendarId,
         occurrenceId: "calendar-entry",
         revision: 0,
         generation: HandoffsModel.savedEventView.generation,
-      }, "RegistryUser")
+      })
+      const afterOpen = try desk.get()
+      const declined = try h.openHomeEvent(HandoffsModel.savedEventView, {
+        owner: HandoffsModel.savedEventView.owner,
+        calendarId: HandoffsModel.savedEventView.calendarId,
+        occurrenceId: "calendar-entry",
+        revision: 99,
+        generation: HandoffsModel.savedEventView.generation,
+      })
       try Effect.try(() => {
-        assert.isTrue(opened.tag === "OpenedEvent" || opened.tag === "EventDeclined")
+        assert.equal(opened.tag, "OpenedEvent")
+        if (opened.tag === "OpenedEvent") {
+          assert.equal(opened.calendar.selectedId, "calendar-entry")
+          assert.equal(opened.device.surface, "Calendar")
+        }
+        assert.equal(afterOpen.device.surface, "Calendar")
+        assert.equal(declined.tag, "EventDeclined")
       })
     }
   })
@@ -757,15 +770,18 @@ describe("Grace story-driven QA coverage", () => {
     provide application(undefined) {
       const desk = try Workspace.Machine
       const acts = try Agent
+      const h = try Handoffs
       const now = try desk.get()
       const opened = try acts.apply([{ kind: "open", surface: "Email" }], { origin: "Typed", generation: now.assistant.conversation.generation, workVersion: now.assistant.workVersion })
-      const w = try desk.get()
-      const closed = HandoffsModel.closeApp(w.device, CalendarView.initial, Email.initial, Files.initial, "Email", "", "RegistryUser")
+      const whileOpen = try desk.get()
+      const closed = try h.closeApp(CalendarView.initial, Email.initial, Files.initial, "Email", "")
+      const afterClose = try desk.get()
       try Effect.try(() => {
         assert.equal(opened[0]?.outcome, "Applied")
-        assert.equal(w.device.surface, "Email")
+        assert.equal(whileOpen.device.surface, "Email")
         assert.equal(closed.tag, "ClosedApp")
         if (closed.tag === "ClosedApp") assert.equal(closed.device.surface, "Home")
+        assert.equal(afterClose.device.surface, "Home")
       })
     }
   })

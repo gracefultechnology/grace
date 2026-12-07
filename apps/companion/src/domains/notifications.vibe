@@ -1,11 +1,13 @@
 // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Pair VoIP wakes with Margaret's incoming call"
 import {
+  Schemas as NotificationSchemas,
   alertsSetQuietHours,
   canAlertPushArrived,
   canEndIncomingCall,
   canFetchUnlockedDetail,
   canFireReminderWatch,
   canReminderAnswered,
+  canSendAlertPush,
   canSendVoipCallPush,
   canSetDeviceUnlocked,
   canSetMissedReminders,
@@ -13,7 +15,9 @@ import {
   canSetRideUpdates,
   canStartIncomingCall,
   canWatchReminder,
+  type AlertSource,
   type Machine as NotificationsMachine,
+  type SecretPhiSnippet,
 } from "../../gen/companion__notifications.effect.vibe"
 import {
   canConfirmSusanAlert,
@@ -147,18 +151,19 @@ export function makeNotificationActions(
     },
     effect watchReminder(occurrenceId: string, dueMin: number) {
       const trimmed = occurrenceId.trim()
-      const by = verifiedRelayNotifySender({ source: "EnclaveNotifier", verifiedByEnclave: true })
+      const ack = try enclave.syncNotifications({ action: "watchReminder", data: { occurrenceId: trimmed, dueMin } })
+      const by = verifiedRelayNotifySender("EnclaveNotifier", ack)
       if (by === undefined) throw new ActionRefused({ reason: "Reminder watch could not be verified." })
       try ensureAllowed(
         canWatchReminder(try notifications.get(), trimmed, dueMin, by),
         "That reminder is already being watched.",
       )
-      try enclave.syncNotifications({ action: "watchReminder", data: { occurrenceId: trimmed, dueMin } })
       try notifications.send({ type: "watchReminder", occurrenceId: trimmed, dueMin }, by)
     },
     effect markReminderAnswered(occurrenceId: string) {
       const trimmed = occurrenceId.trim()
-      const by = verifiedRelayNotifySender({ source: "TabletReporter", verifiedByEnclave: true })
+      const ack = try enclave.syncNotifications({ action: "reminderAnswered", data: { occurrenceId: trimmed } })
+      const by = verifiedRelayNotifySender("TabletReporter", ack)
       if (by === undefined) throw new ActionRefused({ reason: "Reminder answer could not be verified." })
       try ensureAllowed(
         canReminderAnswered(try notifications.get(), trimmed, by),
@@ -168,7 +173,8 @@ export function makeNotificationActions(
     },
     effect fireReminderWatch(occurrenceId: string) {
       const trimmed = occurrenceId.trim()
-      const by = verifiedRelayNotifySender({ source: "ServerClock", verifiedByEnclave: true })
+      const ack = try enclave.syncNotifications({ action: "fireReminderWatch", data: { occurrenceId: trimmed } })
+      const by = verifiedRelayNotifySender("ServerClock", ack)
       if (by === undefined) throw new ActionRefused({ reason: "Reminder watch trigger could not be verified." })
       try ensureAllowed(
         canFireReminderWatch(try notifications.get(), trimmed, by),
@@ -179,7 +185,11 @@ export function makeNotificationActions(
     effect sendVoipCallPush(eventId: string, callId: string) {
       const trimmedEvent = eventId.trim()
       const trimmedCall = callId.trim()
-      const by = verifiedRelayNotifySender({ source: "CallSignaler", verifiedByEnclave: true })
+      const ack = try enclave.syncNotifications({
+        action: "sendVoipCallPush",
+        data: { eventId: trimmedEvent, callId: trimmedCall },
+      })
+      const by = verifiedRelayNotifySender("CallSignaler", ack)
       if (by === undefined) throw new ActionRefused({ reason: "Incoming call wake could not be verified." })
       if (canStartIncomingCall(try notifications.get(), trimmedCall, by)) {
         try notifications.send({ type: "startIncomingCall", callId: trimmedCall }, by)
@@ -188,10 +198,6 @@ export function makeNotificationActions(
         canSendVoipCallPush(try notifications.get(), trimmedEvent, trimmedCall, by),
         "No active incoming call matches that wake.",
       )
-      try enclave.syncNotifications({
-        action: "sendVoipCallPush",
-        data: { eventId: trimmedEvent, callId: trimmedCall },
-      })
       const proven = try notifications.send(
         { type: "sendVoipCallPush", eventId: trimmedEvent, callId: trimmedCall },
         by,
@@ -200,10 +206,42 @@ export function makeNotificationActions(
       return proven
     },
     effect endVoipIncomingCall() {
-      const by = verifiedRelayNotifySender({ source: "CallSignaler", verifiedByEnclave: true })
+      const ack = try enclave.syncNotifications({ action: "endIncomingCall", data: {} })
+      const by = verifiedRelayNotifySender("CallSignaler", ack)
       if (by === undefined) throw new ActionRefused({ reason: "No incoming call is ringing." })
       try ensureAllowed(canEndIncomingCall(try notifications.get(), by), "No incoming call is ringing.")
       try notifications.send({ type: "endIncomingCall" }, by)
+    },
+    effect recordAlertPush(input: {
+      readonly eventId: string
+      readonly source: AlertSource
+      readonly atMin: number
+      readonly alertNumber: number
+      readonly secretDetail: string
+    }) {
+      const trimmedId = input.eventId.trim()
+      const phiSnippet: SecretPhiSnippet = Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)(input.secretDetail)
+      const ack = try enclave.syncNotifications({
+        action: "sendAlertPush",
+        data: { eventId: trimmedId, source: input.source, atMin: input.atMin, alertNumber: input.alertNumber },
+      })
+      const by = verifiedRelayNotifySender("EnclaveNotifier", ack)
+      if (by === undefined) throw new ActionRefused({ reason: "Alert push could not be verified." })
+      try ensureAllowed(
+        canSendAlertPush(try notifications.get(), trimmedId, input.source, input.atMin, input.alertNumber, by),
+        "That alert push isn't allowed.",
+      )
+      return try notifications.send(
+        {
+          type: "sendAlertPush",
+          eventId: trimmedId,
+          source: input.source,
+          atMin: input.atMin,
+          alertNumber: input.alertNumber,
+          phiSnippet,
+        },
+        by,
+      )
     },
     effect fetchUnlockedNotificationDetail() {
       const by = try requireCompanionUser()

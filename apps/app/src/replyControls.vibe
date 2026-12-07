@@ -1,10 +1,34 @@
 // spec/app/workspace.md, "Story: Open an available control from Grace's reply"
+import type { Accepted, Bound as BoundAction } from "../gen/_machine.ts"
 import { caregiverCallButtonLabel } from "@repo/platform"
 import { personOf } from "@repo/shared"
 import { sentBy } from "./actors.auth.vibe"
 import { brightnessChoice, muteChoice, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
-import { Machine as Workspaces, enabled, privateSurfaceActive, replyControlContext, replyOffer, replyOfferHeld, replyOfferVisible, type Event, type ReplyControlContext, type ReplyOffer as Binding, type ReplyScope, type Workspace } from "../gen/app__workspace.effect.vibe"
+import {
+  Machine as Workspaces,
+  addReminderAction,
+  approveRemoteHelpAction,
+  askFamilyForHelpAction,
+  askSusanForHelpAction,
+  callFamilyAction,
+  enabled,
+  morningCheckInAction,
+  placeCallAction,
+  privateSurfaceActive,
+  replyControlContext,
+  replyOffer,
+  replyOfferHeld,
+  replyOfferVisible,
+  reportHomeHazardAction,
+  stopRemoteSharingAction,
+  type Event,
+  type Rejected,
+  type ReplyControlContext,
+  type ReplyOffer as Binding,
+  type ReplyScope,
+  type Workspace,
+} from "../gen/app__workspace.effect.vibe"
 import { Machine as Setup, type GraceAccount, maySendManagedMail, mayChangeManaged } from "../gen/app__setup.effect.vibe"
 import { Machine as Notices } from "../gen/app__notices.effect.vibe"
 import { NoticeHost, Reply } from "./notices.vibe"
@@ -84,21 +108,53 @@ const settingName: Record<SettingsPage, string> = {
   RememberedSettings: "What Grace remembers", AboutSettings: "About this tablet",
 }
 
+type VisitActionInstance = {
+  readonly name: string
+  readonly does: "visit"
+  readonly as: "Person"
+  readonly irreversible: boolean
+  readonly machine: { readonly spec: "app__workspace" }
+}
+
+type VisitEvent = Extract<Event, { type: "visit" }>
+
 export type CareStep = {
   readonly title: string
   readonly surface: Surface
   readonly openSurface: boolean
   readonly available: boolean
   readonly urgent: boolean
+  readonly visitSurface?: (desk: Workspaces.Shape) => Accepted<"app__workspace", VisitEvent>!Rejected
   readonly run: (care: CarePlatform.Shape) => CarePlatformSnapshot!!
+}
+
+function makeVisitSurface(
+  bound: BoundAction<VisitActionInstance, undefined, Event, "app__workspace">,
+  destination: Surface,
+): CareStep["visitSurface"] {
+  return (desk) =>
+    dispatchAgentAction(
+      bound,
+      { type: bound.instance.does, destination },
+      sentBy(bound.instance.as),
+      (event, by) => desk.send(event, by),
+    )
 }
 
 const careActionStep = (
   surface: Surface,
   title: string,
   run: CareStep["run"],
-  options: { openSurface?: boolean; available?: boolean; urgent?: boolean } = {},
-): CareStep => ({ title, surface, run, openSurface: options.openSurface ?? true, available: options.available ?? true, urgent: options.urgent ?? false })
+  options: { openSurface?: boolean; available?: boolean; urgent?: boolean; workspaceAction?: BoundAction<VisitActionInstance, undefined, Event, "app__workspace"> } = {},
+): CareStep => ({
+  title,
+  surface,
+  run,
+  openSurface: options.openSurface ?? true,
+  available: options.available ?? true,
+  urgent: options.urgent ?? false,
+  ...(options.workspaceAction !== undefined ? { visitSurface: makeVisitSurface(options.workspaceAction, surface) } : {}),
+})
 
 const careActionKinds: ReadonlySet<string> = new Set([
   "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
@@ -143,9 +199,9 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
     ((s.wellness.checkInStatus === "CheckInIdle" || s.wellness.checkInStatus === "CheckInCompleted") && canOfferCheckIn)
   const helperName = primaryHelperNameOf(s.circle)
   return match (action) {
-    when { kind: "morningCheckIn", let mood }: careActionStep("Reminders", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn });
-    when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.sharePhase === "ShareAsked" });
-    when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.sharePhase) });
+    when { kind: "morningCheckIn", let mood }: careActionStep("Reminders", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn, workspaceAction: morningCheckInAction });
+    when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.sharePhase === "ShareAsked", workspaceAction: approveRemoteHelpAction });
+    when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.sharePhase), workspaceAction: stopRemoteSharingAction });
     when { kind: "playMusic" }: (() => {
       const requested = action.station ?? action.stationId
       const matched = requested !== undefined
@@ -165,7 +221,7 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
         "VideoCalling",
         caregiverCallButtonLabel(target?.name ?? callee),
         (care) => target ? care.placeCall(target.id) : care.snapshot(),
-        { available: target !== undefined && s.remote.phase !== "Live" },
+        { available: target !== undefined && s.remote.phase !== "Live", workspaceAction: placeCallAction },
       )
     })();
     when { kind: "callFamily", let who }: (() => {
@@ -174,26 +230,26 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
         "VideoCalling",
         caregiverCallButtonLabel(personOf(s.circle, targetId).name || who),
         (care) => care.placeCall(targetId),
-        { available: s.remote.callable.includes(targetId) && s.remote.phase !== "Live" },
+        { available: s.remote.callable.includes(targetId) && s.remote.phase !== "Live", workspaceAction: callFamilyAction },
       )
     })();
     when { kind: "reportHomeHazard", let hazard }: careActionStep(
       "Services",
       "Report home problem",
       (care) => care.reportHomeHazard(hazard, true),
-      { openSurface: false, urgent: true },
+      { openSurface: false, urgent: true, workspaceAction: reportHomeHazardAction },
     );
     when { kind: "askSusanForHelp" }: careActionStep(
       "Services",
       "Let " + helperName + " know",
       (care) => care.askSusanForHelp(true),
-      { openSurface: false, urgent: true },
+      { openSurface: false, urgent: true, workspaceAction: askSusanForHelpAction },
     );
     when { kind: "askFamilyForHelp" }: careActionStep(
       "Services",
       "Ask " + helperName + " for help",
       (care) => care.askSusanForHelp(true),
-      { openSurface: false, urgent: true },
+      { openSurface: false, urgent: true, workspaceAction: askFamilyForHelpAction },
     );
     when { kind: "addReminder", let title, let category, let timeLabel, let recurrence, let tellFamily }: careActionStep(
       "Reminders",
@@ -205,7 +261,7 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
         recurrence: recurrence ?? "Once",
         tellFamily: tellFamily ?? false,
       }),
-      { available: title.trim() !== "" },
+      { available: title.trim() !== "", workspaceAction: addReminderAction },
     );
   }
 }
@@ -437,7 +493,11 @@ export const replyControls = Layer.effect(ReplyControls, effect {
 
   effect function showCareSurface(planned: CareStep) {
     if ((try desk.get()).device.surface !== planned.surface) {
-      try desk.send({ type: "visit", destination: planned.surface }, sentBy("Person"))
+      if (planned.visitSurface !== undefined) {
+        try planned.visitSurface(desk)
+      } else {
+        try desk.send({ type: "visit", destination: planned.surface }, sentBy("Person"))
+      }
     }
   }
 

@@ -1,5 +1,6 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"
-import { createEnclaveClient, type EnclaveFetcher } from "../src/enclaveClient.vibe";
+import { onTestFinished } from "vitest";
+import { createEnclaveClient } from "../src/enclaveClient.vibe";
 
 export type FakeEnclaveRequest = {
   readonly path: string;
@@ -8,6 +9,21 @@ export type FakeEnclaveRequest = {
   readonly authorization: string | null;
 };
 
+type FetchHandler = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+let fetchDelegateInstalled = false;
+let baseFetch: typeof globalThis.fetch = globalThis.fetch;
+let activeEnclaveHandler: FetchHandler | undefined;
+
+function installEnclaveFetchDelegate() {
+  if (fetchDelegateInstalled) return;
+  fetchDelegateInstalled = true;
+  baseFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => (
+    activeEnclaveHandler !== undefined ? activeEnclaveHandler(input, init) : baseFetch(input, init)
+  );
+}
+
 export function fakeEnclave(
   answer: (request: FakeEnclaveRequest, count: number) => number | Promise<number> = () => 200,
   options: { readonly sessionToken?: string } = {},
@@ -15,17 +31,29 @@ export function fakeEnclave(
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
   const requests: FakeEnclaveRequest[] = [];
   let auditSeq = 0;
-  const fetcher: EnclaveFetcher = async (input, init) => {
+  const enclaveOrigin = "https://enclave.grace.test";
+  installEnclaveFetchDelegate();
+  const previousHandler = activeEnclaveHandler;
+  const handler: FetchHandler = async (input, init) => {
     const rawUrl = String(input instanceof Request ? input.url : input);
+    if (!rawUrl.startsWith(enclaveOrigin + "/")) {
+      return previousHandler !== undefined ? previousHandler(input, init) : baseFetch(input, init);
+    }
     const parsed = URL.parse(rawUrl);
     const path = parsed?.pathname ?? rawUrl;
-    const method = init?.method ?? "GET";
-    const body = typeof init?.body === "string"
-      ? init.body
-      : init?.body instanceof Uint8Array
-        ? new TextDecoder().decode(init.body)
-        : "";
-    const headers = new Headers(init?.headers);
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    const rawBody = init?.body ?? (input instanceof Request ? input.clone().body : null);
+    const body = typeof rawBody === "string"
+      ? rawBody
+      : rawBody instanceof Uint8Array
+        ? new TextDecoder().decode(rawBody)
+        : rawBody !== null && rawBody !== undefined
+          ? await new Response(rawBody).text()
+          : "";
+    const headers = new Headers(input instanceof Request ? input.headers : undefined);
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    }
     const authorization = headers.get("Authorization");
     const entry: FakeEnclaveRequest = { path, method, body, authorization };
     const count = requests.push(entry);
@@ -188,6 +216,12 @@ export function fakeEnclave(
     }
     return Response.json({ ok: true }, { status });
   };
+  activeEnclaveHandler = handler;
+  onTestFinished(() => {
+    if (activeEnclaveHandler === handler) {
+      activeEnclaveHandler = previousHandler;
+    }
+  });
   const token = options.sessionToken ?? "test-enclave-session-token";
-  return { requests, client: createEnclaveClient("https://enclave.grace.test", fetcher, token) };
+  return { requests, client: createEnclaveClient(enclaveOrigin, token) };
 }

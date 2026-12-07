@@ -1,4 +1,5 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import type { SecretEnclaveSessionToken } from "../gen/companion.ts";
 import type { DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
 
@@ -36,7 +37,7 @@ export type HouseholdSession =
       readonly memberId?: string;
       readonly callerId?: string;
       readonly householdId?: string;
-      readonly sessionToken?: string;
+      readonly sessionToken?: SecretEnclaveSessionToken;
     };
 
 export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";

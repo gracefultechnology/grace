@@ -4,7 +4,7 @@ import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
 import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
-import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
+import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
 import type { CarePlatformSnapshot, LiveKitConnection, RefreshCare, RunCareEffect } from "./model.vibe"
 
@@ -125,7 +125,7 @@ export effect function applyRemoteCallingPayload(
   livekitRef: Ref.Ref<LiveKitConnection | null>,
   payload: EnclavePayload | undefined,
 ): boolean!! {
-  if (!payload) return false
+  if (!isVerifiedEnclavePayload(payload)) return false
   let changed = false
   const lk = extractLiveKit(payload)
   if (lk !== null) {
@@ -278,6 +278,10 @@ export function remoteHandlers(
       }
     }, "Couldn’t start that video call right now"),
     observeSfuJoined: (who: string) => run(effect () => {
+      if (enclave.configured) {
+        const verified = try enclave.getCalling()
+        if (!isVerifiedEnclavePayload(verified)) return
+      }
       try remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer"))
       const after = try remote.state()
       try syncMediaCallState(after.phase === "Live", after.phase === "Ringing")

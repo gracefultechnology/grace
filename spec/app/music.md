@@ -225,4 +225,5 @@ pure val reachedValues = Set(true, false)
 ```quint
 import agentAction.* from "../kinds/agentAction"
 pure val playMusicAction: AgentAction = { name: "playMusic", machine: reflected, does: "play", as: senderName(Listener), irreversible: false }
+pure val pauseMusicAction: AgentAction = { name: "pauseMusic", machine: reflected, does: "pause", as: senderName(Listener), irreversible: false }
 ```

@@ -36,20 +36,32 @@ import {
   zeroize,
 } from "@repo/shared"
 import type { FactProposal } from "../../gen/app__memory.effect.vibe"
-import { Schemas as MusicSchemas, playMusicAction, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
+import { Schemas as MusicSchemas, pauseMusicAction, playMusicAction, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
 import type { Machine as SavedDetailsMachine } from "../../gen/app__savedDetails.effect.vibe"
 import { playVideoAction, type Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import type { ReminderPlugin } from "../accountPlugin.ts"
 import { sentBy } from "../actors.auth.vibe"
-import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
+import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
 import { primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
-import { maxReminderSnoozes, type NewReminderInput, type TabletReminder } from "./reminders.ts"
+import {
+  addReminderInStore,
+  deleteReminderInStore,
+  editReminderInStore,
+  markReminderDoneInStore,
+  restoreReminderInStore,
+  skipReminderInStore,
+  snoozeReminderInStore,
+  triggerReminderDueInStore,
+  type NewReminderInput,
+  type TabletReminder,
+  type TabletReminderStore,
+} from "./reminders.ts"
 
 function hasConfirmedAlert(payload: EnclavePayload | undefined): boolean {
-  if (payload === undefined) return false
+  if (!isVerifiedEnclavePayload(payload)) return false
   if (payload.confirmed === true || payload.delivery === "AlertDelivered") return true
   const alert = isObject(payload.alert) ? payload.alert : undefined
   return alert?.delivery === "AlertDelivered"
@@ -142,9 +154,13 @@ export function circleHandlers(
       }, "Couldn’t update that person’s access"),
       setCircleBenefitsAccess: (memberId: string, on: boolean) => run(effect () => {
         try circle.setBenefitsAccess(memberId, on, sharedSentBy("SeniorOwner"))
-        benefits.syncEditorAccess(on, sharedSentBy("BenefitsEnclave")) catch () => undefined
         if (enclave.configured) {
-          try enclave.postCircle({ action: "setBenefitsAccess", memberId, on })
+          const ack = try enclave.postCircle({ action: "setBenefitsAccess", memberId, on })
+          if (isVerifiedEnclavePayload(ack)) {
+            benefits.syncEditorAccess(on, sharedSentBy("BenefitsEnclave")) catch () => undefined
+          }
+        } else {
+          benefits.syncEditorAccess(on, sharedSentBy("BenefitsEnclave")) catch () => undefined
         }
       }, "Couldn’t update Benefits access"),
       setCirclePhoto: (memberId: string, hash: string) => run(effect () => {
@@ -193,6 +209,9 @@ export function circleHandlers(
         }
       }, "Couldn’t send your message for help"),
       observeSusanAlertConfirmed: (concern: AlertConcern, alertNumber: number) => run(effect () => {
+        if (!enclave.configured) return
+        const verified = try enclave.getCircle()
+        if (!isVerifiedEnclavePayload(verified)) return
         try circle.confirmSusanAlert(concern, alertNumber, sharedSentBy("PrimaryCaregiver"))
       }, "Couldn’t confirm Susan’s alert"),
       closeHomeHazard: () => run(effect () => {
@@ -250,7 +269,12 @@ export function mediaHandlers(
       try music.send({ type: "reportTitle", title }, sentBy("MusicPlayer"))
     }),
     pauseMusic: () => run(effect () => {
-      try music.send({ type: "pause" }, sentBy("Listener"))
+      try dispatchAgentAction(
+        pauseMusicAction,
+        { type: pauseMusicAction.instance.does },
+        sentBy(pauseMusicAction.instance.as),
+        (event, by) => music.send(event, by),
+      )
       videos.send({ type: "observeRadio", playing: false }, sentBy("VideoHost")) catch () => undefined
     }, "Music isn’t playing"),
     resumeMusic: () => run(effect () => {
@@ -330,7 +354,7 @@ export function mediaHandlers(
 export function benefitsAndMemoryHandlers(
   benefits: BenefitsService.Shape,
   savedDetails: SavedDetailsMachine.Shape,
-  remindersRef: Ref.Ref<readonly TabletReminder[]>,
+  reminderStoreRef: Ref.Ref<TabletReminderStore>,
   dueReminderRef: Ref.Ref<string | null>,
   enclave: EnclaveSyncClient,
   reminderPlugin: ReminderPlugin | undefined,
@@ -436,95 +460,63 @@ export function benefitsAndMemoryHandlers(
       })
     }, "Couldn’t share with family right now"),
     addTabletReminder: (input: NewReminderInput) => run(effect () => {
-      const cleanTitle = input.title.trim()
-      if (cleanTitle === "") return
-      const existing = try Ref.get(remindersRef)
-      const id = `rem-${existing.length + 1}`
-      const added: TabletReminder = {
-        id,
-        planId: `plan-${id}`,
-        title: cleanTitle,
-        category: input.category,
-        timeLabel: input.timeLabel || "9:00 am",
-        recurrence: input.recurrence,
-        days: input.recurrence === "OnDays" ? (input.days && input.days.length > 0 ? input.days : [1, 3, 5]) : [],
-        medIds: input.category === "Medicine" ? (input.medIds ?? []) : [],
-        tellFamily: input.tellFamily,
-        outcome: "Upcoming",
-        snoozes: 0,
-        snoozedUntilLabel: "",
-        doneAtLabel: "",
-        markedByCaregiver: false,
-      }
-      try Ref.set(remindersRef, [...existing, added])
-      try syncReminders({ action: "upsert", reminder: toEnclaveReminder(added) })
+      const store = try Ref.get(reminderStoreRef)
+      const result = addReminderInStore(store, input)
+      if (result === undefined) return
+      try Ref.set(reminderStoreRef, result.store)
+      try syncReminders({ action: "upsert", reminder: toEnclaveReminder(result.added) })
     }, "Couldn’t add that reminder"),
     editTabletReminder: (id: string, input: NewReminderInput) => run(effect () => {
-      const cleanTitle = input.title.trim()
-      if (cleanTitle === "") return
-      const existing = try Ref.get(remindersRef)
-      const updated = existing.map((r) => (
-        r.id === id
-          ? {
-              ...r,
-              title: cleanTitle,
-              category: input.category,
-              timeLabel: input.timeLabel || r.timeLabel,
-              recurrence: input.recurrence,
-              days: input.recurrence === "OnDays" ? (input.days && input.days.length > 0 ? input.days : r.days) : [],
-              medIds: input.category === "Medicine" ? (input.medIds ?? r.medIds) : [],
-              tellFamily: input.tellFamily,
-            }
-          : r
-      ))
-      try Ref.set(remindersRef, updated)
-      const edited = updated.find((r) => r.id === id)
-      if (edited !== undefined) {
-        try syncReminders({ action: "upsert", reminder: toEnclaveReminder(edited) })
-      }
+      const store = try Ref.get(reminderStoreRef)
+      const result = editReminderInStore(store, id, input)
+      if (result === undefined) return
+      try Ref.set(reminderStoreRef, result.store)
+      try syncReminders({ action: "upsert", reminder: toEnclaveReminder(result.edited) })
     }, "Couldn’t update that reminder"),
     markReminderDone: (id: string, doneAtLabel = "just now") => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      try Ref.set(remindersRef, current.map((r) => (r.id === id ? { ...r, outcome: "Done" as const, doneAtLabel } : r)))
+      const store = try Ref.get(reminderStoreRef)
+      const next = markReminderDoneInStore(store, id, doneAtLabel)
+      if (next === undefined) return
+      try Ref.set(reminderStoreRef, next)
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
       try syncReminders({ action: "complete", id })
     }, "Couldn’t mark that reminder done"),
     skipReminderToday: (id: string) => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      const next = current.map((r) => (r.id === id ? { ...r, outcome: "Skipped" as const } : r))
-      try Ref.set(remindersRef, next)
+      const store = try Ref.get(reminderStoreRef)
+      const result = skipReminderInStore(store, id)
+      if (result === undefined) return
+      try Ref.set(reminderStoreRef, result.store)
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      const skipped = next.find((r) => r.id === id)
-      if (skipped !== undefined) {
-        try syncReminders({ action: "upsert", reminder: toEnclaveReminder(skipped) })
-      }
+      try syncReminders({ action: "upsert", reminder: toEnclaveReminder(result.skipped) })
     }, "Couldn’t skip that reminder"),
     snoozeReminderLater: (id: string, untilLabel = "in 15 min") => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      try Ref.set(remindersRef, current.map((r) => (
-        r.id === id && r.snoozes < maxReminderSnoozes
-          ? { ...r, outcome: "Snoozed" as const, snoozes: r.snoozes + 1, snoozedUntilLabel: untilLabel }
-          : r
-      )))
+      const store = try Ref.get(reminderStoreRef)
+      const next = snoozeReminderInStore(store, id, untilLabel)
+      if (next === undefined) return
+      try Ref.set(reminderStoreRef, next)
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
       try syncReminders({ action: "snooze", id, snoozedUntilIso: untilLabel })
     }, "Couldn’t snooze that reminder"),
     deleteTabletReminder: (id: string) => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      try Ref.set(remindersRef, current.filter((r) => r.id !== id))
+      const store = try Ref.get(reminderStoreRef)
+      const next = deleteReminderInStore(store, id)
+      if (next === undefined) return
+      try Ref.set(reminderStoreRef, next)
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
       try syncReminders({ action: "remove", id })
     }, "Couldn’t delete that reminder"),
     restoreTabletReminder: (reminder: TabletReminder) => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      if (current.some((r) => r.id === reminder.id)) return
-      try Ref.set(remindersRef, [...current, reminder])
+      const store = try Ref.get(reminderStoreRef)
+      const next = restoreReminderInStore(store, reminder)
+      if (next === undefined || next === store) return
+      try Ref.set(reminderStoreRef, next)
       try syncReminders({ action: "upsert", reminder: toEnclaveReminder(reminder) })
     }, "Couldn’t restore that reminder"),
     triggerReminderDue: (id: string) => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      if (!current.some((r) => r.id === id)) return
-      try Ref.set(remindersRef, current.map((r) => (r.id === id ? { ...r, outcome: "Reminded" as const } : r)))
+      const store = try Ref.get(reminderStoreRef)
+      const result = triggerReminderDueInStore(store, id)
+      if (!result.triggered) return
+      try Ref.set(reminderStoreRef, result.store)
       try Ref.set(dueReminderRef, id)
     }),
     dismissDueReminderSheet: () => run(effect () => {
@@ -783,7 +775,7 @@ function medAndHomeServiceHandlers(
         })
         const observedCopay = readNumber(response, "observedCopay")
         const confirmationRef = readString(response, "confirmationRef")
-        if (observedCopay !== undefined && confirmationRef !== undefined) {
+        if (isVerifiedEnclavePayload(response) && observedCopay !== undefined && confirmationRef !== undefined) {
           medications.reportPharmacyResponse({
             householdId,
             medId,
@@ -795,6 +787,9 @@ function medAndHomeServiceHandlers(
       }
     }, "Couldn’t request that medicine refill"),
     observePharmacyResponse: (medId: string, observedCopay: number, confirmationRef: string) => run(effect () => {
+      if (!enclave.configured) return
+      const verified = try enclave.getConcierge("medications")
+      if (!isVerifiedEnclavePayload(verified)) return
       const householdId = try Ref.get(householdIdRef)
       try medications.reportPharmacyResponse({
         householdId,
@@ -870,8 +865,8 @@ function medAndHomeServiceHandlers(
         if (!isTrusted) {
           try homeServices.searchGooglePlaces({ jobId: req.jobId, categoryQuery: req.category })
         }
-        if (enclave.configured) {
-          const quoteObj = isObject(quoteResponse?.quote) ? quoteResponse.quote : undefined
+        if (enclave.configured && isVerifiedEnclavePayload(quoteResponse)) {
+          const quoteObj = isObject(quoteResponse.quote) ? quoteResponse.quote : undefined
           const quotedPro = readString(quoteObj, "proId")
           const quotedCents = readNumber(quoteObj, "priceCents")
           if (quotedPro !== undefined && quotedCents !== undefined) {
@@ -911,6 +906,9 @@ function medAndHomeServiceHandlers(
       readonly priceHiCents: number
       readonly slot: number
     }) => run(effect () => {
+      if (!enclave.configured) return
+      const verified = try enclave.getConcierge("home-services")
+      if (!isVerifiedEnclavePayload(verified)) return
       try homeServices.recordVendorQuote({
         ...req,
         by: conciergeSentBy("ConciergeAgent"),

@@ -21,6 +21,7 @@ import {
   type CompanionBenefitsState,
   type LiveKitConnection,
 } from "./companionTypes.ts"
+import { mintEnclaveAck, type EnclaveAck } from "./enclaveAck.ts"
 import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 import {
   CallingResponseSchema,
@@ -108,6 +109,7 @@ export interface EnclaveDigestSnapshot {
   readonly online: boolean
   readonly batteryPct: number
   readonly data: Readonly<Record<string, unknown>>
+  readonly enclaveAck: EnclaveAck
 }
 
 export interface EnclaveCalendarSnapshot {
@@ -120,6 +122,12 @@ export interface EnclaveCallingSnapshot {
   readonly householdId: string
   readonly state: unknown
   readonly livekit?: LiveKitConnection
+  readonly enclaveAck: EnclaveAck
+}
+
+export interface EnclaveDocumentsSnapshot {
+  readonly items: readonly EnclaveDocumentSnapshotItem[]
+  readonly enclaveAck: EnclaveAck
 }
 
 export interface EnclaveDocumentSnapshotItem {
@@ -358,19 +366,19 @@ export service EnclaveClient {
   fetchAuditChainDetails(): EnclaveAuditChainSnapshot!EnclaveRequestError
   changeCarePlan(targetPlan: CarePlanMode): void!EnclaveRequestError
   fetchCircle(): EnclaveCircleSnapshot!EnclaveRequestError
-  syncCircleAction(payload: EnclaveCircleActionPayload): void!EnclaveRequestError
+  syncCircleAction(payload: EnclaveCircleActionPayload): EnclaveAck!EnclaveRequestError
   lookupInvite(code: string): EnclaveInvitePayload!EnclaveRequestError
-  syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload): EnclaveAck!EnclaveRequestError
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
   fetchCalendar(): EnclaveCalendarSnapshot!EnclaveRequestError
-  syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload): EnclaveAck!EnclaveRequestError
   fetchCalling(): EnclaveCallingSnapshot!EnclaveRequestError
   syncCalling(payload: EnclaveCallingActionPayload): EnclaveCallingSnapshot!EnclaveRequestError
-  fetchDocuments(): readonly EnclaveDocumentSnapshotItem[]!EnclaveRequestError
+  fetchDocuments(): EnclaveDocumentsSnapshot!EnclaveRequestError
   syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload): void!EnclaveRequestError
   fetchBenefits(): EnclaveBenefitsSummary!EnclaveRequestError
   syncBenefits(payload: EnclaveBenefitsActionPayload): void!EnclaveRequestError
-  syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): EnclaveAck!EnclaveRequestError
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
   syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
@@ -382,10 +390,6 @@ export service EnclaveClient {
   fetchB2bQuestionnaire(): EnclaveComplianceQuestionnaire!EnclaveRequestError
   fetchConciergeVoice(): Readonly<Record<string, unknown>>!EnclaveRequestError
   syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
-  simulateCarrierInbound(payload: {
-    readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
-    readonly householdId?: string
-  }): Readonly<Record<string, unknown>>!EnclaveRequestError
   fetchHumanDesk(): Readonly<Record<string, unknown>>!EnclaveRequestError
   syncHumanDesk(payload: EnclaveHumanDeskActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
   shredHousehold(confirmHouseholdId?: string): Readonly<Record<string, unknown>>!EnclaveRequestError
@@ -401,12 +405,7 @@ function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
   return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
 }
 
-function configuredCarrierWebhookSecret(): string {
-  const raw = (import.meta.env as Record<string, unknown>).VITE_CARRIER_WEBHOOK_SECRET
-  return typeof raw === "string" ? raw.trim() : ""
-}
-
-export type EnclaveSessionTokenSource = SecretEnclaveSessionToken | (() => string | undefined)
+export type EnclaveSessionTokenSource = SecretEnclaveSessionToken | (() => SecretEnclaveSessionToken | undefined)
 
 type ParsedOrigin =
   | { readonly kind: "unconfigured" }
@@ -449,7 +448,6 @@ const ROUTE_PATHS = {
   billPay: "/api/product/enclave/concierge/bill-pay",
   medications: "/api/product/enclave/concierge/medications",
   conciergeVoice: "/api/product/enclave/concierge/voice",
-  conciergeVoiceCarrier: "/api/product/enclave/concierge/voice/carrier",
   humanDesk: "/api/product/enclave/concierge/human-desk",
   b2bQuestionnaire: "/api/product/enclave/compliance/b2b-questionnaire",
 } as const
@@ -482,7 +480,6 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.medications },
   { method: "GET", path: ROUTE_PATHS.conciergeVoice },
   { method: "POST", path: ROUTE_PATHS.conciergeVoice },
-  { method: "POST", path: ROUTE_PATHS.conciergeVoiceCarrier },
   { method: "GET", path: ROUTE_PATHS.humanDesk },
   { method: "POST", path: ROUTE_PATHS.humanDesk },
   { method: "GET", path: ROUTE_PATHS.b2bQuestionnaire },
@@ -521,7 +518,6 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     fetchB2bQuestionnaire: () => reject(ROUTE_PATHS.b2bQuestionnaire),
     fetchConciergeVoice: () => reject(ROUTE_PATHS.conciergeVoice),
     syncConciergeVoice: () => reject(ROUTE_PATHS.conciergeVoice),
-    simulateCarrierInbound: () => reject(ROUTE_PATHS.conciergeVoiceCarrier),
     fetchHumanDesk: () => reject(ROUTE_PATHS.humanDesk),
     syncHumanDesk: () => reject(ROUTE_PATHS.humanDesk),
     shredHousehold: () => reject(ROUTE_PATHS.privacyShred),
@@ -617,7 +613,7 @@ function makeSyncBody(
 function resolveSessionToken(source: EnclaveSessionTokenSource | undefined): SecretEnclaveSessionToken | undefined {
   if (source === undefined) return configuredSessionToken()
   if (typeof source === "function") {
-    return parseEnclaveSessionToken(source()) ?? configuredSessionToken()
+    return source() ?? configuredSessionToken()
   }
   return source
 }
@@ -710,7 +706,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           return {
             records: decoded.records,
             verified: decoded.verification?.ok ?? true,
-            retentionMinDays: decoded.retentionMinDays ?? 2190,
+            retentionMinDays: decoded.retentionMinDays ?? 2192,
             headHashHex: decoded.verification?.headHashHex ?? decoded.records.at(-1)?.entryHashHex ?? "",
           }
         },
@@ -727,6 +723,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
         },
         effect syncCircleAction(payload: EnclaveCircleActionPayload) {
           try postJson(ROUTE_PATHS.circle, payload)
+          return mintEnclaveAck(ROUTE_PATHS.circle)
         },
         effect lookupInvite(code: string) {
           const endpoint = `${ROUTE_PATHS.pairingInvite}?code=${encodeURIComponent(code)}`
@@ -769,8 +766,8 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
           const response = try postJson(ROUTE_PATHS.pairing, body)
           const raw = response.json catch effect () => ({})
-          const parsed = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(raw)
-          if (Option.isNone(parsed)) return
+          Schema.decodeUnknownOption(CompanionSyncResponseSchema)(raw)
+          return mintEnclaveAck(ROUTE_PATHS.pairing)
         },
         effect fetchDigest() {
           const endpoint = ROUTE_PATHS.digest
@@ -787,6 +784,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
             online: typeof data.online === "boolean" ? data.online : true,
             batteryPct: typeof data.batteryPct === "number" ? data.batteryPct : 100,
             data,
+            enclaveAck: mintEnclaveAck(endpoint),
           }
         },
         effect fetchCalendar() {
@@ -805,6 +803,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
         effect syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload) {
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
           try postJson(ROUTE_PATHS.calendar, body)
+          return mintEnclaveAck(ROUTE_PATHS.calendar)
         },
         effect fetchCalling() {
           const endpoint = ROUTE_PATHS.calling
@@ -817,6 +816,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
             householdId: parsed.householdId ?? "",
             state: parsed.state,
             ...(parsed.livekit !== undefined ? { livekit: parsed.livekit } : {}),
+            enclaveAck: mintEnclaveAck(endpoint),
           }
         },
         effect syncCalling(payload: EnclaveCallingActionPayload) {
@@ -824,13 +824,15 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const response = try postJson(endpoint, payload)
           const raw = response.json catch effect () => ({})
           const parsed = Schema.decodeUnknownOption(CallingResponseSchema)(raw)
+          const enclaveAck = mintEnclaveAck(endpoint)
           if (Option.isNone(parsed)) {
-            return { householdId: "", state: undefined }
+            return { householdId: "", state: undefined, enclaveAck }
           }
           return {
             householdId: parsed.value.householdId ?? "",
             state: parsed.value.state,
             ...(parsed.value.livekit !== undefined ? { livekit: parsed.value.livekit } : {}),
+            enclaveAck,
           }
         },
   }
@@ -846,13 +848,16 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const parsed = Schema.decodeUnknownEffect(EnclaveDocumentsGetSchema)(raw) catch effect () => {
             throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected documents payload" })
           }
-          return parsed.documents.map((doc) => ({
-            documentId: doc.documentId,
-            visibilityScope: doc.visibilityScope ?? "SeniorAndCaregiver",
-            quarantineStatus: doc.quarantineStatus ?? "ExtractedUnverified",
-            agentContextAllowed: doc.agentContextAllowed ?? false,
-            externalCallShareable: doc.externalCallShareable ?? false,
-          }))
+          return {
+            items: parsed.documents.map((doc) => ({
+              documentId: doc.documentId,
+              visibilityScope: doc.visibilityScope ?? "SeniorAndCaregiver",
+              quarantineStatus: doc.quarantineStatus ?? "ExtractedUnverified",
+              agentContextAllowed: doc.agentContextAllowed ?? false,
+              externalCallShareable: doc.externalCallShareable ?? false,
+            })),
+            enclaveAck: mintEnclaveAck(endpoint),
+          }
         },
         effect syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload) {
           if ("action" in payload) {
@@ -884,6 +889,7 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
         effect syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload) {
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
           try postJson(ROUTE_PATHS.notifications, body)
+          return mintEnclaveAck(ROUTE_PATHS.notifications)
         },
         effect registerPushToken(payload: EnclavePushTokenPayload) {
           const wirePlatform =
@@ -945,7 +951,7 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             product: typeof raw.product === "string" ? raw.product : "Grace Caregiver Platform",
             nonSamd: typeof raw.nonSamd === "boolean" ? raw.nonSamd : true,
             zoneMode: typeof raw.zoneMode === "string" ? raw.zoneMode : "two-zone-hipaa",
-            wormRetentionDays: typeof raw.wormRetentionDays === "number" ? raw.wormRetentionDays : 2190,
+            wormRetentionDays: typeof raw.wormRetentionDays === "number" ? raw.wormRetentionDays : 2192,
             items: rawItems.map((entry, idx) => {
               const rec = asRecord(entry)
               return {
@@ -965,26 +971,6 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const endpoint = ROUTE_PATHS.conciergeVoice
           const response = try postJson(endpoint, payload)
           return asRecord(try readJson(endpoint, response, "concierge voice"))
-        },
-        effect simulateCarrierInbound(payload: {
-          readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
-          readonly householdId?: string
-        }) {
-          const endpoint = ROUTE_PATHS.conciergeVoiceCarrier
-          let request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}${endpoint}`), {
-            action: "inbound",
-            inboundKind: payload.inboundKind,
-          })
-          const carrierSecret = configuredCarrierWebhookSecret()
-          if (carrierSecret !== "") {
-            request = HttpClientRequest.setHeader(request, "x-grace-carrier-secret", carrierSecret)
-          }
-          const householdId = payload.householdId?.trim() ?? ""
-          if (householdId !== "") {
-            request = HttpClientRequest.setHeader(request, "x-grace-household-id", householdId)
-          }
-          const response = try execute(endpoint, request, false)
-          return asRecord(try readJson(endpoint, response, "carrier inbound"))
         },
         effect fetchHumanDesk() {
           const endpoint = ROUTE_PATHS.humanDesk

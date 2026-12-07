@@ -1,7 +1,7 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Calling, photo and notification permission bridge calls are declared as checked NativeCall instances"; spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"; spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import {
   MOBILE_FLOOR_ARGON2_PROFILE,
   bytesToHex,
@@ -12,8 +12,10 @@ import {
   type CryptoBackend,
   type NativeCryptoDelegate,
 } from "@repo/shared";
+import { vaultDeriveArgon2Key } from "../gen/companion__vaultManager.effect.vibe";
 import type { AttestationStatus } from "../gen/companion__vaultManager.ts";
 import { ALL_HOUSEHOLD_AREAS, type HouseholdSession } from "./companionTypes.ts";
+import { invokeNativeCall } from "./kinds/nativeBridge.vibe";
 
 export type ActiveViewerMode = "ViewOnly" | "CoPilotPointer" | "ActiveTakeover";
 
@@ -74,14 +76,6 @@ export interface GraceAlertsPlugin {
   }>;
 }
 
-export interface GraceScannerPlugin {
-  readonly capturePhoto: (options?: { readonly source?: "camera" | "library" }) => Promise<{
-    readonly photoHash: string;
-    readonly mimeType: string;
-    readonly label?: string;
-  }>;
-}
-
 export interface CompanionCameraBridge {
   readonly getPhoto: () => Promise<{ readonly photoRef: string }>;
 }
@@ -91,7 +85,6 @@ export interface CompanionNativeBridge {
   readonly vault: GraceVaultPlugin;
   readonly alerts: GraceAlertsPlugin;
   readonly camera: CompanionCameraBridge;
-  readonly scanner?: GraceScannerPlugin;
 }
 
 export class NativePluginUnavailable extends Error {
@@ -205,7 +198,6 @@ const registeredPlugins = {
   rtc: registerPlugin<NativeGraceRtcPlugin>("GraceRtc"),
   vault: registerPlugin<GraceVaultPlugin>("GraceVault"),
   alerts: registerPlugin<GraceAlertsPlugin>("GraceAlerts"),
-  scanner: registerPlugin<GraceScannerPlugin>("GraceScanner"),
 };
 
 function createNativeSplitCallBridge(
@@ -241,16 +233,11 @@ export function createCompanionNativeBridge(native = Capacitor.isNativePlatform(
     native && Capacitor.isPluginAvailable("GraceAlerts")
       ? registeredPlugins.alerts
       : createBrowserGraceAlertsPlugin();
-  const scanner =
-    native && Capacitor.isPluginAvailable("GraceScanner")
-      ? registeredPlugins.scanner
-      : unavailable("GraceScanner", registeredPlugins.scanner);
   return {
     call,
     vault,
     alerts,
     camera: createCompanionCameraBridge(native),
-    scanner,
   };
 }
 
@@ -262,13 +249,25 @@ function makeVaultCryptoDelegate(bridge: CompanionNativeBridge): NativeCryptoDel
       profile: Argon2Profile = MOBILE_FLOOR_ARGON2_PROFILE,
     ): Promise<Uint8Array> {
       const passBytes = typeof passphrase === "string" ? utf8ToBytes(passphrase) : passphrase;
-      const { keyHex } = await bridge.vault.deriveArgon2Key({
-        passphraseHex: bytesToHex(passBytes),
-        nonceHex: bytesToHex(nonce),
-        memory: profile.memory,
-        passes: profile.passes,
-        parallelism: profile.parallelism,
-      });
+      const { keyHex } = await Effect.runPromise(
+        invokeNativeCall(vaultDeriveArgon2Key, () =>
+          bridge.vault.deriveArgon2Key({
+            passphraseHex: bytesToHex(passBytes),
+            nonceHex: bytesToHex(nonce),
+            memory: profile.memory,
+            passes: profile.passes,
+            parallelism: profile.parallelism,
+          }),
+        ).pipe(
+          Effect.catchTag("NativeCallError", (err) =>
+            Effect.fail(
+              err.reason === "This isn't available on this device."
+                ? new NativePluginUnavailable(err.plugin)
+                : new Error(err.reason),
+            ),
+          ),
+        ),
+      );
       return hexToBytes(keyHex);
     },
   };
@@ -290,7 +289,6 @@ const PersistedSessionSchema = Schema.Struct({
   memberId: Schema.optionalKey(Schema.String),
   callerId: Schema.optionalKey(Schema.String),
   householdId: Schema.optionalKey(Schema.String),
-  sessionToken: Schema.optionalKey(Schema.String),
 });
 
 /** @throws {never} */
@@ -308,7 +306,6 @@ export function loadPersistedSession(): HouseholdSession {
       ...(v.memberId !== undefined ? { memberId: v.memberId } : {}),
       ...(v.callerId !== undefined ? { callerId: v.callerId } : {}),
       ...(v.householdId !== undefined ? { householdId: v.householdId } : {}),
-      ...(v.sessionToken !== undefined ? { sessionToken: v.sessionToken } : {}),
     };
   } catch {
     return { kind: "NotConnected" };
@@ -323,7 +320,15 @@ export function persistSession(session: HouseholdSession): void {
       globalThis.localStorage.removeItem(SESSION_STORAGE_KEY);
       return;
     }
-    globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    const persisted = {
+      kind: "Connected" as const,
+      role: session.role,
+      areas: session.areas,
+      ...(session.memberId !== undefined ? { memberId: session.memberId } : {}),
+      ...(session.callerId !== undefined ? { callerId: session.callerId } : {}),
+      ...(session.householdId !== undefined ? { householdId: session.householdId } : {}),
+    };
+    globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(persisted));
   } catch {
     return;
   }

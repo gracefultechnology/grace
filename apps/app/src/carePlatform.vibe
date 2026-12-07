@@ -75,7 +75,7 @@ import {
   resolveCircleMemberId,
 } from "./care/model.vibe"
 import { type ConciergeDispatchContext, tabletConciergeProviders } from "./care/providers.vibe"
-import type { NewReminderInput, TabletReminder } from "./care/reminders.ts"
+import { createTabletReminderStore, listTabletReminders, type NewReminderInput, type TabletReminder, type TabletReminderStore } from "./care/reminders.ts"
 import { type RemoteHelpRequest, applyRemoteCallingPayload, remoteHandlers, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
 import { wellnessHandlers } from "./care/wellness.vibe"
 import { createEnclaveClient, type EnclaveSyncClient } from "./enclaveClient.vibe"
@@ -323,7 +323,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly deviceHardening: DeviceHardeningService.Shape
   readonly householdIdRef: Ref.Ref<string>
   readonly livekitRef: Ref.Ref<LiveKitConnection | null>
-  readonly remindersRef: Ref.Ref<readonly TabletReminder[]>
+  readonly reminderStoreRef: Ref.Ref<TabletReminderStore>
   readonly morningMood: Ref.Ref<string | null>
   readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
   readonly syncCircleToCalling: () => void!!
@@ -341,7 +341,7 @@ effect function hydrateCareFromEnclave(input: {
     deviceHardening,
     householdIdRef,
     livekitRef,
-    remindersRef,
+    reminderStoreRef,
     morningMood,
     clipsMetaRef,
     syncCircleToCalling,
@@ -396,8 +396,8 @@ effect function hydrateCareFromEnclave(input: {
 
   const remindersPayload = try hydrateRead("reminders", enclave.getReminders())
   if (remindersPayload !== undefined && Array.isArray(remindersPayload.reminders)) {
-    const existing = try Ref.get(remindersRef)
-    if (existing.length === 0) {
+    const existingStore = try Ref.get(reminderStoreRef)
+    if (listTabletReminders(existingStore).length === 0) {
       const hydrated: TabletReminder[] = []
       for (const item of remindersPayload.reminders) {
         if (!isObject(item) || typeof item.id !== "string" || typeof item.title !== "string") continue
@@ -440,7 +440,7 @@ effect function hydrateCareFromEnclave(input: {
           markedByCaregiver: item.markedByCaregiver === true,
         })
       }
-      if (hydrated.length > 0) try Ref.set(remindersRef, hydrated)
+      if (hydrated.length > 0) try Ref.set(reminderStoreRef, createTabletReminderStore(hydrated))
     }
   }
 
@@ -524,7 +524,7 @@ const carePlatformFromServices = (
     const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>(boundary.stationUrls ?? {})
     const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
     const rideDraftRef = try Ref.make<RideBookingDraft | null>(null)
-    const remindersRef = try Ref.make<readonly TabletReminder[]>(boundary.reminders ?? [])
+    const reminderStoreRef = try Ref.make<TabletReminderStore>(createTabletReminderStore(boundary.reminders ?? []))
     const dueReminderRef = try Ref.make<string | null>(null)
     const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
     const morningMood = try Ref.make<string | null>(null)
@@ -533,7 +533,7 @@ const carePlatformFromServices = (
     const syncErrorRef = try Ref.make<string | null>(null)
     const scope = try Scope.Scope
     const gate = try Semaphore.make(1)
-    const enclave = boundary.enclave ?? createEnclaveClient(undefined, undefined, boundary.sessionToken)
+    const enclave = boundary.enclave ?? createEnclaveClient(undefined, boundary.sessionToken)
     if (boundary.sessionToken !== undefined) enclave.setSessionToken(boundary.sessionToken)
 
     if (boundary.benefits === undefined) {
@@ -555,7 +555,7 @@ const carePlatformFromServices = (
       deliveries: grocery.state(),
       medicines: medications.state(),
       services: homeServices.state(),
-      reminders: Ref.get(remindersRef),
+      reminders: Effect.map(Ref.get(reminderStoreRef), listTabletReminders),
       dueReminderId: Ref.get(dueReminderRef),
       nonSamd: nonSamd.state(),
       wellness: wellness.state(),
@@ -623,7 +623,7 @@ const carePlatformFromServices = (
           deviceHardening,
           householdIdRef,
           livekitRef,
-          remindersRef,
+          reminderStoreRef,
           morningMood,
           clipsMetaRef,
           syncCircleToCalling: circleDomain.syncCircleToCalling,
@@ -641,7 +641,7 @@ const carePlatformFromServices = (
       ...wellnessHandlers(wellness, nonSamd, morningMood, enclave, run),
       ...circleDomain.handlers,
       ...mediaHandlers(music, videos, enclave, run),
-      ...benefitsAndMemoryHandlers(benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run),
+      ...benefitsAndMemoryHandlers(benefits, savedDetails, reminderStoreRef, dueReminderRef, enclave, reminderPlugin, run),
       ...conciergeHandlers(circle, rides, grocery, medications, homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
     }
   },
@@ -652,7 +652,7 @@ export const carePlatform = (
   boundary: CareBoundary = {},
   reminderPlugin: ReminderPlugin | undefined = undefined,
 ) => {
-  const enclave = boundary.enclave ?? createEnclaveClient(undefined, undefined, boundary.sessionToken)
+  const enclave = boundary.enclave ?? createEnclaveClient(undefined, boundary.sessionToken)
   const dispatchContext: ConciergeDispatchContext = {}
   const baseDeps = Layer.mergeAll(
     nonSamdGuardrailLive(),

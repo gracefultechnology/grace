@@ -29,6 +29,7 @@ import {
   type CompanionOptions,
 } from "../src/companion.vibe";
 import { NOT_CONNECTED } from "../src/companionTypes.ts";
+import { mintEnclaveAck } from "../src/enclaveAck.ts";
 import { EnclaveClient, type EnclaveAuditChainRecord } from "../src/enclaveClient.vibe";
 import { createCompanionCryptoBackend, createCompanionNativeBridge } from "../src/nativePlugins.ts";
 import { primeCompanion } from "../src/useCompanion.ts";
@@ -54,12 +55,12 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
     Effect.succeed({
       records: EIGHT_AUDIT_RECORDS,
       verified: true,
-      retentionMinDays: 2190,
+      retentionMinDays: 2192,
       headHashHex: "hash8",
     }),
   changeCarePlan: () => Effect.void,
   fetchCircle: () => Effect.succeed({ householdId: "household-1", carePlan: "Independent", members: [] }),
-  syncCircleAction: () => Effect.void,
+  syncCircleAction: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/circle")),
   lookupInvite: (code) =>
     Effect.succeed({
       code,
@@ -78,7 +79,7 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
         alerts: true,
       }),
     }),
-  syncPairing: () => Effect.void,
+  syncPairing: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/pairing")),
   fetchDigest: () =>
     Effect.succeed({
       householdId: "household-1",
@@ -87,17 +88,24 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
       online: true,
       batteryPct: 88,
       data: {},
+      enclaveAck: mintEnclaveAck("/api/product/enclave/companion/digest"),
     }),
   fetchCalendar: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
-  syncCalendar: () => Effect.void,
-  fetchCalling: () => Effect.succeed({ householdId: "household-1", state: undefined }),
+  syncCalendar: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/calendar")),
+  fetchCalling: () =>
+    Effect.succeed({
+      householdId: "household-1",
+      state: undefined,
+      enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
+    }),
   syncCalling: () =>
     Effect.succeed({
       householdId: "household-1",
       state: undefined,
       livekit: { url: "wss://livekit.grace.example", roomName: "room-margaret", token: "lk-test-tok" },
+      enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
     }),
-  fetchDocuments: () => Effect.succeed([]),
+  fetchDocuments: () => Effect.succeed({ items: [], enclaveAck: mintEnclaveAck("/api/product/enclave/documents") }),
   syncDocumentSwitches: () => Effect.void,
   fetchBenefits: () =>
     Effect.succeed({
@@ -108,7 +116,7 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
       programs: [{ id: "liheap", name: "LIHEAP Heating Help", status: "Preparing" }],
     }),
   syncBenefits: () => Effect.void,
-  syncNotifications: () => Effect.void,
+  syncNotifications: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/notifications")),
   registerPushToken: () => Effect.void,
   syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
   syncRide: () => Effect.void,
@@ -123,12 +131,11 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
       product: "Grace Caregiver Platform",
       nonSamd: true,
       zoneMode: "two-zone-hipaa",
-      wormRetentionDays: 2190,
+      wormRetentionDays: 2192,
       items: [{ id: "Q-1", question: "Does Grace diagnose conditions?", answer: "No. Strict Non-SaMD guardrails enforced." }],
     }),
   fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
   syncConciergeVoice: () => Effect.succeed({ ok: true }),
-  simulateCarrierInbound: () => Effect.succeed({ ok: true, rejected: true, coldInboundRejected: 1 }),
   fetchHumanDesk: () => Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
   syncHumanDesk: () => Effect.succeed({ ok: true }),
   shredHousehold: () => Effect.succeed({ hdekStatus: "HdekDestroyed", wormAuditPreserved: true }),
@@ -642,15 +649,13 @@ it("Concierge operator console mounts only at /concierge with 4 panels", async (
 
   await page.getByRole("button", { name: "1. Lease DID" }).click();
   await page.getByRole("button", { name: "2. 3s FCC" }).click();
-  await page.getByRole("button", { name: "Sim Cold Inbound" }).click();
-  await expect.element(page.getByText("Cold Inbound Rejected: 1")).toBeVisible();
 
   await page.getByRole("button", { name: "Verify FIDO2 + VDI" }).click();
   await page.getByRole("button", { name: "Test Vault → DENY" }).first().click();
   await expect.element(page.getByText("Vault Denies: 1")).toBeVisible();
 
   await page.getByRole("button", { name: "Verify Chain" }).click();
-  await expect.element(page.getByText("Hash Chain Verified · 2190d WORM · 0 Secrets")).toBeVisible();
+  await expect.element(page.getByText("Hash Chain Verified · 2192d WORM · 0 Secrets")).toBeVisible();
 
   await page.getByRole("button", { name: "Execute H-DEK Crypto-Shred" }).click();
   await page.getByRole("button", { name: "Confirm Destroy H-DEK" }).click();

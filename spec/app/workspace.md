@@ -671,7 +671,7 @@ the same way, so a secret is never removed in silence.
 type PrivateTurn = WithheldDraft({ revision: int }) | WithheldSpeech({ token: int })
 pure val privateTurnValues = Set(WithheldDraft({ revision: 1 }), WithheldDraft({ revision: 0 }),
   WithheldSpeech({ token: 1 }), WithheldSpeech({ token: 0 }))
-pure val privateReplyValues = Set("Please say it again without it. In an emergency call 911.", "")
+pure val privateReplyValues = Set("Please say it again without it.", "")
 pure def privateAnswer(privateReply: str, w: Workspace): I::Interaction =
   I::Respond({ token: w.assistant.conversation.generation, text: privateReply, isQuestion: false, answers: List(),
     audible: R::audible(w.preferences.session) })
@@ -723,7 +723,7 @@ pure val eval_witness_canSubmitPrivate = (
   ("openGrace", Person),
   ("interact", I::TypeIntoChat, Person),
   ("interact", I::EditDraft({ text: "Hello" }), Person),
-  ("submitPrivate", WithheldDraft({ revision: 1 }), "Please say it again without it. In an emergency call 911.", Person)
+  ("submitPrivate", WithheldDraft({ revision: 1 }), "Please say it again without it.", Person)
 )
 pure val eval_witness_canAnswerPrivate = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
@@ -732,7 +732,7 @@ pure val eval_witness_canAnswerPrivate = (
   ("interact", I::TypeIntoChat, Person),
   ("interact", I::EditDraft({ text: "Hello" }), Person),
   ("interact", I::SendDraft({ revision: 1 }), Person),
-  ("answerPrivate", 2, "Please say it again without it. In an emergency call 911.", Host)
+  ("answerPrivate", 2, "Please say it again without it.", Host)
 )
 ```
 
@@ -3702,4 +3702,13 @@ pure val confirmCommitmentAction: AgentAction = { name: "confirmCommitment", mac
 pure val declineCommitmentAction: AgentAction = { name: "declineCommitment", machine: reflected, does: "abandonTask", as: senderName(Person), irreversible: false }
 pure val publishGuidanceAction: AgentAction = { name: "publishGuidance", machine: reflected, does: "publishGuidance", as: senderName(Host), irreversible: false }
 pure val offerReadReviewAction: AgentAction = { name: "offerReadReview", machine: reflected, does: "offerReadReview", as: senderName(Host), irreversible: false }
+pure val morningCheckInAction: AgentAction = { name: "morningCheckIn", machine: reflected, does: "visit", as: senderName(Person), irreversible: false }
+pure val approveRemoteHelpAction: AgentAction = { name: "approveRemoteHelp", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
+pure val stopRemoteSharingAction: AgentAction = { name: "stopRemoteSharing", machine: reflected, does: "visit", as: senderName(Person), irreversible: false }
+pure val placeCallAction: AgentAction = { name: "placeCall", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
+pure val callFamilyAction: AgentAction = { name: "callFamily", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
+pure val reportHomeHazardAction: AgentAction = { name: "reportHomeHazard", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
+pure val askSusanForHelpAction: AgentAction = { name: "askSusanForHelp", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
+pure val askFamilyForHelpAction: AgentAction = { name: "askFamilyForHelp", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
+pure val addReminderAction: AgentAction = { name: "addReminder", machine: reflected, does: "visit", as: senderName(Person), irreversible: false }
 ```

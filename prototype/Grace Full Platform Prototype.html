@@ -855,37 +855,6 @@ function startRemoteRequest(mode) {
   render();
 }
 
-function triggerSos(source = "Tablet SOS Rail") {
-  clearInterval(timers.emergency);
-  S.emergency.phase = "Countdown";
-  S.emergency.countdownSec = 10;
-  appendAudit("SeniorOwner", "Emergency", `SOS triggered via ${source} (10s cancelable countdown)`);
-  setPushPreview("EmergencyCritical", "Grace Urgent · Emergency alert requires immediate attention");
-  timers.emergency = setInterval(() => {
-    if (S.emergency.phase !== "Countdown") { clearInterval(timers.emergency); return; }
-    S.emergency.countdownSec -= 1;
-    if (S.emergency.countdownSec <= 0) {
-      activateEmergencyNow();
-    } else {
-      render();
-    }
-  }, 1000);
-  render();
-}
-
-function activateEmergencyNow() {
-  clearInterval(timers.emergency);
-  S.emergency.phase = "Active";
-  S.emergency.countdownSec = 0;
-  S.emergency.breakGlassActive = true;
-  S.emergency.breakGlassMinutesLeft = 15;
-  const baaNote = S.emergency.noonlightBaaExecuted ? "Tier 1 Noonlight dispatch + BAA medical profile sent" : "Tier 1 Noonlight minimal dispatch ONLY (medical profile withheld — no BAA)";
-  appendAudit("DeviceHost", "Emergency", `SOS ACTIVE · ${baaNote}; 15m Medical Break-Glass granted (HARD DENY Vault/Billing)`);
-  setPushPreview("EmergencyCritical", "Grace Emergency · Open app immediately");
-  showToast("EMERGENCY SOS ACTIVE · 15m Medical Break-Glass live");
-  render();
-}
-
 function handleGraceQuery(rawText) {
   const q = rawText.trim();
   if (!q) return;
@@ -958,8 +927,9 @@ function handleGraceQuery(rawText) {
     appendAudit("SeniorOwner", "Phi", "Initiated LiveKit WebRTC video call to Anna (PushKit zero-PHI)");
     reply = "Calling Anna on Grace Video now — no phone number needed.";
   } else if (low.includes("gas") || low.includes("flood") || low.includes("smoke")) {
-    triggerSos("Voice Hazard Safety Override");
-    reply = "That sounds like an urgent home hazard. I'm opening Emergency SOS now so we can reach 911 and Anna immediately.";
+    appendAudit("SeniorOwner", "Phi", "Home hazard reported to primary caregiver Anna");
+    setPushPreview("NeedsYouNow", "Grace: something at home needs you");
+    reply = "I can't call for help from this tablet. Please use your phone now. I'm letting Anna know.";
   } else {
     reply = "I'm here, Margaret. I can help with your calendar, medications, calling family, rides, groceries, bills, or finding an important document. What would you like to do next?";
   }
@@ -1326,22 +1296,6 @@ function renderHomeCarousel() {
     </button>
   `);
 
-  const sosCard = wrapHomeCard("sos", `
-    <button class="lc lc-sos" data-act="sos-trigger" aria-label="Emergency Help SOS">
-      <span class="lc-sheen" data-turn="near" aria-hidden="true"></span>
-      <span class="lc-head-md">
-        <span class="lc-ttl-md" style="color:var(--destructive);display:flex;align-items:center;gap:8px;">${ico("sos", 26)} Emergency Help</span>
-        <span class="lc-st" style="color:#6E201C;">Alerts Anna & ${S.emergency.tier === "Tier1UlDispatch" ? "Noonlight Dispatch" : "Direct 911"}</span>
-      </span>
-      <span class="lc-body-md" style="justify-content:flex-end;">
-        <span style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-          <span style="font-size:17px;font-weight:600;color:#6E201C;">10s cancelable · 15m Medical Break-Glass</span>
-          <span class="lbtn" style="background:var(--destructive);color:#FFFFFF;">Start SOS</span>
-        </span>
-      </span>
-    </button>
-  `);
-
   const enrichmentCard = wrapHomeCard("enrichment", `
     <button class="lc" data-act="tablet-nav" data-app="enrichment" aria-label="Music">
       <span class="lc-sheen" data-turn="near" aria-hidden="true"></span>
@@ -1394,7 +1348,6 @@ function renderHomeCarousel() {
         ${familyCard}
         ${medsCard}
         ${ridesCard}
-        ${sosCard}
         ${enrichmentCard}
         ${errandsCard}
       </div>
@@ -1531,43 +1484,7 @@ function renderTablet() {
   ` : "";
 
   let overlayModal = "";
-  if (S.emergency.phase === "Countdown") {
-    overlayModal = `
-      <div class="t-fullscreen-modal">
-        <div class="t-modal-card" style="border:3px solid var(--destructive);">
-          <div style="display:flex;align-items:center;justify-content:space-between;">
-            <h2 style="margin:0;font-size:30px;color:var(--destructive);display:flex;align-items:center;gap:10px;">${ico("sos", 32)} Emergency Help Starting</h2>
-            <span class="t-countdown-num" style="color:var(--destructive);">${S.emergency.countdownSec}s</span>
-          </div>
-          <p style="margin:0;font-size:21px;line-height:1.4;">Calling Anna (Critical Alert) and ${S.emergency.tier === "Tier1UlDispatch" ? "Noonlight 24/7 Emergency Dispatch" : "Direct 911"} when the timer finishes.</p>
-          <div style="display:flex;gap:12px;flex-wrap:wrap;">
-            <button class="t-pill danger" data-act="sos-now">Send Emergency Help Now</button>
-            <button class="t-pill stop" data-act="sos-cancel">${ico("x", 20)} Cancel — I am safe</button>
-          </div>
-        </div>
-      </div>
-    `;
-  } else if (S.emergency.phase === "Active") {
-    overlayModal = `
-      <div class="t-fullscreen-modal">
-        <div class="t-modal-card" style="border:3px solid var(--destructive);">
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-            <h2 style="margin:0;font-size:28px;color:var(--destructive);display:flex;align-items:center;gap:10px;">${ico("sos", 30)} Emergency Help Is Active</h2>
-            <span class="p-badge danger">15m Medical Break-Glass Live</span>
-          </div>
-          <p style="margin:0;font-size:20px;line-height:1.45;">
-            <strong>1. Care Circle Alerted:</strong> Anna & Tom received iOS Critical Alerts.<br>
-            <strong>2. Dispatch:</strong> ${S.emergency.noonlightBaaExecuted ? "Noonlight UL-5D connected with address & Emergency Medical Profile (BAA executed)." : "Minimal address dispatch sent (medical profile withheld until BAA executed)."}<br>
-            <strong>3. Privacy Guard:</strong> Password Vault & Bill Pay remain <strong>HARD DENIED</strong> during medical break-glass.
-          </p>
-          <div style="display:flex;gap:12px;flex-wrap:wrap;">
-            <button class="t-pill danger" data-act="sos-dial-911">${ico("phone", 20)} Direct 911 Fallback</button>
-            <button class="t-pill stop" data-act="sos-resolve">${ico("check", 20)} I'm Safe — End Emergency</button>
-          </div>
-        </div>
-      </div>
-    `;
-  } else if (S.remoteSession.phase === "ConsentPrompt" || S.remoteSession.phase === "Countdown") {
+  if (S.remoteSession.phase === "ConsentPrompt" || S.remoteSession.phase === "Countdown") {
     const isCd = S.remoteSession.phase === "Countdown";
     overlayModal = `
       <div class="t-fullscreen-modal">
@@ -2039,9 +1956,7 @@ function renderTabletAppWindow(appId) {
 function renderCompanion() {
   const c = S.companion;
   const pendingApprovals = S.concierge.approvals.filter(a => a.status === "pending").length;
-  const activeUrgent = S.emergency.phase !== "Idle"
-    ? `<div class="p-urgent-strip sos"><span>${ico("sos", 16)} EMERGENCY SOS ${S.emergency.phase === "Countdown" ? `(${S.emergency.countdownSec}s)` : "ACTIVE"}</span><button class="p-btn xs" data-act="comp-tab" data-tab="help">Open SOS</button></div>`
-    : S.remoteSession.phase === "Active"
+  const activeUrgent = S.remoteSession.phase === "Active"
       ? `<div class="p-urgent-strip remote"><span>${ico("screen", 16)} Live ${esc(S.remoteSession.mode)} Active</span><button class="p-btn xs stop" data-act="remote-stop" data-reason="Caregiver ended remote session">Stop</button></div>`
       : S.tablet.stuckAlert.active
         ? `<div class="p-urgent-strip stuck"><span>${esc(S.seniorName)} paused on Water Bill</span><button class="p-btn xs primary" data-act="comp-open-live">Live Screen</button></div>`
@@ -2089,7 +2004,7 @@ function renderCompanion() {
           { id: "today", label: "Today", icon: "sun", count: 0 },
           { id: "calendar", label: "Calendar", icon: "calendar", count: 0 },
           { id: "services", label: "Services", icon: "sparkle", count: pendingApprovals },
-          { id: "help", label: "Help", icon: "screen", count: S.emergency.phase !== "Idle" ? "!" : 0 },
+          { id: "help", label: "Help", icon: "screen", count: 0 },
           { id: "vault", label: "Vault", icon: "shield", count: S.passwordVault.entries.filter(e => e.needsRotation).length }
         ].map(tb => `
           <button class="p-tab ${c.tab === tb.id ? "active" : ""}" data-act="comp-tab" data-tab="${tb.id}">
@@ -2372,26 +2287,6 @@ function renderCompHelp() {
         </div>
       ` : ""}
     </div>
-
-    <div class="p-card" style="${em.phase !== "Idle" ? "border-color:var(--destructive);background:#FFF8F8;" : ""}">
-      <div class="p-card-hdr">
-        <h3 class="p-card-title">${ico("sos", 16)} Emergency SOS & 15m Medical Break-Glass</h3>
-        <span class="p-badge ${em.phase === "Active" ? "danger" : ""}">${esc(em.phase)}</span>
-      </div>
-      ${em.breakGlassActive ? `
-        <div style="background:#FFFFFF;border:1px solid #F0B4B0;border-radius:10px;padding:10px;font-size:12.5px;">
-          <strong style="color:var(--destructive);">15m Read-Only Emergency Medical Profile (${em.breakGlassMinutesLeft}m left)</strong><br>
-          Meds: Lisinopril 10mg, Metformin 500mg, Atorvastatin 20mg · Allergies: Penicillin · Directive: Full Code (POLST) · MD: Dr. Patel (Riverside Clinic)
-        </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button class="p-btn xs danger" data-act="sos-test-vault-deny">Test Password Vault via Break-Glass</button>
-          <button class="p-btn xs stop" data-act="sos-resolve">Resolve SOS</button>
-        </div>
-      ` : `
-        <p class="p-muted">Tier 1 Noonlight BAA: <strong>${em.noonlightBaaExecuted ? "Executed ✓" : "Pending"}</strong>. Medical Break-Glass activates ONLY during live SOS and HARD DENIES Password Vault & Bill Pay.</p>
-        <button class="p-btn xs danger" data-act="sos-trigger">Simulate Tablet SOS</button>
-      `}
-    </div>
   `;
 }
 
@@ -2441,7 +2336,7 @@ function renderCompVault() {
           <h3 class="p-card-title">${ico("lock", 16)} 72h Shamir Executor Recovery</h3>
           <span class="p-badge ${er.phase === "DelayActive" ? "warn" : ""}">${esc(er.phase)}</span>
         </div>
-        <p class="p-muted">Separate from 15m Medical Break-Glass. Requires 2-of-2 Shamir shares + uncancelled 72-hour delay with loud alerts to all active Admins & tablet.</p>
+        <p class="p-muted">Requires 2-of-2 Shamir shares + uncancelled 72-hour delay with loud alerts to all active Admins & tablet.</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${er.phase === "Idle"
             ? `<button class="p-btn xs" data-act="exec-rec-start">Initiate 72h Recovery</button>`
@@ -2721,7 +2616,6 @@ function renderConsole() {
             </div>
           `).join("")}
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
-            <button class="p-btn xs ${S.emergency.noonlightBaaExecuted ? "ok" : "warn"}" data-act="toggle-noonlight-baa">Noonlight BAA: ${S.emergency.noonlightBaaExecuted ? "Executed ✓" : "Pending (Minimal Only)"}</button>
             <button class="p-btn xs danger" data-act="crypto-shred-demo">H-DEK Crypto-Shred Dry Run</button>
           </div>
         </div>
@@ -2754,8 +2648,7 @@ const SCENARIOS = [
   { id: "vault", label: "4. E2EE Vault & Anti-Scam" },
   { id: "docs", label: "5. Document Vault & Quarantine" },
   { id: "voice", label: "6. Outbound Voice Pool & Human Desk" },
-  { id: "rides", label: "7. Rides, Groceries & Bill Co-Sign" },
-  { id: "sos", label: "8. Emergency SOS & 15m Break-Glass" }
+  { id: "rides", label: "7. Rides, Groceries & Bill Co-Sign" }
 ];
 
 function runScenario(id) {
@@ -2785,9 +2678,6 @@ function runScenario(id) {
   } else if (id === "rides") {
     S.tablet.app = "rides"; S.tablet.graceOpen = false; S.companion.tab = "services";
     showToast("Scenario 7: Co-sign Water Bill / Groceries / Plumber in Services, or tap Ready to Go Home");
-  } else if (id === "sos") {
-    S.tablet.app = "home"; S.tablet.homePage = 4; S.companion.tab = "help"; triggerSos("Home SOS Card");
-    return;
   }
   render();
 }
@@ -3181,13 +3071,13 @@ document.addEventListener("click", e => {
   }
   if (act === "exec-rec-start") {
     S.passwordVault.executorRecovery = { phase: "DelayActive", hoursRemaining: 72, sharesSubmitted: 2 };
-    appendAudit("PrimaryCaregiver", "BreakGlass", "Initiated 72h 2-of-2 Shamir Executor Vault Recovery (loud alerts sent)");
+    appendAudit("PrimaryCaregiver", "Vault", "Initiated 72h 2-of-2 Shamir Executor Vault Recovery (loud alerts sent)");
     showToast("72h Executor Vault Recovery countdown started (vetoable)");
     render(); return;
   }
   if (act === "exec-rec-veto") {
     S.passwordVault.executorRecovery = { phase: "Idle", hoursRemaining: 72, sharesSubmitted: 0 };
-    appendAudit("SeniorOwner", "BreakGlass", "Active Admin/Senior VETO aborted Executor Vault Recovery immediately");
+    appendAudit("SeniorOwner", "Vault", "Active Admin/Senior VETO aborted Executor Vault Recovery immediately");
     showToast("Executor Vault Recovery VETOED immediately");
     render(); return;
   }
@@ -3349,29 +3239,6 @@ document.addEventListener("click", e => {
     return;
   }
 
-  if (act === "sos-trigger") { triggerSos("SOS Trigger"); return; }
-  if (act === "sos-now") { activateEmergencyNow(); return; }
-  if (act === "sos-cancel") {
-    clearInterval(timers.emergency); S.emergency.phase = "Idle"; S.emergency.countdownSec = 0;
-    appendAudit("SeniorOwner", "Emergency", "SOS cancelled during 10s countdown");
-    showToast("SOS cancelled"); render(); return;
-  }
-  if (act === "sos-resolve") {
-    clearInterval(timers.emergency); S.emergency.phase = "Idle"; S.emergency.breakGlassActive = false; S.emergency.breakGlassMinutesLeft = 0;
-    appendAudit("PrimaryCaregiver", "Emergency", "SOS resolved & 15m Emergency Medical Break-Glass revoked");
-    showToast("SOS resolved · Break-Glass revoked"); render(); return;
-  }
-  if (act === "sos-dial-911") {
-    appendAudit("SeniorOwner", "Emergency", "Direct local 911 fallback dial triggered (unstoppable)");
-    showToast("Direct local 911 dialer triggered"); render(); return;
-  }
-  if (act === "sos-test-vault-deny") {
-    S.emergency.vaultDenyAttempts += 1;
-    appendAudit("EmergencyResponder", "BreakGlass", "HARD DENY: Emergency Medical Break-Glass attempted Password Vault access (blocked)");
-    showToast("HARD DENY: Medical Break-Glass can NEVER unlock Password Vault or Bill Pay");
-    render(); return;
-  }
-
   if (act === "pw-create-save") {
     const label = document.getElementById("npLabel")?.value.trim() || "New Login";
     const username = document.getElementById("npUser")?.value.trim() || "user@example.com";
@@ -3478,11 +3345,6 @@ document.addEventListener("click", e => {
   if (act === "hd-vault-deny") {
     appendAudit("ConciergeAgent", "Vault", "HARD DENY: Human Concierge Desk attempted Password Vault access (blocked by policy)");
     showToast("HARD DENY: Human Concierge Desk can never view Password Vault");
-    render(); return;
-  }
-  if (act === "toggle-noonlight-baa") {
-    S.emergency.noonlightBaaExecuted = !S.emergency.noonlightBaaExecuted;
-    appendAudit("PrimaryCaregiver", "Emergency", `Toggled Noonlight commercial BAA -> ${S.emergency.noonlightBaaExecuted}`);
     render(); return;
   }
   if (act === "crypto-shred-demo") {

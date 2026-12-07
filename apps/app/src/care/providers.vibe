@@ -213,7 +213,8 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
     rail: Rail,
   ) {
     const response = try postVertical("TabletBillPayProvider", operation, "bill-pay", { action: "dispatchPayment" })
-    const paymentRef = stringField(response, "paymentRef") ?? stringField(response, "confirmationRef")
+    const receipt = isObject(response.receipt) ? response.receipt : undefined
+    const paymentRef = stringField(receipt, "paymentRef") ?? stringField(response, "paymentRef") ?? stringField(response, "confirmationRef")
     if (paymentRef === undefined) {
       throw new ProviderBoundaryError({ provider: "TabletBillPayProvider", operation, reason: missingReason })
     }
@@ -232,7 +233,8 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
           reason: err instanceof Error ? err.message : "Failed to fetch rolling average",
         })
       }
-      const avg = numberField(response, "rollingAvgCents")
+      const state = isObject(response?.state) ? response.state : undefined
+      const avg = numberField(state, "rollingAvgCents") ?? numberField(response, "rollingAvgCents")
       if (avg === undefined) {
         throw new ProviderBoundaryError({
           provider: "TabletBillPayProvider",

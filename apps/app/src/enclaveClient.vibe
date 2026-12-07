@@ -23,6 +23,12 @@ const decodeJsonObject = Schema.decodeUnknownEffect(JsonObjectResponse)
 
 export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
 export type EnclavePayload = Schema.Schema.Type<typeof JsonObjectResponse>
+
+const VERIFIED_ENCLAVE_PAYLOADS = new WeakSet<EnclavePayload>()
+
+export function isVerifiedEnclavePayload(payload: EnclavePayload | undefined): payload is EnclavePayload {
+  return payload !== undefined && VERIFIED_ENCLAVE_PAYLOADS.has(payload)
+}
 export type EnclaveConciergeVertical = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk" | "voice"
 export type EnclaveCompanionArea = "digest" | "calendar" | "services" | "notifications" | "pairing" | "media"
 
@@ -90,8 +96,6 @@ error EnclaveRequestError {
   readonly status: number
 }
 
-export type EnclaveFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
-
 export type EnclaveSyncClient = {
   readonly configured: boolean
   readonly origin: string
@@ -106,7 +110,7 @@ export type EnclaveSyncClient = {
   postBenefits(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getDocuments(): (EnclavePayload | undefined)!unknown
   postDocuments(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
-  deleteDocument(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  deleteDocument(documentId: string): (EnclavePayload | undefined)!unknown
   getReminders(): (EnclavePayload | undefined)!unknown
   postReminders(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getWellness(): (EnclavePayload | undefined)!unknown
@@ -153,7 +157,6 @@ const enclaveHttpLayer = Layer.mergeAll(
 
 export function createEnclaveClient(
   originOverride?: string,
-  fetcher?: EnclaveFetcher,
   initialToken?: string | (() => string | undefined),
 ): EnclaveSyncClient {
   const origin = originOverride === undefined ? configuredEnclaveOrigin : normalizeEnclaveOrigin(originOverride)
@@ -168,24 +171,15 @@ export function createEnclaveClient(
     return raw !== undefined ? parseEnclaveSessionToken(raw) : dynamicToken
   }
 
-  const transportLayer = fetcher === undefined
-    ? enclaveHttpLayer
-    : Layer.mergeAll(
-        FetchHttpClient.layer,
-        Layer.succeed(FetchHttpClient.RequestInit, enclaveRequestInit),
-        Layer.succeed(FetchHttpClient.Fetch, fetcher),
-        Layer.succeed(HttpClient.TracerPropagationEnabled, false),
-      )
-
   effect function sendJson<A>(
     path: string,
     method: "GET" | "POST" | "DELETE",
     decoder: (input: unknown) => A!unknown,
     body?: Record<string, unknown>,
   ): A!unknown {
-    provide transportLayer {
+    provide enclaveHttpLayer {
       const http = try HttpClient.HttpClient
-      const token = path === APP_ENCLAVE_PATHS.health ? undefined : currentSessionToken()
+      const token = currentSessionToken()
       const withAccept = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
       const withAuth = token !== undefined ? withEnclaveSessionBearer(withAccept, token) : withAccept
       const request = body === undefined ? withAuth : HttpClientRequest.bodyJsonUnsafe(withAuth, body)
@@ -194,7 +188,11 @@ export function createEnclaveClient(
         throw new EnclaveRequestError({ path, status: response.status })
       }
       const raw: unknown = try response.json
-      return try decoder(raw)
+      const decoded = try decoder(raw)
+      if (typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)) {
+        VERIFIED_ENCLAVE_PAYLOADS.add(decoded as EnclavePayload)
+      }
+      return decoded
     }
   }
 
@@ -208,9 +206,9 @@ export function createEnclaveClient(
     return try sendJson(path, "POST", decodeJsonObject, body)
   }
 
-  effect function deleteObject(path: string, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown {
+  effect function deleteObject(path: string): (EnclavePayload | undefined)!unknown {
     if (!configured) return undefined
-    return try sendJson(path, "DELETE", decodeJsonObject, body)
+    return try sendJson(path, "DELETE", decodeJsonObject)
   }
 
   function companionBody(body: Record<string, unknown>): Record<string, unknown> {
@@ -242,7 +240,7 @@ export function createEnclaveClient(
     postBenefits: (body) => postObject(APP_ENCLAVE_PATHS.benefits, body),
     getDocuments: () => getObject(APP_ENCLAVE_PATHS.documents),
     postDocuments: (body) => postObject(APP_ENCLAVE_PATHS.documents, body),
-    deleteDocument: (body) => deleteObject(APP_ENCLAVE_PATHS.documents, body),
+    deleteDocument: (documentId) => deleteObject(`${APP_ENCLAVE_PATHS.documents}?documentId=${encodeURIComponent(documentId)}`),
     getReminders: () => getObject(APP_ENCLAVE_PATHS.reminders),
     postReminders: (body) => postObject(APP_ENCLAVE_PATHS.reminders, body),
     getWellness: () => getObject(APP_ENCLAVE_PATHS.wellness),

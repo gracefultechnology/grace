@@ -61,7 +61,6 @@ const DEFAULT_POOL_DID = "+15135550194";
 function VoicePoolPanel({
   voiceStage,
   voiceRefused,
-  coldInboundRejected,
   voiceLog,
   busy,
   onDial,
@@ -70,11 +69,9 @@ function VoicePoolPanel({
   onRefused,
   onBridge,
   onEnd,
-  onColdInbound,
 }: {
   readonly voiceStage: VoiceStage;
   readonly voiceRefused: boolean;
-  readonly coldInboundRejected: number;
   readonly voiceLog: readonly VoiceLogLine[];
   readonly busy: boolean;
   readonly onDial: () => void;
@@ -83,7 +80,6 @@ function VoicePoolPanel({
   readonly onRefused: () => void;
   readonly onBridge: () => void;
   readonly onEnd: () => void;
-  readonly onColdInbound: () => void;
 }) {
   const stageIdx = VOICE_STAGES.findIndex((step) => step.id === voiceStage);
   return (
@@ -104,9 +100,6 @@ function VoicePoolPanel({
       <div className="flex flex-wrap gap-2">
         <SignalBadge tone="info" size="sm">{DEFAULT_POOL_DID}</SignalBadge>
         <SignalBadge tone="ok" size="sm">Raw Audio: 0s</SignalBadge>
-        <SignalBadge tone="destructive" size="sm">
-          Cold Inbound Rejected: {coldInboundRejected}
-        </SignalBadge>
       </div>
 
       <div role="list" aria-label="Voice pool stages" className="grid grid-cols-3 gap-2 sm:grid-cols-6">
@@ -150,21 +143,12 @@ function VoicePoolPanel({
         <Button variant="outline" size="sm" disabled={busy} className="min-h-11 rounded-full" onClick={onEnd}>
           6. End &amp; Purge
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          className="min-h-11 rounded-full border-destructive/35 text-destructive"
-          onClick={onColdInbound}
-        >
-          Sim Cold Inbound
-        </Button>
       </div>
 
       <div className="flex max-h-48 flex-col gap-1.5 overflow-y-auto rounded-tile bg-surface-subtle p-3 text-detail">
         {voiceLog.length === 0 ? (
           <span className="text-muted-foreground">
-            Idle. Step through outbound voice transitions or simulate a cold inbound PSTN call.
+            Idle. Step through outbound voice transitions.
           </span>
         ) : (
           voiceLog.map((line) => (
@@ -613,7 +597,6 @@ export function ConciergeConsole() {
   const [questionnaire, setQuestionnaire] = useState<EnclaveComplianceQuestionnaire | null>(null);
   const [voiceStage, setVoiceStage] = useState<VoiceStage>("Idle");
   const [voiceRefused, setVoiceRefused] = useState(false);
-  const [coldInboundRejected, setColdInboundRejected] = useState(0);
   const [voiceLog, setVoiceLog] = useState<readonly VoiceLogLine[]>([]);
   const [agentId, setAgentId] = useState("navigator-14");
   const [postureVerified, setPostureVerified] = useState(false);
@@ -627,7 +610,7 @@ export function ConciergeConsole() {
   const [confirmHouseholdId, setConfirmHouseholdId] = useState("");
   const [auditFilter, setAuditFilter] = useState<AuditFilter>("All");
   const [auditVerified, setAuditVerified] = useState<boolean>(true);
-  const [retentionDays, setRetentionDays] = useState<number>(2190);
+  const [retentionDays, setRetentionDays] = useState<number>(2192);
   const [auditRecords, setAuditRecords] = useState<readonly EnclaveAuditChainRecord[]>([]);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
@@ -670,7 +653,6 @@ export function ConciergeConsole() {
           <VoicePoolPanel
             voiceStage={voiceStage}
             voiceRefused={voiceRefused}
-            coldInboundRejected={coldInboundRejected}
             voiceLog={voiceLog}
             busy={busy}
             onDial={() => {
@@ -731,20 +713,6 @@ export function ConciergeConsole() {
                   setVoiceRefused(false);
                   setVoiceStage("Idle");
                   appendVoiceLine("System", "Call completed · Raw audio purged (0s).");
-                }
-              });
-            }}
-            onColdInbound={() => {
-              void run((shell) =>
-                shell.simulateCarrierInbound({
-                  inboundKind: "ColdUnmatchedInbound",
-                  householdId: confirmHouseholdId.trim() || "household-1",
-                }),
-              ).then((exit) => {
-                if (Exit.isSuccess(exit)) {
-                  const countFromServer = typeof exit.value.coldInboundRejected === "number" ? exit.value.coldInboundRejected : undefined;
-                  setColdInboundRejected((count) => (countFromServer !== undefined ? countFromServer : count + 1));
-                  appendVoiceLine("Carrier Edge", "Rejected cold unmatched inbound PSTN call via /voice/carrier (SIP 603).", true);
                 }
               });
             }}

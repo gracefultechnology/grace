@@ -19,20 +19,12 @@ import {
   type HouseholdArea,
   type HouseholdSession,
 } from "./companionTypes.ts"
+import { isVerifiedEnclaveAck, type EnclaveAck } from "./enclaveAck.ts"
 import type { EnclaveInvitePayload } from "./enclaveClient.vibe"
-
-export interface VerifiedEnclaveAck {
-  readonly verifiedByEnclave: true
-}
 
 export interface VerifiedPushEnvelope {
   readonly source: "PushArrival"
   readonly eventId: string
-}
-
-export interface VerifiedRelayEnvelope {
-  readonly source: "EnclaveRelay"
-  readonly verifiedByEnclave: true
 }
 
 export interface VerifiedDeviceLockSignal {
@@ -40,11 +32,11 @@ export interface VerifiedDeviceLockSignal {
   readonly unlocked: boolean
 }
 
-export type VerifiedNotificationRelayEnvelope =
-  | { readonly source: "EnclaveNotifier"; readonly verifiedByEnclave: true }
-  | { readonly source: "TabletReporter"; readonly verifiedByEnclave: true }
-  | { readonly source: "ServerClock"; readonly verifiedByEnclave: true }
-  | { readonly source: "CallSignaler"; readonly verifiedByEnclave: true }
+export type VerifiedNotificationRelaySource =
+  | "EnclaveNotifier"
+  | "TabletReporter"
+  | "ServerClock"
+  | "CallSignaler"
 
 export function sessionSender<R extends CaregiverRole>(
   session: HouseholdSession,
@@ -88,12 +80,12 @@ export function enclaveInviteSender(invite: EnclaveInvitePayload): Sender<"Encla
   return authenticated("EnclaveRelay")
 }
 
-export function enclaveRelayAckSender(ack: VerifiedEnclaveAck): Sender<"EnclaveRelay"> | undefined {
-  return ack.verifiedByEnclave ? authenticated("EnclaveRelay") : undefined
+export function enclaveRelayAckSender(ack: EnclaveAck): Sender<"EnclaveRelay"> | undefined {
+  return isVerifiedEnclaveAck(ack) ? authenticated("EnclaveRelay") : undefined
 }
 
-export function enclaveRevocationSender(envelope: VerifiedRelayEnvelope): Sender<"EnclaveRelay"> | undefined {
-  return envelope.source === "EnclaveRelay" && envelope.verifiedByEnclave ? authenticated("EnclaveRelay") : undefined
+export function enclaveRevocationSender(ack: EnclaveAck): Sender<"EnclaveRelay"> | undefined {
+  return isVerifiedEnclaveAck(ack) ? authenticated("EnclaveRelay") : undefined
 }
 
 export function pushArrivalSender(envelope: VerifiedPushEnvelope): Sender<"PushArrival"> | undefined {
@@ -106,26 +98,27 @@ export function primaryAlertReceiptSender(session: HouseholdSession): Sender<"Pr
     : undefined
 }
 
-export function cloudRelayAckSender(ack: VerifiedEnclaveAck): Sender<"CloudRelay"> | undefined {
-  return ack.verifiedByEnclave ? authenticated("CloudRelay") : undefined
+export function cloudRelayAckSender(ack: EnclaveAck): Sender<"CloudRelay"> | undefined {
+  return isVerifiedEnclaveAck(ack) ? authenticated("CloudRelay") : undefined
 }
 
-export function tabletHostAckSender(ack: VerifiedEnclaveAck): Sender<"TabletHost"> | undefined {
-  return ack.verifiedByEnclave ? authenticated("TabletHost") : undefined
+export function tabletHostAckSender(ack: EnclaveAck): Sender<"TabletHost"> | undefined {
+  return isVerifiedEnclaveAck(ack) ? authenticated("TabletHost") : undefined
 }
 
-export function callServerAckSender(ack: VerifiedEnclaveAck): Sender<"CallServer"> | undefined {
-  return ack.verifiedByEnclave ? authenticated("CallServer") : undefined
+export function callServerAckSender(ack: EnclaveAck): Sender<"CallServer"> | undefined {
+  return isVerifiedEnclaveAck(ack) ? authenticated("CallServer") : undefined
 }
 
-export function seniorOwnerAckSender(ack: VerifiedEnclaveAck): Sender<"SeniorOwner"> | undefined {
-  return ack.verifiedByEnclave ? authenticated("SeniorOwner") : undefined
+export function seniorOwnerAckSender(ack: EnclaveAck): Sender<"SeniorOwner"> | undefined {
+  return isVerifiedEnclaveAck(ack) ? authenticated("SeniorOwner") : undefined
 }
 
-export function verifiedRelayNotifySender<S extends VerifiedNotificationRelayEnvelope["source"]>(
-  envelope: Extract<VerifiedNotificationRelayEnvelope, { readonly source: S }>,
+export function verifiedRelayNotifySender<S extends VerifiedNotificationRelaySource>(
+  source: S,
+  ack: EnclaveAck,
 ): Sender<S> | undefined {
-  return envelope.verifiedByEnclave ? authenticated(envelope.source) : undefined
+  return isVerifiedEnclaveAck(ack) ? authenticated(source) : undefined
 }
 
 export function benefitsRoleSender(

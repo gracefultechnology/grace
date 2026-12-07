@@ -107,7 +107,7 @@ function mockEnclavePayload(method: string, url: string): unknown {
   if (url.endsWith("/audit/chain")) {
     return {
       householdId: "household-1",
-      retentionMinDays: 2190,
+      retentionMinDays: 2192,
       verification: { ok: true, count: 0, headHashHex: "" },
       records: [],
     }
@@ -682,7 +682,7 @@ it.effect(
         const rePairedSession = try sessionSvc.get()
         try pairing.send({ type: "callEndedWithoutPhoto" }, testSender("EnclaveRelay"))
         const afterNudge = try pairing.get()
-        try shell.revokeSession({ source: "EnclaveRelay", verifiedByEnclave: true })
+        try shell.revokeSession()
         const revokedSession = try sessionSvc.get()
 
         try Effect.try(() => {
@@ -1157,7 +1157,11 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 31)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 30)
+            assert.strictEqual(
+              COMPANION_ENCLAVE_ENDPOINTS.some((endpoint) => endpoint.path.includes("/concierge/voice/carrier")),
+              false,
+            )
             assert.strictEqual(declaredRoutes.size, 59)
             assert.deepStrictEqual(missingRoutes, [])
           })
@@ -1337,7 +1341,7 @@ it.effect(
           } else if (url.pathname.endsWith("/circle") && req.method === "GET") {
             responsePayload = { householdId: "hh-1", carePlan: "Independent", members: [] }
           } else if (url.pathname.endsWith("/audit/chain")) {
-            responsePayload = { householdId: "hh-1", retentionMinDays: 2190, verification: { ok: true }, records: [] }
+            responsePayload = { householdId: "hh-1", retentionMinDays: 2192, verification: { ok: true }, records: [] }
           }
 
           return Effect.succeed(
@@ -1353,7 +1357,10 @@ it.effect(
         bridge: permissiveNativeBridge(),
         session: connectedAs("PrimaryCaregiver"),
         enclaveLayer: Layer.provide(
-          enclaveClientFromHttp("https://enclave.grace.example", () => "eliza_session_parity_token"),
+          enclaveClientFromHttp(
+            "https://enclave.grace.example",
+            () => parseEnclaveSessionToken("eliza_session_parity_token"),
+          ),
           httpLayer,
         ),
       })
@@ -1441,7 +1448,6 @@ it.effect(
 
         try shell.syncConciergeVoice({ action: "dial", poolDid: "+15135550194", destinationRef: "clinic", brandedReason: "Scheduling" })
         try shell.syncConciergeVoice({ action: "end" })
-        try shell.simulateCarrierInbound({ inboundKind: "ColdUnmatchedInbound", householdId: "hh-1" })
         try shell.syncHumanDesk({ action: "verifyAgentPosture", agentId: "nav-1", fido2Ok: true, vdiOk: true })
         try shell.syncHumanDesk({ action: "requestPasswordVaultAccess" })
         try shell.shredHousehold("hh-1")
@@ -1454,11 +1460,8 @@ it.effect(
         try Effect.try(() => {
           assert.strictEqual(captured.length > 20, true)
           for (const call of captured) {
-            if (call.path.endsWith("/companion/pairing/invite") || call.path.endsWith("/concierge/voice/carrier")) {
+            if (call.path.endsWith("/companion/pairing/invite")) {
               assert.strictEqual(call.auth, undefined)
-              if (call.path.endsWith("/concierge/voice/carrier")) {
-                assert.strictEqual(Option.isSome(Schema.decodeUnknownOption(ParityVoiceBodySchema)(call.body)), true)
-              }
               continue
             }
             assert.strictEqual(call.auth, "Bearer eliza_session_parity_token")

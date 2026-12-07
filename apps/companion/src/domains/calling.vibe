@@ -1,5 +1,6 @@
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import {
+  graceCallCapabilities,
   graceCallEnd,
   graceCallOpenViewer,
   graceCallSetCamera,
@@ -128,7 +129,7 @@ export function makeCallingActions(
         const lk = synced.livekit
         try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))
       }
-      const server = callServerAckSender({ verifiedByEnclave: true })
+      const server = callServerAckSender(synced.enclaveAck)
       if (server !== undefined) {
         if (canSfuJoined(try calling.get(), "senior", server)) {
           try calling.send({ type: "sfuJoined", who: "senior" }, server)
@@ -234,6 +235,8 @@ export function makeCallingActions(
       }
       const afterBio = try calling.get()
       try ensureAllowed(canTakeControl(afterBio, me, device), "Control couldn't be taken right now.")
+      const capabilities = try invokeNativeCall(graceCallCapabilities, () => bridge.call.getCapabilities())
+      try ensureAllowed(capabilities.viewerOnly && capabilities.dataChannelClient, "Screen help isn't supported on this device.")
       try invokeNativeCall(graceCallOpenViewer, () => bridge.call.openViewerSession({ mode: "ActiveTakeover" }))
       try enclave.syncCalling({ event: { type: "takeControl", who: me } })
       try calling.send({ type: "takeControl", who: me }, device)

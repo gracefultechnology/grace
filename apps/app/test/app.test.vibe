@@ -11,7 +11,6 @@ import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__ca
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
-import { accountReadResponse } from "../src/accountPlugin.ts"
 import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient } from "../src/enclaveClient.vibe"
 import { invokeNativeCall, nativeBridgeCalls, queryNativeCall } from "../src/kinds/nativeBridge.vibe"
@@ -22,6 +21,7 @@ import { accountRequests, googleChanges, googleReads, googleRoute } from "../src
 import { type AccountRef, Connector, connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
 import { liveCallWithAnna } from "./liveCall.ts"
+import { startLoopbackEnclave } from "./loopbackEnclave.ts"
 import { client, expire, otherPassword, outage, parts, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
 
 const cloud = inject("cloud")
@@ -743,119 +743,97 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
   })
 
   const breachAudited = try Deferred.make<string>()
-  const enclave = createEnclaveClient("https://enclave.grace.test", async (_input, init) => {
-    const sent = typeof init?.body === "string"
-      ? init.body
-      : init?.body instanceof Uint8Array
-        ? new TextDecoder().decode(init.body)
-        : ""
-    if (sent.includes("tablet_remote_kill_sla_breach_HardwareVolumeChord1s")) Deferred.doneUnsafe(breachAudited, Effect.succeed(sent))
-    return accountReadResponse(200, JSON.stringify({ ok: true }))
-  })
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.body.includes("tablet_remote_kill_sla_breach_HardwareVolumeChord1s")) {
+      Deferred.doneUnsafe(breachAudited, Effect.succeed(entry.body))
+    }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   const requests = try Queue.unbounded<RemoteHelpRequest>()
-  provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { enclave, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
-    const care = try CarePlatform
-    const emitKill = try Deferred.await(listenerReady)
-    try requestAndAwait(care, requests)
-    try care.approveRemoteHelp()
-    const killed = try care.killRemoteSession("StopSafeZonePill")
+  try Effect.ensuring(effect {
+    provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { enclave, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
+      const care = try CarePlatform
+      const emitKill = try Deferred.await(listenerReady)
+      try requestAndAwait(care, requests)
+      try care.approveRemoteHelp()
+      const killed = try care.killRemoteSession("StopSafeZonePill")
 
-    try requestAndAwait(care, requests)
-    try care.approveRemoteHelp()
-    try Effect.try(() => emitKill({ trigger: "HardwareVolumeChord1s", teardownMs: 250 }))
-    const afterSlaBreach = try Stream.runHead(
-      Stream.filter(care.changes, (snap) => snap.remote.sharePhase === "NotSharing" && snap.remote.killCount === 1),
-    )
+      try requestAndAwait(care, requests)
+      try care.approveRemoteHelp()
+      try Effect.try(() => emitKill({ trigger: "HardwareVolumeChord1s", teardownMs: 250 }))
+      const afterSlaBreach = try Stream.runHead(
+        Stream.filter(care.changes, (snap) => snap.remote.sharePhase === "NotSharing" && snap.remote.killCount === 1),
+      )
 
-    const audit = try Deferred.await(breachAudited)
+      const audit = try Deferred.await(breachAudited)
 
-    try care.snoozeMorningCheckIn()
-    const refusedCheckIn = try care.completeMorningCheckIn("Feeling Well")
+      try care.snoozeMorningCheckIn()
+      const refusedCheckIn = try care.completeMorningCheckIn("Feeling Well")
 
-    try Effect.try(() => assert.deepStrictEqual({
-      killedPhase: killed.remote.sharePhase,
-      killedCount: killed.remote.killCount,
-      killedUnder150: killed.remote.lastKillTeardownMs > 0 && killed.remote.lastKillTeardownMs < 150,
-      slaEndedPhase: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.sharePhase : "missing",
-      slaEndedViewers: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.viewers : "missing",
-      slaAudited: audit.includes("RemoteControl"),
-      slaErrorLogged: errorLogs.some((entry) => entry.includes("SLA breach") && entry.includes("250ms")),
-      snoozedMood: refusedCheckIn.morningMood,
-      snoozedStatus: refusedCheckIn.wellness.checkInStatus,
-    }, {
-      killedPhase: "NotSharing",
-      killedCount: 1,
-      killedUnder150: true,
-      slaEndedPhase: "NotSharing",
-      slaEndedViewers: [],
-      slaAudited: true,
-      slaErrorLogged: true,
-      snoozedMood: null,
-      snoozedStatus: "CheckInSnoozed",
-    }))
-  }
+      try Effect.try(() => assert.deepStrictEqual({
+        killedPhase: killed.remote.sharePhase,
+        killedCount: killed.remote.killCount,
+        killedUnder150: killed.remote.lastKillTeardownMs > 0 && killed.remote.lastKillTeardownMs < 150,
+        slaEndedPhase: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.sharePhase : "missing",
+        slaEndedViewers: Option.isSome(afterSlaBreach) ? afterSlaBreach.value.remote.viewers : "missing",
+        slaAudited: audit.includes("RemoteControl"),
+        slaErrorLogged: errorLogs.some((entry) => entry.includes("SLA breach") && entry.includes("250ms")),
+        snoozedMood: refusedCheckIn.morningMood,
+        snoozedStatus: refusedCheckIn.wellness.checkInStatus,
+      }, {
+        killedPhase: "NotSharing",
+        killedCount: 1,
+        killedUnder150: true,
+        slaEndedPhase: "NotSharing",
+        slaEndedViewers: [],
+        slaAudited: true,
+        slaErrorLogged: true,
+        snoozedMood: null,
+        snoozedStatus: "CheckInSnoozed",
+      }))
+    }
+  }, Effect.promise(() => server.close()))
 })
 
-it.live('Zone-1 enclave client skips network calls when unconfigured and sends credentials, no-store, and error redirect via FetchHttpClient (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation")', () => effect {
-  const seen: string[] = []
-  const seenInits: { readonly credentials?: RequestCredentials; readonly cache?: RequestCache; readonly redirect?: RequestRedirect }[] = []
-  const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-    seen.push((init?.method ?? "GET") + " " + url)
-    seenInits.push({ credentials: init?.credentials, cache: init?.cache, redirect: init?.redirect })
-    if (url.endsWith("/api/product/enclave/health")) {
-      return accountReadResponse(200, JSON.stringify({ status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" }))
-    }
-    return accountReadResponse(200, JSON.stringify({ ok: true }))
-  }
-  const idle = createEnclaveClient("", fakeFetch)
-  const insecure = createEnclaveClient("http://enclave.example.com", fakeFetch)
-  const active = createEnclaveClient("https://enclave.grace.test/", fakeFetch)
+it.live('Zone-1 enclave client skips network calls when unconfigured and sends Bearer auth and query-param document delete over loopback HTTP (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation")', () => effect {
+  const server = try tryPromise(() => startLoopbackEnclave())
+  try Effect.ensuring(effect {
+    const idle = createEnclaveClient("")
+    const insecure = createEnclaveClient("http://enclave.example.com")
+    const active = createEnclaveClient(`${server.origin}/`, "test-session-token")
 
-  const idleHealth = try idle.checkHealth()
-  const idleAudit = try idle.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "test_noop" })
-  const health = try active.checkHealth()
-  const auditSent = try active.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill" })
+    const idleHealth = try idle.checkHealth()
+    const idleAudit = try idle.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "test_noop" })
+    const health = try active.checkHealth()
+    const auditSent = try active.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill" })
+    const deleted = try active.deleteDocument("doc/42")
 
-  const defaultPathInits: { readonly credentials?: RequestCredentials; readonly cache?: RequestCache; readonly redirect?: RequestRedirect }[] = []
-  const defaultFetch: typeof globalThis.fetch = async (input, init) => {
-    defaultPathInits.push({ credentials: init?.credentials, cache: init?.cache, redirect: init?.redirect })
-    return fakeFetch(input, init)
-  }
-  let defaultPathHealthStatus: string | undefined = undefined
-  provide FetchHttpClient.Fetch = defaultFetch {
-    defaultPathHealthStatus = (try createEnclaveClient("https://enclave.grace.test/").checkHealth())?.status
-  }
-
-  try Effect.try(() => assert.deepStrictEqual({
-    idleConfigured: idle.configured,
-    insecureConfigured: insecure.configured,
-    activeConfigured: active.configured,
-    idleHealth,
-    idleAudit,
-    healthStatus: health?.status,
-    defaultPathHealthStatus,
-    defaultPathInits,
-    auditSent,
-    seen,
-    customInitsValid: seenInits.every((item) => item.credentials === "include" && item.cache === "no-store" && item.redirect === "error"),
-  }, {
-    idleConfigured: false,
-    insecureConfigured: false,
-    activeConfigured: true,
-    idleHealth: undefined,
-    idleAudit: false,
-    healthStatus: "ok",
-    defaultPathHealthStatus: "ok",
-    defaultPathInits: [{ credentials: "include", cache: "no-store", redirect: "error" }],
-    auditSent: true,
-    seen: [
-      "GET https://enclave.grace.test/api/product/enclave/health",
-      "POST https://enclave.grace.test/api/product/enclave/audit",
-      "GET https://enclave.grace.test/api/product/enclave/health",
-    ],
-    customInitsValid: true,
-  }))
+    try Effect.try(() => assert.deepStrictEqual({
+      idleConfigured: idle.configured,
+      insecureConfigured: insecure.configured,
+      activeConfigured: active.configured,
+      idleHealth,
+      idleAudit,
+      healthStatus: health?.status,
+      auditSent,
+      deletedOk: deleted?.ok === true,
+      seen: server.requests,
+    }, {
+      idleConfigured: false,
+      insecureConfigured: false,
+      activeConfigured: true,
+      idleHealth: undefined,
+      idleAudit: false,
+      healthStatus: "ok",
+      auditSent: true,
+      deletedOk: true,
+      seen: [
+        { method: "GET", url: "/api/product/enclave/health", auth: "Bearer test-session-token", body: "" },
+        { method: "POST", url: "/api/product/enclave/audit", auth: "Bearer test-session-token", body: JSON.stringify({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill" }) },
+        { method: "DELETE", url: "/api/product/enclave/documents?documentId=doc%2F42", auth: "Bearer test-session-token", body: "" },
+      ],
+    }))
+  }, Effect.promise(() => server.close()))
 })
 
 it.effect("Every native call targets one of Grace's 11 registered Capacitor plugins and lowers through nativeBridge", effect () => {

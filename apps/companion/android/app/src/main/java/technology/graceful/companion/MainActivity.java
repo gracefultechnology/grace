@@ -10,7 +10,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GraceRtcPlugin.class);
         registerPlugin(GraceVaultPlugin.class);
         registerPlugin(GraceAlertsPlugin.class);
-        registerPlugin(GraceScannerPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

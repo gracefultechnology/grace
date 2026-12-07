@@ -277,69 +277,11 @@ public class GraceAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-@objc(GraceScannerPlugin)
-public class GraceScannerPlugin: CAPPlugin, CAPBridgedPlugin, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-    public let identifier = "GraceScannerPlugin"
-    public let jsName = "GraceScanner"
-    public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "capturePhoto", returnType: CAPPluginReturnPromise),
-    ]
-
-    private var pendingCall: CAPPluginCall?
-
-    @objc func capturePhoto(_ call: CAPPluginCall) {
-        let source = call.getString("source") ?? "library"
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let vc = self.bridge?.viewController else {
-                call.reject("No view controller available")
-                return
-            }
-            let picker = UIImagePickerController()
-            picker.delegate = self
-            if source == "camera", UIImagePickerController.isSourceTypeAvailable(.camera) {
-                picker.sourceType = .camera
-            } else {
-                picker.sourceType = .photoLibrary
-            }
-            self.pendingCall = call
-            vc.present(picker, animated: true)
-        }
-    }
-
-    public func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        picker.dismiss(animated: true)
-        pendingCall?.reject("Photo capture cancelled")
-        pendingCall = nil
-    }
-
-    public func imagePickerController(
-        _ picker: UIImagePickerController,
-        didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
-    ) {
-        picker.dismiss(animated: true)
-        guard let call = pendingCall else { return }
-        pendingCall = nil
-        guard let image = info[.originalImage] as? UIImage,
-              let jpeg = image.jpegData(compressionQuality: 0.85) else {
-            call.reject("Could not read selected image")
-            return
-        }
-        let digest = SHA256.hash(data: jpeg)
-        let hashHex = digest.map { String(format: "%02x", $0) }.joined()
-        call.resolve([
-            "photoHash": "sha256:\(hashHex)",
-            "mimeType": "image/jpeg",
-            "label": "Captured photo",
-        ])
-    }
-}
-
 public class GraceBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(GraceVoipPlugin())
         bridge?.registerPluginInstance(GraceRtcPlugin())
         bridge?.registerPluginInstance(GraceVaultPlugin())
         bridge?.registerPluginInstance(GraceAlertsPlugin())
-        bridge?.registerPluginInstance(GraceScannerPlugin())
     }
 }

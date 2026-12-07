@@ -94,7 +94,7 @@ export function makeCircleActions(
         if (Exit.isSuccess(by) && snap.seniorName.trim() !== "" && canRenameSeniorProfile(try today.get(), snap.seniorName, by.value)) {
           try exit(today.send({ type: "renameSeniorProfile", nextName: snap.seniorName }, by.value))
         }
-        const host = tabletHostAckSender({ verifiedByEnclave: true })
+        const host = tabletHostAckSender(snap.enclaveAck)
         if (host !== undefined && snap.online) {
           const current = try today.get()
           const nextSeen = Math.max(current.health.lastSeenMin, 1)
@@ -213,9 +213,9 @@ export function makeCircleActions(
     effect closeHomeHazard() {
       const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
       try ensureAllowed(canCloseHomeHazard(try circle.get(), by), "No open home problem to close.")
-      try enclave.syncCircleAction({ action: "closeHomeHazard" })
+      const ack = try enclave.syncCircleAction({ action: "closeHomeHazard" })
       try circle.send({ type: "closeHomeHazard" }, by)
-      const relay = cloudRelayAckSender({ verifiedByEnclave: true })
+      const relay = cloudRelayAckSender(ack)
       if (relay !== undefined && canCircleClosed(try today.get(), "HomeProblem", relay)) {
         try today.send({ type: "circleClosed", concern: "HomeProblem" }, relay)
       }
@@ -223,21 +223,21 @@ export function makeCircleActions(
     effect closeHelpAlert() {
       const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
       try ensureAllowed(canCloseHelpAlert(try circle.get(), by), "No open help request to close.")
-      try enclave.syncCircleAction({ action: "closeHelpAlert" })
+      const ack = try enclave.syncCircleAction({ action: "closeHelpAlert" })
       try circle.send({ type: "closeHelpAlert" }, by)
-      const relay = cloudRelayAckSender({ verifiedByEnclave: true })
+      const relay = cloudRelayAckSender(ack)
       if (relay !== undefined && canCircleClosed(try today.get(), "HelpAsked", relay)) {
         try today.send({ type: "circleClosed", concern: "HelpAsked" }, relay)
       }
     },
     effect markReminderDone(seq: number) {
       try actorFor(sessionSvc, "today", EDITOR_ROLES)
-      const host = tabletHostAckSender({ verifiedByEnclave: true })
+      const ack = try enclave.syncCalendar({ action: "markReminderDone", data: { seq, caregiverMarked: true } })
+      const host = tabletHostAckSender(ack)
       try ensureAllowed(
         host !== undefined && canRecordOutcome(try today.get(), seq, "Done", true, host),
         "That reminder can't be marked done right now.",
       )
-      try enclave.syncCalendar({ action: "markReminderDone", data: { seq, caregiverMarked: true } })
       if (host !== undefined) {
         try today.send({ type: "recordOutcome", seq, went: "Done", caregiverMarked: true }, host)
       }
