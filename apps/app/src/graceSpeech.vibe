@@ -9,7 +9,7 @@ import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPassword
 import { Conversation, noInternetText, tellNoInternet } from "./conversation.vibe"
 import { resolveApiOrigin } from "./graceAccount.vibe"
 import { echoes, spokenAnswer } from "./heard.ts"
-import { gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
+import { gracePlayback, openMicrophone, openSpeechSocket, releaseSpeechSocket, speechBytesPerMs, speechFrame, type Microphone, type WakePort } from "./graceSpeechPlatform.ts"
 import { Passwords } from "./passwords.vibe"
 import { recordConversationReceipt } from "./receipts.vibe"
 import { sendSpeechHello } from "./speech.egress.vibe"
@@ -50,6 +50,7 @@ export type Heard = { token: number; words: string } | undefined
 export type Spoken = { token: number; fraction: number } | undefined
 
 const charsPerSecond = 14
+const heldAudioBytes = firstWordLimitMs * speechBytesPerMs
 const readyCheck = "5 seconds"
 const readyAfterTouchMs = 2 * 60_000
 const busy = () => new SpeechUnavailable({ failure: "ServiceBusy" })
@@ -236,6 +237,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   const current = try workspace.get()
   const card = localPasswordCommands(current.device)
   const capture = try Ref.get(mic)
+  if (capture) try addFinalizer(() => Effect.sync(() => { capture.microphone.discard() }))
   const person = capture?.guide?.person
   let latestWorkspace = current
   let latestSetup = try setup.get()
@@ -315,7 +317,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     if (sendingGeneration !== null) {
       const device = try Ref.get(mic)
       if (device) try Effect.try(() => device.microphone.attach((pcm) => {
-        if (micGateOpen && currentMic() === device && !webView.hidden() && socket.readyState === 1 && socket.bufferedAmount < 128_000) socket.send(pcm)
+        if (micGateOpen && currentMic() === device && !webView.hidden() && socket.readyState === 1 && socket.bufferedAmount < heldAudioBytes + 128_000) socket.send(pcm)
       }))
     }
     if (card) return
@@ -802,7 +804,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     const exchange = accepted.state.wake
     const current = try workspace.get()
     if (current.wake.generation !== exchange.generation || !current.assistant.conversation.voice || !(try pageVisible())) return
-    const opened = timeout(tryPromise((signal) => openMicrophone(signal)), "4 seconds") catch () => null
+    const opened = timeout(tryPromise((signal) => openMicrophone(signal, heldAudioBytes)), "4 seconds") catch () => null
     if (opened === null) {
       try failWake(workspace, exchange, speechFailureText("MicrophoneProblem"))
       return
@@ -881,7 +883,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       try finishGuide(views, pending?.guideMicEpoch, "GuideMicUnavailable")
       return undefined
     }
-    const acquireMic = tryPromise((signal) => openMicrophone(signal))
+    const acquireMic = tryPromise((signal) => openMicrophone(signal, heldAudioBytes))
     const opened = (onOpen === undefined ? acquireMic : timeout(acquireMic, "4 seconds")) catch () => null
     if (opened === null) {
       if (onOpen !== undefined && (try workspace.get()).assistant.conversation.generation !== onOpen) {
