@@ -163,9 +163,26 @@ it.effect('Keep the signed-in browser session for chat, voice and membership (sp
 })
 
 describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud (spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud")', () => {
+  it.effect("admits browser preflights only for the configured web origin and a declared method and route", () => effect {
+    effect function preflight(path: string, origin: string, method: string) {
+      const request = try HttpClientRequest.toWeb(HttpClientRequest.make("OPTIONS")(gatewayFixtureEnv.PUBLIC_API_ORIGIN + path, {
+        headers: { origin, "access-control-request-method": method, "access-control-request-headers": "content-type" },
+      }))
+      return try promise(() => worker.fetch(request, gatewayFixtureEnv))
+    }
+    const web = gatewayFixtureEnv.WEB_ORIGIN
+    const allowed = try preflight("/api/auth/email/send", web, "POST")
+    assert.strictEqual(allowed.status, 204)
+    assert.strictEqual(allowed.headers.get("access-control-allow-origin"), web)
+    assert.strictEqual(allowed.headers.get("access-control-allow-credentials"), "true")
+    assert.strictEqual((try preflight("/api/auth/email/send", "https://foreign.example.test", "POST")).status, 403)
+    assert.strictEqual((try preflight("/api/auth/email/send", web, "GET")).status, 404)
+    assert.strictEqual((try preflight("/api/v1/billing/webhook", web, "POST")).status, 404)
+  })
+
   it.effect("lowers all declared Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
-      assert.strictEqual(readOnlyEndpoints.length, 47)
+      assert.strictEqual(readOnlyEndpoints.length, 48)
       assert.strictEqual(gatewayRoutes.length, 44)
       assert.strictEqual(instances.Endpoint.length, readOnlyEndpoints.length + gatewayRoutes.length)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
