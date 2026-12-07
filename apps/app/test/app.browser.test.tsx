@@ -373,7 +373,8 @@ it("Use the website under Grace's controls", async () => {
   await native.started("tab-1");
   native.android.allows = true;
   await native.ask("sitePermissionRequested", { id: "tab-1", requestId: "camera-3", origin: "https://example.com", kinds: ["camera"], topFrame: true, androidPermissions: [] });
-  await expect.poll(() => native.calls("answerSitePermission").at(-1)).toMatchObject({ requestId: "camera-3", grant: true });
+  // spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds": a notice leaving moves the routed regions, so the host routes again.
+  await expect.poll(async () => { await native.route(); return native.calls("answerSitePermission").at(-1); }).toMatchObject({ requestId: "camera-3", grant: true });
   expect(page.getByRole("alertdialog").query()).toBeNull();
   // A clean purge closes the page, which opens again only once the purge has ended.
   await openAbout();
