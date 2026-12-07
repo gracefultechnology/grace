@@ -511,7 +511,7 @@
         "b70d423f251b"
       ],
       "Story: Talk with Grace through her cloud voice / Talk and the wake phrase open cloud capture only for the current exchange": [
-        "ff4d2fe105c9",
+        "50a595dd263c",
         "55fbe57d656b",
         "2768c1bb0974"
       ],
@@ -908,7 +908,7 @@
     },
     "spec/app/preferences.md": {
       "@document": [
-        "7cfc37a57a2f"
+        "68948446081a"
       ],
       "## Story: Adjust Grace without losing my choices": [
         "debdf7e8d9c5"
@@ -961,7 +961,7 @@
     },
     "spec/app/wake.md": {
       "@document": [
-        "68e488fb7de7"
+        "7233268f9f65"
       ],
       "## Story: Call Grace from any app or while the screen sleeps": [
         "5c1516f7cfb6"
@@ -976,7 +976,7 @@
         "26ed2490a683"
       ],
       "Story: Call Grace from any app or while the screen sleeps / Settings and the sleep screen say when wake detection is unavailable": [
-        "49a060cf3a6a",
+        "eabb8a043edc",
         "a89aa36c503e",
         "26ed2490a683"
       ],
