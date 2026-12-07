@@ -58,7 +58,7 @@ export function AppWindow({
         </SplitView>
       ) : (
         <>
-          <div className="absolute inset-0 overflow-y-auto px-6 pt-[104px] pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{children}</div>
+          <div className="absolute inset-0 overflow-y-auto px-6 pt-[104px] pb-6 [body:has([data-notice])_&]:pb-[136px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{children}</div>
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10">{header}</div>
         </>
       )}

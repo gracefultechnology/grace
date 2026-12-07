@@ -1,4 +1,4 @@
-// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A toast stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a toast"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"; spec/app/notices.md, "Story: Hear a notice when I ask"
+// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A toast leaves after 10 seconds, sooner when she closes it or acts, or when the next waits"; spec/app/notices.md, "Coming back online is told once, if nothing else is showing"; spec/app/notices.md, "The notice that shows is the one that ranks first"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"; spec/app/notices.md, "Story: Hear a notice when I ask"
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, Exit, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
@@ -36,8 +36,11 @@ describe('spec/app/notices.md, "Story: See one message at a time, in the order t
     runtime.runFork(Effect.flatMap(Effect.service(NoticeHost), (host) => Stream.runForEach(host.replies, (reply) => Effect.sync(() => replies.push(reply)))));
 
     await expect.poll(connectivity).toBe("Online");
-    // spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
-    await expect.element(page.getByRole("status").filter({ hasText: "Add your email" })).toBeVisible();
+    // spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"
+    const addEmail = page.getByRole("status").filter({ hasText: "Add your email" });
+    await expect.element(addEmail).toBeVisible();
+    await act(() => userEvent.click(addEmail.getByRole("button", { name: "Close" })));
+    await expect.element(addEmail).not.toBeInTheDocument();
     await reach(false);
     await expect.poll(connectivity).toBe("Offline");
     await expect.element(page.getByRole("status").filter({ hasText: "No internet right now" }).getByRole("button", { name: "Connect" })).toBeVisible();
@@ -50,7 +53,6 @@ describe('spec/app/notices.md, "Story: See one message at a time, in the order t
     await expect.poll(() => ({ toasts, replies }), { timeout: 40_000 }).toEqual({
       toasts: [null, "Back onlineGrace can talk again.", "Text size changedUndo", "Saved to Files", null],
       replies: [
-        { _tag: "Closed", notice: { id: 0, source: "Connectivity", offer: "NoOffer", subject: "online" } },
         { _tag: "Undo", notice: { id: 1, source: "Settings", offer: "Undo", subject: "Text size changed" } },
         { _tag: "Closed", notice: { id: 2, source: "Files", offer: "NoOffer", subject: "Saved to Files" } },
       ],
@@ -75,7 +77,6 @@ it('Due reminder (spec/app/notices.md, "A due reminder is a notice on every scre
   const actions: string[] = [];
   let entries: typeof reminders = [];
   let changed: (() => void) | undefined;
-  let accept = false;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     reminders: {
@@ -84,7 +85,6 @@ it('Due reminder (spec/app/notices.md, "A due reminder is a notice on every scre
       openManagedDue: ({ id: selected }) => { actions.push("open:" + selected); return Promise.resolve(); },
       dismissManagedDue: ({ id: selected }) => {
         actions.push("dismiss:" + selected);
-        if (!accept) return Promise.reject(new Error("Calendar could not save dismissal"));
         entries = [];
         return Promise.resolve({ id: selected });
       },
@@ -102,18 +102,21 @@ it('Due reminder (spec/app/notices.md, "A due reminder is a notice on every scre
   await act(() => Promise.resolve(changed?.()));
   const notice = page.getByText(/^Library visit/);
   await expect.element(notice).toBeVisible();
-  await click("Dismiss");
-  await expect.poll(() => actions).toEqual(["dismiss:" + id]);
-  await click("Home");
-  await expect.element(notice).toBeVisible();
-  accept = true;
-  await click("Dismiss");
-  await expect.poll(() => actions).toEqual(["dismiss:" + id, "dismiss:" + id]);
+  // spec/app/notices.md, "A reminder leaves when the calendar says it is no longer due, and comes back when it is due again"
+  await click("Close");
   await expect.element(notice).not.toBeInTheDocument();
+  await click("Home");
+  await expect.element(notice).not.toBeInTheDocument();
+  expect(actions).toEqual([]);
+  entries = [];
+  await act(() => Promise.resolve(changed?.()));
+  const due = () => runtime.runPromise(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (x) => x.reminders.length)));
+  await expect.poll(due).toBe(0);
   entries = reminders;
   await act(() => Promise.resolve(changed?.()));
+  await expect.element(notice).toBeVisible();
   await click("See details");
-  await expect.poll(() => actions.at(-1)).toBe("open:" + id);
+  await expect.poll(() => actions).toEqual(["open:" + id]);
   await expect.element(notice).not.toBeInTheDocument();
 });
 
@@ -147,3 +150,19 @@ it("Hear a notice only when asked", async () => {
 
   await verifyQa();
 });
+
+it('Needs keep a home (spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds")', async () => {
+  // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
+  const runtime = ManagedRuntime.make(application(undefined));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const addEmail = page.getByRole("status").filter({ hasText: "Add your email" });
+  await expect.element(addEmail).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Settings", exact: true })).toHaveAccessibleDescription("Needs you");
+  await expect.element(addEmail, { timeout: 15_000 }).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Settings", exact: true })).toHaveAccessibleDescription("Needs you");
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Email/ })));
+  await expect.element(page.getByText("Which email do you use?")).toBeVisible();
+  await expect.element(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" })).toHaveAccessibleDescription("Needs you");
+}, 30_000);

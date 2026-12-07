@@ -20,7 +20,7 @@ export function SplitView({ nav, header, pageRef, className, children, ...props 
       {nav}
       <div
         ref={pageRef}
-        className="-mr-6 min-h-0 overflow-y-auto pt-[84px] pr-6 pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="-mr-6 min-h-0 overflow-y-auto pt-[84px] pr-6 pb-6 [body:has([data-notice])_&]:pb-[136px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {children}
       </div>
@@ -53,14 +53,19 @@ export type SideNavItemProps = ComponentProps<"button"> & {
   count?: ReactNode;
   /** The page shown beside the list: a raised white platter with an indigo label. */
   selected?: boolean;
+  /** A red dot on its icon: something on this page needs her. Name it in `dotLabel`. */
+  dot?: boolean;
+  /** What the dot means, for assistive technology. */
+  dotLabel?: string;
 };
 
-/** One place in a `SideNav`: an icon, a label and an optional count. */
-export function SideNavItem({ icon, count, selected = false, type = "button", className, children, ...props }: SideNavItemProps) {
+/** One place in a `SideNav`: an icon, a label, an optional count and an optional red dot. */
+export function SideNavItem({ icon, count, selected = false, dot = false, dotLabel = "Needs you", type = "button", className, children, ...props }: SideNavItemProps) {
   return (
     <button
       type={type}
       aria-current={selected ? "page" : undefined}
+      aria-description={dot ? dotLabel : undefined}
       className={cn(
         focusRing,
         "flex min-h-[72px] w-full shrink-0 items-center gap-3.5 rounded-row px-5 py-3 text-left font-sans text-body-lg leading-[26px] font-bold text-chrome [&_svg]:size-[26px] [&_svg]:shrink-0 [&_svg]:text-primary",
@@ -69,7 +74,7 @@ export function SideNavItem({ icon, count, selected = false, type = "button", cl
       )}
       {...props}
     >
-      {icon}
+      {icon !== undefined && dot ? <span className="relative flex">{icon}<span aria-hidden className="absolute -top-1 -right-1.5 size-[11px] rounded-full bg-destructive ring-2 ring-background" /></span> : icon}
       <span className="min-w-0 flex-1">{children}</span>
       {count != null && <span className="text-control leading-none font-bold text-muted-foreground">{count}</span>}
     </button>

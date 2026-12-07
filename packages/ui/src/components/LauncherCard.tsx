@@ -13,6 +13,8 @@ export type LauncherCardProps = Omit<ComponentProps<"button">, "title"> & {
   art?: ReactNode;
   /** Laid out flat above Grace's compact window rather than on Home's drum: the glass's own edge light and shadow. */
   compact?: boolean;
+  /** `needs` writes the status in the destructive colour: a need that stays on the card until she resolves it, such as an account to sign in to again. */
+  statusTone?: "plain" | "needs";
   /** Classes for the title and status, such as a width that keeps them clear of a preview. */
   headClassName?: string;
   /** Classes for the title alone, such as the smaller title of a narrow card above Grace's compact window. */
@@ -38,7 +40,7 @@ const still = "group-data-dragging/home:[animation-play-state:paused] group-data
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#glass
  */
-export function LauncherCard({ title, status, size = "large", art, compact = false, headClassName, titleClassName, type = "button", className, children, ...props }: LauncherCardProps) {
+export function LauncherCard({ title, status, statusTone = "plain", size = "large", art, compact = false, headClassName, titleClassName, type = "button", className, children, ...props }: LauncherCardProps) {
   const head = heads[size];
   const previewId = useId();
   return (
@@ -59,7 +61,7 @@ export function LauncherCard({ title, status, size = "large", art, compact = fal
       {art ? <span {...turnsNear} className={cn("absolute", compact ? "top-2 right-2" : "-top-[34px] -right-5", turnsNear.className)}>{art}</span> : null}
       <span className={cn("absolute", head.head, headClassName)}>
         <span className={cn("block font-bold", head.title, titleClassName)}>{title}</span>
-        {status && <span className="mt-0.5 block text-body leading-[26px] font-medium text-muted-foreground">{status}</span>}
+        {status && <span className={cn("mt-0.5 block text-body leading-[26px] font-medium", statusTone === "needs" ? "text-destructive" : "text-muted-foreground")}>{status}</span>}
       </span>
       {children ? (
         <span id={previewId} aria-hidden className={cn("absolute flex flex-col", head.body)}>

@@ -137,13 +137,15 @@ pure def lawNextAppointmentsAreSavedAndFuture(registry: A::Accounts, calendars: 
       s.view.entries.some(c => c.identity == r.identity and c.hasSaved and c.phase != C::Deleted)))
 ```
 
-### Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned
+### Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned
 
-While the card can’t update, because the tablet is offline while an email’s
-calendar shows, or the feed for a calendar that shows needs her to sign in
-again, it keeps the appointments it has and says "Last updated" with when
-it last did; the notice says why
-([Notices](./notices.md)). Calendar still reports its own feed's sign-in
+While the feed for a calendar that shows needs her to sign in again and the
+tablet is online, the card keeps the appointments it has and says "<Name>
+needs you to sign in" in the destructive colour, naming the first such
+account, until she does: the need's home, which stays after the notice leaves
+([Notices](./notices.md)). While the tablet is offline while an email’s
+calendar shows, it keeps the appointments it has and says "Last updated" with
+when it last did. Calendar still reports its own feed's sign-in
 state when that account's Email is off. Only then does it say "Last updated". Otherwise it
 says "Today" when a shown upcoming appointment starts today, "Nothing today"
 when the next is on a later day, and "Nothing planned" when none is coming
@@ -157,24 +159,28 @@ banner speaks for it. The tablet’s own calendar needs no internet, so with
 only it showing the card never says "Last updated".
 
 ```quint
-type HomeCalendarStatus = CalendarLastUpdated | CalendarToday | NothingToday | NothingPlanned
+type HomeCalendarStatus = CalendarNeedsSignIn | CalendarLastUpdated | CalendarToday | NothingToday | NothingPlanned
 pure def shownProviderCalendars(registry: A::Accounts, calendars: List[CalendarSource]): List[CalendarSource] =
   calendars.select(s => s.key != tabletKey and showsCalendar(registry, s.key))
 pure def homeCalendarSignIn(registry: A::Accounts, calendars: List[CalendarSource]): int =
   shownProviderCalendars(registry, calendars).select(s => s.view.feedNeedsSignIn).nthOr(0, noCalendar).key
+pure def needsSignInShown(registry: A::Accounts, calendars: List[CalendarSource]): bool =
+  shownProviderCalendars(registry, calendars).some(s => s.view.feedNeedsSignIn)
 pure def cantUpdate(registry: A::Accounts, calendars: List[CalendarSource], online: bool): bool =
   shownProviderCalendars(registry, calendars).some(s => not(online) or s.view.feedNeedsSignIn)
 pure def homeCalendarStatus(registry: A::Accounts, calendars: List[CalendarSource], online: bool, fromTime: int, untilTime: int, dayStart: int, dayEnd: int): HomeCalendarStatus =
   val shown = upcoming(registry, calendars, fromTime, untilTime)
-  if (cantUpdate(registry, calendars, online)) CalendarLastUpdated
+  if (online and needsSignInShown(registry, calendars)) CalendarNeedsSignIn
+  else if (cantUpdate(registry, calendars, online)) CalendarLastUpdated
   else if (shown.length() == 0) NothingPlanned
   else if (shown.some(r => r.details.startAt >= dayStart and r.details.startAt < dayEnd)) CalendarToday
   else NothingToday
 pure def homeCalendarHint(status: HomeCalendarStatus): bool = status == NothingPlanned
 pure def lawLastUpdatedOnlyWhileItCantUpdate(registry: A::Accounts, calendars: List[CalendarSource], online: bool, fromTime: int, untilTime: int, dayStart: int, dayEnd: int): bool =
   val status = homeCalendarStatus(registry, calendars, online, fromTime, untilTime, dayStart, dayEnd)
-  (status == CalendarLastUpdated iff cantUpdate(registry, calendars, online)) and
-  (shownProviderCalendars(registry, calendars).length() == 0 implies status != CalendarLastUpdated) and
+  ((status == CalendarLastUpdated or status == CalendarNeedsSignIn) iff cantUpdate(registry, calendars, online)) and
+  (status == CalendarNeedsSignIn iff (online and needsSignInShown(registry, calendars))) and
+  (shownProviderCalendars(registry, calendars).length() == 0 implies (status != CalendarLastUpdated and status != CalendarNeedsSignIn)) and
   (homeCalendarHint(status) implies upcoming(registry, calendars, fromTime, untilTime).length() == 0)
 ```
 
@@ -211,7 +217,7 @@ pure def lawManagedCalendarSaysWhatIsPlanned(managedCalendar: ManagedCalendar, d
   val status = managedHomeCalendarStatus(managedCalendar, dayEnd)
   (status == CalendarSaysNothing iff managedCalendar == CalendarNotRead) and
   (match status {
-    | CalendarSays(said) => said.status != CalendarLastUpdated and (homeCalendarHint(said.status) iff noneToShow(managedCalendar))
+    | CalendarSays(said) => said.status != CalendarLastUpdated and said.status != CalendarNeedsSignIn and (homeCalendarHint(said.status) iff noneToShow(managedCalendar))
     | CalendarSaysNothing => true
   })
 pure val managedCalendarValues: Set[ManagedCalendar] = Set(CalendarNotAllowed, CalendarNotRead, CalendarRead({ starts: List() }), CalendarRead({ starts: List(-5) }), CalendarRead({ starts: List(10) }), CalendarRead({ starts: List(10, 30) }))

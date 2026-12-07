@@ -182,7 +182,7 @@ async function signInToGrace() {
 }
 
 it("Connect the email I already use", async () => {
-  // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
+  // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"; spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"
   await expect.element(emailCard()).toHaveAccessibleName("Email No email added yet");
   await expect.element(page.getByText("Add your email")).toBeVisible();
 
@@ -219,16 +219,17 @@ it("Connect the email I already use", async () => {
   await closeSettings();
   await expect.element(emailCard()).toHaveAccessibleName("Email No email added yet");
   await expect.element(page.getByText("Add your email")).toBeVisible();
+  // spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
   await tap(emailCard());
-  await expect.element(page.getByText("Get your email on this tablet")).toBeVisible();
-  expect(page.getByRole("button", { name: "Write" }).query()).toBeNull();
-  await tap(page.getByRole("button", { name: "Connect your email" }));
   await expect.element(settings().getByRole("button", { name: "Email & calendar" })).toHaveAttribute("aria-current", "page");
+  await expect.element(page.getByRole("heading", { name: "Add an email" })).toBeVisible();
+  await tap(page.getByRole("button", { name: "Back to Email & calendar" }));
   await tap(outlookRow);
   await tap(use("Email"));
   await tap(use("Contacts"));
   await expect.element(use("Contacts")).not.toBeChecked();
   await closeSettings();
+  await tap(emailCard());
   await expect.element(page.getByRole("button", { name: /St\. Mark’s Church Office/ })).toBeVisible();
   await tap(page.getByRole("button", { name: "Write" }));
   await expect.element(page.getByRole("heading", { name: "New email" })).toBeVisible();
@@ -376,7 +377,7 @@ it("Choose what each email brings and take it off the tablet", async () => {
   await tap(page.getByRole("button", { name: "Back to Email & calendar" }));
   await expect.element(row(outlook)).toBeVisible();
 
-  // spec/app/accounts.md, "Signing in again renews the same account"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
+  // spec/app/accounts.md, "Signing in again renews the same account"; spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"
   await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
   await closeSettings();
   await tap(page.getByRole("button", { name: /^Email/ }));

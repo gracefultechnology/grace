@@ -1,16 +1,17 @@
-// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: See what needs me, wherever I am"; spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"
+// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: See what needs me, wherever I am"; spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"; spec/app/notices.md, "The notice that shows is the one that ranks first"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"
 import { cn, BellIcon, MailIcon, Notice, NoticeButton, WifiSignal } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { Check, CircleAlert } from "lucide-react";
 import { use, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { type Banner, type Notice as Told, bannerOf, isBackOnline } from "../gen/app__notices.ts";
+import { type Banner, type Notice as Told, isBackOnline, onScreen, openReminders } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { surfaceOwner } from "./managedReads.vibe";
 import { NetworkMark } from "./NoInternet.tsx";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
+import { emailSettings, selectCanOpenEmailSettings, useAddEmail } from "./needs.ts";
 import { NoticeHost, Reply } from "./notices.vibe";
 import { OverPage } from "./PageLayer.tsx";
 import { type HomeReminderNotice, NoticeLayerContext, reminderNotice, shallowEqual, useAccounts, useCalendarActions, useCalendarKeys, useKeyboardHeight, useMinute, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector, WithCalendars } from "./useApp.ts";
@@ -18,7 +19,6 @@ import { type HomeReminderNotice, NoticeLayerContext, reminderNotice, shallowEqu
 type ReminderNotice = HomeReminderNotice;
 
 const place = "absolute left-[calc(50%+72px)] z-[28] -translate-x-1/2";
-const emailSettings = { type: "chooseSettingsPage", page: "EmailCalendarSettings" } as const;
 const visitCalendar = { type: "visit", destination: "Calendar" } as const;
 const wentWrong = (text: string) => /couldn|can['’]t|didn/i.test(text);
 const alert = <CircleAlert aria-hidden size={30} strokeWidth={2.2} />;
@@ -30,8 +30,6 @@ const selectOffline = (workspace: Workspace | undefined) => workspace && {
 };
 type Offline = ReturnType<typeof selectOffline>;
 const sameOffline = (a: Offline, b: Offline) => a === b || (a !== undefined && b !== undefined && shallowEqual(a, b));
-const selectCanOpenEmailSettings = (workspace: Workspace | undefined) => workspace !== undefined && enabled(workspace, emailSettings, "Person");
-const selectOnHome = (workspace: Workspace | undefined) => workspace !== undefined && workspace.device.surface === "Home" && workspace.assistant.presentation === "Closed";
 const selectReminderVisit = (workspace: Workspace | undefined) =>
   workspace !== undefined && (workspace.device.surface === "Calendar" || enabled(workspace, visitCalendar, "Person"));
 const selectOurs = (setup: Setup | undefined) => surfaceOwner(setup, window.location.hash) === "Ours";
@@ -60,7 +58,7 @@ export function WindowNotice({ children, onUndo, onClose }: { children: string; 
   );
   const style = { bottom: keyboard + 24 };
   if (!layer) return <div className={place} style={style}>{notice}</div>;
-  return createPortal(<OverPage data-window-notice="" className={place} style={style}>{notice}</OverPage>, layer);
+  return createPortal(<OverPage data-notice="" data-window-notice="" className={place} style={style}>{notice}</OverPage>, layer);
 }
 
 function Toast({ toast }: { toast: Told }) {
@@ -94,53 +92,55 @@ function SignInNotice({ name, onClose }: { name: string; onClose: () => void }) 
   const { accounts, can, send } = useAccounts();
   const canOpen = useWorkspaceSelector(selectCanOpenEmailSettings);
   const workspace = useWorkspaceActions();
-  const account = accounts?.accounts.find((a) => (a.name || a.address) === name);
+  const account = accounts?.accounts.find((a) => name === (a.name || a.address) || name.startsWith(`${a.name || a.address}, `) || name.startsWith(`${a.name || a.address} and `));
+  const several = account !== undefined && name !== (account.name || account.address);
   const signIn = account === undefined ? undefined : ({ type: "signInAgain", id: account.id } as const);
   const ready = signIn !== undefined && can(signIn) && canOpen;
   return (
-    <Notice icon={alert} tone="error" title={`${name} needs you to sign in`} line="Until you do, new email and appointments won’t come in." onClose={onClose}
+    <Notice icon={alert} tone="error" title={`${name} ${several ? "need" : "needs"} you to sign in`} line="Until you do, new email and appointments won’t come in." onClose={onClose}
       actions={<NoticeButton prominent disabled={!ready}
         onClick={() => { if (signIn !== undefined) void send(signIn).then((exit) => { if (Exit.isSuccess(exit)) { onClose(); void workspace.send(emailSettings); } }); }}>Sign in</NoticeButton>} />
   );
 }
 
 function AddEmailNotice({ onClose }: { onClose: () => void }) {
-  const canOpen = useWorkspaceSelector(selectCanOpenEmailSettings);
-  const { send } = useWorkspaceActions();
+  const add = useAddEmail();
   return (
     <Notice icon={<MailIcon size={30} strokeWidth={2} />} title="Add your email" line="Then your messages, appointments and photos show up here." onClose={onClose}
-      actions={<NoticeButton prominent disabled={!canOpen} onClick={() => { onClose(); void send(emailSettings); }}>Add email</NoticeButton>} />
+      actions={<NoticeButton prominent disabled={!add.canOpen} onClick={() => { onClose(); add.open(); }}>Add email</NoticeButton>} />
   );
 }
 
-function ReminderView({ subject, told, onClose }: { subject: string; told?: ReminderNotice; onClose: () => void }) {
+
+// spec/app/notices.md, "A reminder leaves when the calendar says it is no longer due, and comes back when it is due again"
+function ReminderView({ subject, count, told, onClose }: { subject: string; count: number; told?: ReminderNotice; onClose: () => void }) {
   const { host } = useNotices();
   return (
-    <Notice icon={<span className="flex text-alert"><BellIcon className="size-7.5" /></span>} title={told?.title ?? subject} line={told?.line} closeLabel="Dismiss"
-      onClose={(told?.dismiss ?? true) ? host((h) => h.reply(Reply.Dismiss({ reminder: subject }))) : undefined}
+    <Notice icon={<span className="flex text-alert"><BellIcon className="size-7.5" /></span>} title={count > 1 ? `${count} appointments coming up` : told?.title ?? subject}
+      line={count > 1 ? `First: ${told?.title ?? subject}` : told?.line} onClose={onClose}
       actions={(told?.seeDetails ?? true) && <NoticeButton prominent onClick={() => { host((h) => h.reply(Reply.SeeDetails({ reminder: subject })))(); onClose(); }}>See details</NoticeButton>} />
   );
 }
 
-function ReminderNoticeView({ subject, onClose }: { subject: string; onClose: () => void }) {
+function ReminderNoticeView({ subject, count, onClose }: { subject: string; count: number; onClose: () => void }) {
   const { accounts } = useAccounts();
   const keys = useCalendarKeys();
   const ours = useSetupSelector(selectOurs);
   const visiting = useWorkspaceSelector(selectReminderVisit);
   const calendarActions = useCalendarActions();
   const now = useMinute();
-  if (!accounts || !ours) return <ReminderView subject={subject} onClose={onClose} />;
+  if (!accounts || !ours) return <ReminderView subject={subject} count={count} onClose={onClose} />;
   return (
     <WithCalendars keys={keys}>
-      {(calendars) => <ReminderView subject={subject} told={reminderNotice(accounts, calendars, now.getTime(), calendarActions, visiting)(subject)} onClose={onClose} />}
+      {(calendars) => <ReminderView subject={subject} count={count} told={reminderNotice(accounts, calendars, now.getTime(), calendarActions, visiting)(subject)} onClose={onClose} />}
     </WithCalendars>
   );
 }
 
-function bannerNotice({ kind, subject }: Banner, onClose: () => void): ReactNode {
+function bannerNotice({ kind, subject }: Banner, reminders: number, onClose: () => void): ReactNode {
   switch (kind) {
     case "NoBanner": return null;
-    case "ReminderBanner": return <ReminderNoticeView subject={subject} onClose={onClose} />;
+    case "ReminderBanner": return <ReminderNoticeView subject={subject} count={reminders} onClose={onClose} />;
     case "OfflineBanner": return <OfflineNotice onClose={onClose} />;
     case "SignInBanner": return <SignInNotice name={subject} onClose={onClose} />;
     case "AddEmailBanner": return <AddEmailNotice onClose={onClose} />;
@@ -149,10 +149,10 @@ function bannerNotice({ kind, subject }: Banner, onClose: () => void): ReactNode
 
 export function Notices({ keyboard }: { keyboard: number }) {
   const { state, host } = useNotices();
-  const onHome = useWorkspaceSelector(selectOnHome);
   if (state === undefined) return null;
-  const toast = state.shown.at(0);
-  const banner = bannerOf(state);
-  const notice = toast ? <Toast key={toast.id} toast={toast} /> : banner.kind === "AddEmailBanner" && !onHome ? null : bannerNotice(banner, host((h) => h.closeBanner(banner.kind)));
-  return notice && <OverPage key={toast?.id ?? banner.kind} className={cn(place, "group-has-[[data-window-notice]]/notices:hidden")} style={{ bottom: keyboard + 24 }}>{notice}</OverPage>;
+  const shown = onScreen(state);
+  const notice = shown.tag === "ToastShown" ? <Toast key={shown.notice.id} toast={shown.notice} />
+    : shown.tag === "BannerShown" ? bannerNotice(shown.banner, openReminders(state).length, host((h) => h.closeBanner(shown.banner.kind))) : null;
+  const key = shown.tag === "ToastShown" ? shown.notice.id : shown.tag === "BannerShown" ? `${shown.banner.kind}:${shown.banner.subject}` : "";
+  return notice && <OverPage data-notice="" key={key} className={cn(place, "group-has-[[data-window-notice]]/notices:hidden")} style={{ bottom: keyboard + 24 }}>{notice}</OverPage>;
 }
