@@ -251,11 +251,11 @@ describe("MealMe synthetic grocery pilot", () => {
   }
 
   const fetchImpl: typeof fetch = (input, init) => {
-    const request = new Request(input, init)
+    const request = new globalThis.Request(input, init)
     calls.push(request)
     const { pathname } = new URL(request.url)
     if (pathname === "/api/v2/restaurants/search") {
-      return Promise.resolve(Response.json({ data: { restaurants: [
+      return Promise.resolve(globalThis.Response.json({ data: { restaurants: [
         { id: "473489", name: "Village Farm & Grocery", address: "New York, NY", menuUrl: "https://example.com/menu" },
       ] } }))
     }
@@ -263,7 +263,7 @@ describe("MealMe synthetic grocery pilot", () => {
       const unavailable = Array.from({ length: 81 }, (_, id) => ({
         id: `unavailable-${String(id)}`, name: "Unavailable", priceCents: 150, available: false,
       }))
-      return Promise.resolve(Response.json({ data: { items: [
+      return Promise.resolve(globalThis.Response.json({ data: { items: [
         ...unavailable,
         { id: "choice-required", name: "Build your own", priceCents: 699, groups: [{ min: 1 }] },
         { id: "price-unavailable", name: "Price unavailable", priceCents: 0 },
@@ -271,9 +271,9 @@ describe("MealMe synthetic grocery pilot", () => {
       ] } }))
     }
     if (pathname === "/api/v2/orders/quote") {
-      return Promise.resolve(Response.json({ data: { realOrder: true, quoteId: "hidden-quote", quote } }))
+      return Promise.resolve(globalThis.Response.json({ data: { realOrder: true, quoteId: "hidden-quote", quote } }))
     }
-    return Promise.resolve(Response.json({ error: mealMeKey }, { status: 404 }))
+    return Promise.resolve(globalThis.Response.json({ error: mealMeKey }, { status: 404 }))
   }
 
   beforeAll(async () => {
@@ -292,7 +292,7 @@ describe("MealMe synthetic grocery pilot", () => {
 
   it.live("authenticates the pilot and relays only synthetic search, menu, and quote requests", () =>
     effect {
-      const post = (server: RunningAdapterServer, body: unknown, bearer: string = INTERNAL_KEYS.grocery) =>
+      const post = async (server: RunningAdapterServer, body: unknown, bearer: string = INTERNAL_KEYS.grocery) =>
         httpJson(`${server.url}/v1/grocery/pilot`, {
           method: "POST",
           headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },

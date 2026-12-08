@@ -17,13 +17,14 @@ export effect function handleConciergeGroceryPilot(
   const body = try decodeBodyWith(request, decodeGroceryPilotBody)
   const access = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (resolveGroceryActor(caller.actorRole) === undefined) {
-      return try auditedDeny(tx, caller.householdId, "Auth", `concierge.grocery.pilot.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+      const response = try auditedDeny(tx, caller.householdId, "Auth", `concierge.grocery.pilot.${body.action}.role_denied`, "AuditEnclaveService", 403, {
         error: "concierge_grocery_denied",
       })
+      return { kind: "denied" as const, response }
     }
     const adapter = groceryPilotAdapter(env)
     if (adapter === undefined) {
-      return enclaveJson(503, { error: "mealme_unconfigured" })
+      return { kind: "denied" as const, response: enclaveJson(503, { error: "mealme_unconfigured" }) }
     }
     try appendPersistedAudit(tx, caller.householdId, {
       category: "Auth",
@@ -31,9 +32,9 @@ export effect function handleConciergeGroceryPilot(
       actionCode: `concierge.grocery.pilot.${body.action}.admitted`,
       by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
     })
-    return adapter
+    return { kind: "admitted" as const, adapter }
   })
-  if (access instanceof Response) return access
-  const result = try promise(() => fetchGroceryPilot(access, body, fetchImpl))
+  if (access.kind === "denied") return access.response
+  const result = try promise(() => fetchGroceryPilot(access.adapter, body, fetchImpl))
   return enclaveJson(result.status, result.payload)
 }
