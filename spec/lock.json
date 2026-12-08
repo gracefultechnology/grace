@@ -4175,13 +4175,13 @@
     },
     "spec/cloud/index.md": {
       "@document": [
-        "1710d7254b76"
+        "425cec7cc8c0"
       ],
       "## Domain": [
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "6b6c1e05440a",
+        "c9c13f446cab",
         "d6980b018e3e"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
@@ -4240,6 +4240,13 @@
         "e3b0c44298fc",
         "97ea97b3eaee",
         "9bb504a61029"
+      ],
+      "## Story: Reach the synthetic pilot enclave through the cloud gateway": [
+        "a541bd5e2c1f"
+      ],
+      "Story: Reach the synthetic pilot enclave through the cloud gateway / The gateway forwards only signed-in pilot enclave requests from a trusted web origin": [
+        "2322890a1b96",
+        "2a4e37420edf"
       ],
       "## Story: Keep browser session tokens secret at the cloud gateway": [
         "01a2af704111"
