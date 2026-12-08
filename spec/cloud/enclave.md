@@ -671,8 +671,8 @@ Benefits permission. The path is absent from the general route list so that
 older tablet builds cannot offer their agency navigation controls.
 
 ```quint
-pure def benefitsActionAvailable(syntheticPilot: bool, action: str): bool =
-  not(syntheticPilot) or Set("setFact", "confirmFact", "sayNotForMe", "prepareCase", "withdrawCase", "markAlreadyHas").contains(action)
+pure def benefitsActionAvailable(syntheticPilot: bool, requestedAction: str): bool =
+  not(syntheticPilot) or Set("setFact", "confirmFact", "sayNotForMe", "prepareCase", "withdrawCase", "markAlreadyHas").contains(requestedAction)
 
 pure def pilotBenefitsDrafts(memberMayManageBenefits: bool): bool =
   memberMayManageBenefits and servedToMember(benefitsGetRoute.path, benefitsGetRoute.allowAnonymous, true)
