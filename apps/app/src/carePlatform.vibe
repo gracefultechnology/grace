@@ -69,6 +69,8 @@ import {
   householdAnswered,
   householdFeatureOffered,
   householdGroceryPilotOffered,
+  householdBenefitsAgencyOffered,
+  householdFeatureRoute,
   householdReachFor,
   householdRefused,
   householdReplyApplies,
@@ -559,6 +561,7 @@ effect function hydrateCareFromEnclave(input: {
     }
     const zone = answeredZone(healthPayload.zoneMode, healthPayload.enclaveHostZone)
     const routes = healthPayload.availability !== undefined ? [...healthPayload.availability.routes] : []
+    if (healthPayload.availability?.benefitsDrafts === true) routes.push(householdFeatureRoute("HouseholdBenefits"))
     const providers = healthPayload.availability !== undefined ? [...healthPayload.availability.providers] : []
     const currentReach = try Ref.get(householdReachRef)
     try Ref.set(householdReachRef, householdAnswered(currentReach, startCaller, zone, routes, providers))
@@ -616,7 +619,10 @@ effect function hydrateCareFromEnclave(input: {
   if (isCurrent() && routeServed("/api/product/enclave/benefits")) {
     const benefitsPayload = try hydrateRead("benefits", enclave.getBenefits())
     if (!isCurrent()) return
-    if (benefitsPayload !== undefined && isObject(benefitsPayload.state) && isObject(benefitsPayload.state.facts)) {
+    if (reach.zone === "HouseholdPilot" && benefitsPayload !== undefined) {
+      benefits.adoptSnapshot(benefitsPayload.state) catch () => { degradedAreas.push("benefits") }
+      try refresh()
+    } else if (benefitsPayload !== undefined && isObject(benefitsPayload.state) && isObject(benefitsPayload.state.facts)) {
       const rawFacts = benefitsPayload.state.facts
       for (const [key, entry] of Object.entries(rawFacts)) {
         if (isObject(entry) && isObject(entry.value) && typeof entry.value.tag === "string") {
@@ -983,6 +989,14 @@ export const carePlatform = (
       return householdFeatureOffered(reach, reach.caller, feature)
     }
 
+    effect function benefitsPilot(): boolean!! {
+      return (try Ref.get(householdReachRef)).zone === "HouseholdPilot"
+    }
+
+    effect function benefitsAgencyOffered(): boolean!! {
+      return householdBenefitsAgencyOffered(try Ref.get(householdReachRef))
+    }
+
     effect function withGroceryPilotAccess<A>(request: () => (A | undefined)!unknown): (A | undefined)!! {
       const reach = try Ref.get(householdReachRef)
       const caller = enclave.accountBound ? enclave.currentAccountId() : reach.caller
@@ -1005,7 +1019,7 @@ export const carePlatform = (
           ...wellnessHandlers(d.wellness, d.nonSamd, morningMood, enclave, run, featureOffered),
           ...circleDomain.handlers,
           ...mediaHandlers(d.music, d.videos, enclave, run, featureOffered),
-          ...benefitsAndMemoryHandlers(d.benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run, featureOffered),
+          ...benefitsAndMemoryHandlers(d.benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run, featureOffered, benefitsPilot, benefitsAgencyOffered),
           ...conciergeHandlers(d.circle, d.rides, d.grocery, d.medications, d.homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded),
           searchGroceryPilotStores: () => withGroceryPilotAccess(() => enclave.searchGroceryPilotStores()),
           loadGroceryPilotMenu: (storeId: string) => withGroceryPilotAccess(() => enclave.loadGroceryPilotMenu(storeId)),

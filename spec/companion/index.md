@@ -700,6 +700,10 @@ pure val savedValues = Set(
 
 In a synthetic pilot deployment, Companion derives which areas and concierge verticals are available from the server's reported allowed enclave routes and ready providers. Vault, documents, benefits, calling, media, notifications and medical flows stay gated when their routes are not served, and concierge services (rides, grocery, bill pay, home services) are enabled only when both their route is served and their provider is ready. A full Zone-1 deployment without pilot restrictions enables all areas.
 
+The synthetic pilot offers a read-only list of Benefits drafts when authenticated
+health reports `availability.benefitsDrafts`. The Companion shows the household's
+persisted program names and draft statuses, with no approval or agency action.
+
 ```quint
 type CompanionFeature =
   | FeatureCircle

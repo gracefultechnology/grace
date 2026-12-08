@@ -580,7 +580,7 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
       try expectDeep(pilotHealth.status, 200)
       try expectDeep(pilotHealth.body.householdId, "hh_fulfill")
       try expectDeep(pilotHealth.body.memberId, "primary")
-      const availability = pilotHealth.body.availability as { routes: string[]; providers: string[] }
+      const availability = pilotHealth.body.availability as { routes: string[]; providers: string[]; benefitsDrafts: boolean }
       try expectDeep(availability.routes.includes(ridesPath), true)
       try expectDeep(availability.routes.includes(operationsPath), true)
       try expectDeep(availability.routes.includes(providerEventsPath), false)
@@ -591,6 +591,12 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
       try expectDeep(availability.providers.includes("home-services"), true)
       try expectDeep(availability.providers.includes("grocery"), false)
       try expectDeep(availability.providers.includes("medications"), false)
+      try expectDeep(availability.benefitsDrafts, true)
+
+      const familyHealth = try callHandler(pilotHandler, { method: "GET", path: "/api/product/enclave/health", account: "acc_f_family" })
+      const familyAvailability = familyHealth.body.availability as { benefitsDrafts: boolean }
+      const familyBenefits = try callHandler(pilotHandler, { method: "GET", path: "/api/product/enclave/benefits", account: "acc_f_family" })
+      try expectDeep([familyHealth.status, familyAvailability.benefitsDrafts, familyBenefits.status], [200, false, 403])
 
       const stranger = try callHandler(pilotHandler, { method: "GET", path: "/api/product/enclave/health", account: "acc_f_stranger" })
       try expectDeep(stranger.status, 403)

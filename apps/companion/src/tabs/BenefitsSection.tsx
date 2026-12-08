@@ -90,13 +90,15 @@ export function BenefitsSection({
         </SignalBadge>
       </div>
 
-      <p className="m-0 text-detail text-muted-foreground">{glanceLine(glance, seniorLabel)}</p>
+      <p className="m-0 text-detail text-muted-foreground">
+        {benefitsSummary.syntheticPilot ? "Practice Benefits drafts stay in Grace." : glanceLine(glance, seniorLabel)}
+      </p>
 
       {benefitsSummary.nextQuestion ? (
         <p className="m-0 text-detail font-semibold text-foreground">Next question: {benefitsSummary.nextQuestion}</p>
       ) : null}
 
-      {benefits.cases.length > 0 ? (
+      {!benefitsSummary.syntheticPilot && benefits.cases.length > 0 ? (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {benefits.cases.map((item) => {
             const program = programOf(benefits, item.program);
@@ -139,14 +141,14 @@ export function BenefitsSection({
             >
               <span className="font-semibold text-foreground">{program.name}</span>
               <SignalBadge tone="info" size="sm">
-                {program.status}
+                {benefitsSummary.syntheticPilot && program.status === "Ready" ? "Practice draft" : program.status}
               </SignalBadge>
             </li>
           ))}
         </ul>
       ) : null}
 
-      {pendingApps.length > 0 ? (
+      {!benefitsSummary.syntheticPilot && pendingApps.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {pendingApps.map((app) => (
             <Button

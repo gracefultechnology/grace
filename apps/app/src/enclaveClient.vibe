@@ -16,6 +16,7 @@ import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
 schema HealthAvailability {
   routes: string[]
   providers: string[]
+  benefitsDrafts?: boolean
 }
 
 const HealthResponse = Schema.Struct({

@@ -834,6 +834,41 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try expectDeep([unrelated.status, unrelated.body.reason], [403, "care_circle_membership_required"])
       const missingSession = try callEnclave("GET", "/api/product/enclave/concierge/grocery", undefined, { env, headers, unauthenticated: true })
       try expectDeep(missingSession.status, 401)
+      const benefits = "/api/product/enclave/benefits"
+      const availability = admitted.body.availability as { benefitsDrafts: boolean; routes: readonly string[] }
+      try expectDeep([availability.benefitsDrafts, availability.routes.includes(benefits)], [true, false])
+      const noBenefitsSession = try callEnclave("GET", benefits, undefined, { env, headers, unauthenticated: true })
+      const unrelatedBenefits = try callEnclave("GET", benefits, undefined, { env, headers, account: "acc_beta" })
+      try expectDeep([noBenefitsSession.status, unrelatedBenefits.status], [401, 403])
+
+      for (const [key, value] of [
+        ["MedicareA", { tag: "YesNo", yes: true }],
+        ["HouseholdSize", { tag: "Count", n: 1 }],
+        ["MonthlyIncome", { tag: "Amount", lo: 100000, hi: 120000 }],
+      ] as const) {
+        const answered = try callEnclave("POST", benefits, { action: "setFact", key, value }, { env, headers })
+        try expectDeep(answered.status, 200)
+      }
+      const caseId = "practice-extra-help"
+      const prepared = try callEnclave("POST", benefits, { action: "prepareCase", caseId, programId: "extraHelp" }, { env, headers })
+      try expectDeep([prepared.status, prepared.body.activeCases], [200, 1])
+      for (const body of [
+        { action: "openAgencySite", caseId },
+        { action: "recordTap", caseId },
+        { action: "recordEvidence", caseId, evidence: "ConfirmationPage" },
+      ]) {
+        const blocked = try callEnclave("POST", benefits, body, { env, headers })
+        try expectDeep([blocked.status, blocked.body.error], [403, "benefits_pilot_action_unavailable"])
+      }
+      const fetched = try callEnclave("GET", benefits, undefined, { env, headers })
+      const cases = (fetched.body.state as { cases: readonly { caseId: string; phase: string }[] }).cases
+      try expectDeep([fetched.status, fetched.body.syntheticPilot, fetched.body.activeCases, cases[0]?.caseId, cases[0]?.phase], [200, true, 1, caseId, "Ready"])
+
+      try seedHousehold("hh_beta", "acc_beta", "SeniorOwner")
+      const isolated = try callEnclave("GET", benefits, undefined, { env, headers, account: "acc_beta" })
+      try expectDeep([isolated.status, isolated.body.householdId, isolated.body.activeCases], [200, "hh_beta", 0])
+      const withdrawn = try callEnclave("POST", benefits, { action: "withdrawCase", caseId }, { env, headers })
+      try expectDeep([withdrawn.status, withdrawn.body.activeCases], [200, 0])
       for (const path of ["documents", "vault/envelopes", "wellness", "concierge/medications", "privacy/shred", "phi/route", "zone2/dispatch"]) {
         const blocked = try callEnclave("POST", `/api/product/enclave/${path}`, {}, { env, headers })
         try expectDeep([blocked.status, blocked.body.error], [404, "pilot_route_unavailable"])

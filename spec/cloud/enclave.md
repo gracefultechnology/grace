@@ -623,6 +623,7 @@ pure def syntheticPilotPath(path: str): bool = Set(
   "/api/product/enclave/health",
   "/api/product/enclave/audit/chain",
   "/api/product/enclave/circle",
+  "/api/product/enclave/benefits",
   "/api/product/enclave/companion/pairing",
   "/api/product/enclave/companion/pairing/invite",
   "/api/product/enclave/companion/services",
@@ -653,10 +654,28 @@ pure def groceryPilotAvailable(syntheticPilot: bool, adapterConfigured: bool): b
 
 pure def pilotRouteAdvertised(path: str, allowAnonymous: bool, groceryPilotEnabledForMember: bool): bool =
   servedToMember(path, allowAnonymous, true) and
+    path != benefitsGetRoute.path and
     (path != "/api/product/enclave/concierge/grocery/pilot" or groceryPilotEnabledForMember)
 
 pure def providerAvailable(vertical: str, adapterConfigured: bool, syntheticPilot: bool): bool =
   adapterConfigured and (not(syntheticPilot) or syntheticPilotPath(verticalRoutePath(vertical)))
+```
+
+### Synthetic Benefits stops at application preparation
+
+Signed-in pilot household members with Benefits permission can screen synthetic
+answers, prepare packets and withdraw drafts. The pilot uses the sample catalog
+and refuses agency handoff, submission, evidence, decisions and catalog changes.
+Health advertises access with `availability.benefitsDrafts` for members with
+Benefits permission. The path is absent from the general route list so that
+older tablet builds cannot offer their agency navigation controls.
+
+```quint
+pure def benefitsActionAvailable(syntheticPilot: bool, action: str): bool =
+  not(syntheticPilot) or Set("setFact", "confirmFact", "sayNotForMe", "prepareCase", "withdrawCase", "markAlreadyHas").contains(action)
+
+pure def pilotBenefitsDrafts(memberMayManageBenefits: bool): bool =
+  memberMayManageBenefits and servedToMember(benefitsGetRoute.path, benefitsGetRoute.allowAnonymous, true)
 ```
 
 ### Protected enclave requests require direct ingress
@@ -692,7 +711,7 @@ is computed.
 
 ```quint
 pure val verticalValues = Set("rides", "grocery", "bill-pay", "home-services", "medications", "human-desk", "voice")
-pure val pathValues = Set("/health", "/api/product/enclave/health", "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events", "/api/product/enclave/concierge/grocery/pilot")
+pure val pathValues = Set("/health", "/api/product/enclave/health", "/api/product/enclave/benefits", "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events", "/api/product/enclave/concierge/grocery/pilot")
 
 pure def lawPilotProvidersNeedServedRoute(vertical: str, adapterConfigured: bool): bool =
   providerAvailable(vertical, adapterConfigured, true) implies

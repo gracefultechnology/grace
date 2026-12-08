@@ -2,6 +2,7 @@
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
+import { type BenefitCase, initialBenefits } from "@repo/shared"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
 import { inject } from "vitest"
 import { Client } from "pg"
@@ -897,6 +898,13 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, leas
   const recorded: TabletEnclaveRequest[] = []
   const circleARequested = try Deferred.make<void>()
   const circleAGate = try Deferred.make<void>()
+  const practiceCase: BenefitCase = {
+    caseId: "case-existing", program: "extraHelp", phase: "Ready", channel: "Online",
+    listedOrigin: "https://www.ssa.gov", openedOrigin: "", packetRevision: 1,
+    tappedBy: "NoTap", evidence: "NoEvidence", letterBy: "NoTap", deadline: 0,
+    deadlineOnCalendar: false, scamFlagged: false, moreAnswered: false,
+  }
+  let benefitState = { ...initialBenefits, cases: [practiceCase], revision: 1 }
 
   const pilotRoutes = [
     "/api/product/enclave/health",
@@ -922,9 +930,16 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, leas
             zoneMode: "synthetic-pilot",
             enclaveHostZone: "synthetic-pilot",
             householdId: req.accountId === "acct-A" ? "hh-a" : "hh-b",
-            availability: { routes: pilotRoutes, providers: ["rides"] },
+            availability: { routes: pilotRoutes, providers: ["rides"], benefitsDrafts: req.accountId === "acct-B" },
           }),
         }
+      }
+      if (req.path === "/api/product/enclave/benefits" && req.accountId === "acct-B") {
+        if (req.method === "POST") {
+          if (req.body?.action !== "withdrawCase") return { status: 403, body: "{}" }
+          benefitState = { ...benefitState, cases: [{ ...practiceCase, phase: "Withdrawn" }], revision: 2 }
+        }
+        return { status: 200, body: JSON.stringify({ state: benefitState }) }
       }
       if (req.path === "/api/product/enclave/circle") {
         if (req.accountId === "acct-A") {
@@ -987,7 +1002,7 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, leas
     Deferred.doneUnsafe(circleAGate, Effect.void)
 
     const hydratedB = try Stream.runHead(
-      Stream.filter(care.changes, (s) => s.householdReach.zone === "HouseholdPilot" && s.circle.knownIds.includes("david-b")),
+      Stream.filter(care.changes, (s) => s.householdReach.zone === "HouseholdPilot" && s.circle.knownIds.includes("david-b") && s.benefits.cases[0]?.caseId === practiceCase.caseId),
     )
     const snapB = Option.isSome(hydratedB) ? hydratedB.value : (try care.snapshot())
 
@@ -1001,7 +1016,8 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, leas
       medsOffered: isHouseholdFeatureAvailable(snapB, "HouseholdMedications"),
       vaultOffered: isHouseholdFeatureAvailable(snapB, "HouseholdVault"),
       callingOffered: isHouseholdFeatureAvailable(snapB, "HouseholdCalling"),
-      nonPilotHit: recorded.some((r) => r.path.includes("calling") || r.path.includes("documents") || r.path.includes("medications") || r.path.includes("benefits") || r.path.includes("reminders")),
+      benefitsOffered: isHouseholdFeatureAvailable(snapB, "HouseholdBenefits"),
+      nonPilotHit: recorded.some((r) => r.path.includes("calling") || r.path.includes("documents") || r.path.includes("medications") || r.path.includes("reminders")),
     }, {
       zone: "HouseholdPilot",
       caller: "acct-B",
@@ -1012,16 +1028,21 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, leas
       medsOffered: false,
       vaultOffered: false,
       callingOffered: false,
+      benefitsOffered: true,
       nonPilotHit: false,
     }))
 
     const beforeDeniedAction = recorded.length
     try care.requestMedicationRefill("med-1", "Delivery")
+    try care.openBenefitAgencySite(practiceCase.caseId)
+    try care.recordBenefitTap(practiceCase.caseId)
     try Effect.try(() => assert.strictEqual(recorded.length, beforeDeniedAction))
+    const updatedBenefit = try care.withdrawBenefitCase(practiceCase.caseId)
+    try Effect.try(() => assert.strictEqual(updatedBenefit.benefits.cases[0]?.phase, "Withdrawn"))
 
     try setup.send({ type: "reportGraceAccount", report: { tag: "GraceDeviceSignedOut", emailCode: true }, link: linkUnknown })
     const afterSignOut = try Stream.runHead(
-      Stream.filter(care.changes, (s) => s.householdReach.zone === "HouseholdDenied" && !s.circle.knownIds.includes("david-b")),
+      Stream.filter(care.changes, (s) => s.householdReach.zone === "HouseholdDenied" && !s.circle.knownIds.includes("david-b") && s.benefits.cases.length === 0),
     )
     try Effect.try(() => assert.strictEqual(Option.isSome(afterSignOut), true))
 

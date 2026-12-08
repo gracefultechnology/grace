@@ -2,6 +2,7 @@
 import {
   groceryPilotAvailable,
   instances as enclaveInstances,
+  pilotBenefitsDrafts,
   pilotRouteAdvertised,
   providerAvailable,
 } from "../gen/cloud__enclave.effect.vibe"
@@ -29,6 +30,7 @@ import {
   careCircleLive,
   defaultCryptoBackend,
   hashChainEntry,
+  hasPermission,
   minRetentionDays,
   personOf,
   verifyAuditChain,
@@ -139,7 +141,7 @@ function isVerticalAdapterConfigured(vertical: (typeof AVAILABILITY_VERTICALS)[n
   }
 }
 
-function computePilotAvailability(env: EnclaveEnv, actorRole: ActorRole) {
+function computePilotAvailability(env: EnclaveEnv, actorRole: ActorRole, memberMayManageBenefits: boolean) {
   const groceryPilotEnabled = resolveGroceryActor(actorRole) !== undefined &&
     groceryPilotAvailable(true, groceryPilotAdapter(env) !== undefined)
   const routes = Array.from(
@@ -152,10 +154,11 @@ function computePilotAvailability(env: EnclaveEnv, actorRole: ActorRole) {
   const providers = AVAILABILITY_VERTICALS.filter((vertical) =>
     providerAvailable(vertical, isVerticalAdapterConfigured(vertical, env), true),
   )
-  return { routes, providers }
+  return { routes, providers, benefitsDrafts: pilotBenefitsDrafts(memberMayManageBenefits) }
 }
 
 export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const syntheticPilot = env.ENCLAVE_ZONE_MODE === "synthetic-pilot"
   const result = try withHouseholdTransaction(
     db,
     account,
@@ -163,11 +166,11 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
       const rlsRow = (try dbQuery(tx, "SELECT current_setting('app.current_household_id', true) AS active_household, current_setting('app.current_actor_role', true) AS active_role")).rows[0]
       const activeRls = typeof rlsRow?.active_household === "string" ? rlsRow.active_household : ""
       const activeRole = typeof rlsRow?.active_role === "string" ? rlsRow.active_role : ""
-      return { caller, activeRls, activeRole }
+      const managesBenefits = syntheticPilot && hasPermission(try loadCareCircleState(tx, caller.householdId), caller.memberId, "ManageBenefits")
+      return { caller, activeRls, activeRole, managesBenefits }
     },
     { lock: "shared" },
   )
-  const syntheticPilot = env.ENCLAVE_ZONE_MODE === "synthetic-pilot"
   const allZoneOneVerified = !syntheticPilot && ZONE_ONE_BAA_ENDPOINTS.every((ep) => isEndpointZoneOneBaa(ep))
   const orangeProxyBlocked = !isEndpointZoneOneBaa("CloudflareOrangeProxy")
   return enclaveJson(200, {
@@ -187,7 +190,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
       legacyUnattestedSmsRemoved: true,
     },
     wormRetentionMinDays: Math.max(minRetentionDays, minWormRetentionDays),
-    ...(syntheticPilot ? { availability: computePilotAvailability(env, result.caller.actorRole) } : {}),
+    ...(syntheticPilot ? { availability: computePilotAvailability(env, result.caller.actorRole, result.managesBenefits) } : {}),
   })
 }
 

@@ -14,6 +14,7 @@ import {
 import { Alert, AppWindow, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Check, Coins, ExternalLink, FileCheck2, HelpCircle } from "lucide-react";
 import { type ComponentProps, useState } from "react";
+import { householdBenefitsAgencyOffered } from "../gen/app__setup.ts";
 import { isHouseholdFeatureAvailable, primaryHelperNameOf } from "./carePlatform.vibe";
 import { HouseholdUnavailableWindow } from "./NoInternet.tsx";
 import { useCarePlatform, useCarePlatformActions, useWorkspaceActions } from "./useApp.ts";
@@ -261,6 +262,7 @@ function ProgramDetailView({
   benefits,
   program,
   helperName,
+  agencyOffered,
   onBack,
   onClose,
 }: {
@@ -268,6 +270,7 @@ function ProgramDetailView({
   benefits: BenefitsState;
   program: Program;
   helperName: string;
+  agencyOffered: boolean;
   onBack: () => void;
   onClose: () => void;
 }) {
@@ -280,15 +283,13 @@ function ProgramDetailView({
   const existingCase = benefits.cases.find((c) => c.program === program.id && c.phase !== "Withdrawn");
   const hostLabel = program.origin ? program.origin.replace(/^https?:\/\//, "") : "program site";
   const papers = papersForProgram(program);
-  const showOpenSite = existingCase?.phase === "Ready" && program.channel === "Online";
+  const showOpenSite = agencyOffered && existingCase?.phase === "Ready" && program.channel === "Online";
 
-  const openAgencyWebsite = (caseId: string) => {
-    void run((care) => care.openBenefitAgencySite(caseId));
-    if (program.origin) {
-      void send({ type: "visit", destination: "Browser" }).then(() =>
-        send({ type: "changePage", browserInput: { tag: "Navigate", url: program.origin } }),
-      );
-    }
+  const openAgencyWebsite = async (caseId: string) => {
+    const updated = await run((care) => care.openBenefitAgencySite(caseId));
+    if (updated.lastNotice !== null || !householdBenefitsAgencyOffered(updated.householdReach) || !program.origin) return;
+    await send({ type: "visit", destination: "Browser" });
+    await send({ type: "changePage", browserInput: { tag: "Navigate", url: program.origin } });
   };
 
   return (
@@ -326,16 +327,16 @@ function ProgramDetailView({
 
         {existingCase ? (
           <Panel className="flex flex-col gap-4">
-            <PageHeading level="section">Review before sending</PageHeading>
-            <PageText>Status: {casePhaseLabel[existingCase.phase]}</PageText>
+            <PageHeading level="section">{agencyOffered ? "Review before sending" : "Practice draft"}</PageHeading>
+            <PageText>{agencyOffered ? `Status: ${casePhaseLabel[existingCase.phase]}` : "This draft stays in Grace."}</PageText>
             <div className="flex flex-wrap gap-3">
               {showOpenSite ? (
-                <Button variant="prominent" size="pill" onClick={() => openAgencyWebsite(existingCase.caseId)}>
+                <Button variant="prominent" size="pill" onClick={() => void openAgencyWebsite(existingCase.caseId)}>
                   <ExternalLink size={22} aria-hidden />
                   Go to {hostLabel}
                 </Button>
               ) : null}
-              {existingCase.phase === "Ready" || existingCase.phase === "AtAgency" ? (
+              {agencyOffered && (existingCase.phase === "Ready" || existingCase.phase === "AtAgency") ? (
                 <Button
                   variant={showOpenSite ? "tinted" : "prominent"}
                   size="pill"
@@ -359,7 +360,7 @@ function ProgramDetailView({
                 onClick={() => void run((care) => care.prepareBenefitCase(`case-${program.id}-${benefits.cases.length + 1}`, program.id))}
               >
                 <FileCheck2 size={22} aria-hidden />
-                Start application
+                {agencyOffered ? "Start application" : "Prepare practice draft"}
               </Button>
             ) : null}
             <Button variant="tinted" size="pill" onClick={() => void run((care) => care.markBenefitAlreadyHas(program.id))}>
@@ -410,12 +411,14 @@ function BenefitsQuestionView({
   cover,
   askField,
   today,
+  practice,
   onBack,
   onClose,
 }: {
   cover: Covered;
   askField: FieldKey;
   today: number;
+  practice: boolean;
   onBack: () => void;
   onClose: () => void;
 }) {
@@ -437,6 +440,7 @@ function BenefitsQuestionView({
   return (
     <AppWindow {...cover} title="Benefits questions" backLabel="Benefits" closeLabel="Close Benefits" onBack={onBack} onClose={onClose}>
       <div className="flex max-w-[780px] flex-col gap-5 pb-6">
+        {practice ? <Alert variant="info">Use made-up answers in this practice catalog.</Alert> : null}
         <Panel className="flex flex-col gap-4 p-6">
           <PageHeading level="title">{meta.prompt}</PageHeading>
           {showHint ? <PageText tone="secondary">{meta.hint}</PageText> : null}
@@ -581,6 +585,7 @@ export function Benefits({ onClose, ...cover }: Covered & { onClose: () => void 
   }
 
   const { benefits } = snapshot;
+  const agencyOffered = householdBenefitsAgencyOffered(snapshot.householdReach);
   const question = nextBenefitsQuestion(benefits.facts, benefits.alreadyHas, benefits.catalog, benefits.today);
   const askField = typeof question === "object" && question.tag === "Ask" ? question.askField : undefined;
   const factsCount = Object.keys(benefits.facts).length;
@@ -597,6 +602,7 @@ export function Benefits({ onClose, ...cover }: Covered & { onClose: () => void 
         benefits={benefits}
         program={selectedProgram}
         helperName={helperName}
+        agencyOffered={agencyOffered}
         onBack={() => setSelectedProgramId(null)}
         onClose={onClose}
       />
@@ -608,6 +614,7 @@ export function Benefits({ onClose, ...cover }: Covered & { onClose: () => void 
         cover={cover}
         askField={askField}
         today={benefits.today}
+        practice={!agencyOffered}
         onBack={() => setAnswering(false)}
         onClose={onClose}
       />
@@ -627,6 +634,7 @@ export function Benefits({ onClose, ...cover }: Covered & { onClose: () => void 
       onClose={onClose}
     >
       <div className="flex flex-col gap-6 pb-6">
+        {!agencyOffered ? <Alert variant="info">Practice Benefits uses made-up answers. Drafts stay in Grace.</Alert> : null}
         {snapshot.remote.videoRedacted ? (
           <Alert variant="info">Benefits is hidden from screen sharing to protect your private details.</Alert>
         ) : null}

@@ -341,11 +341,18 @@ export function benefitsAndMemoryHandlers(
   reminderPlugin: ReminderPlugin | undefined,
   run: RunCareEffect,
   featureOffered: (feature: HouseholdFeature) => boolean!!,
+  benefitsPilot: () => boolean!!,
+  benefitsAgencyOffered: () => boolean!!,
 ) {
-  effect function syncBenefits(body: Record<string, unknown>) {
-    if (!enclave.configured) return
+  effect function syncBenefits(body: Record<string, unknown>, local: () => unknown!unknown) {
     if (!(try featureOffered("HouseholdBenefits"))) throw new HouseholdFeatureUnavailable()
-    try enclave.postBenefits(body)
+    if (try benefitsPilot()) {
+      const reply = try enclave.postBenefits(body)
+      try benefits.adoptSnapshot(reply?.state)
+      return
+    }
+    try local()
+    if (enclave.configured) try enclave.postBenefits(body)
   }
 
   function toEnclaveReminder(r: TabletReminder): Record<string, unknown> {
@@ -370,37 +377,30 @@ export function benefitsAndMemoryHandlers(
 
   return {
     setBenefitFact: (key: FieldKey, value: FactValue) => run(effect () => {
-      if (!(try featureOffered("HouseholdBenefits"))) throw new HouseholdFeatureUnavailable()
-      try benefits.setFact(key, value, sharedSentBy("SeniorOnTablet"))
-      try syncBenefits({ action: "setFact", key, value })
+      try syncBenefits({ action: "setFact", key, value }, () => benefits.setFact(key, value, sharedSentBy("SeniorOnTablet")))
     }, "Couldn’t save that answer"),
     confirmBenefitFact: (key: FieldKey) => run(effect () => {
-      try benefits.confirmFact(key, sharedSentBy("SeniorOnTablet"))
-      try syncBenefits({ action: "confirmFact", key })
+      try syncBenefits({ action: "confirmFact", key }, () => benefits.confirmFact(key, sharedSentBy("SeniorOnTablet")))
     }, "Couldn’t confirm that answer"),
     sayBenefitNotForMe: (programId: string) => run(effect () => {
-      try benefits.sayNotForMe(programId, sharedSentBy("SeniorOnTablet"))
-      try syncBenefits({ action: "sayNotForMe", programId })
+      try syncBenefits({ action: "sayNotForMe", programId }, () => benefits.sayNotForMe(programId, sharedSentBy("SeniorOnTablet")))
     }, "Couldn’t hide that program"),
     prepareBenefitCase: (caseId: string, programId: string) => run(effect () => {
-      try benefits.prepareCase(caseId, programId, sharedSentBy("SeniorOnTablet"))
-      try syncBenefits({ action: "prepareCase", caseId, programId })
+      try syncBenefits({ action: "prepareCase", caseId, programId }, () => benefits.prepareCase(caseId, programId, sharedSentBy("SeniorOnTablet")))
     }, "Couldn’t prepare that application"),
     openBenefitAgencySite: (caseId: string) => run(effect () => {
-      try benefits.openAgencySite(caseId, sharedSentBy("SeniorOnTablet"))
-      try syncBenefits({ action: "openAgencySite", caseId })
+      if (!(try benefitsAgencyOffered())) throw new HouseholdFeatureUnavailable()
+      try syncBenefits({ action: "openAgencySite", caseId }, () => benefits.openAgencySite(caseId, sharedSentBy("SeniorOnTablet")))
     }, "Couldn’t open that program site"),
     recordBenefitTap: (caseId: string) => run(effect () => {
-      try benefits.recordTap(caseId, sharedSentBy("SeniorOnTablet"))
-      try syncBenefits({ action: "recordTap", caseId })
+      if (!(try benefitsAgencyOffered())) throw new HouseholdFeatureUnavailable()
+      try syncBenefits({ action: "recordTap", caseId }, () => benefits.recordTap(caseId, sharedSentBy("SeniorOnTablet")))
     }, "Couldn’t record submission"),
     withdrawBenefitCase: (caseId: string) => run(effect () => {
-      try benefits.withdrawCase(caseId, sharedSentBy("SeniorOnTablet"))
-      try syncBenefits({ action: "withdrawCase", caseId })
+      try syncBenefits({ action: "withdrawCase", caseId }, () => benefits.withdrawCase(caseId, sharedSentBy("SeniorOnTablet")))
     }, "Couldn’t withdraw that application"),
     markBenefitAlreadyHas: (programId: string) => run(effect () => {
-      try benefits.markAlreadyHas(programId, sharedSentBy("SeniorOnTablet"))
-      try syncBenefits({ action: "markAlreadyHas", programId })
+      try syncBenefits({ action: "markAlreadyHas", programId }, () => benefits.markAlreadyHas(programId, sharedSentBy("SeniorOnTablet")))
     }, "Couldn’t mark that program"),
     proposeSavedDetail: (proposedFact: FactProposal) => run(effect () => {
       try savedDetails.send({ type: "proposeDetail", proposedFact }, sentBy("MemoryUser"))

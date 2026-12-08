@@ -80,6 +80,7 @@ export const CallingResponseSchema = Schema.Struct({
 
 export const CloudBenefitsResponseSchema = Schema.Struct({
   householdId: Schema.String,
+  syntheticPilot: Schema.optionalKey(Schema.Boolean),
   glance: Schema.Unknown,
   nextQuestion: Schema.Unknown,
   state: Schema.Unknown,
@@ -102,6 +103,7 @@ export const EnclaveDocumentsGetSchema = Schema.Struct({
 export const EnclaveAvailabilitySchema = Schema.Struct({
   routes: Schema.Array(Schema.String),
   providers: Schema.Array(Schema.String),
+  benefitsDrafts: Schema.optionalKey(Schema.Boolean),
 });
 
 export const EnclaveHealthResponseSchema = Schema.Struct({

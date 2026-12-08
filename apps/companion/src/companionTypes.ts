@@ -134,6 +134,7 @@ export interface BenefitProgramSummary {
 
 export interface CompanionBenefitsState {
   readonly connected: boolean;
+  readonly syntheticPilot?: boolean;
   readonly activeCases: number;
   readonly eligibleCount: number;
   readonly nextQuestion: string;

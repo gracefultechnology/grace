@@ -1,8 +1,7 @@
 // spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/benefits.md, "Story: See benefits on Home"; spec/shared/benefits.md, "Story: Apply only with my own tap"; spec/shared/benefits.md, "Story: Follow an application by what really happened"; spec/shared/benefits.md, "Story: Let my caregiver help with benefits"
 
 import {
-  Machine,
-  machine,
+  machineOver,
   NotAnEvent,
   NotAState,
   Rejected,
@@ -27,6 +26,7 @@ import {
   mayQualifyCount,
   mayView,
   nextQuestion,
+  newerBenefitsSnapshot,
   programOf,
   programWellFormed,
   questionCount,
@@ -148,6 +148,7 @@ export type {
 export service BenefitsService {
   static readonly key = "@repo/shared/BenefitsService"
   state(): Benefits!!
+  adoptSnapshot(input: unknown): void!NotAState
   send<E extends BenefitsEvent>(event: E, by: By<E["type"]>): Benefits!Rejected
   receive(input: unknown, by: By<BenefitsEvent["type"]>): Benefits!(Rejected | NotAnEvent)
   receiveWithReceipts(input: unknown, by: By<BenefitsEvent["type"]>): BenefitsStepWithReceipts!(Rejected | NotAnEvent)
@@ -174,11 +175,15 @@ export service BenefitsService {
 }
 
 export const benefitsLive = (start?: Benefits) =>
-  Layer.provide(
-    Layer.effect(
+  Layer.effect(
       BenefitsService,
       effect {
-        const m = try Machine
+        const kept = try Ref.make(start ?? initial)
+        const m = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+        effect function adoptSnapshot(input: unknown) {
+          const next = try decodeState(input)
+          try Ref.update(kept, (current) => newerBenefitsSnapshot(current, next))
+        }
         effect function sendTracked<E extends BenefitsEvent>(event: E, by: By<E["type"]>) {
           const proven = try m.send(event, by)
           const receipts: readonly BenefitsReceipt[] = isBenefitsCommitEvent(event.type)
@@ -196,6 +201,7 @@ export const benefitsLive = (start?: Benefits) =>
         }
         return {
           state: () => m.get(),
+          adoptSnapshot,
           send: (event, by) =>
             effect {
               return (try sendTracked(event, by)).state
@@ -252,8 +258,6 @@ export const benefitsLive = (start?: Benefits) =>
             },
         }
       },
-    ),
-    machine(start),
   )
 
 export effect function readBenefitsService() {

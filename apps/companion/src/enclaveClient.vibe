@@ -14,6 +14,7 @@ import type { BillCarePlan } from "../gen/concierge__billPayGuardrails.effect.vi
 import type { DeliveryKind, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
 import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
+import { mayQualifyCount, parseState as parseBenefitsState, programOf } from "../gen/shared__benefits.ts"
 import {
   NOT_CONNECTED,
   type CaregiverRole,
@@ -588,6 +589,23 @@ function decodeBenefitsSnapshot(raw: unknown): EnclaveBenefitsSummary | undefine
     }
     return undefined
   }
+  const state = parseBenefitsState(cloud.value.state)
+  if (state !== undefined) {
+    const cases = state.cases.filter((item) => item.phase !== "Withdrawn")
+    return {
+      connected: true,
+      syntheticPilot: cloud.value.syntheticPilot ?? false,
+      activeCases: cases.length,
+      eligibleCount: mayQualifyCount(state),
+      nextQuestion: "",
+      programs: cases.map((item) => ({
+        id: item.caseId,
+        name: programOf(state, item.program).plainName,
+        status: item.phase,
+      })),
+    }
+  }
+  if (cloud.value.syntheticPilot === true) return undefined
   const stateRec = asRecord(cloud.value.state)
   const cases = Array.isArray(stateRec.cases) ? stateRec.cases : []
   const catalog = Array.isArray(stateRec.catalog) ? stateRec.catalog : []
@@ -1044,7 +1062,12 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             ...(value.householdId !== undefined && value.householdId.trim() !== "" ? { householdId: value.householdId.trim() } : {}),
             ...(value.memberId !== undefined && value.memberId.trim() !== "" ? { memberId: value.memberId.trim() } : {}),
             ...(actorRole !== undefined ? { actorRole } : {}),
-            ...(value.availability !== undefined ? { availability: value.availability } : {}),
+            ...(value.availability !== undefined ? { availability: {
+              ...value.availability,
+              routes: value.availability.benefitsDrafts === true
+                ? [...value.availability.routes, ROUTE_PATHS.benefits]
+                : value.availability.routes,
+            } } : {}),
             raw,
           }
         },

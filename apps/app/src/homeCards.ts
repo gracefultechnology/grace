@@ -257,6 +257,10 @@ export function buildBenefitsCard(
   if (!online) {
     return { title: "Benefits", status: "Needs the internet", rows: [], ...open };
   }
+  if (snapshot.householdReach.zone === "HouseholdPilot") {
+    const hasDraft = snapshot.benefits.cases.some((item) => item.phase === "Ready");
+    return { title: "Benefits", status: hasDraft ? "Practice draft saved" : "Practice screening", rows: [], ...open };
+  }
   const glance = benefitsGlance(snapshot.benefits);
   if (glance.tag === "BenefitsNotSetUp") {
     return { title: "Benefits", status: "Not set up", rows: [], ...open };

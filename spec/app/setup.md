@@ -1043,9 +1043,15 @@ own local behavior. When the service refuses the account shown, or nobody is
 signed in, the tablet offers no household feature and sends no household
 request but the health check. The service picks the household from the
 session, so knowing another household's ID gives an unrelated account
-nothing. Medication records and refills, documents, calling, benefits,
-reminders, wellness and vault are not pilot routes, so the pilot tablet
-neither offers nor syncs them. The tablet's passwords stay on the device.
+nothing. Medication records and refills, documents, calling, reminders,
+wellness and vault are not pilot routes, so the pilot tablet neither offers
+nor syncs them. The tablet's passwords stay on the device.
+
+Benefits waits for authenticated health on a configured tablet. When the
+synthetic pilot advertises Benefits, the tablet takes screening answers and
+drafts from the household's enclave and updates them on a successful reply.
+It identifies the catalog as a practice catalog and hides agency handoff and
+submission. Local and protected tablets can offer agency handoff.
 
 Delivery offers grocery orders on local and protected tablets. While a
 configured household is being checked, Delivery waits for its health answer.
@@ -1103,9 +1109,12 @@ pure def householdRouteServed(reach: HouseholdReach, caller: str, path: str): bo
 pure val householdGroceryPilotRoute: str = "/api/product/enclave/concierge/grocery/pilot"
 pure def householdGroceryPilotOffered(reach: HouseholdReach, caller: str): bool =
   reach.zone == HouseholdPilot and householdRouteServed(reach, caller, householdGroceryPilotRoute)
+pure def householdBenefitsAgencyOffered(reach: HouseholdReach): bool =
+  reach.zone == HouseholdLocal or reach.zone == HouseholdProtected
 pure def householdFeatureOffered(reach: HouseholdReach, caller: str, feature: HouseholdFeature): bool =
   val zone = reach.zone
   if (feature == HouseholdGrocery and (zone == HouseholdUnchecked or zone == HouseholdPilot)) false
+  else if (feature == HouseholdBenefits and zone == HouseholdUnchecked) false
   else match zone {
     | HouseholdLocal => true
     | HouseholdDenied => false
