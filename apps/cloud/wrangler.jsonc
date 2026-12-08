@@ -39,6 +39,7 @@
       "vars": {
         "PUBLIC_API_ORIGIN": "https://api-staging.graceforseniors.com",
         "WEB_ORIGIN": "https://app-staging.graceforseniors.com",
+        "ENCLAVE_API_ORIGIN": "https://grace-pilot-enclave-pilot.up.railway.app",
         "NATIVE_AUTH_CALLBACK": "https://app-staging.graceforseniors.com/android/auth/callback",
         "NATIVE_CLIENT_ID": "technology.graceful.grace",
         "NATIVE_CLIENT_REGISTRY": "[{\"clientId\":\"technology.graceful.grace\",\"environment\":\"staging\",\"displayName\":\"Grace debug\",\"androidPackage\":\"technology.graceful.grace\",\"certFingerprints\":[\"41:C2:73:72:4A:EA:BA:69:3F:1B:B0:91:A0:8B:E7:60:7E:75:AD:D8:A4:C4:19:9B:AF:69:50:0C:3A:89:C0:64\"],\"signInReturn\":\"https://app-staging.graceforseniors.com/android/auth/callback\",\"billingReturn\":\"https://app-staging.graceforseniors.com/\",\"credentialTtlMs\":604800000,\"nativeGoogle\":true,\"enabled\":true}]",
@@ -77,7 +78,21 @@
           ]
         }
       ],
-      "main": "dist/bundle/worker.mjs"
+      "main": "dist/bundle/worker.mjs",
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "SPEECH_RELAY_SESSIONS",
+            "class_name": "SpeechRelayCoordinator"
+          }
+        ]
+      },
+      "exports": {
+        "SpeechRelayCoordinator": {
+          "type": "durable-object",
+          "storage": "sqlite"
+        }
+      }
     },
     "production": {
       "name": "grace-cloud",
