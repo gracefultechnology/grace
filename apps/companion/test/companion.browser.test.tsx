@@ -113,6 +113,12 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
   syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
   syncRide: () => Effect.void,
   fetchDeliveryState: () => Effect.succeed({ householdId: "household-1", state: { orders: [] } }),
+  reconcileDeliveryOrder: (id) =>
+    Effect.succeed({
+      householdId: "household-1",
+      resolution: "reconciled",
+      state: { orders: [{ id, phase: "Uncertain" }] },
+    }),
   syncDelivery: () => Effect.void,
   fetchGroceryPaymentMethods: () =>
     Effect.succeed([{ id: "pm_visa_4242", brand: "Visa", last4: "4242", expMonth: 12, expYear: 2028, isDefault: true }]),
@@ -404,7 +410,7 @@ it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async
               id: "order-1",
               kind: "Groceries",
               channel: "KrogerCart",
-              storeId: "store-safeway",
+              storeId: "store-safeway-1",
               fulfillmentMode: "Delivery",
               itemCount: 6,
               totalCents: 14500,
@@ -720,7 +726,7 @@ it("MealMe itemized co-sign submits directly, locks Uncertain status, resolves l
               id: "mm-browser-1",
               kind: "Groceries",
               channel: "MealMeGrocery",
-              storeId: "store-safeway",
+              storeId: "store-safeway-1",
               fulfillmentMode: "Delivery",
               itemCount: 10,
               totalCents: 15000,

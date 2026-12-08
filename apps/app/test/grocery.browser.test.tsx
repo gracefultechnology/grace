@@ -1,34 +1,28 @@
 // spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"
-import { Effect, ManagedRuntime } from "effect";
+import { Effect } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
-import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
-import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
-import type { CareAction } from "../src/reply.schema.ts";
 import { ReplyControls } from "../src/replyControls.vibe";
-import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
+import {
+  addSampleGroceryCartAndReview,
+  mountOnline,
+  offerCareReplyControls,
+  openHomeApp,
+  placeQuotedGroceryOrder,
+  sendGraceDraftAndRespond,
+} from "./careBrowserHelpers.ts";
+import { seededCareBoundary } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
-import { actOnScreen, mount } from "./screen.tsx";
+import { actOnScreen } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
 
-async function mountOnline(options?: Parameters<typeof application>[2]) {
-  const runtime = ManagedRuntime.make(application(undefined, undefined, options));
-  await mount(runtime);
-  await setTabletOnline(runtime, true);
-  return runtime;
-}
-
-async function openDelivery() {
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Delivery\b/ })));
-  await expect.element(page.getByRole("region", { name: "Delivery", exact: true })).toBeVisible();
-}
+const openDelivery = () => openHomeApp(5, /^Delivery\b/, "Delivery");
 
 // spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"
 it("Compares deliverable stores, customizes items, marks calendar conflicts, applies promo & tip, and places quote-bound MealMe order", async () => {
@@ -65,15 +59,12 @@ it("Compares deliverable stores, customizes items, marks calendar conflicts, app
   await act(() => userEvent.click(page.getByRole("button", { name: /Save item options/ })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Clear", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Reduced Fat Milk" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add Oven-Roasted Turkey Breast" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add Artisan Sourdough Bread" })));
-
-  await act(() => userEvent.click(page.getByRole("button", { name: /Review & quote/ })));
+  await addSampleGroceryCartAndReview();
   await expect.element(page.getByText("Encrypted access code on file")).toBeVisible();
   await expect.element(page.getByText("Visa ••4242")).toBeVisible();
   await expect.element(page.getByText(/Conflicts with Doctor visit/)).toBeVisible();
 
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Meet outside" })));
   await act(() => userEvent.click(page.getByRole("radio", { name: /2:00 PM – 3:00 PM/ })));
   await act(() => userEvent.type(page.getByLabelText("Promo code"), "SAVE5"));
   await act(() => userEvent.click(page.getByRole("button", { name: /Apply promo/ })));
@@ -82,11 +73,12 @@ it("Compares deliverable stores, customizes items, marks calendar conflicts, app
 
   await expect.element(page.getByText(/Promo savings \(SAVE5\)/)).toBeVisible();
   await expect.element(page.getByText(/Temporary pre-auth hold/)).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Place order · \$/ })).toBeVisible();
-
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Place order · \$/ })));
-  await expect.element(page.getByText("Your orders")).toBeVisible();
-  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitMealMeOrder"'))).toBe(true);
+  await placeQuotedGroceryOrder(enclave);
+  const lastQuoteReq = enclave.requests.filter((r) => r.path === "/api/product/enclave/concierge/grocery/quote").at(-1);
+  expect(JSON.parse(lastQuoteReq?.body ?? "{}")).toMatchObject({ dropoffPreference: "MeetOutside" });
+  const lastSubmitReq = enclave.requests.filter((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitMealMeOrder"')).at(-1);
+  const lastSubmitBody = JSON.parse(lastSubmitReq?.body ?? "{}") as { readonly rev?: number };
+  expect(lastSubmitBody.rev).toBeGreaterThanOrEqual(3);
 });
 
 // spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"
@@ -142,35 +134,11 @@ it("Enforces caregiver co-sign for restricted/over-cap carts and blocks Grace fr
   );
   expect(refusedOutcomes.map((o) => o.outcome)).toEqual(["OwnerRefused", "OwnerRefused"]);
 
-  await act(() => runtime.runPromise(Effect.gen(function* () {
-    const machine = yield* Workspaces;
-    yield* machine.send({ type: "openGrace" }, sentBy("Person"));
-    yield* machine.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"));
-    yield* machine.send({ type: "interact", input: { tag: "EditDraft", text: "Place my grocery order" } }, sentBy("Person"));
-    const drafted = yield* machine.get();
-    yield* machine.send({ type: "interact", input: { tag: "SendDraft", revision: drafted.assistant.conversation.draftRevision } }, sentBy("Person"));
-    const thinking = yield* machine.get();
-    yield* machine.send({
-      type: "interact",
-      input: { tag: "Respond", token: thinking.assistant.conversation.generation, text: "Tap below to place your order.", isQuestion: false, answers: [], audible: false },
-    }, sentBy("Host"));
-  })));
+  await sendGraceDraftAndRespond(runtime, "Place my grocery order", "Tap below to place your order.");
 
-  const offer = await act(() =>
-    runtime.runPromise(
-      Effect.gen(function* () {
-        const controls = yield* ReplyControls;
-        const machine = yield* Workspaces;
-        const scene = yield* controls.capture();
-        const response = yield* machine.get();
-        const actions: readonly CareAction[] = [
-          { kind: "placeGroceryOrder", orderId: quoted!.id, rev: quoted!.revision, expectedQuoteHash: quoted!.quoteHash },
-        ];
-        yield* controls.offer(scene, response, actions);
-        return yield* controls.get();
-      }),
-    ),
-  );
+  const offer = await offerCareReplyControls(runtime, [
+    { kind: "placeGroceryOrder", orderId: quoted!.id, rev: quoted!.revision, expectedQuoteHash: quoted!.quoteHash },
+  ]);
   expect(offer?.labels[0]).toMatch(/^Place order · \$/);
 
   const tapped = await act(() => runtime.runPromise(Effect.flatMap(ReplyControls, (c) => c.choose(offer!.id, 0))));
@@ -185,10 +153,7 @@ it("Tracks substitutions, Uncertain lock, receipts, Home glance, and standing-or
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await openDelivery();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Reduced Fat Milk" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add Oven-Roasted Turkey Breast" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add Artisan Sourdough Bread" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /Review & quote/ })));
+  await addSampleGroceryCartAndReview();
   await act(() => userEvent.click(page.getByRole("button", { name: /^Place order · \$/ })));
 
   await expect.element(page.getByText(/Checking order status with the store/)).toBeVisible();
@@ -289,4 +254,37 @@ it("Tracks substitutions, Uncertain lock, receipts, Home glance, and standing-or
   expect(standingDraft?.tappedBy).toBe("NoTap");
   expect(standingDraft?.approvedQuoteHash).toBe("");
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"triggerStandingOrder"'))).toBe(true);
+});
+
+// spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"
+it("Keeps user on checkout review on HTTP 409 QuoteDrifted and 402 PaymentDeclined without locking Uncertain", async () => {
+  const enclave = fakeEnclave(undefined, { grocerySubmitMode: "quoteDrifted" });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+
+  const tapPlaceExpectReview = async (pattern: RegExp) => {
+    await expect.element(page.getByRole("button", { name: /^Place order · \$/ })).toBeVisible();
+    await act(() => userEvent.click(page.getByRole("button", { name: /^Place order · \$/ })));
+    await expect.element(page.getByRole("heading", { name: "Review & checkout" })).toBeVisible();
+    await expect.element(page.getByText(pattern)).toBeVisible();
+    return runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  };
+
+  await openDelivery();
+  await addSampleGroceryCartAndReview();
+  const afterDrift = await tapPlaceExpectReview(/Prices changed since your last quote.*\$29\.96/);
+  expect(afterDrift.deliveries.orders[0]?.phase).toBe("Failed");
+  expect(afterDrift.deliveries.orders[0]?.uncertainLocked).toBe(false);
+  expect(afterDrift.groceryUi.activeQuote?.totalCents).toBe(2996);
+  expect(afterDrift.groceryUi.activeQuote?.quoteDrifted).toBe(true);
+
+  enclave.setGrocerySubmitMode("paymentDeclined");
+  await act(() => userEvent.click(page.getByRole("button", { name: /Review itemized total/ })));
+  const afterDecline = await tapPlaceExpectReview(/payment method was declined/i);
+  expect(afterDecline.deliveries.orders[0]?.phase).toBe("Failed");
+  expect(afterDecline.deliveries.orders[0]?.problem).toBe("PaymentDeclined");
+  expect(afterDecline.deliveries.orders[0]?.uncertainLocked).toBe(false);
+
+  enclave.setGrocerySubmitMode("placed");
+  await act(() => userEvent.click(page.getByRole("button", { name: /Review itemized total/ })));
+  await placeQuotedGroceryOrder(enclave);
 });

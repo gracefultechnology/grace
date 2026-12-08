@@ -349,7 +349,7 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
       return careActionStep(
         "Delivery",
         order !== undefined ? `Place order · ${formatMoneyCents(order.totalCents)}` : "Place order",
-        (care) => care.submitMealMeOrder(action.orderId),
+        (care) => Effect.map(care.submitMealMeOrder(action.orderId), (res) => res.snapshot),
         { available: valid },
       )
     })();

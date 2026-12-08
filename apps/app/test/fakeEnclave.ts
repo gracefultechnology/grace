@@ -8,9 +8,12 @@ export type FakeEnclaveRequest = {
   readonly authorization: string | null;
 };
 
+export type FakeEnclaveGrocerySubmitMode = "placed" | "uncertain" | "quoteDrifted" | "paymentDeclined" | "storeRejected";
+
 export type FakeEnclaveOptions = {
   readonly sessionToken?: string;
-  readonly grocerySubmitMode?: "placed" | "uncertain" | "quoteDrifted";
+  readonly grocerySubmitMode?: FakeEnclaveGrocerySubmitMode;
+  readonly initialOrderRevision?: number;
 };
 
 const SEED_SLOTS = [
@@ -384,7 +387,9 @@ export function fakeEnclave(
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
   const requests: FakeEnclaveRequest[] = [];
   let auditSeq = 0;
-  let submitMode = options.grocerySubmitMode ?? "placed";
+  let submitMode: FakeEnclaveGrocerySubmitMode = options.grocerySubmitMode ?? "placed";
+  const orderRevisions = new Map<string, number>();
+  const orderQuoteHashes = new Map<string, string>();
   const paymentMethods = [
     { id: "pm_visa_4242", brand: "Visa", last4: "4242", expMonth: 12, expYear: 2028, isDefault: true },
   ];
@@ -614,15 +619,35 @@ export function fakeEnclave(
       const totalCents = Math.max(100, subtotalCents + deliveryFeeCents + serviceFeeCents + smallOrderFeeCents + taxCents + tipCents - promoDiscountCents);
       const preAuthHoldCents = totalCents + estWeightBufferCents;
       const quoteHash = `qh-${orderId}-${String(totalCents)}-${promo || "none"}`;
+      const prevRev = orderRevisions.get(orderId) ?? options.initialOrderRevision ?? 1;
+      const nextRev = prevRev + 2;
+      orderRevisions.set(orderId, nextRev);
+      orderQuoteHashes.set(orderId, quoteHash);
       return Response.json(
         {
-          ok: true,
+          householdId: "household-1",
           orderId,
           mealmeOrderId: `mm-ord-${orderId}`,
+          rev: nextRev,
           storeId,
           storeName,
           quoteHash,
           quoteExpiresAt: 600,
+          state: {
+            orders: [
+              {
+                id: orderId,
+                revision: nextRev,
+                phase: "Quoted",
+                quoteHash,
+                quoteExpiresAt: 600,
+                mealmeOrderId: `mm-ord-${orderId}`,
+                totalCents,
+              },
+            ],
+          },
+          glance: { kind: "NoDeliveryGlance" },
+          auditSeq,
           quote: {
             subtotalCents,
             deliveryFeeCents,
@@ -683,55 +708,142 @@ export function fakeEnclave(
       }
       if (parsedBody.action === "submitMealMeOrder") {
         const id = str(parsedBody.id, "order-1");
-        if (submitMode === "uncertain") {
-          return Response.json({ ok: true, outcome: "uncertain", id, auditSeq }, { status });
+        const expectedRev = orderRevisions.get(id);
+        const expectedHash = orderQuoteHashes.get(id);
+        const sentRev = typeof parsedBody.rev === "number" ? parsedBody.rev : undefined;
+        const sentHash = typeof parsedBody.expectedQuoteHash === "string" ? parsedBody.expectedQuoteHash : undefined;
+        if (
+          (expectedRev !== undefined && sentRev !== undefined && sentRev !== expectedRev) ||
+          (expectedHash !== undefined && sentHash !== undefined && sentHash !== expectedHash)
+        ) {
+          return Response.json(
+            { error: "concierge_grocery_rejected", action: "submitMealMeOrder", expectedRev, sentRev },
+            { status: 403 },
+          );
         }
-        if (submitMode === "quoteDrifted") {
+        if (submitMode === "uncertain") {
           return Response.json(
             {
-              ok: true,
+              householdId: "household-1",
+              vertical: "grocery",
+              action: "submitMealMeOrder",
+              outcome: "uncertain",
+              id,
+              state: { orders: [{ id, phase: "Uncertain", uncertainLocked: true }] },
+              glance: { kind: "CheckingOrderStatus" },
+              auditSeq,
+            },
+            { status: 202 },
+          );
+        }
+        if (submitMode === "quoteDrifted") {
+          const nextRev = (expectedRev ?? 2) + 1;
+          orderRevisions.set(id, nextRev);
+          return Response.json(
+            {
+              householdId: "household-1",
+              vertical: "grocery",
+              action: "submitMealMeOrder",
               outcome: "failed",
-              quoteDrifted: true,
+              error: "QuoteDrifted",
+              code: "price_changed",
+              reason: "Store updated item prices before checkout",
+              previousTotalCents: 2499,
               orderId: id,
+              rev: nextRev,
               mealmeOrderId: `mm-ord-${id}`,
               quoteHash: `qh-${id}-refreshed`,
               quoteExpiresAt: 620,
               refreshedQuote: {
-                orderId: id,
-                mealmeOrderId: `mm-ord-${id}`,
-                quoteHash: `qh-${id}-refreshed`,
-                quoteExpiresAt: 620,
-                subtotalCents: 2100,
-                deliveryFeeCents: 399,
-                serviceFeeCents: 150,
-                smallOrderFeeCents: 0,
-                taxCents: 137,
-                tipCents: 210,
-                promoDiscountCents: 0,
-                estWeightBufferCents: 250,
-                totalCents: 2996,
-                preAuthHoldCents: 3246,
-                minimumOrderCents: 1500,
-                minimumMet: true,
-                deliveryTimeMin: 35,
-                deliveryTimeMax: 50,
-                scheduledSlots: SEED_SLOTS,
+                store: "Safeway",
+                store_id: "store-safeway-1",
+                quote_id: `qh-${id}-refreshed`,
+                tip: 210,
+                total_with_tip: 2996,
+                est_weight_buffer_cents: 250,
+                quote_expires_at: 620,
+                misc_fees: [],
+                quote: {
+                  subtotal: 2100,
+                  delivery_fee_cents: 399,
+                  service_fee_cents: 150,
+                  small_order_fee_cents: 0,
+                  sales_tax_cents: 137,
+                  delivery_time_min: 35,
+                  delivery_time_max: 50,
+                  total_without_tips: 2786,
+                },
               },
+              state: {
+                orders: [{ id, revision: nextRev, phase: "Failed", uncertainLocked: false }],
+              },
+              glance: { kind: "ProblemWithOrder" },
+              auditSeq,
             },
-            { status },
+            { status: 409 },
+          );
+        }
+        if (submitMode === "paymentDeclined") {
+          return Response.json(
+            {
+              householdId: "household-1",
+              vertical: "grocery",
+              action: "submitMealMeOrder",
+              outcome: "failed",
+              error: "mealme_submission_failed",
+              problem: "PaymentDeclined",
+              reason: "Card declined by issuer",
+              state: {
+                orders: [{ id, phase: "Failed", problem: "PaymentDeclined", uncertainLocked: false }],
+              },
+              glance: { kind: "ProblemWithOrder" },
+              auditSeq,
+            },
+            { status: 402 },
+          );
+        }
+        if (submitMode === "storeRejected") {
+          return Response.json(
+            {
+              householdId: "household-1",
+              vertical: "grocery",
+              action: "submitMealMeOrder",
+              outcome: "failed",
+              error: "mealme_submission_failed",
+              problem: "StoreRejected",
+              reason: "Store is temporarily closed",
+              state: {
+                orders: [{ id, phase: "Failed", problem: "StoreRejected", uncertainLocked: false }],
+              },
+              glance: { kind: "ProblemWithOrder" },
+              auditSeq,
+            },
+            { status: 406 },
           );
         }
         return Response.json(
           {
-            ok: true,
+            householdId: "household-1",
+            vertical: "grocery",
+            action: "submitMealMeOrder",
             outcome: "placed",
-            householdId: 1,
             auditSeq,
-            orderRef: `mm-rcpt-${id}`,
             receiptRef: `mm-rcpt-${id}`,
             mealmeOrderId: `mm-ord-${id}`,
             trackingUrl: `https://track.mealme.ai/mm-ord-${id}`,
-            windowEnd: 180,
+            state: {
+              orders: [
+                {
+                  id,
+                  phase: "Placed",
+                  receiptRef: `mm-rcpt-${id}`,
+                  mealmeOrderId: `mm-ord-${id}`,
+                  trackingUrl: `https://track.mealme.ai/mm-ord-${id}`,
+                  windowEnd: 180,
+                },
+              ],
+            },
+            glance: { kind: "OrderOnTheWay" },
           },
           { status },
         );
@@ -740,15 +852,28 @@ export function fakeEnclave(
         const id = str(parsedBody.id, "order-1");
         return Response.json(
           {
-            ok: true,
-            householdId: 1,
+            householdId: "household-1",
+            vertical: "grocery",
+            action: "reconcileUncertainOrder",
+            resolution: "reconciled",
+            state: {
+              orders: [
+                {
+                  id,
+                  phase: "StoreAccepted",
+                  receiptRef: `mm-rcpt-${id}`,
+                  mealmeOrderId: `mm-ord-${id}`,
+                  trackingUrl: `https://track.mealme.ai/mm-ord-${id}`,
+                  courierEtaMin: 30,
+                  windowEnd: 180,
+                  finalTotalCents: 0,
+                  refundedCents: 0,
+                },
+              ],
+              substitutions: [],
+            },
+            glance: { kind: "OrderOnTheWay" },
             auditSeq,
-            receiptRef: `mm-rcpt-${id}`,
-            mealmeOrderId: `mm-ord-${id}`,
-            trackingUrl: `https://track.mealme.ai/mm-ord-${id}`,
-            phase: "StoreAccepted",
-            courierEtaMin: 30,
-            windowEnd: 180,
           },
           { status },
         );
@@ -865,7 +990,7 @@ export function fakeEnclave(
   const token = options.sessionToken ?? "test-enclave-session-token";
   return {
     requests,
-    setGrocerySubmitMode: (next: "placed" | "uncertain" | "quoteDrifted") => { submitMode = next; },
+    setGrocerySubmitMode: (next: FakeEnclaveGrocerySubmitMode) => { submitMode = next; },
     client: createEnclaveClient("https://enclave.grace.test", fetcher, token),
   };
 }

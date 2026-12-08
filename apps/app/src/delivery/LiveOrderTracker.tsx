@@ -71,6 +71,17 @@ function phaseBadge(phase: OrderPhase, helperName: string): { readonly label: st
   }
 }
 
+type SharedOrderCardProps = Pick<
+  LiveOrderTrackerProps,
+  | "helperName"
+  | "online"
+  | "onCheckStatus"
+  | "onResolveSubstitution"
+  | "onAnswerDidItCome"
+  | "onSettleProblem"
+  | "onReorder"
+>;
+
 function OrderTrackerCard({
   order,
   meta,
@@ -85,20 +96,13 @@ function OrderTrackerCard({
   onSettleProblem,
   onRequestCancelDialog,
   onReorder,
-}: {
+}: SharedOrderCardProps & {
   readonly order: DeliveryOrder;
   readonly meta: GroceryOrderMeta | undefined;
   readonly pendingSubs: readonly PendingSubstitution[];
   readonly clock: number;
-  readonly helperName: string;
-  readonly online: boolean;
-  readonly onCheckStatus: (orderId: string) => void;
-  readonly onResolveSubstitution: (orderId: string, subId: string, resolution: "SubApproved" | "SubPickedBackup" | "SubRefunded") => void;
-  readonly onAnswerDidItCome: (orderId: string, answer: "AllCame" | "SomeMissing" | "NoneCame") => void;
   readonly onRequestIssueDialog: (orderId: string) => void;
-  readonly onSettleProblem: (orderId: string) => void;
   readonly onRequestCancelDialog: (orderId: string) => void;
-  readonly onReorder: (orderId: string) => void;
 }) {
   const badge = phaseBadge(order.phase, helperName);
   const stepIndex = stepIndexForPhase(order.phase);

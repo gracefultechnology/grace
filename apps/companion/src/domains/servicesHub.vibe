@@ -67,11 +67,12 @@ import {
   canWithdrawCase,
   type Machine as BenefitsMachine,
 } from "../../gen/shared__benefits.effect.vibe"
-import { benefitsRoleSender } from "../actors.auth.vibe"
+import { benefitsRoleSender, merchantObserverAckSender } from "../actors.auth.vibe"
 import {
   EDITOR_ROLES,
   PRIMARY_ROLES,
   newId,
+  normalizeDropoffPreference,
   type ApplicationCoSignItem,
   type BillCoSignItem,
   type CompanionAboutHerState,
@@ -108,6 +109,118 @@ interface UpdateSpendingLimitsInput {
   readonly askEveryTime: boolean
   readonly billLimitCents?: number
   readonly askNewPayee?: boolean
+}
+
+function asObj(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined
+}
+
+function readStr(obj: Readonly<Record<string, unknown>> | undefined, key: string): string | undefined {
+  const v = obj?.[key]
+  return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined
+}
+
+function readNum(obj: Readonly<Record<string, unknown>> | undefined, key: string): number | undefined {
+  const v = obj?.[key]
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined
+}
+
+effect function applyReconciledDeliveryState(
+  deliveries: DeliveriesMachine.Shape,
+  orderId: string,
+  response: Readonly<Record<string, unknown>>,
+) {
+  const observer = merchantObserverAckSender({ verifiedByEnclave: true })
+  if (observer === undefined) return
+  const stateObj = asObj(response.state)
+  const rawOrders = Array.isArray(stateObj?.orders) ? stateObj.orders : []
+  const orderObj = rawOrders.find((entry): entry is Record<string, unknown> => asObj(entry)?.id === orderId)
+    ?? asObj(response.order)
+    ?? response
+  const resolution = readStr(response, "resolution")
+  const phase = readStr(orderObj, "phase") ?? readStr(response, "phase")
+  const receiptRef = readStr(orderObj, "receiptRef") ?? readStr(orderObj, "orderRef") ?? readStr(response, "receiptRef")
+  const mealmeOrderId = readStr(orderObj, "mealmeOrderId") ?? readStr(response, "mealmeOrderId") ?? ""
+  const trackingUrl = readStr(orderObj, "trackingUrl") ?? readStr(response, "trackingUrl") ?? ""
+  const courierEtaMin = readNum(orderObj, "courierEtaMin") ?? readNum(response, "courierEtaMin") ?? 25
+  const windowEnd = readNum(orderObj, "windowEnd") ?? readNum(orderObj, "windowEndMin") ?? readNum(response, "windowEnd") ?? 180
+  const finalTotalCents = readNum(orderObj, "finalTotalCents") ?? 0
+  const refundedCents = readNum(orderObj, "refundedCents") ?? 0
+  const missingItems = readNum(orderObj, "missingItems") ?? 0
+  const problem = readStr(orderObj, "problem")
+  if (resolution === "cancelled" || phase === "Cancelled") {
+    deliveries.send({ type: "observeOrderCancelled", id: orderId }, observer) catch () => undefined
+    return
+  }
+  if (resolution === "failed" || phase === "Failed") {
+    const reason = problem === "PaymentDeclined" ? ("PaymentDeclined" as const) : ("StoreRejected" as const)
+    deliveries.send({ type: "failGrocerySubmission", id: orderId, reason }, observer) catch () => undefined
+    return
+  }
+  const current = try deliveries.get()
+  const existing = current.orders.find((o) => o.id === orderId)
+  if (receiptRef !== undefined) {
+    const safeWindowEnd = windowEnd > current.clock ? windowEnd : current.clock + 60
+    const resolvedMealMeId = mealmeOrderId || existing?.mealmeOrderId || `mm-${orderId}`
+    deliveries.send(
+      { type: "confirmGroceryOrder", id: orderId, receiptRef, mealmeOrderId: resolvedMealMeId, trackingUrl, windowEnd: safeWindowEnd },
+      observer,
+    ) catch () => undefined
+  }
+  if (phase === "StoreAccepted") {
+    deliveries.send({ type: "observeStoreAccepted", id: orderId, courierEtaMin }, observer) catch () => undefined
+  } else if (phase === "Shopping" || phase === "SubstitutionPending") {
+    deliveries.send({ type: "observeShopping", id: orderId, courierEtaMin }, observer) catch () => undefined
+  } else if (phase === "OnTheWay") {
+    deliveries.send({ type: "observeOnTheWay", id: orderId, courierEtaMin, trackingUrl }, observer) catch () => undefined
+  } else if (phase === "Delivered" || phase === "Settled") {
+    deliveries.send({ type: "observeDelivered", id: orderId, missingItems, finalTotalCents }, observer) catch () => undefined
+  }
+  const rawSubs = Array.isArray(stateObj?.substitutions) ? stateObj.substitutions : []
+  for (const rawSub of rawSubs) {
+    const sub = asObj(rawSub)
+    if (sub === undefined || (sub.orderId !== undefined && sub.orderId !== orderId)) continue
+    const status = readStr(sub, "status")
+    if (status !== undefined && status !== "SubPending") continue
+    const subId = readStr(sub, "subId")
+    const originalItem = readStr(sub, "originalItem")
+    const replacementItem = readStr(sub, "replacementItem")
+    if (subId && originalItem && replacementItem) {
+      const expiresAt = readNum(sub, "expiresAt") ?? current.clock + 60
+      deliveries.send(
+        {
+          type: "recordSubstitutionRequest",
+          orderId,
+          subId,
+          originalItem,
+          replacementItem,
+          priceDeltaCents: readNum(sub, "priceDeltaCents") ?? 0,
+          expiresAt: expiresAt > current.clock ? expiresAt : current.clock + 60,
+        },
+        observer,
+      ) catch () => undefined
+    }
+  }
+  if (refundedCents > 0) {
+    deliveries.send({ type: "recordOrderRefund", id: orderId, refundCents: refundedCents }, observer) catch () => undefined
+  }
+}
+
+effect function loadOrderForEditor(
+  sessionSvc: CompanionSession.Shape,
+  rides: RidesMachine.Shape,
+  deliveries: DeliveriesMachine.Shape,
+  services: ServicesMachine.Shape,
+  orderId: string,
+) {
+  const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+  const rs = try rides.get()
+  const ds = try deliveries.get()
+  const ss = try services.get()
+  const order = ds.orders.find((item) => item.id === orderId)
+  return { by, limits: spendingLimits(rs, ds, ss), ds, order }
 }
 
 function sanitizePaymentMethods(methods: readonly SavedPaymentMethod[]): readonly SavedPaymentMethod[] {
@@ -373,13 +486,9 @@ function makeCoSignActions(
       return id
     },
     effect approveOrder(orderId: string) {
-      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      const rs = try rides.get()
-      const ds = try deliveries.get()
-      const ss = try services.get()
-      const order = ds.orders.find((item) => item.id === orderId)
+      const { by, limits, ds, order } = try loadOrderForEditor(sessionSvc, rides, deliveries, services, orderId)
       if (order === undefined) throw new ActionRefused({ reason: "That order isn't available anymore." })
-      if (approveNeedsFaceId("AnOrder", order.totalCents, spendingLimits(rs, ds, ss))) {
+      if (approveNeedsFaceId("AnOrder", order.totalCents, limits)) {
         try requireBiometricFaceId(bridge, "Approve order over your spending limit")
       }
       if (isMealMeChannel(order.channel)) {
@@ -423,18 +532,14 @@ function makeCoSignActions(
       subId: string,
       resolution: Exclude<SubstitutionResolution, "SubPending">,
     ) {
-      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      const rs = try rides.get()
-      const ds = try deliveries.get()
-      const ss = try services.get()
-      const order = ds.orders.find((item) => item.id === orderId)
+      const { by, limits, ds, order } = try loadOrderForEditor(sessionSvc, rides, deliveries, services, orderId)
       const sub = ds.substitutions.find((item) => item.subId === subId && item.orderId === orderId)
       if (order === undefined || sub === undefined) {
         throw new ActionRefused({ reason: "That substitution request isn't waiting anymore." })
       }
       if (
         resolution !== "SubRefunded" &&
-        approveNeedsFaceId("AnOrder", order.totalCents + sub.priceDeltaCents, spendingLimits(rs, ds, ss))
+        approveNeedsFaceId("AnOrder", order.totalCents + sub.priceDeltaCents, limits)
       ) {
         try requireBiometricFaceId(bridge, "Approve substitution over your spending limit")
       }
@@ -455,7 +560,9 @@ function makeCoSignActions(
       try actorFor(sessionSvc, "services", EDITOR_ROLES)
       const order = (try deliveries.get()).orders.find((item) => item.id === orderId)
       if (order === undefined) throw new ActionRefused({ reason: "That order isn't available anymore." })
-      return try enclave.fetchDeliveryState()
+      const res = try enclave.reconcileDeliveryOrder(orderId, order.mealmeOrderId || undefined)
+      try applyReconciledDeliveryState(deliveries, orderId, res)
+      return res
     },
     effect declineOrder(orderId: string) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
@@ -608,12 +715,12 @@ function makeGroceryDeliverySetupActions(
     effect saveDeliveryPreferences(input: SaveDeliveryPreferencesInput) {
       try actorFor(sessionSvc, "services", EDITOR_ROLES)
       const deliveryAddress = input.deliveryAddress.trim()
-      const dropoffPreference = input.dropoffPreference.trim() || "LeaveAtDoor"
+      const dropoffPreference = normalizeDropoffPreference(input.dropoffPreference)
       const deliveryNote = input.deliveryNote?.trim() ?? ""
       const rawAccessCode = input.accessCode?.trim() ?? ""
       try ensureAllowed(deliveryAddress !== "", "Enter a delivery address.")
-      const preferredGroceryStoreId = input.preferredGroceryStoreId?.trim() || "store-safeway"
-      const preferredMealStoreId = input.preferredMealStoreId?.trim() || "store-bistro"
+      const preferredGroceryStoreId = input.preferredGroceryStoreId?.trim() || "store-safeway-1"
+      const preferredMealStoreId = input.preferredMealStoreId?.trim() || "store-homestead-1"
       try enclave.syncCompanionServices({
         action: "saveDeliveryPreferences",
         data: {

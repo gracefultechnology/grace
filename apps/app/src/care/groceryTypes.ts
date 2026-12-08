@@ -6,7 +6,28 @@ import type {
   SubstitutionPolicy,
 } from "@repo/concierge"
 
-export type DropoffPreference = "LeaveAtDoor" | "HandToMe" | "RingBell" | "CallOnArrival"
+export type DropoffPreference = "LeaveAtDoor" | "HandToMe" | "RingBell" | "CallOnArrival" | "MeetOutside"
+
+export type RecommendGroceryStoresInput = {
+  readonly items: Readonly<Record<string, number>>
+  readonly requestedStoreName?: string
+  readonly storeType?: "grocery" | "restaurant"
+  readonly pickup?: boolean
+  readonly priority?: StorePriority
+  readonly dietaryTags?: readonly string[]
+  readonly autoSelect?: boolean
+}
+
+export type ObserveGroceryStageInput = {
+  readonly id: string
+  readonly stage: "StoreAccepted" | "Shopping" | "OnTheWay" | "Delivered"
+  readonly courierEtaMin?: number
+  readonly trackingUrl?: string
+  readonly courierName?: string
+  readonly courierVehicle?: string
+  readonly missingItems?: number
+  readonly finalTotalCents?: number
+}
 
 export type DeliveryPreferences = {
   readonly deliveryAddress: string
@@ -158,6 +179,7 @@ export type GroceryLiveQuote = {
   readonly storeName: string
   readonly quoteHash: string
   readonly quoteExpiresAt: number
+  readonly rev?: number
   readonly subtotalCents: number
   readonly deliveryFeeCents: number
   readonly serviceFeeCents: number
@@ -326,13 +348,14 @@ export function formatDropoffPreference(pref: string): string {
     case "HandToMe": return "Hand to me"
     case "RingBell": return "Ring the bell"
     case "CallOnArrival": return "Call when arriving"
+    case "MeetOutside": return "Meet outside"
     default: return "Leave at door"
   }
 }
 
 /** @throws {never} */
 export function normalizeDropoffPreference(raw: unknown): DropoffPreference {
-  if (raw === "HandToMe" || raw === "RingBell" || raw === "CallOnArrival" || raw === "LeaveAtDoor") return raw
+  if (raw === "HandToMe" || raw === "RingBell" || raw === "CallOnArrival" || raw === "MeetOutside" || raw === "LeaveAtDoor") return raw
   return "LeaveAtDoor"
 }
 
@@ -671,35 +694,106 @@ export function parseStoreRecommendation(raw: unknown, priority: StorePriority):
   }
 }
 
+function promoFromMiscFees(raw: unknown): number {
+  if (!Array.isArray(raw)) return 0
+  let total = 0
+  for (const entry of raw) {
+    const obj = asObj(entry)
+    const amt = numVal(obj, "amount_cents", 0)
+    if (amt < 0) total += Math.abs(amt)
+  }
+  return total
+}
+
+function cloudOrderFromEnvelope(obj: Record<string, unknown>, orderId: string): Record<string, unknown> | undefined {
+  const stateObj = asObj(obj.state)
+  if (!stateObj || !Array.isArray(stateObj.orders)) return undefined
+  for (const entry of stateObj.orders) {
+    const order = asObj(entry)
+    if (order && strVal(order, "id") === orderId) return order
+  }
+  return undefined
+}
+
+export type LiveQuoteFallback = {
+  readonly orderId?: string
+  readonly mealmeOrderId?: string
+  readonly quoteHash?: string
+  readonly quoteExpiresAt?: number
+  readonly rev?: number
+}
+
 /** @throws {never} */
-export function parseLiveQuote(raw: unknown, fallbackStoreId: string, fallbackStoreName: string): GroceryLiveQuote | null {
+export function parseLiveQuote(
+  raw: unknown,
+  fallbackStoreId: string,
+  fallbackStoreName: string,
+  fallback?: LiveQuoteFallback,
+): GroceryLiveQuote | null {
   const obj = asObj(raw)
   if (!obj) return null
   const quoteObj = asObj(obj.quote) ?? obj
-  const orderId = strVal(obj, "orderId") || strVal(quoteObj, "orderId")
-  const quoteHash = strVal(obj, "quoteHash") || strVal(quoteObj, "quoteHash")
+  const orderId = strVal(obj, "orderId") || strVal(quoteObj, "orderId") || fallback?.orderId || ""
+  const cloudOrder = orderId !== "" ? cloudOrderFromEnvelope(obj, orderId) : undefined
+  const quoteHash =
+    strVal(obj, "quoteHash") ||
+    strVal(quoteObj, "quoteHash") ||
+    strVal(cloudOrder, "quoteHash") ||
+    strVal(obj, "quote_id") ||
+    fallback?.quoteHash ||
+    ""
   if (orderId === "" || quoteHash === "") return null
+  const subtotalCents = numVal(quoteObj, "subtotalCents", numVal(quoteObj, "subtotal", 0))
+  const deliveryFeeCents = numVal(quoteObj, "deliveryFeeCents", numVal(quoteObj, "delivery_fee_cents", 0))
+  const serviceFeeCents = numVal(quoteObj, "serviceFeeCents", numVal(quoteObj, "service_fee_cents", 0))
+  const smallOrderFeeCents = numVal(quoteObj, "smallOrderFeeCents", numVal(quoteObj, "small_order_fee_cents", 0))
+  const taxCents = numVal(quoteObj, "taxCents", numVal(quoteObj, "sales_tax_cents", 0))
+  const tipCents = numVal(quoteObj, "tipCents", numVal(obj, "tip", 0))
+  const promoDiscountCents = numVal(quoteObj, "promoDiscountCents", promoFromMiscFees(obj.misc_fees))
+  const estWeightBufferCents = numVal(quoteObj, "estWeightBufferCents", numVal(obj, "est_weight_buffer_cents", 0))
+  const computedFallbackTotal = Math.max(
+    0,
+    subtotalCents + deliveryFeeCents + serviceFeeCents + smallOrderFeeCents + taxCents + tipCents - promoDiscountCents,
+  )
+  const totalCents = numVal(
+    quoteObj,
+    "totalCents",
+    numVal(obj, "total_with_tip", numVal(quoteObj, "total_without_tips", computedFallbackTotal)),
+  )
+  const preAuthHoldCents = numVal(quoteObj, "preAuthHoldCents", totalCents + estWeightBufferCents)
+  const rawRev = typeof obj.rev === "number" && Number.isFinite(obj.rev)
+    ? obj.rev
+    : typeof quoteObj.rev === "number" && Number.isFinite(quoteObj.rev)
+      ? quoteObj.rev
+      : typeof cloudOrder?.revision === "number" && Number.isFinite(cloudOrder.revision)
+        ? cloudOrder.revision
+        : fallback?.rev
   return {
     orderId,
-    mealmeOrderId: strVal(obj, "mealmeOrderId") || strVal(quoteObj, "mealmeOrderId"),
-    storeId: strVal(obj, "storeId") || fallbackStoreId,
-    storeName: strVal(obj, "storeName") || fallbackStoreName,
+    mealmeOrderId: strVal(obj, "mealmeOrderId") || strVal(quoteObj, "mealmeOrderId") || strVal(cloudOrder, "mealmeOrderId") || fallback?.mealmeOrderId || "",
+    storeId: strVal(obj, "storeId") || strVal(obj, "store_id") || fallbackStoreId,
+    storeName: strVal(obj, "storeName") || strVal(obj, "store") || fallbackStoreName,
     quoteHash,
-    quoteExpiresAt: numVal(obj, "quoteExpiresAt", numVal(quoteObj, "quoteExpiresAt", 0)),
-    subtotalCents: numVal(quoteObj, "subtotalCents", 0),
-    deliveryFeeCents: numVal(quoteObj, "deliveryFeeCents", 0),
-    serviceFeeCents: numVal(quoteObj, "serviceFeeCents", 0),
-    smallOrderFeeCents: numVal(quoteObj, "smallOrderFeeCents", 0),
-    taxCents: numVal(quoteObj, "taxCents", 0),
-    tipCents: numVal(quoteObj, "tipCents", 0),
-    promoDiscountCents: numVal(quoteObj, "promoDiscountCents", 0),
-    estWeightBufferCents: numVal(quoteObj, "estWeightBufferCents", 0),
-    totalCents: numVal(quoteObj, "totalCents", 0),
-    preAuthHoldCents: numVal(quoteObj, "preAuthHoldCents", numVal(quoteObj, "totalCents", 0)),
+    quoteExpiresAt: numVal(
+      obj,
+      "quoteExpiresAt",
+      numVal(quoteObj, "quoteExpiresAt", numVal(cloudOrder, "quoteExpiresAt", numVal(obj, "quote_expires_at", fallback?.quoteExpiresAt ?? 0))),
+    ),
+    ...(rawRev !== undefined ? { rev: rawRev } : {}),
+    subtotalCents,
+    deliveryFeeCents,
+    serviceFeeCents,
+    smallOrderFeeCents,
+    taxCents,
+    tipCents,
+    promoDiscountCents,
+    estWeightBufferCents,
+    totalCents,
+    preAuthHoldCents,
     minimumOrderCents: numVal(quoteObj, "minimumOrderCents", 0),
     minimumMet: boolVal(quoteObj, "minimumMet", true),
-    deliveryTimeMin: numVal(quoteObj, "deliveryTimeMin", 35),
-    deliveryTimeMax: numVal(quoteObj, "deliveryTimeMax", 50),
+    deliveryTimeMin: numVal(quoteObj, "deliveryTimeMin", numVal(quoteObj, "delivery_time_min", 35)),
+    deliveryTimeMax: numVal(quoteObj, "deliveryTimeMax", numVal(quoteObj, "delivery_time_max", 50)),
     scheduledSlots: parseScheduledSlots(quoteObj.scheduledSlots),
   }
 }
@@ -771,6 +865,19 @@ export function applyCartDiff(
     return items.findIndex((item) => item.name.toLowerCase().includes(cleanName) || cleanName.includes(item.name.toLowerCase()))
   }
 
+  const applyAddOverrides = (
+    base: GroceryCartItem,
+    op: Extract<GroceryCartDiffOp, { readonly op: "add" }>,
+    quantity: number,
+  ): GroceryCartItem => ({
+    ...base,
+    quantity,
+    ...(op.notes !== undefined ? { notes: op.notes } : {}),
+    ...(op.substitutionRule !== undefined ? { substitutionRule: op.substitutionRule } : {}),
+    ...(op.backupItemName !== undefined ? { backupItemName: op.backupItemName } : {}),
+    ...(op.selectedOptions !== undefined ? { selectedOptions: op.selectedOptions } : {}),
+  })
+
   for (const op of ops) {
     switch (op.op) {
       case "add": {
@@ -779,23 +886,9 @@ export function applyCartDiff(
         const existingIdx = matchIndex(matched?.productId ?? op.productId, matched?.name ?? op.name)
         if (existingIdx >= 0) {
           const prev = items[existingIdx]
-          items[existingIdx] = {
-            ...prev,
-            quantity: prev.quantity + qty,
-            ...(op.notes !== undefined ? { notes: op.notes } : {}),
-            ...(op.substitutionRule !== undefined ? { substitutionRule: op.substitutionRule } : {}),
-            ...(op.backupItemName !== undefined ? { backupItemName: op.backupItemName } : {}),
-            ...(op.selectedOptions !== undefined ? { selectedOptions: op.selectedOptions } : {}),
-          }
+          items[existingIdx] = applyAddOverrides(prev, op, prev.quantity + qty)
         } else if (matched !== undefined) {
-          const added = productToCartItem(matched, qty)
-          items.push({
-            ...added,
-            ...(op.notes !== undefined ? { notes: op.notes } : {}),
-            ...(op.substitutionRule !== undefined ? { substitutionRule: op.substitutionRule } : {}),
-            ...(op.backupItemName !== undefined ? { backupItemName: op.backupItemName } : {}),
-            ...(op.selectedOptions !== undefined ? { selectedOptions: op.selectedOptions } : {}),
-          })
+          items.push(applyAddOverrides(productToCartItem(matched, qty), op, qty))
         } else {
           const slug = op.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item"
           items.push({

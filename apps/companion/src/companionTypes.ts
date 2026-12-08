@@ -175,12 +175,22 @@ export interface SavedPaymentMethod {
   readonly isDefault?: boolean;
 }
 
+export type DropoffPreference = "LeaveAtDoor" | "HandToMe" | "RingBell" | "CallOnArrival" | "MeetOutside";
+
+/** @throws {never} */
+export function normalizeDropoffPreference(raw: unknown): DropoffPreference {
+  if (raw === "HandToMe" || raw === "RingBell" || raw === "CallOnArrival" || raw === "MeetOutside" || raw === "LeaveAtDoor") {
+    return raw;
+  }
+  return "LeaveAtDoor";
+}
+
 export interface CompanionUiMetaState {
   readonly calendarEventWhenMin: number | undefined;
   readonly entryTitles: Readonly<Record<number, string>>;
   readonly serviceHomeAddress: string;
   readonly deliveryAddress: string;
-  readonly dropoffPreference: string;
+  readonly dropoffPreference: DropoffPreference;
   readonly deliveryNote: string;
   readonly accessCodeSaved: boolean;
   readonly paymentMethods: readonly SavedPaymentMethod[];
@@ -200,8 +210,8 @@ export const INITIAL_UI_META: CompanionUiMetaState = {
   deliveryNote: "",
   accessCodeSaved: false,
   paymentMethods: [],
-  preferredGroceryStoreId: "store-safeway",
-  preferredMealStoreId: "store-bistro",
+  preferredGroceryStoreId: "store-safeway-1",
+  preferredMealStoreId: "store-homestead-1",
   benefitsConnected: false,
   benefitsActiveCases: 0,
   unlockedAlertDetail: undefined,
@@ -400,14 +410,16 @@ export function formatVendorChannel(channel: string): string {
 /** @throws {never} */
 export function formatStoreName(storeId: string): string {
   switch (storeId.trim()) {
-    case "store-safeway":
+    case "store-safeway-1":
       return "Safeway";
-    case "store-wholefoods":
-      return "Whole Foods";
-    case "store-hillside":
-      return "Hillside Market";
-    case "store-bistro":
-      return "Local Bistro";
+    case "store-wholefoods-1":
+      return "Whole Foods Market";
+    case "store-hillside-1":
+      return "Hillside Neighborhood Market";
+    case "store-homestead-1":
+      return "Homestead Kitchen & Soup";
+    case "store-maplediner-1":
+      return "Maple Street Diner";
     case "":
       return "Store";
     default:
@@ -426,10 +438,12 @@ export function formatDropoffPreference(pref: string): string {
       return "Leave at door";
     case "HandToMe":
       return "Hand to her";
+    case "RingBell":
+      return "Ring the bell";
+    case "CallOnArrival":
+      return "Call when arriving";
     case "MeetOutside":
       return "Meet outside";
-    case "ScreenedPorch":
-      return "Screened porch";
     default:
       return pref.trim() || "Leave at door";
   }

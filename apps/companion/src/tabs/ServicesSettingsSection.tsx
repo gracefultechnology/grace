@@ -73,6 +73,8 @@ const SUBSTITUTION_OPTIONS: SegmentedOption[] = [
 const DROPOFF_OPTIONS: SegmentedOption[] = [
   { value: "LeaveAtDoor", label: "Leave at door" },
   { value: "HandToMe", label: "Hand to her" },
+  { value: "RingBell", label: "Ring bell" },
+  { value: "CallOnArrival", label: "Call on arrival" },
   { value: "MeetOutside", label: "Meet outside" },
 ];
 
@@ -82,9 +84,9 @@ const STANDING_KIND_OPTIONS: SegmentedOption[] = [
 ];
 
 const MEALME_GROCERY_STORE_OPTIONS: SegmentedOption[] = [
-  { value: "store-safeway", label: "Safeway" },
-  { value: "store-wholefoods", label: "Whole Foods" },
-  { value: "store-hillside", label: "Hillside Market" },
+  { value: "store-safeway-1", label: "Safeway" },
+  { value: "store-wholefoods-1", label: "Whole Foods" },
+  { value: "store-hillside-1", label: "Hillside Market" },
 ];
 
 function parseTimeToMinuteOfDay(raw: string): number {

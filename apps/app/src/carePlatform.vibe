@@ -15,7 +15,6 @@ import {
   RidePlanningService,
   type RideProvider,
   type Services,
-  type StorePriority,
   type SubstitutionPolicy,
   type TripPurpose,
   type WhenMode,
@@ -73,14 +72,18 @@ import {
   type GroceryBusyWindow,
   type GroceryCartDiffOp,
   type GroceryWorkspace,
+  type ObserveGroceryStageInput,
+  type RecommendGroceryStoresInput,
   type TipPreset,
   initialGroceryWorkspace,
 } from "./care/groceryTypes.ts"
 import {
   type CarePlatformSnapshot,
+  type GrocerySubmitResult,
   type LiveKitConnection,
   type RideBookingDraft,
   type RunCareEffect,
+  type RunCareOutcome,
   type VideoClipInfo,
   primaryHelperNameOf,
   resolveCircleMemberId,
@@ -228,15 +231,7 @@ export service CarePlatform {
   }): CarePlatformSnapshot!!
   selectGroceryStore(storeId: string, storeName?: string, menuId?: string): CarePlatformSnapshot!!
   toggleFavoriteGroceryStore(storeId: string): CarePlatformSnapshot!!
-  recommendGroceryStores(req: {
-    readonly items: Readonly<Record<string, number>>
-    readonly requestedStoreName?: string
-    readonly storeType?: "grocery" | "restaurant"
-    readonly pickup?: boolean
-    readonly priority?: StorePriority
-    readonly dietaryTags?: readonly string[]
-    readonly autoSelect?: boolean
-  }): CarePlatformSnapshot!!
+  recommendGroceryStores(req: RecommendGroceryStoresInput): CarePlatformSnapshot!!
   searchGroceryProducts(query: string, storeName?: string): CarePlatformSnapshot!!
   setGroceryKind(kind: DeliveryKind): CarePlatformSnapshot!!
   setGroceryFulfillment(mode: FulfillmentMode): CarePlatformSnapshot!!
@@ -259,21 +254,12 @@ export service CarePlatform {
   triggerGroceryStandingOrder(planId: string): CarePlatformSnapshot!!
   fetchGroceryQuote(): CarePlatformSnapshot!!
   requestGroceryCoSign(orderId?: string): CarePlatformSnapshot!!
-  submitMealMeOrder(orderId?: string): CarePlatformSnapshot!!
+  submitMealMeOrder(orderId?: string): GrocerySubmitResult!!
   reconcileGroceryOrder(orderId: string): CarePlatformSnapshot!!
   resolveGrocerySubstitution(orderId: string, subId: string, resolution: "SubApproved" | "SubPickedBackup" | "SubRefunded", replacementProductId?: string): CarePlatformSnapshot!!
   triggerGroceryReorder(orderId: string): CarePlatformSnapshot!!
   observeGroceryConfirmed(id: string, receiptRef: string, windowEndMin: number, mealmeOrderId?: string, trackingUrl?: string): CarePlatformSnapshot!!
-  observeGroceryStage(req: {
-    readonly id: string
-    readonly stage: "StoreAccepted" | "Shopping" | "OnTheWay" | "Delivered"
-    readonly courierEtaMin?: number
-    readonly trackingUrl?: string
-    readonly courierName?: string
-    readonly courierVehicle?: string
-    readonly missingItems?: number
-    readonly finalTotalCents?: number
-  }): CarePlatformSnapshot!!
+  observeGroceryStage(req: ObserveGroceryStageInput): CarePlatformSnapshot!!
   recordGrocerySubstitution(req: {
     readonly orderId: string
     readonly subId: string
@@ -671,6 +657,13 @@ const carePlatformFromServices = (
         return try refresh(ok ? null : refusalNotice)
       })
 
+    const runOutcome: RunCareOutcome = (action, fallback, refusalNotice = "That action isn’t available right now") =>
+      gate.withPermits(1)(effect {
+        const outcome = action() catch () => ({ result: fallback, notice: refusalNotice })
+        const snapshot = try refresh(outcome.notice === undefined ? null : outcome.notice)
+        return { ...outcome.result, snapshot }
+      })
+
     const circleDomain = circleHandlers(circle, remote, benefits, homeServices, enclave, run)
     const pollIntervalMs = boundary.pollIntervalMs ?? 5000
     try wireWorkspaceAndKillListeners(
@@ -721,7 +714,7 @@ const carePlatformFromServices = (
       ...circleDomain.handlers,
       ...mediaHandlers(music, videos, enclave, run),
       ...benefitsAndMemoryHandlers(benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run),
-      ...conciergeHandlers(circle, rides, grocery, groceryUiRef, medications, homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
+      ...conciergeHandlers(circle, rides, grocery, groceryUiRef, medications, homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, runOutcome, recordSyncDegraded),
     }
   },
 )
