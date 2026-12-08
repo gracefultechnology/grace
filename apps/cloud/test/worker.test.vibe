@@ -185,7 +185,7 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
 
   it.effect("lowers all declared Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
-      assert.strictEqual(readOnlyEndpoints.length, 48)
+      assert.strictEqual(readOnlyEndpoints.length, 49)
       assert.strictEqual(gatewayRoutes.length, 44)
       assert.strictEqual(instances.Endpoint.length, readOnlyEndpoints.length + gatewayRoutes.length)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
@@ -252,6 +252,38 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
         decisionCalls: 1,
       })
     }
+  })
+
+  it.effect("forwards each declared Google callback with its state and code intact", () => effect {
+    const upstream = async (request: Request) => HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({
+      url: request.url,
+      method: request.method,
+      authorization: request.headers.get("authorization"),
+    }))
+    const isolated = createGatewayWorker(upstream)
+    effect function receive(method: "GET" | "POST", path: string) {
+      const url = gatewayFixtureEnv.PUBLIC_API_ORIGIN + path
+      const request = try HttpClientRequest.toWeb(HttpClientRequest.make(method)(url))
+      const response = try promise(() => isolated.fetch(request, gatewayFixtureEnv))
+      return { status: response.status, body: try promise(() => response.json()) }
+    }
+    try ensuring(effect {
+      const callbacks = [
+        "/api/auth/google/callback",
+        "/api/v1/eliza/google/connect/callback",
+        "/api/v1/oauth/google/callback",
+      ]
+      for (const callback of callbacks) {
+        const path = callback + "?state=test-state&code=test-code"
+        const received = try receive("GET", path)
+        assert.deepStrictEqual(received, {
+          status: 200,
+          body: { url: gatewayFixtureEnv.PUBLIC_API_ORIGIN + path, method: "GET", authorization: null },
+        })
+      }
+      assert.strictEqual((try receive("POST", "/api/v1/oauth/google/callback")).status, 404)
+      assert.strictEqual((try receive("GET", "/api/v1/oauth/google/callback/extra")).status, 404)
+    }, promise(() => isolated.dispose()))
   })
 
   it.effect("enforces sender admission, checked credential validation, and explicit refusal inside live worker.fetch", () => effect {

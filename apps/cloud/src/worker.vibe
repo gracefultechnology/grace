@@ -26,7 +26,7 @@ import {
   googleGmailInboxDraftsRoute, googleGmailInboxOperationDispatchRoute,
   googleGmailInboxOperationRoute, googleGmailInboxOperationsRoute, googleGmailInboxThreadRoute,
   googleGmailReadRoute, googleGmailSearchRoute, googleGmailSendRoute, googleGmailSendStatusRoute,
-  googleGmailTrashRoute, googleGmailTriageRoute, googleStatusRoute, healthRoute,
+  googleGmailTrashRoute, googleGmailTriageRoute, googleManagedConnectCallbackRoute, googleStatusRoute, healthRoute,
   machine as cloudMachine, mobileAuthAckRoute, mobileConfigRoute, mobileGoogleAuthRoute,
   passwordApproveRoute, passwordBackupRoute, providerCalendarEventCreateRoute,
   providerCalendarEventDeleteRoute, providerCalendarEventReadRoute,
@@ -73,6 +73,7 @@ const publicReadOnlyEndpoints = [
   mobileConfigRoute.instance,
   speechWsRoute.instance,
   googleConnectCallbackRoute.instance,
+  googleManagedConnectCallbackRoute.instance,
 ] as const
 
 const sessionReadOnlyEndpoints = [
