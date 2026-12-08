@@ -1027,6 +1027,7 @@ export interface BuildPhase2SeedGuideOrigins {
   readonly uberHealthOrigin: string;
   readonly lyftHealthcareOrigin: string;
   readonly groceryOrigin: string;
+  readonly mealmeOrigin?: string;
   readonly checkbookPlaidOrigin: string;
   readonly rxnormOpenfdaOrigin: string;
   readonly googlePlacesOrigin: string;
@@ -1129,6 +1130,14 @@ export function buildSeedGuide(args: {
           uberHealthAdvance: `${args.phase2Origins.uberHealthOrigin}/__control/advance`,
           lyftHealthcareAdvance: `${args.phase2Origins.lyftHealthcareOrigin}/__control/advance`,
           groceryAdvance: `${args.phase2Origins.groceryOrigin}/__control/advance`,
+          ...(args.phase2Origins.mealmeOrigin
+            ? {
+                mealmeSetScenario: `${args.phase2Origins.mealmeOrigin}/__control/set_scenario`,
+                mealmeAdvanceOrder: `${args.phase2Origins.mealmeOrigin}/__control/advance_order`,
+                mealmeTriggerSubstitution: `${args.phase2Origins.mealmeOrigin}/__control/trigger_substitution`,
+                mealmeState: `${args.phase2Origins.mealmeOrigin}/__control/state`,
+              }
+            : {}),
           checkbookPlaidRollingAverage: `${args.phase2Origins.checkbookPlaidOrigin}/__control/rolling-average`,
           livekitTokens: `${args.phase2Origins.livekitOrigin}/v1/tokens`,
           rxnormLookup: `${args.phase2Origins.rxnormOpenfdaOrigin}/REST/rxcui/11289/properties.json`,

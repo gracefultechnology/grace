@@ -1971,12 +1971,15 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     ).json()) as { readonly token: string; readonly accountId: string };
   }
 
-  test("env exports VITE_ENCLAVE_API_ORIGIN, APNS_ORIGIN, and FCM_ORIGIN", () => {
+  test("env exports VITE_ENCLAVE_API_ORIGIN, APNS_ORIGIN, FCM_ORIGIN, and MEALME_API_URL", () => {
     expect(emulators.env.VITE_ENCLAVE_API_ORIGIN).toBe(emulators.graceEnclave.origin);
     expect(emulators.env.GRACE_ENCLAVE_ORIGIN).toBe(emulators.graceEnclave.origin);
     expect(emulators.env.GRACE_ENCLAVE_URL).toBe(emulators.graceEnclave.origin);
     expect(emulators.env.APNS_ORIGIN).toBe(emulators.push.origin);
     expect(emulators.env.FCM_ORIGIN).toBe(emulators.push.origin);
+    expect(emulators.env.MEALME_API_URL).toBe(emulators.mealme.origin);
+    expect(emulators.env.MEALME_API_KEY).toBeTruthy();
+    expect(emulators.env.MEALME_WEBHOOK_SECRET).toBeTruthy();
     expect("VITE_GRACE_ENCLAVE_ORIGIN" in emulators.env).toBe(false);
   });
 
@@ -2958,6 +2961,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(services.has("apns")).toBe(true);
     expect(services.has("fcm")).toBe(true);
     expect(services.has("cerebras")).toBe(true);
+    expect(services.has("mealme")).toBe(true);
     for (const entry of manifest.entries) {
       if (entry.capturesDir !== undefined) {
         expect(entry.capturesDir).not.toContain("/tmp/");

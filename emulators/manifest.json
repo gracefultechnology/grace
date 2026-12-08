@@ -387,6 +387,23 @@
       "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator with OAuth consent pages, drafts, calendar CRUD, and 2FA/app-password fixtures."
     },
     {
+      "service": "mealme",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "MEALME_API_URL",
+      "docsUrl": "https://docs.mealme.ai/llms.txt",
+      "files": [
+        "emulators/index.ts",
+        "emulators/mealme-seed.ts",
+        "emulators/mealme.ts",
+        "emulators/seed-data.ts",
+        "emulators/shared.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "e4d909c290d0fb1ca068ffaddf22cbd0a8948e6742724729098f9154725a7b9d",
+      "notes": "Stateful MealMe v4 grocery and restaurant delivery emulator (Id-Token auth, MEALME_API_KEY, MEALME_WEBHOOK_SECRET, search/store/v3, search/product/v4, search/cart, details/inventory/v4, details/product/v2, utils/store_lookup/v3, location/geocode/v2, cart CRUD, payment intents & vault, two-step quote/finalize, account/orders, HMAC-signed webhooks, support chat, substitution/cancel extensions, and /__control/* scenario injectors)."
+    },
+    {
       "service": "nih",
       "kind": "http",
       "provider": "vibestack-custom",

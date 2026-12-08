@@ -22,6 +22,8 @@ import { createGroceryEmulator, type GroceryEmulatorState } from "./grocery.ts";
 import { createLiveKitEmulator, type LiveKitEmulatorState } from "./livekit.ts";
 import { createLyftHealthcareEmulator, type LyftHealthcareEmulatorState } from "./lyft-healthcare.ts";
 import { createMailProvidersEmulator, type MailProvidersEmulatorState } from "./mail-providers.ts";
+import { createMealMeEmulator, type MealMeEmulatorState } from "./mealme.ts";
+import { MEALME_DEFAULT_API_KEY, MEALME_DEFAULT_WEBHOOK_SECRET } from "./mealme-seed.ts";
 import { createOpenAiEmulator, type OpenAiEmulatorState } from "./openai.ts";
 import { createPushEmulator, type PushEmulatorState } from "./push.ts";
 import { createRedisRestEmulator, type RedisRestEmulatorState } from "./redis-rest.ts";
@@ -118,6 +120,59 @@ export {
   type ProviderEvent,
   type ProviderMessage,
 } from "./mail-providers.ts";
+export {
+  computeMealMeSignatureHeader,
+  createMealMeEmulator,
+  verifyMealMeSignature,
+  type MealMeCartRecord,
+  type MealMeEmulatorOptions,
+  type MealMeEmulatorState,
+  type MealMeFinalQuote,
+  type MealMeMiscFee,
+  type MealMeOrderItemInput,
+  type MealMeOrderRecord,
+  type MealMeOrderStage,
+  type MealMeOrderStatus,
+  type MealMePaymentMethodRecord,
+  type MealMePendingSubstitution,
+  type MealMePromotionSummary,
+  type MealMeQuotedItem,
+  type MealMeQuotedOption,
+  type MealMeScenarioConfig,
+  type MealMeScenarioName,
+  type MealMeSelectedOptionInput,
+  type MealMeSupportChat,
+  type MealMeSupportMessage,
+  type MealMeTrackingInfo,
+  type MealMeWebhookDelivery,
+  type MealMeWebhookEventName,
+} from "./mealme.ts";
+export {
+  buildScheduledSlots,
+  buildStoreQuote,
+  createSeedMealMeStores,
+  formatCentsUsd,
+  haversineMiles,
+  MEALME_DEFAULT_API_KEY,
+  MEALME_DEFAULT_CLOCK_MS,
+  MEALME_DEFAULT_WEBHOOK_SECRET,
+  MEALME_GEOCODE_FIXTURES,
+  MEALME_PROMO_RULES,
+  type MealMeAddress,
+  type MealMeCategorySeed,
+  type MealMeCustomization,
+  type MealMeCustomizationOption,
+  type MealMeGeocodeFixture,
+  type MealMeHoursMap,
+  type MealMeInventoryProduct,
+  type MealMeLocalHours,
+  type MealMePromoRule,
+  type MealMeQuote,
+  type MealMeScheduledTime,
+  type MealMeStoreSeed,
+  type MealMeStoreType,
+  type MealMeThresholdFee,
+} from "./mealme-seed.ts";
 export { createOpenAiEmulator, type OpenAiEmulatorOptions, type OpenAiEmulatorState } from "./openai.ts";
 export {
   createPushEmulator,
@@ -206,6 +261,7 @@ export interface AllGraceEmulators extends DevelopEmulators {
   readonly livekit: RunningEmulator<LiveKitEmulatorState>;
   readonly rxnormOpenfda: RunningEmulator<RxNormOpenFdaEmulatorState>;
   readonly grocery: RunningEmulator<GroceryEmulatorState>;
+  readonly mealme: RunningEmulator<MealMeEmulatorState>;
   readonly checkbookPlaid: RunningEmulator<CheckbookPlaidEmulatorState>;
   readonly googlePlaces: RunningEmulator<GooglePlacesEmulatorState>;
   readonly awsKmsS3: RunningEmulator<AwsKmsS3EmulatorState>;
@@ -354,6 +410,7 @@ export async function startAllGraceEmulators(
     livekit,
     rxnormOpenfda,
     grocery,
+    mealme,
     checkbookPlaid,
     googlePlaces,
     awsKmsS3,
@@ -366,6 +423,7 @@ export async function startAllGraceEmulators(
     createLiveKitEmulator(),
     createRxNormOpenFdaEmulator(),
     createGroceryEmulator(),
+    createMealMeEmulator(),
     createCheckbookPlaidEmulator(),
     createGooglePlacesEmulator(),
     createAwsKmsS3Emulator(),
@@ -398,6 +456,7 @@ export async function startAllGraceEmulators(
     livekit,
     rxnormOpenfda,
     grocery,
+    mealme,
     checkbookPlaid,
     googlePlaces,
     awsKmsS3,
@@ -422,6 +481,10 @@ export async function startAllGraceEmulators(
     OPENFDA_API_KEY: "emu-openfda-key",
     GROCERY_API_URL: grocery.origin,
     GROCERY_API_KEY: "emu-grocery-key",
+    MEALME_API_URL: mealme.origin,
+    MEALME_BASE_URL: mealme.origin,
+    MEALME_API_KEY: MEALME_DEFAULT_API_KEY,
+    MEALME_WEBHOOK_SECRET: MEALME_DEFAULT_WEBHOOK_SECRET,
     CHECKBOOK_API_URL: checkbookPlaid.origin,
     CHECKBOOK_API_KEY: "emu-checkbook-key",
     PLAID_API_URL: checkbookPlaid.origin,
@@ -455,6 +518,7 @@ export async function startAllGraceEmulators(
       uberHealthOrigin: uberHealth.origin,
       lyftHealthcareOrigin: lyftHealthcare.origin,
       groceryOrigin: grocery.origin,
+      mealmeOrigin: mealme.origin,
       checkbookPlaidOrigin: checkbookPlaid.origin,
       rxnormOpenfdaOrigin: rxnormOpenfda.origin,
       googlePlacesOrigin: googlePlaces.origin,
@@ -472,6 +536,7 @@ export async function startAllGraceEmulators(
     livekit,
     rxnormOpenfda,
     grocery,
+    mealme,
     checkbookPlaid,
     googlePlaces,
     awsKmsS3,
