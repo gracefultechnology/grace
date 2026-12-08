@@ -279,7 +279,7 @@ it.effect(
 )
 
 it.effect(
-  'MealMe end-to-end under-cap submit, price-drift invalidation, over-cap caregiver co-sign, Id-Token egress, and checkout-only access code declassification (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person\'s tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: Over the limit")',
+  `MealMe end-to-end under-cap submit, price-drift invalidation, over-cap caregiver co-sign, Id-Token egress, and checkout-only access code declassification (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person's tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: Over the limit")`,
   () =>
     effect {
       const emu = try tryPromise(() => startMealMeEmulator())
@@ -451,7 +451,7 @@ it.effect(
 )
 
 it.effect(
-  'MealMe 504 uncertain timeout locks against duplicate submit and reconciles via GET /account/orders without double-charging (spec/concierge/groceryAndErrands.md, "Only a person\'s tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home")',
+  `MealMe 504 uncertain timeout locks against duplicate submit and reconciles via GET /account/orders without double-charging (spec/concierge/groceryAndErrands.md, "Only a person's tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home")`,
   () =>
     effect {
       const emu = try tryPromise(() => startMealMeEmulator())
@@ -652,7 +652,7 @@ it.effect(
 )
 
 it.effect(
-  'MealMe MCP tool catalog exposes safe read/draft/quote tools only and blocks submit/finalize, secrets, PAN, and PHI, while full MealMe provider covers all endpoints and typed errors (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person\'s tap submits a quote-bound order, and uncertain submissions stay locked against duplicates")',
+  `MealMe MCP tool catalog exposes safe read/draft/quote tools only and blocks submit/finalize, secrets, PAN, and PHI, while full MealMe provider covers all endpoints and typed errors (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person's tap submits a quote-bound order, and uncertain submissions stay locked against duplicates")`,
   () =>
     effect {
       const toolNames = MEALME_MCP_TOOL_DEFINITIONS.map((d) => d.name as string)
