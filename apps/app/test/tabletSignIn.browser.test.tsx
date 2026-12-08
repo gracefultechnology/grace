@@ -18,7 +18,7 @@ const signedInTablet = (accountId: string, leaseVersion: string) => ({
   addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
 });
 
-it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reconnect Google (%s) (spec/app/setup.md, "A signed-in account with an inactive subscription can redeem a membership code"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
+it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect (%s) (spec/app/setup.md, "A signed-in account with an inactive subscription can redeem a membership code"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
   const original = location.href;
   history.replaceState(null, "", "#account");
   const account = { id: "membership-owner", email: "member@example.test" };
