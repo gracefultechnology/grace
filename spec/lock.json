@@ -3178,7 +3178,7 @@
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "a2903df8d789",
+        "c9c13f446cab",
         "d6980b018e3e"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
@@ -3220,7 +3220,7 @@
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve health, asset links, callbacks, approval pages, auth metadata, user profile, billing, file scopes, speech WebSockets, Google reads, and provider reads": [
         "e3b0c44298fc",
-        "44e40ff1494f",
+        "c982dc35a895",
         "e5a159acca1d"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [
