@@ -22,7 +22,7 @@ it.effect('ZoneTwoScrubberService enforces ZoneTwoAllowRule allowlists and block
   const cleanPhi = sealPhiField("")
   const dirtyPhi = sealPhiField("lisinopril_10mg")
   try Effect.try(() => {
-    assert.strictEqual(zoneTwoAllowRules.length, 12)
+    assert.strictEqual(zoneTwoAllowRules.length, 22)
     assert.strictEqual(zoneTwoAllowRules.every((rule) => !rule.isPhi), true)
     assert.strictEqual(hasDetectedPhi(cleanPhi), false)
     assert.strictEqual(hasDetectedPhi(dirtyPhi), true)

@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import {
   type CloudEndpoint,
   DeviceHardeningService,
+  MealMeProjectionSchema,
   NonSamdGuardrailService,
   PhiEnclaveService,
   PhiRouteDenied,
@@ -17,6 +18,7 @@ import {
   classifyHealthQuery,
   classifyProposedOutput,
   detectPhiLeak,
+  detectSecretCredentialLeak,
   escalationNotice,
   deviceHardeningLive,
   homeHazardNotice,
@@ -371,6 +373,115 @@ it.effect('Zone-2 scrubber enforces strict per-vendor schemas and fails closed o
       })),
       "Rejected",
     )
+  }
+})
+
+it.effect('Zone-2 scrubber allows all 10 MealMe fields and fails closed on clinical notes, PAN, API keys, webhook secrets, and vault credentials (spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Only allowlisted non-PHI fields with clean scrubber checks cross into Zone 2")', () => effect {
+  provide zoneTwoScrubberLive() {
+    const scrubber = try ZoneTwoScrubberService
+    const fullMealMePayload = {
+      householdId: "hh_opaque_01",
+      deliveryAddress: "412 Maple Street, Oakridge, OH 45202",
+      storeMenuId: "menu-safeway-1",
+      itemSkus: ["mm-sf-milk-2pct", "mm-sf-eggs-12"],
+      fulfillmentMode: "Delivery" as const,
+      deliveryWindow: "2:00 PM - 4:00 PM",
+      tipCents: 500,
+      deliveryInstructions: "Leave bags inside screened porch",
+      substitutionPref: "AskMeFirst",
+      customerOrderId: "order-1",
+    }
+    const decoded = try Effect.try(() => Schema.decodeUnknownSync(MealMeProjectionSchema)(fullMealMePayload))
+    try expectEqual(decoded, fullMealMePayload)
+
+    const cleanProject = try scrubber.scrubAndProject({
+      vendor: "MealMeVendor",
+      fieldKind: "DeliveryInstructionsField",
+      rawPayload: fullMealMePayload,
+      by: sentBy("ConciergeBroker"),
+    })
+    try expectEqual([cleanProject.projected.ok, cleanProject.step.state.lastDecision], [true, "DispatchedClean"])
+
+    const allowlistedKinds = [
+      "OpaqueHouseholdIdField",
+      "DeliveryAddressField",
+      "StoreMenuIdField",
+      "ItemSkuListField",
+      "FulfillmentModeField",
+      "DeliveryWindowField",
+      "TipAmountField",
+      "DeliveryInstructionsField",
+      "SubstitutionPrefField",
+      "CustomerOrderIdField",
+    ] as const
+    const dispatchDecisions: string[] = []
+    for (const fieldKind of allowlistedKinds) {
+      const step = try scrubber.scrubAndDispatch({
+        vendor: "MealMeVendor",
+        fieldKind,
+        publicValue: "clean_mealme_value",
+        by: sentBy("ConciergeBroker"),
+      })
+      dispatchDecisions.push(step.state.lastDecision)
+    }
+    try expectEqual(dispatchDecisions.every((d) => d === "DispatchedClean"), true)
+
+    const blockedFieldKinds = [
+      "ClinicalNoteField",
+      "CardPanField",
+      "MealMeApiKeyField",
+      "MealMeWebhookSecretField",
+      "VaultCredentialField",
+    ] as const
+    const blockedFieldDecisions: string[] = []
+    for (const fieldKind of blockedFieldKinds) {
+      const step = try scrubber.scrubAndDispatch({
+        vendor: "MealMeVendor",
+        fieldKind,
+        publicValue: "hh_opaque_01",
+        by: sentBy("ConciergeBroker"),
+      })
+      blockedFieldDecisions.push(step.state.lastDecision)
+    }
+    try expectEqual(blockedFieldDecisions, [
+      "BlockedPhiDetected",
+      "BlockedUnallowlisted",
+      "BlockedUnallowlisted",
+      "BlockedUnallowlisted",
+      "BlockedUnallowlisted",
+    ])
+
+    const refusedMealMePayloads = [
+      projectForZoneTwo("MealMeVendor", { ...fullMealMePayload, clinicalNote: "Type 2 diabetes low-glycemic diet" }),
+      projectForZoneTwo("MealMeVendor", { ...fullMealMePayload, deliveryInstructions: "Leave on porch, insulin patient" }),
+      projectForZoneTwo("MealMeVendor", { ...fullMealMePayload, cardPan: "4242424242424242" }),
+      projectForZoneTwo("MealMeVendor", { ...fullMealMePayload, deliveryInstructions: "Pay with 4242 4242 4242 4242" }),
+      projectForZoneTwo("MealMeVendor", { ...fullMealMePayload, mealmeApiKey: "sk_live_abc123456" }),
+      projectForZoneTwo("MealMeVendor", { ...fullMealMePayload, mealmeWebhookSecret: "whsec_secret999" }),
+      projectForZoneTwo("MealMeVendor", { ...fullMealMePayload, vaultCredential: "shared-pass-1" }),
+      projectForZoneTwo("MealMeVendor", { ...fullMealMePayload, tipCents: -100 }),
+    ].map((res) => res.decision)
+    try expectEqual(refusedMealMePayloads, [
+      "BlockedPhiDetected",
+      "BlockedPhiDetected",
+      "BlockedUnallowlisted",
+      "BlockedUnallowlisted",
+      "BlockedUnallowlisted",
+      "BlockedUnallowlisted",
+      "BlockedUnallowlisted",
+      "BlockedEmptyValue",
+    ])
+    try expectEqual(detectSecretCredentialLeak("4242 4242 4242 4242"), true)
+    try expectEqual(detectSecretCredentialLeak("whsec_secret999"), true)
+    try expectEqual(detectSecretCredentialLeak("Leave bags on porch"), false)
+
+    const panInDispatch = try scrubber.scrubAndDispatch({
+      vendor: "MealMeVendor",
+      fieldKind: "DeliveryInstructionsField",
+      publicValue: "Card 4242 4242 4242 4242 at door",
+      by: sentBy("ConciergeBroker"),
+    })
+    try expectEqual(panInDispatch.state.lastDecision, "BlockedUnallowlisted")
   }
 })
 

@@ -26,6 +26,7 @@ import {
   type ZoneTwoProjectedPayload,
   type ZoneTwoRefusalReason,
   detectPhiLeak,
+  detectSecretCredentialLeak,
   projectForZoneTwo,
 } from "./zoneTwoSchemas.ts"
 
@@ -77,6 +78,7 @@ function projectedPublicValue(projected: Extract<ZoneTwoProjectedPayload, { read
     when { vendor: "StripeVendor", let payload }: payload.householdId;
     when { vendor: "PlaidVendor", let payload }: payload.householdId;
     when { vendor: "InstacartVendor", let payload }: payload.deliveryAddress;
+    when { vendor: "MealMeVendor", let payload }: payload.deliveryInstructions ?? payload.deliveryAddress ?? payload.storeMenuId ?? payload.customerOrderId ?? payload.householdId;
     when { vendor: "UberGuestVendor", let payload }: payload.curbsideMobilityNote ?? payload.deliveryAddress;
     when { vendor: "GooglePlacesVendor", let payload }: payload.placeCategoryQuery;
     when { vendor: "ApnsFcmVendor", let payload }: payload.category;
@@ -158,10 +160,16 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
       return try serial.withPermits(1)(effect {
         const publicValue = req.publicValue.trim()
         const phiInPublic = detectPhiLeak(publicValue)
+        const secretInPublic = !phiInPublic && detectSecretCredentialLeak(publicValue)
         const sealedAttached = sealPhi(req.attachedPhi ?? "")
         const effectivePhi = declassifyPhiDetected(sealedAttached) || phiInPublic ? sealPhi("phi_detected") : sealPhi("")
-        const safePublicValue = phiInPublic ? "[REDACTED_PHI]" : publicValue
-        return try sendBoundaryEvent(req.vendor, req.fieldKind, safePublicValue, effectivePhi, req.by)
+        const effectiveField: FieldKind = secretInPublic ? "UnlistedCustomField" : req.fieldKind
+        const safePublicValue = phiInPublic
+          ? "[REDACTED_PHI]"
+          : secretInPublic
+            ? "[REDACTED_SECRET]"
+            : publicValue
+        return try sendBoundaryEvent(req.vendor, effectiveField, safePublicValue, effectivePhi, req.by)
       })
     },
     effect scrubAndProject(req: ZoneTwoProjectedDispatchRequest) {

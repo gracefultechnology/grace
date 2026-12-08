@@ -1,0 +1,846 @@
+// spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Store recommendation scores candidates deterministically by match rate, landed cost, ETA, preferences, and order minimum"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person's tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"
+import { assert, it } from "@effect/vitest"
+import { ZoneTwoScrubberService, platformLive } from "@repo/platform"
+import { auditLogLive } from "@repo/shared"
+import {
+  type Deliveries,
+  GroceryService,
+  MEALME_MCP_TOOL_DEFINITIONS,
+  MealMeProvider,
+  computeQuoteHash,
+  conciergeSentBy,
+  executeMealMeMcpTool,
+  groceryLive,
+  makeConciergeProvidersHttpLayer,
+  mealMeProviderLive,
+  recommendStores,
+  sealClinicalNote,
+  sealDeliveryAccessCode,
+} from "../src/index.vibe"
+import { makeConciergeProvidersMockLayer } from "./providerMocks.vibe"
+
+module node {
+  import { existsSync } from "node:fs"
+  import path from "node:path"
+  import { pathToFileURL } from "node:url"
+
+  export interface RunningMealMeEmulator {
+    readonly origin: string
+    readonly stop: () => Promise<void>
+    readonly reset: () => void
+  }
+
+  function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null
+  }
+
+  /** @throws {Error} */
+  export async function startMealMeEmulator(): Promise<RunningMealMeEmulator> {
+    const cwd = process.cwd()
+    const direct = path.resolve(cwd, "emulators/mealme.ts")
+    const modPath = existsSync(direct) ? direct : path.resolve(cwd, "../../emulators/mealme.ts")
+    const mod: unknown = await import(pathToFileURL(modPath).href)
+    if (!isRecord(mod) || typeof mod.createMealMeEmulator !== "function") {
+      throw new Error(`createMealMeEmulator not found at ${modPath}`)
+    }
+    const create = mod.createMealMeEmulator as () => Promise<RunningMealMeEmulator>
+    return create()
+  }
+
+  /** @throws {Error} */
+  export async function postEmulatorControl(origin: string, endpoint: string, body: Readonly<Record<string, unknown>>): Promise<unknown> {
+    const res = await globalThis.fetch(new URL(endpoint, origin), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    return res.json()
+  }
+
+  export interface CapturedHeaderLog {
+    readonly method: string
+    readonly path: string
+    readonly idToken: string | null
+    readonly authorization: string | null
+    readonly idempotencyKey: string | null
+    readonly bodyText: string
+  }
+
+  /** @throws {never} */
+  export function createSpyFetch(log: CapturedHeaderLog[]): typeof fetch {
+    return async (input, init) => {
+      const url = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL(input.url)
+      const headers = new Headers(init?.headers)
+      log.push({
+        method: init?.method ?? "GET",
+        path: url.pathname,
+        idToken: headers.get("id-token"),
+        authorization: headers.get("authorization"),
+        idempotencyKey: headers.get("idempotency-key"),
+        bodyText: typeof init?.body === "string" ? init.body : "",
+      })
+      return globalThis.fetch(input, init)
+    }
+  }
+}
+
+import {
+  type CapturedHeaderLog,
+  createSpyFetch,
+  postEmulatorControl,
+  startMealMeEmulator,
+} from node
+
+const OAKRIDGE_LAT = 39.1031
+const OAKRIDGE_LON = -84.512
+const HOUSEHOLD = "hhOpaqueMealMe01"
+const MEALME_KEY = "emu-mealme-key"
+
+const baseCustomer = {
+  userId: HOUSEHOLD,
+  userName: "Margaret Miller",
+  userEmail: "margaret@oakridge.example",
+  userPhone: "15135550199",
+  pickup: false,
+  userLatitude: OAKRIDGE_LAT,
+  userLongitude: OAKRIDGE_LON,
+  userStreetNum: "412",
+  userStreetName: "Maple Street",
+  userCity: "Oakridge",
+  userState: "OH",
+  userZipcode: "45202",
+  userCountry: "US" as const,
+  userDropoffNotes: "Leave bags inside screened porch",
+  driverTipCents: 400,
+  autofillSelectedOptions: true,
+}
+
+effect function assertDeep(actual: unknown, expected: unknown) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+}
+
+effect function captureErrorTag<A, E extends { readonly _tag: string }, R>(program: A!E!R) {
+  return effect {
+    try program
+    return "Succeeded"
+  } catch (err) => err._tag
+}
+
+function orderOf(state: Deliveries, id: string) {
+  return state.orders.find((o) => o.id === id)
+}
+
+it.effect(
+  'MealMe store recommender ranks multi-store carts deterministically with Trader Joes contrastive explanation and calendar busy-window awareness (spec/concierge/groceryAndErrands.md, "Store recommendation scores candidates deterministically by match rate, landed cost, ETA, preferences, and order minimum")',
+  () =>
+    effect {
+      const emu = try tryPromise(() => startMealMeEmulator())
+      try ensuring(
+        effect {
+          const env = { MEALME_API_URL: emu.origin, MEALME_API_KEY: MEALME_KEY }
+          provide mealMeProviderLive(env) {
+            const mealme = try MealMeProvider
+            const storesRes = try mealme.searchStores({
+              latitude: OAKRIDGE_LAT,
+              longitude: OAKRIDGE_LON,
+              storeType: "grocery",
+              maximumMiles: 5,
+            })
+            const requestedItems = {
+              "2% Reduced Fat Milk": 2,
+              "Large Grade A Eggs": 1,
+              "Fresh Yellow Bananas": 1,
+              "Low Sodium Chicken Broth": 1,
+            }
+            const cartsRes = try mealme.searchCart({
+              items: requestedItems,
+              userLatitude: OAKRIDGE_LAT,
+              userLongitude: OAKRIDGE_LON,
+              storeType: "grocery",
+              maximumMiles: 5,
+            })
+
+            const withTraderJoes = recommendStores({
+              stores: storesRes.stores,
+              carts: cartsRes.carts,
+              requestedItems,
+              fulfillmentMode: "Delivery",
+              priority: "LowestCost",
+              requestedStoreName: "Trader Joe's",
+              dietaryTags: ["Low-Sodium"],
+            })
+
+            try assertDeep(withTraderJoes.unavailableRequestedStore?.storeName, "Trader Joe's")
+            try assertDeep(withTraderJoes.recommended !== null, true)
+            try assertDeep(withTraderJoes.recommended?.matchedItems, 4)
+            try assertDeep(withTraderJoes.recommended?.minimumMet, true)
+            try assertDeep(withTraderJoes.explanation.includes("Trader Joe's doesn't offer delivery here"), true)
+            try assertDeep(withTraderJoes.explanation.includes("has all 4 items"), true)
+            try assertDeep(withTraderJoes.explanation.includes("less than"), true)
+
+            const nowEpochSec = 1764000000
+            const calendarAware = recommendStores({
+              stores: storesRes.stores,
+              carts: cartsRes.carts,
+              requestedItems,
+              fulfillmentMode: "Delivery",
+              priority: "BestOverall",
+              favoriteStoreIds: ["store-safeway-1"],
+              busyWindows: [{ startEpochSec: nowEpochSec + 20 * 60, endEpochSec: nowEpochSec + 80 * 60, label: "Doctor visit" }],
+              nowEpochSec,
+            })
+            try assertDeep(calendarAware.recommended?.storeId, "store-safeway-1")
+            try assertDeep(calendarAware.recommended?.avoidsBusyWindow, true)
+            try assertDeep(calendarAware.recommended?.recommendedScheduledSlot !== undefined, true)
+            try assertDeep(calendarAware.explanation.includes("calendar"), true)
+          }
+        },
+        Effect.promise(() => emu.stop()),
+      )
+    },
+)
+
+it.effect(
+  'MealMe end-to-end under-cap submit, price-drift invalidation, over-cap caregiver co-sign, Id-Token egress, and checkout-only access code declassification (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person\'s tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: Over the limit")',
+  () =>
+    effect {
+      const emu = try tryPromise(() => startMealMeEmulator())
+      try ensuring(
+        effect {
+          const spyLog: CapturedHeaderLog[] = []
+          const spyFetch = createSpyFetch(spyLog)
+          const env = { MEALME_API_URL: emu.origin, MEALME_API_KEY: MEALME_KEY }
+          const deps = Layer.mergeAll(
+            auditLogLive(),
+            platformLive(),
+            makeConciergeProvidersMockLayer(),
+            mealMeProviderLive(env, spyFetch),
+          )
+
+          provide Layer.provideMerge(groceryLive(), deps) {
+            const grocery = try GroceryService
+            try grocery.setUpStore("Groceries", conciergeSentBy("SeniorOwner"))
+            try grocery.configureGroceryPolicy({
+              spendCapCents: 6000,
+              askEveryTime: false,
+              policy: "AskMeFirst",
+              by: conciergeSentBy("PrimaryCaregiver"),
+            })
+
+            try grocery.buildReviewableCart({
+              id: "mm-order-1",
+              kind: "Groceries",
+              channel: "MealMeGrocery",
+              storeId: "store-safeway-1",
+              fulfillmentMode: "Delivery",
+              itemCount: 3,
+              totalCents: 2400,
+              totalKnown: false,
+              restricted: false,
+              deliveryNote: "Leave bags inside screened porch",
+              dropoffPreference: "LeaveAtDoor",
+              clinicalNote: sealClinicalNote("Type 2 diabetes low-glycemic diet"),
+              accessCode: sealDeliveryAccessCode("GATE-4421"),
+              by: conciergeSentBy("GroceryAgent"),
+            })
+
+            const quoted1 = try grocery.quoteMealMeCart({
+              id: "mm-order-1",
+              householdId: HOUSEHOLD,
+              storeMenuId: "menu-safeway-1",
+              deliveryAddress: "412 Maple Street, Oakridge, OH 45202",
+              mealmeOrder: {
+                ...baseCustomer,
+                items: [
+                  { product_id: "safeway-milk-2pct", quantity: 1 },
+                  { product_id: "safeway-eggs-large", quantity: 1 },
+                  { product_id: "safeway-deli-turkey", quantity: 1 },
+                ],
+              },
+              by: conciergeSentBy("GroceryAgent"),
+            })
+
+            const quoteReq = spyLog.find((entry) => entry.path === "/order/order/v4")
+            try assertDeep(quoteReq?.idToken, MEALME_KEY)
+            try assertDeep(quoteReq?.authorization, null)
+            try assertDeep(quoteReq?.bodyText.includes("GATE-4421"), false)
+            try assertDeep(quoteReq?.bodyText.includes("diabetes"), false)
+
+            const expectedHash = computeQuoteHash({
+              orderId: "mm-order-1",
+              storeId: quoted1.finalQuote.store_id,
+              fulfillmentMode: "Delivery",
+              subtotalCents: quoted1.finalQuote.quote.subtotal,
+              deliveryFeeCents: quoted1.finalQuote.quote.delivery_fee_cents,
+              serviceFeeCents: quoted1.finalQuote.quote.service_fee_cents,
+              smallOrderFeeCents: quoted1.finalQuote.quote.small_order_fee_cents,
+              taxCents: quoted1.finalQuote.quote.sales_tax_cents,
+              tipCents: quoted1.finalQuote.tip,
+              promoDiscountCents: 0,
+              estWeightBufferCents: quoted1.finalQuote.est_weight_buffer_cents,
+              totalCents: quoted1.finalQuote.total_with_tip,
+              items: quoted1.finalQuote.items.map((item) => ({
+                productId: item.product_id,
+                quantity: item.quantity,
+                unitPriceCents: item.base_price,
+              })),
+            })
+            try assertDeep(quoted1.quoteHash, expectedHash)
+            const preAuthHold = orderOf(quoted1.state, "mm-order-1")?.preAuthHoldCents ?? 0
+            try assertDeep(preAuthHold > quoted1.finalQuote.total_with_tip, true)
+
+            try tryPromise(() => postEmulatorControl(emu.origin, "/__control/set_scenario", { scenario: "price_drift", deltaCents: 300 }))
+            const drifted = try grocery.submitMealMeOrder({
+              id: "mm-order-1",
+              expectedRevision: 2,
+              expectedQuoteHash: quoted1.quoteHash,
+              householdId: HOUSEHOLD,
+              deliveryAddress: "412 Maple Street, Oakridge, OH 45202",
+              storeMenuId: "menu-safeway-1",
+              itemSkus: ["safeway-milk-2pct", "safeway-eggs-large", "safeway-deli-turkey"],
+              mealmeOrderId: quoted1.mealmeOrderId,
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            try assertDeep(drifted.outcome, "failed")
+            try assertDeep(orderOf(drifted.state, "mm-order-1")?.phase, "Failed")
+            try assertDeep(drifted.refreshedQuote !== undefined, true)
+            try assertDeep(
+              try captureErrorTag(
+                grocery.submitMealMeOrder({
+                  id: "mm-order-1",
+                  expectedRevision: 2,
+                  expectedQuoteHash: quoted1.quoteHash,
+                  mealmeOrderId: quoted1.mealmeOrderId,
+                  by: conciergeSentBy("SeniorOwner"),
+                }),
+              ),
+              "Rejected",
+            )
+
+            const requoted = try grocery.quoteMealMeCart({
+              id: "mm-order-1",
+              householdId: HOUSEHOLD,
+              storeMenuId: "menu-safeway-1",
+              deliveryAddress: "412 Maple Street, Oakridge, OH 45202",
+              mealmeOrder: {
+                ...baseCustomer,
+                orderId: quoted1.mealmeOrderId,
+                items: [
+                  { product_id: "safeway-milk-2pct", quantity: 1 },
+                  { product_id: "safeway-eggs-large", quantity: 1 },
+                  { product_id: "safeway-deli-turkey", quantity: 1 },
+                ],
+              },
+              by: conciergeSentBy("GroceryAgent"),
+            })
+            const placed = try grocery.submitMealMeOrder({
+              id: "mm-order-1",
+              expectedRevision: 3,
+              expectedQuoteHash: requoted.quoteHash,
+              householdId: HOUSEHOLD,
+              deliveryAddress: "412 Maple Street, Oakridge, OH 45202",
+              storeMenuId: "menu-safeway-1",
+              itemSkus: ["safeway-milk-2pct", "safeway-eggs-large", "safeway-deli-turkey"],
+              mealmeOrderId: requoted.mealmeOrderId,
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            try assertDeep(placed.outcome, "placed")
+            try assertDeep(orderOf(placed.state, "mm-order-1")?.phase, "Placed")
+            try assertDeep(orderOf(placed.state, "mm-order-1")?.tappedBy, "PersonOnTablet")
+            try assertDeep(orderOf(placed.state, "mm-order-1")?.mealmeOrderId, requoted.mealmeOrderId)
+
+            const finalizeReq = [...spyLog].reverse().find((entry) => entry.path === "/order/finalize")
+            try assertDeep(finalizeReq?.idToken, MEALME_KEY)
+            try assertDeep(finalizeReq?.authorization, null)
+            try assertDeep(finalizeReq?.bodyText.includes("GATE-4421"), true)
+            try assertDeep(finalizeReq?.idempotencyKey !== null && finalizeReq?.idempotencyKey !== "", true)
+
+            try grocery.observeStoreAccepted("mm-order-1", 30)
+            try grocery.observeShopping("mm-order-1", 25)
+            try grocery.observeOnTheWay("mm-order-1", 10, placed.trackingUrl)
+            const delivered = try grocery.observeDelivered("mm-order-1", 0, requoted.finalQuote.total_with_tip)
+            try assertDeep(orderOf(delivered, "mm-order-1")?.phase, "Delivered")
+
+            try grocery.buildReviewableCart({
+              id: "mm-order-cosign",
+              kind: "Groceries",
+              channel: "MealMeGrocery",
+              storeId: "store-safeway-1",
+              fulfillmentMode: "Delivery",
+              itemCount: 4,
+              totalCents: 8000,
+              totalKnown: false,
+              restricted: true,
+              deliveryNote: "Ring bell twice",
+              dropoffPreference: "HandToMe",
+              clinicalNote: "",
+              by: conciergeSentBy("GroceryAgent"),
+            })
+            const quotedCoSign = try grocery.quoteMealMeCart({
+              id: "mm-order-cosign",
+              householdId: HOUSEHOLD,
+              mealmeOrder: {
+                ...baseCustomer,
+                items: [
+                  { product_id: "safeway-wine-chardonnay", quantity: 1 },
+                  { product_id: "safeway-deli-turkey", quantity: 6 },
+                ],
+              },
+              by: conciergeSentBy("GroceryAgent"),
+            })
+            try assertDeep(orderOf(quotedCoSign.state, "mm-order-cosign")?.coSignNeeded, true)
+            try assertDeep(
+              try captureErrorTag(
+                grocery.submitMealMeOrder({
+                  id: "mm-order-cosign",
+                  expectedRevision: 2,
+                  expectedQuoteHash: quotedCoSign.quoteHash,
+                  mealmeOrderId: quotedCoSign.mealmeOrderId,
+                  by: conciergeSentBy("SeniorOwner"),
+                }),
+              ),
+              "Rejected",
+            )
+            try grocery.requestCoSign("mm-order-cosign", conciergeSentBy("SeniorOwner"))
+            const coSigned = try grocery.approveMealMeOrder({
+              id: "mm-order-cosign",
+              rev: 2,
+              expectedQuoteHash: quotedCoSign.quoteHash,
+              mealmeOrderId: quotedCoSign.mealmeOrderId,
+              by: conciergeSentBy("PrimaryCaregiver"),
+            })
+            try assertDeep(coSigned.outcome, "placed")
+            try assertDeep(orderOf(coSigned.state, "mm-order-cosign")?.tappedBy, "CaregiverInCompanion")
+            try assertDeep(orderOf(coSigned.state, "mm-order-cosign")?.coSignedBy, "CaregiverInCompanion")
+          }
+        },
+        Effect.promise(() => emu.stop()),
+      )
+    },
+)
+
+it.effect(
+  'MealMe 504 uncertain timeout locks against duplicate submit and reconciles via GET /account/orders without double-charging (spec/concierge/groceryAndErrands.md, "Only a person\'s tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home")',
+  () =>
+    effect {
+      const emu = try tryPromise(() => startMealMeEmulator())
+      try ensuring(
+        effect {
+          const env = { MEALME_API_URL: emu.origin, MEALME_API_KEY: MEALME_KEY }
+          const deps = Layer.mergeAll(auditLogLive(), platformLive(), makeConciergeProvidersMockLayer(), mealMeProviderLive(env))
+
+          provide Layer.provideMerge(groceryLive(), deps) {
+            const grocery = try GroceryService
+            try grocery.setUpStore("Groceries", conciergeSentBy("SeniorOwner"))
+            try grocery.buildReviewableCart({
+              id: "mm-uncertain-1",
+              kind: "Groceries",
+              channel: "MealMeGrocery",
+              storeId: "store-safeway-1",
+              fulfillmentMode: "Delivery",
+              itemCount: 2,
+              totalCents: 2000,
+              totalKnown: false,
+              restricted: false,
+              deliveryNote: "Leave on porch",
+              dropoffPreference: "LeaveAtDoor",
+              clinicalNote: "",
+              by: conciergeSentBy("GroceryAgent"),
+            })
+            const quoted = try grocery.quoteMealMeCart({
+              id: "mm-uncertain-1",
+              householdId: HOUSEHOLD,
+              mealmeOrder: {
+                ...baseCustomer,
+                items: [
+                  { product_id: "safeway-milk-2pct", quantity: 2 },
+                  { product_id: "safeway-eggs-large", quantity: 2 },
+                ],
+              },
+              by: conciergeSentBy("GroceryAgent"),
+            })
+
+            try tryPromise(() => postEmulatorControl(emu.origin, "/__control/set_scenario", { scenario: "slow_timeout_uncertain" }))
+            const timedOut = try grocery.submitMealMeOrder({
+              id: "mm-uncertain-1",
+              expectedRevision: 2,
+              expectedQuoteHash: quoted.quoteHash,
+              mealmeOrderId: quoted.mealmeOrderId,
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            try assertDeep(timedOut.outcome, "uncertain")
+            try assertDeep(orderOf(timedOut.state, "mm-uncertain-1")?.phase, "Uncertain")
+            try assertDeep(orderOf(timedOut.state, "mm-uncertain-1")?.uncertainLocked, true)
+            try assertDeep(orderOf(timedOut.state, "mm-uncertain-1")?.attemptCount, 1)
+            try assertDeep((try grocery.glance()).kind, "CheckingOrderStatus")
+
+            try assertDeep(
+              try captureErrorTag(
+                grocery.submitMealMeOrder({
+                  id: "mm-uncertain-1",
+                  expectedRevision: 2,
+                  expectedQuoteHash: quoted.quoteHash,
+                  mealmeOrderId: quoted.mealmeOrderId,
+                  by: conciergeSentBy("SeniorOwner"),
+                }),
+              ),
+              "Rejected",
+            )
+            try assertDeep(
+              try captureErrorTag(grocery.cancelGroceryOrder("mm-uncertain-1", conciergeSentBy("SeniorOwner"))),
+              "Rejected",
+            )
+
+            const reconciled = try grocery.reconcileUncertainOrder({
+              id: "mm-uncertain-1",
+              mealmeOrderId: quoted.mealmeOrderId,
+            })
+            try assertDeep(reconciled.resolution, "reconciled")
+            try assertDeep(orderOf(reconciled.state, "mm-uncertain-1")?.phase, "Placed")
+            try assertDeep(orderOf(reconciled.state, "mm-uncertain-1")?.uncertainLocked, false)
+            try assertDeep(orderOf(reconciled.state, "mm-uncertain-1")?.attemptCount, 1)
+          }
+        },
+        Effect.promise(() => emu.stop()),
+      )
+    },
+)
+
+it.effect(
+  'Live substitutions, standing-order drafts without silent charge, post-delivery issue/refund, cancel before cutoff, and Zone-2 PHI/secret blocking (spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging")',
+  () =>
+    effect {
+      const emu = try tryPromise(() => startMealMeEmulator())
+      try ensuring(
+        effect {
+          const env = { MEALME_API_URL: emu.origin, MEALME_API_KEY: MEALME_KEY }
+          const deps = Layer.mergeAll(auditLogLive(), platformLive(), makeConciergeProvidersMockLayer(), mealMeProviderLive(env))
+
+          provide Layer.provideMerge(groceryLive(), deps) {
+            const grocery = try GroceryService
+            const scrubber = try ZoneTwoScrubberService
+            try grocery.setUpStore("Groceries", conciergeSentBy("SeniorOwner"))
+            try grocery.setSubstitutionPolicy("AskMeFirst", conciergeSentBy("SeniorOwner"))
+
+            try assertDeep(
+              try captureErrorTag(
+                grocery.buildReviewableCart({
+                  id: "mm-phi-blocked",
+                  kind: "Groceries",
+                  channel: "MealMeGrocery",
+                  storeId: "store-safeway-1",
+                  fulfillmentMode: "Delivery",
+                  itemCount: 2,
+                  totalCents: 2000,
+                  totalKnown: false,
+                  restricted: false,
+                  deliveryNote: "Deliver insulin and metformin diet food",
+                  dropoffPreference: "LeaveAtDoor",
+                  clinicalNote: "",
+                  by: conciergeSentBy("GroceryAgent"),
+                }),
+              ),
+              "GroceryPhiBlocked",
+            )
+            try assertDeep((try scrubber.state()).blockedCount >= 1, true)
+
+            try grocery.configureStandingOrder({
+              planId: "weekly-staples",
+              kind: "Groceries",
+              storeId: "store-safeway-1",
+              cadenceDays: 7,
+              preferredWindowStartMin: 840,
+              planEnabled: true,
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            try grocery.advanceDeliveryClock(10080)
+            const drafted = try grocery.triggerStandingOrder({
+              planId: "weekly-staples",
+              orderId: "mm-standing-1",
+              kind: "Groceries",
+              storeId: "store-safeway-1",
+              channel: "MealMeGrocery",
+              itemCount: 3,
+              estTotalCents: 2500,
+              deliveryNote: "Leave bags by front door",
+              dropoffPreference: "LeaveAtDoor",
+              clinicalNote: "",
+              by: conciergeSentBy("GroceryAgent"),
+            })
+            const draftOrder = orderOf(drafted, "mm-standing-1")
+            try assertDeep(
+              [draftOrder?.phase, draftOrder?.tappedBy, draftOrder?.approvedQuoteHash, draftOrder?.uncertainLocked, draftOrder?.attemptCount],
+              ["Reviewing", "NoTap", "", false, 0],
+            )
+
+            const quoted = try grocery.quoteMealMeCart({
+              id: "mm-standing-1",
+              householdId: HOUSEHOLD,
+              mealmeOrder: {
+                ...baseCustomer,
+                items: [
+                  { product_id: "safeway-milk-whole", quantity: 2 },
+                  { product_id: "safeway-eggs-large", quantity: 2 },
+                  { product_id: "safeway-chicken-broth", quantity: 2 },
+                ],
+              },
+              by: conciergeSentBy("GroceryAgent"),
+            })
+            const placed = try grocery.submitMealMeOrder({
+              id: "mm-standing-1",
+              expectedRevision: 2,
+              expectedQuoteHash: quoted.quoteHash,
+              mealmeOrderId: quoted.mealmeOrderId,
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            try assertDeep(placed.outcome, "placed")
+
+            const subRaw = (try tryPromise(() =>
+              postEmulatorControl(emu.origin, "/__control/trigger_substitution", {
+                order_id: quoted.mealmeOrderId,
+                original_product_id: "safeway-milk-whole",
+                replacement_product_id: "safeway-milk-oat",
+              }),
+            )) as { readonly substitution: { readonly substitution_id: string; readonly price_delta_cents: number } }
+
+            try grocery.observeShopping("mm-standing-1", 20)
+            const withSub = try grocery.recordSubstitutionRequest({
+              orderId: "mm-standing-1",
+              subId: subRaw.substitution.substitution_id,
+              originalItem: "Whole Milk",
+              replacementItem: "Original Oat Milk",
+              priceDeltaCents: subRaw.substitution.price_delta_cents,
+              expiresAt: (try grocery.state()).clock + 15,
+            })
+            try assertDeep(orderOf(withSub, "mm-standing-1")?.phase, "SubstitutionPending")
+            try assertDeep((try grocery.glance()).kind, "SubstitutionAlert")
+
+            const resolvedSub = try grocery.resolveSubstitution({
+              orderId: "mm-standing-1",
+              subId: subRaw.substitution.substitution_id,
+              resolution: "SubApproved",
+              mealmeOrderId: quoted.mealmeOrderId,
+              replacementProductId: "safeway-milk-oat",
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            try assertDeep(orderOf(resolvedSub.state, "mm-standing-1")?.phase, "Shopping")
+            try assertDeep(resolvedSub.providerResponse?.substitution.status, "approved")
+
+            try grocery.observeDelivered("mm-standing-1", 0, quoted.finalQuote.total_with_tip)
+            const issueRes = try grocery.reportOrderIssue({
+              id: "mm-standing-1",
+              missingItems: 1,
+              mealmeOrderId: quoted.mealmeOrderId,
+              userId: HOUSEHOLD,
+              message: "Missing chicken broth carton from delivery",
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            try assertDeep(orderOf(issueRes.state, "mm-standing-1")?.phase, "Problem")
+            try assertDeep(issueRes.supportChat?.success, true)
+            const refundAmount = issueRes.supportChat?.refunded_amount ?? 400
+            const settled = try grocery.recordOrderRefund("mm-standing-1", refundAmount)
+            try assertDeep(orderOf(settled, "mm-standing-1")?.phase, "Settled")
+            try assertDeep(orderOf(settled, "mm-standing-1")?.refundedCents, refundAmount)
+
+            try grocery.buildReviewableCart({
+              id: "mm-cancel-1",
+              kind: "Groceries",
+              channel: "MealMeGrocery",
+              storeId: "store-safeway-1",
+              fulfillmentMode: "Delivery",
+              itemCount: 2,
+              totalCents: 2000,
+              totalKnown: false,
+              restricted: false,
+              deliveryNote: "Front door",
+              dropoffPreference: "LeaveAtDoor",
+              clinicalNote: "",
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            const cancelQuoted = try grocery.quoteMealMeCart({
+              id: "mm-cancel-1",
+              householdId: HOUSEHOLD,
+              mealmeOrder: {
+                ...baseCustomer,
+                items: [
+                  { product_id: "safeway-milk-2pct", quantity: 2 },
+                  { product_id: "safeway-eggs-large", quantity: 2 },
+                ],
+              },
+              by: conciergeSentBy("GroceryAgent"),
+            })
+            try grocery.submitMealMeOrder({
+              id: "mm-cancel-1",
+              expectedRevision: 2,
+              expectedQuoteHash: cancelQuoted.quoteHash,
+              mealmeOrderId: cancelQuoted.mealmeOrderId,
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            const cancelled = try grocery.cancelGroceryOrder({
+              id: "mm-cancel-1",
+              mealmeOrderId: cancelQuoted.mealmeOrderId,
+              reason: "Changed plans",
+              by: conciergeSentBy("SeniorOwner"),
+            })
+            try assertDeep(orderOf(cancelled, "mm-cancel-1")?.phase, "Cancelled")
+          }
+        },
+        Effect.promise(() => emu.stop()),
+      )
+    },
+)
+
+it.effect(
+  'MealMe MCP tool catalog exposes safe read/draft/quote tools only and blocks submit/finalize, secrets, PAN, and PHI, while full MealMe provider covers all endpoints and typed errors (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person\'s tap submits a quote-bound order, and uncertain submissions stay locked against duplicates")',
+  () =>
+    effect {
+      const toolNames = MEALME_MCP_TOOL_DEFINITIONS.map((d) => d.name as string)
+      try assertDeep(toolNames.length, 10)
+      try assertDeep(
+        toolNames.some((n) => /submit|finalize|place_order|payment_create|create_payment/i.test(n)),
+        false,
+      )
+
+      const emu = try tryPromise(() => startMealMeEmulator())
+      try ensuring(
+        effect {
+          const env = { MEALME_API_URL: emu.origin, MEALME_API_KEY: MEALME_KEY }
+          provide makeConciergeProvidersHttpLayer(env) {
+            const mealme = try MealMeProvider
+
+            try assertDeep(try captureErrorTag(executeMealMeMcpTool("mealme_submit_order", {})), "MealMeMcpToolError")
+            try assertDeep(try captureErrorTag(executeMealMeMcpTool("mealme_finalize_order", {})), "MealMeMcpToolError")
+            try assertDeep(
+              try captureErrorTag(
+                executeMealMeMcpTool("mealme_create_quote", {
+                  ...baseCustomer,
+                  place_order: true,
+                  items: [{ product_id: "safeway-milk-2pct", quantity: 4 }],
+                }),
+              ),
+              "MealMeMcpToolError",
+            )
+            try assertDeep(
+              try captureErrorTag(
+                executeMealMeMcpTool("mealme_search_stores", {
+                  latitude: OAKRIDGE_LAT,
+                  longitude: OAKRIDGE_LON,
+                  query: "insulin for diabetes",
+                }),
+              ),
+              "MealMeMcpToolError",
+            )
+            try assertDeep(
+              try captureErrorTag(
+                executeMealMeMcpTool("mealme_create_quote", {
+                  ...baseCustomer,
+                  accessCode: "GATE-9999",
+                  items: [{ product_id: "safeway-milk-2pct", quantity: 4 }],
+                }),
+              ),
+              "MealMeMcpToolError",
+            )
+
+            const mcpRec = try executeMealMeMcpTool("mealme_recommend_stores", {
+              latitude: OAKRIDGE_LAT,
+              longitude: OAKRIDGE_LON,
+              items: { "2% Reduced Fat Milk": 1, "Large Grade A Eggs": 1 },
+              requestedStoreName: "Trader Joe's",
+            })
+            try assertDeep(mcpRec.toolName, "mealme_recommend_stores")
+
+            const mcpQuote = try executeMealMeMcpTool("mealme_create_quote", {
+              ...baseCustomer,
+              items: [
+                { product_id: "safeway-milk-2pct", quantity: 2 },
+                { product_id: "safeway-eggs-large", quantity: 2 },
+              ],
+            })
+            const quoteData = mcpQuote.data as { readonly order_placed: boolean; readonly order_id: string; readonly quoteHash: string }
+            try assertDeep(quoteData.order_placed, false)
+            try assertDeep(quoteData.quoteHash.startsWith("qh-"), true)
+
+            const geo = try mealme.geocode("412 Maple Street, Oakridge, OH 45202")
+            const lookedUp = try mealme.lookupStores(["store-safeway-1", "store-wholefoods-1"])
+            const inv = try mealme.getInventory({ storeId: "store-safeway-1", page: 0 })
+            const prod = try mealme.getProductDetails({ productId: "safeway-milk-2pct" })
+            const searched = try mealme.searchProducts({
+              userLatitude: OAKRIDGE_LAT,
+              userLongitude: OAKRIDGE_LON,
+              query: "Oat Milk",
+              maximumMiles: 5,
+            })
+            const cartCreated = try mealme.createCart({
+              userId: HOUSEHOLD,
+              items: [{ product_id: "safeway-milk-2pct", quantity: 1 }],
+            })
+            const cartAdded = try mealme.addToCart({
+              cartId: cartCreated.cart_id,
+              items: [{ product_id: "safeway-eggs-large", quantity: 1 }],
+            })
+            const cartRemoved = try mealme.removeFromCart({
+              cartId: cartCreated.cart_id,
+              items: [{ product_id: "safeway-eggs-large", quantity: 1 }],
+            })
+            const cartRetrieved = try mealme.retrieveCart(cartCreated.cart_id)
+            const cartsListed = try mealme.listCarts(HOUSEHOLD)
+            const intent = try mealme.getPaymentIntent({ orderId: quoteData.order_id })
+            const methods = try mealme.listPaymentMethods({ userId: HOUSEHOLD })
+            const webhookRes = try mealme.addTrackingWebhook({ endpoint: "http://127.0.0.1:9999/webhook", secret: "wh-sec-1" })
+            const ordersRes = try mealme.getAccountOrders({ orderId: quoteData.order_id })
+            try assertDeep(
+              [
+                geo.zipcode,
+                lookedUp.stores.length,
+                inv.menu_id,
+                prod.product_id,
+                searched.products.length > 0,
+                cartAdded.items.length,
+                cartRemoved.items.length,
+                cartRetrieved.cart_id,
+                cartsListed.carts.length >= 1,
+                intent.order_id,
+                Array.isArray(methods.payment_methods),
+                webhookRes.status.includes("http://127.0.0.1:9999/webhook"),
+                ordersRes.orders.length,
+              ],
+              [
+                "45202",
+                2,
+                "menu-safeway-1",
+                "safeway-milk-2pct",
+                true,
+                2,
+                1,
+                cartCreated.cart_id,
+                true,
+                quoteData.order_id,
+                true,
+                true,
+                1,
+              ],
+            )
+
+            const oosTag = try captureErrorTag(
+              mealme.createOrUpdateOrder({
+                ...baseCustomer,
+                placeOrder: false,
+                items: [{ product_id: "safeway-blueberries-seasonal", quantity: 3 }],
+              }),
+            )
+            const closedTag = try captureErrorTag(mealme.getInventory({ storeId: "store-traderjoes-1" }))
+            try assertDeep([oosTag, closedTag], ["MealMeProductUnavailableError", "MealMeStoreUnavailableError"])
+          }
+
+          provide mealMeProviderLive({ MEALME_API_URL: emu.origin, MEALME_API_KEY: "wrong-key" }) {
+            const badAuthMealMe = try MealMeProvider
+            try assertDeep(
+              try captureErrorTag(badAuthMealMe.searchStores({ latitude: OAKRIDGE_LAT, longitude: OAKRIDGE_LON })),
+              "MealMeAuthError",
+            )
+          }
+        },
+        Effect.promise(() => emu.stop()),
+      )
+    },
+)

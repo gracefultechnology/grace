@@ -1,4 +1,4 @@
-// spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"
+// spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"
 import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
 import {
   Machine as BillPayMachine,
@@ -155,11 +155,12 @@ export effect function receiveGroceryDriver(raw: unknown, actor: GroceryActor) {
   const m = try GroceryMachine
   const event = try decodeGroceryEvent(raw)
   const proven = try m.receive(event, sentBy(actor))
-  const receipts: readonly GroceryReceipt[] = event.type === "submitGroceryCart"
-    ? [try recordGroceryReceipt("grocery-order", proven)]
-    : event.type === "confirmGroceryOrder"
-      ? [try recordGroceryReceipt("grocery-confirm", proven)]
-      : []
+  const receipts: readonly GroceryReceipt[] =
+    event.type === "submitGroceryCart" || event.type === "submitMealMeOrder" || event.type === "approveMealMeOrder"
+      ? [try recordGroceryReceipt("grocery-order", proven)]
+      : event.type === "confirmGroceryOrder"
+        ? [try recordGroceryReceipt("grocery-confirm", proven)]
+        : []
   return { state: proven, receipts }
 }
 

@@ -1,4 +1,4 @@
-// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import { sha256Hex } from "@repo/shared"
 import { Option, Schema } from "effect"
 import { validRxcui, type ValidRxcui } from "../gen/concierge__medicationsAndRefills.ts"
@@ -82,6 +82,54 @@ export function deterministicIdempotencyKey(scope: string, parts: readonly (stri
     .map((part) => `${String(part.length)}:${part}`)
     .join("|")
   return `grace-${scope}-${sha256Hex(canonical).slice(0, 32)}`
+}
+
+export type CanonicalQuoteHashItem = {
+  readonly productId: string
+  readonly quantity: number
+  readonly unitPriceCents: number
+}
+
+export type CanonicalQuoteHashInput = {
+  readonly orderId: string
+  readonly storeId: string
+  readonly fulfillmentMode: "Delivery" | "Pickup"
+  readonly subtotalCents: number
+  readonly deliveryFeeCents: number
+  readonly serviceFeeCents: number
+  readonly smallOrderFeeCents: number
+  readonly taxCents: number
+  readonly tipCents: number
+  readonly promoDiscountCents: number
+  readonly estWeightBufferCents: number
+  readonly totalCents: number
+  readonly scheduledSlotId?: string
+  readonly items?: readonly CanonicalQuoteHashItem[]
+}
+
+/** @throws {never} */
+export function computeQuoteHash(input: CanonicalQuoteHashInput): string {
+  const sortedItems = [...(input.items ?? [])]
+    .sort((a, b) => a.productId.localeCompare(b.productId))
+    .map((item) => `${item.productId.trim()}:${String(item.quantity)}:${String(item.unitPriceCents)}`)
+  const parts = [
+    input.orderId.trim(),
+    input.storeId.trim(),
+    input.fulfillmentMode,
+    String(input.subtotalCents),
+    String(input.deliveryFeeCents),
+    String(input.serviceFeeCents),
+    String(input.smallOrderFeeCents),
+    String(input.taxCents),
+    String(input.tipCents),
+    String(input.promoDiscountCents),
+    String(input.estWeightBufferCents),
+    String(input.totalCents),
+    (input.scheduledSlotId ?? "").trim(),
+    ...sortedItems,
+  ]
+  const canonical = parts.map((part) => `${String(part.length)}:${part}`).join("|")
+  return `qh-${sha256Hex(canonical).slice(0, 32)}`
 }
 
 export type RxNormOpenFdaOptions = {

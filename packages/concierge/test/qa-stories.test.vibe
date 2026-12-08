@@ -1,4 +1,4 @@
-// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"; spec/concierge/groceryAndErrands.md, "Story: Susan sets up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"; spec/concierge/homeServices.md, "Story: Susan sets up Services"; spec/concierge/homeServices.md, "Story: See Services on Home"; spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: The appointment moved"; spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"; spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"; spec/concierge/homeServices.md, "Story: Susan sets up Services"; spec/concierge/homeServices.md, "Story: See Services on Home"; spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: The appointment moved"; spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
 import { assert, it } from "@effect/vitest"
 import { platformLive } from "@repo/platform"
 import { auditLogLive } from "@repo/shared"
@@ -132,7 +132,7 @@ it.effect(`Bill needing caregiver OK pauses at review before Submit payment (spe
   }
 })
 
-it.effect('Caregiver sets up Delivery stores, spending limits, staples, and Home card glance (spec/concierge/groceryAndErrands.md, "Story: Susan sets up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home")', () => effect {
+it.effect('Caregiver sets up Delivery stores, spending limits, staples, and Home card glance (spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home")', () => effect {
   provide Layer.provideMerge(groceryLive(), testProvidersLayer()) {
     const grocery = try GroceryService
     const initialGlance = try grocery.glance()

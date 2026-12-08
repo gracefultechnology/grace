@@ -1,4 +1,4 @@
-// spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/orchestration.md, "No spend or submission occurs without approval of the current quote"; spec/concierge/orchestration.md, "Story: Lock uncertain outcomes and complete only on observed confirmation"; spec/concierge/orchestration.md, "Uncertain submissions block duplicate execution until an authoritative outcome is observed"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/outboundVoice.md, "Mandatory AI and all-party transcription disclosure precedes any active conversation"; spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"; spec/concierge/outboundVoice.md, "Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/humanDesk.md, "Claiming a ticket requires verified FIDO2 and VDI posture, and JIT context exists only for an assigned open ticket"; spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"; spec/concierge/humanDesk.md, "Ticket close, reassignment and posture loss revoke context immediately and Shared Password Vault is always hard-denied"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/medicationsAndRefills.md, "Refills go to a person on zero refills, controlled substances or copay spikes, are ready only on the pharmacy's confirmation, and add supply when picked up or delivered"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Grace and the household may set a ride up, which leaves it waiting for the ride service's price"; spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Grace may build and change a cart, which only reviews it"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/groceryAndErrands.md, "An OK covers one revision of the cart, and Not now returns it to the person"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/billPayGuardrails.md, "Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/billPayGuardrails.md, "Raw card data never enters server records or dispatch effects and is cleared before dispatch"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Trusted Pros are asked before Google Places, at most three businesses per job, from the shared line without the address"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/concierge/homeServices.md, "A problem at home pauses other trades' visits and keeps the fixing trade's job going as urgent"
+// spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/orchestration.md, "No spend or submission occurs without approval of the current quote"; spec/concierge/orchestration.md, "Story: Lock uncertain outcomes and complete only on observed confirmation"; spec/concierge/orchestration.md, "Uncertain submissions block duplicate execution until an authoritative outcome is observed"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/outboundVoice.md, "Mandatory AI and all-party transcription disclosure precedes any active conversation"; spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"; spec/concierge/outboundVoice.md, "Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/humanDesk.md, "Claiming a ticket requires verified FIDO2 and VDI posture, and JIT context exists only for an assigned open ticket"; spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"; spec/concierge/humanDesk.md, "Ticket close, reassignment and posture loss revoke context immediately and Shared Password Vault is always hard-denied"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/medicationsAndRefills.md, "Refills go to a person on zero refills, controlled substances or copay spikes, are ready only on the pharmacy's confirmation, and add supply when picked up or delivered"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Grace and the household may set a ride up, which leaves it waiting for the ride service's price"; spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Grace builds, edits, and quotes carts, and standing orders create only unapproved drafts"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/billPayGuardrails.md, "Anomaly detection and caregiver co-sign requirements are computed deterministically from bill facts"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/billPayGuardrails.md, "Raw card data never enters server records or dispatch effects and is cleared before dispatch"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Trusted Pros are asked before Google Places, at most three businesses per job, from the shared line without the address"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/concierge/homeServices.md, "A problem at home pauses other trades' visits and keeps the fixing trade's job going as urgent"
 import { assert, it } from "@effect/vitest"
 import {
   NonSamdGuardrailService,
@@ -41,6 +41,7 @@ import {
   groceryLive,
   sealCardPan,
   sealClinicalNote,
+  sealDeliveryAccessCode,
   homeServicesLive,
   humanDeskLive,
   isSpikeOver25Percent,
@@ -1001,7 +1002,7 @@ it.effect(
 )
 
 it.effect(
-  'Restock the usual: Zone-2 PHI scrubbing on the delivery note, only a tap checks out, a co-sign covers one revision, and status comes only from what is observed (spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Over the limit")',
+  'Restock the usual: Zone-2 PHI scrubbing on the delivery note, only a tap checks out, a co-sign covers one revision, and status comes only from what is observed (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Story: Over the limit")',
   () =>
     effect {
       const cart = (id: string, totalCents: number, deliveryNote: string) => ({
@@ -1033,18 +1034,48 @@ it.effect(
 
         const built = try grocery.buildReviewableCart(cart("order-1", 15000, "Leave bags inside screened porch"))
         try assertDeep([orderOf(built, "order-1")?.phase, orderOf(built, "order-1")?.coSignNeeded], ["Reviewing", true])
+        try grocery.quoteGroceryCart({
+          id: "order-1",
+          fulfillmentMode: "Delivery",
+          subtotalCents: 13500,
+          deliveryFeeCents: 399,
+          serviceFeeCents: 250,
+          smallOrderFeeCents: 0,
+          taxCents: 351,
+          tipCents: 500,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 300,
+          minimumMet: true,
+          quoteExpiresAt: 600,
+          by: sentBy("GroceryAgent"),
+        })
         try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: sentBy("SeniorOwner") })), "Rejected")
 
         try grocery.requestCoSign("order-1", sentBy("SeniorOwner"))
         try assertDeep((try grocery.glance()).kind, "WaitingForCaregiver")
-        const approved = try grocery.approveGroceryCart("order-1", 1, sentBy("PrimaryCaregiver"))
-        try assertDeep([orderOf(approved, "order-1")?.phase, orderOf(approved, "order-1")?.tappedBy], ["Reviewing", "NoTap"])
+        const approved = try grocery.approveGroceryCart("order-1", 2, sentBy("PrimaryCaregiver"))
+        try assertDeep([orderOf(approved, "order-1")?.phase, orderOf(approved, "order-1")?.tappedBy], ["Quoted", "NoTap"])
 
         const changed = try grocery.changeCart({ id: "order-1", itemCount: 4, totalCents: 16000, restricted: false, by: sentBy("SeniorOwner") })
-        try assertDeep([orderOf(changed, "order-1")?.revision, orderOf(changed, "order-1")?.coSignedBy], [2, "NoTap"])
+        try assertDeep([orderOf(changed, "order-1")?.revision, orderOf(changed, "order-1")?.coSignedBy], [3, "NoTap"])
+        try grocery.quoteGroceryCart({
+          id: "order-1",
+          fulfillmentMode: "Delivery",
+          subtotalCents: 14500,
+          deliveryFeeCents: 399,
+          serviceFeeCents: 250,
+          smallOrderFeeCents: 0,
+          taxCents: 351,
+          tipCents: 500,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 300,
+          minimumMet: true,
+          quoteExpiresAt: 600,
+          by: sentBy("GroceryAgent"),
+        })
         try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: sentBy("SeniorOwner") })), "Rejected")
         try grocery.requestCoSign("order-1", sentBy("SeniorOwner"))
-        try grocery.approveGroceryCart("order-1", 2, sentBy("PrimaryCaregiver"))
+        try grocery.approveGroceryCart("order-1", 4, sentBy("PrimaryCaregiver"))
         try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: sentBy("GroceryAgent") })), "Rejected")
 
         const atCheckout = try grocery.submitGroceryCart({ id: "order-1", by: sentBy("SeniorOwner") })
@@ -1073,6 +1104,21 @@ it.effect(
         const grocery = try GroceryService
         try grocery.setUpStore("Groceries", sentBy("PrimaryCaregiver"))
         try grocery.buildReviewableCart(cart("order-2", 3200, "Leave bags on porch bench"))
+        try grocery.quoteGroceryCart({
+          id: "order-2",
+          fulfillmentMode: "Delivery",
+          subtotalCents: 2600,
+          deliveryFeeCents: 200,
+          serviceFeeCents: 100,
+          smallOrderFeeCents: 0,
+          taxCents: 100,
+          tipCents: 200,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 0,
+          minimumMet: true,
+          quoteExpiresAt: 600,
+          by: sentBy("GroceryAgent"),
+        })
         try assertDeep(
           try captureErrorTag(grocery.submitGroceryCart({ id: "order-2", householdId: HOUSEHOLD, by: sentBy("SeniorOwner") })),
           "GroceryPhiBlocked",
@@ -1089,7 +1135,7 @@ it.effect(
           ),
           "ProviderBoundaryError",
         )
-        try assertDeep(orderOf(try grocery.state(), "order-2")?.phase, "Reviewing")
+        try assertDeep(orderOf(try grocery.state(), "order-2")?.phase, "Quoted")
       }
 
       let phiMerchantCalls = 0
@@ -1106,24 +1152,53 @@ it.effect(
           id: "order-3",
           kind: "Groceries",
           channel: "InstacartList",
+          storeId: "store-safeway",
+          fulfillmentMode: "Delivery",
           itemCount: 2,
+          subtotalCents: 3200,
+          deliveryFeeCents: 0,
+          serviceFeeCents: 0,
+          smallOrderFeeCents: 0,
+          taxCents: 0,
+          tipCents: 0,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 0,
           totalCents: 3200,
-          totalKnown: false,
+          preAuthHoldCents: 3200,
+          minimumMet: true,
+          totalKnown: true,
+          finalTotalCents: 0,
+          refundedCents: 0,
+          quoteHash: "qh-order-3",
+          quoteExpiresAt: 600,
+          approvedQuoteHash: "",
           restricted: false,
-          revision: 1,
-          phase: "Reviewing",
+          revision: 2,
+          phase: "Quoted",
           coSignNeeded: false,
           coSignedBy: "NoTap",
           coSignedRevision: 0,
           caregiverDeclined: false,
           tappedBy: "NoTap",
+          uncertainLocked: false,
+          attemptCount: 0,
+          idempotencyKey: "",
+          mealmeOrderId: "",
+          trackingUrl: "",
+          courierEtaMin: 0,
+          scheduledSlotId: "",
+          windowStartMin: 0,
+          windowEndMin: 0,
+          windowEnd: 0,
+          dropoffPreference: "LeaveAtDoor",
           deliveryNote: "For diabetes chemotherapy diet, ring bell",
           clinicalNote: sealClinicalNote(""),
+          accessCode: sealDeliveryAccessCode(""),
+          substitutionOverride: "PickSimilar",
           receiptRef: "",
           evidence: "NoEvidence",
           problem: "NoProblem",
           missingItems: 0,
-          windowEnd: 0,
           endedAt: 0,
         }],
       }
@@ -1145,7 +1220,7 @@ it.effect(
         const scrubState = try scrubber.state()
         try assertDeep(
           [blockedTag, scrubState.lastDecision, scrubState.dispatchedCount, scrubState.blockedCount, phiMerchantCalls, orderOf(try grocery.state(), "order-3")?.phase],
-          ["GroceryPhiBlocked", "BlockedPhiDetected", 0, 1, 0, "Reviewing"],
+          ["GroceryPhiBlocked", "BlockedPhiDetected", 0, 1, 0, "Quoted"],
         )
       }
     },
@@ -2078,6 +2153,21 @@ it.effect(
               clinicalNote: "",
               by: sentBy("GroceryAgent"),
             })
+            try grocery.quoteGroceryCart({
+              id: "order-1",
+              fulfillmentMode: "Delivery",
+              subtotalCents: 3600,
+              deliveryFeeCents: 200,
+              serviceFeeCents: 100,
+              smallOrderFeeCents: 0,
+              taxCents: 100,
+              tipCents: 200,
+              promoDiscountCents: 0,
+              estWeightBufferCents: 0,
+              minimumMet: true,
+              quoteExpiresAt: 600,
+              by: sentBy("GroceryAgent"),
+            })
             const firstGrocFail = try captureErrorTag(
               grocery.submitGroceryCart({
                 id: "order-1",
@@ -2195,7 +2285,7 @@ it.effect(
 )
 
 it.effect(
-  'All six concierge HTTP provider adapters operate against loopback HTTP emulator servers while rejecting non-loopback HTTP (spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help")',
+  'All six concierge HTTP provider adapters operate against loopback HTTP emulator servers while rejecting non-loopback HTTP (spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help")',
   () =>
     effect {
       const server = try tryPromise(() => startLoopbackProviderServer())
@@ -2340,7 +2430,7 @@ it.effect(
 )
 
 it.effect(
-  'Concierge services support medication supply correction and delivery refills, ride cancel fees and dual-leg rollback, voice human escalation, grocery and home-services edge transitions, and checked values (spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help")',
+  'Concierge services support medication supply correction and delivery refills, ride cancel fees and dual-leg rollback, voice human escalation, grocery and home-services edge transitions, and checked values (spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/homeServices.md, "Story: Find and hire help")',
   () =>
     effect {
       try assertDeep(
@@ -2492,9 +2582,39 @@ it.effect(
           clinicalNote: sealClinicalNote("low-sodium preference"),
           by: sentBy("GroceryAgent"),
         })
+        try grocery.quoteGroceryCart({
+          id: "g-edge-1",
+          fulfillmentMode: "Delivery",
+          subtotalCents: 6500,
+          deliveryFeeCents: 0,
+          serviceFeeCents: 0,
+          smallOrderFeeCents: 0,
+          taxCents: 0,
+          tipCents: 0,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 0,
+          minimumMet: true,
+          quoteExpiresAt: 600,
+          by: sentBy("GroceryAgent"),
+        })
         try grocery.requestCoSign("g-edge-1", sentBy("SeniorOwner"))
         const declined = try grocery.declineGroceryCart("g-edge-1", sentBy("PrimaryCaregiver"))
         const reduced = try grocery.changeCart({ id: "g-edge-1", itemCount: 2, totalCents: 3500, restricted: false, by: sentBy("GroceryAgent") })
+        try grocery.quoteGroceryCart({
+          id: "g-edge-1",
+          fulfillmentMode: "Delivery",
+          subtotalCents: 3500,
+          deliveryFeeCents: 0,
+          serviceFeeCents: 0,
+          smallOrderFeeCents: 0,
+          taxCents: 0,
+          tipCents: 0,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 0,
+          minimumMet: true,
+          quoteExpiresAt: 600,
+          by: sentBy("GroceryAgent"),
+        })
         try grocery.submitGroceryCart({ id: "g-edge-1", householdId: HOUSEHOLD, deliveryAddress: "742 Evergreen Terrace", itemSkus: ["sku-1"], by: sentBy("SeniorOwner") })
         try grocery.confirmGroceryOrder("g-edge-1", "rcpt-g-1", 800)
         const onTheWay = try grocery.observeOnTheWay("g-edge-1")
@@ -2510,6 +2630,21 @@ it.effect(
           restricted: false,
           deliveryNote: "Front porch",
           clinicalNote: sealClinicalNote(""),
+          by: sentBy("GroceryAgent"),
+        })
+        try grocery.quoteGroceryCart({
+          id: "g-edge-2",
+          fulfillmentMode: "Delivery",
+          subtotalCents: 1500,
+          deliveryFeeCents: 0,
+          serviceFeeCents: 0,
+          smallOrderFeeCents: 0,
+          taxCents: 0,
+          tipCents: 0,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 0,
+          minimumMet: true,
+          quoteExpiresAt: 600,
           by: sentBy("GroceryAgent"),
         })
         try grocery.submitGroceryCart({ id: "g-edge-2", by: sentBy("SeniorOwner") })
@@ -2532,6 +2667,21 @@ it.effect(
         try grocery.buildReviewableCart(smallCart("g-edge-3"))
         const cancelledByTap = try grocery.cancelGroceryOrder("g-edge-3", sentBy("SeniorOwner"))
         try grocery.buildReviewableCart(smallCart("g-edge-4"))
+        try grocery.quoteGroceryCart({
+          id: "g-edge-4",
+          fulfillmentMode: "Delivery",
+          subtotalCents: 1200,
+          deliveryFeeCents: 0,
+          serviceFeeCents: 0,
+          smallOrderFeeCents: 0,
+          taxCents: 0,
+          tipCents: 0,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 0,
+          minimumMet: true,
+          quoteExpiresAt: 600,
+          by: sentBy("GroceryAgent"),
+        })
         try grocery.submitGroceryCart({ id: "g-edge-4", by: sentBy("SeniorOwner") })
         try grocery.confirmGroceryOrder("g-edge-4", "rcpt-g-4", 900)
         const cancelledByStore = try grocery.observeOrderCancelled("g-edge-4")
@@ -2547,7 +2697,7 @@ it.effect(
             cancelledByTap.orders.find((o) => o.id === "g-edge-3")?.phase,
             cancelledByStore.orders.find((o) => o.id === "g-edge-4")?.phase,
           ],
-          [true, 2, "OnTheWay", "ItemsMissing", "Settled", "Unobserved", "Delivered", "Cancelled", "Cancelled"],
+          [true, 3, "OnTheWay", "ItemsMissing", "Settled", "Unobserved", "Delivered", "Cancelled", "Cancelled"],
         )
       }
 

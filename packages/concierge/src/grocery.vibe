@@ -1,4 +1,4 @@
-// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Only the person's own tap starts checkout, on the store's page on her tablet"; spec/concierge/groceryAndErrands.md, "An order counts as placed only on the store's confirmation, and moves on only on what is observed"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"
+// spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person's tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"
 import type { Sender } from "../gen/_machine.ts"
 import { recordGroceryReceipt } from "./receipts.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -7,53 +7,108 @@ import {
   type ZoneTwoRejected,
   ZoneTwoScrubberService,
   detectPhiLeak,
+  detectSecretCredentialLeak,
   platformSentBy,
 } from "@repo/platform"
 import {
+  type ArrivalAnswer,
   type DeliveryGlance,
+  type DeliveryGlanceKind,
   type DeliveryKind,
   type DeliveryOrder,
   type Deliveries,
   type Event as GroceryEvent,
+  type FulfillmentMode,
   type GroceryActor,
   type GroceryChannel,
   Machine,
   type OrderPhase,
+  type OrderProblem,
+  type PendingSubstitution,
   Rejected as GroceryRejected,
-  type ArrivalAnswer,
   Schemas,
   type SecretClinicalNote,
+  type SecretDeliveryAccessCode,
+  type StandingOrderPlan,
+  type StoreCandidate,
+  type StorePriority,
   type SubstitutionPolicy,
+  type SubstitutionResolution,
+  canApproveMealMeOrder,
   canBuildReviewableCart,
+  canCancelGroceryOrder,
+  canReportOrderIssue,
+  canResolveSubstitution,
   canSubmitGroceryCart,
+  canSubmitMealMeOrder,
+  canTriggerStandingOrder,
   declassifyClinicalNotePresent,
   decodeState as decodeGroceryState,
   deliveryGlance,
   initial as groceryInitial,
+  isMealMeChannel,
   machine,
+  mayCancelOrderBeforeCutoff,
+  maySubmitOrder,
+  needsCoSign,
+  quoteStillValid,
+  quoteTotalCents,
+  scoreStoreCandidate,
+  subNeedsCaregiver,
 } from "../gen/concierge__groceryAndErrands.effect.vibe"
-import { deterministicIdempotencyKey } from "./providerHttp.ts"
+import { computeQuoteHash, deterministicIdempotencyKey } from "./providerHttp.ts"
 import {
   GroceryMerchantProvider,
   type GrocerySubmissionReceipt,
+  type MealMeAccountOrder,
+  type MealMeCreateOrderRequest,
+  type MealMeError,
+  type MealMeFinalQuote,
+  type MealMeInitiateSupportChatResponse,
+  MealMeProvider,
+  type MealMeRespondSubstitutionResponse,
+  MealMeValidationError,
   type ProviderBoundaryError,
+  sealDeliveryAccessCode,
 } from "./providers.vibe"
 
 export const sealClinicalNote = (value: string): SecretClinicalNote =>
   Schema.decodeUnknownSync(Schemas.SecretClinicalNote)(value)
 
-export { GroceryRejected, decodeGroceryState, deliveryGlance, groceryInitial }
+export {
+  GroceryRejected,
+  decodeGroceryState,
+  deliveryGlance,
+  groceryInitial,
+  isMealMeChannel,
+  mayCancelOrderBeforeCutoff,
+  maySubmitOrder,
+  needsCoSign,
+  quoteStillValid,
+  quoteTotalCents,
+  scoreStoreCandidate,
+  subNeedsCaregiver,
+}
 export type {
   ArrivalAnswer,
   DeliveryGlance,
+  DeliveryGlanceKind,
   DeliveryKind,
   DeliveryOrder,
   Deliveries,
+  FulfillmentMode,
   GroceryActor,
   GroceryChannel,
   OrderPhase,
+  OrderProblem,
+  PendingSubstitution,
   SecretClinicalNote,
+  SecretDeliveryAccessCode,
+  StandingOrderPlan,
+  StoreCandidate,
+  StorePriority,
   SubstitutionPolicy,
+  SubstitutionResolution,
 }
 
 export error GroceryPhiBlocked {
@@ -68,16 +123,45 @@ export type ConfigureGroceryPolicyRequest = {
   readonly by: Sender<GroceryActor>
 }
 
+export type ConfigureStandingOrderRequest = {
+  readonly planId: string
+  readonly kind: DeliveryKind
+  readonly storeId: string
+  readonly cadenceDays: number
+  readonly preferredWindowStartMin: number
+  readonly planEnabled: boolean
+  readonly by: Sender<GroceryActor>
+}
+
 export type BuildGroceryCartRequest = {
   readonly id: string
   readonly kind: DeliveryKind
   readonly channel: GroceryChannel
+  readonly storeId?: string
+  readonly fulfillmentMode?: FulfillmentMode
   readonly itemCount: number
   readonly totalCents: number
   readonly totalKnown: boolean
   readonly restricted: boolean
   readonly deliveryNote: string
+  readonly dropoffPreference?: string
   readonly clinicalNote: SecretClinicalNote | string
+  readonly accessCode?: SecretDeliveryAccessCode | string
+  readonly by: Sender<GroceryActor>
+}
+
+export type TriggerStandingOrderRequest = {
+  readonly planId: string
+  readonly orderId: string
+  readonly kind: DeliveryKind
+  readonly storeId: string
+  readonly channel: GroceryChannel
+  readonly itemCount: number
+  readonly estTotalCents: number
+  readonly deliveryNote: string
+  readonly dropoffPreference?: string
+  readonly clinicalNote: SecretClinicalNote | string
+  readonly accessCode?: SecretDeliveryAccessCode | string
   readonly by: Sender<GroceryActor>
 }
 
@@ -87,6 +171,46 @@ export type ChangeGroceryCartRequest = {
   readonly totalCents: number
   readonly restricted: boolean
   readonly by: Sender<GroceryActor>
+}
+
+export type QuoteGroceryCartRequest = {
+  readonly id: string
+  readonly fulfillmentMode: FulfillmentMode
+  readonly subtotalCents: number
+  readonly deliveryFeeCents: number
+  readonly serviceFeeCents: number
+  readonly smallOrderFeeCents: number
+  readonly taxCents: number
+  readonly tipCents: number
+  readonly promoDiscountCents: number
+  readonly estWeightBufferCents: number
+  readonly minimumMet: boolean
+  readonly quoteHash?: string
+  readonly quoteExpiresAt: number
+  readonly scheduledSlotId?: string
+  readonly windowStartMin?: number
+  readonly windowEndMin?: number
+  readonly by: Sender<GroceryActor>
+}
+
+export type QuoteMealMeCartRequest = {
+  readonly id: string
+  readonly householdId: string
+  readonly storeMenuId?: string
+  readonly deliveryAddress?: string
+  readonly deliveryWindow?: string
+  readonly mealmeOrder: Omit<MealMeCreateOrderRequest, "placeOrder" | "accessCode">
+  readonly windowStartMin?: number
+  readonly windowEndMin?: number
+  readonly quoteTtlMinutes?: number
+  readonly by: Sender<GroceryActor>
+}
+
+export type QuotedMealMeCartResult = {
+  readonly state: Deliveries
+  readonly mealmeOrderId: string
+  readonly quoteHash: string
+  readonly finalQuote: MealMeFinalQuote
 }
 
 export type SubmitGroceryCartRequest = {
@@ -102,10 +226,129 @@ export type SubmittedGroceryCartResult = {
   readonly receipt: GrocerySubmissionReceipt
 }
 
-export type GroceryServiceError = GroceryRejected | GroceryPhiBlocked | ProviderBoundaryError | ZoneTwoRejected
+type MealMeSubmitCommonFields = {
+  readonly id: string
+  readonly expectedQuoteHash: string
+  readonly idempotencyKey?: string
+  readonly householdId?: string
+  readonly deliveryAddress?: string
+  readonly storeMenuId?: string
+  readonly itemSkus?: readonly string[]
+  readonly mealmeOrderId?: string
+  readonly directOrder?: Omit<MealMeCreateOrderRequest, "placeOrder" | "accessCode" | "idempotencyKey">
+  readonly windowEnd?: number
+  readonly by: Sender<GroceryActor>
+}
+
+export type SubmitMealMeOrderRequest = MealMeSubmitCommonFields & {
+  readonly expectedRevision: number
+}
+
+export type ApproveMealMeOrderRequest = MealMeSubmitCommonFields & {
+  readonly rev: number
+}
+
+export type MealMeOrderSubmissionResult = {
+  readonly state: Deliveries
+  readonly outcome: "submitting" | "placed" | "uncertain" | "failed"
+  readonly idempotencyKey: string
+  readonly mealmeOrderId?: string
+  readonly receiptRef?: string
+  readonly trackingUrl?: string
+  readonly problem?: OrderProblem
+  readonly errorReason?: string
+  readonly refreshedQuote?: MealMeFinalQuote
+}
+
+export type ReconcileUncertainOrderRequest = {
+  readonly id: string
+  readonly mealmeOrderId?: string
+  readonly customerOrderId?: string
+  readonly windowEnd?: number
+}
+
+export type ReconciledUncertainOrderResult = {
+  readonly state: Deliveries
+  readonly resolution: "reconciled" | "cancelled" | "failed"
+  readonly mealmeOrder?: MealMeAccountOrder
+}
+
+export type RecordSubstitutionRequestInput = {
+  readonly orderId: string
+  readonly subId: string
+  readonly originalItem: string
+  readonly replacementItem: string
+  readonly priceDeltaCents: number
+  readonly expiresAt: number
+}
+
+export type ResolveSubstitutionRequest = {
+  readonly orderId: string
+  readonly subId: string
+  readonly resolution: SubstitutionResolution
+  readonly mealmeOrderId?: string
+  readonly replacementProductId?: string
+  readonly by: Sender<GroceryActor>
+}
+
+export type ResolvedSubstitutionResult = {
+  readonly state: Deliveries
+  readonly providerResponse?: MealMeRespondSubstitutionResponse
+}
+
+export type ReportOrderIssueRequest = {
+  readonly id: string
+  readonly missingItems: number
+  readonly mealmeOrderId?: string
+  readonly userId?: string
+  readonly message?: string
+  readonly autoRefundCents?: number
+  readonly by: Sender<GroceryActor>
+}
+
+export type ReportedOrderIssueResult = {
+  readonly state: Deliveries
+  readonly supportChat?: MealMeInitiateSupportChatResponse
+}
+
+export type CancelGroceryOrderRequest = {
+  readonly id: string
+  readonly mealmeOrderId?: string
+  readonly reason?: string
+  readonly by: Sender<GroceryActor>
+}
+
+export type GroceryServiceError =
+  | GroceryRejected
+  | GroceryPhiBlocked
+  | ProviderBoundaryError
+  | MealMeError
+  | ZoneTwoRejected
 
 function orderOf(d: Deliveries, id: string): DeliveryOrder | undefined {
   return d.orders.find((o) => o.id === id)
+}
+
+function toAccessCode(raw: SecretDeliveryAccessCode | string | undefined): SecretDeliveryAccessCode {
+  if (raw === undefined) return sealDeliveryAccessCode("")
+  return typeof raw === "string" ? sealDeliveryAccessCode(raw.trim()) : raw
+}
+
+function problemForMealMeError(err: MealMeError): OrderProblem {
+  if (err._tag === "MealMeValidationError" && (err.status === 402 || err.code === "payment_declined")) {
+    return "PaymentDeclined"
+  }
+  return "StoreRejected"
+}
+
+function isUncertainMealMeError(err: MealMeError): boolean {
+  return err._tag === "MealMeUncertainOutcomeError" || err._tag === "MealMeRateLimitError"
+}
+
+function promoDiscountFromQuote(fq: MealMeFinalQuote): number {
+  return fq.misc_fees
+    .filter((fee) => fee.amount_cents < 0)
+    .reduce((sum, fee) => sum + Math.abs(fee.amount_cents), 0)
 }
 
 export service GroceryService {
@@ -114,212 +357,904 @@ export service GroceryService {
   glance(): DeliveryGlance!!
   setUpStore(kind: DeliveryKind, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   configureGroceryPolicy(req: ConfigureGroceryPolicyRequest): Deliveries!GroceryRejected
+  setSubstitutionPolicy(policy: SubstitutionPolicy, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   setStaple(stapleName: string, everyDays: number, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  configureStandingOrder(req: ConfigureStandingOrderRequest): Deliveries!GroceryRejected
   buildReviewableCart(req: BuildGroceryCartRequest): Deliveries!(GroceryRejected | GroceryPhiBlocked | ZoneTwoRejected)
+  triggerStandingOrder(req: TriggerStandingOrderRequest): Deliveries!(GroceryRejected | GroceryPhiBlocked | ZoneTwoRejected)
   changeCart(req: ChangeGroceryCartRequest): Deliveries!GroceryRejected
+  quoteGroceryCart(req: QuoteGroceryCartRequest): Deliveries!GroceryRejected
+  quoteMealMeCart(req: QuoteMealMeCartRequest): QuotedMealMeCartResult!GroceryServiceError
   requestCoSign(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   approveGroceryCart(id: string, rev: number, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   declineGroceryCart(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   submitGroceryCart(req: SubmitGroceryCartRequest): SubmittedGroceryCartResult!GroceryServiceError
-  confirmGroceryOrder(id: string, receiptRef: string, windowEnd: number): Deliveries!GroceryRejected
-  observeOnTheWay(id: string): Deliveries!GroceryRejected
-  observeDelivered(id: string, missingItems: number): Deliveries!GroceryRejected
+  submitMealMeOrder(req: SubmitMealMeOrderRequest): MealMeOrderSubmissionResult!GroceryServiceError
+  approveMealMeOrder(req: ApproveMealMeOrderRequest): MealMeOrderSubmissionResult!GroceryServiceError
+  markOrderUncertain(id: string, by?: Sender<GroceryActor>): Deliveries!GroceryRejected
+  failGrocerySubmission(id: string, reason: OrderProblem): Deliveries!GroceryRejected
+  reconcileUncertainOrder(req: ReconcileUncertainOrderRequest): ReconciledUncertainOrderResult!GroceryServiceError
+  confirmGroceryOrder(id: string, receiptRef: string, windowEnd: number, mealmeOrderId?: string, trackingUrl?: string): Deliveries!GroceryRejected
+  observeStoreAccepted(id: string, courierEtaMin: number): Deliveries!GroceryRejected
+  observeShopping(id: string, courierEtaMin: number): Deliveries!GroceryRejected
+  recordSubstitutionRequest(req: RecordSubstitutionRequestInput): Deliveries!GroceryRejected
+  resolveSubstitution(req: ResolveSubstitutionRequest): ResolvedSubstitutionResult!GroceryServiceError
+  observeOnTheWay(id: string, courierEtaMin?: number, trackingUrl?: string): Deliveries!GroceryRejected
+  observeDelivered(id: string, missingItems: number, finalTotalCents?: number): Deliveries!GroceryRejected
   markUnobserved(id: string): Deliveries!GroceryRejected
   answerDidItCome(id: string, answer: ArrivalAnswer, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  reportOrderIssue(req: ReportOrderIssueRequest): ReportedOrderIssueResult!GroceryServiceError
+  recordOrderRefund(id: string, refundCents: number): Deliveries!GroceryRejected
   settleProblem(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
-  cancelGroceryOrder(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  cancelGroceryOrder(req: string | CancelGroceryOrderRequest, by?: Sender<GroceryActor>): Deliveries!GroceryServiceError
   observeOrderCancelled(id: string): Deliveries!GroceryRejected
   advanceDeliveryClock(minutes: number): Deliveries!GroceryRejected
+}
+
+type GroceryRuntimeCtx = {
+  readonly groceryMachine: Machine.Shape
+  readonly merchant: GroceryMerchantProvider.Shape
+  readonly mealMeOption: Option.Option<MealMeProvider.Shape>
+  readonly scrubber: ZoneTwoScrubberService.Shape
+  readonly gate: Semaphore.Semaphore
+}
+
+effect function requireMealMeFromCtx(ctx: GroceryRuntimeCtx, operation: string) {
+  if (Option.isNone(ctx.mealMeOption)) {
+    throw new MealMeValidationError({
+      operation,
+      status: 400,
+      reason: "MealMeProvider service is not provided in the runtime layer",
+      code: "missing_provider",
+    })
+  }
+  return ctx.mealMeOption.value
+}
+
+effect function blockPhiWithCtx(ctx: GroceryRuntimeCtx, channel: GroceryChannel, deliveryNote: string) {
+  if (isMealMeChannel(channel)) {
+    const scrubbed = try ctx.scrubber.scrubAndDispatch({
+      vendor: "MealMeVendor",
+      fieldKind: "DeliveryInstructionsField",
+      publicValue: deliveryNote,
+      by: platformSentBy("ConciergeBroker"),
+    })
+    if (scrubbed.state.lastDecision !== "DispatchedClean") {
+      throw new GroceryPhiBlocked({
+        decision: scrubbed.state.lastDecision,
+        detail: "Clinical PHI or secret credential blocked from MealMe Zone-2 delivery instructions",
+      })
+    }
+  } else if (channel === "InstacartList") {
+    const scrubbed = try ctx.scrubber.scrubAndDispatch({
+      vendor: "InstacartVendor",
+      fieldKind: "DeliveryAddressField",
+      publicValue: deliveryNote,
+      by: platformSentBy("ConciergeBroker"),
+    })
+    if (scrubbed.state.lastDecision !== "DispatchedClean") {
+      throw new GroceryPhiBlocked({
+        decision: scrubbed.state.lastDecision,
+        detail: "Dietary medical diagnosis or PHI blocked from Instacart Zone-2 delivery note",
+      })
+    }
+  } else if (detectPhiLeak(deliveryNote)) {
+    throw new GroceryPhiBlocked({
+      decision: "BlockedPhiDetected",
+      detail: "Dietary medical diagnosis or PHI blocked from the store's delivery note",
+    })
+  } else if (detectSecretCredentialLeak(deliveryNote)) {
+    throw new GroceryPhiBlocked({
+      decision: "BlockedUnallowlisted",
+      detail: "Secret credential or PAN blocked from the store's delivery note",
+    })
+  }
+}
+
+effect function scrubVendorProjectionWithCtx(
+  ctx: GroceryRuntimeCtx,
+  vendor: "MealMeVendor" | "InstacartVendor",
+  fieldKind: "DeliveryInstructionsField" | "DeliveryAddressField",
+  rawPayload: Readonly<Record<string, unknown>>,
+  fallbackDetail: string,
+) {
+  const { step: scrubbed, projected } = try ctx.scrubber.scrubAndProject({
+    vendor,
+    fieldKind,
+    rawPayload,
+    by: platformSentBy("ConciergeBroker"),
+  })
+  if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
+    throw new GroceryPhiBlocked({
+      decision: projected.ok ? scrubbed.state.lastDecision : projected.decision,
+      detail: projected.ok ? fallbackDetail : projected.detail,
+    })
+  }
+}
+
+effect function scrubMealMeProjectionWithCtx(ctx: GroceryRuntimeCtx, rawPayload: Readonly<Record<string, unknown>>) {
+  return try scrubVendorProjectionWithCtx(
+    ctx,
+    "MealMeVendor",
+    "DeliveryInstructionsField",
+    rawPayload,
+    "MealMe request blocked by Zone-2 boundary scrubber",
+  )
+}
+
+effect function observeWithCtx(ctx: GroceryRuntimeCtx, event: GroceryEvent, by: Sender<GroceryActor>) {
+  return try ctx.gate.withPermits(1)(effect {
+    const proven = try ctx.groceryMachine.send<GroceryEvent>(event, by)
+    if (event.type === "confirmGroceryOrder") {
+      try recordGroceryReceipt("grocery-confirm", proven)
+    }
+    return proven
+  })
+}
+
+effect function sendConfirmedOrderEvent(
+  ctx: GroceryRuntimeCtx,
+  id: string,
+  receiptRef: string,
+  mealmeOrderId: string,
+  trackingUrl: string,
+  windowEnd: number,
+) {
+  const confirmed = try ctx.groceryMachine.send<GroceryEvent>(
+    {
+      type: "confirmGroceryOrder",
+      id,
+      receiptRef,
+      mealmeOrderId,
+      trackingUrl,
+      windowEnd,
+    },
+    sentBy("MerchantObserver"),
+  )
+  try recordGroceryReceipt("grocery-confirm", confirmed)
+  return confirmed
+}
+
+effect function prepareDraftMetadata(
+  ctx: GroceryRuntimeCtx,
+  req: {
+    readonly channel: GroceryChannel
+    readonly deliveryNote: string
+    readonly dropoffPreference?: string
+    readonly clinicalNote: SecretClinicalNote | string
+    readonly accessCode?: SecretDeliveryAccessCode | string
+  },
+  shouldScrub: boolean,
+) {
+  const deliveryNote = req.deliveryNote.trim()
+  const dropoffPreference = (req.dropoffPreference ?? "LeaveAtDoor").trim()
+  const clinicalNote = typeof req.clinicalNote === "string"
+    ? sealClinicalNote(req.clinicalNote.trim())
+    : req.clinicalNote
+  const accessCode = toAccessCode(req.accessCode)
+  if (shouldScrub) {
+    try blockPhiWithCtx(ctx, req.channel, deliveryNote)
+    if (declassifyClinicalNotePresent(clinicalNote)) {
+      try ctx.scrubber.stageZoneOnePhi("clinical_note_staged", platformSentBy("ConciergeBroker"))
+    }
+  }
+  return { deliveryNote, dropoffPreference, clinicalNote, accessCode }
+}
+
+effect function dispatchPhaseTwoMealMeWithCtx(
+  ctx: GroceryRuntimeCtx,
+  args: {
+    readonly order: DeliveryOrder
+    readonly idempotencyKey: string
+    readonly mealmeOrderId?: string
+    readonly directOrder?: Omit<MealMeCreateOrderRequest, "placeOrder" | "accessCode" | "idempotencyKey">
+    readonly windowEnd?: number
+  },
+): MealMeOrderSubmissionResult!GroceryServiceError {
+  if (args.mealmeOrderId === undefined && args.directOrder === undefined) {
+    return {
+      state: try ctx.groceryMachine.get(),
+      outcome: "submitting" as const,
+      idempotencyKey: args.idempotencyKey,
+    }
+  }
+  const mealme = try requireMealMeFromCtx(ctx, "submitMealMeOrder")
+  const dispatchResult:
+    | { readonly ok: true; readonly value: { readonly order_id: string; readonly tracking_link?: string } }
+    | { readonly ok: false; readonly error: MealMeError } =
+    (effect {
+      if (args.mealmeOrderId !== undefined) {
+        const value = try mealme.finalizeOrder({
+          orderId: args.mealmeOrderId,
+          idempotencyKey: args.idempotencyKey,
+          accessCode: args.order.accessCode,
+        })
+        return { ok: true as const, value }
+      }
+      const direct = args.directOrder
+      if (direct === undefined) {
+        throw new MealMeValidationError({
+          operation: "submitMealMeOrder",
+          status: 400,
+          reason: "Either mealmeOrderId or directOrder is required for Phase 2 dispatch",
+          code: "missing_order",
+        })
+      }
+      const value = try mealme.createOrUpdateOrder({
+        ...direct,
+        placeOrder: true,
+        idempotencyKey: args.idempotencyKey,
+        accessCode: args.order.accessCode,
+      })
+      return { ok: true as const, value }
+    }) catch (err) => ({ ok: false as const, error: err })
+  if (dispatchResult.ok) {
+    const placed = dispatchResult.value
+    const receiptRef = `mm-rcpt-${placed.order_id}`
+    const trackingUrl = placed.tracking_link ?? ""
+    const nowState = try ctx.groceryMachine.get()
+    const windowEnd = args.windowEnd ?? (args.order.windowEndMin > nowState.clock ? args.order.windowEndMin : nowState.clock + 60)
+    const confirmed = try sendConfirmedOrderEvent(ctx, args.order.id, receiptRef, placed.order_id, trackingUrl, windowEnd)
+    return {
+      state: confirmed,
+      outcome: "placed" as const,
+      idempotencyKey: args.idempotencyKey,
+      mealmeOrderId: placed.order_id,
+      receiptRef,
+      trackingUrl,
+    }
+  }
+  const err = dispatchResult.error
+  if (isUncertainMealMeError(err)) {
+    const uncertainState = try ctx.groceryMachine.send<GroceryEvent>(
+      { type: "markOrderUncertain", id: args.order.id },
+      sentBy("GroceryAgent"),
+    )
+    return {
+      state: uncertainState,
+      outcome: "uncertain" as const,
+      idempotencyKey: args.idempotencyKey,
+      errorReason: err.reason,
+    }
+  }
+  const problem = problemForMealMeError(err)
+  const failedState = try ctx.groceryMachine.send<GroceryEvent>(
+    { type: "failGrocerySubmission", id: args.order.id, reason: problem },
+    sentBy("MerchantObserver"),
+  )
+  return {
+    state: failedState,
+    outcome: "failed" as const,
+    idempotencyKey: args.idempotencyKey,
+    problem,
+    errorReason: err.reason,
+    ...(err._tag === "MealMeQuoteDriftedError" && err.refreshedQuote !== undefined
+      ? { refreshedQuote: err.refreshedQuote }
+      : {}),
+  }
+}
+
+effect function executeTwoPhaseMealMeSubmit(
+  ctx: GroceryRuntimeCtx,
+  args: MealMeSubmitCommonFields & { readonly mode: "senior" | "caregiver"; readonly rev: number },
+): MealMeOrderSubmissionResult!GroceryServiceError {
+  return try ctx.gate.withPermits(1)(
+    effect {
+      const current = try ctx.groceryMachine.get()
+      const order = orderOf(current, args.id)
+      const scope = args.mode === "senior" ? "mealme-order" : "mealme-cosign"
+      const idempotencyKey = args.idempotencyKey?.trim() || deterministicIdempotencyKey(scope, [
+        args.householdId?.trim() ?? "",
+        args.id,
+        args.rev,
+        args.expectedQuoteHash,
+        order?.storeId ?? "",
+        order?.totalCents ?? 0,
+      ])
+      const event: GroceryEvent = args.mode === "senior"
+        ? {
+            type: "submitMealMeOrder",
+            id: args.id,
+            expectedRevision: args.rev,
+            expectedQuoteHash: args.expectedQuoteHash,
+            idempotencyKey,
+          }
+        : {
+            type: "approveMealMeOrder",
+            id: args.id,
+            rev: args.rev,
+            expectedQuoteHash: args.expectedQuoteHash,
+            idempotencyKey,
+          }
+      const allowed = order !== undefined && (args.mode === "senior"
+        ? canSubmitMealMeOrder(current, args.id, args.rev, args.expectedQuoteHash, idempotencyKey, args.by)
+        : canApproveMealMeOrder(current, args.id, args.rev, args.expectedQuoteHash, idempotencyKey, args.by))
+      if (!allowed) {
+        try ctx.groceryMachine.send<GroceryEvent>(event, args.by)
+        throw new GroceryPhiBlocked({ decision: "BlockedUnallowlisted", detail: "The MealMe order cannot be submitted now" })
+      }
+      try blockPhiWithCtx(ctx, order.channel, order.deliveryNote)
+      if (args.householdId !== undefined || args.deliveryAddress !== undefined || args.itemSkus !== undefined || args.storeMenuId !== undefined) {
+        try scrubMealMeProjectionWithCtx(ctx, {
+          householdId: args.householdId ?? "hh_unknown",
+          fulfillmentMode: order.fulfillmentMode,
+          tipCents: order.tipCents,
+          deliveryInstructions: order.deliveryNote,
+          substitutionPref: order.substitutionOverride,
+          customerOrderId: order.id,
+          ...(args.deliveryAddress !== undefined ? { deliveryAddress: args.deliveryAddress } : {}),
+          ...(args.storeMenuId !== undefined ? { storeMenuId: args.storeMenuId } : {}),
+          ...(args.itemSkus !== undefined ? { itemSkus: args.itemSkus } : {}),
+        })
+      }
+      uninterruptible {
+        const locked = try ctx.groceryMachine.send<GroceryEvent>(event, args.by)
+        try recordGroceryReceipt("grocery-order", locked)
+        const lockedOrder = orderOf(locked, args.id) ?? order
+        return try dispatchPhaseTwoMealMeWithCtx(ctx, {
+          order: lockedOrder,
+          idempotencyKey,
+          ...(args.mealmeOrderId !== undefined ? { mealmeOrderId: args.mealmeOrderId } : {}),
+          ...(args.directOrder !== undefined ? { directOrder: args.directOrder } : {}),
+          ...(args.windowEnd !== undefined ? { windowEnd: args.windowEnd } : {}),
+        })
+      }
+    },
+  )
+}
+
+function makeSetupAndDraftMethods(ctx: GroceryRuntimeCtx) {
+  return {
+    effect state() {
+      return try ctx.groceryMachine.get()
+    },
+    effect glance() {
+      return deliveryGlance(try ctx.groceryMachine.get())
+    },
+    effect setUpStore(kind: DeliveryKind, by: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "setUpStore", kind }, by)
+    },
+    effect configureGroceryPolicy(req: ConfigureGroceryPolicyRequest) {
+      return try observeWithCtx(ctx, { type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, askEveryTime: req.askEveryTime, policy: req.policy }, req.by)
+    },
+    effect setSubstitutionPolicy(policy: SubstitutionPolicy, by: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "setSubstitutionPolicy", policy }, by)
+    },
+    effect setStaple(stapleName: string, everyDays: number, by: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "setStaple", stapleName, everyDays }, by)
+    },
+    effect configureStandingOrder(req: ConfigureStandingOrderRequest) {
+      return try observeWithCtx(
+        ctx,
+        {
+          type: "configureStandingOrder",
+          planId: req.planId,
+          kind: req.kind,
+          storeId: req.storeId,
+          cadenceDays: req.cadenceDays,
+          preferredWindowStartMin: req.preferredWindowStartMin,
+          planEnabled: req.planEnabled,
+        },
+        req.by,
+      )
+    },
+    effect buildReviewableCart(req: BuildGroceryCartRequest) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const storeId = (req.storeId ?? "store-default").trim()
+          const fulfillmentMode: FulfillmentMode = req.fulfillmentMode ?? "Delivery"
+          const deliveryNote = req.deliveryNote.trim()
+          const dropoffPreference = (req.dropoffPreference ?? "LeaveAtDoor").trim()
+          const current = try ctx.groceryMachine.get()
+          const shouldScrub = canBuildReviewableCart(
+            current,
+            req.id,
+            req.kind,
+            req.channel,
+            storeId,
+            fulfillmentMode,
+            req.itemCount,
+            req.totalCents,
+            req.totalKnown,
+            req.restricted,
+            deliveryNote,
+            dropoffPreference,
+            req.by,
+          )
+          const meta = try prepareDraftMetadata(ctx, req, shouldScrub)
+          return try ctx.groceryMachine.send<GroceryEvent>(
+            {
+              type: "buildReviewableCart",
+              id: req.id,
+              kind: req.kind,
+              channel: req.channel,
+              storeId,
+              fulfillmentMode,
+              itemCount: req.itemCount,
+              totalCents: req.totalCents,
+              totalKnown: req.totalKnown,
+              restricted: req.restricted,
+              ...meta,
+            },
+            req.by,
+          )
+        },
+      )
+    },
+    effect triggerStandingOrder(req: TriggerStandingOrderRequest) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const note = req.deliveryNote.trim()
+          const dropoff = (req.dropoffPreference ?? "LeaveAtDoor").trim()
+          const canDraft = canTriggerStandingOrder(
+            try ctx.groceryMachine.get(),
+            req.planId,
+            req.orderId,
+            req.kind,
+            req.storeId,
+            req.channel,
+            req.itemCount,
+            req.estTotalCents,
+            note,
+            dropoff,
+            req.by,
+          )
+          const secrets = try prepareDraftMetadata(ctx, req, canDraft)
+          return try ctx.groceryMachine.send<GroceryEvent>(
+            {
+              ...secrets,
+              type: "triggerStandingOrder",
+              planId: req.planId,
+              orderId: req.orderId,
+              kind: req.kind,
+              storeId: req.storeId,
+              channel: req.channel,
+              itemCount: req.itemCount,
+              estTotalCents: req.estTotalCents,
+            },
+            req.by,
+          )
+        },
+      )
+    },
+    effect changeCart(req: ChangeGroceryCartRequest) {
+      return try observeWithCtx(
+        ctx,
+        { type: "changeCart", id: req.id, itemCount: req.itemCount, totalCents: req.totalCents, restricted: req.restricted },
+        req.by,
+      )
+    },
+  }
+}
+
+function makeQuoteAndSubmitMethods(ctx: GroceryRuntimeCtx) {
+  return {
+    effect quoteGroceryCart(req: QuoteGroceryCartRequest) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const current = try ctx.groceryMachine.get()
+          const order = orderOf(current, req.id)
+          const amounts = {
+            fulfillmentMode: req.fulfillmentMode,
+            subtotalCents: req.subtotalCents,
+            deliveryFeeCents: req.deliveryFeeCents,
+            serviceFeeCents: req.serviceFeeCents,
+            smallOrderFeeCents: req.smallOrderFeeCents,
+            taxCents: req.taxCents,
+            tipCents: req.tipCents,
+            promoDiscountCents: req.promoDiscountCents,
+            estWeightBufferCents: req.estWeightBufferCents,
+          }
+          const total = quoteTotalCents(
+            amounts.subtotalCents,
+            amounts.deliveryFeeCents,
+            amounts.serviceFeeCents,
+            amounts.smallOrderFeeCents,
+            amounts.taxCents,
+            amounts.tipCents,
+            amounts.promoDiscountCents,
+          )
+          const quoteHash = req.quoteHash !== undefined && req.quoteHash.trim() !== ""
+            ? req.quoteHash.trim()
+            : computeQuoteHash({
+                ...amounts,
+                orderId: req.id,
+                storeId: order?.storeId ?? "store-default",
+                totalCents: total,
+                ...(req.scheduledSlotId !== undefined ? { scheduledSlotId: req.scheduledSlotId } : {}),
+              })
+          return try ctx.groceryMachine.send<GroceryEvent>(
+            {
+              type: "quoteGroceryCart",
+              id: req.id,
+              ...amounts,
+              minimumMet: req.minimumMet,
+              quoteHash,
+              quoteExpiresAt: req.quoteExpiresAt,
+              scheduledSlotId: req.scheduledSlotId ?? "",
+              windowStartMin: req.windowStartMin ?? 0,
+              windowEndMin: req.windowEndMin ?? (req.windowStartMin ?? 0),
+            },
+            req.by,
+          )
+        },
+      )
+    },
+    effect quoteMealMeCart(req: QuoteMealMeCartRequest) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const current = try ctx.groceryMachine.get()
+          const order = orderOf(current, req.id)
+          const fulfillmentMode: FulfillmentMode = req.mealmeOrder.pickup ? "Pickup" : "Delivery"
+          const zoneTwoCandidate: Record<string, unknown> = {
+            householdId: req.householdId,
+            fulfillmentMode,
+            itemSkus: req.mealmeOrder.items.map((item) => item.product_id),
+            customerOrderId: req.mealmeOrder.customerOrderId ?? req.id,
+            ...(req.storeMenuId !== undefined ? { storeMenuId: req.storeMenuId } : {}),
+            ...(req.deliveryAddress !== undefined ? { deliveryAddress: req.deliveryAddress } : {}),
+            ...(req.deliveryWindow !== undefined ? { deliveryWindow: req.deliveryWindow } : {}),
+            ...(req.mealmeOrder.driverTipCents !== undefined ? { tipCents: req.mealmeOrder.driverTipCents } : {}),
+            ...(req.mealmeOrder.userDropoffNotes !== undefined && req.mealmeOrder.userDropoffNotes.trim() !== ""
+              ? { deliveryInstructions: req.mealmeOrder.userDropoffNotes.trim() }
+              : {}),
+            ...(order !== undefined ? { substitutionPref: order.substitutionOverride } : {}),
+          }
+          try scrubMealMeProjectionWithCtx(ctx, zoneTwoCandidate)
+          const mealme = try requireMealMeFromCtx(ctx, "quoteMealMeCart")
+          const quoted = try mealme.createOrUpdateOrder({
+            ...req.mealmeOrder,
+            placeOrder: false,
+            customerOrderId: req.mealmeOrder.customerOrderId ?? req.id,
+          })
+          const fq = quoted.final_quote
+          const promoDiscountCents = promoDiscountFromQuote(fq)
+          const deliveryFeeCents = fulfillmentMode === "Pickup" ? 0 : fq.quote.delivery_fee_cents
+          const tipCents = fulfillmentMode === "Pickup" ? 0 : fq.tip
+          const quoteHash = computeQuoteHash({
+            orderId: req.id,
+            storeId: fq.store_id,
+            fulfillmentMode,
+            subtotalCents: fq.quote.subtotal,
+            deliveryFeeCents,
+            serviceFeeCents: fq.quote.service_fee_cents,
+            smallOrderFeeCents: fq.quote.small_order_fee_cents,
+            taxCents: fq.quote.sales_tax_cents,
+            tipCents,
+            promoDiscountCents,
+            estWeightBufferCents: fq.est_weight_buffer_cents,
+            totalCents: quoteTotalCents(
+              fq.quote.subtotal,
+              deliveryFeeCents,
+              fq.quote.service_fee_cents,
+              fq.quote.small_order_fee_cents,
+              fq.quote.sales_tax_cents,
+              tipCents,
+              promoDiscountCents,
+            ),
+            ...(req.mealmeOrder.scheduledId !== undefined ? { scheduledSlotId: req.mealmeOrder.scheduledId } : {}),
+            items: fq.items.map((item) => ({
+              productId: item.product_id,
+              quantity: item.quantity,
+              unitPriceCents: item.base_price,
+            })),
+          })
+          const ttl = req.quoteTtlMinutes !== undefined && req.quoteTtlMinutes > 0 ? req.quoteTtlMinutes : 10
+          const windowStartMin = req.windowStartMin ?? current.clock + fq.quote.delivery_time_min
+          const windowEndMin = req.windowEndMin ?? Math.max(windowStartMin, current.clock + fq.quote.delivery_time_max)
+          const state = try ctx.groceryMachine.send<GroceryEvent>(
+            {
+              type: "quoteGroceryCart",
+              id: req.id,
+              fulfillmentMode,
+              subtotalCents: fq.quote.subtotal,
+              deliveryFeeCents,
+              serviceFeeCents: fq.quote.service_fee_cents,
+              smallOrderFeeCents: fq.quote.small_order_fee_cents,
+              taxCents: fq.quote.sales_tax_cents,
+              tipCents,
+              promoDiscountCents,
+              estWeightBufferCents: fq.est_weight_buffer_cents,
+              minimumMet: true,
+              quoteHash,
+              quoteExpiresAt: current.clock + ttl,
+              scheduledSlotId: req.mealmeOrder.scheduledId ?? "",
+              windowStartMin,
+              windowEndMin,
+            },
+            req.by,
+          )
+          return { state, mealmeOrderId: quoted.order_id, quoteHash, finalQuote: fq }
+        },
+      )
+    },
+    effect requestCoSign(id: string, by: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "requestCoSign", id }, by)
+    },
+    effect approveGroceryCart(id: string, rev: number, by: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "approveGroceryCart", id, rev }, by)
+    },
+    effect declineGroceryCart(id: string, by: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "declineGroceryCart", id }, by)
+    },
+    effect submitGroceryCart(req: SubmitGroceryCartRequest) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const current = try ctx.groceryMachine.get()
+          const order = orderOf(current, req.id)
+          if (order === undefined || !canSubmitGroceryCart(current, req.id, req.by)) {
+            try ctx.groceryMachine.send<GroceryEvent>({ type: "submitGroceryCart", id: req.id }, req.by)
+            throw new GroceryPhiBlocked({ decision: "BlockedPhiDetected", detail: "The cart cannot be checked out now" })
+          }
+          try blockPhiWithCtx(ctx, order.channel, order.deliveryNote)
+          if (order.channel === "InstacartList") {
+            const rawMeta = { householdId: req.householdId, deliveryAddress: req.deliveryAddress, itemSkus: req.itemSkus }
+            if (req.householdId !== undefined || req.deliveryAddress !== undefined || req.itemSkus !== undefined) {
+              try scrubVendorProjectionWithCtx(
+                ctx,
+                "InstacartVendor",
+                "DeliveryAddressField",
+                rawMeta,
+                "Instacart submission blocked by Zone-2 PHI scrubber",
+              )
+            }
+          }
+          const basePayload = {
+            channel: order.channel,
+            totalCents: order.totalCents,
+            deliveryNote: order.deliveryNote,
+            substitution: current.substitution,
+            ...(req.householdId !== undefined && req.householdId.trim() !== "" ? { householdId: req.householdId.trim() } : {}),
+            ...(req.deliveryAddress !== undefined && req.deliveryAddress.trim() !== "" ? { deliveryAddress: req.deliveryAddress.trim() } : {}),
+            ...(req.itemSkus !== undefined ? { itemSkus: req.itemSkus } : {}),
+          }
+          const idempotencyKey = deterministicIdempotencyKey("grocery", [
+            req.householdId?.trim() ?? "",
+            order.id,
+            order.revision,
+            basePayload.channel,
+            basePayload.totalCents,
+            basePayload.deliveryNote,
+            basePayload.substitution,
+            req.deliveryAddress?.trim() ?? "",
+            ...(req.itemSkus ?? []),
+          ])
+          uninterruptible {
+            const receipt = try ctx.merchant.submitCart({ ...basePayload, idempotencyKey })
+            const state = try ctx.groceryMachine.send<GroceryEvent>({ type: "submitGroceryCart", id: req.id }, req.by)
+            try recordGroceryReceipt("grocery-order", state)
+            return { state, receipt }
+          }
+        },
+      )
+    },
+    effect submitMealMeOrder(req: SubmitMealMeOrderRequest) {
+      return try executeTwoPhaseMealMeSubmit(ctx, { ...req, mode: "senior", rev: req.expectedRevision })
+    },
+    effect approveMealMeOrder(req: ApproveMealMeOrderRequest) {
+      return try executeTwoPhaseMealMeSubmit(ctx, { ...req, mode: "caregiver" })
+    },
+  }
+}
+
+function makeFulfillmentAndSupportMethods(ctx: GroceryRuntimeCtx) {
+  return {
+    effect markOrderUncertain(id: string, by?: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "markOrderUncertain", id }, by ?? sentBy("GroceryAgent"))
+    },
+    effect failGrocerySubmission(id: string, reason: OrderProblem) {
+      return try observeWithCtx(ctx, { type: "failGrocerySubmission", id, reason }, sentBy("MerchantObserver"))
+    },
+    effect reconcileUncertainOrder(req: ReconcileUncertainOrderRequest) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const current = try ctx.groceryMachine.get()
+          const order = orderOf(current, req.id)
+          if (order === undefined || !order.uncertainLocked) {
+            throw new MealMeValidationError({
+              operation: "reconcileUncertainOrder",
+              status: 409,
+              reason: `Order "${req.id}" is not locked in Submitting or Uncertain state`,
+              code: "not_uncertain",
+            })
+          }
+          const mealme = try requireMealMeFromCtx(ctx, "reconcileUncertainOrder")
+          const lookedUp = try mealme.getAccountOrders({
+            ...(req.mealmeOrderId !== undefined ? { orderId: req.mealmeOrderId } : {}),
+            ...(req.mealmeOrderId === undefined ? { customerOrderId: req.customerOrderId ?? req.id } : {}),
+          })
+          const found = lookedUp.orders[0]
+          if (found === undefined || found.status === "unplaced") {
+            const failed = try ctx.groceryMachine.send<GroceryEvent>(
+              { type: "failGrocerySubmission", id: req.id, reason: "StoreRejected" },
+              sentBy("MerchantObserver"),
+            )
+            return { state: failed, resolution: "failed" as const, ...(found !== undefined ? { mealmeOrder: found } : {}) }
+          }
+          const receiptRef = found.receipt_url ?? `mm-rcpt-${found.order_id}`
+          const windowEnd = req.windowEnd ?? (order.windowEndMin > current.clock ? order.windowEndMin : current.clock + 60)
+          let state = try sendConfirmedOrderEvent(ctx, req.id, receiptRef, found.order_id, found.tracking_link, windowEnd)
+          if (found.status === "canceled") {
+            state = try ctx.groceryMachine.send<GroceryEvent>({ type: "observeOrderCancelled", id: req.id }, sentBy("MerchantObserver"))
+            return { state, resolution: "cancelled" as const, mealmeOrder: found }
+          }
+          const etaMin = Math.max(0, found.final_quote.quote.delivery_time_min)
+          if (found.stage === "store_confirmed") {
+            state = try ctx.groceryMachine.send<GroceryEvent>({ type: "observeStoreAccepted", id: req.id, courierEtaMin: etaMin }, sentBy("MerchantObserver"))
+          } else if (found.stage === "shopping") {
+            state = try ctx.groceryMachine.send<GroceryEvent>({ type: "observeShopping", id: req.id, courierEtaMin: etaMin }, sentBy("MerchantObserver"))
+          } else if (
+            found.stage === "driver_assigned" ||
+            found.stage === "delivery_3_minutes_away" ||
+            found.stage === "driver_arrived" ||
+            found.stage === "pickup_ready"
+          ) {
+            state = try ctx.groceryMachine.send<GroceryEvent>(
+              { type: "observeOnTheWay", id: req.id, courierEtaMin: etaMin, trackingUrl: found.tracking_link },
+              sentBy("MerchantObserver"),
+            )
+          } else if (found.status === "completed") {
+            state = try ctx.groceryMachine.send<GroceryEvent>(
+              { type: "observeDelivered", id: req.id, missingItems: 0, finalTotalCents: found.total_with_tip },
+              sentBy("MerchantObserver"),
+            )
+          }
+          return { state, resolution: "reconciled" as const, mealmeOrder: found }
+        },
+      )
+    },
+    effect confirmGroceryOrder(id: string, receiptRef: string, windowEnd: number, mealmeOrderId = "", trackingUrl = "") {
+      return try observeWithCtx(
+        ctx,
+        {
+          type: "confirmGroceryOrder",
+          id,
+          receiptRef: receiptRef.trim(),
+          mealmeOrderId: mealmeOrderId.trim(),
+          trackingUrl: trackingUrl.trim(),
+          windowEnd,
+        },
+        sentBy("MerchantObserver"),
+      )
+    },
+    effect observeStoreAccepted(id: string, courierEtaMin: number) {
+      return try observeWithCtx(ctx, { type: "observeStoreAccepted", id, courierEtaMin }, sentBy("MerchantObserver"))
+    },
+    effect observeShopping(id: string, courierEtaMin: number) {
+      return try observeWithCtx(ctx, { type: "observeShopping", id, courierEtaMin }, sentBy("MerchantObserver"))
+    },
+    effect recordSubstitutionRequest(req: RecordSubstitutionRequestInput) {
+      return try observeWithCtx(
+        ctx,
+        {
+          type: "recordSubstitutionRequest",
+          orderId: req.orderId,
+          subId: req.subId,
+          originalItem: req.originalItem,
+          replacementItem: req.replacementItem,
+          priceDeltaCents: req.priceDeltaCents,
+          expiresAt: req.expiresAt,
+        },
+        sentBy("MerchantObserver"),
+      )
+    },
+    effect resolveSubstitution(req: ResolveSubstitutionRequest) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const current = try ctx.groceryMachine.get()
+          if (!canResolveSubstitution(current, req.orderId, req.subId, req.resolution, req.by)) {
+            try ctx.groceryMachine.send<GroceryEvent>(
+              { type: "resolveSubstitution", orderId: req.orderId, subId: req.subId, resolution: req.resolution },
+              req.by,
+            )
+          }
+          let providerResponse: MealMeRespondSubstitutionResponse | undefined
+          if (req.mealmeOrderId !== undefined) {
+            const mealme = try requireMealMeFromCtx(ctx, "resolveSubstitution")
+            const action = req.resolution === "SubRefunded" ? "refund" as const : "approve" as const
+            providerResponse = try mealme.respondSubstitution({
+              orderId: req.mealmeOrderId,
+              substitutionId: req.subId,
+              action,
+              ...(req.replacementProductId !== undefined ? { replacementProductId: req.replacementProductId } : {}),
+            })
+          }
+          const state = try ctx.groceryMachine.send<GroceryEvent>(
+            { type: "resolveSubstitution", orderId: req.orderId, subId: req.subId, resolution: req.resolution },
+            req.by,
+          )
+          return { state, ...(providerResponse !== undefined ? { providerResponse } : {}) }
+        },
+      )
+    },
+    effect observeOnTheWay(id: string, courierEtaMin = 0, trackingUrl = "") {
+      return try observeWithCtx(ctx, { type: "observeOnTheWay", id, courierEtaMin, trackingUrl: trackingUrl.trim() }, sentBy("MerchantObserver"))
+    },
+    effect observeDelivered(id: string, missingItems: number, finalTotalCents = 0) {
+      return try observeWithCtx(ctx, { type: "observeDelivered", id, missingItems, finalTotalCents }, sentBy("MerchantObserver"))
+    },
+    effect markUnobserved(id: string) {
+      return try observeWithCtx(ctx, { type: "markUnobserved", id }, sentBy("GroceryAgent"))
+    },
+    effect answerDidItCome(id: string, answer: ArrivalAnswer, by: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "answerDidItCome", id, answer }, by)
+    },
+    effect reportOrderIssue(req: ReportOrderIssueRequest) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const current = try ctx.groceryMachine.get()
+          if (!canReportOrderIssue(current, req.id, req.missingItems, req.by)) {
+            try ctx.groceryMachine.send<GroceryEvent>({ type: "reportOrderIssue", id: req.id, missingItems: req.missingItems }, req.by)
+          }
+          let supportChat: MealMeInitiateSupportChatResponse | undefined
+          if (req.mealmeOrderId !== undefined && req.userId !== undefined && req.message !== undefined) {
+            const mealme = try requireMealMeFromCtx(ctx, "reportOrderIssue")
+            supportChat = try mealme.initiateSupportChat({
+              userId: req.userId,
+              orderId: req.mealmeOrderId,
+              message: req.message,
+              ...(req.autoRefundCents !== undefined ? { autoRefundCents: req.autoRefundCents } : {}),
+            })
+          }
+          const state = try ctx.groceryMachine.send<GroceryEvent>(
+            { type: "reportOrderIssue", id: req.id, missingItems: req.missingItems },
+            req.by,
+          )
+          return { state, ...(supportChat !== undefined ? { supportChat } : {}) }
+        },
+      )
+    },
+    effect recordOrderRefund(id: string, refundCents: number) {
+      return try observeWithCtx(ctx, { type: "recordOrderRefund", id, refundCents }, sentBy("MerchantObserver"))
+    },
+    effect settleProblem(id: string, by: Sender<GroceryActor>) {
+      return try observeWithCtx(ctx, { type: "settleProblem", id }, by)
+    },
+    effect cancelGroceryOrder(req: string | CancelGroceryOrderRequest, byArg?: Sender<GroceryActor>) {
+      return try ctx.gate.withPermits(1)(
+        effect {
+          const parsed: CancelGroceryOrderRequest = typeof req === "string"
+            ? { id: req, by: byArg ?? sentBy("SeniorOwner") }
+            : req
+          const current = try ctx.groceryMachine.get()
+          const order = orderOf(current, parsed.id)
+          if (order === undefined || !canCancelGroceryOrder(current, parsed.id, parsed.by)) {
+            return try ctx.groceryMachine.send<GroceryEvent>({ type: "cancelGroceryOrder", id: parsed.id }, parsed.by)
+          }
+          if (parsed.mealmeOrderId !== undefined && order.phase === "Placed") {
+            const mealme = try requireMealMeFromCtx(ctx, "cancelGroceryOrder")
+            try mealme.cancelOrder({
+              orderId: parsed.mealmeOrderId,
+              ...(parsed.reason !== undefined ? { reason: parsed.reason } : {}),
+            })
+          }
+          return try ctx.groceryMachine.send<GroceryEvent>({ type: "cancelGroceryOrder", id: parsed.id }, parsed.by)
+        },
+      )
+    },
+    effect observeOrderCancelled(id: string) {
+      return try observeWithCtx(ctx, { type: "observeOrderCancelled", id }, sentBy("MerchantObserver"))
+    },
+    effect advanceDeliveryClock(minutes: number) {
+      return try observeWithCtx(ctx, { type: "advanceDeliveryClock", minutes }, sentBy("GroceryAgent"))
+    },
+  }
 }
 
 export const groceryFromMachine = Layer.effect(
   GroceryService,
   effect {
-    const groceryMachine = try Machine
-    const merchant = try GroceryMerchantProvider
-    const scrubber = try ZoneTwoScrubberService
-    const gate = try Semaphore.make(1)
-
-    effect function blockPhi(channel: GroceryChannel, deliveryNote: string) {
-      if (channel === "InstacartList") {
-        const scrubbed = try scrubber.scrubAndDispatch({
-          vendor: "InstacartVendor",
-          fieldKind: "DeliveryAddressField",
-          publicValue: deliveryNote,
-          by: platformSentBy("ConciergeBroker"),
-        })
-        if (scrubbed.state.lastDecision !== "DispatchedClean") {
-          throw new GroceryPhiBlocked({
-            decision: scrubbed.state.lastDecision,
-            detail: "Dietary medical diagnosis or PHI blocked from Instacart Zone-2 delivery note",
-          })
-        }
-      } else if (detectPhiLeak(deliveryNote)) {
-        throw new GroceryPhiBlocked({
-          decision: "BlockedPhiDetected",
-          detail: "Dietary medical diagnosis or PHI blocked from the store's delivery note",
-        })
-      }
+    const ctx: GroceryRuntimeCtx = {
+      groceryMachine: try Machine,
+      merchant: try GroceryMerchantProvider,
+      mealMeOption: try Effect.serviceOption(MealMeProvider),
+      scrubber: try ZoneTwoScrubberService,
+      gate: try Semaphore.make(1),
     }
-
-    effect function observe(event: GroceryEvent, by: Sender<GroceryActor>) {
-      return try gate.withPermits(1)(effect {
-        const proven = try groceryMachine.send<GroceryEvent>(event, by)
-        if (event.type === "confirmGroceryOrder") {
-          try recordGroceryReceipt("grocery-confirm", proven)
-        }
-        return proven
-      })
-    }
-
     return {
-      effect state() {
-        return try groceryMachine.get()
-      },
-      effect glance() {
-        return deliveryGlance(try groceryMachine.get())
-      },
-      effect setUpStore(kind: DeliveryKind, by: Sender<GroceryActor>) {
-        return try observe({ type: "setUpStore", kind }, by)
-      },
-      effect configureGroceryPolicy(req: ConfigureGroceryPolicyRequest) {
-        return try observe({ type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, askEveryTime: req.askEveryTime, policy: req.policy }, req.by)
-      },
-      effect setStaple(stapleName: string, everyDays: number, by: Sender<GroceryActor>) {
-        return try observe({ type: "setStaple", stapleName, everyDays }, by)
-      },
-      effect buildReviewableCart(req: BuildGroceryCartRequest) {
-        return try gate.withPermits(1)(
-          effect {
-            const deliveryNote = req.deliveryNote.trim()
-            const clinicalNote = typeof req.clinicalNote === "string"
-              ? sealClinicalNote(req.clinicalNote.trim())
-              : req.clinicalNote
-            const event = {
-              type: "buildReviewableCart" as const,
-              id: req.id,
-              kind: req.kind,
-              channel: req.channel,
-              itemCount: req.itemCount,
-              totalCents: req.totalCents,
-              totalKnown: req.totalKnown,
-              restricted: req.restricted,
-              deliveryNote,
-              clinicalNote,
-            }
-            const current = try groceryMachine.get()
-            if (canBuildReviewableCart(current, req.id, req.kind, req.channel, req.itemCount, req.totalCents, req.totalKnown, req.restricted, deliveryNote, req.by)) {
-              try blockPhi(req.channel, deliveryNote)
-              if (declassifyClinicalNotePresent(clinicalNote)) {
-                try scrubber.stageZoneOnePhi("clinical_note_staged", platformSentBy("ConciergeBroker"))
-              }
-            }
-            return try groceryMachine.send<GroceryEvent>(event, req.by)
-          },
-        )
-      },
-      effect changeCart(req: ChangeGroceryCartRequest) {
-        return try observe(
-          { type: "changeCart", id: req.id, itemCount: req.itemCount, totalCents: req.totalCents, restricted: req.restricted },
-          req.by,
-        )
-      },
-      effect requestCoSign(id: string, by: Sender<GroceryActor>) {
-        return try observe({ type: "requestCoSign", id }, by)
-      },
-      effect approveGroceryCart(id: string, rev: number, by: Sender<GroceryActor>) {
-        return try observe({ type: "approveGroceryCart", id, rev }, by)
-      },
-      effect declineGroceryCart(id: string, by: Sender<GroceryActor>) {
-        return try observe({ type: "declineGroceryCart", id }, by)
-      },
-      effect submitGroceryCart(req: SubmitGroceryCartRequest) {
-        return try gate.withPermits(1)(
-          effect {
-            const current = try groceryMachine.get()
-            const order = orderOf(current, req.id)
-            if (order === undefined || !canSubmitGroceryCart(current, req.id, req.by)) {
-              try groceryMachine.send<GroceryEvent>({ type: "submitGroceryCart", id: req.id }, req.by)
-              throw new GroceryPhiBlocked({ decision: "BlockedPhiDetected", detail: "The cart cannot be checked out now" })
-            }
-            try blockPhi(order.channel, order.deliveryNote)
-            if (order.channel === "InstacartList") {
-              const rawMeta = {
-                householdId: req.householdId,
-                deliveryAddress: req.deliveryAddress,
-                itemSkus: req.itemSkus,
-              }
-              if (req.householdId !== undefined || req.deliveryAddress !== undefined || req.itemSkus !== undefined) {
-                const { step: scrubbed, projected } = try scrubber.scrubAndProject({
-                  vendor: "InstacartVendor",
-                  fieldKind: "DeliveryAddressField",
-                  rawPayload: rawMeta,
-                  by: platformSentBy("ConciergeBroker"),
-                })
-                if (!projected.ok || scrubbed.state.lastDecision !== "DispatchedClean") {
-                  throw new GroceryPhiBlocked({
-                    decision: projected.ok ? scrubbed.state.lastDecision : projected.decision,
-                    detail: projected.ok ? "Instacart submission blocked by Zone-2 PHI scrubber" : projected.detail,
-                  })
-                }
-              }
-            }
-            const basePayload = {
-              channel: order.channel,
-              totalCents: order.totalCents,
-              deliveryNote: order.deliveryNote,
-              substitution: current.substitution,
-              ...(req.householdId !== undefined && req.householdId.trim() !== "" ? { householdId: req.householdId.trim() } : {}),
-              ...(req.deliveryAddress !== undefined && req.deliveryAddress.trim() !== "" ? { deliveryAddress: req.deliveryAddress.trim() } : {}),
-              ...(req.itemSkus !== undefined ? { itemSkus: req.itemSkus } : {}),
-            }
-            const idempotencyKey = deterministicIdempotencyKey("grocery", [
-              req.householdId?.trim() ?? "",
-              order.id,
-              order.revision,
-              basePayload.channel,
-              basePayload.totalCents,
-              basePayload.deliveryNote,
-              basePayload.substitution,
-              req.deliveryAddress?.trim() ?? "",
-              ...(req.itemSkus ?? []),
-            ])
-            uninterruptible {
-              const receipt = try merchant.submitCart({ ...basePayload, idempotencyKey })
-              const state = try groceryMachine.send<GroceryEvent>({ type: "submitGroceryCart", id: req.id }, req.by)
-              try recordGroceryReceipt("grocery-order", state)
-              return { state, receipt }
-            }
-          },
-        )
-      },
-      effect confirmGroceryOrder(id: string, receiptRef: string, windowEnd: number) {
-        return try observe({ type: "confirmGroceryOrder", id, receiptRef: receiptRef.trim(), windowEnd }, sentBy("MerchantObserver"))
-      },
-      effect observeOnTheWay(id: string) {
-        return try observe({ type: "observeOnTheWay", id }, sentBy("MerchantObserver"))
-      },
-      effect observeDelivered(id: string, missingItems: number) {
-        return try observe({ type: "observeDelivered", id, missingItems }, sentBy("MerchantObserver"))
-      },
-      effect markUnobserved(id: string) {
-        return try observe({ type: "markUnobserved", id }, sentBy("GroceryAgent"))
-      },
-      effect settleProblem(id: string, by: Sender<GroceryActor>) {
-        return try observe({ type: "settleProblem", id }, by)
-      },
-      effect answerDidItCome(id: string, answer: ArrivalAnswer, by: Sender<GroceryActor>) {
-        return try observe({ type: "answerDidItCome", id, answer }, by)
-      },
-      effect cancelGroceryOrder(id: string, by: Sender<GroceryActor>) {
-        return try observe({ type: "cancelGroceryOrder", id }, by)
-      },
-      effect observeOrderCancelled(id: string) {
-        return try observe({ type: "observeOrderCancelled", id }, sentBy("MerchantObserver"))
-      },
-      effect advanceDeliveryClock(minutes: number) {
-        return try observe({ type: "advanceDeliveryClock", minutes }, sentBy("GroceryAgent"))
-      },
+      ...makeSetupAndDraftMethods(ctx),
+      ...makeQuoteAndSubmitMethods(ctx),
+      ...makeFulfillmentAndSupportMethods(ctx),
     }
   },
 )
