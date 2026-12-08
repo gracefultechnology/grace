@@ -1,224 +1,69 @@
-name: deploy-cloud
+name: Verify Grace staging Google binding
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - "apps/cloud/**"
-      - "apps/app/**"
-      - "vendor/eliza"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - "turbo.json"
-      - ".github/workflows/deploy-cloud.yml"
   workflow_dispatch:
     inputs:
       stage:
-        description: "Target deployment stage"
+        description: Staging Worker target
         required: true
-        default: "staging"
         type: choice
-        options:
-          - staging
-          - production
-      dry_run:
-        description: "Run alchemy plan without mutating Cloudflare resources"
-        required: false
-        default: false
-        type: boolean
-      import_staging_stripe:
-        description: "Install Stripe sandbox secrets from the grace-staging-stripe environment"
-        required: false
-        default: false
-        type: boolean
+        options: [staging]
 
 concurrency:
-  group: deploy-cloud-${{ inputs.stage || 'staging' }}
+  group: deploy-cloud-staging
   cancel-in-progress: false
 
 permissions:
   contents: read
-  deployments: write
-
-env:
-  TURBO_TELEMETRY_DISABLED: "1"
-  TURBO_API: https://vibestack-turbo-cache.shawmakesmagic.workers.dev
-  TURBO_TEAM: vibestack
-  ALCHEMY_FAST_DISTILLED: "1"
 
 jobs:
-  import-staging-stripe:
-    if: github.event_name == 'workflow_dispatch' && inputs.stage == 'staging' && inputs.import_staging_stripe && !inputs.dry_run
+  verify-binding:
+    if: inputs.stage == 'staging'
+    environment: turbo-cache-read
     runs-on: ubuntu-24.04
-    environment: grace-staging-stripe
     steps:
-      - name: Bind and verify the sandbox keys on the staging Worker
+      - name: Keep or provision the staging Google token key
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '' }}
-          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
-          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           python3 - <<'PY'
           import json
           import os
-          import re
+          import secrets
           import urllib.error
           import urllib.request
 
-          account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-          token = os.environ["CLOUDFLARE_API_TOKEN"]
-          stripe_key = os.environ["STRIPE_SECRET_KEY"]
-          webhook_secret = os.environ["STRIPE_WEBHOOK_SECRET"]
-          if not re.fullmatch(r"[0-9a-f]{32}", account) or not token:
-              raise SystemExit("Cloudflare staging deployment credentials are missing")
-          if not stripe_key.startswith(("sk_test_", "rk_test_")) or not webhook_secret.startswith("whsec_"):
-              raise SystemExit("Stripe staging requires a test API key and webhook signing secret")
+          account = os.environ['CLOUDFLARE_ACCOUNT_ID']
+          token = os.environ['CLOUDFLARE_API_TOKEN']
+          if account != '50ad2052bbc6ca528d6993a689b419a4' or not token:
+              raise SystemExit('Grace staging Cloudflare authorization is missing')
 
-          base = f"https://api.cloudflare.com/client/v4/accounts/{account}/workers/scripts/grace-cloud-staging"
-          values = {"STRIPE_SECRET_KEY": stripe_key, "STRIPE_WEBHOOK_SECRET": webhook_secret}
-          secrets = {name: {"name": name, "text": value, "type": "secret_text"} for name, value in values.items()}
+          worker = 'grace-cloud-staging'
+          name = 'GOOGLE_CONNECT_TOKEN_KEY'
+          url = f'https://api.cloudflare.com/client/v4/accounts/{account}/workers/scripts/{worker}/secrets'
 
-          def request(suffix, method="GET", data=None):
-              headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-              req = urllib.request.Request(base + suffix, method=method, data=data, headers=headers)
+          def request(method, body=None):
+              headers = {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
               try:
                   with urllib.request.urlopen(req, timeout=30) as response:
-                      result = json.load(response)
+                      payload = json.load(response)
               except urllib.error.HTTPError as error:
-                  raise SystemExit(f"Cloudflare {method} {suffix} failed with HTTP {error.code}")
-              if not result.get("success"):
-                  raise SystemExit(f"Cloudflare {method} {suffix} failed")
-              return result.get("result")
+                  raise SystemExit(f'Cloudflare secret {method} returned HTTP {error.code}') from None
+              if not payload.get('success'):
+                  raise SystemExit(f'Cloudflare secret {method} was unsuccessful')
+              return payload['result']
 
-          request("/secrets-bulk", "PATCH", json.dumps({"secrets": secrets}).encode())
-          bound = {binding["name"] for binding in request("/secrets")}
-          if not values.keys() <= bound:
-              raise SystemExit("Cloudflare did not report both Stripe bindings")
-          print("Verified both Stripe secret binding names on grace-cloud-staging")
+          def configured():
+              return any(item.get('name') == name for item in request('GET'))
+
+          if configured():
+              print(f'{worker} already has {name}. Preserved the existing binding.')
+          else:
+              request('PUT', {'name': name, 'text': secrets.token_hex(32), 'type': 'secret_text'})
+              if not configured():
+                  raise SystemExit('Cloudflare did not report the new secret binding')
+              print(f'Created and verified {name} for {worker}.')
           PY
-  deploy:
-    needs: import-staging-stripe
-    if: ${{ !cancelled() && (needs.import-staging-stripe.result == 'success' || (needs.import-staging-stripe.result == 'skipped' && !inputs.import_staging_stripe)) }}
-    runs-on: ubuntu-24.04
-    environment: turbo-cache-read
-    env:
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN || '' }}
-      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'local:rw,remote:r' || 'local:rw' }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-      - id: eliza-sha
-        run: |
-          echo "sha=$(git rev-parse HEAD:vendor/eliza)" >> "$GITHUB_OUTPUT"
-          echo "node=v$(tr -d 'v\r\n ' < .nvmrc)" >> "$GITHUB_OUTPUT"
-      - name: Restore pinned Eliza cloud build cache
-        id: restore-eliza-cloud
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            vendor/eliza/packages/cloud/dist
-            vendor/eliza/packages/cloud/gen
-            vendor/eliza/packages/cloud-worker/dist
-            vendor/eliza/packages/cloud-worker/gen
-            vendor/eliza/packages/design-system/generated
-          key: eliza-cloud-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.eliza-sha.outputs.node }}-${{ steps.eliza-sha.outputs.sha }}
-      - uses: ./.github/actions/setup
-        with:
-          job: deploy-cloud
-          verification: "false"
-          cache-verification: "false"
-          skip-prepare: "true"
-      - name: Build Grace Cloud worker and verify in offline workerd
-        run: |
-          pnpm all @grace/cloud#build @grace/cloud#typecheck @grace/cloud#test
-          pnpm --filter @grace/cloud test:deploy
-      - name: Save pinned Eliza cloud build cache
-        if: steps.restore-eliza-cloud.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            vendor/eliza/packages/cloud/dist
-            vendor/eliza/packages/cloud/gen
-            vendor/eliza/packages/cloud-worker/dist
-            vendor/eliza/packages/cloud-worker/gen
-            vendor/eliza/packages/design-system/generated
-          key: eliza-cloud-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.eliza-sha.outputs.node }}-${{ steps.eliza-sha.outputs.sha }}
-      - name: Build stage-specific web assets and return pages
-        env:
-          STAGE: ${{ inputs.stage || 'staging' }}
-        run: |
-          if [[ "$STAGE" == "production" ]]; then
-            API_ORIGIN="https://api.graceforseniors.com"
-            WEB_ORIGIN="https://app.graceforseniors.com"
-            ENCLAVE_ORIGIN=""
-          else
-            API_ORIGIN="https://api-staging.graceforseniors.com"
-            WEB_ORIGIN="https://app-staging.graceforseniors.com"
-            ENCLAVE_ORIGIN="$API_ORIGIN"
-          fi
-          VITE_GRACE_CLOUD_API_ORIGIN="$API_ORIGIN" VITE_GRACE_CLOUD_WEB_ORIGIN="$WEB_ORIGIN" VITE_ENCLAVE_API_ORIGIN="$ENCLAVE_ORIGIN" \
-            pnpm --filter @repo/app build --outDir "../cloud/.wrangler/assets/$STAGE" --emptyOutDir
-          cp -R vendor/eliza/packages/cloud-worker/dist/pages/. "apps/cloud/.wrangler/assets/$STAGE/"
-      - name: Package the tested Worker and stage-specific public assets
-        env:
-          STAGE: ${{ inputs.stage || 'staging' }}
-        run: tar -czf "$RUNNER_TEMP/grace-cloud.tgz" -C apps/cloud dist/bundle/worker.mjs ".wrangler/assets/$STAGE"
-      - name: Retain the tested deployment bundle
-        uses: actions/upload-artifact@v7
-        with:
-          name: grace-cloud-${{ inputs.stage || 'staging' }}-${{ github.sha }}
-          path: ${{ runner.temp }}/grace-cloud.tgz
-          if-no-files-found: error
-          retention-days: 7
-      - name: Restore Alchemy local state cache
-        if: vars.ALCHEMY_STATE_STORE != 'cloudflare' && vars.R2_STATE_BUCKET == ''
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: apps/cloud/.alchemy/state
-          key: alchemy-state-grace-cloud-${{ inputs.stage || 'staging' }}-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: |
-            alchemy-state-grace-cloud-${{ inputs.stage || 'staging' }}-
-      - name: Plan or deploy Grace Cloud via Alchemy
-        id: alchemy-deploy
-        working-directory: apps/cloud
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '' }}
-          ALCHEMY_STATE_STORE: ${{ vars.ALCHEMY_STATE_STORE || '' }}
-          R2_STATE_BUCKET: ${{ vars.R2_STATE_BUCKET || '' }}
-          R2_STATE_PREFIX: ${{ vars.R2_STATE_PREFIX || '' }}
-          R2_STATE_ACCESS_KEY_ID: ${{ secrets.R2_STATE_ACCESS_KEY_ID }}
-          R2_STATE_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_SECRET_ACCESS_KEY }}
-          STAGE: ${{ inputs.stage || 'staging' }}
-          DRY_RUN: ${{ inputs.dry_run || false }}
-          IMPORT_STAGING_STRIPE: ${{ inputs.import_staging_stripe || false }}
-        run: |
-          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
-            echo "::error::CLOUDFLARE_API_TOKEN is required to deploy the tested Grace Cloud bundle."
-            exit 1
-          fi
-          pnpm exec alchemy --fast-distilled provider check-env
-          if [[ "$DRY_RUN" == "true" ]]; then
-            pnpm exec alchemy --fast-distilled plan --config alchemy.run.ts --stage "$STAGE" --adopt
-            exit 0
-          fi
-          if [[ "$IMPORT_STAGING_STRIPE" == "true" ]]; then
-            pnpm exec alchemy --fast-distilled plan --config alchemy.run.ts --stage "$STAGE" --adopt
-          fi
-          pnpm exec alchemy --fast-distilled deploy --config alchemy.run.ts --stage "$STAGE" --adopt --yes --no-input
-          echo "deployed=true" >> "$GITHUB_OUTPUT"
-      - name: Save Alchemy local state cache
-        if: >-
-          steps.alchemy-deploy.outputs.deployed == 'true' &&
-          vars.ALCHEMY_STATE_STORE != 'cloudflare' &&
-          vars.R2_STATE_BUCKET == ''
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: apps/cloud/.alchemy/state
-          key: alchemy-state-grace-cloud-${{ inputs.stage || 'staging' }}-${{ github.sha }}-${{ github.run_attempt }}
