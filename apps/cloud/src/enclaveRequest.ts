@@ -34,7 +34,7 @@ export function sessionToken(request: Request): string | undefined {
 }
 
 export type BoundedJsonResult =
-  | { readonly kind: "ok"; readonly value: unknown }
+  | { readonly kind: "ok"; readonly value: unknown; readonly rawText: string }
   | { readonly kind: "too_large" }
   | { readonly kind: "invalid"; readonly detail: string }
 
@@ -47,7 +47,7 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
     }
   }
   if (request.body === null) {
-    return { kind: "ok", value: {} }
+    return { kind: "ok", value: {}, rawText: "" }
   }
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
@@ -67,7 +67,7 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
   } catch {
     return { kind: "invalid", detail: "unreadable_body" }
   }
-  if (totalBytes === 0) return { kind: "ok", value: {} }
+  if (totalBytes === 0) return { kind: "ok", value: {}, rawText: "" }
   const merged = chunks.length === 1 ? (chunks[0] ?? new Uint8Array()) : concatChunks(chunks, totalBytes)
   let rawText: string
   try {
@@ -75,9 +75,9 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
   } catch {
     return { kind: "invalid", detail: "invalid_utf8" }
   }
-  if (rawText.trim().length === 0) return { kind: "ok", value: {} }
+  if (rawText.trim().length === 0) return { kind: "ok", value: {}, rawText }
   try {
-    return { kind: "ok", value: JSON.parse(rawText) as unknown }
+    return { kind: "ok", value: JSON.parse(rawText) as unknown, rawText }
   } catch {
     return { kind: "invalid", detail: "invalid_json" }
   }

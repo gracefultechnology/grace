@@ -1,4 +1,5 @@
 // spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
+import { createHmac } from "node:crypto";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Store, storeLayer } from "@elizaos/cloud-worker";
 import { OutboundVoiceProvider } from "@repo/concierge";
@@ -12,12 +13,14 @@ import {
   enclaveMachineLayer,
   handleCarrierEnclaveWebhookWithGateway,
   handleEnclaveRequestWithGateway,
+  handleMealMeEnclaveWebhookWithGateway,
   readEnclaveGateway,
 } from "../../src/enclaveRoutes.vibe";
 import type { EnclaveDbClient, EnclaveDbQueryable, EnclaveEnv } from "../../src/enclaveSchemas.ts";
 import { applyGraceMigrations } from "../../src/graceMigrations.vibe";
 
 const DRIVER_CARRIER_SECRET = "driver-carrier-secret-fixture";
+const DRIVER_MEALME_WEBHOOK_SECRET = "driver-mealme-webhook-secret-fixture";
 const DRIVER_SYSTEM_SECRET = "driver-system-secret-fixture";
 const DRIVER_HOUSEHOLD = "hh_enclave_driver";
 const DRIVER_PRIMARY_ACCOUNT = "acc_driver_primary";
@@ -31,19 +34,94 @@ const DRIVER_ENV: EnclaveEnv = {
   ZONE1_BAA_EXECUTED: "true",
   TELNYX_BAA_EXECUTED: "true",
   CARRIER_WEBHOOK_SECRET: DRIVER_CARRIER_SECRET,
+  MEALME_WEBHOOK_SECRET: DRIVER_MEALME_WEBHOOK_SECRET,
+  MEALME_API_URL: "https://mealme.driver.test",
+  MEALME_API_KEY: "driver-mealme-api-key",
   ENCLAVE_SYSTEM_SECRET: DRIVER_SYSTEM_SECRET,
   STRIPE_API_URL: "https://stripe.driver.test",
   STRIPE_API_KEY: "driver-stripe-fixture",
 };
 
 const DRIVER_DEPS: EnclaveDependencies = {
-  externalFetch: () =>
-    Promise.resolve(
+  externalFetch: (input) => {
+    const urlStr = input instanceof URL ? input.toString() : typeof input === "string" ? input : input.url;
+    if (urlStr.includes("/account/orders")) {
+      const parsed = new URL(urlStr);
+      const orderId = parsed.searchParams.get("order_id") ?? "mm-driver-ord-1";
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            orders: [
+              {
+                order_id: orderId,
+                store_id: "store-driver-1",
+                menu_id: "menu-driver-1",
+                user_id: "hhdriver1",
+                pickup: false,
+                status: "in_progress",
+                stage: "store_confirmed",
+                tracking_link: "https://track.mealme.test/driver",
+                eta_timestamp: 1764003600,
+                timestamp: 1764000000,
+                store_confirmed_timestamp: 1764000100,
+                is_ready: false,
+                total_with_tip: 2500,
+                final_quote: {
+                  store: "Driver Market",
+                  store_address: "124 Maple Lane",
+                  store_id: "store-driver-1",
+                  quote_id: "q-driver-1",
+                  items: [],
+                  tip: 300,
+                  total_with_tip: 2500,
+                  added_fees: 0,
+                  misc_fees: [],
+                  marked_total_with_tip: 2500,
+                  est_weight_buffer_cents: 0,
+                  quote_expires_at: 1764000600,
+                  quote: {
+                    subtotal: 2000,
+                    delivery_fee_cents: 0,
+                    service_fee_cents: 100,
+                    small_order_fee_cents: 0,
+                    sales_tax_cents: 100,
+                    delivery_time_min: 25,
+                    delivery_time_max: 40,
+                    total_without_tips: 2200,
+                    expected_time_of_arrival: 1764002400,
+                    scheduled: false,
+                    marked_subtotal: 2000,
+                    marked_total_without_tips: 2200,
+                  },
+                },
+                refunded_amount: 0,
+                receipt_url: null,
+                cancelation_reason: null,
+                customer_order_id: null,
+                tracking: {
+                  driver_latitude: null,
+                  driver_longitude: null,
+                  driver_name: null,
+                  driver_phone: null,
+                  vehicle: null,
+                  dropoff_photo_url: null,
+                  completion_timestamp: null,
+                },
+                pending_substitution: null,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(
       new Response(JSON.stringify({ id: "cus_driver_1" }), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
-    ),
+    );
+  },
   cryptoShredPort: {
     shredHousehold: () => Promise.resolve({ kmsScheduledDeletion: true, s3ObjectsPurged: true }),
   },
@@ -203,7 +281,7 @@ async function seedDeletableDocument(harness: DriverHarness, documentId: string)
 const recordedReceipts = new Map<string, readonly Filed[]>();
 
 function asEnclaveHttpActor(value: unknown): EnclaveHttpActor | undefined {
-  return value === "SignedInSession" || value === "CarrierWebhook" ? value : undefined;
+  return value === "SignedInSession" || value === "CarrierWebhook" || value === "MealMeWebhook" ? value : undefined;
 }
 
 interface BuiltHttpCall {
@@ -341,6 +419,23 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
         DRIVER_PRIMARY_ACCOUNT,
         true,
       );
+    case "deliverMealMeWebhook": {
+      const payload = {
+        order_id: `mm-driver-${String(seq)}`,
+        event: "store_confirmed",
+        household_id: DRIVER_HOUSEHOLD,
+      };
+      const raw = JSON.stringify(payload);
+      const sig = `sha256=${createHmac("sha256", DRIVER_MEALME_WEBHOOK_SECRET).update(raw, "utf8").digest("hex")}`;
+      return makeJson(
+        "POST",
+        "/api/product/enclave/concierge/grocery/webhook",
+        payload,
+        { "x-mealme-signature": sig, "x-grace-household-id": DRIVER_HOUSEHOLD },
+        DRIVER_PRIMARY_ACCOUNT,
+        false,
+      );
+    }
     case "mutateConciergeRides":
       return makeJson("POST", "/api/product/enclave/concierge/rides", {
         action: "configureRides",
@@ -458,6 +553,7 @@ const knownEventTypes = new Set<string>([
   "mutateConciergeTasks",
   "mutateConciergeVoice",
   "deliverCarrierVoiceWebhook",
+  "deliverMealMeWebhook",
   "mutateConciergeRides",
   "mutateConciergeGrocery",
   "mutateConciergeMedications",
@@ -493,7 +589,10 @@ function executeEnclaveStep(instanceKey: string, payload: unknown, sender?: unkn
   if (actor === "CarrierWebhook" && event.type !== "deliverCarrierVoiceWebhook") {
     return Effect.succeed("refused" as const);
   }
-  if (actor === "SignedInSession" && event.type === "deliverCarrierVoiceWebhook") {
+  if (actor === "MealMeWebhook" && event.type !== "deliverMealMeWebhook") {
+    return Effect.succeed("refused" as const);
+  }
+  if (actor === "SignedInSession" && (event.type === "deliverCarrierVoiceWebhook" || event.type === "deliverMealMeWebhook")) {
     return Effect.succeed("refused" as const);
   }
   return Effect.promise(() => getDriverHarness()).pipe(
@@ -502,6 +601,9 @@ function executeEnclaveStep(instanceKey: string, payload: unknown, sender?: unkn
         Effect.flatMap((call) => {
           if (actor === "CarrierWebhook") {
             return handleCarrierEnclaveWebhookWithGateway(call.request, DRIVER_ENV, harness.db, DRIVER_HOUSEHOLD);
+          }
+          if (actor === "MealMeWebhook") {
+            return handleMealMeEnclaveWebhookWithGateway(call.request, call.url, DRIVER_ENV, harness.db, DRIVER_DEPS);
           }
           return handleEnclaveRequestWithGateway(
             call.request,
@@ -553,6 +655,7 @@ export const options: Options = {
     mutateConciergeTasks: ["/api/product/enclave/concierge/tasks"],
     mutateConciergeVoice: ["/api/product/enclave/concierge/voice"],
     deliverCarrierVoiceWebhook: ["/api/product/enclave/concierge/voice/carrier"],
+    deliverMealMeWebhook: ["/api/product/enclave/concierge/grocery/webhook"],
     mutateConciergeRides: ["/api/product/enclave/concierge/rides"],
     mutateConciergeGrocery: ["/api/product/enclave/concierge/grocery"],
     mutateConciergeMedications: ["/api/product/enclave/concierge/medications"],

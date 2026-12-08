@@ -2070,3 +2070,333 @@ export effect function setHouseholdB2bEnrolled(db: EnclaveDbQueryable, household
     [householdId, enrolled],
   )
 }
+
+export interface StoredDeliveryPreferences {
+  readonly deliveryAddress: string
+  readonly dropoffPreference: string
+  readonly deliveryNote: string
+  readonly preferredGroceryStoreId: string
+  readonly preferredMealStoreId: string
+  readonly latitude?: number
+  readonly longitude?: number
+  readonly streetNum: string
+  readonly streetName: string
+  readonly aptNum: string
+  readonly city: string
+  readonly state: string
+  readonly zipcode: string
+  readonly country: "US" | "CA"
+  readonly hasAccessCode: boolean
+}
+
+export interface LoadedDeliveryPreferences {
+  readonly preferences: StoredDeliveryPreferences
+  readonly accessCodeSealed: string
+}
+
+export interface StoredGroceryPaymentMethod {
+  readonly id: string
+  readonly brand: string
+  readonly last4: string
+  readonly expMonth?: number
+  readonly expYear?: number
+  readonly isDefault: boolean
+}
+
+export interface StoredMealMeOrderLink {
+  readonly mealmeOrderId: string
+  readonly householdId: string
+  readonly orderId: string
+  readonly storeId: string
+  readonly storeName: string
+  readonly menuId: string
+  readonly quoteHash: string
+  readonly paymentMethodId: string
+  readonly quoteJson: Readonly<Record<string, unknown>>
+}
+
+function readOptionalNumber(row: Readonly<Record<string, unknown>>, key: string): number | undefined {
+  const value = row[key]
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return undefined
+}
+
+const DEFAULT_DELIVERY_PREFERENCES: StoredDeliveryPreferences = {
+  deliveryAddress: "",
+  dropoffPreference: "LeaveAtDoor",
+  deliveryNote: "",
+  preferredGroceryStoreId: "",
+  preferredMealStoreId: "",
+  streetNum: "",
+  streetName: "",
+  aptNum: "",
+  city: "",
+  state: "",
+  zipcode: "",
+  country: "US",
+  hasAccessCode: false,
+}
+
+export effect function loadDeliveryPreferences(
+  db: EnclaveDbQueryable,
+  householdId: string,
+): LoadedDeliveryPreferences!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "SELECT delivery_address, dropoff_preference, delivery_note, preferred_grocery_store_id, preferred_meal_store_id, latitude, longitude, street_num, street_name, apt_num, city, state, zipcode, country, access_code_sealed FROM grace_grocery_delivery_preferences WHERE household_id = $1 LIMIT 1",
+    [householdId],
+  )).rows[0]
+  if (row === undefined) {
+    return { preferences: DEFAULT_DELIVERY_PREFERENCES, accessCodeSealed: "" }
+  }
+  const accessCodeSealed = readString(row, "access_code_sealed", "")
+  const latitude = readOptionalNumber(row, "latitude")
+  const longitude = readOptionalNumber(row, "longitude")
+  const rawCountry = readString(row, "country", "US")
+  const country: "US" | "CA" = rawCountry === "CA" ? "CA" : "US"
+  return {
+    preferences: {
+      deliveryAddress: readString(row, "delivery_address", ""),
+      dropoffPreference: readString(row, "dropoff_preference", "LeaveAtDoor") || "LeaveAtDoor",
+      deliveryNote: readString(row, "delivery_note", ""),
+      preferredGroceryStoreId: readString(row, "preferred_grocery_store_id", ""),
+      preferredMealStoreId: readString(row, "preferred_meal_store_id", ""),
+      ...(latitude === undefined ? {} : { latitude }),
+      ...(longitude === undefined ? {} : { longitude }),
+      streetNum: readString(row, "street_num", ""),
+      streetName: readString(row, "street_name", ""),
+      aptNum: readString(row, "apt_num", ""),
+      city: readString(row, "city", ""),
+      state: readString(row, "state", ""),
+      zipcode: readString(row, "zipcode", ""),
+      country,
+      hasAccessCode: accessCodeSealed.length > 0,
+    },
+    accessCodeSealed,
+  }
+}
+
+export effect function persistDeliveryPreferences(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  input: {
+    readonly deliveryAddress?: string
+    readonly dropoffPreference?: string
+    readonly deliveryNote?: string
+    readonly preferredGroceryStoreId?: string
+    readonly preferredMealStoreId?: string
+    readonly latitude?: number
+    readonly longitude?: number
+    readonly streetNum?: string
+    readonly streetName?: string
+    readonly aptNum?: string
+    readonly city?: string
+    readonly state?: string
+    readonly zipcode?: string
+    readonly country?: "US" | "CA"
+    readonly accessCodeSealed?: string
+  },
+): StoredDeliveryPreferences!EnclaveDbError {
+  const existing = try loadDeliveryPreferences(db, householdId)
+  const prev = existing.preferences
+  const nextAddress = input.deliveryAddress ?? prev.deliveryAddress
+  const nextDropoff = (input.dropoffPreference ?? prev.dropoffPreference) || "LeaveAtDoor"
+  const nextNote = input.deliveryNote ?? prev.deliveryNote
+  const nextGroceryStore = input.preferredGroceryStoreId ?? prev.preferredGroceryStoreId
+  const nextMealStore = input.preferredMealStoreId ?? prev.preferredMealStoreId
+  const nextLat = input.latitude ?? prev.latitude ?? null
+  const nextLng = input.longitude ?? prev.longitude ?? null
+  const nextStreetNum = input.streetNum ?? prev.streetNum
+  const nextStreetName = input.streetName ?? prev.streetName
+  const nextAptNum = input.aptNum ?? prev.aptNum
+  const nextCity = input.city ?? prev.city
+  const nextState = input.state ?? prev.state
+  const nextZip = input.zipcode ?? prev.zipcode
+  const nextCountry: "US" | "CA" = input.country ?? prev.country
+  const nextSealed = input.accessCodeSealed !== undefined ? input.accessCodeSealed : existing.accessCodeSealed
+  try dbQuery(
+    db,
+    "INSERT INTO grace_grocery_delivery_preferences (household_id, delivery_address, dropoff_preference, delivery_note, preferred_grocery_store_id, preferred_meal_store_id, latitude, longitude, street_num, street_name, apt_num, city, state, zipcode, country, access_code_sealed, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW()) ON CONFLICT (household_id) DO UPDATE SET delivery_address = EXCLUDED.delivery_address, dropoff_preference = EXCLUDED.dropoff_preference, delivery_note = EXCLUDED.delivery_note, preferred_grocery_store_id = EXCLUDED.preferred_grocery_store_id, preferred_meal_store_id = EXCLUDED.preferred_meal_store_id, latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, street_num = EXCLUDED.street_num, street_name = EXCLUDED.street_name, apt_num = EXCLUDED.apt_num, city = EXCLUDED.city, state = EXCLUDED.state, zipcode = EXCLUDED.zipcode, country = EXCLUDED.country, access_code_sealed = EXCLUDED.access_code_sealed, updated_at = NOW()",
+    [
+      householdId,
+      nextAddress,
+      nextDropoff,
+      nextNote,
+      nextGroceryStore,
+      nextMealStore,
+      nextLat,
+      nextLng,
+      nextStreetNum,
+      nextStreetName,
+      nextAptNum,
+      nextCity,
+      nextState,
+      nextZip,
+      nextCountry,
+      nextSealed,
+    ],
+  )
+  return (try loadDeliveryPreferences(db, householdId)).preferences
+}
+
+export effect function loadGroceryPaymentMethods(
+  db: EnclaveDbQueryable,
+  householdId: string,
+): readonly StoredGroceryPaymentMethod[]!EnclaveDbError {
+  const rows = (try dbQuery(
+    db,
+    "SELECT payment_method_id, brand, last4, exp_month, exp_year, is_default FROM grace_grocery_payment_methods WHERE household_id = $1 ORDER BY is_default DESC, updated_at DESC, payment_method_id ASC",
+    [householdId],
+  )).rows
+  const out: StoredGroceryPaymentMethod[] = []
+  for (const row of rows) {
+    const expMonth = readOptionalNumber(row, "exp_month")
+    const expYear = readOptionalNumber(row, "exp_year")
+    out.push({
+      id: try decodeText(row, "payment_method_id"),
+      brand: try decodeText(row, "brand"),
+      last4: try decodeText(row, "last4"),
+      ...(expMonth === undefined ? {} : { expMonth: Math.trunc(expMonth) }),
+      ...(expYear === undefined ? {} : { expYear: Math.trunc(expYear) }),
+      isDefault: readBool(row, "is_default", false),
+    })
+  }
+  return out
+}
+
+export effect function upsertGroceryPaymentMethod(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  input: {
+    readonly paymentMethodId: string
+    readonly brand: string
+    readonly last4: string
+    readonly expMonth?: number
+    readonly expYear?: number
+    readonly setDefault?: boolean
+  },
+): readonly StoredGroceryPaymentMethod[]!EnclaveDbError {
+  const existing = try loadGroceryPaymentMethods(db, householdId)
+  const shouldDefault = input.setDefault === true || existing.length === 0
+  if (shouldDefault) {
+    try dbQuery(
+      db,
+      "UPDATE grace_grocery_payment_methods SET is_default = FALSE, updated_at = NOW() WHERE household_id = $1 AND is_default = TRUE",
+      [householdId],
+    )
+  }
+  try dbQuery(
+    db,
+    "INSERT INTO grace_grocery_payment_methods (household_id, payment_method_id, brand, last4, exp_month, exp_year, is_default, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW()) ON CONFLICT (household_id, payment_method_id) DO UPDATE SET brand = EXCLUDED.brand, last4 = EXCLUDED.last4, exp_month = EXCLUDED.exp_month, exp_year = EXCLUDED.exp_year, is_default = EXCLUDED.is_default, updated_at = NOW()",
+    [
+      householdId,
+      input.paymentMethodId,
+      input.brand,
+      input.last4,
+      input.expMonth ?? null,
+      input.expYear ?? null,
+      shouldDefault,
+    ],
+  )
+  return try loadGroceryPaymentMethods(db, householdId)
+}
+
+function decodeMealMeOrderLinkRow(row: Readonly<Record<string, unknown>>): StoredMealMeOrderLink {
+  const parsed = decodeJsonRecord(parseJsonColumn(row.quote_json))
+  return {
+    mealmeOrderId: readString(row, "mealme_order_id", ""),
+    householdId: readString(row, "household_id", ""),
+    orderId: readString(row, "order_id", ""),
+    storeId: readString(row, "store_id", ""),
+    storeName: readString(row, "store_name", ""),
+    menuId: readString(row, "menu_id", ""),
+    quoteHash: readString(row, "quote_hash", ""),
+    paymentMethodId: readString(row, "payment_method_id", ""),
+    quoteJson: Option.isSome(parsed) ? parsed.value : {},
+  }
+}
+
+export effect function upsertMealMeOrderLink(
+  db: EnclaveDbQueryable,
+  link: StoredMealMeOrderLink,
+) {
+  try dbQuery(
+    db,
+    "INSERT INTO grace_mealme_orders (mealme_order_id, household_id, order_id, store_id, store_name, menu_id, quote_hash, payment_method_id, quote_json, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, NOW()) ON CONFLICT (household_id, order_id) DO UPDATE SET mealme_order_id = EXCLUDED.mealme_order_id, store_id = EXCLUDED.store_id, store_name = EXCLUDED.store_name, menu_id = EXCLUDED.menu_id, quote_hash = EXCLUDED.quote_hash, payment_method_id = EXCLUDED.payment_method_id, quote_json = EXCLUDED.quote_json, updated_at = NOW()",
+    [
+      link.mealmeOrderId,
+      link.householdId,
+      link.orderId,
+      link.storeId,
+      link.storeName,
+      link.menuId,
+      link.quoteHash,
+      link.paymentMethodId,
+      JSON.stringify(link.quoteJson),
+    ],
+  )
+}
+
+export effect function loadMealMeOrderLinkByOrderId(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  orderId: string,
+): (StoredMealMeOrderLink | undefined)!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "SELECT mealme_order_id, household_id, order_id, store_id, store_name, menu_id, quote_hash, payment_method_id, quote_json FROM grace_mealme_orders WHERE household_id = $1 AND order_id = $2 LIMIT 1",
+    [householdId, orderId],
+  )).rows[0]
+  return row === undefined ? undefined : decodeMealMeOrderLinkRow(row)
+}
+
+export effect function loadMealMeOrderLinkByMealMeId(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  mealmeOrderId: string,
+): (StoredMealMeOrderLink | undefined)!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "SELECT mealme_order_id, household_id, order_id, store_id, store_name, menu_id, quote_hash, payment_method_id, quote_json FROM grace_mealme_orders WHERE household_id = $1 AND mealme_order_id = $2 LIMIT 1",
+    [householdId, mealmeOrderId],
+  )).rows[0]
+  return row === undefined ? undefined : decodeMealMeOrderLinkRow(row)
+}
+
+export effect function lookupMealMeWebhookTarget(
+  db: EnclaveDbClient,
+  mealmeOrderId: string,
+): ({ readonly householdId: string; readonly orderId: string; readonly mealmeOrderId: string } | undefined)!EnclaveDbError {
+  return try runInDbTransaction(db, (tx) => effect {
+    try dbQuery(tx, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
+    const row = (try dbQuery(
+      tx,
+      "SELECT household_id, order_id, mealme_order_id FROM grace_mealme_orders WHERE mealme_order_id = $1 LIMIT 1",
+      [mealmeOrderId],
+    )).rows[0]
+    if (row === undefined) return undefined
+    const householdId = readString(row, "household_id")
+    const orderId = readString(row, "order_id")
+    if (householdId.length === 0 || orderId.length === 0) return undefined
+    return { householdId, orderId, mealmeOrderId }
+  })
+}
+
+export effect function recordMealMeWebhookEventIfNew(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  dedupeKey: string,
+  mealmeOrderId: string,
+  eventName: string,
+): boolean!EnclaveDbError {
+  const inserted = try dbQuery(
+    db,
+    "INSERT INTO grace_mealme_webhook_events (household_id, dedupe_key, mealme_order_id, event_name) VALUES ($1, $2, $3, $4) ON CONFLICT (household_id, dedupe_key) DO NOTHING RETURNING dedupe_key",
+    [householdId, dedupeKey, mealmeOrderId, eventName],
+  )
+  return inserted.rows.length > 0
+}

@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Option, Schema } from "effect";
 
 export const GENESIS_AUDIT_HASH_HEX = "0".repeat(64);
@@ -104,6 +104,7 @@ export const ZoneTwoVendorSchema = Schema.Literals([
   "StripeVendor",
   "PlaidVendor",
   "InstacartVendor",
+  "MealMeVendor",
   "UberGuestVendor",
   "GooglePlacesVendor",
   "ApnsFcmVendor",
@@ -411,40 +412,229 @@ export const ConciergeRidesBodySchema = Schema.Union([
 ]);
 
 const DeliveryKindSchema = Schema.Literals(["Groceries", "Meals"]);
-const GroceryChannelSchema = Schema.Literals(["InstacartList", "KrogerCart", "MealSite"]);
-const SubstitutionPolicySchema = Schema.Literals(["PickSimilar", "AskCaregiver", "SkipAndRefund"]);
+const GroceryChannelSchema = Schema.Literals(["InstacartList", "KrogerCart", "MealSite", "MealMeGrocery", "MealMeMeals"]);
+const FulfillmentModeSchema = Schema.Literals(["Delivery", "Pickup"]);
+const SubstitutionPolicySchema = Schema.Literals(["PickSimilar", "AskMeFirst", "AskCaregiver", "SkipAndRefund"]);
+const SubstitutionResolutionSchema = Schema.Literals(["SubApproved", "SubPickedBackup", "SubRefunded"]);
+const OrderProblemSchema = Schema.Literals(["StoreRejected", "PaymentDeclined"]);
 const ArrivalAnswerSchema = Schema.Literals(["AllCame", "NoneCame", "SomeMissing"]);
+const StorePrioritySchema = Schema.Literals(["BestOverall", "LowestCost", "Fastest", "BestMatch"]);
+const MealMeSortSchema = Schema.Literals(["relevance", "cheapest", "fastest", "rating", "distance"]);
 
 export const ConciergeGroceryBodySchema = Schema.Union([
   act("setUpStore", { kind: DeliveryKindSchema }),
   act("configureGroceryPolicy", { spendCapCents: NonNegativeInt, askEveryTime: Schema.Boolean, policy: SubstitutionPolicySchema }),
+  act("setSubstitutionPolicy", { policy: SubstitutionPolicySchema }),
   act("setStaple", { stapleName: NonBlankText, everyDays: PositiveInt }),
+  act("configureStandingOrder", {
+    planId: NonBlankText,
+    kind: DeliveryKindSchema,
+    storeId: NonBlankText,
+    cadenceDays: PositiveInt,
+    preferredWindowStartMin: NonNegativeInt,
+    planEnabled: Schema.Boolean,
+  }),
   act("buildReviewableCart", {
     id: NonBlankText,
     kind: DeliveryKindSchema,
     channel: GroceryChannelSchema,
+    storeId: opt(NonBlankText),
+    fulfillmentMode: opt(FulfillmentModeSchema),
     itemCount: PositiveInt,
     totalCents: NonNegativeInt,
     totalKnown: Schema.Boolean,
     restricted: Schema.Boolean,
     deliveryNote: NonBlankText,
+    dropoffPreference: opt(NonBlankText),
+    clinicalNote: opt(Schema.String),
+    accessCode: opt(Schema.String),
+  }),
+  act("triggerStandingOrder", {
+    planId: NonBlankText,
+    orderId: NonBlankText,
+    kind: DeliveryKindSchema,
+    storeId: NonBlankText,
+    channel: GroceryChannelSchema,
+    itemCount: PositiveInt,
+    estTotalCents: NonNegativeInt,
+    deliveryNote: NonBlankText,
+    dropoffPreference: opt(NonBlankText),
     clinicalNote: opt(Schema.String),
   }),
   act("changeCart", { id: NonBlankText, itemCount: PositiveInt, totalCents: NonNegativeInt, restricted: Schema.Boolean }),
+  act("quoteGroceryCart", {
+    id: NonBlankText,
+    fulfillmentMode: FulfillmentModeSchema,
+    subtotalCents: NonNegativeInt,
+    deliveryFeeCents: NonNegativeInt,
+    serviceFeeCents: NonNegativeInt,
+    smallOrderFeeCents: NonNegativeInt,
+    taxCents: NonNegativeInt,
+    tipCents: NonNegativeInt,
+    promoDiscountCents: NonNegativeInt,
+    estWeightBufferCents: NonNegativeInt,
+    minimumMet: Schema.Boolean,
+    quoteHash: opt(NonBlankText),
+    quoteExpiresAt: NonNegativeInt,
+    scheduledSlotId: opt(Schema.String),
+    windowStartMin: opt(NonNegativeInt),
+    windowEndMin: opt(NonNegativeInt),
+  }),
   act("requestCoSign", { id: NonBlankText }),
   act("approveGroceryCart", { id: NonBlankText, rev: PositiveInt }),
+  act("approveMealMeOrder", {
+    id: NonBlankText,
+    rev: PositiveInt,
+    expectedQuoteHash: NonBlankText,
+    idempotencyKey: NonBlankText,
+    mealmeOrderId: opt(NonBlankText),
+  }),
   act("declineGroceryCart", { id: NonBlankText }),
   act("submitGroceryCart", { id: NonBlankText, deliveryAddress: opt(NonBlankText), itemSkus: opt(Schema.Array(NonBlankText)) }),
-  act("confirmGroceryOrder", { id: NonBlankText, receiptRef: NonBlankText, windowEnd: NonNegativeInt }),
-  act("observeOnTheWay", { id: NonBlankText }),
-  act("observeDelivered", { id: NonBlankText, missingItems: NonNegativeInt }),
+  act("submitMealMeOrder", {
+    id: NonBlankText,
+    rev: PositiveInt,
+    expectedQuoteHash: NonBlankText,
+    idempotencyKey: NonBlankText,
+    mealmeOrderId: opt(NonBlankText),
+  }),
+  act("markOrderUncertain", { id: NonBlankText }),
+  act("failGrocerySubmission", { id: NonBlankText, reason: OrderProblemSchema }),
+  act("reconcileUncertainOrder", { id: NonBlankText, mealmeOrderId: opt(NonBlankText) }),
+  act("confirmGroceryOrder", {
+    id: NonBlankText,
+    receiptRef: NonBlankText,
+    windowEnd: NonNegativeInt,
+    mealmeOrderId: opt(Schema.String),
+    trackingUrl: opt(Schema.String),
+  }),
+  act("observeStoreAccepted", { id: NonBlankText, courierEtaMin: NonNegativeInt }),
+  act("observeShopping", { id: NonBlankText, courierEtaMin: NonNegativeInt }),
+  act("recordSubstitutionRequest", {
+    orderId: NonBlankText,
+    subId: NonBlankText,
+    originalItem: NonBlankText,
+    replacementItem: NonBlankText,
+    priceDeltaCents: Schema.Int,
+    expiresAt: NonNegativeInt,
+  }),
+  act("resolveSubstitution", {
+    orderId: NonBlankText,
+    subId: NonBlankText,
+    resolution: SubstitutionResolutionSchema,
+    replacementProductId: opt(NonBlankText),
+  }),
+  act("observeOnTheWay", { id: NonBlankText, courierEtaMin: opt(NonNegativeInt), trackingUrl: opt(Schema.String) }),
+  act("observeDelivered", { id: NonBlankText, missingItems: NonNegativeInt, finalTotalCents: opt(NonNegativeInt) }),
   act("markUnobserved", { id: NonBlankText }),
   act("answerDidItCome", { id: NonBlankText, answer: ArrivalAnswerSchema }),
+  act("reportOrderIssue", { id: NonBlankText, missingItems: PositiveInt, note: opt(Schema.String) }),
+  act("recordOrderRefund", { id: NonBlankText, refundCents: PositiveInt }),
   act("settleProblem", { id: NonBlankText }),
-  act("cancelGroceryOrder", { id: NonBlankText }),
+  act("cancelGroceryOrder", { id: NonBlankText, reason: opt(Schema.String) }),
   act("observeOrderCancelled", { id: NonBlankText }),
   act("advanceDeliveryClock", { minutes: PositiveInt }),
 ]);
+
+export const ConciergeGrocerySearchBodySchema = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("stores"),
+    query: opt(Schema.String),
+    storeType: opt(Schema.Literals(["grocery", "restaurant", ""])),
+    pickup: opt(Schema.Boolean),
+    open: opt(Schema.Boolean),
+    sort: opt(MealMeSortSchema),
+    maximumMiles: opt(Schema.Number),
+    latitude: opt(Schema.Number),
+    longitude: opt(Schema.Number),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("recommend"),
+    items: Schema.Record(Schema.String, PositiveInt),
+    requestedStoreName: opt(Schema.String),
+    storeType: opt(Schema.Literals(["grocery", "restaurant"])),
+    pickup: opt(Schema.Boolean),
+    priority: opt(StorePrioritySchema),
+    favoriteStoreIds: opt(Schema.Array(NonBlankText)),
+    dietaryTags: opt(Schema.Array(NonBlankText)),
+    busyWindows: opt(Schema.Array(Schema.Struct({ startMin: NonNegativeInt, endMin: NonNegativeInt }))),
+    latitude: opt(Schema.Number),
+    longitude: opt(Schema.Number),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("inventory"),
+    storeId: NonBlankText,
+    menuId: opt(NonBlankText),
+    subcategoryId: opt(NonBlankText),
+    pickup: opt(Schema.Boolean),
+    page: opt(NonNegativeInt),
+    includeQuote: opt(Schema.Boolean),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("products"),
+    query: opt(Schema.String),
+    storeName: opt(Schema.String),
+    menuId: opt(NonBlankText),
+    productId: opt(NonBlankText),
+    pickup: opt(Schema.Boolean),
+    page: opt(NonNegativeInt),
+    latitude: opt(Schema.Number),
+    longitude: opt(Schema.Number),
+  }),
+]);
+
+const GroceryQuoteItemSchema = Schema.Struct({
+  productId: NonBlankText,
+  name: NonBlankText,
+  quantity: PositiveInt,
+  unitPriceCents: opt(NonNegativeInt),
+  selectedOptions: opt(Schema.Array(Schema.Struct({ optionId: NonBlankText, quantity: PositiveInt }))),
+  notes: opt(Schema.String),
+  substitutionRule: opt(Schema.String),
+  restricted: opt(Schema.Boolean),
+});
+
+export const ConciergeGroceryQuoteBodySchema = Schema.Struct({
+  orderId: opt(NonBlankText),
+  mealmeOrderId: opt(NonBlankText),
+  storeId: NonBlankText,
+  storeName: NonBlankText,
+  menuId: opt(NonBlankText),
+  kind: DeliveryKindSchema,
+  fulfillmentMode: FulfillmentModeSchema,
+  items: Schema.NonEmptyArray(GroceryQuoteItemSchema),
+  tipCents: opt(NonNegativeInt),
+  promoCode: opt(Schema.String),
+  scheduledId: opt(Schema.String),
+  dropoffWindow: opt(Schema.Struct({ startTime: NonNegativeInt, endTime: NonNegativeInt })),
+  dropoffPreference: opt(NonBlankText),
+  dropoffNotes: opt(Schema.String),
+  paymentMethodId: opt(NonBlankText),
+});
+
+export const ConciergeGroceryPaymentMethodBodySchema = Schema.Struct({
+  paymentMethodId: NonBlankText,
+  brand: NonBlankText,
+  last4: Schema.String.check(Schema.isPattern(/^\d{4}$/)),
+  expMonth: opt(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 }))),
+  expYear: opt(Schema.Int.check(Schema.isBetween({ minimum: 2024, maximum: 2100 }))),
+  setDefault: opt(Schema.Boolean),
+});
+
+export const MealMeWebhookBodySchema = Schema.Struct({
+  order_id: NonBlankText,
+  event: NonBlankText,
+  status: opt(Schema.String),
+  stage: opt(Schema.String),
+  customer_order_id: opt(Schema.NullOr(Schema.String)),
+  household_id: opt(Schema.String),
+  tracking_link: opt(Schema.String),
+  eta_timestamp: opt(Schema.Number),
+  refund_amount: opt(Schema.Number),
+  cancelation_reason: opt(Schema.NullOr(Schema.String)),
+  substitution: opt(Schema.Unknown),
+  timestamp: opt(Schema.Number),
+});
 
 const FulfilmentSchema = Schema.Literals(["Pickup", "Delivery"]);
 const ClinicalActionSchema = Schema.Literals(["RemindDose", "LookupLabel", "RequestRefill", "ModifyDosage", "ClinicalDiagnosis"]);
@@ -679,6 +869,10 @@ export const decodeCallingBody = Schema.decodeUnknownOption(CallingBodySchema);
 export const decodeBenefitsBody = Schema.decodeUnknownOption(BenefitsBodySchema);
 export const decodeConciergeRidesBody = Schema.decodeUnknownOption(ConciergeRidesBodySchema);
 export const decodeConciergeGroceryBody = Schema.decodeUnknownOption(ConciergeGroceryBodySchema);
+export const decodeConciergeGrocerySearchBody = Schema.decodeUnknownOption(ConciergeGrocerySearchBodySchema);
+export const decodeConciergeGroceryQuoteBody = Schema.decodeUnknownOption(ConciergeGroceryQuoteBodySchema);
+export const decodeConciergeGroceryPaymentMethodBody = Schema.decodeUnknownOption(ConciergeGroceryPaymentMethodBodySchema);
+export const decodeMealMeWebhookBody = Schema.decodeUnknownOption(MealMeWebhookBodySchema);
 export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(ConciergeMedicationsBodySchema);
 export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema);
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema);
@@ -785,6 +979,18 @@ const InstacartProjectionSchema = Schema.Struct({
   deliveryAddress: NonBlankText,
   itemSkus: Schema.NonEmptyArray(NonBlankText),
 });
+const MealMeProjectionSchema = Schema.Struct({
+  householdId: NonBlankText,
+  deliveryAddress: opt(NonBlankText),
+  storeMenuId: opt(NonBlankText),
+  itemSkus: opt(Schema.NonEmptyArray(NonBlankText)),
+  fulfillmentMode: opt(FulfillmentModeSchema),
+  deliveryWindow: opt(NonBlankText),
+  tipCents: opt(NonNegativeInt),
+  deliveryInstructions: opt(NonBlankText),
+  substitutionPref: opt(NonBlankText),
+  customerOrderId: opt(NonBlankText),
+});
 const UberGuestProjectionSchema = Schema.Struct({
   householdId: NonBlankText,
   deliveryAddress: NonBlankText,
@@ -797,6 +1003,18 @@ const ZONE2_ALLOWED_KEYS: Readonly<Record<ZoneTwoVendor, ReadonlySet<string>>> =
   StripeVendor: new Set(["householdId", "planCode"]),
   PlaidVendor: new Set(["householdId"]),
   InstacartVendor: new Set(["householdId", "deliveryAddress", "itemSkus"]),
+  MealMeVendor: new Set([
+    "householdId",
+    "deliveryAddress",
+    "storeMenuId",
+    "itemSkus",
+    "fulfillmentMode",
+    "deliveryWindow",
+    "tipCents",
+    "deliveryInstructions",
+    "substitutionPref",
+    "customerOrderId",
+  ]),
   UberGuestVendor: new Set(["householdId", "deliveryAddress", "curbsideMobilityNote"]),
   GooglePlacesVendor: new Set(["placeCategoryQuery"]),
   ApnsFcmVendor: new Set(["eventId", "category"]),
@@ -806,10 +1024,34 @@ const ZONE2_DECODERS: Readonly<Record<ZoneTwoVendor, (input: unknown) => Option.
   StripeVendor: Schema.decodeUnknownOption(StripeProjectionSchema),
   PlaidVendor: Schema.decodeUnknownOption(PlaidProjectionSchema),
   InstacartVendor: Schema.decodeUnknownOption(InstacartProjectionSchema),
+  MealMeVendor: Schema.decodeUnknownOption(MealMeProjectionSchema),
   UberGuestVendor: Schema.decodeUnknownOption(UberGuestProjectionSchema),
   GooglePlacesVendor: Schema.decodeUnknownOption(GooglePlacesProjectionSchema),
   ApnsFcmVendor: Schema.decodeUnknownOption(ApnsFcmProjectionSchema),
 };
+
+const RAW_PAN_PATTERN = /(?:^|[^\d])(?:\d[ -]?){13,19}(?:$|[^\d])/;
+
+export function hasRawCardPan(node: unknown): boolean {
+  if (typeof node === "string") return RAW_PAN_PATTERN.test(node);
+  if (typeof node === "number") return RAW_PAN_PATTERN.test(String(node));
+  if (Array.isArray(node)) return node.some(hasRawCardPan);
+  if (typeof node !== "object" || node === null) return false;
+  for (const [k, v] of Object.entries(node)) {
+    const normalized = k.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (
+      normalized === "pan" ||
+      normalized === "cardnumber" ||
+      normalized === "creditcard" ||
+      normalized === "cvv" ||
+      normalized === "cvc"
+    ) {
+      return true;
+    }
+    if (hasRawCardPan(v)) return true;
+  }
+  return false;
+}
 
 function scanObjectForPhi(node: unknown): boolean {
   if (typeof node === "string") return detectPhiLeak(node);
@@ -871,6 +1113,16 @@ export interface AuditChainVerification {
   readonly expectedRootMatched: boolean;
   readonly brokenAtSeq?: number;
   readonly reason?: string;
+}
+
+export function verifyMealMeWebhookSignature(payload: string, headerValue: string, secret: string): boolean {
+  const trimmed = headerValue.trim();
+  if (!trimmed || !secret) return false;
+  const expected = `sha256=${createHmac("sha256", secret).update(payload, "utf8").digest("hex")}`;
+  const actualBuf = Buffer.from(trimmed.toLowerCase(), "utf8");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  if (actualBuf.byteLength !== expectedBuf.byteLength) return false;
+  return timingSafeEqual(actualBuf, expectedBuf);
 }
 
 export function sha256Hex(input: string | Uint8Array): string {

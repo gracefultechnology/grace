@@ -1,0 +1,1767 @@
+// spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person's tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
+import {
+  type CalendarBusyWindow,
+  type Deliveries,
+  type DeliveryOrder,
+  GroceryMerchantProvider,
+  GroceryPhiBlocked,
+  GroceryRejected,
+  GroceryService,
+  type GrocerySubmissionReceipt,
+  type MealMeAccountOrder,
+  MealMeAuthError,
+  type MealMeError,
+  type MealMeFinalQuote,
+  type MealMeOrderItemInput,
+  MealMeProductUnavailableError,
+  MealMeProvider,
+  MealMeQuoteDriftedError,
+  MealMeRateLimitError,
+  MealMeStoreUnavailableError,
+  MealMeUncertainOutcomeError,
+  MealMeValidationError,
+  ProviderBoundaryError,
+  computeQuoteHash,
+  decodeGroceryState,
+  deliveryGlance,
+  groceryInitial,
+  groceryLive,
+  isMealMeChannel,
+  makeConciergeProvidersHttpLayer,
+  quoteTotalCents,
+  recommendStores,
+  sealDeliveryAccessCode,
+} from "@repo/concierge"
+import { ZoneTwoRejected, ZoneTwoScrubberService, detectPhiLeak, detectSecretCredentialLeak, platformLive, platformSentBy } from "@repo/platform"
+import { grocerySender } from "./callers.auth.vibe"
+import { parseMealMeWebhookSecret, verifyMealMeWebhookSignature } from "./enclave/mealmeWebhook.egress.vibe"
+import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
+import { sealZoneOneAccessCode, unsealZoneOneAccessCode } from "./enclaveCrypto.ts"
+import { generateRequestId } from "./enclaveRequest.ts"
+import {
+  type EnclaveDependencies,
+  InvalidRequestBody,
+  auditedDeny,
+  captureExternalOutcome,
+  decodeBodyWith,
+  enclaveJson,
+  forbiddenActorDeny,
+  hasTrustedSystemActor,
+  readJsonRawWithText,
+  resolveAuditActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type EnclaveDbClient,
+  type EnclaveDbQueryable,
+  type EnclaveEnv,
+  decodeConciergeGroceryBody,
+  decodeConciergeGroceryPaymentMethodBody,
+  decodeConciergeGroceryQuoteBody,
+  decodeConciergeGrocerySearchBody,
+  decodeMealMeWebhookBody,
+  findForbiddenVaultPlaintextKeys,
+  hasRawCardPanInUnknown,
+} from "./enclaveSchemas.ts"
+import {
+  type EnclaveDbError,
+  type StoredDeliveryPreferences,
+  appendPersistedAudit,
+  loadConciergeVerticalState,
+  loadDeliveryPreferences,
+  loadGroceryPaymentMethods,
+  loadMealMeOrderLinkByMealMeId,
+  loadMealMeOrderLinkByOrderId,
+  loadPushTokens,
+  lookupMealMeWebhookTarget,
+  persistConciergeVerticalState,
+  recordMealMeWebhookEventIfNew,
+  upsertGroceryPaymentMethod,
+  upsertMealMeOrderLink,
+  withCarrierHouseholdTransaction,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+const DEFAULT_LATITUDE = 39.1031
+const DEFAULT_LONGITUDE = -84.512
+
+const GROCERY_OBSERVER_ACTIONS: ReadonlySet<string> = new Set([
+  "confirmGroceryOrder",
+  "observeStoreAccepted",
+  "observeShopping",
+  "recordSubstitutionRequest",
+  "observeOnTheWay",
+  "observeDelivered",
+  "recordOrderRefund",
+  "observeOrderCancelled",
+  "failGrocerySubmission",
+])
+
+const GROCERY_AGENT_ACTIONS: ReadonlySet<string> = new Set([
+  "markUnobserved",
+  "advanceDeliveryClock",
+  "markOrderUncertain",
+])
+
+const MEALME_UPDATE_PUSH_EVENTS: ReadonlySet<string> = new Set([
+  "driver_assigned",
+  "delivery_3_minutes_away",
+  "driver_arrived",
+  "pickup_ready",
+  "order_canceled",
+  "order_refunded",
+])
+
+function groceryProvidersLayer(env: EnclaveEnv, deps: EnclaveDependencies) {
+  return deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env, deps.externalFetch)
+}
+
+function replayGroceryMerchantLayer(receipt?: GrocerySubmissionReceipt) {
+  return Layer.succeed(GroceryMerchantProvider, {
+    effect submitCart() {
+      if (receipt === undefined) {
+        throw new ProviderBoundaryError({
+          provider: "GroceryMerchantProvider",
+          operation: "submitCart",
+          reason: "Unexpected GroceryMerchantProvider.submitCart call during DB commit phase",
+        })
+      }
+      return receipt
+    },
+  })
+}
+
+function mealMeUserIdForHousehold(householdId: string): string {
+  const cleaned = householdId.replace(/[^A-Za-z0-9]/g, "")
+  return cleaned.length > 0 ? cleaned : "hhgrace1"
+}
+
+function accessCodeKeyMaterial(env: EnclaveEnv): string {
+  return env.ENCLAVE_SYSTEM_SECRET?.trim() ?? ""
+}
+
+function parseAddressParts(prefs: StoredDeliveryPreferences): {
+  readonly streetNum: string
+  readonly streetName: string
+  readonly aptNum: string
+  readonly city: string
+  readonly state: string
+  readonly zipcode: string
+  readonly country: "US" | "CA"
+  readonly latitude: number
+  readonly longitude: number
+  readonly formatted: string
+} {
+  const raw = prefs.deliveryAddress.trim()
+  const parts = raw.split(",").map((p) => p.trim()).filter(Boolean)
+  const streetPart = parts[0] ?? ""
+  const streetMatch = /^(\d+[A-Za-z]?)\s+(.+)$/.exec(streetPart)
+  const stateZipMatch = /^([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$/.exec(parts[2] ?? "")
+  const streetNum = prefs.streetNum || streetMatch?.[1] || "742"
+  const streetName = prefs.streetName || streetMatch?.[2] || "Oak Street"
+  const city = prefs.city || parts[1] || "Oakridge"
+  const state = prefs.state || stateZipMatch?.[1] || "OH"
+  const zipcode = prefs.zipcode || stateZipMatch?.[2] || "45202"
+  return {
+    streetNum,
+    streetName,
+    aptNum: prefs.aptNum,
+    city,
+    state,
+    zipcode,
+    country: prefs.country,
+    latitude: prefs.latitude ?? DEFAULT_LATITUDE,
+    longitude: prefs.longitude ?? DEFAULT_LONGITUDE,
+    formatted: raw || `${streetNum} ${streetName}, ${city}, ${state} ${zipcode}`,
+  }
+}
+
+function promoDiscountFromFinalQuote(fq: MealMeFinalQuote): number {
+  return fq.misc_fees
+    .filter((fee) => fee.amount_cents < 0)
+    .reduce((sum, fee) => sum + Math.abs(fee.amount_cents), 0)
+}
+
+function isMealMeError(err: unknown): err is MealMeError {
+  return (
+    err instanceof MealMeValidationError ||
+    err instanceof MealMeAuthError ||
+    err instanceof MealMeStoreUnavailableError ||
+    err instanceof MealMeProductUnavailableError ||
+    err instanceof MealMeQuoteDriftedError ||
+    err instanceof MealMeRateLimitError ||
+    err instanceof MealMeUncertainOutcomeError
+  )
+}
+
+function mealMeErrorStatus(err: MealMeError): number {
+  if (err instanceof MealMeQuoteDriftedError) return 409
+  if (err instanceof MealMeValidationError) return err.status >= 400 && err.status < 600 ? err.status : 422
+  if (err instanceof MealMeAuthError) return 502
+  if (err instanceof MealMeStoreUnavailableError) return 406
+  if (err instanceof MealMeProductUnavailableError) return 422
+  if (err instanceof MealMeRateLimitError) return 429
+  return 504
+}
+
+function quoteDriftedFields(err: MealMeQuoteDriftedError) {
+  return {
+    error: "QuoteDrifted" as const,
+    code: err.code,
+    reason: err.reason,
+    ...(err.previousTotalCents === undefined ? {} : { previousTotalCents: err.previousTotalCents }),
+    ...(err.refreshedQuote === undefined ? {} : { refreshedQuote: err.refreshedQuote }),
+  }
+}
+
+effect function denyGroceryRoleResponse(tx: EnclaveDbQueryable, householdId: string, action: string) {
+  const response = try auditedDeny(tx, householdId, "Phi", `concierge.grocery.${action}.role_denied`, "AuditEnclaveService", 403, {
+    error: "concierge_grocery_denied",
+    action,
+  })
+  return { kind: "responded" as const, response }
+}
+
+effect function denyGroceryStateConflict(tx: EnclaveDbQueryable, householdId: string, action: string) {
+  return try auditedDeny(tx, householdId, "Phi", `concierge.grocery.${action}.state_conflict`, "AuditEnclaveService", 409, {
+    error: "concierge_state_conflict",
+    vertical: "grocery",
+    action,
+  })
+}
+
+function optionalCartMeta(body: Readonly<Record<string, unknown>>) {
+  return {
+    ...(typeof body.dropoffPreference === "string" ? { dropoffPreference: body.dropoffPreference } : {}),
+    clinicalNote: typeof body.clinicalNote === "string" ? body.clinicalNote : "",
+  }
+}
+
+effect function denyGroceryError(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  action: string,
+  err: unknown,
+): (Response | undefined)!EnclaveDbError {
+  const prefix = `concierge.grocery.${action}`
+  if (err instanceof GroceryPhiBlocked) {
+    return try auditedDeny(tx, householdId, "Phi", `${prefix}.phi_blocked`, "AuditEnclaveService", 422, {
+      error: "concierge_grocery_phi_blocked",
+      decision: err.decision,
+      detail: err.detail,
+    })
+  }
+  if (err instanceof MealMeQuoteDriftedError) {
+    return try auditedDeny(tx, householdId, "Phi", `${prefix}.quote_drifted`, "AuditEnclaveService", 409, quoteDriftedFields(err))
+  }
+  if (isMealMeError(err)) {
+    return try auditedDeny(tx, householdId, "Phi", `${prefix}.mealme_error`, "AuditEnclaveService", mealMeErrorStatus(err), {
+      error: "concierge_mealme_error",
+      tag: err._tag,
+      reason: err.reason,
+      ...(err instanceof MealMeProductUnavailableError ? { invalidProductIds: err.invalidProductIds } : {}),
+    })
+  }
+  if (err instanceof ProviderBoundaryError) {
+    return try auditedDeny(tx, householdId, "Phi", `${prefix}.provider_error`, "AuditEnclaveService", 503, {
+      error: "concierge_provider_error",
+      reason: err.reason,
+    })
+  }
+  if (err instanceof GroceryRejected || err instanceof ZoneTwoRejected) {
+    return try auditedDeny(tx, householdId, "Phi", `${prefix}.rejected`, "AuditEnclaveService", 403, {
+      error: "concierge_grocery_rejected",
+      action,
+    })
+  }
+  return undefined
+}
+
+effect function persistAndAuditGrocery(
+  tx: EnclaveDbQueryable,
+  caller: { readonly householdId: string; readonly actorRole: Parameters<typeof resolveAuditActor>[0] },
+  actionCode: string,
+  next: Deliveries,
+) {
+  try persistConciergeVerticalState(tx, caller.householdId, "grocery", next)
+  const audit = try appendPersistedAudit(tx, caller.householdId, {
+    category: "Phi",
+    resultKind: "AllowAudit",
+    actionCode,
+    by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+  })
+  return audit.record.seq
+}
+
+effect function scrubMealMeOutbound(
+  householdId: string,
+  candidate: Readonly<Record<string, unknown>>,
+  freeTexts: readonly (string | undefined)[],
+) {
+  for (const text of freeTexts) {
+    if (text === undefined || text.trim().length === 0) continue
+    if (detectPhiLeak(text)) {
+      throw new GroceryPhiBlocked({
+        decision: "BlockedPhiDetected",
+        detail: "Clinical PHI blocked from MealMe Zone-2 outbound request",
+      })
+    }
+    if (detectSecretCredentialLeak(text)) {
+      throw new GroceryPhiBlocked({
+        decision: "BlockedUnallowlisted",
+        detail: "Secret credential or PAN blocked from MealMe Zone-2 outbound request",
+      })
+    }
+  }
+  provide platformLive() {
+    const scrubber = try ZoneTwoScrubberService
+    const { step, projected } = try scrubber.scrubAndProject({
+      vendor: "MealMeVendor",
+      fieldKind: "DeliveryInstructionsField",
+      rawPayload: { householdId, ...candidate },
+      by: platformSentBy("ConciergeBroker"),
+    })
+    if (!projected.ok || step.state.lastDecision !== "DispatchedClean") {
+      throw new GroceryPhiBlocked({
+        decision: projected.ok ? step.state.lastDecision : projected.decision,
+        detail: projected.ok ? "MealMe Zone-2 projection blocked" : projected.detail,
+      })
+    }
+  }
+}
+
+effect function dispatchGroceryPushes(
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+  tokens: ReadonlyArray<{ readonly platform: "apns" | "apns_voip" | "fcm"; readonly token: string }>,
+  eventId: string,
+  category: string,
+): (number | undefined)!! {
+  if (tokens.length === 0) return undefined
+  const pushResults = try Effect.orDie(
+    Effect.promise(() =>
+      dispatchHouseholdPushBatch({
+        env,
+        tokens,
+        eventId,
+        category,
+        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
+      }),
+    ),
+  )
+  return pushResults.filter((r) => r.ok).length
+}
+
+export effect function handleConciergeGroceryGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.read.role_denied", "AuditEnclaveService", 403, {
+        error: "concierge_grocery_denied",
+      })
+    }
+    const state = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    const { preferences: deliveryPreferences } = try loadDeliveryPreferences(tx, caller.householdId)
+    const paymentMethods = try loadGroceryPaymentMethods(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      vertical: "grocery",
+      glance: deliveryGlance(state),
+      state,
+      deliveryPreferences,
+      paymentMethods,
+    })
+  })
+}
+
+export effect function handleConciergeGroceryPaymentMethodsGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.payment_methods.read.role_denied", "AuditEnclaveService", 403, {
+        error: "concierge_grocery_denied",
+      })
+    }
+    const paymentMethods = try loadGroceryPaymentMethods(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      paymentMethods,
+    })
+  })
+}
+
+export effect function handleConciergeGroceryPaymentMethodsPost(request: Request, db: EnclaveDbClient, account: string) {
+  const { value: raw } = try readJsonRawWithText(request)
+  const forbiddenKeys = findForbiddenVaultPlaintextKeys(raw)
+  const hasRawPan = forbiddenKeys.length > 0 || hasRawCardPanInUnknown(raw)
+  if (hasRawPan) {
+    return try withHouseholdTransaction(db, account, (caller, tx) =>
+      auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.payment_methods.raw_pan_rejected", "AuditEnclaveService", 400, {
+        error: "raw_pan_rejected",
+        detail: "Raw card PAN or CVC is never accepted by Grace enclave; submit tokenized paymentMethodId and last4 only",
+      }),
+    )
+  }
+  const decoded = decodeConciergeGroceryPaymentMethodBody(raw)
+  if (Option.isNone(decoded)) {
+    throw new InvalidRequestBody({ detail: "schema_validation_failed" })
+  }
+  const body = decoded.value
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (
+      caller.actorRole !== "SeniorOwner" &&
+      caller.actorRole !== "PrimaryCaregiver" &&
+      caller.actorRole !== "CaregiverEditor"
+    ) {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.payment_methods.write.role_denied", "AuditEnclaveService", 403, {
+        error: "concierge_grocery_denied",
+      })
+    }
+    const paymentMethods = try upsertGroceryPaymentMethod(tx, caller.householdId, {
+      paymentMethodId: body.paymentMethodId,
+      brand: body.brand,
+      last4: body.last4,
+      ...(body.expMonth === undefined ? {} : { expMonth: body.expMonth }),
+      ...(body.expYear === undefined ? {} : { expYear: body.expYear }),
+      ...(body.setDefault === undefined ? {} : { setDefault: body.setDefault }),
+    })
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Phi",
+      resultKind: "AllowAudit",
+      actionCode: "concierge.grocery.payment_methods.saved",
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      paymentMethods,
+      auditSeq: audit.record.seq,
+    })
+  })
+}
+
+export effect function handleConciergeGrocerySearch(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodeConciergeGrocerySearchBody)
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.grocery.search.${body.op}.role_denied`, "AuditEnclaveService", 403, {
+        error: "concierge_grocery_denied",
+      })
+      return { kind: "responded" as const, response }
+    }
+    const { preferences } = try loadDeliveryPreferences(tx, caller.householdId)
+    return { kind: "run" as const, caller, preferences }
+  })
+  if (prepared.kind === "responded") return prepared.response
+
+  const addr = parseAddressParts(prepared.preferences)
+  const latitude = ("latitude" in body && body.latitude !== undefined) ? body.latitude : addr.latitude
+  const longitude = ("longitude" in body && body.longitude !== undefined) ? body.longitude : addr.longitude
+
+  const searchOutcome = try captureExternalOutcome(effect {
+    const freeTexts: Array<string | undefined> = [addr.formatted]
+    const zoneTwoCandidate: Record<string, unknown> = {
+      deliveryAddress: addr.formatted,
+    }
+    if (body.op === "stores") {
+      freeTexts.push(body.query)
+      if (body.query !== undefined && body.query.trim().length > 0) {
+        zoneTwoCandidate.deliveryInstructions = body.query.trim()
+      }
+    } else if (body.op === "recommend") {
+      const itemKeys = Object.keys(body.items)
+      freeTexts.push(body.requestedStoreName, ...itemKeys, ...(body.dietaryTags ?? []))
+      if (itemKeys.length > 0) zoneTwoCandidate.itemSkus = itemKeys
+    } else if (body.op === "inventory") {
+      zoneTwoCandidate.storeMenuId = body.menuId ?? body.storeId
+    } else {
+      freeTexts.push(body.query, body.storeName)
+      if (body.menuId !== undefined) zoneTwoCandidate.storeMenuId = body.menuId
+      if (body.query !== undefined && body.query.trim().length > 0) {
+        zoneTwoCandidate.deliveryInstructions = body.query.trim()
+      }
+    }
+    try scrubMealMeOutbound(prepared.caller.householdId, zoneTwoCandidate, freeTexts)
+
+    provide groceryProvidersLayer(env, deps) {
+      const mealme = try MealMeProvider
+      if (body.op === "stores") {
+        const res = try mealme.searchStores({
+          latitude,
+          longitude,
+          ...(body.query === undefined ? {} : { query: body.query }),
+          ...(body.storeType === undefined ? {} : { storeType: body.storeType }),
+          ...(body.pickup === undefined ? {} : { pickup: body.pickup }),
+          ...(body.open === undefined ? {} : { open: body.open }),
+          ...(body.sort === undefined ? {} : { sort: body.sort }),
+          ...(body.maximumMiles === undefined ? {} : { maximumMiles: body.maximumMiles }),
+          fetchQuotes: true,
+          defaultQuote: true,
+          userStreetNum: addr.streetNum,
+          userStreetName: addr.streetName,
+          userCity: addr.city,
+          userState: addr.state,
+          userZipcode: addr.zipcode,
+          userCountry: addr.country,
+        })
+        return {
+          stores: res.stores,
+          ...(res.next_page === undefined ? {} : { nextPage: res.next_page }),
+        }
+      }
+      if (body.op === "recommend") {
+        const storeType = body.storeType ?? "grocery"
+        const pickup = body.pickup ?? false
+        const storesRes = try mealme.searchStores({
+          latitude,
+          longitude,
+          storeType,
+          pickup,
+          fetchQuotes: true,
+          defaultQuote: true,
+          userStreetNum: addr.streetNum,
+          userStreetName: addr.streetName,
+          userCity: addr.city,
+          userState: addr.state,
+          userZipcode: addr.zipcode,
+          userCountry: addr.country,
+        })
+        const cartsRes = try mealme.searchCart({
+          items: body.items,
+          userLatitude: latitude,
+          userLongitude: longitude,
+          pickup,
+          storeType,
+        })
+        const firstSlotMin = cartsRes.carts[0]?.quote.time_estimate.scheduled[0]?.minimum
+        const dayOriginSec = firstSlotMin !== undefined
+          ? Math.floor(firstSlotMin / 86_400) * 86_400
+          : Math.floor(Date.now() / 86_400_000) * 86_400
+        const busyWindows: readonly CalendarBusyWindow[] = (body.busyWindows ?? []).map((w) => ({
+          startEpochSec: dayOriginSec + w.startMin * 60,
+          endEpochSec: dayOriginSec + w.endMin * 60,
+        }))
+        const defaultFavs =
+          body.favoriteStoreIds ??
+          (prepared.preferences.preferredGroceryStoreId.length > 0
+            ? [prepared.preferences.preferredGroceryStoreId]
+            : undefined)
+        const recommendation = recommendStores({
+          stores: storesRes.stores,
+          carts: cartsRes.carts,
+          requestedItems: body.items,
+          fulfillmentMode: pickup ? "Pickup" : "Delivery",
+          ...(body.priority === undefined ? {} : { priority: body.priority }),
+          ...(body.requestedStoreName === undefined ? {} : { requestedStoreName: body.requestedStoreName }),
+          ...(defaultFavs === undefined ? {} : { favoriteStoreIds: defaultFavs }),
+          ...(body.dietaryTags === undefined ? {} : { dietaryTags: body.dietaryTags }),
+          ...(busyWindows.length === 0 ? {} : { busyWindows }),
+        })
+        return { recommendation, carts: cartsRes.carts }
+      }
+      if (body.op === "inventory") {
+        const res = try mealme.getInventory({
+          storeId: body.storeId,
+          ...(body.menuId === undefined ? {} : { menuId: body.menuId }),
+          ...(body.subcategoryId === undefined ? {} : { subcategoryId: body.subcategoryId }),
+          ...(body.pickup === undefined ? {} : { pickup: body.pickup }),
+          ...(body.page === undefined ? {} : { page: body.page }),
+          includeQuote: body.includeQuote ?? true,
+        })
+        return {
+          menuId: res.menu_id,
+          ...(res.quote === undefined ? {} : { quote: res.quote }),
+          categories: res.categories,
+        }
+      }
+      const res = try mealme.searchProducts({
+        userLatitude: latitude,
+        userLongitude: longitude,
+        ...(body.query === undefined ? {} : { query: body.query }),
+        ...(body.storeName === undefined ? {} : { storeName: body.storeName }),
+        ...(body.menuId === undefined ? {} : { menuId: body.menuId }),
+        ...(body.productId === undefined ? {} : { productId: body.productId }),
+        ...(body.pickup === undefined ? {} : { pickup: body.pickup }),
+        ...(body.page === undefined ? {} : { page: body.page }),
+        fetchQuotes: true,
+      })
+      return { products: res.products }
+    }
+  })
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (!searchOutcome.ok) {
+      const denied = try denyGroceryError(tx, caller.householdId, `search.${body.op}`, searchOutcome.error)
+      if (denied !== undefined) return denied
+      throw searchOutcome.error
+    }
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Phi",
+      resultKind: "AllowAudit",
+      actionCode: `concierge.grocery.search.${body.op}`,
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      op: body.op,
+      ...searchOutcome.value,
+      auditSeq: audit.record.seq,
+    })
+  })
+}
+
+export effect function handleConciergeGroceryQuote(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodeConciergeGroceryQuoteBody)
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const by = grocerySender(caller)
+    if (by === undefined) return try denyGroceryRoleResponse(tx, caller.householdId, "quote")
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    const { preferences } = try loadDeliveryPreferences(tx, caller.householdId)
+    const paymentMethods = try loadGroceryPaymentMethods(tx, caller.householdId)
+    return { kind: "run" as const, caller, by, current, preferences, paymentMethods }
+  })
+  if (prepared.kind === "responded") return prepared.response
+
+  const orderId = body.orderId ?? `mm-${generateRequestId().slice(0, 12)}`
+  const addr = parseAddressParts(prepared.preferences)
+  const dropoffNotes = (body.dropoffNotes ?? prepared.preferences.deliveryNote ?? "Leave at front door").trim() || "Leave at front door"
+  const dropoffPreference = (body.dropoffPreference ?? prepared.preferences.dropoffPreference ?? "LeaveAtDoor").trim() || "LeaveAtDoor"
+  const paymentMethodId = body.paymentMethodId ?? prepared.paymentMethods.find((p) => p.isDefault)?.id ?? prepared.paymentMethods[0]?.id
+  const tipCents = body.fulfillmentMode === "Pickup" ? 0 : (body.tipCents ?? 0)
+  const channel = body.kind === "Meals" ? ("MealMeMeals" as const) : ("MealMeGrocery" as const)
+  const mealmeItems: readonly MealMeOrderItemInput[] = body.items.map((item) => ({
+    product_id: item.productId,
+    quantity: item.quantity,
+    ...(item.unitPriceCents === undefined ? {} : { product_marked_price: item.unitPriceCents }),
+    ...(item.selectedOptions === undefined
+      ? {}
+      : {
+          selected_options: item.selectedOptions.map((opt) => ({
+            option_id: opt.optionId,
+            quantity: opt.quantity,
+          })),
+        }),
+    ...(item.notes === undefined ? {} : { notes: item.notes }),
+  }))
+
+  const externalQuote = try captureExternalOutcome(effect {
+    try scrubMealMeOutbound(
+      prepared.caller.householdId,
+      {
+        deliveryAddress: addr.formatted,
+        ...(body.menuId === undefined ? {} : { storeMenuId: body.menuId }),
+        itemSkus: body.items.map((item) => item.productId),
+        fulfillmentMode: body.fulfillmentMode,
+        tipCents,
+        deliveryInstructions: dropoffNotes,
+        customerOrderId: orderId,
+      },
+      [addr.formatted, dropoffNotes, ...body.items.map((item) => item.notes), body.promoCode],
+    )
+    provide groceryProvidersLayer(env, deps) {
+      const mealme = try MealMeProvider
+      return try mealme.createOrUpdateOrder({
+        placeOrder: false,
+        ...(body.mealmeOrderId === undefined ? {} : { orderId: body.mealmeOrderId }),
+        userId: mealMeUserIdForHousehold(prepared.caller.householdId),
+        userName: "Grace Household",
+        userEmail: "orders@grace.invalid",
+        userPhone: "14155550199",
+        pickup: body.fulfillmentMode === "Pickup",
+        items: mealmeItems,
+        ...(paymentMethodId === undefined ? {} : { paymentMethodId }),
+        userLatitude: addr.latitude,
+        userLongitude: addr.longitude,
+        userStreetNum: addr.streetNum,
+        userStreetName: addr.streetName,
+        ...(addr.aptNum.length > 0 ? { userAptNum: addr.aptNum } : {}),
+        userCity: addr.city,
+        userState: addr.state,
+        userZipcode: addr.zipcode,
+        userCountry: addr.country,
+        userDropoffNotes: dropoffNotes,
+        driverTipCents: tipCents,
+        ...(body.scheduledId === undefined ? {} : { scheduledId: body.scheduledId }),
+        ...(body.dropoffWindow === undefined
+          ? {}
+          : { dropoffWindow: { start_time: body.dropoffWindow.startTime, end_time: body.dropoffWindow.endTime } }),
+        customerOrderId: orderId,
+        ...(body.promoCode === undefined ? {} : { promoCode: body.promoCode }),
+      })
+    }
+  })
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (!externalQuote.ok) {
+      const denied = try denyGroceryError(tx, caller.householdId, "quote", externalQuote.error)
+      if (denied !== undefined) return denied
+      throw externalQuote.error
+    }
+    const quoted = externalQuote.value
+    const fq = quoted.final_quote
+    const promoDiscountCents = promoDiscountFromFinalQuote(fq)
+    const deliveryFeeCents = body.fulfillmentMode === "Pickup" ? 0 : fq.quote.delivery_fee_cents
+    const effectiveTipCents = body.fulfillmentMode === "Pickup" ? 0 : fq.tip
+    const totalCents = quoteTotalCents(
+      fq.quote.subtotal,
+      deliveryFeeCents,
+      fq.quote.service_fee_cents,
+      fq.quote.small_order_fee_cents,
+      fq.quote.sales_tax_cents,
+      effectiveTipCents,
+      promoDiscountCents,
+    )
+    const preAuthHoldCents = totalCents + fq.est_weight_buffer_cents
+    const restricted = body.items.some((i) => i.restricted === true) || fq.items.some((i) => i.is_alcoholic)
+    const totalItemCount = body.items.reduce((sum, i) => sum + i.quantity, 0)
+    const quoteMoney = {
+      subtotalCents: fq.quote.subtotal,
+      deliveryFeeCents,
+      serviceFeeCents: fq.quote.service_fee_cents,
+      smallOrderFeeCents: fq.quote.small_order_fee_cents,
+      taxCents: fq.quote.sales_tax_cents,
+      tipCents: effectiveTipCents,
+      promoDiscountCents,
+      estWeightBufferCents: fq.est_weight_buffer_cents,
+    }
+    const quoteHash = computeQuoteHash({
+      orderId,
+      storeId: fq.store_id || body.storeId,
+      fulfillmentMode: body.fulfillmentMode,
+      ...quoteMoney,
+      totalCents,
+      ...(body.scheduledId === undefined ? {} : { scheduledSlotId: body.scheduledId }),
+      items: fq.items.map((item) => ({
+        productId: item.product_id,
+        quantity: item.quantity,
+        unitPriceCents: item.base_price,
+      })),
+    })
+
+    const fresh = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    const depsLayer = Layer.mergeAll(replayGroceryMerchantLayer(), platformLive())
+    provide Layer.provideMerge(groceryLive(fresh), depsLayer) {
+      const grocery = try GroceryService
+      return effect {
+        let state = fresh
+        const by = prepared.by
+        if (!state.storesSetUp.includes(body.kind)) {
+          state = try grocery.setUpStore(body.kind, by)
+        }
+        const existing = state.orders.find((o) => o.id === orderId)
+        if (existing === undefined) {
+          state = try grocery.buildReviewableCart({
+            id: orderId,
+            kind: body.kind,
+            channel,
+            storeId: fq.store_id || body.storeId,
+            fulfillmentMode: body.fulfillmentMode,
+            itemCount: totalItemCount,
+            totalCents,
+            totalKnown: true,
+            restricted,
+            deliveryNote: dropoffNotes,
+            dropoffPreference,
+            clinicalNote: "",
+            by,
+          })
+        } else {
+          state = try grocery.changeCart({
+            id: orderId,
+            itemCount: totalItemCount,
+            totalCents,
+            restricted,
+            by,
+          })
+        }
+        const quoteExpiresAt = state.clock + 10
+        const windowStartMin = state.clock + fq.quote.delivery_time_min
+        const windowEndMin = Math.max(windowStartMin, state.clock + fq.quote.delivery_time_max)
+        state = try grocery.quoteGroceryCart({
+          id: orderId,
+          fulfillmentMode: body.fulfillmentMode,
+          ...quoteMoney,
+          minimumMet: true,
+          quoteHash,
+          quoteExpiresAt,
+          scheduledSlotId: body.scheduledId ?? "",
+          windowStartMin,
+          windowEndMin,
+          by,
+        })
+        const quoteSummary = {
+          ...quoteMoney,
+          totalCents,
+          preAuthHoldCents,
+          minimumOrderCents: 0,
+          minimumMet: true,
+          deliveryTimeMin: fq.quote.delivery_time_min,
+          deliveryTimeMax: fq.quote.delivery_time_max,
+          scheduledSlots: [] as readonly unknown[],
+          items: fq.items,
+        }
+        try upsertMealMeOrderLink(tx, {
+          mealmeOrderId: quoted.order_id,
+          householdId: caller.householdId,
+          orderId,
+          storeId: fq.store_id || body.storeId,
+          storeName: fq.store || body.storeName,
+          menuId: body.menuId ?? "",
+          quoteHash,
+          paymentMethodId: paymentMethodId ?? "",
+          quoteJson: quoteSummary,
+        })
+        const auditSeq = try persistAndAuditGrocery(tx, caller, "concierge.grocery.quote", state)
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          state,
+          glance: deliveryGlance(state),
+          orderId,
+          mealmeOrderId: quoted.order_id,
+          quoteHash,
+          quoteExpiresAt,
+          quote: quoteSummary,
+          auditSeq,
+        })
+      } catch effect (err) => {
+        const denied = try denyGroceryError(tx, caller.householdId, "quote", err)
+        if (denied !== undefined) return denied
+        throw err
+      }
+    }
+  })
+}
+
+effect function handleTwoPhaseMealMeSubmit(
+  mode: "submitMealMeOrder" | "approveMealMeOrder",
+  body: {
+    readonly id: string
+    readonly rev: number
+    readonly expectedQuoteHash: string
+    readonly idempotencyKey: string
+    readonly mealmeOrderId?: string
+  },
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const phase1 = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const by = grocerySender(caller)
+    if (by === undefined) return try denyGroceryRoleResponse(tx, caller.householdId, mode)
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    const link = try loadMealMeOrderLinkByOrderId(tx, caller.householdId, body.id)
+    const { accessCodeSealed } = try loadDeliveryPreferences(tx, caller.householdId)
+    const depsLayer = Layer.mergeAll(replayGroceryMerchantLayer(), platformLive())
+    provide Layer.provideMerge(groceryLive(current), depsLayer) {
+      const grocery = try GroceryService
+      return effect {
+        const locked = mode === "submitMealMeOrder"
+          ? try grocery.submitMealMeOrder({
+              id: body.id,
+              expectedRevision: body.rev,
+              expectedQuoteHash: body.expectedQuoteHash,
+              idempotencyKey: body.idempotencyKey,
+              householdId: caller.householdId,
+              by,
+            })
+          : try grocery.approveMealMeOrder({
+              id: body.id,
+              rev: body.rev,
+              expectedQuoteHash: body.expectedQuoteHash,
+              idempotencyKey: body.idempotencyKey,
+              householdId: caller.householdId,
+              by,
+            })
+        const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${mode}.locked`, locked.state)
+        const order = locked.state.orders.find((o) => o.id === body.id)
+        const mealmeOrderId = body.mealmeOrderId ?? (order?.mealmeOrderId || link?.mealmeOrderId || undefined)
+        return {
+          kind: "locked" as const,
+          caller,
+          lockedState: locked.state,
+          idempotencyKey: locked.idempotencyKey,
+          mealmeOrderId,
+          accessCodeSealed,
+          auditSeq,
+          windowEndMin: order?.windowEndMin ?? 0,
+        }
+      } catch effect (err) => {
+        const denied = try denyGroceryError(tx, caller.householdId, mode, err)
+        if (denied !== undefined) return { kind: "responded" as const, response: denied }
+        throw err
+      }
+    }
+  })
+
+  if (phase1.kind === "responded") return phase1.response
+  if (phase1.mealmeOrderId === undefined) {
+    return enclaveJson(202, {
+      householdId: phase1.caller.householdId,
+      vertical: "grocery",
+      action: mode,
+      outcome: "submitting",
+      idempotencyKey: phase1.idempotencyKey,
+      state: phase1.lockedState,
+      glance: deliveryGlance(phase1.lockedState),
+      auditSeq: phase1.auditSeq,
+    })
+  }
+
+  const targetMealMeOrderId = phase1.mealmeOrderId
+  const unsealedCode = unsealZoneOneAccessCode(
+    phase1.caller.householdId,
+    phase1.accessCodeSealed,
+    accessCodeKeyMaterial(env),
+  )
+  const brandedAccessCode = sealDeliveryAccessCode(unsealedCode)
+
+  const phase2 = try captureExternalOutcome(effect {
+    provide groceryProvidersLayer(env, deps) {
+      const mealme = try MealMeProvider
+      return try mealme.finalizeOrder({
+        orderId: targetMealMeOrderId,
+        idempotencyKey: phase1.idempotencyKey,
+        accessCode: brandedAccessCode,
+      })
+    }
+  })
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const fresh = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    const depsLayer = Layer.mergeAll(replayGroceryMerchantLayer(), platformLive())
+    provide Layer.provideMerge(groceryLive(fresh), depsLayer) {
+      const grocery = try GroceryService
+      if (phase2.ok) {
+        const placed = phase2.value
+        const receiptRef = `mm-rcpt-${placed.order_id}`
+        const trackingUrl = placed.tracking_link ?? ""
+        const windowEnd = phase1.windowEndMin > fresh.clock ? phase1.windowEndMin : fresh.clock + 60
+        const confirmed = try grocery.confirmGroceryOrder(body.id, receiptRef, windowEnd, placed.order_id, trackingUrl)
+        const existingLink = try loadMealMeOrderLinkByOrderId(tx, caller.householdId, body.id)
+        try upsertMealMeOrderLink(tx, {
+          mealmeOrderId: placed.order_id,
+          householdId: caller.householdId,
+          orderId: body.id,
+          storeId: existingLink?.storeId ?? placed.final_quote.store_id,
+          storeName: existingLink?.storeName ?? placed.final_quote.store,
+          menuId: existingLink?.menuId ?? "",
+          quoteHash: body.expectedQuoteHash,
+          paymentMethodId: existingLink?.paymentMethodId ?? "",
+          quoteJson: existingLink?.quoteJson ?? {},
+        })
+        const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${mode}.confirmed`, confirmed)
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          vertical: "grocery",
+          action: mode,
+          outcome: "placed",
+          idempotencyKey: phase1.idempotencyKey,
+          mealmeOrderId: placed.order_id,
+          receiptRef,
+          trackingUrl,
+          state: confirmed,
+          glance: deliveryGlance(confirmed),
+          auditSeq,
+        })
+      }
+
+      const err = phase2.error
+      if (err instanceof MealMeUncertainOutcomeError || err instanceof MealMeRateLimitError) {
+        const uncertain = try grocery.markOrderUncertain(body.id)
+        const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${mode}.uncertain`, uncertain)
+        return enclaveJson(202, {
+          householdId: caller.householdId,
+          vertical: "grocery",
+          action: mode,
+          outcome: "uncertain",
+          idempotencyKey: phase1.idempotencyKey,
+          errorReason: err.reason,
+          state: uncertain,
+          glance: deliveryGlance(uncertain),
+          auditSeq,
+        })
+      }
+
+      const problem =
+        err instanceof MealMeValidationError && (err.status === 402 || err.code === "payment_declined")
+          ? ("PaymentDeclined" as const)
+          : ("StoreRejected" as const)
+      const failed = try grocery.failGrocerySubmission(body.id, problem)
+      const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${mode}.failed`, failed)
+      if (err instanceof MealMeQuoteDriftedError) {
+        return enclaveJson(409, {
+          householdId: caller.householdId,
+          vertical: "grocery",
+          action: mode,
+          outcome: "failed",
+          ...quoteDriftedFields(err),
+          state: failed,
+          glance: deliveryGlance(failed),
+          auditSeq,
+        })
+      }
+      const status = isMealMeError(err) ? mealMeErrorStatus(err) : 422
+      return enclaveJson(status, {
+        householdId: caller.householdId,
+        vertical: "grocery",
+        action: mode,
+        outcome: "failed",
+        error: "mealme_submission_failed",
+        problem,
+        reason: err instanceof Error ? err.message : String(err),
+        state: failed,
+        glance: deliveryGlance(failed),
+        auditSeq,
+      })
+    }
+  })
+}
+
+effect function commitExternalGroceryState(
+  db: EnclaveDbClient,
+  account: string,
+  action: string,
+  snapshotJson: string,
+  external:
+    | { readonly ok: true; readonly value: { readonly state: Deliveries; readonly extra: Readonly<Record<string, unknown>> } }
+    | { readonly ok: false; readonly error: unknown },
+) {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (!external.ok) {
+      const denied = try denyGroceryError(tx, caller.householdId, action, external.error)
+      if (denied !== undefined) return denied
+      throw external.error
+    }
+    const fresh = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    if (JSON.stringify(fresh) !== snapshotJson) {
+      return try denyGroceryStateConflict(tx, caller.householdId, action)
+    }
+    const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${action}`, external.value.state)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      vertical: "grocery",
+      action,
+      ...external.value.extra,
+      state: external.value.state,
+      glance: deliveryGlance(external.value.state),
+      auditSeq,
+    })
+  })
+}
+
+effect function handleReconcileUncertainPost(
+  body: { readonly id: string; readonly mealmeOrderId?: string },
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      return try denyGroceryRoleResponse(tx, caller.householdId, "reconcileUncertainOrder")
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    const link = try loadMealMeOrderLinkByOrderId(tx, caller.householdId, body.id)
+    return { kind: "run" as const, caller, current, link, snapshotJson: JSON.stringify(current) }
+  })
+  if (prepared.kind === "responded") return prepared.response
+
+  const order = prepared.current.orders.find((o) => o.id === body.id)
+  const mealmeOrderId = body.mealmeOrderId ?? (order?.mealmeOrderId || prepared.link?.mealmeOrderId || undefined)
+
+  const external = try captureExternalOutcome(effect {
+    const depsLayer = Layer.mergeAll(groceryProvidersLayer(env, deps), platformLive())
+    provide Layer.provideMerge(groceryLive(prepared.current), depsLayer) {
+      const grocery = try GroceryService
+      const reconciled = try grocery.reconcileUncertainOrder({
+        id: body.id,
+        ...(mealmeOrderId === undefined ? {} : { mealmeOrderId }),
+        customerOrderId: body.id,
+      })
+      return {
+        state: reconciled.state,
+        extra: {
+          resolution: reconciled.resolution,
+          ...(reconciled.mealmeOrder === undefined ? {} : { mealmeOrder: reconciled.mealmeOrder }),
+        },
+      }
+    }
+  })
+
+  return try commitExternalGroceryState(db, account, "reconcileUncertainOrder", prepared.snapshotJson, external)
+}
+
+effect function handleExternalGroceryMutation(
+  body:
+    | { readonly action: "resolveSubstitution"; readonly orderId: string; readonly subId: string; readonly resolution: "SubApproved" | "SubPickedBackup" | "SubRefunded"; readonly replacementProductId?: string }
+    | { readonly action: "reportOrderIssue"; readonly id: string; readonly missingItems: number; readonly note?: string }
+    | { readonly action: "cancelGroceryOrder"; readonly id: string; readonly reason?: string },
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const orderId = body.action === "resolveSubstitution" ? body.orderId : body.id
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const by = grocerySender(caller)
+    if (by === undefined) return try denyGroceryRoleResponse(tx, caller.householdId, body.action)
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    const link = try loadMealMeOrderLinkByOrderId(tx, caller.householdId, orderId)
+    return { kind: "run" as const, caller, by, current, link, snapshotJson: JSON.stringify(current) }
+  })
+  if (prepared.kind === "responded") return prepared.response
+
+  const order = prepared.current.orders.find((o) => o.id === orderId)
+  const linkedMealMeId = order !== undefined && isMealMeChannel(order.channel)
+    ? (order.mealmeOrderId || prepared.link?.mealmeOrderId || undefined)
+    : undefined
+
+  const external = try captureExternalOutcome(effect {
+    const depsLayer = Layer.mergeAll(groceryProvidersLayer(env, deps), platformLive())
+    provide Layer.provideMerge(groceryLive(prepared.current), depsLayer) {
+      const grocery = try GroceryService
+      if (body.action === "resolveSubstitution") {
+        const res = try grocery.resolveSubstitution({
+          orderId: body.orderId,
+          subId: body.subId,
+          resolution: body.resolution,
+          ...(linkedMealMeId === undefined ? {} : { mealmeOrderId: linkedMealMeId }),
+          ...(body.replacementProductId === undefined ? {} : { replacementProductId: body.replacementProductId }),
+          by: prepared.by,
+        })
+        return { state: res.state, extra: res.providerResponse === undefined ? {} : { providerResponse: res.providerResponse } }
+      }
+      if (body.action === "reportOrderIssue") {
+        const res = try grocery.reportOrderIssue({
+          id: body.id,
+          missingItems: body.missingItems,
+          ...(linkedMealMeId === undefined
+            ? {}
+            : {
+                mealmeOrderId: linkedMealMeId,
+                userId: mealMeUserIdForHousehold(prepared.caller.householdId),
+                message: (body.note?.trim() || `Reported ${String(body.missingItems)} missing item(s)`),
+              }),
+          by: prepared.by,
+        })
+        return { state: res.state, extra: res.supportChat === undefined ? {} : { supportChat: res.supportChat } }
+      }
+      const next = try grocery.cancelGroceryOrder({
+        id: body.id,
+        ...(linkedMealMeId === undefined ? {} : { mealmeOrderId: linkedMealMeId }),
+        ...(body.reason === undefined ? {} : { reason: body.reason }),
+        by: prepared.by,
+      })
+      return { state: next, extra: {} }
+    }
+  })
+
+  return try commitExternalGroceryState(db, account, body.action, prepared.snapshotJson, external)
+}
+
+effect function handleLegacySubmitGroceryCart(
+  body: {
+    readonly action: "submitGroceryCart"
+    readonly id: string
+    readonly deliveryAddress?: string
+    readonly itemSkus?: readonly string[]
+  },
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const by = grocerySender(caller)
+    if (by === undefined) return try denyGroceryRoleResponse(tx, caller.householdId, "submitGroceryCart")
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    return { kind: "run" as const, caller, by, current, snapshotJson: JSON.stringify(current) }
+  })
+  if (prepared.kind === "responded") return prepared.response
+
+  const deliveryAddress = body.deliveryAddress
+  const itemSkus = body.itemSkus
+  const externalOutcome = try captureExternalOutcome(effect {
+    const depsLayer = Layer.mergeAll(groceryProvidersLayer(env, deps), platformLive())
+    provide Layer.provideMerge(groceryLive(prepared.current), depsLayer) {
+      const grocery = try GroceryService
+      const submitted = try grocery.submitGroceryCart({
+        id: body.id,
+        householdId: prepared.caller.householdId,
+        ...(deliveryAddress === undefined ? {} : { deliveryAddress }),
+        ...(itemSkus === undefined ? {} : { itemSkus }),
+        by: prepared.by,
+      })
+      return submitted.receipt
+    }
+  })
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (!externalOutcome.ok) {
+      const denied = try denyGroceryError(tx, caller.householdId, "submitGroceryCart", externalOutcome.error)
+      if (denied !== undefined) return denied
+      throw externalOutcome.error
+    }
+    const fresh = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    if (JSON.stringify(fresh) !== prepared.snapshotJson) {
+      return try denyGroceryStateConflict(tx, caller.householdId, "submitGroceryCart")
+    }
+    const replayDeps = Layer.mergeAll(replayGroceryMerchantLayer(externalOutcome.value), platformLive())
+    provide Layer.provideMerge(groceryLive(fresh), replayDeps) {
+      const grocery = try GroceryService
+      return effect {
+        const submitted = try grocery.submitGroceryCart({
+          id: body.id,
+          householdId: caller.householdId,
+          ...(deliveryAddress === undefined ? {} : { deliveryAddress }),
+          ...(itemSkus === undefined ? {} : { itemSkus }),
+          by: prepared.by,
+        })
+        const auditSeq = try persistAndAuditGrocery(tx, caller, "concierge.grocery.submitGroceryCart", submitted.state)
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          vertical: "grocery",
+          action: "submitGroceryCart",
+          glance: deliveryGlance(submitted.state),
+          state: submitted.state,
+          result: { receipt: submitted.receipt },
+          auditSeq,
+        })
+      } catch effect (err) => {
+        const denied = try denyGroceryError(tx, caller.householdId, "submitGroceryCart", err)
+        if (denied !== undefined) return denied
+        throw err
+      }
+    }
+  })
+}
+
+export effect function handleConciergeGroceryPost(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodeConciergeGroceryBody)
+  const trustedSystem = hasTrustedSystemActor(request, env)
+
+  if (body.action === "submitMealMeOrder" || body.action === "approveMealMeOrder") {
+    return try handleTwoPhaseMealMeSubmit(body.action, body, env, db, account, deps)
+  }
+
+  if (body.action === "reconcileUncertainOrder") {
+    return try handleReconcileUncertainPost(body, env, db, account, deps)
+  }
+
+  if (body.action === "resolveSubstitution" || body.action === "reportOrderIssue" || body.action === "cancelGroceryOrder") {
+    return try handleExternalGroceryMutation(body, env, db, account, deps)
+  }
+
+  if (body.action === "submitGroceryCart") {
+    return try handleLegacySubmitGroceryCart(body, env, db, account, deps)
+  }
+
+  const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (GROCERY_OBSERVER_ACTIONS.has(body.action) && !trustedSystem) {
+      const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.role_denied`, body.action, "MerchantObserver")
+      return { kind: "responded" as const, response }
+    }
+    if (GROCERY_AGENT_ACTIONS.has(body.action) && caller.actorRole !== "ConciergeAgent" && !trustedSystem) {
+      const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.role_denied`, body.action, "GroceryAgent")
+      return { kind: "responded" as const, response }
+    }
+    const by = grocerySender(caller)
+    if (by === undefined && !trustedSystem) {
+      return try denyGroceryRoleResponse(tx, caller.householdId, body.action)
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
+    const depsLayer = Layer.mergeAll(replayGroceryMerchantLayer(), platformLive())
+    provide Layer.provideMerge(groceryLive(current), depsLayer) {
+      const grocery = try GroceryService
+      return effect {
+        const actor = by ?? grocerySender({ ...caller, actorRole: "ConciergeAgent" })
+        if (actor === undefined) {
+          const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.role_denied`, body.action, "GroceryAgent")
+          return { kind: "responded" as const, response }
+        }
+        const next = match (body) {
+          when { action: "setUpStore", let kind }: try grocery.setUpStore(kind, actor);
+          when { action: "configureGroceryPolicy", let spendCapCents, let askEveryTime, let policy }:
+            try grocery.configureGroceryPolicy({ spendCapCents, askEveryTime, policy, by: actor });
+          when { action: "setSubstitutionPolicy", let policy }:
+            try grocery.setSubstitutionPolicy(policy, actor);
+          when { action: "setStaple", let stapleName, let everyDays }:
+            try grocery.setStaple(stapleName, everyDays, actor);
+          when {
+            action: "configureStandingOrder",
+            let planId,
+            let kind,
+            let storeId,
+            let cadenceDays,
+            let preferredWindowStartMin,
+            let planEnabled,
+          }:
+            try grocery.configureStandingOrder({
+              planId,
+              kind,
+              storeId,
+              cadenceDays,
+              preferredWindowStartMin,
+              planEnabled,
+              by: actor,
+            });
+          when {
+            action: "buildReviewableCart",
+            let id,
+            let kind,
+            let channel,
+            let itemCount,
+            let totalCents,
+            let totalKnown,
+            let restricted,
+            let deliveryNote,
+          }:
+            try grocery.buildReviewableCart({
+              id,
+              kind,
+              channel,
+              ...("storeId" in body && body.storeId !== undefined ? { storeId: body.storeId } : {}),
+              ...("fulfillmentMode" in body && body.fulfillmentMode !== undefined ? { fulfillmentMode: body.fulfillmentMode } : {}),
+              itemCount,
+              totalCents,
+              totalKnown,
+              restricted,
+              deliveryNote,
+              ...optionalCartMeta(body),
+              by: actor,
+            });
+          when {
+            action: "triggerStandingOrder",
+            let planId,
+            let orderId,
+            let kind,
+            let storeId,
+            let channel,
+            let itemCount,
+            let estTotalCents,
+            let deliveryNote,
+          }:
+            try grocery.triggerStandingOrder({
+              planId,
+              orderId,
+              kind,
+              storeId,
+              channel,
+              itemCount,
+              estTotalCents,
+              deliveryNote,
+              ...optionalCartMeta(body),
+              by: actor,
+            });
+          when { action: "changeCart", let id, let itemCount, let totalCents, let restricted }:
+            try grocery.changeCart({ id, itemCount, totalCents, restricted, by: actor });
+          when {
+            action: "quoteGroceryCart",
+            let id,
+            let fulfillmentMode,
+            let subtotalCents,
+            let deliveryFeeCents,
+            let serviceFeeCents,
+            let smallOrderFeeCents,
+            let taxCents,
+            let tipCents,
+            let promoDiscountCents,
+            let estWeightBufferCents,
+            let minimumMet,
+            let quoteExpiresAt,
+          }:
+            try grocery.quoteGroceryCart({
+              id,
+              fulfillmentMode,
+              subtotalCents,
+              deliveryFeeCents,
+              serviceFeeCents,
+              smallOrderFeeCents,
+              taxCents,
+              tipCents,
+              promoDiscountCents,
+              estWeightBufferCents,
+              minimumMet,
+              ...("quoteHash" in body && body.quoteHash !== undefined ? { quoteHash: body.quoteHash } : {}),
+              quoteExpiresAt,
+              ...("scheduledSlotId" in body && body.scheduledSlotId !== undefined ? { scheduledSlotId: body.scheduledSlotId } : {}),
+              ...("windowStartMin" in body && body.windowStartMin !== undefined ? { windowStartMin: body.windowStartMin } : {}),
+              ...("windowEndMin" in body && body.windowEndMin !== undefined ? { windowEndMin: body.windowEndMin } : {}),
+              by: actor,
+            });
+          when { action: "requestCoSign", let id }: try grocery.requestCoSign(id, actor);
+          when { action: "approveGroceryCart", let id, let rev }: try grocery.approveGroceryCart(id, rev, actor);
+          when { action: "declineGroceryCart", let id }: try grocery.declineGroceryCart(id, actor);
+          when { action: "markOrderUncertain", let id }: try grocery.markOrderUncertain(id);
+          when { action: "failGrocerySubmission", let id, let reason }: try grocery.failGrocerySubmission(id, reason);
+          when { action: "confirmGroceryOrder", let id, let receiptRef, let windowEnd }:
+            try grocery.confirmGroceryOrder(
+              id,
+              receiptRef,
+              windowEnd,
+              ("mealmeOrderId" in body ? body.mealmeOrderId : undefined) ?? "",
+              ("trackingUrl" in body ? body.trackingUrl : undefined) ?? "",
+            );
+          when { action: "observeStoreAccepted", let id, let courierEtaMin }:
+            try grocery.observeStoreAccepted(id, courierEtaMin);
+          when { action: "observeShopping", let id, let courierEtaMin }:
+            try grocery.observeShopping(id, courierEtaMin);
+          when {
+            action: "recordSubstitutionRequest",
+            let orderId,
+            let subId,
+            let originalItem,
+            let replacementItem,
+            let priceDeltaCents,
+            let expiresAt,
+          }:
+            try grocery.recordSubstitutionRequest({
+              orderId,
+              subId,
+              originalItem,
+              replacementItem,
+              priceDeltaCents,
+              expiresAt,
+            });
+          when { action: "observeOnTheWay", let id }:
+            try grocery.observeOnTheWay(
+              id,
+              ("courierEtaMin" in body ? body.courierEtaMin : undefined) ?? 0,
+              ("trackingUrl" in body ? body.trackingUrl : undefined) ?? "",
+            );
+          when { action: "observeDelivered", let id, let missingItems }:
+            try grocery.observeDelivered(
+              id,
+              missingItems,
+              ("finalTotalCents" in body ? body.finalTotalCents : undefined) ?? 0,
+            );
+          when { action: "markUnobserved", let id }: try grocery.markUnobserved(id);
+          when { action: "answerDidItCome", let id, let answer }: try grocery.answerDidItCome(id, answer, actor);
+          when { action: "recordOrderRefund", let id, let refundCents }: try grocery.recordOrderRefund(id, refundCents);
+          when { action: "settleProblem", let id }: try grocery.settleProblem(id, actor);
+          when { action: "observeOrderCancelled", let id }: try grocery.observeOrderCancelled(id);
+          when { action: "advanceDeliveryClock", let minutes }: try grocery.advanceDeliveryClock(minutes);
+        }
+        const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${body.action}`, next)
+        const coSignTokens = body.action === "requestCoSign"
+          ? (try loadPushTokens(tx, caller.householdId)).filter((t) => t.memberId !== caller.memberId)
+          : []
+        return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
+      } catch effect (err) => {
+        const denied = try denyGroceryError(tx, caller.householdId, body.action, err)
+        if (denied !== undefined) return { kind: "responded" as const, response: denied }
+        throw err
+      }
+    }
+  })
+
+  if (committed.kind === "responded") return committed.response
+  const pushDispatched = try dispatchGroceryPushes(
+    env,
+    deps,
+    committed.coSignTokens,
+    `grocery-cosign-${committed.householdId}-${String(committed.auditSeq)}`,
+    "caregiver_cosign_requested",
+  )
+  return enclaveJson(200, {
+    householdId: committed.householdId,
+    vertical: "grocery",
+    action: body.action,
+    glance: deliveryGlance(committed.next),
+    state: committed.next,
+    auditSeq: committed.auditSeq,
+    ...(pushDispatched === undefined ? {} : { pushDispatched }),
+  })
+}
+
+effect function applyAuthoritativeMealMeOrder(
+  grocery: GroceryService.Shape,
+  orderId: string,
+  eventName: string,
+  accountOrder: MealMeAccountOrder,
+  currentState: Deliveries,
+): Deliveries!GroceryRejected {
+  let state = currentState
+  let order: DeliveryOrder | undefined = state.orders.find((o) => o.id === orderId)
+  if (order === undefined) return state
+
+  if ((order.phase === "Submitting" || order.phase === "Uncertain") && accountOrder.status !== "unplaced") {
+    const receiptRef = accountOrder.receipt_url ?? `mm-rcpt-${accountOrder.order_id}`
+    const windowEnd = order.windowEndMin > state.clock ? order.windowEndMin : state.clock + 60
+    state = try grocery.confirmGroceryOrder(orderId, receiptRef, windowEnd, accountOrder.order_id, accountOrder.tracking_link)
+    order = state.orders.find((o) => o.id === orderId)
+    if (order === undefined) return state
+  }
+
+  const etaMin = Math.max(0, accountOrder.final_quote.quote.delivery_time_min)
+
+  if (accountOrder.status === "canceled" || eventName === "order_canceled") {
+    if (
+      order.phase === "Placed" ||
+      order.phase === "StoreAccepted" ||
+      order.phase === "Shopping" ||
+      order.phase === "SubstitutionPending" ||
+      order.phase === "OnTheWay"
+    ) {
+      state = try grocery.observeOrderCancelled(orderId)
+    }
+    return state
+  }
+
+  if (eventName === "substitution_requested" && accountOrder.pending_substitution !== null) {
+    const sub = accountOrder.pending_substitution
+    if (order.phase === "Placed") {
+      state = try grocery.observeShopping(orderId, etaMin)
+      order = state.orders.find((o) => o.id === orderId)
+    }
+    if (
+      order !== undefined &&
+      (order.phase === "StoreAccepted" || order.phase === "Shopping") &&
+      !state.substitutions.some((s) => s.subId === sub.substitution_id)
+    ) {
+      state = try grocery.recordSubstitutionRequest({
+        orderId,
+        subId: sub.substitution_id,
+        originalItem: sub.original_name,
+        replacementItem: sub.replacement_name,
+        priceDeltaCents: sub.price_delta_cents,
+        expiresAt: state.clock + 15,
+      })
+    }
+    return state
+  }
+
+  if (accountOrder.status === "completed") {
+    if (
+      order.phase === "Placed" ||
+      order.phase === "StoreAccepted" ||
+      order.phase === "Shopping" ||
+      order.phase === "OnTheWay" ||
+      order.phase === "Unobserved"
+    ) {
+      state = try grocery.observeDelivered(orderId, 0, accountOrder.total_with_tip)
+      order = state.orders.find((o) => o.id === orderId)
+    }
+  } else if (
+    accountOrder.stage === "driver_assigned" ||
+    accountOrder.stage === "delivery_3_minutes_away" ||
+    accountOrder.stage === "driver_arrived" ||
+    accountOrder.stage === "pickup_ready"
+  ) {
+    if (order.phase === "Placed" || order.phase === "StoreAccepted" || order.phase === "Shopping") {
+      state = try grocery.observeOnTheWay(orderId, etaMin, accountOrder.tracking_link)
+      order = state.orders.find((o) => o.id === orderId)
+    }
+  } else if (accountOrder.stage === "shopping") {
+    if (order.phase === "Placed" || order.phase === "StoreAccepted") {
+      state = try grocery.observeShopping(orderId, etaMin)
+      order = state.orders.find((o) => o.id === orderId)
+    }
+  } else if (accountOrder.stage === "store_confirmed" || eventName === "order_accepted" || eventName === "store_confirmed") {
+    if (order.phase === "Placed") {
+      state = try grocery.observeStoreAccepted(orderId, etaMin)
+      order = state.orders.find((o) => o.id === orderId)
+    }
+  }
+
+  if (accountOrder.refunded_amount > 0 && order !== undefined) {
+    const delta = accountOrder.refunded_amount - order.refundedCents
+    const cap = order.finalTotalCents > 0 ? order.finalTotalCents : order.totalCents
+    if (
+      delta > 0 &&
+      order.refundedCents + delta <= cap &&
+      (order.phase === "Delivered" || order.phase === "Problem" || order.phase === "Settled")
+    ) {
+      state = try grocery.recordOrderRefund(orderId, delta)
+    }
+  }
+
+  return state
+}
+
+export effect function handleMealMeGroceryWebhook(
+  request: Request,
+  url: URL,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  deps: EnclaveDependencies,
+) {
+  const configuredSecret = parseMealMeWebhookSecret(env.MEALME_WEBHOOK_SECRET)
+  const signatureHeader = request.headers.get("x-mealme-signature")?.trim() ?? ""
+  const { value: rawBody, rawText } = try readJsonRawWithText(request)
+  if (configuredSecret === undefined || !verifyMealMeWebhookSignature(configuredSecret, rawText, signatureHeader)) {
+    return enclaveJson(401, { error: "mealme_webhook_authentication_required" })
+  }
+  const decoded = decodeMealMeWebhookBody(rawBody)
+  if (Option.isNone(decoded)) {
+    throw new InvalidRequestBody({ detail: "invalid_mealme_webhook_payload" })
+  }
+  const payload = decoded.value
+  const mappedTarget = try lookupMealMeWebhookTarget(db, payload.order_id)
+  const headerHousehold = request.headers.get("x-grace-household-id")?.trim() ?? ""
+  const queryHousehold = url.searchParams.get("householdId")?.trim() ?? ""
+  const householdId = mappedTarget?.householdId ?? (headerHousehold || queryHousehold || payload.household_id?.trim() || "")
+  if (householdId.length === 0) {
+    return enclaveJson(404, { error: "mealme_order_not_found", mealmeOrderId: payload.order_id })
+  }
+
+  const dedupeKey = `${payload.order_id}:${payload.event}:${payload.refund_amount !== undefined ? String(payload.refund_amount) : ""}`
+
+  const authoritative = try captureExternalOutcome(effect {
+    provide groceryProvidersLayer(env, deps) {
+      const mealme = try MealMeProvider
+      const fetched = try mealme.getAccountOrders({ orderId: payload.order_id })
+      return fetched.orders[0]
+    }
+  })
+
+  if (!authoritative.ok) {
+    return enclaveJson(502, {
+      error: "mealme_authoritative_fetch_failed",
+      mealmeOrderId: payload.order_id,
+    })
+  }
+  const accountOrder = authoritative.value
+  if (accountOrder === undefined) {
+    return enclaveJson(404, { error: "mealme_order_not_found_upstream", mealmeOrderId: payload.order_id })
+  }
+
+  const committed = try withCarrierHouseholdTransaction(db, householdId, (tx) => effect {
+    const isNew = try recordMealMeWebhookEventIfNew(tx, householdId, dedupeKey, payload.order_id, payload.event)
+    const current = try loadConciergeVerticalState(tx, householdId, "grocery", groceryInitial, decodeGroceryState)
+    if (!isNew) {
+      return {
+        duplicate: true as const,
+        orderId: mappedTarget?.orderId ?? payload.customer_order_id ?? payload.order_id,
+        state: current,
+        auditSeq: undefined,
+        pushTokens: [] as ReadonlyArray<{ readonly platform: "apns" | "apns_voip" | "fcm"; readonly token: string }>,
+      }
+    }
+    const link = mappedTarget === undefined
+      ? try loadMealMeOrderLinkByMealMeId(tx, householdId, payload.order_id)
+      : undefined
+    const targetOrderId =
+      mappedTarget?.orderId ??
+      link?.orderId ??
+      accountOrder.customer_order_id ??
+      current.orders.find((o) => o.mealmeOrderId === payload.order_id)?.id ??
+      payload.customer_order_id ??
+      payload.order_id
+
+    const depsLayer = Layer.mergeAll(replayGroceryMerchantLayer(), platformLive())
+    provide Layer.provideMerge(groceryLive(current), depsLayer) {
+      const grocery = try GroceryService
+      const next = try applyAuthoritativeMealMeOrder(grocery, targetOrderId, payload.event, accountOrder, current)
+      try persistConciergeVerticalState(tx, householdId, "grocery", next)
+      const audit = try appendPersistedAudit(tx, householdId, {
+        category: "Phi",
+        resultKind: "AllowAudit",
+        actionCode: `concierge.grocery.webhook.${payload.event}`,
+        by: "AuditEnclaveService",
+      })
+      const shouldPush = payload.event === "substitution_requested" || MEALME_UPDATE_PUSH_EVENTS.has(payload.event)
+      const pushTokens = shouldPush ? try loadPushTokens(tx, householdId) : []
+      return {
+        duplicate: false as const,
+        orderId: targetOrderId,
+        state: next,
+        auditSeq: audit.record.seq,
+        pushTokens,
+      }
+    }
+  })
+
+  const pushCategory = payload.event === "substitution_requested"
+    ? "grocery_substitution_needed"
+    : MEALME_UPDATE_PUSH_EVENTS.has(payload.event)
+      ? "grocery_order_update"
+      : undefined
+
+  const pushDispatched = !committed.duplicate && pushCategory !== undefined && committed.auditSeq !== undefined
+    ? try dispatchGroceryPushes(
+        env,
+        deps,
+        committed.pushTokens,
+        `mealme-${householdId}-${String(committed.auditSeq)}`,
+        pushCategory,
+      )
+    : undefined
+
+  return enclaveJson(200, {
+    ok: true,
+    duplicate: committed.duplicate,
+    householdId,
+    orderId: committed.orderId,
+    mealmeOrderId: payload.order_id,
+    event: payload.event,
+    glance: deliveryGlance(committed.state),
+    state: committed.state,
+    ...(committed.auditSeq === undefined ? {} : { auditSeq: committed.auditSeq }),
+    ...(pushDispatched === undefined ? {} : { pushDispatched }),
+  })
+}
+
+export function sanitizeDeliveryPreferencesFromServices(
+  env: EnclaveEnv,
+  householdId: string,
+  data: Readonly<Record<string, unknown>>,
+): {
+  readonly sanitizedData: Readonly<Record<string, unknown>>
+  readonly prefsUpdate: {
+    readonly deliveryAddress?: string
+    readonly dropoffPreference?: string
+    readonly deliveryNote?: string
+    readonly preferredGroceryStoreId?: string
+    readonly preferredMealStoreId?: string
+    readonly latitude?: number
+    readonly longitude?: number
+    readonly accessCodeSealed?: string
+  }
+} {
+  const cleaned: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(data)) {
+    if (k === "accessCode") continue
+    cleaned[k] = v
+  }
+  const rawAccessCode = typeof data.accessCode === "string" ? data.accessCode.trim() : undefined
+  const accessCodeSealed = rawAccessCode !== undefined
+    ? sealZoneOneAccessCode(householdId, rawAccessCode, accessCodeKeyMaterial(env))
+    : undefined
+  const deliveryAddress = typeof data.deliveryAddress === "string" ? data.deliveryAddress.trim() : undefined
+  const dropoffPreference = typeof data.dropoffPreference === "string" ? data.dropoffPreference.trim() : undefined
+  const deliveryNote = typeof data.deliveryNote === "string" ? data.deliveryNote.trim() : undefined
+  const preferredGroceryStoreId = typeof data.preferredGroceryStoreId === "string" ? data.preferredGroceryStoreId.trim() : undefined
+  const preferredMealStoreId = typeof data.preferredMealStoreId === "string" ? data.preferredMealStoreId.trim() : undefined
+  const latitude = typeof data.latitude === "number" && Number.isFinite(data.latitude) ? data.latitude : undefined
+  const longitude = typeof data.longitude === "number" && Number.isFinite(data.longitude) ? data.longitude : undefined
+  return {
+    sanitizedData: cleaned,
+    prefsUpdate: {
+      ...(deliveryAddress === undefined ? {} : { deliveryAddress }),
+      ...(dropoffPreference === undefined ? {} : { dropoffPreference }),
+      ...(deliveryNote === undefined ? {} : { deliveryNote }),
+      ...(preferredGroceryStoreId === undefined ? {} : { preferredGroceryStoreId }),
+      ...(preferredMealStoreId === undefined ? {} : { preferredMealStoreId }),
+      ...(latitude === undefined ? {} : { latitude }),
+      ...(longitude === undefined ? {} : { longitude }),
+      ...(accessCodeSealed === undefined ? {} : { accessCodeSealed }),
+    },
+  }
+}

@@ -63,6 +63,10 @@ export const EnclaveEnvSchema = Schema.Struct({
   LYFT_HEALTHCARE_API_KEY: Schema.optionalKey(Schema.String),
   GROCERY_API_URL: Schema.optionalKey(Schema.String),
   GROCERY_API_KEY: Schema.optionalKey(Schema.String),
+  MEALME_API_URL: Schema.optionalKey(Schema.String),
+  MEALME_BASE_URL: Schema.optionalKey(Schema.String),
+  MEALME_API_KEY: Schema.optionalKey(Schema.String),
+  MEALME_WEBHOOK_SECRET: Schema.optionalKey(Schema.String),
   CHECKBOOK_API_URL: Schema.optionalKey(Schema.String),
   CHECKBOOK_API_KEY: Schema.optionalKey(Schema.String),
   PLAID_API_URL: Schema.optionalKey(Schema.String),
@@ -194,6 +198,7 @@ const ZoneTwoVendorSchema = Schema.Literals([
   "StripeVendor",
   "PlaidVendor",
   "InstacartVendor",
+  "MealMeVendor",
   "UberGuestVendor",
   "GooglePlacesVendor",
   "ApnsFcmVendor",
@@ -537,9 +542,14 @@ export const ConciergeRidesBodySchema = Schema.Union([
 ])
 
 const DeliveryKindSchema = Schema.Literals(["Groceries", "Meals"])
-const GroceryChannelSchema = Schema.Literals(["InstacartList", "KrogerCart", "MealSite"])
-const SubstitutionPolicySchema = Schema.Literals(["PickSimilar", "AskCaregiver", "SkipAndRefund"])
+const GroceryChannelSchema = Schema.Literals(["InstacartList", "KrogerCart", "MealSite", "MealMeGrocery", "MealMeMeals"])
+const FulfillmentModeSchema = Schema.Literals(["Delivery", "Pickup"])
+const SubstitutionPolicySchema = Schema.Literals(["PickSimilar", "AskMeFirst", "AskCaregiver", "SkipAndRefund"])
+const SubstitutionResolutionSchema = Schema.Literals(["SubApproved", "SubPickedBackup", "SubRefunded"])
+const OrderProblemSchema = Schema.Literals(["StoreRejected", "PaymentDeclined"])
 const ArrivalAnswerSchema = Schema.Literals(["AllCame", "NoneCame", "SomeMissing"])
+const StorePrioritySchema = Schema.Literals(["BestOverall", "LowestCost", "Fastest", "BestMatch"])
+const MealMeSortSchema = Schema.Literals(["relevance", "cheapest", "fastest", "rating", "distance"])
 
 export const ConciergeGroceryBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("setUpStore"), kind: DeliveryKindSchema }),
@@ -549,17 +559,44 @@ export const ConciergeGroceryBodySchema = Schema.Union([
     askEveryTime: Schema.Boolean,
     policy: SubstitutionPolicySchema,
   }),
+  Schema.Struct({ action: Schema.Literal("setSubstitutionPolicy"), policy: SubstitutionPolicySchema }),
   Schema.Struct({ action: Schema.Literal("setStaple"), stapleName: NonBlankText, everyDays: PositiveInt }),
+  Schema.Struct({
+    action: Schema.Literal("configureStandingOrder"),
+    planId: NonBlankText,
+    kind: DeliveryKindSchema,
+    storeId: NonBlankText,
+    cadenceDays: PositiveInt,
+    preferredWindowStartMin: NonNegativeInt,
+    planEnabled: Schema.Boolean,
+  }),
   Schema.Struct({
     action: Schema.Literal("buildReviewableCart"),
     id: NonBlankText,
     kind: DeliveryKindSchema,
     channel: GroceryChannelSchema,
+    storeId: Schema.optionalKey(NonBlankText),
+    fulfillmentMode: Schema.optionalKey(FulfillmentModeSchema),
     itemCount: PositiveInt,
     totalCents: NonNegativeInt,
     totalKnown: Schema.Boolean,
     restricted: Schema.Boolean,
     deliveryNote: NonBlankText,
+    dropoffPreference: Schema.optionalKey(NonBlankText),
+    clinicalNote: Schema.optionalKey(Schema.String),
+    accessCode: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("triggerStandingOrder"),
+    planId: NonBlankText,
+    orderId: NonBlankText,
+    kind: DeliveryKindSchema,
+    storeId: NonBlankText,
+    channel: GroceryChannelSchema,
+    itemCount: PositiveInt,
+    estTotalCents: NonNegativeInt,
+    deliveryNote: NonBlankText,
+    dropoffPreference: Schema.optionalKey(NonBlankText),
     clinicalNote: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
@@ -569,8 +606,35 @@ export const ConciergeGroceryBodySchema = Schema.Union([
     totalCents: NonNegativeInt,
     restricted: Schema.Boolean,
   }),
+  Schema.Struct({
+    action: Schema.Literal("quoteGroceryCart"),
+    id: NonBlankText,
+    fulfillmentMode: FulfillmentModeSchema,
+    subtotalCents: NonNegativeInt,
+    deliveryFeeCents: NonNegativeInt,
+    serviceFeeCents: NonNegativeInt,
+    smallOrderFeeCents: NonNegativeInt,
+    taxCents: NonNegativeInt,
+    tipCents: NonNegativeInt,
+    promoDiscountCents: NonNegativeInt,
+    estWeightBufferCents: NonNegativeInt,
+    minimumMet: Schema.Boolean,
+    quoteHash: Schema.optionalKey(NonBlankText),
+    quoteExpiresAt: NonNegativeInt,
+    scheduledSlotId: Schema.optionalKey(Schema.String),
+    windowStartMin: Schema.optionalKey(NonNegativeInt),
+    windowEndMin: Schema.optionalKey(NonNegativeInt),
+  }),
   Schema.Struct({ action: Schema.Literal("requestCoSign"), id: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("approveGroceryCart"), id: NonBlankText, rev: PositiveInt }),
+  Schema.Struct({
+    action: Schema.Literal("approveMealMeOrder"),
+    id: NonBlankText,
+    rev: PositiveInt,
+    expectedQuoteHash: NonBlankText,
+    idempotencyKey: NonBlankText,
+    mealmeOrderId: Schema.optionalKey(NonBlankText),
+  }),
   Schema.Struct({ action: Schema.Literal("declineGroceryCart"), id: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("submitGroceryCart"),
@@ -578,16 +642,196 @@ export const ConciergeGroceryBodySchema = Schema.Union([
     deliveryAddress: Schema.optionalKey(NonBlankText),
     itemSkus: Schema.optionalKey(Schema.Array(NonBlankText)),
   }),
-  Schema.Struct({ action: Schema.Literal("confirmGroceryOrder"), id: NonBlankText, receiptRef: NonBlankText, windowEnd: NonNegativeInt }),
-  Schema.Struct({ action: Schema.Literal("observeOnTheWay"), id: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("observeDelivered"), id: NonBlankText, missingItems: NonNegativeInt }),
+  Schema.Struct({
+    action: Schema.Literal("submitMealMeOrder"),
+    id: NonBlankText,
+    rev: PositiveInt,
+    expectedQuoteHash: NonBlankText,
+    idempotencyKey: NonBlankText,
+    mealmeOrderId: Schema.optionalKey(NonBlankText),
+  }),
+  Schema.Struct({ action: Schema.Literal("markOrderUncertain"), id: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("failGrocerySubmission"), id: NonBlankText, reason: OrderProblemSchema }),
+  Schema.Struct({
+    action: Schema.Literal("reconcileUncertainOrder"),
+    id: NonBlankText,
+    mealmeOrderId: Schema.optionalKey(NonBlankText),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("confirmGroceryOrder"),
+    id: NonBlankText,
+    receiptRef: NonBlankText,
+    windowEnd: NonNegativeInt,
+    mealmeOrderId: Schema.optionalKey(Schema.String),
+    trackingUrl: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ action: Schema.Literal("observeStoreAccepted"), id: NonBlankText, courierEtaMin: NonNegativeInt }),
+  Schema.Struct({ action: Schema.Literal("observeShopping"), id: NonBlankText, courierEtaMin: NonNegativeInt }),
+  Schema.Struct({
+    action: Schema.Literal("recordSubstitutionRequest"),
+    orderId: NonBlankText,
+    subId: NonBlankText,
+    originalItem: NonBlankText,
+    replacementItem: NonBlankText,
+    priceDeltaCents: Schema.Int,
+    expiresAt: NonNegativeInt,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("resolveSubstitution"),
+    orderId: NonBlankText,
+    subId: NonBlankText,
+    resolution: SubstitutionResolutionSchema,
+    replacementProductId: Schema.optionalKey(NonBlankText),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("observeOnTheWay"),
+    id: NonBlankText,
+    courierEtaMin: Schema.optionalKey(NonNegativeInt),
+    trackingUrl: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("observeDelivered"),
+    id: NonBlankText,
+    missingItems: NonNegativeInt,
+    finalTotalCents: Schema.optionalKey(NonNegativeInt),
+  }),
   Schema.Struct({ action: Schema.Literal("markUnobserved"), id: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("answerDidItCome"), id: NonBlankText, answer: ArrivalAnswerSchema }),
+  Schema.Struct({
+    action: Schema.Literal("reportOrderIssue"),
+    id: NonBlankText,
+    missingItems: PositiveInt,
+    note: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ action: Schema.Literal("recordOrderRefund"), id: NonBlankText, refundCents: PositiveInt }),
   Schema.Struct({ action: Schema.Literal("settleProblem"), id: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("cancelGroceryOrder"), id: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("cancelGroceryOrder"),
+    id: NonBlankText,
+    reason: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({ action: Schema.Literal("observeOrderCancelled"), id: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("advanceDeliveryClock"), minutes: PositiveInt }),
 ])
+
+export const ConciergeGrocerySearchBodySchema = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("stores"),
+    query: Schema.optionalKey(Schema.String),
+    storeType: Schema.optionalKey(Schema.Literals(["grocery", "restaurant", ""])),
+    pickup: Schema.optionalKey(Schema.Boolean),
+    open: Schema.optionalKey(Schema.Boolean),
+    sort: Schema.optionalKey(MealMeSortSchema),
+    maximumMiles: Schema.optionalKey(Schema.Number),
+    latitude: Schema.optionalKey(Schema.Number),
+    longitude: Schema.optionalKey(Schema.Number),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("recommend"),
+    items: Schema.Record(Schema.String, PositiveInt),
+    requestedStoreName: Schema.optionalKey(Schema.String),
+    storeType: Schema.optionalKey(Schema.Literals(["grocery", "restaurant"])),
+    pickup: Schema.optionalKey(Schema.Boolean),
+    priority: Schema.optionalKey(StorePrioritySchema),
+    favoriteStoreIds: Schema.optionalKey(Schema.Array(NonBlankText)),
+    dietaryTags: Schema.optionalKey(Schema.Array(NonBlankText)),
+    busyWindows: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          startMin: NonNegativeInt,
+          endMin: NonNegativeInt,
+        }),
+      ),
+    ),
+    latitude: Schema.optionalKey(Schema.Number),
+    longitude: Schema.optionalKey(Schema.Number),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("inventory"),
+    storeId: NonBlankText,
+    menuId: Schema.optionalKey(NonBlankText),
+    subcategoryId: Schema.optionalKey(NonBlankText),
+    pickup: Schema.optionalKey(Schema.Boolean),
+    page: Schema.optionalKey(NonNegativeInt),
+    includeQuote: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("products"),
+    query: Schema.optionalKey(Schema.String),
+    storeName: Schema.optionalKey(Schema.String),
+    menuId: Schema.optionalKey(NonBlankText),
+    productId: Schema.optionalKey(NonBlankText),
+    pickup: Schema.optionalKey(Schema.Boolean),
+    page: Schema.optionalKey(NonNegativeInt),
+    latitude: Schema.optionalKey(Schema.Number),
+    longitude: Schema.optionalKey(Schema.Number),
+  }),
+])
+
+const GroceryQuoteItemSchema = Schema.Struct({
+  productId: NonBlankText,
+  name: NonBlankText,
+  quantity: PositiveInt,
+  unitPriceCents: Schema.optionalKey(NonNegativeInt),
+  selectedOptions: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        optionId: NonBlankText,
+        quantity: PositiveInt,
+      }),
+    ),
+  ),
+  notes: Schema.optionalKey(Schema.String),
+  substitutionRule: Schema.optionalKey(Schema.String),
+  restricted: Schema.optionalKey(Schema.Boolean),
+})
+
+export const ConciergeGroceryQuoteBodySchema = Schema.Struct({
+  orderId: Schema.optionalKey(NonBlankText),
+  mealmeOrderId: Schema.optionalKey(NonBlankText),
+  storeId: NonBlankText,
+  storeName: NonBlankText,
+  menuId: Schema.optionalKey(NonBlankText),
+  kind: DeliveryKindSchema,
+  fulfillmentMode: FulfillmentModeSchema,
+  items: Schema.NonEmptyArray(GroceryQuoteItemSchema),
+  tipCents: Schema.optionalKey(NonNegativeInt),
+  promoCode: Schema.optionalKey(Schema.String),
+  scheduledId: Schema.optionalKey(Schema.String),
+  dropoffWindow: Schema.optionalKey(
+    Schema.Struct({
+      startTime: NonNegativeInt,
+      endTime: NonNegativeInt,
+    }),
+  ),
+  dropoffPreference: Schema.optionalKey(NonBlankText),
+  dropoffNotes: Schema.optionalKey(Schema.String),
+  paymentMethodId: Schema.optionalKey(NonBlankText),
+})
+
+export const ConciergeGroceryPaymentMethodBodySchema = Schema.Struct({
+  paymentMethodId: NonBlankText,
+  brand: NonBlankText,
+  last4: Schema.String.check(Schema.isPattern(/^\d{4}$/)),
+  expMonth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 }))),
+  expYear: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 2024, maximum: 2100 }))),
+  setDefault: Schema.optionalKey(Schema.Boolean),
+})
+
+export const MealMeWebhookBodySchema = Schema.Struct({
+  order_id: NonBlankText,
+  event: NonBlankText,
+  status: Schema.optionalKey(Schema.String),
+  stage: Schema.optionalKey(Schema.String),
+  customer_order_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  household_id: Schema.optionalKey(Schema.String),
+  tracking_link: Schema.optionalKey(Schema.String),
+  eta_timestamp: Schema.optionalKey(Schema.Number),
+  refund_amount: Schema.optionalKey(Schema.Number),
+  cancelation_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  substitution: Schema.optionalKey(Schema.Unknown),
+  timestamp: Schema.optionalKey(Schema.Number),
+})
 
 const FulfilmentSchema = Schema.Literals(["Pickup", "Delivery"])
 const ClinicalActionSchema = Schema.Literals(["RemindDose", "LookupLabel", "RequestRefill", "ModifyDosage", "ClinicalDiagnosis"])
@@ -926,6 +1170,10 @@ export const decodeCallingBody = Schema.decodeUnknownOption(CallingBodySchema)
 export const decodeBenefitsBody = Schema.decodeUnknownOption(BenefitsBodySchema)
 export const decodeConciergeRidesBody = Schema.decodeUnknownOption(ConciergeRidesBodySchema)
 export const decodeConciergeGroceryBody = Schema.decodeUnknownOption(ConciergeGroceryBodySchema)
+export const decodeConciergeGrocerySearchBody = Schema.decodeUnknownOption(ConciergeGrocerySearchBodySchema)
+export const decodeConciergeGroceryQuoteBody = Schema.decodeUnknownOption(ConciergeGroceryQuoteBodySchema)
+export const decodeConciergeGroceryPaymentMethodBody = Schema.decodeUnknownOption(ConciergeGroceryPaymentMethodBodySchema)
+export const decodeMealMeWebhookBody = Schema.decodeUnknownOption(MealMeWebhookBodySchema)
 export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(ConciergeMedicationsBodySchema)
 export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema)
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema)
@@ -1003,6 +1251,7 @@ export function brokerForZoneTwoVendor(vendor: ZoneTwoVendor): BoundaryActor {
     case "PlaidVendor":
       return "BillingBroker"
     case "InstacartVendor":
+    case "MealMeVendor":
     case "UberGuestVendor":
     case "GooglePlacesVendor":
       return "ConciergeBroker"
@@ -1047,6 +1296,12 @@ export function zoneTwoFieldForCleanProjection(
       return { fieldKind: "OpaqueHouseholdIdField", publicValue: projected.payload.householdId }
     case "InstacartVendor":
       return { fieldKind: "DeliveryAddressField", publicValue: projected.payload.deliveryAddress }
+    case "MealMeVendor":
+      return projected.payload.deliveryInstructions !== undefined
+        ? { fieldKind: "DeliveryInstructionsField", publicValue: projected.payload.deliveryInstructions }
+        : projected.payload.deliveryAddress !== undefined
+          ? { fieldKind: "DeliveryAddressField", publicValue: projected.payload.deliveryAddress }
+          : { fieldKind: "OpaqueHouseholdIdField", publicValue: projected.payload.householdId }
     case "UberGuestVendor":
       return { fieldKind: "DeliveryAddressField", publicValue: projected.payload.deliveryAddress }
     case "GooglePlacesVendor":
@@ -1058,6 +1313,26 @@ export function zoneTwoFieldForCleanProjection(
       return _exhaustive
     }
   }
+}
+
+const RAW_PAN_VALUE_PATTERN = /(?:^|[^\d])(?:\d[ -]?){13,19}(?:$|[^\d])/
+
+/** @throws {never} */
+export function hasRawCardPanInUnknown(raw: unknown): boolean {
+  if (typeof raw === "string") return RAW_PAN_VALUE_PATTERN.test(raw)
+  if (typeof raw === "number") return RAW_PAN_VALUE_PATTERN.test(String(raw))
+  if (Array.isArray(raw)) return raw.some(hasRawCardPanInUnknown)
+  if (typeof raw !== "object" || raw === null) return false
+  for (const [key, value] of Object.entries(raw)) {
+    const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "")
+    if (FORBIDDEN_VAULT_KEYS.has(normalized) || normalized === "number" || normalized === "card") {
+      if (normalized === "pan" || normalized === "cardnumber" || normalized === "creditcard" || normalized === "cvv" || normalized === "cvc") {
+        return true
+      }
+    }
+    if (hasRawCardPanInUnknown(value)) return true
+  }
+  return false
 }
 
 const TelnyxCallControlResponseSchema = Schema.Struct({

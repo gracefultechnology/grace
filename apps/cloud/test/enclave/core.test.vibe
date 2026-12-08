@@ -522,6 +522,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0207_grace_pass6_enclave.sql",
         "0208_drop_legacy_break_glass.sql",
         "0208_grace_pass7_hardening.sql",
+        "0209_mealme_grocery.sql",
       ])
       try expectDeep(appliedSecond, [])
 
@@ -655,7 +656,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 10)
+      try expectDeep(applied.length, 11)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -749,7 +750,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 10)
+      try expectDeep(upgraded.length, 11)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -773,7 +774,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_mealme_grocery.sql"])
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")
@@ -2486,6 +2487,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
 
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/grocery", { action: "setUpStore", kind: "Groceries" }, { env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/grocery", { action: "buildReviewableCart", id: "g1", kind: "Groceries", channel: "InstacartList", itemCount: 2, totalCents: 2500, totalKnown: true, restricted: false, deliveryNote: "Front porch" }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/grocery", { action: "quoteGroceryCart", id: "g1", fulfillmentMode: "Delivery", subtotalCents: 2200, deliveryFeeCents: 200, serviceFeeCents: 50, smallOrderFeeCents: 0, taxCents: 50, tipCents: 0, promoDiscountCents: 0, estWeightBufferCents: 0, minimumMet: true, quoteExpiresAt: 60 }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
         const submittedGrocery = try callEnclave("POST", "/api/product/enclave/concierge/grocery", { action: "submitGroceryCart", id: "g1", deliveryAddress: "123 Oak St", itemSkus: ["sku-milk", "sku-bread"] }, { account: "acc_alpha_senior", env: loopbackEnv })
         try expectDeep(submittedGrocery.status, 200)
         try expectDeep((try callEnclave("GET", "/api/product/enclave/concierge/grocery", undefined, { env: loopbackEnv })).status, 200)

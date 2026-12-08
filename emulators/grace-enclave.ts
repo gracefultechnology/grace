@@ -34,7 +34,9 @@ import {
 import {
   decodeCompanionPairingBody,
   decodeConciergeVoiceBody,
+  decodeMealMeWebhookBody,
   sha256Hex,
+  verifyMealMeWebhookSignature,
   type ActorRole,
   type EnclaveCallerRole,
 } from "./grace-enclave-schemas.ts";
@@ -177,6 +179,17 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
       "home-services": { searches: [], jobs: [] },
       "human-desk": { tickets: [], verified: false },
     },
+    groceryDeliveryPreferences: {
+      deliveryAddress: "",
+      dropoffPreference: "LeaveAtDoor",
+      deliveryNote: "",
+      preferredGroceryStoreId: "",
+      preferredMealStoreId: "",
+      hasAccessCode: false,
+    },
+    groceryAccessCodeSealed: "",
+    groceryPaymentMethods: [],
+    mealmeWebhookDedupeKeys: {},
     companion: {
       digest: { revision: 0, data: {} },
       calendar: { revision: 0, data: {} },
@@ -404,10 +417,67 @@ function handleCarrierWebhook(
   return true;
 }
 
+function handleMealMeWebhook(
+  req: ParsedRequest,
+  state: GraceEnclaveEmulatorState,
+  mealmeWebhookSecret: string,
+  reply: ReplyFn,
+): boolean {
+  if (req.method !== "POST" || req.pathname !== "/api/product/enclave/concierge/grocery/webhook") return false;
+  const sigHeader = typeof req.headers["x-mealme-signature"] === "string" ? req.headers["x-mealme-signature"].trim() : "";
+  if (!verifyMealMeWebhookSignature(req.rawBody, sigHeader, mealmeWebhookSecret)) {
+    reply(401, { error: "mealme_webhook_authentication_required" });
+    return true;
+  }
+  const decoded = decodeMealMeWebhookBody(req.body);
+  if (Option.isNone(decoded)) {
+    reply(400, { error: "invalid_request", detail: "invalid_mealme_webhook_payload" });
+    return true;
+  }
+  const payload = decoded.value;
+  const headerHousehold = typeof req.headers["x-grace-household-id"] === "string"
+    ? req.headers["x-grace-household-id"].trim()
+    : "";
+  const householdId = headerHousehold || payload.household_id || req.query.householdId || SEED_PHASE2.householdId;
+  const hh = getOrCreateHousehold(state, householdId);
+  const dedupeKey = `${payload.order_id}:${payload.event}:${payload.refund_amount !== undefined ? String(payload.refund_amount) : ""}`;
+  if (hh.mealmeWebhookDedupeKeys[dedupeKey]) {
+    reply(200, {
+      ok: true,
+      duplicate: true,
+      householdId,
+      orderId: payload.customer_order_id ?? payload.order_id,
+      mealmeOrderId: payload.order_id,
+      event: payload.event,
+    });
+    return true;
+  }
+  hh.mealmeWebhookDedupeKeys[dedupeKey] = true;
+  const { record } = appendAudit(
+    hh,
+    "Phi",
+    "AllowAudit",
+    "AuditEnclaveService",
+    `concierge.grocery.webhook.${payload.event}`,
+  );
+  reply(200, {
+    ok: true,
+    duplicate: false,
+    householdId,
+    orderId: payload.customer_order_id ?? payload.order_id,
+    mealmeOrderId: payload.order_id,
+    event: payload.event,
+    state: hh.conciergeVerticals.grocery,
+    auditSeq: record.seq,
+  });
+  return true;
+}
+
 export async function createGraceEnclaveEmulator(
   options: GraceEnclaveEmulatorOptions = {},
 ): Promise<RunningEmulator<GraceEnclaveEmulatorState>> {
   const carrierSecret = options.carrierWebhookSecret ?? "emu-carrier-webhook-secret";
+  const mealmeWebhookSecret = options.mealmeWebhookSecret ?? "emu-mealme-webhook-secret";
   const systemActorSecret = options.systemActorSecret ?? "emu-system-actor-secret";
 
   return createEmulatorServer<GraceEnclaveEmulatorState>({
@@ -483,6 +553,7 @@ export async function createGraceEnclaveEmulator(
       }
       if (handleInviteLookup(req, state, reply)) return;
       if (handleCarrierWebhook(req, state, carrierSecret, reply)) return;
+      if (handleMealMeWebhook(req, state, mealmeWebhookSecret, reply)) return;
 
       const nsHeader = typeof req.headers["x-emulator-namespace"] === "string" ? req.headers["x-emulator-namespace"] : undefined;
       const session = await resolveSession(req, extractSessionToken(req), nsHeader, options, systemActorSecret);

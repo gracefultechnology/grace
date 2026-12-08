@@ -1,0 +1,43 @@
+// spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { timingSafeEqualStrings } from "@repo/shared"
+import {
+  Schemas,
+  declassifyMealMeWebhookSecretPresent,
+  declassifyToMealMeWebhookVerify,
+  type SecretMealMeWebhookSecret,
+} from "../../gen/cloud__enclave.effect.vibe"
+
+module node {
+  import { createHmac } from "node:crypto"
+
+  /** @throws {never} */
+  export function computeMealMeWebhookHmacHex(secret: string, rawBody: string): string {
+    return createHmac("sha256", secret).update(rawBody, "utf8").digest("hex")
+  }
+}
+
+import { computeMealMeWebhookHmacHex } from node
+
+export function parseMealMeWebhookSecret(raw: string | undefined): SecretMealMeWebhookSecret | undefined {
+  const trimmed = raw?.trim() ?? ""
+  if (trimmed.length === 0) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretMealMeWebhookSecret)(trimmed))
+  return decoded !== undefined && declassifyMealMeWebhookSecretPresent(decoded) ? decoded : undefined
+}
+
+export function verifyMealMeWebhookSignature(
+  configured: SecretMealMeWebhookSecret,
+  rawBody: string,
+  signatureHeader: string,
+): boolean {
+  if (!declassifyMealMeWebhookSecretPresent(configured)) return false
+  const trimmed = signatureHeader.trim()
+  if (trimmed.length === 0) return false
+  const normalizedHex = trimmed.startsWith("sha256=")
+    ? trimmed.slice("sha256=".length).toLowerCase()
+    : trimmed.toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(normalizedHex)) return false
+  const secret = declassifyToMealMeWebhookVerify(configured)
+  const expectedHex = computeMealMeWebhookHmacHex(secret, rawBody)
+  return timingSafeEqualStrings(expectedHex, normalizedHex)
+}

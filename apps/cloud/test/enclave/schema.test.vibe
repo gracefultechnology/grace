@@ -6,6 +6,7 @@ import { HttpClientRequest } from "effect/http"
 import { Machine, Schemas, instances, machine } from "../../gen/cloud__enclave.effect.vibe"
 import { verifyCarrierWebhookSecret } from "../../src/enclave/carrierAuth.egress.vibe"
 import { createHttpCryptoShredPort } from "../../src/enclave/cryptoShred.egress.vibe"
+import { parseMealMeWebhookSecret, verifyMealMeWebhookSignature } from "../../src/enclave/mealmeWebhook.egress.vibe"
 import { enclaveCallerDigest, withEnclaveSessionBearer } from "../../src/enclave/session.egress.vibe"
 import { verifyEnclaveSystemSecret } from "../../src/enclave/systemAuth.egress.vibe"
 import { postTelnyxBaaJson } from "../../src/enclave/telnyx.egress.vibe"
@@ -126,7 +127,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       }
       try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
 
-      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_mealme_grocery.sql"])
       try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
       try expectDeep(
         try run("SELECT proname FROM pg_proc WHERE proname = 'app_current_break_glass_active'"),
@@ -205,6 +206,10 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       try run("INSERT INTO grace_calling_sessions (household_id, state_json) VALUES ($1, '{}'::jsonb)", [household])
       try run("INSERT INTO grace_benefits_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 0)", [household])
       try run("INSERT INTO grace_concierge_verticals (household_id, vertical, state_json) VALUES ($1, 'rides', '{}'::jsonb)", [household])
+      try run("INSERT INTO grace_grocery_delivery_preferences (household_id, delivery_address) VALUES ($1, '124 Maple Lane')", [household])
+      try run("INSERT INTO grace_grocery_payment_methods (household_id, payment_method_id, brand, last4) VALUES ($1, 'pm_1', 'Visa', '4242')", [household])
+      try run("INSERT INTO grace_mealme_orders (mealme_order_id, household_id, order_id) VALUES ('mm_1', $1, 'ord_1')", [household])
+      try run("INSERT INTO grace_mealme_webhook_events (household_id, dedupe_key, mealme_order_id, event_name) VALUES ($1, 'mm_1:order_accepted:', 'mm_1', 'order_accepted')", [household])
       try run("INSERT INTO grace_companion_sync (household_id, area, revision, data_json) VALUES ($1, 'digest', 1, '{}'::jsonb)", [household])
       try run("INSERT INTO grace_reminders_state (household_id, state_json, revision) VALUES ($1, '{\"reminders\":[]}'::jsonb, 1)", [household])
       try run("INSERT INTO grace_wellness_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 1)", [household])
@@ -232,10 +237,10 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
 })
 
 describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
-  it.effect("lowers all 59 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+  it.effect("lowers all 64 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.EnclaveEndpoint.length, 59)
-      assert.strictEqual(enclaveMutationRoutes.length, 31)
+      assert.strictEqual(instances.EnclaveEndpoint.length, 64)
+      assert.strictEqual(enclaveMutationRoutes.length, 35)
       assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
 
       const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")
@@ -248,9 +253,13 @@ describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (sp
       assert.deepStrictEqual(shred.receipts.map((item) => item.effect), ["/api/product/enclave/privacy/shred", "crypto-shred-kms", "crypto-shred-s3"])
       const carrier = try admitEnclaveRoute("POST", "/api/product/enclave/concierge/voice/carrier", "CarrierWebhook")
       assert.deepStrictEqual(carrier.receipts.map((item) => item.effect), ["/api/product/enclave/concierge/voice/carrier"])
+      const mealme = try admitEnclaveRoute("POST", "/api/product/enclave/concierge/grocery/webhook", "MealMeWebhook")
+      assert.deepStrictEqual(mealme.receipts.map((item) => item.effect), ["/api/product/enclave/concierge/grocery/webhook"])
 
       assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/concierge/voice/carrier", "SignedInSession") catch (err) => err instanceof NotThisSender)
+      assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/concierge/grocery/webhook", "SignedInSession") catch (err) => err instanceof NotThisSender)
       assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/phi/route", "CarrierWebhook") catch (err) => err instanceof NotThisSender)
+      assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/phi/route", "MealMeWebhook") catch (err) => err instanceof NotThisSender)
       assert.isTrue(admitEnclaveRoute("GET", "/api/product/enclave/health", "SignedInSession") catch (err) => err instanceof NoEnclaveRoute)
 
       const finalState = try (try Machine).get()
@@ -263,6 +272,7 @@ describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (sp
         conciergeMutations: 0,
         companionSyncs: 0,
         carrierWebhooks: 1,
+        mealmeWebhooks: 1,
       })
     }
   })
@@ -336,6 +346,10 @@ describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret b
     const systemWrong = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("wrong-system-fixture")
     assert.isTrue(verifyEnclaveSystemSecret(systemConfigured, systemMatch))
     assert.isFalse(verifyEnclaveSystemSecret(systemConfigured, systemWrong))
+
+    const mealmeSecret = parseMealMeWebhookSecret("mealme-wh-secret-fixture")
+    assert.isDefined(mealmeSecret)
+    assert.isFalse(verifyMealMeWebhookSignature(mealmeSecret, '{"order_id":"ord-1"}', "sha256=" + "0".repeat(64)))
 
     const seenRequests: Array<{ readonly method: string; readonly url: string; readonly auth: string; readonly amzDate: string; readonly body: string }> = []
     const stubFetch: typeof fetch = async (input, init) => {

@@ -7,11 +7,6 @@ import {
   BillPayRejected,
   type DrugLabelInfo,
   DrugLookupProvider,
-  GroceryMerchantProvider,
-  GroceryPhiBlocked,
-  GroceryRejected,
-  GroceryService,
-  type GrocerySubmissionReceipt,
   HomeServiceBoundaryBlocked,
   HomeServicesRejected,
   HomeServicesService,
@@ -36,14 +31,10 @@ import {
   billPayGuardrailLive,
   billPayInitial,
   decodeBillPayState,
-  decodeGroceryState,
   decodeHomeServicesState,
   decodeHumanDeskState,
   decodeMedicationsState,
   decodeRidesState,
-  deliveryGlance,
-  groceryInitial,
-  groceryLive,
   homeServicesInitial,
   homeServicesLive,
   humanDeskInitial,
@@ -66,7 +57,6 @@ import {
   deskIdentityProvider,
   deskSender,
   deskTicketRouter,
-  grocerySender,
   homeServiceSender,
   medSender,
   pharmacyObserver,
@@ -76,6 +66,7 @@ import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import {
   type EnclaveDependencies,
   auditedDeny,
+  captureExternalOutcome,
   decodeBodyWith,
   enclaveJson,
   forbiddenActorDeny,
@@ -87,7 +78,6 @@ import {
   type EnclaveDbClient,
   type EnclaveEnv,
   decodeConciergeBillPayBody,
-  decodeConciergeGroceryBody,
   decodeConciergeHomeServicesBody,
   decodeConciergeHumanDeskBody,
   decodeConciergeMedicationsBody,
@@ -135,15 +125,6 @@ function replayRideDispatchLayer(receipts: {
       cancelIdx += 1
       if (next === undefined) throw unexpectedVerticalProviderCall("RideDispatchProvider", "cancelTrip")
       return next
-    },
-  })
-}
-
-function replayGroceryMerchantLayer(receipt?: GrocerySubmissionReceipt) {
-  return Layer.succeed(GroceryMerchantProvider, {
-    effect submitCart() {
-      if (receipt === undefined) throw unexpectedVerticalProviderCall("GroceryMerchantProvider", "submitCart")
-      return receipt
     },
   })
 }
@@ -284,32 +265,6 @@ effect function denyVerticalConflict(
     vertical,
     action,
   })
-}
-
-effect function denyGroceryBoundaryOrCommon(
-  tx: Parameters<typeof auditedDeny>[0],
-  householdId: string,
-  action: string,
-  err: unknown,
-) {
-  const prefix = `concierge.grocery.${action}`
-  if (err instanceof GroceryPhiBlocked) {
-    return try auditedDeny(tx, householdId, "Phi", `${prefix}.phi_blocked`, "AuditEnclaveService", 422, {
-      error: "concierge_grocery_phi_blocked",
-      decision: err.decision,
-      detail: err.detail,
-    })
-  }
-  return try denyProviderOrConflict(
-    tx,
-    householdId,
-    prefix,
-    "grocery",
-    action,
-    err,
-    (cause) => cause instanceof GroceryRejected || cause instanceof ZoneTwoRejected,
-    "concierge_grocery_rejected",
-  )
 }
 
 effect function denyBillPayBoundaryOrCommon(
@@ -518,15 +473,6 @@ function buildPhiAuditDeps<L1, L2>(
   return Layer.provideMerge(outboundVoicePoolLive(), baseLayer)
 }
 
-function captureExternalOutcome<A, E>(
-  run: A!E,
-): ({ readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: unknown })!! {
-  return Effect.match(run, {
-    onSuccess: (value) => ({ ok: true as const, value }),
-    onFailure: (error) => ({ ok: false as const, error }),
-  })
-}
-
 effect function respondedOrThrow<E>(denied: Response | undefined, err: E): { readonly kind: "responded"; readonly response: Response }!E {
   if (denied !== undefined) return { kind: "responded" as const, response: denied }
   throw err
@@ -559,13 +505,6 @@ effect function finishCoSignVertical<S>(
 
 const RIDE_WEBHOOK_ACTIONS: ReadonlySet<string> = new Set(["assignDriver", "reportRideEvent", "riderSaidReady"])
 const RIDE_ORCHESTRATOR_ACTIONS: ReadonlySet<string> = new Set(["requoteRide", "markNoLongerFits", "advanceRideClock"])
-const GROCERY_OBSERVER_ACTIONS: ReadonlySet<string> = new Set([
-  "confirmGroceryOrder",
-  "observeOnTheWay",
-  "observeDelivered",
-  "observeOrderCancelled",
-])
-const GROCERY_AGENT_ACTIONS: ReadonlySet<string> = new Set(["markUnobserved", "advanceDeliveryClock"])
 const HOME_AGENT_ACTIONS: ReadonlySet<string> = new Set([
   "checkTrustedPros",
   "searchGooglePlaces",
@@ -839,182 +778,6 @@ export effect function handleConciergeRidesPost(
   })
 
   return try finishCoSignVertical(committed, env, deps, "rides", "ride-cosign", body.action, rideGlance)
-}
-
-export effect function handleConciergeGroceryGet(db: EnclaveDbClient, account: string) {
-  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
-      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.read.role_denied", "AuditEnclaveService", 403, {
-        error: "concierge_grocery_denied",
-      })
-    }
-    const state = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
-    return enclaveJson(200, {
-      householdId: caller.householdId,
-      vertical: "grocery",
-      glance: deliveryGlance(state),
-      state,
-    })
-  })
-}
-
-export effect function handleConciergeGroceryPost(
-  request: Request,
-  env: EnclaveEnv,
-  db: EnclaveDbClient,
-  account: string,
-  deps: EnclaveDependencies,
-) {
-  const body = try decodeBodyWith(request, decodeConciergeGroceryBody)
-  const trustedSystem = hasTrustedSystemActor(request, env)
-
-  if (body.action === "submitGroceryCart") {
-    const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-      const by = grocerySender(caller)
-      if (by === undefined) {
-        const response = try auditedDeny(tx, caller.householdId, "Phi", "concierge.grocery.submitGroceryCart.role_denied", "AuditEnclaveService", 403, {
-          error: "concierge_grocery_denied",
-          action: "submitGroceryCart",
-        })
-        return { kind: "responded" as const, response }
-      }
-      const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
-      return { kind: "run" as const, caller, by, current, snapshotJson: JSON.stringify(current) }
-    })
-    if (prepared.kind === "responded") return prepared.response
-
-    const deliveryAddress = "deliveryAddress" in body ? body.deliveryAddress : undefined
-    const itemSkus = "itemSkus" in body ? body.itemSkus : undefined
-    const externalOutcome = try captureExternalOutcome(effect {
-      const depsLayer = Layer.mergeAll(verticalProvidersLayer(env, deps), platformLive())
-      provide Layer.provideMerge(groceryLive(prepared.current), depsLayer) {
-        const grocery = try GroceryService
-        const submitted = try grocery.submitGroceryCart({
-          id: body.id,
-          householdId: prepared.caller.householdId,
-          ...(deliveryAddress === undefined ? {} : { deliveryAddress }),
-          ...(itemSkus === undefined ? {} : { itemSkus }),
-          by: prepared.by,
-        })
-        return submitted.receipt
-      }
-    })
-
-    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-      if (!externalOutcome.ok) {
-        const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "submitGroceryCart", externalOutcome.error)
-        if (denied !== undefined) return denied
-        throw externalOutcome.error
-      }
-      const fresh = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
-      if (JSON.stringify(fresh) !== prepared.snapshotJson) {
-        return try denyVerticalConflict(tx, caller.householdId, "concierge.grocery.submitGroceryCart", "grocery", "submitGroceryCart")
-      }
-      const replayDeps = Layer.mergeAll(replayGroceryMerchantLayer(externalOutcome.value), platformLive())
-      provide Layer.provideMerge(groceryLive(fresh), replayDeps) {
-        const grocery = try GroceryService
-        return effect {
-          const submitted = try grocery.submitGroceryCart({
-            id: body.id,
-            householdId: caller.householdId,
-            ...(deliveryAddress === undefined ? {} : { deliveryAddress }),
-            ...(itemSkus === undefined ? {} : { itemSkus }),
-            by: prepared.by,
-          })
-          const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", "concierge.grocery.submitGroceryCart", submitted.state)
-          return verticalOkJson(caller.householdId, "grocery", "submitGroceryCart", submitted.state, { receipt: submitted.receipt }, auditSeq, {
-            glance: deliveryGlance(submitted.state),
-          })
-        } catch effect (err) => {
-          const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "submitGroceryCart", err)
-          if (denied !== undefined) return denied
-          throw err
-        }
-      }
-    })
-  }
-
-  const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    if (GROCERY_OBSERVER_ACTIONS.has(body.action) && !trustedSystem) {
-      const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.role_denied`, body.action, "MerchantObserver")
-      return { kind: "responded" as const, response }
-    }
-    if (GROCERY_AGENT_ACTIONS.has(body.action) && caller.actorRole !== "ConciergeAgent" && !trustedSystem) {
-      const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.role_denied`, body.action, "GroceryAgent")
-      return { kind: "responded" as const, response }
-    }
-    const by = grocerySender(caller)
-    if (by === undefined && !trustedSystem) {
-      const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-        error: "concierge_grocery_denied",
-        action: body.action,
-      })
-      return { kind: "responded" as const, response }
-    }
-    const current = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
-    const depsLayer = Layer.mergeAll(replayGroceryMerchantLayer(), platformLive())
-    provide Layer.provideMerge(groceryLive(current), depsLayer) {
-      const grocery = try GroceryService
-      return effect {
-        const actor = by ?? grocerySender({ ...caller, actorRole: "ConciergeAgent" })
-        if (actor === undefined) {
-          const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.role_denied`, body.action, "GroceryAgent")
-          return { kind: "responded" as const, response }
-        }
-        const next = match (body) {
-          when { action: "setUpStore", let kind }: try grocery.setUpStore(kind, actor);
-          when { action: "configureGroceryPolicy", let spendCapCents, let askEveryTime, let policy }:
-            try grocery.configureGroceryPolicy({ spendCapCents, askEveryTime, policy, by: actor });
-          when { action: "setStaple", let stapleName, let everyDays }: try grocery.setStaple(stapleName, everyDays, actor);
-          when {
-            action: "buildReviewableCart",
-            let id,
-            let kind,
-            let channel,
-            let itemCount,
-            let totalCents,
-            let totalKnown,
-            let restricted,
-            let deliveryNote,
-          }:
-            try grocery.buildReviewableCart({
-              id,
-              kind,
-              channel,
-              itemCount,
-              totalCents,
-              totalKnown,
-              restricted,
-              deliveryNote,
-              clinicalNote: ("clinicalNote" in body ? body.clinicalNote : undefined) ?? "",
-              by: actor,
-            });
-          when { action: "changeCart", let id, let itemCount, let totalCents, let restricted }:
-            try grocery.changeCart({ id, itemCount, totalCents, restricted, by: actor });
-          when { action: "requestCoSign", let id }: try grocery.requestCoSign(id, actor);
-          when { action: "approveGroceryCart", let id, let rev }: try grocery.approveGroceryCart(id, rev, actor);
-          when { action: "declineGroceryCart", let id }: try grocery.declineGroceryCart(id, actor);
-          when { action: "confirmGroceryOrder", let id, let receiptRef, let windowEnd }:
-            try grocery.confirmGroceryOrder(id, receiptRef, windowEnd);
-          when { action: "observeOnTheWay", let id }: try grocery.observeOnTheWay(id);
-          when { action: "observeDelivered", let id, let missingItems }: try grocery.observeDelivered(id, missingItems);
-          when { action: "markUnobserved", let id }: try grocery.markUnobserved(id);
-          when { action: "answerDidItCome", let id, let answer }: try grocery.answerDidItCome(id, answer, actor);
-          when { action: "settleProblem", let id }: try grocery.settleProblem(id, actor);
-          when { action: "cancelGroceryOrder", let id }: try grocery.cancelGroceryOrder(id, actor);
-          when { action: "observeOrderCancelled", let id }: try grocery.observeOrderCancelled(id);
-          when { action: "advanceDeliveryClock", let minutes }: try grocery.advanceDeliveryClock(minutes);
-        }
-        const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", `concierge.grocery.${body.action}`, next)
-        const coSignTokens = try loadOtherMemberPushTokens(tx, caller.householdId, caller.memberId, body.action === "requestCoSign")
-        return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
-      } catch effect (err) => {
-        return try respondedOrThrow(try denyGroceryBoundaryOrCommon(tx, caller.householdId, body.action, err), err)
-      }
-    }
-  })
-
-  return try finishCoSignVertical(committed, env, deps, "grocery", "grocery-cosign", body.action, deliveryGlance)
 }
 
 export effect function handleConciergeMedicationsGet(db: EnclaveDbClient, account: string) {

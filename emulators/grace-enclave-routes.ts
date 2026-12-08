@@ -17,6 +17,9 @@ import {
   decodeCompanionSyncBody,
   decodeConciergeBillPayBody,
   decodeConciergeGroceryBody,
+  decodeConciergeGroceryPaymentMethodBody,
+  decodeConciergeGroceryQuoteBody,
+  decodeConciergeGrocerySearchBody,
   decodeConciergeHomeServicesBody,
   decodeConciergeHumanDeskBody,
   decodeConciergeMedicationsBody,
@@ -36,6 +39,7 @@ import {
   detectPhiLeak,
   findForbiddenSystemActorClaim,
   findForbiddenVaultPlaintextKeys,
+  hasRawCardPan,
   hashChainEntry,
   isKnownCloudEndpoint,
   isZoneOneBaaEndpoint,
@@ -156,6 +160,24 @@ export interface EnclaveHouseholdState {
   conciergeVoice: Record<string, unknown>;
   conciergeVoiceHistory: Record<string, unknown>[];
   conciergeVerticals: Record<string, Record<string, unknown>>;
+  groceryDeliveryPreferences: {
+    deliveryAddress: string;
+    dropoffPreference: string;
+    deliveryNote: string;
+    preferredGroceryStoreId: string;
+    preferredMealStoreId: string;
+    hasAccessCode: boolean;
+  };
+  groceryAccessCodeSealed: string;
+  groceryPaymentMethods: Array<{
+    readonly id: string;
+    readonly brand: string;
+    readonly last4: string;
+    readonly expMonth?: number;
+    readonly expYear?: number;
+    readonly isDefault: boolean;
+  }>;
+  mealmeWebhookDedupeKeys: Record<string, boolean>;
   companion: Record<string, EnclaveCompanionAreaRecord>;
   pushTokens: EnclavePushTokenRecord[];
   reminders: Record<string, Record<string, unknown>>;
@@ -204,6 +226,8 @@ export interface GraceEnclaveEmulatorOptions {
   readonly uberHealthOrigin?: string;
   readonly lyftHealthcareOrigin?: string;
   readonly groceryOrigin?: string;
+  readonly mealmeOrigin?: string;
+  readonly mealmeWebhookSecret?: string;
   readonly checkbookPlaidOrigin?: string;
   readonly rxnormOpenfdaOrigin?: string;
   readonly googlePlacesOrigin?: string;
@@ -1455,7 +1479,17 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
 
 const SYSTEM_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   rides: new Set(["assignDriver", "reportRideEvent", "riderSaidReady"]),
-  grocery: new Set(["confirmGroceryOrder", "observeOnTheWay", "observeDelivered", "markUnobserved", "observeOrderCancelled"]),
+  grocery: new Set([
+    "confirmGroceryOrder",
+    "observeStoreAccepted",
+    "observeShopping",
+    "recordSubstitutionRequest",
+    "observeOnTheWay",
+    "observeDelivered",
+    "recordOrderRefund",
+    "observeOrderCancelled",
+    "failGrocerySubmission",
+  ]),
   medications: new Set(["reportPharmacyResponse"]),
   "bill-pay": new Set(["confirmBillPayment"]),
   "home-services": new Set(["recordBookingResult", "recordCancelResult", "observeHomeProblem"]),
@@ -1464,6 +1498,7 @@ const SYSTEM_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<string>>
 
 const CONCIERGE_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   rides: new Set(["requoteRide", "markNoLongerFits", "advanceRideClock"]),
+  grocery: new Set(["markUnobserved", "advanceDeliveryClock", "markOrderUncertain"]),
   "home-services": new Set(["checkTrustedPros", "searchGooglePlaces", "placeVendorQuoteCall", "recordVendorQuote", "markNoneFound"]),
 };
 
@@ -1576,6 +1611,142 @@ async function buildConciergeVerticalExtra(
     extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
   }
   return extra;
+}
+
+function handleConciergeGroceryEmulatorRoutes(ctx: RouteContext): boolean {
+  const { req, hh, session, reply } = ctx;
+  const { householdId } = hh;
+
+  if (req.pathname === "/api/product/enclave/concierge/grocery/payment-methods") {
+    if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+      return auditedDeny(ctx, "Phi", "concierge.grocery.payment_methods.role_denied", 403, { error: "concierge_grocery_denied" });
+    }
+    if (req.method === "GET") {
+      reply(200, { householdId, paymentMethods: hh.groceryPaymentMethods });
+      return true;
+    }
+    if (req.method === "POST") {
+      if (session.actorRole === "ConciergeAgent") {
+        return auditedDeny(ctx, "Phi", "concierge.grocery.payment_methods.write.role_denied", 403, { error: "concierge_grocery_denied" });
+      }
+      if (hasRawCardPan(req.body) || findForbiddenVaultPlaintextKeys(req.body).length > 0) {
+        return auditedDeny(ctx, "Phi", "concierge.grocery.payment_methods.raw_pan_rejected", 400, {
+          error: "raw_pan_rejected",
+        });
+      }
+      const body = parseBodyOrReject(ctx, decodeConciergeGroceryPaymentMethodBody);
+      if (!body) return true;
+      const shouldDefault = body.setDefault === true || hh.groceryPaymentMethods.length === 0;
+      const updated = hh.groceryPaymentMethods
+        .filter((pm) => pm.id !== body.paymentMethodId)
+        .map((pm) => (shouldDefault ? { ...pm, isDefault: false } : pm));
+      updated.unshift({
+        id: body.paymentMethodId,
+        brand: body.brand,
+        last4: body.last4,
+        ...(body.expMonth === undefined ? {} : { expMonth: body.expMonth }),
+        ...(body.expYear === undefined ? {} : { expYear: body.expYear }),
+        isDefault: shouldDefault,
+      });
+      hh.groceryPaymentMethods = updated;
+      const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "concierge.grocery.payment_methods.saved");
+      reply(200, { householdId, paymentMethods: hh.groceryPaymentMethods, auditSeq: record.seq });
+      return true;
+    }
+  }
+
+  if (req.method === "POST" && req.pathname === "/api/product/enclave/concierge/grocery/search") {
+    if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+      return auditedDeny(ctx, "Phi", "concierge.grocery.search.role_denied", 403, { error: "concierge_grocery_denied" });
+    }
+    const body = parseBodyOrReject(ctx, decodeConciergeGrocerySearchBody);
+    if (!body) return true;
+    if (detectPhiLeak(JSON.stringify(body))) {
+      return auditedDeny(ctx, "Phi", `concierge.grocery.search.${body.op}.phi_blocked`, 422, {
+        error: "concierge_grocery_phi_blocked",
+        decision: "BlockedPhiDetected",
+      });
+    }
+    const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.grocery.search.${body.op}`);
+    if (body.op === "stores") {
+      reply(200, { householdId, op: "stores", stores: [], auditSeq: record.seq });
+      return true;
+    }
+    if (body.op === "recommend") {
+      reply(200, {
+        householdId,
+        op: "recommend",
+        recommendation: { recommended: null, alternatives: [], explanation: "No stores matched in emulator." },
+        carts: [],
+        auditSeq: record.seq,
+      });
+      return true;
+    }
+    if (body.op === "inventory") {
+      reply(200, { householdId, op: "inventory", menuId: body.menuId ?? body.storeId, categories: [], auditSeq: record.seq });
+      return true;
+    }
+    reply(200, { householdId, op: "products", products: [], auditSeq: record.seq });
+    return true;
+  }
+
+  if (req.method === "POST" && req.pathname === "/api/product/enclave/concierge/grocery/quote") {
+    if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+      return auditedDeny(ctx, "Phi", "concierge.grocery.quote.role_denied", 403, { error: "concierge_grocery_denied" });
+    }
+    const body = parseBodyOrReject(ctx, decodeConciergeGroceryQuoteBody);
+    if (!body) return true;
+    if (detectPhiLeak(JSON.stringify(body))) {
+      return auditedDeny(ctx, "Phi", "concierge.grocery.quote.phi_blocked", 422, {
+        error: "concierge_grocery_phi_blocked",
+        decision: "BlockedPhiDetected",
+      });
+    }
+    const orderId = body.orderId ?? `emu-mm-${String(hh.audit.length + 1)}`;
+    const mealmeOrderId = body.mealmeOrderId ?? `mm-ord-${orderId}`;
+    const subtotalCents = body.items.reduce((sum, i) => sum + (i.unitPriceCents ?? 499) * i.quantity, 0);
+    const deliveryFeeCents = body.fulfillmentMode === "Pickup" ? 0 : 499;
+    const serviceFeeCents = Math.round(subtotalCents * 0.05);
+    const smallOrderFeeCents = 0;
+    const taxCents = Math.round(subtotalCents * 0.08);
+    const tipCents = body.fulfillmentMode === "Pickup" ? 0 : (body.tipCents ?? 0);
+    const promoDiscountCents = 0;
+    const estWeightBufferCents = 0;
+    const totalCents = subtotalCents + deliveryFeeCents + serviceFeeCents + smallOrderFeeCents + taxCents + tipCents - promoDiscountCents;
+    const quoteHash = `qh-${sha256Hex(`${orderId}:${body.storeId}:${String(totalCents)}`).slice(0, 16)}`;
+    const quoteExpiresAt = 10;
+    const quote = {
+      subtotalCents,
+      deliveryFeeCents,
+      serviceFeeCents,
+      smallOrderFeeCents,
+      taxCents,
+      tipCents,
+      promoDiscountCents,
+      estWeightBufferCents,
+      totalCents,
+      preAuthHoldCents: totalCents + estWeightBufferCents,
+      minimumOrderCents: 0,
+      minimumMet: true,
+      deliveryTimeMin: 30,
+      deliveryTimeMax: 45,
+      scheduledSlots: [],
+    };
+    const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "concierge.grocery.quote");
+    reply(200, {
+      householdId,
+      state: hh.conciergeVerticals.grocery,
+      orderId,
+      mealmeOrderId,
+      quoteHash,
+      quoteExpiresAt,
+      quote,
+      auditSeq: record.seq,
+    });
+    return true;
+  }
+
+  return false;
 }
 
 export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean> {
@@ -1707,6 +1878,10 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
     }
   }
 
+  if (handleConciergeGroceryEmulatorRoutes(ctx)) {
+    return true;
+  }
+
   const verticalPrefix = "/api/product/enclave/concierge/";
   if (req.pathname.startsWith(verticalPrefix)) {
     const vertical = req.pathname.slice(verticalPrefix.length);
@@ -1716,6 +1891,16 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       return auditedDeny(ctx, "Phi", `concierge.${vertical}.role_denied`, 403, { error: "forbidden_actor", vertical });
     }
     if (req.method === "GET") {
+      if (vertical === "grocery") {
+        reply(200, {
+          householdId,
+          vertical,
+          state: vState,
+          deliveryPreferences: hh.groceryDeliveryPreferences,
+          paymentMethods: hh.groceryPaymentMethods,
+        });
+        return true;
+      }
       reply(200, { householdId, vertical, state: vState });
       return true;
     }
@@ -1860,7 +2045,27 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         return true;
       }
       recordArea.revision += 1;
-      recordArea.data = { ...recordArea.data, ...body.data };
+      if (area === "services" && (body.action === "saveDeliveryPreferences" || "accessCode" in body.data || "deliveryAddress" in body.data)) {
+        const sanitized: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(body.data)) {
+          if (k === "accessCode") continue;
+          sanitized[k] = v;
+        }
+        if (typeof body.data.accessCode === "string") {
+          hh.groceryAccessCodeSealed = body.data.accessCode.trim();
+        }
+        hh.groceryDeliveryPreferences = {
+          deliveryAddress: typeof body.data.deliveryAddress === "string" ? body.data.deliveryAddress : hh.groceryDeliveryPreferences.deliveryAddress,
+          dropoffPreference: typeof body.data.dropoffPreference === "string" ? body.data.dropoffPreference : hh.groceryDeliveryPreferences.dropoffPreference,
+          deliveryNote: typeof body.data.deliveryNote === "string" ? body.data.deliveryNote : hh.groceryDeliveryPreferences.deliveryNote,
+          preferredGroceryStoreId: typeof body.data.preferredGroceryStoreId === "string" ? body.data.preferredGroceryStoreId : hh.groceryDeliveryPreferences.preferredGroceryStoreId,
+          preferredMealStoreId: typeof body.data.preferredMealStoreId === "string" ? body.data.preferredMealStoreId : hh.groceryDeliveryPreferences.preferredMealStoreId,
+          hasAccessCode: hh.groceryAccessCodeSealed.length > 0,
+        };
+        recordArea.data = { ...recordArea.data, ...sanitized, hasAccessCode: hh.groceryDeliveryPreferences.hasAccessCode };
+      } else {
+        recordArea.data = { ...recordArea.data, ...body.data };
+      }
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
       if (area === "media") {
         const mediaId =

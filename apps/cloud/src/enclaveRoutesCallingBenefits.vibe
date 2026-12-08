@@ -50,18 +50,21 @@ import {
   decodeCompanionPushTokenBody,
   decodeCompanionSyncBody,
 } from "./enclaveSchemas.ts"
+import { sanitizeDeliveryPreferencesFromServices } from "./enclaveRoutesGrocery.vibe"
 import {
   appendPersistedAudit,
   loadBenefitsState,
   loadCallingState,
   loadCareCircleState,
   loadCompanionSync,
+  loadDeliveryPreferences,
   loadPushTokens,
   lookupCareCircleInviteByTokenHash,
   lookupInviteByTokenHash,
   persistBenefitsState,
   persistCallingState,
   persistCompanionSync,
+  persistDeliveryPreferences,
   upsertPushToken,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
@@ -526,6 +529,29 @@ export effect function handleCompanionSyncGet(area: CompanionSyncArea, db: Encla
         data: stored.data,
       })
     }
+    if (area === "services") {
+      const { preferences } = try loadDeliveryPreferences(tx, caller.householdId)
+      const sanitized: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(stored.data)) {
+        if (k === "accessCode") continue
+        sanitized[k] = v
+      }
+      if (
+        preferences.hasAccessCode ||
+        preferences.deliveryAddress.length > 0 ||
+        "hasAccessCode" in stored.data ||
+        "deliveryAddress" in stored.data
+      ) {
+        sanitized.hasAccessCode = preferences.hasAccessCode
+      }
+      return enclaveJson(200, {
+        householdId: caller.householdId,
+        area,
+        revision: stored.revision,
+        data: sanitized,
+        deliveryPreferences: preferences,
+      })
+    }
     return enclaveJson(200, {
       householdId: caller.householdId,
       area,
@@ -538,6 +564,7 @@ export effect function handleCompanionSyncGet(area: CompanionSyncArea, db: Encla
 export effect function handleCompanionSyncPost(
   area: CompanionSyncArea,
   request: Request,
+  env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
 ) {
@@ -549,10 +576,10 @@ export effect function handleCompanionSyncPost(
     if (pairingBody.action === "lookupInvite" && typeof pairingBody.data.code === "string" && pairingBody.data.code.trim().length > 0) {
       return try handleInviteLookup(pairingBody.data.code.trim(), db)
     }
-    return try persistCompanionSyncPayload(area, pairingBody, db, account)
+    return try persistCompanionSyncPayload(area, pairingBody, env, db, account)
   }
   const body = try decodeBodyWith(request, decodeCompanionSyncBody)
-  return try persistCompanionSyncPayload(area, body, db, account)
+  return try persistCompanionSyncPayload(area, body, env, db, account)
 }
 
 effect function handleInviteLookup(code: string, db: EnclaveDbClient) {
@@ -574,6 +601,7 @@ effect function handleInviteLookup(code: string, db: EnclaveDbClient) {
 effect function persistCompanionSyncPayload(
   area: CompanionSyncArea,
   body: { readonly action?: string; readonly expectedRevision?: number; readonly data: Readonly<Record<string, unknown>> },
+  env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
 ) {
@@ -588,7 +616,18 @@ effect function persistCompanionSyncPayload(
         "PrimaryCaregiver",
       )
     }
-    const saved = try persistCompanionSync(tx, caller.householdId, area, body.data, body.expectedRevision)
+    let dataToStore = body.data
+    let savedDeliveryPrefs: unknown
+    if (
+      area === "services" &&
+      (body.action === "saveDeliveryPreferences" || "accessCode" in body.data || "deliveryAddress" in body.data)
+    ) {
+      const { sanitizedData, prefsUpdate } = sanitizeDeliveryPreferencesFromServices(env, caller.householdId, body.data)
+      const persistedPrefs = try persistDeliveryPreferences(tx, caller.householdId, prefsUpdate)
+      savedDeliveryPrefs = persistedPrefs
+      dataToStore = { ...sanitizedData, hasAccessCode: persistedPrefs.hasAccessCode }
+    }
+    const saved = try persistCompanionSync(tx, caller.householdId, area, dataToStore, body.expectedRevision)
     if (saved.conflict) {
       return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.revision_conflict`, "AuditEnclaveService", 409, {
         error: "companion_sync_conflict",
@@ -624,6 +663,7 @@ effect function persistCompanionSyncPayload(
       area,
       revision: saved.revision,
       data: saved.data,
+      ...(savedDeliveryPrefs === undefined ? {} : { deliveryPreferences: savedDeliveryPrefs }),
       auditSeq: audit.record.seq,
     })
   })

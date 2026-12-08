@@ -1,5 +1,10 @@
 // spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"
 import type { ZoneTwoProjectedPayload } from "@repo/platform"
+import {
+  Schemas,
+  declassifyMealMeApiKeyPresent,
+  declassifyToMealMeIdTokenHeader,
+} from "../../gen/cloud__enclave.effect.vibe"
 import type { EnclaveEnv, PushPlatform } from "../enclaveSchemas.ts"
 import { dispatchPushNotification, parseAllowedEgressOrigin, postEgressJson } from "./push.egress.vibe"
 
@@ -27,8 +32,8 @@ function buildVendorTarget(
 ): { readonly url: URL; readonly headers: Readonly<Record<string, string>>; readonly body: unknown } | undefined {
   const origin = parseAllowedEgressOrigin(originRaw)
   if (origin === undefined) return undefined
-  const apiKey = apiKeyRaw?.trim() ?? ""
   const headers: Record<string, string> = { "content-type": "application/json" }
+  const apiKey = apiKeyRaw?.trim() ?? ""
   if (apiKey.length > 0) {
     if (authHeader === "goog") {
       headers["X-Goog-Api-Key"] = apiKey
@@ -55,6 +60,8 @@ function resolveZoneTwoTarget(
       return buildVendorTarget(env.PLAID_API_URL, env.PLAID_API_KEY, targetPath, "/v1/rolling-average", projected.payload)
     case "InstacartVendor":
       return buildVendorTarget(env.GROCERY_API_URL, env.GROCERY_API_KEY, targetPath, "/v1/orders", projected.payload)
+    case "MealMeVendor":
+      return undefined
     case "UberGuestVendor":
       return buildVendorTarget(env.UBER_HEALTH_API_URL, env.UBER_HEALTH_API_KEY, targetPath, "/v1/trips", projected.payload)
     case "GooglePlacesVendor":
@@ -96,6 +103,48 @@ export async function dispatchZoneTwoProjectedPayload(input: {
       target: outcome.target,
       status: outcome.status,
       ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
+    }
+  }
+  if (input.projected.vendor === "MealMeVendor") {
+    const origin = parseAllowedEgressOrigin(input.env.MEALME_API_URL ?? input.env.MEALME_BASE_URL)
+    if (origin === undefined) {
+      return {
+        configured: false,
+        ok: false,
+        target: null,
+        status: null,
+        detail: "zone2_origin_unconfigured:MealMeVendor",
+      }
+    }
+    const url = new URL(safeTargetPath(input.targetPath, "/order/order/v4"), origin)
+    const rawKey = input.env.MEALME_API_KEY?.trim() ?? ""
+    const decodedKey = rawKey.length > 0
+      ? Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretMealMeApiKey)(rawKey))
+      : undefined
+    try {
+      const res = await postEgressJson(
+        url,
+        decodedKey !== undefined && declassifyMealMeApiKeyPresent(decodedKey)
+          ? { "content-type": "application/json", "Id-Token": declassifyToMealMeIdTokenHeader(decodedKey) }
+          : { "content-type": "application/json" },
+        input.projected.payload,
+        8_000,
+        input.fetchImpl,
+      )
+      return {
+        configured: true,
+        ok: res.ok,
+        target: url.toString(),
+        status: res.status,
+      }
+    } catch (cause) {
+      return {
+        configured: true,
+        ok: false,
+        target: url.toString(),
+        status: null,
+        detail: cause instanceof Error ? cause.message : String(cause),
+      }
     }
   }
   const resolved = resolveZoneTwoTarget(input.env, input.projected, input.targetPath)

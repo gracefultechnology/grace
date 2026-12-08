@@ -8,6 +8,7 @@ import type {
   GroceryActor,
   GroceryMerchantProvider,
   HomeActor,
+  MealMeProvider,
   MedActor,
   OutboundVoiceProvider,
   PlaceSearchProvider,
@@ -76,6 +77,7 @@ export interface EnclaveDependencies {
     | DrugLookupProvider
     | RideDispatchProvider
     | GroceryMerchantProvider
+    | MealMeProvider
     | BillPayProvider
     | PlaceSearchProvider
   >
@@ -100,7 +102,7 @@ export effect function auditedDeny(
   return enclaveJson(status, { ...payload, auditSeq: audit.record.seq })
 }
 
-effect function readJsonRaw(request: Request) {
+export effect function readJsonRawWithText(request: Request) {
   const result = try promise(() => readBoundedJsonBody(request, MAX_ENCLAVE_BODY_BYTES))
   if (result.kind === "too_large") {
     throw new PayloadTooLarge({ maxBytes: MAX_ENCLAVE_BODY_BYTES })
@@ -112,7 +114,11 @@ effect function readJsonRaw(request: Request) {
   if (forbiddenSystemActor !== undefined) {
     throw new SystemActorForbidden({ claimed: forbiddenSystemActor })
   }
-  return result.value
+  return result
+}
+
+effect function readJsonRaw(request: Request) {
+  return (try readJsonRawWithText(request)).value
 }
 
 export effect function decodeBodyWith<A>(request: Request, decode: (input: unknown) => Option.Option<A>) {
@@ -328,5 +334,14 @@ export effect function forbiddenActorDeny(
     error: "forbidden_actor",
     action,
     requiredActor,
+  })
+}
+
+export function captureExternalOutcome<A, E>(
+  run: A!E,
+): ({ readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: unknown })!! {
+  return Effect.match(run, {
+    onSuccess: (value) => ({ ok: true as const, value }),
+    onFailure: (error) => ({ ok: false as const, error }),
   })
 }
