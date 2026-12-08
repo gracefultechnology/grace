@@ -93,7 +93,7 @@ export interface EnclaveMediaReceipt {
   readonly revision?: number
 }
 
-export type EnclaveBenefitsSummary = CompanionBenefitsState
+export type EnclaveBenefitsSummary = CompanionBenefitsState & { readonly householdId?: string }
 
 export interface EnclaveCircleSnapshot {
   readonly householdId: string
@@ -595,6 +595,7 @@ function decodeBenefitsSnapshot(raw: unknown): EnclaveBenefitsSummary | undefine
     return {
       connected: true,
       syntheticPilot: cloud.value.syntheticPilot ?? false,
+      householdId: cloud.value.householdId,
       activeCases: cases.length,
       eligibleCount: mayQualifyCount(state),
       nextQuestion: "",

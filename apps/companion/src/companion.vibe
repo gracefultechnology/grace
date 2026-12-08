@@ -127,6 +127,14 @@ service BenefitsStore {
   readonly store: ReactiveStore<CompanionBenefitsState>
 }
 
+const initialBenefitsState: CompanionBenefitsState = {
+  connected: false,
+  activeCases: 0,
+  eligibleCount: 0,
+  nextQuestion: "",
+  programs: [],
+}
+
 export interface CompanionOptions {
   readonly bridge?: CompanionNativeBridge
   readonly session?: HouseholdSession
@@ -206,10 +214,21 @@ function makeOperatorAndHydrationActions(
         }
       }
 
-      const benefitsSnap = enclave.fetchBenefits() catch effect () => undefined
+      if ((try sessionSvc.get()) !== session) return false
+      const benefitsSnap = effect {
+        const snapshot = try enclave.fetchBenefits()
+        return snapshot.syntheticPilot === true && snapshot.householdId !== session.householdId
+          ? initialBenefitsState
+          : snapshot
+      } catch effect (error) => {
+        return error.status === 401 || error.status === 403 || error.status === 404
+          ? initialBenefitsState
+          : undefined
+      }
       if (benefitsSnap !== undefined) {
-        hydrated = true
+        hydrated = hydrated || benefitsSnap !== initialBenefitsState
         try sync(() => {
+          if (sessionSvc.snapshot() !== session) return
           benefitsStore.set(benefitsSnap)
           uiMetaStore.update((meta) => ({
             ...meta,
@@ -435,13 +454,6 @@ export function companionApplication(options: CompanionOptions = {}) {
     applications: [],
     billLimitCents: 15000,
     askNewPayee: true,
-  }
-  const initialBenefitsState: CompanionBenefitsState = {
-    connected: false,
-    activeCases: 0,
-    eligibleCount: 0,
-    nextQuestion: "",
-    programs: [],
   }
   const initialAboutHerState: CompanionAboutHerState = {
     homeAddress: "",

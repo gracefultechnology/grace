@@ -619,11 +619,13 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
 
+pure val syntheticBenefitsRoute: str = "/api/product/enclave/benefits"
+
 pure def syntheticPilotPath(path: str): bool = Set(
   "/api/product/enclave/health",
   "/api/product/enclave/audit/chain",
   "/api/product/enclave/circle",
-  "/api/product/enclave/benefits",
+  syntheticBenefitsRoute,
   "/api/product/enclave/companion/pairing",
   "/api/product/enclave/companion/pairing/invite",
   "/api/product/enclave/companion/services",
@@ -654,7 +656,7 @@ pure def groceryPilotAvailable(syntheticPilot: bool, adapterConfigured: bool): b
 
 pure def pilotRouteAdvertised(path: str, allowAnonymous: bool, groceryPilotEnabledForMember: bool): bool =
   servedToMember(path, allowAnonymous, true) and
-    path != benefitsGetRoute.path and
+    path != syntheticBenefitsRoute and
     (path != "/api/product/enclave/concierge/grocery/pilot" or groceryPilotEnabledForMember)
 
 pure def providerAvailable(vertical: str, adapterConfigured: bool, syntheticPilot: bool): bool =
@@ -675,7 +677,7 @@ pure def benefitsActionAvailable(syntheticPilot: bool, requestedAction: str): bo
   not(syntheticPilot) or Set("setFact", "confirmFact", "sayNotForMe", "prepareCase", "withdrawCase", "markAlreadyHas").contains(requestedAction)
 
 pure def pilotBenefitsDrafts(memberMayManageBenefits: bool): bool =
-  memberMayManageBenefits and servedToMember(benefitsGetRoute.path, benefitsGetRoute.allowAnonymous, true)
+  memberMayManageBenefits and servedToMember(syntheticBenefitsRoute, false, true)
 ```
 
 ### Protected enclave requests require direct ingress
@@ -711,7 +713,7 @@ is computed.
 
 ```quint
 pure val verticalValues = Set("rides", "grocery", "bill-pay", "home-services", "medications", "human-desk", "voice")
-pure val pathValues = Set("/health", "/api/product/enclave/health", "/api/product/enclave/benefits", "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events", "/api/product/enclave/concierge/grocery/pilot")
+pure val pathValues = Set("/health", "/api/product/enclave/health", syntheticBenefitsRoute, "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events", "/api/product/enclave/concierge/grocery/pilot")
 
 pure def lawPilotProvidersNeedServedRoute(vertical: str, adapterConfigured: bool): bool =
   providerAvailable(vertical, adapterConfigured, true) implies

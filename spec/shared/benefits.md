@@ -184,8 +184,8 @@ pure val initial: Benefits = {
   revision: 0
 }
 
-pure def newerBenefitsSnapshot(current: Benefits, reply: Benefits): Benefits =
-  if (reply.revision >= current.revision) reply else current
+pure def newerBenefitsSnapshot(s: Benefits, reply: Benefits): Benefits =
+  if (reply.revision >= s.revision) reply else s
 
 pure val allFields: List[FieldKey] = List(
   Residence, BirthDay, HouseholdSize, MonthlyIncome, CountableAssets, MedicareA, MedicareB, MedicareD,
