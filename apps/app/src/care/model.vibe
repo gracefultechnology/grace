@@ -4,7 +4,7 @@ import type { DeviceHardening, NonSamdGuard, WellnessEnrichment } from "@repo/pl
 import { type Benefits, type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
 import type { Music } from "../../gen/app__music.effect.vibe"
 import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
-import { type HouseholdFeature, householdFeatureOffered, type HouseholdReach } from "../../gen/app__setup.effect.vibe"
+import { type HouseholdFeature, householdFeatureOffered, type HouseholdReach, type PendingCompanionJoin } from "../../gen/app__setup.effect.vibe"
 import type { Videos } from "../../gen/app__videos.effect.vibe"
 import type { TabletReminder } from "./reminders.ts"
 
@@ -54,6 +54,7 @@ export type CarePlatformSnapshot = {
   readonly syncDegraded: boolean
   readonly syncError: string | null
   readonly householdReach: HouseholdReach
+  readonly pendingPairing: PendingCompanionJoin | null
 }
 
 export function isHouseholdFeatureAvailable(snapshot: CarePlatformSnapshot, feature: HouseholdFeature): boolean {
