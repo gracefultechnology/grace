@@ -397,6 +397,13 @@ export const ConciergeRidesBodySchema = Schema.Union([
     quoteRef: NonBlankText,
     expiresAt: PositiveInt,
   }),
+  act("requestProviderQuote", {
+    id: NonBlankText,
+    provider: RideProviderSchema,
+    pickup: Schema.Struct({ latitude: Schema.Number, longitude: Schema.Number, address: NonBlankText }),
+    dropoff: Schema.Struct({ latitude: Schema.Number, longitude: Schema.Number, address: NonBlankText }),
+    pickupAt: opt(NonBlankText),
+  }),
   act("askCaregiverToBook", { id: NonBlankText }),
   act("declineRide", { id: NonBlankText }),
   act("bookRide", { id: NonBlankText }),
@@ -435,6 +442,12 @@ export const ConciergeGroceryBodySchema = Schema.Union([
   act("approveGroceryCart", { id: NonBlankText, rev: PositiveInt }),
   act("declineGroceryCart", { id: NonBlankText }),
   act("submitGroceryCart", { id: NonBlankText, deliveryAddress: opt(NonBlankText), itemSkus: opt(Schema.Array(NonBlankText)) }),
+  act("createShoppingListLink", {
+    id: NonBlankText,
+    title: NonBlankText,
+    items: Schema.Array(Schema.Struct({ name: NonBlankText, quantity: Schema.Number, unit: opt(NonBlankText) })),
+    linkbackUrl: opt(NonBlankText),
+  }),
   act("confirmGroceryOrder", { id: NonBlankText, receiptRef: NonBlankText, windowEnd: NonNegativeInt }),
   act("observeOnTheWay", { id: NonBlankText }),
   act("observeDelivered", { id: NonBlankText, missingItems: NonNegativeInt }),
@@ -490,6 +503,9 @@ export const ConciergeBillPayBodySchema = Schema.Union([
   bare("dispatchPayment"),
   act("confirmBillPayment", { confirmationRef: NonBlankText }),
   bare("haltBillPayment"),
+  bare("createPlaidLinkToken"),
+  act("exchangePlaidPublicToken", { publicToken: NonBlankText }),
+  act("syncPlaidTransactions", { itemRef: NonBlankText, cursor: opt(NonBlankText) }),
 ]);
 
 const HomeServiceCategorySchema = Schema.Literals(["Plumber", "Cleaner", "Handyman", "YardWork", "Electrician", "Errands"]);
@@ -512,6 +528,7 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   }),
   act("checkTrustedPros", { jobId: NonBlankText }),
   act("searchGooglePlaces", { jobId: NonBlankText, categoryQuery: NonBlankText }),
+  act("getPlaceDetails", { jobId: NonBlankText, placeId: NonBlankText }),
   act("placeVendorQuoteCall", { jobId: NonBlankText, proId: NonBlankText, source: opt(ProSourceSchema), poolDid: NonBlankText, destinationRef: NonBlankText }),
   act("recordVendorQuote", { jobId: NonBlankText, proId: NonBlankText, priceKind: PriceKindSchema, priceCents: NonNegativeInt, priceHiCents: NonNegativeInt, slot: PositiveInt }),
   act("recordNoQuote", { jobId: NonBlankText, proId: NonBlankText, saidNo: Schema.Boolean }),
@@ -543,6 +560,12 @@ export const ConciergeHumanDeskBodySchema = Schema.Union([
   bare("closeTicket"),
   bare("revokePosture"),
   bare("resetClosedSession"),
+]);
+
+export const ConciergeOperationsBodySchema = Schema.Union([
+  act("reconcile", { operationId: NonBlankText }),
+  act("markStaleUncertain", { operationId: NonBlankText }),
+  act("resolveManual", { operationId: NonBlankText, confirmed: Schema.Boolean, providerRef: opt(Schema.String), evidenceRef: NonBlankText }),
 ]);
 
 export const CompanionSyncBodySchema = Schema.Struct({
@@ -683,6 +706,7 @@ export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(Concier
 export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema);
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema);
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema);
+export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(ConciergeOperationsBodySchema);
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema);
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema);
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema);

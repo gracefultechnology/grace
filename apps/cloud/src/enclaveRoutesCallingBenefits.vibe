@@ -67,9 +67,14 @@ import {
 } from "./enclaveStore.vibe"
 
 const SELF_PAIRING_ACTIONS: ReadonlySet<string> = new Set([
+  "joinCircle",
   "removeThisPhone",
   "photoStored",
+  "skipPhoto",
   "notificationsAnswered",
+  "skipNotifications",
+  "askAgain",
+  "cancelPairing",
 ])
 const OWNER_AND_PRIMARY_ONLY_AREAS: ReadonlySet<CompanionSyncArea> = new Set(["pairing"])
 const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
@@ -560,6 +565,9 @@ effect function handleInviteLookup(code: string, db: EnclaveDbClient) {
   if (invite === undefined) {
     return enclaveJson(404, { error: "invite_not_found" })
   }
+  if ("expired" in invite) {
+    return enclaveJson(410, { error: "invite_expired", status: "expired" })
+  }
   return enclaveJson(200, {
     code,
     invitedBy: invite.invitedBy,
@@ -588,7 +596,15 @@ effect function persistCompanionSyncPayload(
         "PrimaryCaregiver",
       )
     }
-    const saved = try persistCompanionSync(tx, caller.householdId, area, body.data, body.expectedRevision)
+    const storedData =
+      area === "pairing" &&
+      body.action !== undefined &&
+      body.action !== "" &&
+      body.action !== "save" &&
+      typeof body.data.action !== "string"
+        ? { ...body.data, action: body.action }
+        : body.data
+    const saved = try persistCompanionSync(tx, caller.householdId, area, storedData, body.expectedRevision)
     if (saved.conflict) {
       return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.revision_conflict`, "AuditEnclaveService", 409, {
         error: "companion_sync_conflict",

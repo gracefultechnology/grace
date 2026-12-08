@@ -20,6 +20,7 @@ import {
   decodeConciergeHomeServicesBody,
   decodeConciergeHumanDeskBody,
   decodeConciergeMedicationsBody,
+  decodeConciergeOperationsBody,
   decodeConciergeRidesBody,
   decodeConciergeTaskBody,
   decodeConciergeVoiceBody,
@@ -1703,6 +1704,25 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       if (body.action === "dial") hh.conciergeVoiceHistory.unshift({ callSeq: hh.conciergeVoiceHistory.length + 1, callRef: hh.conciergeVoice.callRef, state: { ...hh.conciergeVoice } });
       const { record } = appendAudit(hh, "VoiceCall", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.voice.${body.action}`);
       reply(200, { householdId, action: body.action, state: hh.conciergeVoice, auditSeq: record.seq });
+      return true;
+    }
+  }
+
+  if (req.pathname === "/api/product/enclave/concierge/operations") {
+    if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+      return auditedDeny(ctx, "Phi", "concierge.operations.role_denied", 403, { error: "forbidden_actor" });
+    }
+    if (req.method === "GET") {
+      reply(200, { householdId, operations: [] });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = parseBodyOrReject(ctx, decodeConciergeOperationsBody);
+      if (!body) return true;
+      if (body.action === "resolveManual" && session.actorRole !== "SystemService") {
+        return auditedDeny(ctx, "Phi", "concierge.operations.resolveManual.role_denied", 403, { error: "forbidden_actor", action: body.action });
+      }
+      reply(404, { error: "provider_operation_not_found", operationId: body.operationId });
       return true;
     }
   }

@@ -520,6 +520,22 @@ export const ConciergeRidesBodySchema = Schema.Union([
     quoteRef: NonBlankText,
     expiresAt: PositiveInt,
   }),
+  Schema.Struct({
+    action: Schema.Literal("requestProviderQuote"),
+    id: NonBlankText,
+    provider: RideProviderSchema,
+    pickup: Schema.Struct({
+      latitude: Schema.Number,
+      longitude: Schema.Number,
+      address: NonBlankText,
+    }),
+    dropoff: Schema.Struct({
+      latitude: Schema.Number,
+      longitude: Schema.Number,
+      address: NonBlankText,
+    }),
+    pickupAt: Schema.optionalKey(PositiveInt),
+  }),
   Schema.Struct({ action: Schema.Literal("askCaregiverToBook"), id: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("declineRide"), id: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("bookRide"), id: NonBlankText }),
@@ -581,6 +597,19 @@ export const ConciergeGroceryBodySchema = Schema.Union([
     id: NonBlankText,
     deliveryAddress: Schema.optionalKey(NonBlankText),
     itemSkus: Schema.optionalKey(Schema.Array(NonBlankText)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("createShoppingListLink"),
+    id: NonBlankText,
+    title: NonBlankText,
+    items: Schema.Array(
+      Schema.Struct({
+        name: NonBlankText,
+        quantity: PositiveInt,
+        unit: Schema.optionalKey(NonBlankText),
+      }),
+    ),
+    linkbackUrl: Schema.optionalKey(NonBlankText),
   }),
   Schema.Struct({ action: Schema.Literal("confirmGroceryOrder"), id: NonBlankText, receiptRef: NonBlankText, windowEnd: NonNegativeInt }),
   Schema.Struct({ action: Schema.Literal("observeOnTheWay"), id: NonBlankText }),
@@ -660,6 +689,13 @@ export const ConciergeBillPayBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("dispatchPayment") }),
   Schema.Struct({ action: Schema.Literal("confirmBillPayment"), confirmationRef: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("haltBillPayment") }),
+  Schema.Struct({ action: Schema.Literal("createPlaidLinkToken") }),
+  Schema.Struct({ action: Schema.Literal("exchangePlaidPublicToken"), publicToken: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("syncPlaidTransactions"),
+    itemRef: NonBlankText,
+    cursor: Schema.optionalKey(Schema.String),
+  }),
 ])
 
 const HomeServiceCategorySchema = Schema.Literals(["Plumber", "Cleaner", "Handyman", "YardWork", "Electrician", "Errands"])
@@ -682,6 +718,7 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("checkTrustedPros"), jobId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("searchGooglePlaces"), jobId: NonBlankText, categoryQuery: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("getPlaceDetails"), jobId: NonBlankText, placeId: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("placeVendorQuoteCall"),
     jobId: NonBlankText,
@@ -933,7 +970,47 @@ export const decodeConciergeGroceryBody = Schema.decodeUnknownOption(ConciergeGr
 export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(ConciergeMedicationsBodySchema)
 export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema)
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema)
+export const ProviderAdapterNameSchema = Schema.Literals([
+  "Checkbook",
+  "UberHealth",
+  "LyftConcierge",
+  "Instacart",
+  "GroceryMerchant",
+])
+export type ProviderAdapterName = typeof ProviderAdapterNameSchema.Type
+
+export const ProviderEventBodySchema = Schema.Struct({
+  provider: ProviderAdapterNameSchema,
+  eventId: NonBlankText,
+  providerRef: NonBlankText,
+  operationKey: Schema.optionalKey(NonBlankText),
+  eventType: NonBlankText,
+  status: NonBlankText,
+  occurredAt: NonBlankText,
+  evidence: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+})
+
+export const ConciergeOperationsBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("reconcile"),
+    operationId: NonBlankText,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("markStaleUncertain"),
+    operationId: NonBlankText,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("resolveManual"),
+    operationId: NonBlankText,
+    confirmed: Schema.Boolean,
+    providerRef: Schema.optionalKey(Schema.String),
+    evidenceRef: NonBlankText,
+  }),
+])
+
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema)
+export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(ConciergeOperationsBodySchema)
+export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema)
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema)
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema)

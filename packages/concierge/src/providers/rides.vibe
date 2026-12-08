@@ -10,14 +10,24 @@ import {
   ProviderBoundaryError,
   requireOptionalZeroPhiField,
   requirePositiveInt,
-  requireSealedEndpointConfig,
   requireSafePathSegmentId,
+  requireSealedEndpointConfig,
+  resolveIdempotencyKey,
   runProviderHttp,
 } from "./boundary.vibe"
-import { parseHttpsUrl } from "../providerHttp.ts"
+import {
+  type FetchedRideQuote,
+  type FetchedRideStatus,
+  parseHttpsUrl,
+} from "../providerHttp.ts"
 import {
   cancelLyftHealthcareTrip,
   cancelUberHealthTrip,
+  lookupLyftHealthcareTrip,
+  lookupLyftHealthcareTripsByKey,
+  lookupUberHealthTrip,
+  lookupUberHealthTripsByKey,
+  quoteUberHealthTrip,
   sendLyftHealthcareTrip,
   sendUberHealthTrip,
 } from "./rides.egress.vibe"
@@ -28,11 +38,29 @@ const sealLyftKey = (raw: string): SecretLyftHealthcareApiKey => Schema.decodeUn
 
 export type ActiveRideProvider = RideProvider
 
+export type RideLocation = {
+  readonly latitude: number
+  readonly longitude: number
+  readonly address: string
+}
+
+export type RideQuoteRequest = {
+  readonly provider: ActiveRideProvider
+  readonly pickup: RideLocation
+  readonly dropoff: RideLocation
+  readonly mobility: Mobility
+  readonly pickupAt?: number
+  readonly correlationId?: string
+}
+
 export type RideDispatchRequest = {
   readonly provider: ActiveRideProvider
   readonly pickupTimeMin: number
   readonly mobilityClass: Mobility
   readonly driverNote: string
+  readonly quoteRef?: string
+  readonly idempotencyKey?: string
+  readonly correlationId?: string
 }
 
 export type RideDispatchReceipt = {
@@ -47,10 +75,19 @@ export type RideCancelReceipt = {
   readonly cancelled: true
 }
 
+export type RideLookupRequest = {
+  readonly provider: ActiveRideProvider
+  readonly tripRef?: string
+  readonly idempotencyKey?: string
+  readonly correlationId?: string
+}
+
 export service RideDispatchProvider {
   static readonly key = "@repo/concierge/RideDispatchProvider"
   dispatchTrip(req: RideDispatchRequest): RideDispatchReceipt!ProviderBoundaryError
-  cancelTrip(tripRef: string): RideCancelReceipt!ProviderBoundaryError
+  cancelTrip(tripRef: string, provider?: ActiveRideProvider, idempotencyKey?: string, correlationId?: string): RideCancelReceipt!ProviderBoundaryError
+  quoteTrip?(req: RideQuoteRequest): FetchedRideQuote!ProviderBoundaryError
+  lookupTrip?(req: RideLookupRequest): (FetchedRideStatus | undefined)!ProviderBoundaryError
 }
 
 const MAX_TRACKED_RIDE_TRIPS = 512
@@ -100,26 +137,39 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
         effect dispatchTrip(req: RideDispatchRequest) {
           try requirePositiveInt("RideDispatchProvider", "dispatchTrip", "pickupTimeMin", req.pickupTimeMin)
           const driverNote = try requireOptionalZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
-          const payload = { provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass, driverNote }
+          const idempotencyKey = try resolveIdempotencyKey(
+            "RideDispatchProvider",
+            "dispatchTrip",
+            req.idempotencyKey,
+            "ride-dispatch",
+            [req.provider, req.pickupTimeMin, req.mobilityClass, req.quoteRef ?? "", driverNote],
+          )
+          const payload = {
+            provider: req.provider,
+            pickupTimeMin: req.pickupTimeMin,
+            mobilityClass: req.mobilityClass,
+            driverNote,
+            ...(req.quoteRef !== undefined && req.quoteRef !== "" ? { quoteRef: req.quoteRef } : {}),
+          }
           const tripRef = req.provider === "LyftConcierge"
             ? try (effect {
                 const config = try requireLyftConfig("dispatchTrip")
                 return try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
-                  sendLyftHealthcareTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl),
+                  sendLyftHealthcareTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl, idempotencyKey, req.correlationId),
                 )
               })
             : try (effect {
                 const config = try requireUberConfig("dispatchTrip")
                 return try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
-                  sendUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl),
+                  sendUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl, idempotencyKey, req.correlationId),
                 )
               })
           recordTripProvider(tripRef, req.provider)
           return { tripRef, provider: req.provider, pickupTimeMin: req.pickupTimeMin, mobilityClass: req.mobilityClass }
         },
-        effect cancelTrip(tripRef: string) {
+        effect cancelTrip(tripRef: string, explicitProvider?: ActiveRideProvider, idempotencyKey?: string, correlationId?: string) {
           const ref = try requireSafePathSegmentId("RideDispatchProvider", "cancelTrip", "tripRef", tripRef)
-          const tracked = tripProviders.get(ref)
+          const tracked = explicitProvider ?? tripProviders.get(ref)
           let provider: ActiveRideProvider
           if (tracked !== undefined) {
             provider = tracked
@@ -131,6 +181,7 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
                 provider: "RideDispatchProvider",
                 operation: "cancelTrip",
                 reason: "Cannot infer ride provider for untracked tripRef when both UberHealth and LyftConcierge are configured",
+                uncertain: false,
               })
             }
             if (!hasUber && !hasLyft) {
@@ -138,23 +189,73 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
                 provider: "RideDispatchProvider",
                 operation: "cancelTrip",
                 reason: "Ride provider HTTPS API URL and API key are required to cancel trips",
+                uncertain: false,
               })
             }
             provider = hasUber ? "UberHealth" : "LyftConcierge"
           }
+          const cancelKey = try resolveIdempotencyKey("RideDispatchProvider", "cancelTrip", idempotencyKey, "ride-cancel", [provider, ref])
           if (provider === "LyftConcierge") {
             const config = try requireLyftConfig("cancelTrip")
             try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
-              cancelLyftHealthcareTrip(config.apiUrl, config.apiKey, ref, timeoutMs, fetchImpl),
+              cancelLyftHealthcareTrip(config.apiUrl, config.apiKey, ref, timeoutMs, fetchImpl, cancelKey, correlationId),
             )
           } else {
             const config = try requireUberConfig("cancelTrip")
             try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
-              cancelUberHealthTrip(config.apiUrl, config.apiKey, ref, timeoutMs, fetchImpl),
+              cancelUberHealthTrip(config.apiUrl, config.apiKey, ref, timeoutMs, fetchImpl, cancelKey, correlationId),
             )
           }
           tripProviders.delete(ref)
           return { tripRef: ref, cancelled: true as const }
+        },
+        effect quoteTrip(req: RideQuoteRequest) {
+          const config = try requireUberConfig("quoteTrip")
+          const payload = {
+            pickup: req.pickup,
+            dropoff: req.dropoff,
+            mobility: req.mobility,
+            ...(req.pickupAt === undefined ? {} : { pickupAt: req.pickupAt }),
+          }
+          return try runProviderHttp("RideDispatchProvider", "quoteTrip", () =>
+            quoteUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl, req.correlationId),
+          )
+        },
+        effect lookupTrip(req: RideLookupRequest) {
+          const tripRef = req.tripRef?.trim() ?? ""
+          const key = req.idempotencyKey?.trim() ?? ""
+          if (tripRef === "" && key === "") {
+            throw new ProviderBoundaryError({
+              provider: "RideDispatchProvider",
+              operation: "lookupTrip",
+              reason: "Either tripRef or idempotencyKey is required for ride lookup",
+              uncertain: false,
+            })
+          }
+          if (req.provider === "LyftConcierge") {
+            const config = try requireLyftConfig("lookupTrip")
+            if (tripRef !== "") {
+              const safeRef = try requireSafePathSegmentId("RideDispatchProvider", "lookupTrip", "tripRef", tripRef)
+              return try runProviderHttp("RideDispatchProvider", "lookupTrip", () =>
+                lookupLyftHealthcareTrip(config.apiUrl, config.apiKey, safeRef, timeoutMs, fetchImpl, req.correlationId),
+              )
+            }
+            const matches = try runProviderHttp("RideDispatchProvider", "lookupTrip", () =>
+              lookupLyftHealthcareTripsByKey(config.apiUrl, config.apiKey, key, timeoutMs, fetchImpl, req.correlationId),
+            )
+            return matches[0]
+          }
+          const config = try requireUberConfig("lookupTrip")
+          if (tripRef !== "") {
+            const safeRef = try requireSafePathSegmentId("RideDispatchProvider", "lookupTrip", "tripRef", tripRef)
+            return try runProviderHttp("RideDispatchProvider", "lookupTrip", () =>
+              lookupUberHealthTrip(config.apiUrl, config.apiKey, safeRef, timeoutMs, fetchImpl, req.correlationId),
+            )
+          }
+          const matches = try runProviderHttp("RideDispatchProvider", "lookupTrip", () =>
+            lookupUberHealthTripsByKey(config.apiUrl, config.apiKey, key, timeoutMs, fetchImpl, req.correlationId),
+          )
+          return matches[0]
         },
       }
     },

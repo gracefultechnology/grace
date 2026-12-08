@@ -20,6 +20,7 @@ export * from "./ridePlanning.vibe"
 export * from "./grocery.vibe"
 export * from "./billPay.vibe"
 export * from "./homeServices.vibe"
+export * from "./fulfillment.vibe"
 
 export const conciergeLive = () => {
   const voicePoolLayer = outboundVoicePoolLive()

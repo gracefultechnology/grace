@@ -8,6 +8,7 @@ import {
   companionPairingInviteRoute,
   declassifyEnclaveSessionPresent,
   livenessHealthRoute,
+  providerEventsRoute,
   syntheticPilotPath,
   type SecretEnclaveSessionToken,
 } from "../gen/cloud__enclave.effect.vibe"
@@ -19,6 +20,7 @@ import {
   handleCarrierEnclaveWebhook,
   handleCompanionPairingInviteLookup,
   handleEnclaveRequest,
+  handleProviderEventEnclaveWebhook,
 } from "./enclaveRoutes.vibe"
 import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isElizaRefusal, isUrgentHomeAlert } from "./enclaveSchemas.ts"
 import { matchesEnclaveEndpoint } from "./kinds/enclaveEndpoint.vibe"
@@ -220,6 +222,11 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
     if (targetHousehold.length === 0) return responseJson(400, { error: "missing_carrier_household_id" }, requestId, cors)
     const webhookResponse = try promise(() => handleCarrierEnclaveWebhook(request, env, db, targetHousehold))
     return attachHeaders(webhookResponse, requestId, cors)
+  }
+
+  if (matchesEnclaveEndpoint(providerEventsRoute.instance, request.method, url.pathname)) {
+    const eventResponse = try promise(() => handleProviderEventEnclaveWebhook(request, env, db))
+    return attachHeaders(eventResponse, requestId, cors)
   }
 
   if (matchesEnclaveEndpoint(companionPairingInviteRoute.instance, request.method, url.pathname)) {

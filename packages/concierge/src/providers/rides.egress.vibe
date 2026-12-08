@@ -6,70 +6,259 @@ module node {
     type SecretLyftHealthcareApiKey,
     type SecretUberHealthApiKey,
   } from "../../gen/concierge__ridePlanning.ts"
-  import { buildProviderUrl, parseJsonResponse, parseRideTripRef } from "../providerHttp.ts"
+  import {
+    type FetchedRideQuote,
+    type FetchedRideStatus,
+    buildProviderUrl,
+    parseJsonResponse,
+    parseRideListResponse,
+    parseRideQuoteResponse,
+    parseRideStatusResponse,
+    parseRideTripRef,
+  } from "../providerHttp.ts"
 
-  async function dispatchRidePost(
+  function buildRideHeaders(
+    bearerToken: string,
+    idempotencyKey?: string,
+    correlationId?: string,
+    withJson = true,
+  ): Record<string, string> {
+    return {
+      authorization: `Bearer ${bearerToken}`,
+      ...(withJson ? { "content-type": "application/json" } : {}),
+      ...(idempotencyKey !== undefined && idempotencyKey !== "" ? { "Idempotency-Key": idempotencyKey } : {}),
+      ...(correlationId !== undefined && correlationId !== "" ? { "X-Grace-Correlation-Id": correlationId } : {}),
+    }
+  }
+
+  async function rideRequest(
     apiUrl: string,
     path: string,
+    method: "GET" | "POST",
     bearerToken: string,
-    payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
+    opts: {
+      readonly payload?: Readonly<Record<string, unknown>>
+      readonly allowNotFound?: boolean
+      readonly idempotencyKey?: string
+      readonly correlationId?: string
+      readonly fetchImpl?: typeof fetch
+    },
   ): Promise<unknown> {
-    const doFetch = fetchImpl ?? globalThis.fetch
+    const doFetch = opts.fetchImpl ?? globalThis.fetch
     const response = await doFetch(buildProviderUrl(apiUrl, path), {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${bearerToken}` },
-      body: JSON.stringify(payload),
+      method,
+      headers: buildRideHeaders(bearerToken, opts.idempotencyKey, opts.correlationId, opts.payload !== undefined),
+      ...(opts.payload === undefined ? {} : { body: JSON.stringify(opts.payload) }),
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     })
-    return parseJsonResponse(response)
+    return parseJsonResponse(response, opts.allowNotFound ?? false)
+  }
+
+  async function sendTripWithBearer(
+    apiUrl: string,
+    bearer: string,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    idempotencyKey?: string,
+    correlationId?: string,
+  ): Promise<string> {
+    return parseRideTripRef(
+      await rideRequest(apiUrl, "/v1/trips", "POST", bearer, timeoutMs, {
+        payload,
+        ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+        ...(correlationId === undefined ? {} : { correlationId }),
+        ...(fetchImpl === undefined ? {} : { fetchImpl }),
+      }),
+    )
+  }
+
+  async function cancelTripWithBearer(
+    apiUrl: string,
+    bearer: string,
+    tripRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    idempotencyKey?: string,
+    correlationId?: string,
+  ): Promise<unknown> {
+    return rideRequest(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, "POST", bearer, timeoutMs, {
+      payload: {},
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+      ...(correlationId === undefined ? {} : { correlationId }),
+      ...(fetchImpl === undefined ? {} : { fetchImpl }),
+    })
+  }
+
+  async function lookupTripWithBearer(
+    apiUrl: string,
+    bearer: string,
+    tripRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<FetchedRideStatus | undefined> {
+    return parseRideStatusResponse(
+      await rideRequest(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}`, "GET", bearer, timeoutMs, {
+        allowNotFound: true,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        ...(fetchImpl === undefined ? {} : { fetchImpl }),
+      }),
+    )
+  }
+
+  async function lookupTripsByKeyWithBearer(
+    apiUrl: string,
+    bearer: string,
+    idempotencyKey: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<readonly FetchedRideStatus[]> {
+    return parseRideListResponse(
+      await rideRequest(
+        apiUrl,
+        `/v1/trips?idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
+        "GET",
+        bearer,
+        timeoutMs,
+        {
+          ...(correlationId === undefined ? {} : { correlationId }),
+          ...(fetchImpl === undefined ? {} : { fetchImpl }),
+        },
+      ),
+    )
   }
 
   /** @throws {never} */
-  export async function sendUberHealthTrip(
+  export async function quoteUberHealthTrip(
     apiUrl: string,
     apiKey: SecretUberHealthApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
     fetchImpl?: typeof fetch,
-  ): Promise<string> {
-    return parseRideTripRef(await dispatchRidePost(apiUrl, "/v1/trips", declassifyToUberHealthHeader(apiKey), payload, timeoutMs, fetchImpl))
+    correlationId?: string,
+  ): Promise<FetchedRideQuote> {
+    return parseRideQuoteResponse(
+      await rideRequest(apiUrl, "/v1/quotes", "POST", declassifyToUberHealthHeader(apiKey), timeoutMs, {
+        payload,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        ...(fetchImpl === undefined ? {} : { fetchImpl }),
+      }),
+    )
   }
 
   /** @throws {never} */
-  export async function cancelUberHealthTrip(
+  export function sendUberHealthTrip(
+    apiUrl: string,
+    apiKey: SecretUberHealthApiKey,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    idempotencyKey?: string,
+    correlationId?: string,
+  ): Promise<string> {
+    return sendTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), payload, timeoutMs, fetchImpl, idempotencyKey, correlationId)
+  }
+
+  /** @throws {never} */
+  export function cancelUberHealthTrip(
     apiUrl: string,
     apiKey: SecretUberHealthApiKey,
     tripRef: string,
     timeoutMs: number,
     fetchImpl?: typeof fetch,
+    idempotencyKey?: string,
+    correlationId?: string,
   ): Promise<unknown> {
-    return dispatchRidePost(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, declassifyToUberHealthHeader(apiKey), {}, timeoutMs, fetchImpl)
+    return cancelTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), tripRef, timeoutMs, fetchImpl, idempotencyKey, correlationId)
   }
 
   /** @throws {never} */
-  export async function sendLyftHealthcareTrip(
+  export function lookupUberHealthTrip(
+    apiUrl: string,
+    apiKey: SecretUberHealthApiKey,
+    tripRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<FetchedRideStatus | undefined> {
+    return lookupTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), tripRef, timeoutMs, fetchImpl, correlationId)
+  }
+
+  /** @throws {never} */
+  export function lookupUberHealthTripsByKey(
+    apiUrl: string,
+    apiKey: SecretUberHealthApiKey,
+    idempotencyKey: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<readonly FetchedRideStatus[]> {
+    return lookupTripsByKeyWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), idempotencyKey, timeoutMs, fetchImpl, correlationId)
+  }
+
+  /** @throws {never} */
+  export function sendLyftHealthcareTrip(
     apiUrl: string,
     apiKey: SecretLyftHealthcareApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
     fetchImpl?: typeof fetch,
+    idempotencyKey?: string,
+    correlationId?: string,
   ): Promise<string> {
-    return parseRideTripRef(await dispatchRidePost(apiUrl, "/v1/trips", declassifyToLyftHealthcareHeader(apiKey), payload, timeoutMs, fetchImpl))
+    return sendTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), payload, timeoutMs, fetchImpl, idempotencyKey, correlationId)
   }
 
   /** @throws {never} */
-  export async function cancelLyftHealthcareTrip(
+  export function cancelLyftHealthcareTrip(
     apiUrl: string,
     apiKey: SecretLyftHealthcareApiKey,
     tripRef: string,
     timeoutMs: number,
     fetchImpl?: typeof fetch,
+    idempotencyKey?: string,
+    correlationId?: string,
   ): Promise<unknown> {
-    return dispatchRidePost(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, declassifyToLyftHealthcareHeader(apiKey), {}, timeoutMs, fetchImpl)
+    return cancelTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), tripRef, timeoutMs, fetchImpl, idempotencyKey, correlationId)
+  }
+
+  /** @throws {never} */
+  export function lookupLyftHealthcareTrip(
+    apiUrl: string,
+    apiKey: SecretLyftHealthcareApiKey,
+    tripRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<FetchedRideStatus | undefined> {
+    return lookupTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), tripRef, timeoutMs, fetchImpl, correlationId)
+  }
+
+  /** @throws {never} */
+  export function lookupLyftHealthcareTripsByKey(
+    apiUrl: string,
+    apiKey: SecretLyftHealthcareApiKey,
+    idempotencyKey: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<readonly FetchedRideStatus[]> {
+    return lookupTripsByKeyWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), idempotencyKey, timeoutMs, fetchImpl, correlationId)
   }
 }
 
-export { cancelLyftHealthcareTrip, cancelUberHealthTrip, sendLyftHealthcareTrip, sendUberHealthTrip } from node
+export {
+  cancelLyftHealthcareTrip,
+  cancelUberHealthTrip,
+  lookupLyftHealthcareTrip,
+  lookupLyftHealthcareTripsByKey,
+  lookupUberHealthTrip,
+  lookupUberHealthTripsByKey,
+  quoteUberHealthTrip,
+  sendLyftHealthcareTrip,
+  sendUberHealthTrip,
+} from node

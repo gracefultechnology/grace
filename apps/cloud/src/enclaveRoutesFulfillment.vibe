@@ -1,0 +1,933 @@
+// spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"; spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"; spec/cloud/enclave.md, "Provider adapter events require the signed provider adapter sender"
+import {
+  type ActiveRideProvider,
+  BillPayGuardrailService,
+  BillPayProvider,
+  type FetchedBillPaymentStatus,
+  type FetchedRideStatus,
+  type FulfillmentActor,
+  GroceryMerchantProvider,
+  GroceryService,
+  type ObservedStatus,
+  ProviderBoundaryError,
+  type ProviderOperation,
+  ProviderOperationRejected,
+  ProviderOperationService,
+  RideDispatchProvider,
+  RidePlanningService,
+  type VendorRideEvent,
+  billPayGuardrailLive,
+  billPayInitial,
+  conciergeSentBy,
+  decodeBillPayState,
+  decodeGroceryState,
+  decodeRidesState,
+  deriveOperationAnchor,
+  groceryInitial,
+  groceryLive,
+  isTerminalPhase,
+  makeConciergeProvidersHttpLayer,
+  mapProviderStatusToObserved,
+  providerOperationInitial,
+  providerOperationLive,
+  redactSensitiveFields,
+  ridePlanningInitial,
+  ridePlanningLive,
+} from "@repo/concierge"
+import { platformLive } from "@repo/platform"
+import { providerEventsRoute } from "../gen/cloud__enclave.effect.vibe"
+import { billProviderObserver } from "./callers.auth.vibe"
+import { generateRequestId, readBoundedTextBody } from "./enclaveRequest.ts"
+import {
+  type EnclaveDependencies,
+  InvalidRequestBody,
+  PayloadTooLarge,
+  auditedDeny,
+  decodeBodyWith,
+  enclaveJson,
+  forbiddenActorDeny,
+  hasTrustedSystemActor,
+  resolveAuditActor,
+  verifySignedProviderAdapterEvent,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type EnclaveDbClient,
+  type EnclaveDbQueryable,
+  type EnclaveEnv,
+  MAX_ENCLAVE_BODY_BYTES,
+  type ProviderAdapterName,
+  decodeConciergeOperationsBody,
+  decodeProviderEventBody,
+} from "./enclaveSchemas.ts"
+import {
+  type ProviderOperationVertical,
+  type ResolvedCaller,
+  type StoredProviderOperation,
+  appendPersistedAudit,
+  createAuditPersistenceSink,
+  hasProviderEventInInbox,
+  insertProviderOperation,
+  loadConciergeVerticalState,
+  loadProviderOperationByAnchor,
+  loadProviderOperationById,
+  loadProviderOperations,
+  persistConciergeVerticalState,
+  persistedAuditLogLayer,
+  recordProviderEventInbox,
+  updateProviderOperation,
+  withHouseholdTransaction,
+  withProviderEventTransaction,
+} from "./enclaveStore.vibe"
+
+const PROVIDER_EVENT_PREFIXES: Readonly<Record<ProviderAdapterName, readonly string[]>> = {
+  Checkbook: ["check.", "payment."],
+  UberHealth: ["ride.", "trip.", "driver."],
+  LyftConcierge: ["ride.", "trip.", "driver."],
+  Instacart: ["grocery.", "order.", "list."],
+  GroceryMerchant: ["grocery.", "order.", "list."],
+}
+
+function isEventTypeAllowedForProvider(provider: ProviderAdapterName, eventType: string): boolean {
+  const normalized = eventType.trim().toLowerCase()
+  return PROVIDER_EVENT_PREFIXES[provider].some((prefix) => normalized.startsWith(prefix))
+}
+
+function toRedactedRecord(value: unknown): Readonly<Record<string, unknown>> {
+  const redacted = redactSensitiveFields(value)
+  if (typeof redacted === "object" && redacted !== null && !Array.isArray(redacted)) {
+    return redacted as Readonly<Record<string, unknown>>
+  }
+  return {}
+}
+
+export function serializeProviderOperation(op: StoredProviderOperation) {
+  return {
+    operationId: op.operationId,
+    vertical: op.vertical,
+    action: op.action,
+    subjectId: op.subjectId,
+    provider: op.provider,
+    approvalRevision: op.approvalRevision,
+    amountCents: op.amountCents,
+    quoteRef: op.quoteRef,
+    idempotencyKey: op.idempotencyKey,
+    providerRef: op.providerRef,
+    correlationId: op.correlationId,
+    phase: op.phase,
+    attempts: op.state.attempts,
+    evidenceRef: op.state.evidenceRef,
+    statusRank: op.state.statusRank,
+    appliedEvents: op.state.appliedEvents,
+    ignoredEvents: op.state.ignoredEvents,
+    manuallyResolved: op.state.manuallyResolved,
+    evidence: toRedactedRecord(op.evidence),
+    ...(op.lastError === "" ? {} : { lastError: op.lastError }),
+  }
+}
+
+export interface OperationAdmissionSpec {
+  readonly vertical: ProviderOperationVertical
+  readonly action: string
+  readonly subjectId: string
+  readonly provider: string
+  readonly approvalRevision: number
+  readonly amountCents: number
+  readonly quoteRef: string
+  readonly correlationId?: string
+}
+
+export type OperationAdmissionOutcome =
+  | { readonly kind: "dispatch"; readonly operation: StoredProviderOperation }
+  | { readonly kind: "pending"; readonly operation: StoredProviderOperation }
+  | { readonly kind: "already_accepted"; readonly operation: StoredProviderOperation }
+  | { readonly kind: "failed"; readonly operation: StoredProviderOperation }
+
+export effect function admitOrDeduplicateOperation(
+  tx: EnclaveDbQueryable,
+  caller: ResolvedCaller,
+  spec: OperationAdmissionSpec,
+) {
+  const anchor = deriveOperationAnchor({
+    householdId: caller.householdId,
+    vertical: spec.vertical,
+    action: spec.action,
+    subjectId: spec.subjectId,
+    approvalRevision: spec.approvalRevision,
+    amountCents: spec.amountCents,
+    quoteRef: spec.quoteRef,
+  })
+  const existing = try loadProviderOperationByAnchor(tx, caller.householdId, anchor.anchorHash)
+  if (existing !== undefined) {
+    if (existing.phase === "OpAdmitted") {
+      const nextState = try (effect {
+        provide providerOperationLive(existing.state) {
+          const ops = try ProviderOperationService
+          return try ops.beginDispatch(conciergeSentBy("DispatchWorker"))
+        }
+      })
+      const updated = try updateProviderOperation(tx, caller.householdId, existing.operationId, {
+        state: nextState,
+        lastError: "",
+      })
+      try appendPersistedAudit(tx, caller.householdId, {
+        category: "Phi",
+        resultKind: "AllowAudit",
+        actionCode: `concierge.${spec.vertical}.${spec.action}.redispatched`,
+        by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+      })
+      return { kind: "dispatch" as const, operation: updated }
+    }
+    if (existing.phase === "OpDispatching" || existing.phase === "OpUncertain") {
+      return { kind: "pending" as const, operation: existing }
+    }
+    if (existing.phase === "OpAccepted" || existing.phase === "OpConfirmed" || existing.phase === "OpCompleted") {
+      return { kind: "already_accepted" as const, operation: existing }
+    }
+    return { kind: "failed" as const, operation: existing }
+  }
+
+  const initialState = try (effect {
+    provide providerOperationLive(providerOperationInitial) {
+      const ops = try ProviderOperationService
+      try ops.admit(spec.approvalRevision, spec.amountCents, anchor.idempotencyKey, conciergeSentBy("HouseholdTap"))
+      return try ops.beginDispatch(conciergeSentBy("DispatchWorker"))
+    }
+  })
+  const correlationId = spec.correlationId?.trim() || `corr-${generateRequestId()}`
+  const inserted = try insertProviderOperation(tx, {
+    operationId: anchor.operationId,
+    householdId: caller.householdId,
+    vertical: spec.vertical,
+    action: spec.action,
+    subjectId: spec.subjectId,
+    provider: spec.provider,
+    approvalRevision: spec.approvalRevision,
+    amountCents: spec.amountCents,
+    quoteRef: spec.quoteRef,
+    anchorHash: anchor.anchorHash,
+    idempotencyKey: anchor.idempotencyKey,
+    providerRef: "",
+    correlationId,
+    state: initialState,
+    evidence: {
+      provider: spec.provider,
+      correlationId,
+      approvalRevision: spec.approvalRevision,
+      amountCents: spec.amountCents,
+    },
+  })
+  if (!inserted.created) {
+    const op = inserted.operation
+    if (op.phase === "OpDispatching" || op.phase === "OpUncertain") {
+      return { kind: "pending" as const, operation: op }
+    }
+    if (op.phase === "OpAccepted" || op.phase === "OpConfirmed" || op.phase === "OpCompleted") {
+      return { kind: "already_accepted" as const, operation: op }
+    }
+    return { kind: "failed" as const, operation: op }
+  }
+  try appendPersistedAudit(tx, caller.householdId, {
+    category: "Phi",
+    resultKind: "AllowAudit",
+    actionCode: `concierge.${spec.vertical}.${spec.action}.admitted`,
+    by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+  })
+  return { kind: "dispatch" as const, operation: inserted.operation }
+}
+
+export effect function completeOperationAck(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  operationId: string,
+  providerRef: string,
+  extraEvidence?: Readonly<Record<string, unknown>>,
+) {
+  const current = try loadProviderOperationById(tx, householdId, operationId)
+  if (current === undefined) {
+    return undefined
+  }
+  const nextState = try (effect {
+    provide providerOperationLive(current.state) {
+      const ops = try ProviderOperationService
+      return try ops.recordProviderAck(providerRef, conciergeSentBy("DispatchWorker"))
+    }
+  })
+  const alreadySettledByCallback = nextState.ignoredEvents > current.state.ignoredEvents
+  const mergedEvidence = toRedactedRecord({
+    ...current.evidence,
+    ...(extraEvidence ?? {}),
+    ackRef: providerRef,
+  })
+  const updated = try updateProviderOperation(tx, householdId, operationId, {
+    state: nextState,
+    providerRef: nextState.providerRef,
+    evidence: mergedEvidence,
+    lastError: "",
+  })
+  return { operation: updated, alreadySettledByCallback }
+}
+
+function isUncertainProviderError(err: unknown): boolean {
+  if (err instanceof ProviderBoundaryError) {
+    return err.uncertain ?? false
+  }
+  return false
+}
+
+export effect function completeOperationFailure(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  operationId: string,
+  err: unknown,
+) {
+  const current = try loadProviderOperationById(tx, householdId, operationId)
+  if (current === undefined) {
+    return undefined
+  }
+  if (current.phase !== "OpDispatching") {
+    return { kind: "settled_by_callback" as const, operation: current }
+  }
+  const uncertain = isUncertainProviderError(err)
+  const reason = err instanceof ProviderBoundaryError ? err.reason : String(err)
+  const safeReason = reason.slice(0, 200)
+  const nextState = try (effect {
+    provide providerOperationLive(current.state) {
+      const ops = try ProviderOperationService
+      return uncertain
+        ? try ops.recordDispatchTimeout(conciergeSentBy("DispatchWorker"))
+        : try ops.recordDefiniteRejection(conciergeSentBy("DispatchWorker"))
+    }
+  })
+  const updated = try updateProviderOperation(tx, householdId, operationId, {
+    state: nextState,
+    evidence: toRedactedRecord({
+      ...current.evidence,
+      lastFailureUncertain: uncertain,
+    }),
+    lastError: safeReason,
+  })
+  try appendPersistedAudit(tx, householdId, {
+    category: "Phi",
+    resultKind: uncertain ? "ErrorAudit" : "DenyAudit",
+    actionCode: `concierge.${current.vertical}.${current.action}.${uncertain ? "uncertain" : "rejected"}`,
+    by: "AuditEnclaveService",
+  })
+  return { kind: uncertain ? ("uncertain" as const) : ("rejected" as const), operation: updated }
+}
+
+function rideEventForStatus(rawStatus: string): VendorRideEvent | undefined {
+  const normalized = rawStatus.trim().toLowerCase()
+  if (normalized === "arriving") return "CarArrived"
+  if (normalized === "in_progress") return "PickedUp"
+  if (normalized === "completed") return "DroppedOff"
+  if (normalized === "no_drivers_available") return "NoDriverFound"
+  if (normalized === "cancelled" || normalized === "canceled" || normalized === "failed") {
+    return "DriverCancelled"
+  }
+  return undefined
+}
+
+function extractDriverFromEvidence(evidence: Readonly<Record<string, unknown>>) {
+  const raw = evidence.driver
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
+  const record = raw as Readonly<Record<string, unknown>>
+  const firstName = typeof record.firstName === "string" ? record.firstName.trim() : ""
+  const carModel = typeof record.carModel === "string" ? record.carModel.trim() : ""
+  const plate = typeof record.plate === "string" ? record.plate.trim() : ""
+  if (firstName === "" || carModel === "" || plate === "") return undefined
+  const etaMin = typeof evidence.etaMin === "number" && Number.isInteger(evidence.etaMin) && evidence.etaMin >= 0 ? evidence.etaMin : 5
+  return { firstName, carModel, plate, etaMin }
+}
+
+const noopRideProviderLayer = Layer.succeed(RideDispatchProvider, {
+  effect dispatchTrip() {
+    throw new ProviderBoundaryError({ provider: "RideDispatchProvider", operation: "dispatchTrip", reason: "noop", uncertain: false })
+  },
+  effect cancelTrip() {
+    throw new ProviderBoundaryError({ provider: "RideDispatchProvider", operation: "cancelTrip", reason: "noop", uncertain: false })
+  },
+})
+
+const noopGroceryProviderLayer = Layer.succeed(GroceryMerchantProvider, {
+  effect submitCart() {
+    throw new ProviderBoundaryError({ provider: "GroceryMerchantProvider", operation: "submitCart", reason: "noop", uncertain: false })
+  },
+})
+
+const noopBillPayProviderLayer = Layer.succeed(BillPayProvider, {
+  effect dispatchPortalPayment() {
+    throw new ProviderBoundaryError({ provider: "BillPayProvider", operation: "dispatchPortalPayment", reason: "noop", uncertain: false })
+  },
+  effect dispatchCheckbookCheck() {
+    throw new ProviderBoundaryError({ provider: "BillPayProvider", operation: "dispatchCheckbookCheck", reason: "noop", uncertain: false })
+  },
+  effect fetchRollingAverageCents() {
+    throw new ProviderBoundaryError({ provider: "BillPayProvider", operation: "fetchRollingAverageCents", reason: "noop", uncertain: false })
+  },
+})
+
+effect function projectObservedOutcomeToVertical(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  op: StoredProviderOperation,
+  observedStatus: ObservedStatus,
+  rawStatus: string,
+  providerRef: string,
+  evidence: Readonly<Record<string, unknown>>,
+) {
+  if (op.vertical === "bill-pay") {
+    if (observedStatus !== "SawConfirmed" && observedStatus !== "SawCompleted") return
+    const current = try loadConciergeVerticalState(tx, householdId, "bill-pay", billPayInitial, decodeBillPayState)
+    if (current.phase !== "BillDispatched") return
+    const auditSink = createAuditPersistenceSink()
+    const baseLayer = Layer.mergeAll(noopBillPayProviderLayer, platformLive(), persistedAuditLogLayer(tx, householdId, auditSink))
+    provide Layer.provideMerge(billPayGuardrailLive(current), baseLayer) {
+      const billPay = try BillPayGuardrailService
+      const stepped = billPay.confirmBillPayment(householdId, providerRef, billProviderObserver) catch effect () => undefined
+      if (stepped !== undefined && auditSink.dbFailure === undefined) {
+        try persistConciergeVerticalState(tx, householdId, "bill-pay", stepped.state)
+      }
+    }
+    return
+  }
+
+  if (op.vertical === "rides") {
+    const current = try loadConciergeVerticalState(tx, householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const target = current.rides.find((r) => r.id === op.subjectId)
+    if (target === undefined) return
+    provide Layer.provideMerge(ridePlanningLive(current), noopRideProviderLayer) {
+      const rides = try RidePlanningService
+      let next = current
+      const driver = extractDriverFromEvidence(evidence)
+      if (driver !== undefined && target.phase === "Requested") {
+        const assigned = rides.assignDriver({ id: op.subjectId, ...driver }) catch effect () => undefined
+        if (assigned !== undefined) next = assigned
+      }
+      const vendorEvent = rideEventForStatus(rawStatus)
+      if (vendorEvent !== undefined) {
+        const reported = rides.reportRideEvent(op.subjectId, vendorEvent) catch effect () => undefined
+        if (reported !== undefined) next = reported
+      }
+      if (next !== current) {
+        try persistConciergeVerticalState(tx, householdId, "rides", next)
+      }
+    }
+    return
+  }
+
+  if (op.vertical === "grocery") {
+    const current = try loadConciergeVerticalState(tx, householdId, "grocery", groceryInitial, decodeGroceryState)
+    const order = current.orders.find((o) => o.id === op.subjectId)
+    if (order === undefined) return
+    const baseLayer = Layer.mergeAll(noopGroceryProviderLayer, platformLive())
+    provide Layer.provideMerge(groceryLive(current), baseLayer) {
+      const grocery = try GroceryService
+      let next = current
+      if (observedStatus === "SawConfirmed" && order.phase === "AtCheckout") {
+        const confirmed = grocery.confirmGroceryOrder(op.subjectId, providerRef, 60) catch effect () => undefined
+        if (confirmed !== undefined) next = confirmed
+      } else if (observedStatus === "SawCompleted" && (order.phase === "Placed" || order.phase === "OnTheWay")) {
+        const delivered = grocery.observeDelivered(op.subjectId, 0) catch effect () => undefined
+        if (delivered !== undefined) next = delivered
+      } else if (observedStatus === "SawCancelled") {
+        const cancelled = grocery.observeOrderCancelled(op.subjectId) catch effect () => undefined
+        if (cancelled !== undefined) next = cancelled
+      }
+      if (next !== current) {
+        try persistConciergeVerticalState(tx, householdId, "grocery", next)
+      }
+    }
+  }
+}
+
+effect function applyObservedStatus(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  op: StoredProviderOperation,
+  input: {
+    readonly observedStatus: ObservedStatus
+    readonly rawStatus: string
+    readonly providerRef: string
+    readonly evidenceRef: string
+    readonly evidence: Readonly<Record<string, unknown>>
+    readonly by: Extract<FulfillmentActor, "ProviderAdapter" | "ReconcileWorker">
+  },
+) {
+  const nextState = try (effect {
+    provide providerOperationLive(op.state) {
+      const ops = try ProviderOperationService
+      return try ops.observeProviderStatus(
+        input.observedStatus,
+        input.providerRef,
+        input.evidenceRef,
+        conciergeSentBy(input.by),
+      )
+    }
+  })
+  const applied = nextState.appliedEvents > op.state.appliedEvents
+  const mergedEvidence = toRedactedRecord({
+    ...op.evidence,
+    ...input.evidence,
+    lastObservedStatus: input.rawStatus,
+    lastEvidenceRef: input.evidenceRef,
+  })
+  const updated = try updateProviderOperation(tx, householdId, op.operationId, {
+    state: nextState,
+    providerRef: nextState.providerRef,
+    evidence: mergedEvidence,
+    ...(applied ? { lastError: "" } : {}),
+  })
+  if (applied) {
+    try projectObservedOutcomeToVertical(
+      tx,
+      householdId,
+      updated,
+      input.observedStatus,
+      input.rawStatus,
+      nextState.providerRef,
+      mergedEvidence,
+    )
+  }
+  return { operation: updated, applied }
+}
+
+export effect function handleProviderEventWebhook(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+) {
+  const rawRead = try promise(() => readBoundedTextBody(request, MAX_ENCLAVE_BODY_BYTES))
+  if (rawRead.kind === "too_large") {
+    throw new PayloadTooLarge({ maxBytes: MAX_ENCLAVE_BODY_BYTES })
+  }
+  if (rawRead.kind === "invalid") {
+    throw new InvalidRequestBody({ detail: rawRead.detail })
+  }
+  const nowSeconds = Math.floor((try Clock.currentTimeMillis) / 1000)
+  if (!verifySignedProviderAdapterEvent(request, providerEventsRoute.instance.path, rawRead.text, env, nowSeconds)) {
+    return enclaveJson(403, { error: "invalid_provider_event_signature" })
+  }
+  const parsedJson: unknown = rawRead.text.trim().length === 0
+    ? {}
+    : try Effect.try({
+        try: () => JSON.parse(rawRead.text) as unknown,
+        catch: () => new InvalidRequestBody({ detail: "invalid_json" }),
+      })
+  const decoded = decodeProviderEventBody(parsedJson)
+  if (Option.isNone(decoded)) {
+    throw new InvalidRequestBody({ detail: "schema_validation_failed" })
+  }
+  const body = decoded.value
+  if (!isEventTypeAllowedForProvider(body.provider, body.eventType)) {
+    return enclaveJson(422, {
+      error: "provider_event_type_mismatch",
+      provider: body.provider,
+      eventType: body.eventType,
+    })
+  }
+  const observedStatus = mapProviderStatusToObserved(body.status)
+  if (observedStatus === undefined) {
+    return enclaveJson(422, {
+      error: "unsupported_provider_status",
+      status: body.status,
+    })
+  }
+  const redactedEvidence = toRedactedRecord(body.evidence ?? {})
+  const outcome = try withProviderEventTransaction(
+    db,
+    body.provider,
+    body.providerRef,
+    body.operationKey,
+    (tx, householdId, op) => effect {
+      const alreadySeen = try hasProviderEventInInbox(tx, householdId, body.provider, body.eventId)
+      if (alreadySeen) {
+        return {
+          status: 200 as const,
+          payload: {
+            ok: true,
+            duplicate: true,
+            applied: false,
+            operation: serializeProviderOperation(op),
+            correlationId: op.correlationId,
+          },
+        }
+      }
+      const transition = applyObservedStatus(tx, householdId, op, {
+        observedStatus,
+        rawStatus: body.status,
+        providerRef: body.providerRef,
+        evidenceRef: body.eventId,
+        evidence: redactedEvidence,
+        by: "ProviderAdapter",
+      }) catch effect (err) => {
+        if (err instanceof ProviderOperationRejected) {
+          return undefined
+        }
+        throw err
+      }
+      if (transition === undefined) {
+        return {
+          status: 409 as const,
+          payload: {
+            error: "provider_operation_transition_rejected",
+            operation: serializeProviderOperation(op),
+          },
+        }
+      }
+      const inbox = try recordProviderEventInbox(tx, {
+        provider: body.provider,
+        eventId: body.eventId,
+        householdId,
+        operationId: op.operationId,
+        providerRef: body.providerRef,
+        eventType: body.eventType,
+        observedStatus,
+        occurredAt: body.occurredAt,
+        evidence: redactedEvidence,
+        applied: transition.applied,
+      })
+      if (inbox.duplicate) {
+        return {
+          status: 200 as const,
+          payload: {
+            ok: true,
+            duplicate: true,
+            applied: false,
+            operation: serializeProviderOperation(op),
+            correlationId: op.correlationId,
+          },
+        }
+      }
+      const audit = try appendPersistedAudit(tx, householdId, {
+        category: "Phi",
+        resultKind: "AllowAudit",
+        actionCode: `concierge.provider_event.${transition.applied ? "applied" : "ignored"}`,
+        by: "AuditEnclaveService",
+      })
+      return {
+        status: 200 as const,
+        payload: {
+          ok: true,
+          duplicate: false,
+          applied: transition.applied,
+          operation: serializeProviderOperation(transition.operation),
+          correlationId: transition.operation.correlationId,
+          auditSeq: audit.record.seq,
+        },
+      }
+    },
+  )
+  if (outcome.kind === "not_found") {
+    return enclaveJson(404, {
+      error: "provider_operation_not_found",
+      provider: body.provider,
+      providerRef: body.providerRef,
+    })
+  }
+  return enclaveJson(outcome.value.status, outcome.value.payload)
+}
+
+export effect function handleConciergeOperationsGet(
+  db: EnclaveDbClient,
+  url: URL,
+  account: string,
+) {
+  const verticalParam = url.searchParams.get("vertical")?.trim() ?? ""
+  const verticalFilter: ProviderOperationVertical | undefined =
+    verticalParam === "rides" || verticalParam === "grocery" || verticalParam === "bill-pay" || verticalParam === "home-services"
+      ? verticalParam
+      : undefined
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.operations.read.role_denied", "AuditEnclaveService", 403, {
+        error: "concierge_operations_denied",
+      })
+    }
+    const operations = try loadProviderOperations(tx, caller.householdId, verticalFilter)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      operations: operations.map(serializeProviderOperation),
+    })
+  })
+}
+
+type PollResult =
+  | { readonly kind: "found"; readonly providerRef: string; readonly rawStatus: string; readonly evidence: Readonly<Record<string, unknown>> }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "unsupported" }
+
+function toFoundPoll(providerRef: string, rawStatus: string, evidence: Record<string, unknown>): PollResult {
+  return { kind: "found", providerRef, rawStatus, evidence: toRedactedRecord(evidence) }
+}
+
+effect function pollProviderForOperation(
+  op: StoredProviderOperation,
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+): PollResult!ProviderBoundaryError {
+  const providersLayer = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env, deps.externalFetch)
+  return try (effect {
+    provide providersLayer {
+      if (op.provider === "UberHealth" || op.provider === "LyftConcierge") {
+        const rides = try RideDispatchProvider
+        if (rides.lookupTrip === undefined) return { kind: "unsupported" as const }
+        const found: FetchedRideStatus | undefined = try rides.lookupTrip({
+          provider: op.provider as ActiveRideProvider,
+          ...(op.providerRef !== "" ? { tripRef: op.providerRef } : { idempotencyKey: op.idempotencyKey }),
+          correlationId: op.correlationId,
+        })
+        if (found === undefined) return { kind: "not_found" as const }
+        return toFoundPoll(found.tripRef, found.status, {
+          ...(found.etaMin === undefined ? {} : { etaMin: found.etaMin }),
+          ...(found.fareCents === undefined ? {} : { fareCents: found.fareCents }),
+          ...(found.driver === undefined ? {} : { driver: found.driver }),
+        })
+      }
+      if (op.provider === "Checkbook") {
+        const billPay = try BillPayProvider
+        if (billPay.lookupPayment === undefined) return { kind: "unsupported" as const }
+        const found: FetchedBillPaymentStatus | undefined = try billPay.lookupPayment({
+          ...(op.providerRef !== "" ? { paymentRef: op.providerRef } : { idempotencyKey: op.idempotencyKey }),
+          correlationId: op.correlationId,
+        })
+        if (found === undefined) return { kind: "not_found" as const }
+        return toFoundPoll(found.paymentRef, found.status, {
+          ...(found.amountCents === undefined ? {} : { amountCents: found.amountCents }),
+        })
+      }
+      return { kind: "unsupported" as const }
+    }
+  })
+}
+
+effect function tryOperationTransition(
+  op: StoredProviderOperation,
+  run: (ops: ProviderOperationService.Shape) => ProviderOperation!ProviderOperationRejected,
+) {
+  return (effect {
+    provide providerOperationLive(op.state) {
+      return try run(try ProviderOperationService)
+    }
+  }) catch effect (err) => {
+    if (err instanceof ProviderOperationRejected) return undefined
+    throw err
+  }
+}
+
+export effect function handleConciergeOperationsPost(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodeConciergeOperationsBody)
+  const trustedSystem = hasTrustedSystemActor(request, env)
+
+  if (body.action === "resolveManual") {
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      if (!trustedSystem) {
+        return try forbiddenActorDeny(tx, caller.householdId, "Phi", "concierge.operations.resolve_manual.role_denied", "resolveManual", "OperationsDesk")
+      }
+      const op = try loadProviderOperationById(tx, caller.householdId, body.operationId)
+      if (op === undefined) {
+        return enclaveJson(404, { error: "provider_operation_not_found", operationId: body.operationId })
+      }
+      const ref = (body.providerRef?.trim() ?? "") !== "" ? (body.providerRef?.trim() ?? "") : op.providerRef
+      const nextState = try tryOperationTransition(op, (ops) =>
+        ops.resolveManually(body.confirmed, ref, body.evidenceRef, conciergeSentBy("OperationsDesk")),
+      )
+      if (nextState === undefined) {
+        return enclaveJson(409, { error: "provider_operation_transition_rejected", operation: serializeProviderOperation(op) })
+      }
+      const evidence = toRedactedRecord({
+        ...op.evidence,
+        manualResolution: body.confirmed ? "confirmed" : "failed",
+        manualEvidenceRef: body.evidenceRef,
+      })
+      const updated = try updateProviderOperation(tx, caller.householdId, op.operationId, {
+        state: nextState,
+        providerRef: nextState.providerRef,
+        evidence,
+        lastError: body.confirmed ? "" : `manual_failed:${body.evidenceRef}`,
+      })
+      if (body.confirmed) {
+        try projectObservedOutcomeToVertical(tx, caller.householdId, updated, "SawConfirmed", "confirmed", nextState.providerRef, evidence)
+      }
+      const audit = try appendPersistedAudit(tx, caller.householdId, {
+        category: "Phi",
+        resultKind: "AllowAudit",
+        actionCode: "concierge.operations.resolve_manual",
+        by: "AuditEnclaveService",
+      })
+      return enclaveJson(200, {
+        householdId: caller.householdId,
+        operation: serializeProviderOperation(updated),
+        auditSeq: audit.record.seq,
+      })
+    })
+  }
+
+  if (body.action === "markStaleUncertain") {
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+        return try auditedDeny(tx, caller.householdId, "Phi", "concierge.operations.mark_stale.role_denied", "AuditEnclaveService", 403, {
+          error: "concierge_operations_denied",
+        })
+      }
+      const op = try loadProviderOperationById(tx, caller.householdId, body.operationId)
+      if (op === undefined) {
+        return enclaveJson(404, { error: "provider_operation_not_found", operationId: body.operationId })
+      }
+      const nextState = try tryOperationTransition(op, (ops) =>
+        ops.recordDispatchTimeout(conciergeSentBy("ReconcileWorker")),
+      )
+      if (nextState === undefined) {
+        return enclaveJson(409, { error: "provider_operation_transition_rejected", operation: serializeProviderOperation(op) })
+      }
+      const updated = try updateProviderOperation(tx, caller.householdId, op.operationId, {
+        state: nextState,
+        lastError: "dispatch_stale_after_restart",
+      })
+      const audit = try appendPersistedAudit(tx, caller.householdId, {
+        category: "Phi",
+        resultKind: "ErrorAudit",
+        actionCode: "concierge.operations.marked_uncertain",
+        by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+      })
+      return enclaveJson(200, {
+        householdId: caller.householdId,
+        operation: serializeProviderOperation(updated),
+        auditSeq: audit.record.seq,
+      })
+    })
+  }
+
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      const response = try auditedDeny(tx, caller.householdId, "Phi", "concierge.operations.reconcile.role_denied", "AuditEnclaveService", 403, {
+        error: "concierge_operations_denied",
+      })
+      return { kind: "responded" as const, response }
+    }
+    const op = try loadProviderOperationById(tx, caller.householdId, body.operationId)
+    if (op === undefined) {
+      return {
+        kind: "responded" as const,
+        response: enclaveJson(404, { error: "provider_operation_not_found", operationId: body.operationId }),
+      }
+    }
+    if (isTerminalPhase(op.phase)) {
+      return {
+        kind: "responded" as const,
+        response: enclaveJson(200, {
+          householdId: caller.householdId,
+          reconciled: false,
+          reason: "already_terminal",
+          operation: serializeProviderOperation(op),
+        }),
+      }
+    }
+    return { kind: "poll" as const, op }
+  })
+  if (prepared.kind === "responded") return prepared.response
+
+  const polled = try Effect.match(pollProviderForOperation(prepared.op, env, deps), {
+    onSuccess: (value) => ({ ok: true as const, value }),
+    onFailure: (error) => ({ ok: false as const, error }),
+  })
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const freshOp = try loadProviderOperationById(tx, caller.householdId, body.operationId)
+    if (freshOp === undefined) {
+      return enclaveJson(404, { error: "provider_operation_not_found", operationId: body.operationId })
+    }
+    if (!polled.ok) {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.operations.reconcile.provider_error", "AuditEnclaveService", 502, {
+        error: "provider_boundary_error",
+        provider: polled.error.provider,
+        operation: polled.error.operation,
+        detail: polled.error.reason,
+      })
+    }
+    let working = freshOp
+    if (working.phase === "OpDispatching") {
+      const uncertainState = try (effect {
+        provide providerOperationLive(working.state) {
+          const ops = try ProviderOperationService
+          return try ops.recordDispatchTimeout(conciergeSentBy("ReconcileWorker"))
+        }
+      })
+      working = try updateProviderOperation(tx, caller.householdId, working.operationId, {
+        state: uncertainState,
+        lastError: "reconciled_from_dispatching",
+      })
+    }
+    if (polled.value.kind === "found") {
+      const observedStatus = mapProviderStatusToObserved(polled.value.rawStatus)
+      if (observedStatus === undefined) {
+        return enclaveJson(422, {
+          error: "unsupported_provider_status",
+          status: polled.value.rawStatus,
+          operation: serializeProviderOperation(working),
+        })
+      }
+      const evidenceRef = `poll:${working.provider}:${polled.value.providerRef}:${polled.value.rawStatus}`
+      const result = try applyObservedStatus(tx, caller.householdId, working, {
+        observedStatus,
+        rawStatus: polled.value.rawStatus,
+        providerRef: polled.value.providerRef,
+        evidenceRef,
+        evidence: polled.value.evidence,
+        by: "ReconcileWorker",
+      })
+      const audit = try appendPersistedAudit(tx, caller.householdId, {
+        category: "Phi",
+        resultKind: "AllowAudit",
+        actionCode: "concierge.operations.reconcile.observed",
+        by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+      })
+      return enclaveJson(200, {
+        householdId: caller.householdId,
+        reconciled: true,
+        found: true,
+        applied: result.applied,
+        operation: serializeProviderOperation(result.operation),
+        auditSeq: audit.record.seq,
+      })
+    }
+    if (polled.value.kind === "not_found" && working.phase === "OpUncertain" && working.providerRef === "") {
+      const admittedState = try (effect {
+        provide providerOperationLive(working.state) {
+          const ops = try ProviderOperationService
+          return try ops.reconcileNotFound(conciergeSentBy("ReconcileWorker"))
+        }
+      })
+      const updated = try updateProviderOperation(tx, caller.householdId, working.operationId, {
+        state: admittedState,
+        lastError: "",
+      })
+      const audit = try appendPersistedAudit(tx, caller.householdId, {
+        category: "Phi",
+        resultKind: "AllowAudit",
+        actionCode: "concierge.operations.reconcile.not_found_readmitted",
+        by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+      })
+      return enclaveJson(200, {
+        householdId: caller.householdId,
+        reconciled: true,
+        found: false,
+        readmitted: true,
+        operation: serializeProviderOperation(updated),
+        auditSeq: audit.record.seq,
+      })
+    }
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      reconciled: false,
+      found: false,
+      operation: serializeProviderOperation(working),
+    })
+  })
+}

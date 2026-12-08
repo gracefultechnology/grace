@@ -5,7 +5,10 @@ import {
   type CallerIdSource,
   type ConciergeTask,
   type ConsentState,
+  type OperationPhase,
   type OutboundCall,
+  type ProviderOperation,
+  decodeProviderOperationState,
   orchestrationInitial,
   outboundVoiceInitial,
 } from "@repo/concierge"
@@ -529,10 +532,13 @@ export effect function lookupInviteByTokenHash(db: EnclaveDbClient, tokenHash: s
     )
     const inviteRow = (try dbQuery(
       tx,
-      "SELECT household_id, member_id, actor_role, invited_by, access_level FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
+      "SELECT household_id, member_id, actor_role, invited_by, access_level, (invite_expires_at IS NOT NULL AND invite_expires_at <= NOW()) AS is_expired FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
       [tokenHash],
     )).rows[0]
     if (inviteRow === undefined) return undefined
+    if (readBool(inviteRow, "is_expired", false)) {
+      return { expired: true as const }
+    }
     const householdId = readString(inviteRow, "household_id")
     const memberId = readString(inviteRow, "member_id")
     if (householdId.length === 0 || memberId.length === 0) return undefined
@@ -2069,4 +2075,290 @@ export effect function setHouseholdB2bEnrolled(db: EnclaveDbQueryable, household
     "UPDATE grace_households SET b2b_program_enrolled = $2, updated_at = NOW() WHERE household_id = $1",
     [householdId, enrolled],
   )
+}
+
+export type ProviderOperationVertical = "rides" | "grocery" | "bill-pay" | "home-services"
+
+const PROVIDER_OP_VERTICALS: ReadonlySet<ProviderOperationVertical> = new Set([
+  "rides",
+  "grocery",
+  "bill-pay",
+  "home-services",
+])
+
+const PROVIDER_OP_PHASES: ReadonlySet<OperationPhase> = new Set([
+  "OpAdmitted",
+  "OpDispatching",
+  "OpAccepted",
+  "OpUncertain",
+  "OpConfirmed",
+  "OpCompleted",
+  "OpFailed",
+  "OpCancelled",
+])
+
+interface ProviderOperationRecordFields {
+  readonly operationId: string
+  readonly householdId: string
+  readonly vertical: ProviderOperationVertical
+  readonly action: string
+  readonly subjectId: string
+  readonly provider: string
+  readonly approvalRevision: number
+  readonly amountCents: number
+  readonly quoteRef: string
+  readonly anchorHash: string
+  readonly idempotencyKey: string
+  readonly providerRef: string
+  readonly correlationId: string
+  readonly state: ProviderOperation
+  readonly evidence: Readonly<Record<string, unknown>>
+}
+
+export interface StoredProviderOperation extends ProviderOperationRecordFields {
+  readonly phase: OperationPhase
+  readonly lastError: string
+}
+
+const PROVIDER_OP_SELECT =
+  "SELECT operation_id, household_id, vertical, action, subject_id, provider, approval_revision, amount_cents, quote_ref, anchor_hash, idempotency_key, provider_ref, correlation_id, phase, state_json, evidence_json, last_error FROM grace_provider_operations"
+
+effect function decodeProviderOperationRow(row: Readonly<Record<string, unknown>>): StoredProviderOperation!EnclaveDbError {
+  const vertical = try decodeLiteral(row, "vertical", PROVIDER_OP_VERTICALS)
+  const phase = try decodeLiteral(row, "phase", PROVIDER_OP_PHASES)
+  const stateRaw = parseJsonColumn(row.state_json)
+  const state = decodeProviderOperationState(stateRaw) catch effect () => {
+    throw new EnclaveDbError({ operation: "decode_provider_operation", detail: "corrupted_provider_operation_state" })
+  }
+  const evidenceRaw = parseJsonColumn(row.evidence_json)
+  const evidenceDecoded = decodeJsonRecord(evidenceRaw)
+  const evidence = Option.isSome(evidenceDecoded) ? evidenceDecoded.value : {}
+  return {
+    operationId: readString(row, "operation_id"),
+    householdId: readString(row, "household_id"),
+    vertical,
+    action: readString(row, "action"),
+    subjectId: readString(row, "subject_id"),
+    provider: readString(row, "provider"),
+    approvalRevision: readInt(row, "approval_revision", 1),
+    amountCents: readInt(row, "amount_cents", 0),
+    quoteRef: readString(row, "quote_ref"),
+    anchorHash: readString(row, "anchor_hash"),
+    idempotencyKey: readString(row, "idempotency_key"),
+    providerRef: readString(row, "provider_ref"),
+    correlationId: readString(row, "correlation_id"),
+    phase,
+    state,
+    evidence,
+    lastError: readString(row, "last_error"),
+  }
+}
+
+export effect function loadProviderOperationByAnchor(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  anchorHash: string,
+): (StoredProviderOperation | undefined)!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    `${PROVIDER_OP_SELECT} WHERE household_id = $1 AND anchor_hash = $2 LIMIT 1`,
+    [householdId, anchorHash],
+  )).rows[0]
+  return row === undefined ? undefined : try decodeProviderOperationRow(row)
+}
+
+export effect function loadProviderOperationById(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  operationId: string,
+): (StoredProviderOperation | undefined)!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    `${PROVIDER_OP_SELECT} WHERE household_id = $1 AND operation_id = $2 LIMIT 1`,
+    [householdId, operationId],
+  )).rows[0]
+  return row === undefined ? undefined : try decodeProviderOperationRow(row)
+}
+
+export effect function loadProviderOperations(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  vertical?: ProviderOperationVertical,
+): readonly StoredProviderOperation[]!EnclaveDbError {
+  const result = vertical === undefined
+    ? try dbQuery(
+        db,
+        `${PROVIDER_OP_SELECT} WHERE household_id = $1 ORDER BY updated_at DESC, operation_id ASC LIMIT 100`,
+        [householdId],
+      )
+    : try dbQuery(
+        db,
+        `${PROVIDER_OP_SELECT} WHERE household_id = $1 AND vertical = $2 ORDER BY updated_at DESC, operation_id ASC LIMIT 100`,
+        [householdId, vertical],
+      )
+  const items: StoredProviderOperation[] = []
+  for (const row of result.rows) {
+    items.push(try decodeProviderOperationRow(row))
+  }
+  return items
+}
+
+export interface InsertProviderOperationInput extends ProviderOperationRecordFields {
+  readonly lastError?: string
+}
+
+export effect function insertProviderOperation(
+  db: EnclaveDbQueryable,
+  input: InsertProviderOperationInput,
+): { readonly created: boolean; readonly operation: StoredProviderOperation }!EnclaveDbError {
+  const inserted = (try dbQuery(
+    db,
+    "INSERT INTO grace_provider_operations (operation_id, household_id, vertical, action, subject_id, provider, approval_revision, amount_cents, quote_ref, anchor_hash, idempotency_key, provider_ref, correlation_id, phase, state_json, evidence_json, last_error, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17, NOW()) ON CONFLICT (household_id, anchor_hash) DO NOTHING RETURNING operation_id, household_id, vertical, action, subject_id, provider, approval_revision, amount_cents, quote_ref, anchor_hash, idempotency_key, provider_ref, correlation_id, phase, state_json, evidence_json, last_error",
+    [
+      input.operationId,
+      input.householdId,
+      input.vertical,
+      input.action,
+      input.subjectId,
+      input.provider,
+      input.approvalRevision,
+      input.amountCents,
+      input.quoteRef,
+      input.anchorHash,
+      input.idempotencyKey,
+      input.providerRef,
+      input.correlationId,
+      input.state.phase,
+      JSON.stringify(input.state),
+      JSON.stringify(input.evidence),
+      input.lastError ?? "",
+    ],
+  )).rows[0]
+  if (inserted !== undefined) {
+    return { created: true, operation: try decodeProviderOperationRow(inserted) }
+  }
+  const existing = try loadProviderOperationByAnchor(db, input.householdId, input.anchorHash)
+  if (existing === undefined) {
+    throw new EnclaveDbError({ operation: "insert_provider_operation", detail: "operation_conflict_missing" })
+  }
+  return { created: false, operation: existing }
+}
+
+export effect function updateProviderOperation(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  operationId: string,
+  patch: {
+    readonly state: ProviderOperation
+    readonly providerRef?: string
+    readonly evidence?: Readonly<Record<string, unknown>>
+    readonly lastError?: string
+  },
+): StoredProviderOperation!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "UPDATE grace_provider_operations SET phase = $3, provider_ref = COALESCE($4, provider_ref), state_json = $5::jsonb, evidence_json = COALESCE($6::jsonb, evidence_json), last_error = COALESCE($7, last_error), updated_at = NOW() WHERE household_id = $1 AND operation_id = $2 RETURNING operation_id, household_id, vertical, action, subject_id, provider, approval_revision, amount_cents, quote_ref, anchor_hash, idempotency_key, provider_ref, correlation_id, phase, state_json, evidence_json, last_error",
+    [
+      householdId,
+      operationId,
+      patch.state.phase,
+      patch.providerRef ?? null,
+      JSON.stringify(patch.state),
+      patch.evidence === undefined ? null : JSON.stringify(patch.evidence),
+      patch.lastError ?? null,
+    ],
+  )).rows[0]
+  if (row === undefined) {
+    throw new EnclaveDbError({ operation: "update_provider_operation", detail: "operation_not_found" })
+  }
+  return try decodeProviderOperationRow(row)
+}
+
+export interface ProviderEventInboxInsert {
+  readonly provider: string
+  readonly eventId: string
+  readonly householdId: string
+  readonly operationId: string
+  readonly providerRef: string
+  readonly eventType: string
+  readonly observedStatus: string
+  readonly occurredAt: string
+  readonly evidence: Readonly<Record<string, unknown>>
+  readonly applied: boolean
+}
+
+export effect function hasProviderEventInInbox(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  provider: string,
+  eventId: string,
+): boolean!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "SELECT event_id FROM grace_provider_event_inbox WHERE household_id = $1 AND provider = $2 AND event_id = $3 LIMIT 1",
+    [householdId, provider, eventId],
+  )).rows[0]
+  return row !== undefined
+}
+
+export effect function recordProviderEventInbox(
+  db: EnclaveDbQueryable,
+  input: ProviderEventInboxInsert,
+): { readonly duplicate: boolean }!EnclaveDbError {
+  const row = (try dbQuery(
+    db,
+    "INSERT INTO grace_provider_event_inbox (provider, event_id, household_id, operation_id, provider_ref, event_type, observed_status, occurred_at, evidence_json, applied) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::jsonb, $10) ON CONFLICT (provider, event_id) DO NOTHING RETURNING event_id",
+    [
+      input.provider,
+      input.eventId,
+      input.householdId,
+      input.operationId,
+      input.providerRef,
+      input.eventType,
+      input.observedStatus,
+      input.occurredAt,
+      JSON.stringify(input.evidence),
+      input.applied,
+    ],
+  )).rows[0]
+  return { duplicate: row === undefined }
+}
+
+export effect function withProviderEventTransaction<A, E>(
+  db: EnclaveDbClient,
+  provider: string,
+  providerRef: string,
+  operationKey: string | undefined,
+  body: (tx: EnclaveDbQueryable, householdId: string, op: StoredProviderOperation) => A!E,
+) {
+  return try runInDbTransaction(db, (tx) => effect {
+    try dbQuery(
+      tx,
+      "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true), set_config('app.current_household_id', '', true), set_config('app.current_provider_ref', $1, true), set_config('app.current_operation_key', $2, true)",
+      [providerRef, operationKey ?? ""],
+    )
+    const foundRow = (try dbQuery(
+      tx,
+      `${PROVIDER_OP_SELECT} WHERE provider = $1 AND ((provider_ref <> '' AND provider_ref = $2) OR ($3 <> '' AND idempotency_key = $3)) LIMIT 1`,
+      [provider, providerRef, operationKey ?? ""],
+    )).rows[0]
+    if (foundRow === undefined) {
+      return { kind: "not_found" as const }
+    }
+    const householdId = readString(foundRow, "household_id")
+    const operationId = readString(foundRow, "operation_id")
+    if (householdId.length === 0 || operationId.length === 0) {
+      return { kind: "not_found" as const }
+    }
+    const hdekStatus = try lockHouseholdRequireHdekStatus(tx, householdId, "household_not_found")
+    if (hdekStatus !== "HdekActive") {
+      throw new HouseholdShreddedError({ householdId, hdekStatus })
+    }
+    const lockedOp = try loadProviderOperationById(tx, householdId, operationId)
+    if (lockedOp === undefined) {
+      return { kind: "not_found" as const }
+    }
+    const value = try body(tx, householdId, lockedOp)
+    return { kind: "ok" as const, value }
+  })
 }
