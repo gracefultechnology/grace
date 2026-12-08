@@ -1275,7 +1275,7 @@ lemma InteractionFrame(a: app__assistant_Assistant, input: app__interaction_Inte
 {
   app__interaction_lawInteractionPreservesAssistant_ensures(a, input, by_);
   match input {
-    case UnusableSpeech(token, owner) => assert a.conversation.voice;
+    case UnusableSpeech(token, text, owner) => assert a.conversation.voice;
     case _ => assert true;
   }
 }

@@ -28,7 +28,7 @@ lemma lawInteractionPreservesAssistant_ensures(a: app__assistant_Assistant, inpu
       case ServiceFailure(token, text) => app__assistant_serviceFailure_ensures(a, token, text, by_);
       case SpeechFailure(token, failure) => app__assistant_speechFailure_ensures(a, token, failure, by_);
       case Silence(token) => app__assistant_silence_ensures(a, token, by_);
-      case UnusableSpeech(token, owner) => app__assistant_unusableSpeech_ensures(a, token, owner, by_);
+      case UnusableSpeech(token, text, owner) => app__assistant_unusableSpeech_ensures(a, token, text, owner, by_);
       case HostTurn(turnOrigin) => app__assistant_hostTurn_ensures(a, turnOrigin, by_);
       case KeepHeard(token, text) => app__assistant_keepHeard_ensures(a, token, text, by_);
       case AnswerAgain(token) => app__assistant_answerAgain_ensures(a, token, by_);
