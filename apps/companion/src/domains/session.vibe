@@ -1,19 +1,45 @@
-// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"; spec/companion/index.md, "Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions"; spec/companion/index.md, "Feature availability derives from allowed deployment routes and provider readiness"
 import type { Sender } from "../../gen/_machine.ts"
+import {
+  vaultClearSession,
+  vaultLoadSession,
+} from "../../gen/companion.effect.vibe"
 import { sessionSender } from "../actors.auth.vibe"
 import {
   NOT_CONNECTED,
   areaConnected,
   type CaregiverRole,
+  type CompanionAvailabilityState,
   type HouseholdArea,
   type HouseholdSession,
 } from "../companionTypes.ts"
-import { loadPersistedSession, persistSession } from "../nativePlugins.ts"
+import {
+  parseEnclaveSessionToken,
+  storeSessionInNativeVault,
+} from "../enclave.egress.vibe"
+import type { CompanionIdentitySession } from "../identityClient.vibe"
+import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
+import {
+  decodePersistedSessionJson,
+  loadPersistedSession,
+  persistSession,
+  type CompanionNativeBridge,
+} from "../nativePlugins.ts"
 import { createReactiveStore, type ReactiveStore } from "./reactiveStore.ts"
 
 export error ActionRefused { reason: string }
 
-export { loadPersistedSession, persistSession }
+export { loadPersistedSession }
+
+export service IdentityStore {
+  static readonly key = "@repo/companion/IdentityStore"
+  readonly store: ReactiveStore<CompanionIdentitySession>
+}
+
+export service AvailabilityStore {
+  static readonly key = "@repo/companion/AvailabilityStore"
+  readonly store: ReactiveStore<CompanionAvailabilityState>
+}
 
 export service CompanionSession {
   static readonly key = "@repo/companion/CompanionSession"
@@ -27,6 +53,45 @@ export service CompanionSession {
 export service HouseholdResetter {
   static readonly key = "@repo/companion/HouseholdResetter"
   wipeAll(): void!!
+}
+
+export effect function savePersistedCompanionSession(
+  bridge: CompanionNativeBridge,
+  session: HouseholdSession,
+): void!! {
+  if (session.kind === "NotConnected") {
+    try sync(() => persistSession(session))
+    const clear = bridge.vault.clearSession
+    if (clear !== undefined) {
+      invokeNativeCall(vaultClearSession, () => clear()) catch effect () => undefined
+    }
+    return
+  }
+  const parsedToken = parseEnclaveSessionToken(session.sessionToken)
+  if (try storeSessionInNativeVault(bridge, session, parsedToken)) {
+    try sync(() => persistSession({ ...session, sessionToken: undefined }))
+    return
+  }
+  try sync(() => persistSession(session))
+}
+
+export effect function readPersistedCompanionSession(
+  bridge: CompanionNativeBridge,
+  expectedAccountId?: string,
+): HouseholdSession!! {
+  const load = bridge.vault.loadSession
+  if (load !== undefined) {
+    const loaded = invokeNativeCall(vaultLoadSession, () => load()) catch effect () => undefined
+    if (loaded !== undefined && loaded.sessionJson !== null) {
+      const parsed = decodePersistedSessionJson(loaded.sessionJson, expectedAccountId)
+      if (parsed.kind === "Connected") return parsed
+      const clear = bridge.vault.clearSession
+      if (clear !== undefined) {
+        invokeNativeCall(vaultClearSession, () => clear()) catch effect () => undefined
+      }
+    }
+  }
+  return try sync(() => loadPersistedSession(expectedAccountId))
 }
 
 export function companionSessionLive(

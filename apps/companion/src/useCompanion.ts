@@ -1,7 +1,12 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
 import { Cause, Effect, Exit } from "effect";
 import { createContext, use, useCallback, useState, useSyncExternalStore } from "react";
-import { resolvedSeniorLabel, type CompanionPairing } from "../gen/companion.ts";
+import {
+  isCompanionFeatureAvailable,
+  resolvedSeniorLabel,
+  type CompanionFeature,
+  type CompanionPairing,
+} from "../gen/companion.ts";
 import { useMachineSelector as usePairingMachine } from "../gen/companion.react.ts";
 import { useMachineSelector as useNotificationsMachine } from "../gen/companion__notifications.react.ts";
 import { useMachineSelector as useSharedCalendarMachine } from "../gen/companion__sharedCalendar.react.ts";
@@ -21,6 +26,7 @@ import {
   resolveMemberId,
   type CompanionAboutHerState,
   type CompanionActivityLogState,
+  type CompanionAvailabilityState,
   type CompanionBenefitsState,
   type CompanionBillState,
   type CompanionCallMediaState,
@@ -30,6 +36,7 @@ import {
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts";
+import type { CompanionIdentitySession } from "./identityClient.vibe";
 
 type CompanionReading = Effect.Success<ReturnType<typeof readCompanion>>;
 type MachineStates = Omit<
@@ -44,6 +51,8 @@ type MachineStates = Omit<
   | "notifPrefsStore"
   | "calendarMetaStore"
   | "callMediaStore"
+  | "identityStore"
+  | "availabilityStore"
 >;
 type MachineKey = keyof MachineStates;
 
@@ -56,8 +65,11 @@ export const CompanionContext = createContext<PrimedCompanion | null>(null);
 
 export async function primeCompanion(
   runtime: CompanionRuntime,
-  options: { readonly hydrate?: boolean } = {},
+  options: { readonly hydrate?: boolean; readonly bootstrapIdentity?: boolean } = {},
 ): Promise<PrimedCompanion> {
+  if (options.bootstrapIdentity) {
+    await runtime.runPromiseExit(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.bootstrapIdentity()));
+  }
   if (options.hydrate) {
     await runtime.runPromiseExit(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.hydrateHousehold()));
   }
@@ -124,6 +136,26 @@ export function useCalendarMeta(): CompanionCalendarMeta {
 export function useCallMediaState(): CompanionCallMediaState {
   const { callMediaStore } = useCompanion().reading;
   return useSyncExternalStore(callMediaStore.subscribe, callMediaStore.get, callMediaStore.get);
+}
+
+export function useIdentitySession(): CompanionIdentitySession {
+  const { identityStore } = useCompanion().reading;
+  return useSyncExternalStore(identityStore.subscribe, identityStore.get, identityStore.get);
+}
+
+export function useAvailability(): CompanionAvailabilityState {
+  const { availabilityStore } = useCompanion().reading;
+  return useSyncExternalStore(availabilityStore.subscribe, availabilityStore.get, availabilityStore.get);
+}
+
+export function useFeatureAvailable(feature: CompanionFeature): boolean {
+  const availability = useAvailability();
+  return isCompanionFeatureAvailable(
+    feature,
+    availability.restricted,
+    [...availability.routes],
+    [...availability.providers],
+  );
 }
 
 export function selectWhole<T>(state: T): T {

@@ -28,6 +28,7 @@ import {
   useBillCoSignState,
   useCareCircleSelector,
   useDeliveriesSelector,
+  useFeatureAvailable,
   useRidesSelector,
   useServicesSelector,
   useSession,
@@ -440,12 +441,19 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
   const benefitsAccess = (me?.benefitsAccess ?? false) || uiMeta.benefitsConnected;
   const nameForHer = seniorLabel || "Her";
 
-  const serviceRows: readonly { readonly key: HerService; readonly label: string }[] = [
-    { key: "RideService", label: "Ride service" },
-    { key: "StoresAndPharmacy", label: "Stores and pharmacy" },
-    { key: "UsualGroceries", label: "Usual groceries" },
-    { key: "HomeServicesRow", label: `Services (People ${caregiverName} trusts)` },
-    { key: "BenefitsAccess", label: "Benefits access" },
+  const ridesAvailable = useFeatureAvailable("FeatureRides");
+  const groceryAvailable = useFeatureAvailable("FeatureGrocery");
+  const homeServicesAvailable = useFeatureAvailable("FeatureHomeServices");
+  const benefitsAvailable = useFeatureAvailable("FeatureBenefits");
+  const billPayAvailable = useFeatureAvailable("FeatureBillPay");
+  const anyConciergeSetupAvailable = ridesAvailable || groceryAvailable || homeServicesAvailable;
+
+  const serviceRows: readonly { readonly key: HerService; readonly label: string; readonly available: boolean }[] = [
+    { key: "RideService", label: "Ride service", available: ridesAvailable },
+    { key: "StoresAndPharmacy", label: "Stores and pharmacy", available: groceryAvailable },
+    { key: "UsualGroceries", label: "Usual groceries", available: groceryAvailable },
+    { key: "HomeServicesRow", label: `Services (People ${caregiverName} trusts)`, available: homeServicesAvailable },
+    { key: "BenefitsAccess", label: "Benefits access", available: benefitsAvailable },
   ];
 
   return (
@@ -460,7 +468,7 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
 
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {serviceRows.map((row) => {
-            const connected = serviceConnected(row.key, rides, deliveries, services, benefitsAccess);
+            const connected = row.available && serviceConnected(row.key, rides, deliveries, services, benefitsAccess);
             return (
               <li
                 key={row.key}
@@ -468,27 +476,29 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
               >
                 <span className="text-control font-bold text-foreground">{row.label}</span>
                 <SignalBadge tone={connected ? "ok" : "neutral"} size="sm">
-                  {connectedWords(connected)}
+                  {row.available ? connectedWords(connected) : "Not in pilot"}
                 </SignalBadge>
               </li>
             );
           })}
         </ul>
 
-        {editor !== undefined ? (
+        {editor !== undefined && anyConciergeSetupAvailable ? (
           <ServiceSetupControls rides={rides} deliveries={deliveries} services={services} busy={busy} run={run} />
         ) : null}
       </section>
 
-      <SpendingLimitsCard
-        limits={limits}
-        billLimitCents={billState.billLimitCents}
-        askNewPayee={billState.askNewPayee}
-        nameForHer={nameForHer}
-        canEdit={editor !== undefined}
-        busy={busy}
-        run={run}
-      />
+      {anyConciergeSetupAvailable || billPayAvailable ? (
+        <SpendingLimitsCard
+          limits={limits}
+          billLimitCents={billState.billLimitCents}
+          askNewPayee={billState.askNewPayee}
+          nameForHer={nameForHer}
+          canEdit={editor !== undefined}
+          busy={busy}
+          run={run}
+        />
+      ) : null}
     </div>
   );
 }
