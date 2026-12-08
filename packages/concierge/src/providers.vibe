@@ -8,15 +8,33 @@ import { makeBillPayProviderHttp } from "./providers/billPay.vibe"
 import { makePlaceSearchProviderHttp } from "./providers/places.vibe"
 import type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 
-export { RXCUI_VALIDATION_ERROR, isAllowedProviderUrl, isSafePathSegmentId, isValidRxCui, verifyPathSegmentId, verifyProviderUrl, verifyRxcui, type RxNormOpenFdaOptions } from "./providerHttp.ts"
+export {
+  RXCUI_VALIDATION_ERROR,
+  isAllowedProviderUrl,
+  isSafePathSegmentId,
+  isValidRxCui,
+  redactSensitiveFields,
+  verifyPathSegmentId,
+  verifyProviderUrl,
+  verifyRxcui,
+  type FetchedBillPaymentStatus,
+  type FetchedPlaidItemExchange,
+  type FetchedPlaidLinkToken,
+  type FetchedPlaidTransaction,
+  type FetchedPlaidTransactionsSync,
+  type FetchedRideQuote,
+  type FetchedRideStatus,
+  type FetchedShoppingListLink,
+  type RxNormOpenFdaOptions,
+} from "./providerHttp.ts"
 export { ProviderBoundaryError } from "./providers/boundary.vibe"
 export type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 export { type SharedPoolDialRequest, type OutboundDialReceipt, type DisclosureReceipt, type HoldMonitorReceipt, type ConferenceBridgeReceipt, type VoicemailReceipt, type HangupReceipt, OutboundVoiceProvider } from "./providers/voice.vibe"
 export { type DrugLabelInfo, DrugLookupProvider, makeRxNormOpenFdaDrugLookupProvider } from "./providers/drugs.vibe"
-export { type ActiveRideProvider, type RideDispatchRequest, type RideDispatchReceipt, type RideCancelReceipt, RideDispatchProvider } from "./providers/rides.vibe"
-export { type GroceryCartSubmitRequest, type GrocerySubmissionReceipt, GroceryMerchantProvider } from "./providers/grocery.vibe"
-export { type PortalPaymentRequest, type CheckbookCheckRequest, type BillDispatchReceipt, BillPayProvider } from "./providers/billPay.vibe"
-export { type PlaceCandidate, PlaceSearchProvider } from "./providers/places.vibe"
+export { type ActiveRideProvider, type RideLocation, type RideQuoteRequest, type RideDispatchRequest, type RideDispatchReceipt, type RideCancelReceipt, type RideLookupRequest, RideDispatchProvider } from "./providers/rides.vibe"
+export { type GroceryCartSubmitRequest, type GrocerySubmissionReceipt, type ShoppingListItemInput, type ShoppingListLinkRequest, GroceryMerchantProvider } from "./providers/grocery.vibe"
+export { type PortalPaymentRequest, type CheckbookCheckRequest, type BillDispatchReceipt, type BillPaymentLookupRequest, BillPayProvider } from "./providers/billPay.vibe"
+export { type PlaceCandidate, type PlaceDetails, PlaceSearchProvider } from "./providers/places.vibe"
 
 export const makeConciergeProvidersHttpLayer = (
   env: ConciergeProvidersHttpEnv = {},

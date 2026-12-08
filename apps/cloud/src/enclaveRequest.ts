@@ -33,13 +33,18 @@ export function sessionToken(request: Request): string | undefined {
   return undefined
 }
 
+export type BoundedTextResult =
+  | { readonly kind: "ok"; readonly text: string }
+  | { readonly kind: "too_large" }
+  | { readonly kind: "invalid"; readonly detail: string }
+
 export type BoundedJsonResult =
   | { readonly kind: "ok"; readonly value: unknown }
   | { readonly kind: "too_large" }
   | { readonly kind: "invalid"; readonly detail: string }
 
 /** @throws {never} */
-export async function readBoundedJsonBody(request: Request, maxBytes: number): Promise<BoundedJsonResult> {
+export async function readBoundedTextBody(request: Request, maxBytes: number): Promise<BoundedTextResult> {
   const contentLength = request.headers.get("content-length")
   if (contentLength !== null && /^\d+$/.test(contentLength.trim())) {
     if (Number(contentLength.trim()) > maxBytes) {
@@ -47,7 +52,7 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
     }
   }
   if (request.body === null) {
-    return { kind: "ok", value: {} }
+    return { kind: "ok", text: "" }
   }
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
@@ -67,17 +72,22 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
   } catch {
     return { kind: "invalid", detail: "unreadable_body" }
   }
-  if (totalBytes === 0) return { kind: "ok", value: {} }
+  if (totalBytes === 0) return { kind: "ok", text: "" }
   const merged = chunks.length === 1 ? (chunks[0] ?? new Uint8Array()) : concatChunks(chunks, totalBytes)
-  let rawText: string
   try {
-    rawText = UTF8_FATAL_DECODER.decode(merged)
+    return { kind: "ok", text: UTF8_FATAL_DECODER.decode(merged) }
   } catch {
     return { kind: "invalid", detail: "invalid_utf8" }
   }
-  if (rawText.trim().length === 0) return { kind: "ok", value: {} }
+}
+
+/** @throws {never} */
+export async function readBoundedJsonBody(request: Request, maxBytes: number): Promise<BoundedJsonResult> {
+  const read = await readBoundedTextBody(request, maxBytes)
+  if (read.kind !== "ok") return read
+  if (read.text.trim().length === 0) return { kind: "ok", value: {} }
   try {
-    return { kind: "ok", value: JSON.parse(rawText) as unknown }
+    return { kind: "ok", value: JSON.parse(read.text) as unknown }
   } catch {
     return { kind: "invalid", detail: "invalid_json" }
   }

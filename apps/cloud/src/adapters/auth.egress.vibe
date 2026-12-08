@@ -1,0 +1,149 @@
+// spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"
+import { isAllowedProviderUrl } from "@repo/concierge"
+import { timingSafeEqualStrings } from "@repo/shared"
+import {
+  Schemas,
+  declassifyAdapterInternalKeyPresent,
+  declassifyEnclaveForwardSecretPresent,
+  declassifyToEnclaveEventSign,
+  declassifyToInternalAuthVerify,
+  type SecretAdapterInternalKey,
+  type SecretEnclaveForwardSecret,
+} from "../../gen/cloud__providerAdapters.effect.vibe"
+import type { ForwardedProviderEvent, ProviderAdapterEnv } from "./schemas.ts"
+import { parsePositiveIntEnv } from "./schemas.ts"
+
+const ENCLAVE_PROVIDER_EVENTS_PATH = "/api/product/enclave/concierge/provider-events"
+
+module node {
+  import { createHash, createHmac } from "node:crypto"
+
+  /** @throws {never} */
+  export function computeSha256Hex(raw: string): string {
+    return createHash("sha256").update(raw, "utf8").digest("hex")
+  }
+
+  /** @throws {never} */
+  export function computeHmacSha256Hex(secret: string, message: string): string {
+    return createHmac("sha256", secret).update(message, "utf8").digest("hex")
+  }
+
+  /** @throws {never} */
+  export async function postSignedEnclaveEvent(input: {
+    readonly url: URL
+    readonly rawBody: string
+    readonly timestamp: string
+    readonly signatureHeader: string
+    readonly correlationId: string
+    readonly timeoutMs: number
+    readonly fetchImpl?: typeof fetch
+  }): Promise<{ readonly ok: boolean; readonly status: number; readonly retryable: boolean }> {
+    const doFetch = input.fetchImpl ?? globalThis.fetch
+    try {
+      const response = await doFetch(input.url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-grace-system-actor": "ProviderAdapter",
+          "x-grace-system-timestamp": input.timestamp,
+          "x-grace-system-signature": input.signatureHeader,
+          "x-grace-correlation-id": input.correlationId,
+        },
+        body: input.rawBody,
+        redirect: "error",
+        signal: AbortSignal.timeout(input.timeoutMs),
+      })
+      await response.body?.cancel().catch(() => undefined)
+      return {
+        ok: response.ok,
+        status: response.status,
+        retryable: response.status >= 500 || response.status === 429,
+      }
+    } catch {
+      return { ok: false, status: 502, retryable: true }
+    }
+  }
+}
+
+import { computeHmacSha256Hex, computeSha256Hex, postSignedEnclaveEvent } from node
+
+function sealInternalKey(raw: string | undefined): SecretAdapterInternalKey | undefined {
+  const trimmed = raw?.trim() ?? ""
+  if (trimmed.length === 0) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretAdapterInternalKey)(trimmed))
+  return decoded !== undefined && declassifyAdapterInternalKeyPresent(decoded) ? decoded : undefined
+}
+
+function sealForwardSecret(raw: string | undefined): SecretEnclaveForwardSecret | undefined {
+  const trimmed = raw?.trim() ?? ""
+  if (trimmed.length === 0) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretEnclaveForwardSecret)(trimmed))
+  return decoded !== undefined && declassifyEnclaveForwardSecretPresent(decoded) ? decoded : undefined
+}
+
+export function verifyInternalAdapterBearer(
+  configuredRaw: string | undefined,
+  presentedRaw: string | undefined,
+): boolean {
+  const configured = sealInternalKey(configuredRaw)
+  const presented = sealInternalKey(presentedRaw)
+  if (configured === undefined || presented === undefined) return false
+  return timingSafeEqualStrings(
+    declassifyToInternalAuthVerify(configured),
+    declassifyToInternalAuthVerify(presented),
+  )
+}
+
+export interface ForwardEventOutcome {
+  readonly ok: boolean
+  readonly status: number
+  readonly attempts: number
+  readonly error?: string
+}
+
+export effect function forwardProviderEventToEnclave(input: {
+  readonly env: ProviderAdapterEnv
+  readonly event: ForwardedProviderEvent
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+  readonly nowMs?: () => number
+}): ForwardEventOutcome!never {
+  const originRaw = input.env.ENCLAVE_ORIGIN?.trim() ?? ""
+  const target = originRaw.length > 0 ? URL.parse(ENCLAVE_PROVIDER_EVENTS_PATH, originRaw) : null
+  const secret = sealForwardSecret(input.env.ENCLAVE_SYSTEM_SECRET)
+  if (target === null || !isAllowedProviderUrl(target) || secret === undefined) {
+    return { ok: false, status: 503, attempts: 0, error: "enclave_forwarding_unconfigured" }
+  }
+  const rawBody = JSON.stringify(input.event)
+  const bodyHash = computeSha256Hex(rawBody)
+  const timeoutMs = parsePositiveIntEnv(input.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000)
+  const maxAttempts = parsePositiveIntEnv(input.env.FORWARD_MAX_ATTEMPTS, 3)
+  const retryBaseMs = parsePositiveIntEnv(input.env.FORWARD_RETRY_BASE_MS, 50)
+  let lastStatus = 502
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const nowMillis = input.nowMs !== undefined ? input.nowMs() : try Clock.currentTimeMillis
+    const timestamp = String(Math.floor(nowMillis / 1000))
+    const canonical = `POST\n${ENCLAVE_PROVIDER_EVENTS_PATH}\n${timestamp}\n${bodyHash}`
+    const sigHex = computeHmacSha256Hex(declassifyToEnclaveEventSign(secret), canonical)
+    const outcome = try promise(() =>
+      postSignedEnclaveEvent({
+        url: target,
+        rawBody,
+        timestamp,
+        signatureHeader: `sha256=${sigHex}`,
+        correlationId: input.correlationId,
+        timeoutMs,
+        ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+      }),
+    )
+    if (outcome.ok) {
+      return { ok: true, status: outcome.status, attempts: attempt }
+    }
+    lastStatus = outcome.status
+    if (!outcome.retryable || attempt === maxAttempts) {
+      return { ok: false, status: lastStatus, attempts: attempt, error: "enclave_forward_failed" }
+    }
+    try sleep(Duration.millis(retryBaseMs * attempt))
+  }
+  return { ok: false, status: lastStatus, attempts: maxAttempts, error: "enclave_forward_failed" }
+}

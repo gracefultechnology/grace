@@ -1,5 +1,11 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 import {
+  instances as enclaveInstances,
+  providerAvailable,
+  servedToMember,
+} from "../gen/cloud__enclave.effect.vibe"
+import { isAllowedProviderUrl } from "@repo/concierge"
+import {
   type BoundaryState,
   type FieldKind,
   PhiEnclaveRejected,
@@ -89,6 +95,60 @@ function publicZoneTwoSnapshot(state: BoundaryState) {
   }
 }
 
+const AVAILABILITY_VERTICALS = [
+  "rides",
+  "grocery",
+  "bill-pay",
+  "home-services",
+  "medications",
+  "human-desk",
+  "voice",
+] as const
+
+function hasConfiguredProviderUrlAndKey(urlRaw: string | undefined, keyRaw: string | undefined): boolean {
+  const trimmedUrl = urlRaw?.trim() ?? ""
+  const trimmedKey = keyRaw?.trim() ?? ""
+  if (trimmedUrl === "" || trimmedKey === "") return false
+  const parsed = URL.parse(trimmedUrl)
+  return parsed !== null && isAllowedProviderUrl(parsed)
+}
+
+function isVerticalAdapterConfigured(vertical: (typeof AVAILABILITY_VERTICALS)[number], env: EnclaveEnv): boolean {
+  return match (vertical) {
+    when "rides":
+      hasConfiguredProviderUrlAndKey(env.UBER_HEALTH_API_URL, env.UBER_HEALTH_API_KEY) ||
+      hasConfiguredProviderUrlAndKey(env.LYFT_HEALTHCARE_API_URL, env.LYFT_HEALTHCARE_API_KEY);
+    when "grocery":
+      hasConfiguredProviderUrlAndKey(env.GROCERY_API_URL, env.GROCERY_API_KEY);
+    when "bill-pay":
+      hasConfiguredProviderUrlAndKey(env.CHECKBOOK_API_URL, env.CHECKBOOK_API_KEY) ||
+      hasConfiguredProviderUrlAndKey(env.PLAID_API_URL, env.PLAID_API_KEY);
+    when "home-services":
+      (env.GOOGLE_PLACES_API_KEY?.trim() ?? "") !== "";
+    when "medications":
+      true;
+    when "human-desk":
+      (env.ENCLAVE_SYSTEM_SECRET?.trim() ?? "") !== "";
+    when "voice":
+      env.TELNYX_BAA_EXECUTED === "true" &&
+      hasConfiguredProviderUrlAndKey(env.TELNYX_BAA_API_URL, env.TELNYX_BAA_API_KEY);
+  }
+}
+
+function computePilotAvailability(env: EnclaveEnv) {
+  const routes = Array.from(
+    new Set(
+      enclaveInstances.EnclaveEndpoint
+        .filter((ep) => servedToMember(ep.path, ep.allowAnonymous, true))
+        .map((ep) => ep.path),
+    ),
+  ).sort()
+  const providers = AVAILABILITY_VERTICALS.filter((vertical) =>
+    providerAvailable(vertical, isVerticalAdapterConfigured(vertical, env), true),
+  )
+  return { routes, providers }
+}
+
 export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const result = try withHouseholdTransaction(
     db,
@@ -109,6 +169,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
     zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
     enclaveHostZone: syntheticPilot ? "synthetic-pilot" : "zone-1-aws-alb",
     householdId: result.caller.householdId,
+    memberId: result.caller.memberId,
     actorRole: result.caller.actorRole,
     hdekStatus: result.caller.hdekStatus,
     rlsEnforced: result.activeRls === result.caller.householdId && result.activeRole.length > 0,
@@ -120,6 +181,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
       legacyUnattestedSmsRemoved: true,
     },
     wormRetentionMinDays: Math.max(minRetentionDays, minWormRetentionDays),
+    ...(syntheticPilot ? { availability: computePilotAvailability(env) } : {}),
   })
 }
 
@@ -636,6 +698,8 @@ export effect function handlePrivacyShred(
           try dbQuery(tx, "DELETE FROM grace_calling_sessions WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_benefits_state WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_concierge_verticals WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_provider_event_inbox WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_provider_operations WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_companion_sync WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_reminders_state WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_wellness_state WHERE household_id = $1", [caller.householdId])

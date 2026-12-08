@@ -1,4 +1,4 @@
-// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -2958,6 +2958,8 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(services.has("apns")).toBe(true);
     expect(services.has("fcm")).toBe(true);
     expect(services.has("cerebras")).toBe(true);
+    expect(services.has("instacart")).toBe(true);
+    expect(services.has("uber")).toBe(true);
     for (const entry of manifest.entries) {
       if (entry.capturesDir !== undefined) {
         expect(entry.capturesDir).not.toContain("/tmp/");
@@ -2969,5 +2971,89 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         expect(entry.capturesDir).toBeDefined();
       }
     }
+  });
+
+  test("Grace adapter contract endpoints on checkbook-plaid, grocery, and uber-health emulators support quotes, links, Plaid sync, and idempotency queries", async () => {
+    const auth = { authorization: "Bearer emu-test-key", "content-type": "application/json" };
+
+    const linkTok = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v1/link/token`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ householdRef: "hh-emu-1" }),
+      })
+    ).json()) as { readonly linkToken: string; readonly expiration: string };
+    expect(linkTok.linkToken).toContain("hh-emu-1");
+
+    const exchanged = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v1/item/exchange`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ publicToken: "public-sandbox-test" }),
+      })
+    ).json()) as { readonly itemRef: string };
+    expect(exchanged.itemRef).toMatch(/^plaid-item-/);
+
+    const synced = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v1/transactions/sync`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ itemRef: exchanged.itemRef }),
+      })
+    ).json()) as { readonly added: readonly unknown[]; readonly nextCursor: string; readonly hasMore: boolean };
+    expect(synced.added.length).toBeGreaterThan(0);
+    expect(synced.hasMore).toBe(true);
+
+    const checkCreated = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v3/check/digital`, {
+        method: "POST",
+        headers: { ...auth, "Idempotency-Key": "idem-emu-query-1" },
+        body: JSON.stringify({ recipient: "Oak Electric", amountCents: 4400, deliveryMode: "DigitalCheck" }),
+      })
+    ).json()) as { readonly paymentRef: string };
+    const checkQueried = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v3/payments?idempotencyKey=idem-emu-query-1`, { headers: auth })
+    ).json()) as { readonly payments: readonly { readonly paymentRef: string }[] };
+    expect(checkQueried.payments.map((p) => p.paymentRef)).toEqual([checkCreated.paymentRef]);
+
+    const shopLink = (await (
+      await fetch(`${emulators.grocery.origin}/v1/shopping-list-links`, {
+        method: "POST",
+        headers: { ...auth, "Idempotency-Key": "idem-emu-link-1" },
+        body: JSON.stringify({ title: "Pantry", items: [{ name: "Milk", quantity: 1, unit: "gallon" }] }),
+      })
+    ).json()) as { readonly linkRef: string; readonly url: string };
+    expect(shopLink.url).toContain("instacart.com");
+
+    const quote = (await (
+      await fetch(`${emulators.uberHealth.origin}/v1/quotes`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({
+          pickup: { latitude: 39.96, longitude: -82.99, address: "100 Main St" },
+          dropoff: { latitude: 39.98, longitude: -83.01, address: "200 Oak Ave" },
+          mobility: "Standard",
+        }),
+      })
+    ).json()) as { readonly quoteRef: string; readonly fareCents: number };
+    expect(quote.quoteRef).toContain("quote");
+    expect(quote.fareCents).toBeGreaterThan(0);
+
+    const trip = (await (
+      await fetch(`${emulators.uberHealth.origin}/v1/trips`, {
+        method: "POST",
+        headers: { ...auth, "Idempotency-Key": "idem-emu-trip-query-1" },
+        body: JSON.stringify({
+          quoteRef: quote.quoteRef,
+          pickupTimeMin: 15,
+          mobilityClass: "Standard",
+          driverNote: "Front porch",
+        }),
+      })
+    ).json()) as { readonly tripRef: string };
+    const queriedTrips = (await (
+      await fetch(`${emulators.uberHealth.origin}/v1/trips?idempotencyKey=idem-emu-trip-query-1`, { headers: auth })
+    ).json()) as { readonly trips: readonly { readonly tripRef: string }[] };
+    expect(queriedTrips.trips.map((t) => t.tripRef)).toEqual([trip.tripRef]);
   });
 });
