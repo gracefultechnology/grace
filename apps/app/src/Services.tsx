@@ -29,6 +29,7 @@ function jobBadge(phase: JobPhase, helperName: string): { readonly label: string
     case "AwaitingCoSign":
       return { label: `Waiting for ${helperName}`, tone: "warn" };
     case "Booking":
+      return { label: "Booking requested", tone: "info" };
     case "Booked":
       return { label: "Booked", tone: "ok" };
     case "Arrived":

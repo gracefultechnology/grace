@@ -570,11 +570,6 @@ effect function hydrateCareFromEnclave(input: {
   const reach = try Ref.get(householdReachRef)
   const routeServed = (path: string) => householdRouteServed(reach, startCaller, path)
 
-  if (enclave.accountBound && householdFeatureOffered(reach, startCaller, "HouseholdHomeServices")) {
-    try hydrateRead("home-services", hydrateHomeServices())
-    if (!isCurrent()) return
-  }
-
   if (isCurrent() && routeServed("/api/product/enclave/circle")) {
     const circlePayload = try hydrateRead("circle", enclave.getCircle())
     if (!isCurrent()) return
@@ -609,6 +604,11 @@ effect function hydrateCareFromEnclave(input: {
         }
       }
     }
+  }
+
+  if (enclave.accountBound && householdFeatureOffered(reach, startCaller, "HouseholdHomeServices")) {
+    try hydrateRead("home-services", hydrateHomeServices())
+    if (!isCurrent()) return
   }
 
   if (isCurrent() && routeServed("/api/product/enclave/calling")) {
@@ -1015,9 +1015,11 @@ export const carePlatform = (
 
     function buildHandlers(d: CareDomain, caller: string, epoch: number) {
       const circleDomain = circleHandlers(d.circle, d.remote, d.benefits, d.homeServices, enclave, run, featureOffered)
-      const postHomeServices = enclave.configured && enclave.accountBound
-        ? (body: Record<string, unknown>) => syncHomeServices(caller, epoch, () => enclave.postConcierge("home-services", body))
-        : undefined
+      const householdServices = enclave.configured && enclave.accountBound ? {
+        read: () => readHomeServices(d),
+        refresh: () => syncHomeServices(caller, epoch, () => enclave.getConcierge("home-services")),
+        post: (body: Record<string, unknown>) => syncHomeServices(caller, epoch, () => enclave.postConcierge("home-services", body)),
+      } : undefined
       return {
         syncCircleToCalling: circleDomain.syncCircleToCalling,
         methods: {
@@ -1026,7 +1028,7 @@ export const carePlatform = (
           ...circleDomain.handlers,
           ...mediaHandlers(d.music, d.videos, enclave, run, featureOffered),
           ...benefitsAndMemoryHandlers(d.benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run, featureOffered),
-          ...conciergeHandlers(d.circle, d.rides, d.grocery, d.medications, d.homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded, postHomeServices),
+          ...conciergeHandlers(d.circle, d.rides, d.grocery, d.medications, d.homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded, householdServices),
           answerCompanionJoin: (memberId: string, yes: boolean) => run(effect () => {
             const pending = try Ref.get(pendingPairingRef)
             const reach = try Ref.get(householdReachRef)

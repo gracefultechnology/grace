@@ -45,7 +45,7 @@ import { sentBy } from "../actors.auth.vibe"
 import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
-import { primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
+import { primaryHelperNameOf, type HomeServicesView, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 import { maxReminderSnoozes, type NewReminderInput, type TabletReminder } from "./reminders.ts"
 
@@ -547,6 +547,12 @@ export function benefitsAndMemoryHandlers(
   }
 }
 
+type HouseholdHomeServices = {
+  readonly read: () => HomeServicesView!!
+  readonly refresh: () => void!unknown
+  readonly post: (body: Record<string, unknown>) => void!unknown
+}
+
 export function conciergeHandlers(
   circle: CareCircleService.Shape,
   rides: RidePlanningService.Shape,
@@ -560,11 +566,11 @@ export function conciergeHandlers(
   run: RunCareEffect,
   featureOffered: (feature: HouseholdFeature) => boolean!!,
   recordSyncDegraded?: (area: string | null) => void!!,
-  postHomeServices?: (body: Record<string, unknown>) => void!unknown,
+  householdServices?: HouseholdHomeServices,
 ) {
   return {
     ...rideAndGroceryHandlers({ rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded }),
-    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run, featureOffered, postHomeServices),
+    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run, featureOffered, householdServices),
   }
 }
 
@@ -790,7 +796,7 @@ function medAndHomeServiceHandlers(
   dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
   featureOffered: (feature: HouseholdFeature) => boolean!!,
-  postHomeServices?: (body: Record<string, unknown>) => void!unknown,
+  householdServices?: HouseholdHomeServices,
 ) {
   return {
     requestMedicationRefill: (medId: string, fulfilment: Fulfilment) => run(effect () => {
@@ -843,8 +849,8 @@ function medAndHomeServiceHandlers(
       readonly slot: number
     }) => run(effect () => {
       if (!(try featureOffered("HouseholdHomeServices"))) throw new HouseholdFeatureUnavailable()
-      if (postHomeServices !== undefined) {
-        return try postHomeServices({ action: "requestQuotes", jobId: req.jobId, category: req.category, summary: req.summary })
+      if (householdServices !== undefined) {
+        return try householdServices.post({ action: "requestQuotes", jobId: req.jobId, category: req.category, summary: req.summary })
       }
       dispatchContext.nextJobId = req.jobId
       let quoteResponse: EnclavePayload | undefined
@@ -943,8 +949,8 @@ function medAndHomeServiceHandlers(
       })
     }, "Couldn’t record service quote"),
     hireHomeService: (jobId: string, proId: string, askCaregiver: boolean) => run(effect () => {
-      if (postHomeServices !== undefined) {
-        return try postHomeServices({ action: askCaregiver ? "requestHireCoSign" : "releaseAddressAndDispatch", jobId, proId })
+      if (householdServices !== undefined) {
+        return try householdServices.post({ action: askCaregiver ? "requestHireCoSign" : "releaseAddressAndDispatch", jobId, proId })
       }
       if (askCaregiver) {
         try homeServices.requestHireCoSign(jobId, proId, conciergeSentBy("SeniorOwner"))
@@ -983,22 +989,29 @@ function medAndHomeServiceHandlers(
       })
     }, "Couldn’t record service booking"),
     markHomeServiceArrived: (jobId: string) => run(effect () => {
-      if (postHomeServices !== undefined) return try postHomeServices({ action: "markArrived", jobId })
+      if (householdServices !== undefined) return try householdServices.post({ action: "markArrived", jobId })
       try homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         try enclave.postConcierge("home-services", { action: "markArrived", jobId })
       }
     }, "Couldn’t mark that visit as arrived"),
     reportHomeServiceNoShow: (jobId: string) => run(effect () => {
-      if (postHomeServices !== undefined) return try postHomeServices({ action: "reportNoShow", jobId })
+      if (householdServices !== undefined) return try householdServices.post({ action: "reportNoShow", jobId })
       try homeServices.reportNoShow(jobId, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         try enclave.postConcierge("home-services", { action: "reportNoShow", jobId })
       }
     }, "Couldn’t report a missed visit"),
     completeHomeService: (jobId: string) => run(effect () => {
+      if (householdServices !== undefined) {
+        try householdServices.refresh()
+        const job = (try householdServices.read()).jobs.find((candidate) => candidate.id === jobId)
+        if (job?.phase === "Booked") {
+          try householdServices.post({ action: "markArrived", jobId })
+        }
+        return try householdServices.post({ action: "completeService", jobId, invoiceRef: "" })
+      }
       const invoiceRef = `inv-${jobId}`
-      if (postHomeServices !== undefined) return try postHomeServices({ action: "completeService", jobId, invoiceRef })
       homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner")) catch () => undefined
       try homeServices.completeService(jobId, invoiceRef, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
@@ -1006,7 +1019,7 @@ function medAndHomeServiceHandlers(
       }
     }, "Couldn’t mark that visit complete"),
     cancelHomeService: (jobId: string) => run(effect () => {
-      if (postHomeServices !== undefined) return try postHomeServices({ action: "cancelService", jobId })
+      if (householdServices !== undefined) return try householdServices.post({ action: "cancelService", jobId })
       try homeServices.cancelService(jobId, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         const response = try enclave.postConcierge("home-services", { action: "cancelService", jobId })
