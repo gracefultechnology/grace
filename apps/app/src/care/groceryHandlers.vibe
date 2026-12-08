@@ -1,0 +1,1094 @@
+// spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"
+import {
+  conciergeSentBy,
+  type DeliveryKind,
+  type DeliveryOrder,
+  type FulfillmentMode,
+  type GroceryChannel,
+  type GroceryService,
+  type StorePriority,
+  type SubstitutionPolicy,
+  quoteTotalCents,
+} from "@repo/concierge"
+import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
+import {
+  type DropoffPreference,
+  type GroceryBusyWindow,
+  type GroceryCartDiffOp,
+  type GroceryCartItem,
+  type GroceryCatalogProduct,
+  type GroceryLiveQuote,
+  type GroceryWorkspace,
+  type TipPreset,
+  applyCartDiff,
+  cartItemCount,
+  cartSubtotalCents,
+  computeTipCentsForPreset,
+  parseCatalogProduct,
+  parseDeliveryPreferences,
+  parseInventoryCategories,
+  parseLiveQuote,
+  parsePaymentMethods,
+  parseScheduledSlots,
+  parseStoreRecommendation,
+  parseStoreSummaries,
+  productToCartItem,
+} from "./groceryTypes.ts"
+import type { RunCareEffect } from "./model.vibe"
+import { numberField as readNumber, stringField as readString } from "./providers.vibe"
+
+type GroceryHandlerDeps = {
+  readonly grocery: GroceryService.Shape
+  readonly groceryUiRef: Ref.Ref<GroceryWorkspace>
+  readonly enclave: EnclaveSyncClient
+  readonly run: RunCareEffect
+  readonly recordSyncDegraded?: (area: string | null) => void!!
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function allCatalogProducts(ws: GroceryWorkspace): readonly GroceryCatalogProduct[] {
+  const fromCats = ws.catalogCategories.flatMap((c) => c.products)
+  if (ws.searchResults.length === 0) return fromCats
+  const seen = new Set(fromCats.map((p) => p.productId))
+  return [...fromCats, ...ws.searchResults.filter((p) => !seen.has(p.productId))]
+}
+
+function mealMeChannelFor(kind: DeliveryKind): GroceryChannel {
+  return kind === "Meals" ? "MealMeMeals" : "MealMeGrocery"
+}
+
+function isOpenDraftPhase(phase: DeliveryOrder["phase"]): boolean {
+  return phase === "Reviewing" || phase === "Quoted"
+}
+
+function findEditableOrder(orders: readonly DeliveryOrder[], kind: DeliveryKind, activeOrderId: string | null): DeliveryOrder | undefined {
+  if (activeOrderId !== null) {
+    const exact = orders.find((o) => o.id === activeOrderId && isOpenDraftPhase(o.phase))
+    if (exact !== undefined) return exact
+  }
+  return orders.find((o) => o.kind === kind && isOpenDraftPhase(o.phase))
+}
+
+function localFallbackQuote(
+  orderId: string,
+  ws: GroceryWorkspace,
+  clockMin: number,
+): GroceryLiveQuote {
+  const subtotalCents = Math.max(100, cartSubtotalCents(ws.cartItems))
+  const store = ws.stores.find((s) => s.storeId === ws.selectedStoreId)
+  const minimumOrderCents = store?.orderMinimumCents ?? 1500
+  const minimumMet = subtotalCents >= minimumOrderCents
+  const selectedSlot = ws.scheduledSlots.find((s) => s.scheduledId === ws.scheduledSlotId)
+  const deliveryFeeCents = ws.fulfillmentMode === "Pickup"
+    ? 0
+    : (selectedSlot?.deliveryFeeCents ?? store?.deliveryFeeCents ?? 399)
+  const serviceFeeCents = Math.max(150, Math.round(subtotalCents * 0.05))
+  const smallOrderFeeCents = minimumMet ? 0 : 200
+  const taxCents = Math.round(subtotalCents * 0.065)
+  const tipCents = ws.fulfillmentMode === "Pickup" ? 0 : computeTipCentsForPreset(subtotalCents, ws.tipPreset, ws.tipCents)
+  const cleanPromo = ws.promoCode.trim().toUpperCase()
+  const promoDiscountCents = cleanPromo === "SAVE5" && subtotalCents >= 2000
+    ? 500
+    : cleanPromo === "FREEDELIV"
+      ? deliveryFeeCents
+      : cleanPromo === "SENIOR10"
+        ? Math.min(1000, Math.round(subtotalCents * 0.1))
+        : 0
+  const weightedSub = ws.cartItems.filter((i) => i.isWeighted).reduce((s, i) => s + i.unitPriceCents * i.quantity, 0)
+  const estWeightBufferCents = Math.round(weightedSub * 0.1)
+  const totalCents = quoteTotalCents(
+    subtotalCents,
+    deliveryFeeCents,
+    serviceFeeCents,
+    smallOrderFeeCents,
+    taxCents,
+    tipCents,
+    promoDiscountCents,
+  )
+  const quoteHash = `qh-${orderId}-${String(totalCents)}-${String(ws.cartItems.length)}-${ws.scheduledSlotId || "asap"}`
+  return {
+    orderId,
+    mealmeOrderId: `mm-${orderId}`,
+    storeId: ws.selectedStoreId || "store-safeway-1",
+    storeName: ws.selectedStoreName || store?.name || "Grocery Store",
+    quoteHash,
+    quoteExpiresAt: clockMin + 15,
+    subtotalCents,
+    deliveryFeeCents,
+    serviceFeeCents,
+    smallOrderFeeCents,
+    taxCents,
+    tipCents,
+    promoDiscountCents,
+    estWeightBufferCents,
+    totalCents,
+    preAuthHoldCents: totalCents + estWeightBufferCents,
+    minimumOrderCents,
+    minimumMet,
+    deliveryTimeMin: store?.etaMin ?? 35,
+    deliveryTimeMax: store?.etaMax ?? 50,
+    scheduledSlots: ws.scheduledSlots,
+  }
+}
+
+effect function loadInventoryForStore(
+  enclave: EnclaveSyncClient,
+  groceryUiRef: Ref.Ref<GroceryWorkspace>,
+  storeId: string,
+  menuId: string,
+  pickup: boolean,
+) {
+  if (!enclave.configured || storeId === "") return
+  const invRes = enclave.postGrocerySearch({
+    op: "inventory",
+    storeId,
+    menuId,
+    pickup,
+    includeQuote: true,
+  }) catch () => undefined
+  if (invRes === undefined) return
+  const categories = parseInventoryCategories(invRes.categories)
+  const quoteObj = isObject(invRes.quote) ? invRes.quote : undefined
+  const timeEst = isObject(quoteObj?.time_estimate) ? quoteObj.time_estimate : undefined
+  const slots = parseScheduledSlots(timeEst?.scheduled ?? quoteObj?.scheduledSlots)
+  const ws = try Ref.get(groceryUiRef)
+  try Ref.set(groceryUiRef, {
+    ...ws,
+    catalogCategories: categories,
+    ...(slots.length > 0 ? { scheduledSlots: slots } : {}),
+  })
+}
+
+effect function applyEnclaveOrderSync(
+  grocery: GroceryService.Shape,
+  groceryUiRef: Ref.Ref<GroceryWorkspace>,
+  id: string,
+  response: EnclavePayload | undefined,
+) {
+  if (!response) return
+  const orderObj = isObject(response.order) ? response.order : response
+  const receiptRef = readString(orderObj, "receiptRef") ?? readString(orderObj, "orderRef")
+  const mealmeOrderId = readString(orderObj, "mealmeOrderId") ?? ""
+  const trackingUrl = readString(orderObj, "trackingUrl") ?? ""
+  const windowEnd = readNumber(orderObj, "windowEnd") ?? 180
+  const phase = readString(orderObj, "phase") ?? readString(response, "phase")
+  const courierEtaMin = readNumber(orderObj, "courierEtaMin") ?? 25
+  const courierName = readString(orderObj, "courierName")
+  const courierVehicle = readString(orderObj, "courierVehicle")
+  if (courierName !== undefined || courierVehicle !== undefined) {
+    const ws = try Ref.get(groceryUiRef)
+    const prevMeta = ws.orderMetaById[id]
+    if (prevMeta !== undefined) {
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        orderMetaById: {
+          ...ws.orderMetaById,
+          [id]: {
+            ...prevMeta,
+            ...(courierName !== undefined ? { courierName } : {}),
+            ...(courierVehicle !== undefined ? { courierVehicle } : {}),
+          },
+        },
+      })
+    }
+  }
+  if (receiptRef !== undefined) {
+    grocery.confirmGroceryOrder(id, receiptRef, windowEnd, mealmeOrderId, trackingUrl) catch () => undefined
+  }
+  if (phase === "StoreAccepted") {
+    grocery.observeStoreAccepted(id, courierEtaMin) catch () => undefined
+  } else if (phase === "Shopping") {
+    grocery.observeShopping(id, courierEtaMin) catch () => undefined
+  } else if (phase === "OnTheWay") {
+    grocery.observeOnTheWay(id, courierEtaMin, trackingUrl) catch () => undefined
+  } else if (phase === "Delivered") {
+    const finalTotal = readNumber(orderObj, "finalTotalCents") ?? 0
+    const missing = readNumber(orderObj, "missingItems") ?? 0
+    grocery.observeDelivered(id, missing, finalTotal) catch () => undefined
+  } else if (phase === "Cancelled") {
+    grocery.observeOrderCancelled(id) catch () => undefined
+  } else if (phase === "Failed") {
+    grocery.failGrocerySubmission(id, "StoreRejected") catch () => undefined
+  }
+}
+
+export effect function hydrateGroceryFromEnclave(
+  enclave: EnclaveSyncClient,
+  groceryUiRef: Ref.Ref<GroceryWorkspace>,
+  recordDegraded: (area: string) => void,
+) {
+  const payload = enclave.getConcierge("grocery") catch effect () => {
+    recordDegraded("grocery")
+    return undefined
+  }
+  if (payload !== undefined) {
+    const prefs = parseDeliveryPreferences(payload.deliveryPreferences)
+    const methods = parsePaymentMethods(payload.paymentMethods)
+    const current = try Ref.get(groceryUiRef)
+    const defaultPm = methods.find((m) => m.isDefault)?.id ?? methods[0]?.id ?? current.selectedPaymentMethodId
+    const favs = prefs?.preferredGroceryStoreId
+      ? Array.from(new Set([...current.favoriteStoreIds, prefs.preferredGroceryStoreId]))
+      : current.favoriteStoreIds
+    try Ref.set(groceryUiRef, {
+      ...current,
+      ...(prefs !== undefined ? { deliveryPreferences: prefs } : {}),
+      ...(methods.length > 0 ? { paymentMethods: methods, selectedPaymentMethodId: defaultPm } : {}),
+      favoriteStoreIds: favs,
+    })
+  }
+  const storesRes = enclave.postGrocerySearch({ op: "stores", storeType: "grocery", open: true }) catch () => undefined
+  const stores = parseStoreSummaries(storesRes?.stores)
+  if (stores.length > 0) {
+    const current = try Ref.get(groceryUiRef)
+    const preferredId = current.deliveryPreferences.preferredGroceryStoreId
+    const chosen =
+      stores.find((s) => s.storeId === preferredId && s.deliveryEnabled) ??
+      stores.find((s) => s.deliveryEnabled && s.isOpen) ??
+      stores[0]
+    try Ref.set(groceryUiRef, {
+      ...current,
+      stores,
+      selectedStoreId: chosen.storeId,
+      selectedStoreName: chosen.name,
+      selectedMenuId: chosen.menuId,
+    })
+    try loadInventoryForStore(enclave, groceryUiRef, chosen.storeId, chosen.menuId, current.fulfillmentMode === "Pickup")
+  }
+}
+
+function groceryDiscoveryHandlers({ groceryUiRef, enclave, run }: GroceryHandlerDeps) {
+  return {
+    loadGroceryStores: (opts?: {
+      readonly query?: string
+      readonly storeType?: "grocery" | "restaurant" | ""
+      readonly pickup?: boolean
+      readonly open?: boolean
+      readonly sort?: string
+      readonly maximumMiles?: number
+    }) => run(effect () => {
+      if (!enclave.configured) return
+      const ws = try Ref.get(groceryUiRef)
+      const storeType = opts?.storeType ?? (ws.activeKind === "Meals" ? "restaurant" : "grocery")
+      const res = try enclave.postGrocerySearch({
+        op: "stores",
+        storeType,
+        ...(opts?.query ? { query: opts.query } : {}),
+        ...(opts?.pickup !== undefined ? { pickup: opts.pickup } : { pickup: ws.fulfillmentMode === "Pickup" }),
+        ...(opts?.open !== undefined ? { open: opts.open } : {}),
+        ...(opts?.sort ? { sort: opts.sort } : {}),
+        ...(opts?.maximumMiles !== undefined ? { maximumMiles: opts.maximumMiles } : {}),
+      })
+      const stores = parseStoreSummaries(res?.stores)
+      const chosen =
+        stores.find((s) => s.storeId === ws.selectedStoreId) ??
+        stores.find((s) => s.deliveryEnabled && s.isOpen) ??
+        stores[0]
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        stores,
+        ...(chosen !== undefined
+          ? { selectedStoreId: chosen.storeId, selectedStoreName: chosen.name, selectedMenuId: chosen.menuId }
+          : {}),
+      })
+      if (chosen !== undefined && chosen.storeId !== ws.selectedStoreId) {
+        try loadInventoryForStore(enclave, groceryUiRef, chosen.storeId, chosen.menuId, ws.fulfillmentMode === "Pickup")
+      }
+    }, "Couldn’t load nearby stores right now"),
+
+    selectGroceryStore: (storeId: string, storeName?: string, menuId?: string) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const found = ws.stores.find((s) => s.storeId === storeId)
+      const nextName = storeName ?? found?.name ?? ws.selectedStoreName
+      const nextMenu = menuId ?? found?.menuId ?? `menu-${storeId}`
+      const switched = storeId !== ws.selectedStoreId
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        selectedStoreId: storeId,
+        selectedStoreName: nextName,
+        selectedMenuId: nextMenu,
+        activeQuote: switched ? null : ws.activeQuote,
+      })
+      try loadInventoryForStore(enclave, groceryUiRef, storeId, nextMenu, ws.fulfillmentMode === "Pickup")
+    }, "Couldn’t switch stores right now"),
+
+    toggleFavoriteGroceryStore: (storeId: string) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const exists = ws.favoriteStoreIds.includes(storeId)
+      const nextFavs = exists
+        ? ws.favoriteStoreIds.filter((id) => id !== storeId)
+        : [...ws.favoriteStoreIds, storeId]
+      try Ref.set(groceryUiRef, { ...ws, favoriteStoreIds: nextFavs })
+    }),
+
+    recommendGroceryStores: (req: {
+      readonly items: Readonly<Record<string, number>>
+      readonly requestedStoreName?: string
+      readonly storeType?: "grocery" | "restaurant"
+      readonly pickup?: boolean
+      readonly priority?: StorePriority
+      readonly dietaryTags?: readonly string[]
+      readonly autoSelect?: boolean
+    }) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const priority: StorePriority = req.priority ?? "BestOverall"
+      if (!enclave.configured) return
+      const res = try enclave.postGrocerySearch({
+        op: "recommend",
+        items: req.items,
+        ...(req.requestedStoreName ? { requestedStoreName: req.requestedStoreName } : {}),
+        storeType: req.storeType ?? (ws.activeKind === "Meals" ? "restaurant" : "grocery"),
+        pickup: req.pickup ?? (ws.fulfillmentMode === "Pickup"),
+        priority,
+        favoriteStoreIds: [...ws.favoriteStoreIds],
+        ...(req.dietaryTags && req.dietaryTags.length > 0 ? { dietaryTags: [...req.dietaryTags] } : {}),
+        ...(ws.busyWindows.length > 0
+          ? { busyWindows: ws.busyWindows.map((w) => ({ startMin: w.startMin, endMin: w.endMin })) }
+          : {}),
+      })
+      const recommendation = parseStoreRecommendation(res?.recommendation ?? res, priority)
+      const top = recommendation?.recommended ?? null
+      const shouldSelect = top !== null && (req.autoSelect === true || ws.selectedStoreId === "")
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        recommendation,
+        ...(shouldSelect && top !== null
+          ? {
+              selectedStoreId: top.storeId,
+              selectedStoreName: top.storeName,
+              selectedMenuId: top.menuId,
+              activeQuote: null,
+            }
+          : {}),
+      })
+      if (shouldSelect && top !== null) {
+        try loadInventoryForStore(enclave, groceryUiRef, top.storeId, top.menuId, req.pickup ?? (ws.fulfillmentMode === "Pickup"))
+      }
+    }, "Couldn’t compare stores right now"),
+
+    searchGroceryProducts: (query: string, storeName?: string) => run(effect () => {
+      const clean = query.trim()
+      const ws = try Ref.get(groceryUiRef)
+      if (clean === "") {
+        try Ref.set(groceryUiRef, { ...ws, searchQuery: "", searchResults: [] })
+        return
+      }
+      if (!enclave.configured) {
+        const local = allCatalogProducts(ws).filter((p) =>
+          p.name.toLowerCase().includes(clean.toLowerCase()) ||
+          p.category.toLowerCase().includes(clean.toLowerCase()),
+        )
+        try Ref.set(groceryUiRef, { ...ws, searchQuery: clean, searchResults: local })
+        return
+      }
+      const res = try enclave.postGrocerySearch({
+        op: "products",
+        query: clean,
+        ...(storeName || ws.selectedStoreName ? { storeName: storeName ?? ws.selectedStoreName } : {}),
+        ...(ws.selectedMenuId ? { menuId: ws.selectedMenuId } : {}),
+        pickup: ws.fulfillmentMode === "Pickup",
+      })
+      const rawProducts = Array.isArray(res?.products) ? res.products : []
+      const products = rawProducts
+        .map((item) => parseCatalogProduct(item))
+        .filter((p): p is GroceryCatalogProduct => p !== undefined)
+      try Ref.set(groceryUiRef, { ...ws, searchQuery: clean, searchResults: products })
+    }, "Couldn’t search items right now"),
+
+    setGroceryKind: (kind: DeliveryKind) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      if (ws.activeKind === kind) return
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        activeKind: kind,
+        selectedStoreId: "",
+        selectedStoreName: "",
+        selectedMenuId: "",
+        catalogCategories: [],
+        searchQuery: "",
+        searchResults: [],
+        cartItems: [],
+        activeQuote: null,
+        recommendation: null,
+      })
+      if (enclave.configured) {
+        const res = enclave.postGrocerySearch({
+          op: "stores",
+          storeType: kind === "Meals" ? "restaurant" : "grocery",
+          pickup: ws.fulfillmentMode === "Pickup",
+          open: true,
+        }) catch () => undefined
+        const stores = parseStoreSummaries(res?.stores)
+        const chosen = stores.find((s) => s.deliveryEnabled && s.isOpen) ?? stores[0]
+        const latest = try Ref.get(groceryUiRef)
+        try Ref.set(groceryUiRef, {
+          ...latest,
+          stores,
+          ...(chosen !== undefined
+            ? { selectedStoreId: chosen.storeId, selectedStoreName: chosen.name, selectedMenuId: chosen.menuId }
+            : {}),
+        })
+        if (chosen !== undefined) {
+          try loadInventoryForStore(enclave, groceryUiRef, chosen.storeId, chosen.menuId, latest.fulfillmentMode === "Pickup")
+        }
+      }
+    }),
+  }
+}
+
+function groceryCartAndPlanHandlers({ grocery, groceryUiRef, enclave, run }: GroceryHandlerDeps) {
+  return {
+    setGroceryFulfillment: (mode: FulfillmentMode) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      if (ws.fulfillmentMode === mode) return
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        fulfillmentMode: mode,
+        activeQuote: null,
+        tipCents: mode === "Pickup" ? 0 : computeTipCentsForPreset(cartSubtotalCents(ws.cartItems), ws.tipPreset, ws.tipCents),
+      })
+    }),
+
+    updateGroceryCart: (ops: readonly GroceryCartDiffOp[]) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const nextItems = applyCartDiff(ws.cartItems, allCatalogProducts(ws), ops)
+      const subtotal = cartSubtotalCents(nextItems)
+      const nextTip = ws.fulfillmentMode === "Pickup"
+        ? 0
+        : computeTipCentsForPreset(subtotal, ws.tipPreset, ws.tipCents)
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        cartItems: nextItems,
+        tipCents: nextTip,
+        activeQuote: null,
+      })
+      const state = try grocery.state()
+      const editable = findEditableOrder(state.orders, ws.activeKind, ws.activeOrderId)
+      const count = cartItemCount(nextItems)
+      if (editable !== undefined && count > 0) {
+        const restricted = nextItems.some((item) => item.isAlcoholic)
+        grocery.changeCart({
+          id: editable.id,
+          itemCount: count,
+          totalCents: Math.max(100, subtotal),
+          restricted,
+          by: conciergeSentBy("SeniorOwner"),
+        }) catch () => undefined
+        if (enclave.configured) {
+          enclave.postConcierge("grocery", {
+            action: "changeCart",
+            id: editable.id,
+            itemCount: count,
+            totalCents: Math.max(100, subtotal),
+            restricted,
+          }) catch () => undefined
+        }
+      }
+    }, "Couldn’t update your cart"),
+
+    setGroceryTipAndPromo: (opts: { readonly tipPreset?: TipPreset; readonly tipCents?: number; readonly promoCode?: string }) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const nextPreset = opts.tipPreset ?? ws.tipPreset
+      const subtotal = cartSubtotalCents(ws.cartItems)
+      const nextTip = opts.tipCents !== undefined
+        ? Math.max(0, Math.round(opts.tipCents))
+        : computeTipCentsForPreset(subtotal, nextPreset, ws.tipCents)
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        tipPreset: nextPreset,
+        tipCents: ws.fulfillmentMode === "Pickup" ? 0 : nextTip,
+        ...(opts.promoCode !== undefined ? { promoCode: opts.promoCode.trim().toUpperCase() } : {}),
+        activeQuote: null,
+      })
+    }),
+
+    setGroceryWindow: (scheduledSlotId: string) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      try Ref.set(groceryUiRef, { ...ws, scheduledSlotId: scheduledSlotId.trim(), activeQuote: null })
+    }),
+
+    setGroceryDropoff: (opts: { readonly dropoffPreference?: DropoffPreference; readonly deliveryNote?: string }) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        deliveryPreferences: {
+          ...ws.deliveryPreferences,
+          ...(opts.dropoffPreference !== undefined ? { dropoffPreference: opts.dropoffPreference } : {}),
+          ...(opts.deliveryNote !== undefined ? { deliveryNote: opts.deliveryNote } : {}),
+        },
+        activeQuote: null,
+      })
+    }),
+
+    setGroceryPaymentMethod: (paymentMethodId: string) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      try Ref.set(groceryUiRef, { ...ws, selectedPaymentMethodId: paymentMethodId })
+    }),
+
+    setGrocerySubstitutionPolicy: (policy: SubstitutionPolicy) => run(effect () => {
+      try grocery.setSubstitutionPolicy(policy, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "setSubstitutionPolicy", policy })
+      }
+    }, "Couldn’t update your substitution preference"),
+
+    setUpGroceryStore: (kind: DeliveryKind) => run(effect () => {
+      try grocery.setUpStore(kind, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "setUpStore", kind })
+      }
+    }, "Couldn’t set up that delivery store"),
+
+    setGroceryStaple: (stapleName: string, everyDays: number) => run(effect () => {
+      try grocery.setStaple(stapleName, everyDays, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "setStaple", stapleName, everyDays })
+      }
+    }, "Couldn’t save that household staple"),
+
+    configureGroceryStandingOrder: (req: {
+      readonly planId: string
+      readonly kind: DeliveryKind
+      readonly storeId: string
+      readonly cadenceDays: number
+      readonly preferredWindowStartMin: number
+      readonly planEnabled: boolean
+    }) => run(effect () => {
+      try grocery.configureStandingOrder({ ...req, by: conciergeSentBy("SeniorOwner") })
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "configureStandingOrder", ...req })
+      }
+    }, "Couldn’t save that reminder plan"),
+
+    triggerGroceryStandingOrder: (planId: string) => run(effect () => {
+      const state = try grocery.state()
+      const plan = state.standingOrders.find((p) => p.planId === planId)
+      if (plan === undefined) return
+      const ws = try Ref.get(groceryUiRef)
+      const orderId = `order-${String(state.orders.length + 1)}`
+      const catalog = allCatalogProducts(ws)
+      const draftItems: readonly GroceryCartItem[] = state.staples.length > 0
+        ? state.staples.map((staple) => {
+            const match = catalog.find((p) => p.name.toLowerCase().includes(staple.name.toLowerCase()))
+            return match !== undefined
+              ? productToCartItem(match, 1)
+              : {
+                  productId: `staple-${staple.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+                  name: staple.name,
+                  quantity: 1,
+                  unitPriceCents: 450,
+                  originalPriceCents: null,
+                  unitLabel: "",
+                  category: "Usuals",
+                  attributes: [],
+                  isAlcoholic: false,
+                  isWeighted: false,
+                  selectedOptions: [],
+                  notes: "",
+                  substitutionRule: "Default" as const,
+                  backupItemName: "",
+                  customizations: [],
+                }
+          })
+        : ws.cartItems.length > 0
+          ? ws.cartItems
+          : catalog.slice(0, 3).map((p) => productToCartItem(p, 1))
+      const count = Math.max(1, cartItemCount(draftItems))
+      const estTotalCents = Math.max(100, cartSubtotalCents(draftItems))
+      const channel = mealMeChannelFor(plan.kind)
+      const deliveryNote = ws.deliveryPreferences.deliveryNote || "Leave by the front door"
+      const dropoffPreference = ws.deliveryPreferences.dropoffPreference
+      const isDue = state.clock >= plan.nextPromptAt
+      if (isDue) {
+        try grocery.triggerStandingOrder({
+          planId: plan.planId,
+          orderId,
+          kind: plan.kind,
+          storeId: plan.storeId,
+          channel,
+          itemCount: count,
+          estTotalCents,
+          deliveryNote,
+          dropoffPreference,
+          clinicalNote: "",
+          by: conciergeSentBy("GroceryAgent"),
+        })
+        if (enclave.configured) {
+          try enclave.postConcierge("grocery", {
+            action: "triggerStandingOrder",
+            planId: plan.planId,
+            orderId,
+            kind: plan.kind,
+            storeId: plan.storeId,
+            channel,
+            itemCount: count,
+            estTotalCents,
+            deliveryNote,
+            dropoffPreference,
+          })
+        }
+      } else {
+        try grocery.buildReviewableCart({
+          id: orderId,
+          kind: plan.kind,
+          channel,
+          storeId: plan.storeId,
+          fulfillmentMode: ws.fulfillmentMode,
+          itemCount: count,
+          totalCents: estTotalCents,
+          totalKnown: false,
+          restricted: false,
+          deliveryNote,
+          dropoffPreference,
+          clinicalNote: "",
+          by: conciergeSentBy("SeniorOwner"),
+        })
+        if (enclave.configured) {
+          try enclave.postConcierge("grocery", {
+            action: "buildReviewableCart",
+            id: orderId,
+            kind: plan.kind,
+            channel,
+            storeId: plan.storeId,
+            fulfillmentMode: ws.fulfillmentMode,
+            itemCount: count,
+            totalCents: estTotalCents,
+            totalKnown: false,
+            restricted: false,
+            deliveryNote,
+            dropoffPreference,
+          })
+        }
+      }
+      const storeName = ws.stores.find((s) => s.storeId === plan.storeId)?.name ?? ws.selectedStoreName
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        activeKind: plan.kind,
+        selectedStoreId: plan.storeId,
+        ...(storeName !== "" ? { selectedStoreName: storeName } : {}),
+        activeOrderId: orderId,
+        cartItems: draftItems,
+        activeQuote: null,
+      })
+    }, "Couldn’t start a reviewable draft for that reminder"),
+  }
+}
+
+function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSyncDegraded }: GroceryHandlerDeps) {
+  return {
+    fetchGroceryQuote: () => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const count = cartItemCount(ws.cartItems)
+      if (count === 0) return
+      const state = try grocery.state()
+      const storeId = ws.selectedStoreId || ws.stores[0]?.storeId || "store-safeway-1"
+      const storeName = ws.selectedStoreName || ws.stores.find((s) => s.storeId === storeId)?.name || "Safeway"
+      const channel = mealMeChannelFor(ws.activeKind)
+      const restricted = ws.cartItems.some((item) => item.isAlcoholic)
+      const subtotalEst = Math.max(100, cartSubtotalCents(ws.cartItems))
+      const deliveryNote = ws.deliveryPreferences.deliveryNote || "Leave at front door"
+      const dropoffPreference = ws.deliveryPreferences.dropoffPreference
+
+      if (!state.storesSetUp.includes(ws.activeKind)) {
+        grocery.setUpStore(ws.activeKind, conciergeSentBy("SeniorOwner")) catch () => undefined
+      }
+
+      const existing = findEditableOrder(state.orders, ws.activeKind, ws.activeOrderId)
+      const orderId = existing?.id ?? `order-${String(state.orders.length + 1)}`
+      if (existing === undefined) {
+        try grocery.buildReviewableCart({
+          id: orderId,
+          kind: ws.activeKind,
+          channel,
+          storeId,
+          fulfillmentMode: ws.fulfillmentMode,
+          itemCount: count,
+          totalCents: subtotalEst,
+          totalKnown: false,
+          restricted,
+          deliveryNote,
+          dropoffPreference,
+          clinicalNote: "",
+          by: conciergeSentBy("SeniorOwner"),
+        })
+        if (enclave.configured) {
+          enclave.postConcierge("grocery", {
+            action: "buildReviewableCart",
+            id: orderId,
+            kind: ws.activeKind,
+            channel,
+            storeId,
+            fulfillmentMode: ws.fulfillmentMode,
+            itemCount: count,
+            totalCents: subtotalEst,
+            totalKnown: false,
+            restricted,
+            deliveryNote,
+            dropoffPreference,
+          }) catch () => undefined
+        }
+      } else {
+        try grocery.changeCart({
+          id: orderId,
+          itemCount: count,
+          totalCents: subtotalEst,
+          restricted,
+          by: conciergeSentBy("SeniorOwner"),
+        })
+        if (enclave.configured) {
+          enclave.postConcierge("grocery", {
+            action: "changeCart",
+            id: orderId,
+            itemCount: count,
+            totalCents: subtotalEst,
+            restricted,
+          }) catch () => undefined
+        }
+      }
+
+      const selectedSlot = ws.scheduledSlots.find((s) => s.scheduledId === ws.scheduledSlotId)
+      const computedTip = ws.fulfillmentMode === "Pickup"
+        ? 0
+        : computeTipCentsForPreset(subtotalEst, ws.tipPreset, ws.tipCents)
+
+      let liveQuote: GroceryLiveQuote | null = null
+      if (enclave.configured) {
+        const quoteRes = try enclave.postGroceryQuote({
+          orderId,
+          ...(ws.activeQuote?.mealmeOrderId ? { mealmeOrderId: ws.activeQuote.mealmeOrderId } : {}),
+          storeId,
+          storeName,
+          kind: ws.activeKind,
+          fulfillmentMode: ws.fulfillmentMode,
+          items: ws.cartItems.map((item) => ({
+            productId: item.productId,
+            name: item.name,
+            quantity: item.quantity,
+            unitPriceCents: item.unitPriceCents,
+            ...(item.selectedOptions.length > 0
+              ? { selectedOptions: item.selectedOptions.map((o) => ({ optionId: o.optionId, quantity: o.quantity })) }
+              : {}),
+            ...(item.notes !== "" ? { notes: item.notes } : {}),
+            ...(item.substitutionRule !== "Default" ? { substitutionRule: item.substitutionRule } : {}),
+            restricted: item.isAlcoholic,
+          })),
+          tipCents: computedTip,
+          ...(ws.promoCode !== "" ? { promoCode: ws.promoCode } : {}),
+          ...(ws.scheduledSlotId !== "" ? { scheduledId: ws.scheduledSlotId } : {}),
+          ...(selectedSlot !== undefined
+            ? { dropoffWindow: { startTime: selectedSlot.startTimeSec, endTime: selectedSlot.endTimeSec } }
+            : {}),
+          dropoffPreference,
+          dropoffNotes: deliveryNote,
+          ...(ws.selectedPaymentMethodId !== "" ? { paymentMethodId: ws.selectedPaymentMethodId } : {}),
+        })
+        liveQuote = parseLiveQuote(quoteRes, storeId, storeName)
+      }
+      const afterDraft = try grocery.state()
+      const finalQuote = liveQuote ?? localFallbackQuote(orderId, ws, afterDraft.clock)
+      const quoteExpiresAt = finalQuote.quoteExpiresAt > afterDraft.clock
+        ? finalQuote.quoteExpiresAt
+        : afterDraft.clock + 15
+      const windowStartMin = selectedSlot !== undefined
+        ? (selectedSlot.startTimeSec <= 1440 ? selectedSlot.startTimeSec : afterDraft.clock + 60)
+        : afterDraft.clock + finalQuote.deliveryTimeMin
+      const windowEndMin = selectedSlot !== undefined
+        ? (selectedSlot.endTimeSec <= 1440 ? selectedSlot.endTimeSec : windowStartMin + 60)
+        : afterDraft.clock + Math.max(finalQuote.deliveryTimeMax, finalQuote.deliveryTimeMin + 15)
+
+      try grocery.quoteGroceryCart({
+        id: orderId,
+        fulfillmentMode: ws.fulfillmentMode,
+        subtotalCents: finalQuote.subtotalCents,
+        deliveryFeeCents: finalQuote.deliveryFeeCents,
+        serviceFeeCents: finalQuote.serviceFeeCents,
+        smallOrderFeeCents: finalQuote.smallOrderFeeCents,
+        taxCents: finalQuote.taxCents,
+        tipCents: finalQuote.tipCents,
+        promoDiscountCents: finalQuote.promoDiscountCents,
+        estWeightBufferCents: finalQuote.estWeightBufferCents,
+        minimumMet: finalQuote.minimumMet,
+        quoteHash: finalQuote.quoteHash,
+        quoteExpiresAt,
+        scheduledSlotId: ws.scheduledSlotId,
+        windowStartMin,
+        windowEndMin,
+        by: conciergeSentBy("GroceryAgent"),
+      })
+
+      const pm = ws.paymentMethods.find((m) => m.id === ws.selectedPaymentMethodId) ?? ws.paymentMethods[0]
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        selectedStoreId: storeId,
+        selectedStoreName: storeName,
+        activeOrderId: orderId,
+        activeQuote: { ...finalQuote, quoteExpiresAt },
+        ...(finalQuote.scheduledSlots.length > 0 ? { scheduledSlots: finalQuote.scheduledSlots } : {}),
+        orderMetaById: {
+          ...ws.orderMetaById,
+          [orderId]: {
+            storeId,
+            storeName,
+            items: [...ws.cartItems],
+            ...(pm !== undefined ? { paymentBrand: pm.brand, paymentLast4: pm.last4 } : {}),
+            ...(selectedSlot !== undefined ? { scheduledLabel: selectedSlot.label } : {}),
+          },
+        },
+      })
+    }, "Couldn’t get an itemized price quote right now"),
+
+    requestGroceryCoSign: (orderId?: string) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const id = orderId ?? ws.activeOrderId ?? ""
+      if (id === "") return
+      try grocery.requestCoSign(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "requestCoSign", id })
+      }
+      try Ref.set(groceryUiRef, { ...ws, activeOrderId: null, activeQuote: null, cartItems: [] })
+    }, "Couldn’t ask your caregiver to OK that order"),
+
+    submitMealMeOrder: (orderId?: string) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const id = orderId ?? ws.activeOrderId ?? ""
+      if (id === "") return
+      const state = try grocery.state()
+      const order = state.orders.find((o) => o.id === id)
+      if (order === undefined || order.uncertainLocked) return
+      const expectedQuoteHash = order.quoteHash
+      const idempotencyKey = `idem-${id}-r${String(order.revision)}-${expectedQuoteHash.slice(0, 12)}`
+      try grocery.submitMealMeOrder({
+        id,
+        expectedRevision: order.revision,
+        expectedQuoteHash,
+        idempotencyKey,
+        by: conciergeSentBy("SeniorOwner"),
+      })
+      if (!enclave.configured) {
+        const mealmeId = ws.activeQuote?.mealmeOrderId || `mm-${id}`
+        try grocery.confirmGroceryOrder(id, `mm-rcpt-${mealmeId}`, state.clock + 60, mealmeId, "")
+        try Ref.set(groceryUiRef, { ...ws, activeOrderId: null, activeQuote: null, cartItems: [] })
+        return
+      }
+      const submitResult = (effect {
+        const res = try enclave.postConcierge("grocery", {
+          action: "submitMealMeOrder",
+          id,
+          rev: order.revision,
+          expectedQuoteHash,
+          idempotencyKey,
+        })
+        return { ok: true as const, res }
+      }) catch () => ({ ok: false as const, res: undefined })
+      if (!submitResult.ok || submitResult.res === undefined) {
+        grocery.markOrderUncertain(id) catch () => undefined
+        if (recordSyncDegraded !== undefined) try recordSyncDegraded("grocery")
+        return
+      }
+      const res = submitResult.res
+      const outcome = readString(res, "outcome")
+      if (outcome === "uncertain") {
+        grocery.markOrderUncertain(id) catch () => undefined
+        return
+      }
+      if (outcome === "failed" || res.quoteDrifted === true) {
+        const refreshed = parseLiveQuote(res.refreshedQuote ?? res, order.storeId, ws.selectedStoreName)
+        grocery.failGrocerySubmission(id, "StoreRejected") catch () => undefined
+        if (refreshed !== null) {
+          try Ref.set(groceryUiRef, {
+            ...ws,
+            activeQuote: { ...refreshed, quoteDrifted: true, previousTotalCents: order.totalCents },
+          })
+        }
+        return
+      }
+      const receiptRef = readString(res, "receiptRef") ?? readString(res, "orderRef") ?? `mm-rcpt-${id}`
+      const mealmeOrderId = readString(res, "mealmeOrderId") ?? ws.activeQuote?.mealmeOrderId ?? `mm-${id}`
+      const trackingUrl = readString(res, "trackingUrl") ?? ""
+      const windowEnd = readNumber(res, "windowEnd") ?? Math.max(order.windowEndMin, state.clock + 60)
+      try grocery.confirmGroceryOrder(id, receiptRef, windowEnd, mealmeOrderId, trackingUrl)
+      try Ref.set(groceryUiRef, { ...ws, activeOrderId: null, activeQuote: null, cartItems: [] })
+    }, "Couldn’t place that delivery order"),
+  }
+}
+
+function groceryTrackingHandlers({ grocery, groceryUiRef, enclave, run }: GroceryHandlerDeps) {
+  return {
+    reconcileGroceryOrder: (orderId: string) => run(effect () => {
+      if (!enclave.configured) return
+      const res = enclave.postConcierge("grocery", { action: "reconcileUncertainOrder", id: orderId }) catch effect () => {
+        return enclave.getConcierge("grocery") catch () => undefined
+      }
+      try applyEnclaveOrderSync(grocery, groceryUiRef, orderId, res)
+    }, "Still checking your order status"),
+
+    resolveGrocerySubstitution: (
+      orderId: string,
+      subId: string,
+      resolution: "SubApproved" | "SubPickedBackup" | "SubRefunded",
+      replacementProductId?: string,
+    ) => run(effect () => {
+      try grocery.resolveSubstitution({
+        orderId,
+        subId,
+        resolution,
+        ...(replacementProductId !== undefined ? { replacementProductId } : {}),
+        by: conciergeSentBy("SeniorOwner"),
+      })
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", {
+          action: "resolveSubstitution",
+          orderId,
+          subId,
+          resolution,
+          ...(replacementProductId !== undefined ? { replacementProductId } : {}),
+        })
+      }
+    }, "Couldn’t send your substitution choice"),
+
+    triggerGroceryReorder: (orderId: string) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      const meta = ws.orderMetaById[orderId]
+      const items = meta !== undefined && meta.items.length > 0
+        ? meta.items
+        : allCatalogProducts(ws).slice(0, 3).map((p) => productToCartItem(p, 1))
+      if (items.length === 0) return
+      const nextStoreId = meta?.storeId || ws.selectedStoreId
+      const nextStoreName = meta?.storeName || ws.selectedStoreName
+      const subtotal = cartSubtotalCents(items)
+      try Ref.set(groceryUiRef, {
+        ...ws,
+        selectedStoreId: nextStoreId,
+        selectedStoreName: nextStoreName,
+        activeOrderId: null,
+        cartItems: [...items],
+        tipCents: ws.fulfillmentMode === "Pickup" ? 0 : computeTipCentsForPreset(subtotal, ws.tipPreset, ws.tipCents),
+        activeQuote: null,
+      })
+    }, "Couldn’t rebuild that cart"),
+
+    observeGroceryConfirmed: (id: string, receiptRef: string, windowEndMin: number, mealmeOrderId = "", trackingUrl = "") => run(effect () => {
+      try grocery.confirmGroceryOrder(id, receiptRef, windowEndMin, mealmeOrderId, trackingUrl)
+    }, "Couldn’t confirm delivery order"),
+
+    observeGroceryStage: (req: {
+      readonly id: string
+      readonly stage: "StoreAccepted" | "Shopping" | "OnTheWay" | "Delivered"
+      readonly courierEtaMin?: number
+      readonly trackingUrl?: string
+      readonly courierName?: string
+      readonly courierVehicle?: string
+      readonly missingItems?: number
+      readonly finalTotalCents?: number
+    }) => run(effect () => {
+      if (req.courierName !== undefined || req.courierVehicle !== undefined) {
+        const ws = try Ref.get(groceryUiRef)
+        const existing = ws.orderMetaById[req.id] ?? { storeId: ws.selectedStoreId, storeName: ws.selectedStoreName, items: [] }
+        try Ref.set(groceryUiRef, {
+          ...ws,
+          orderMetaById: {
+            ...ws.orderMetaById,
+            [req.id]: {
+              ...existing,
+              ...(req.courierName !== undefined ? { courierName: req.courierName } : {}),
+              ...(req.courierVehicle !== undefined ? { courierVehicle: req.courierVehicle } : {}),
+            },
+          },
+        })
+      }
+      if (req.stage === "StoreAccepted") {
+        try grocery.observeStoreAccepted(req.id, req.courierEtaMin ?? 35)
+      } else if (req.stage === "Shopping") {
+        try grocery.observeShopping(req.id, req.courierEtaMin ?? 25)
+      } else if (req.stage === "OnTheWay") {
+        try grocery.observeOnTheWay(req.id, req.courierEtaMin ?? 10, req.trackingUrl ?? "")
+      } else {
+        try grocery.observeDelivered(req.id, req.missingItems ?? 0, req.finalTotalCents ?? 0)
+      }
+    }, "Couldn’t update delivery status"),
+
+    recordGrocerySubstitution: (req: {
+      readonly orderId: string
+      readonly subId: string
+      readonly originalItem: string
+      readonly replacementItem: string
+      readonly priceDeltaCents: number
+      readonly expiresAt: number
+    }) => run(effect () => {
+      try grocery.recordSubstitutionRequest(req)
+    }, "Couldn’t record substitution alert"),
+
+    answerGroceryDidItCome: (id: string, answer: "AllCame" | "SomeMissing" | "NoneCame") => run(effect () => {
+      try grocery.answerDidItCome(id, answer, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "answerDidItCome", id, answer })
+      }
+    }, "Couldn’t save your answer"),
+
+    reportGroceryOrderIssue: (id: string, missingItems: number, note?: string) => run(effect () => {
+      const count = Math.max(1, Math.round(missingItems))
+      try grocery.reportOrderIssue({ id, missingItems: count, by: conciergeSentBy("SeniorOwner") })
+      if (note !== undefined && note.trim() !== "") {
+        const ws = try Ref.get(groceryUiRef)
+        const existing = ws.orderMetaById[id] ?? { storeId: ws.selectedStoreId, storeName: ws.selectedStoreName, items: [] }
+        try Ref.set(groceryUiRef, {
+          ...ws,
+          orderMetaById: { ...ws.orderMetaById, [id]: { ...existing, issueNote: note.trim() } },
+        })
+      }
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", {
+          action: "reportOrderIssue",
+          id,
+          missingItems: count,
+          ...(note !== undefined && note.trim() !== "" ? { note: note.trim() } : {}),
+        })
+      }
+    }, "Couldn’t report that order issue"),
+
+    settleGroceryProblem: (id: string) => run(effect () => {
+      try grocery.settleProblem(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "settleProblem", id })
+      }
+    }, "Couldn’t mark that problem settled"),
+
+    cancelGroceryOrder: (id: string) => run(effect () => {
+      try grocery.cancelGroceryOrder(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "cancelGroceryOrder", id })
+      }
+      const ws = try Ref.get(groceryUiRef)
+      if (ws.activeOrderId === id) {
+        try Ref.set(groceryUiRef, { ...ws, activeOrderId: null, activeQuote: null })
+      }
+    }, "Couldn’t cancel that order"),
+
+    declineGroceryCart: (id: string) => run(effect () => {
+      try grocery.declineGroceryCart(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "declineGroceryCart", id })
+      }
+    }, "Couldn’t return that cart"),
+
+    setGroceryBusyWindows: (windows: readonly GroceryBusyWindow[]) => run(effect () => {
+      const ws = try Ref.get(groceryUiRef)
+      try Ref.set(groceryUiRef, { ...ws, busyWindows: [...windows] })
+    }),
+
+    advanceGroceryClock: (deltaMinutes: number) => run(effect () => {
+      try grocery.advanceDeliveryClock(deltaMinutes)
+    }),
+  }
+}
+
+export function groceryDomainHandlers(deps: GroceryHandlerDeps) {
+  return {
+    ...groceryDiscoveryHandlers(deps),
+    ...groceryCartAndPlanHandlers(deps),
+    ...groceryCheckoutHandlers(deps),
+    ...groceryTrackingHandlers(deps),
+  }
+}

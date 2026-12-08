@@ -1,4 +1,4 @@
-// spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
+// spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
 import {
   groceryInitial,
   homeServicesInitial,

@@ -1,4 +1,4 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
@@ -216,7 +216,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(page.getByText("Clinic Summary.pdf")).toBeVisible();
 });
 
-// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet, and Remembered", async () => {
   const enclave = fakeEnclave();
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
@@ -236,10 +236,16 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides" })));
 
   await openHomeApp(5, /^Delivery\b/, "Delivery");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Milk (half gallon)" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Check out" })));
+  await expect.element(page.getByRole("button", { name: "Add 2% Reduced Fat Milk" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Reduced Fat Milk" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add Oven-Roasted Turkey Breast" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add Artisan Sourdough Bread" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /Review & quote/ })));
+  await expect.element(page.getByRole("button", { name: /^Place order · \$/ })).toBeVisible();
+  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery/quote" && r.method === "POST")).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Place order · \$/ })));
   await expect.element(page.getByText("Your orders")).toBeVisible();
-  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitGroceryCart"'))).toBe(true);
+  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitMealMeOrder"'))).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
 
   await openHomeApp(5, /^Services\b/, "Services");

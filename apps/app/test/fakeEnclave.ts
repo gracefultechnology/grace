@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"
 import { createEnclaveClient, type EnclaveFetcher } from "../src/enclaveClient.vibe";
 
 export type FakeEnclaveRequest = {
@@ -8,13 +8,387 @@ export type FakeEnclaveRequest = {
   readonly authorization: string | null;
 };
 
+export type FakeEnclaveOptions = {
+  readonly sessionToken?: string;
+  readonly grocerySubmitMode?: "placed" | "uncertain" | "quoteDrifted";
+};
+
+const SEED_SLOTS = [
+  { scheduled_id: "slot-10am-11am", minimum: 600, maximum: 660, delivery_fee: 299, label: "10:00 AM – 11:00 AM" },
+  { scheduled_id: "slot-2pm-3pm", minimum: 840, maximum: 900, delivery_fee: 399, label: "2:00 PM – 3:00 PM" },
+  { scheduled_id: "slot-5pm-6pm", minimum: 1020, maximum: 1080, delivery_fee: 199, label: "5:00 PM – 6:00 PM" },
+];
+
+const SEED_STORES = [
+  {
+    _id: "store-safeway-1",
+    menu_id: "menu-safeway-1",
+    name: "Safeway",
+    type: "grocery",
+    is_open: true,
+    delivery_enabled: true,
+    pickup_enabled: true,
+    miles: 1.4,
+    weighted_rating_value: 4.7,
+    estimated_delivery_fee_cents: 399,
+    estimated_time_min: 35,
+    estimated_time_max: 50,
+    quotes: { delivery: { order_minimum: 1500, delivery_fee: { delivery_fee_flat: 399 }, time_estimate: { minimum: 35, maximum: 50, scheduled: SEED_SLOTS } } },
+  },
+  {
+    _id: "store-hillside-1",
+    menu_id: "menu-hillside-1",
+    name: "Hillside Neighborhood Market",
+    type: "grocery",
+    is_open: true,
+    delivery_enabled: true,
+    pickup_enabled: true,
+    miles: 0.9,
+    weighted_rating_value: 4.8,
+    estimated_delivery_fee_cents: 299,
+    estimated_time_min: 25,
+    estimated_time_max: 40,
+    quotes: { delivery: { order_minimum: 1200, delivery_fee: { delivery_fee_flat: 299 }, time_estimate: { minimum: 25, maximum: 40, scheduled: SEED_SLOTS } } },
+  },
+  {
+    _id: "store-wholefoods-1",
+    menu_id: "menu-wholefoods-1",
+    name: "Whole Foods Market",
+    type: "grocery",
+    is_open: true,
+    delivery_enabled: true,
+    pickup_enabled: true,
+    miles: 2.3,
+    weighted_rating_value: 4.6,
+    estimated_delivery_fee_cents: 499,
+    estimated_time_min: 45,
+    estimated_time_max: 60,
+    quotes: { delivery: { order_minimum: 2000, delivery_fee: { delivery_fee_flat: 499 }, time_estimate: { minimum: 45, maximum: 60, scheduled: SEED_SLOTS } } },
+  },
+  {
+    _id: "store-traderjoes-1",
+    menu_id: "menu-traderjoes-1",
+    name: "Trader Joe's",
+    type: "grocery",
+    is_open: true,
+    delivery_enabled: false,
+    pickup_enabled: false,
+    miles: 1.9,
+    weighted_rating_value: 4.9,
+    estimated_delivery_fee_cents: 0,
+    estimated_time_min: 0,
+    estimated_time_max: 0,
+  },
+  {
+    _id: "store-homestead-1",
+    menu_id: "menu-homestead-1",
+    name: "Homestead Kitchen & Soup",
+    type: "restaurant",
+    is_open: true,
+    delivery_enabled: true,
+    pickup_enabled: true,
+    miles: 1.1,
+    weighted_rating_value: 4.8,
+    estimated_delivery_fee_cents: 299,
+    estimated_time_min: 25,
+    estimated_time_max: 35,
+    quotes: { delivery: { order_minimum: 1200, delivery_fee: { delivery_fee_flat: 299 }, time_estimate: { minimum: 25, maximum: 35, scheduled: SEED_SLOTS } } },
+  },
+];
+
+type FakeProduct = {
+  readonly product_id: string;
+  readonly name: string;
+  readonly price: number;
+  readonly original_price: number | null;
+  readonly unit_size: number;
+  readonly unit_of_measurement: string;
+  readonly description: string;
+  readonly attributes: readonly string[];
+  readonly is_alcoholic: boolean;
+  readonly is_weighted: boolean;
+  readonly is_available: boolean;
+  readonly max_qty: number;
+  readonly category: string;
+  readonly subcategory_id: string;
+  readonly customizations: readonly Record<string, unknown>[];
+};
+
+type FakeCategory = {
+  readonly name: string;
+  readonly subcategory_id: string;
+  readonly menu_name: string;
+  readonly menu_item_list: readonly FakeProduct[];
+};
+
+function groceryCategoriesFor(prefix: string, bumpCents = 0): readonly FakeCategory[] {
+  return [
+    {
+      name: "Dairy & Eggs",
+      subcategory_id: `${prefix}-cat-dairy`,
+      menu_name: "Grocery",
+      menu_item_list: [
+        {
+          product_id: `${prefix}-milk-2pct`,
+          name: "2% Reduced Fat Milk",
+          price: 379 + bumpCents,
+          original_price: 429 + bumpCents,
+          unit_size: 64,
+          unit_of_measurement: "oz",
+          description: "Half gallon reduced fat milk",
+          attributes: ["Vitamin D"],
+          is_alcoholic: false,
+          is_weighted: false,
+          is_available: true,
+          max_qty: 6,
+          category: "Dairy & Eggs",
+          subcategory_id: `${prefix}-cat-dairy`,
+          customizations: [],
+        },
+        {
+          product_id: `${prefix}-oat-milk`,
+          name: "Original Oat Milk",
+          price: 449 + bumpCents,
+          original_price: null,
+          unit_size: 64,
+          unit_of_measurement: "oz",
+          description: "Creamy dairy-free oat milk",
+          attributes: ["Dairy-Free", "Lactose-Free", "Vegan"],
+          is_alcoholic: false,
+          is_weighted: false,
+          is_available: true,
+          max_qty: 6,
+          category: "Dairy & Eggs",
+          subcategory_id: `${prefix}-cat-dairy`,
+          customizations: [],
+        },
+        {
+          product_id: `${prefix}-eggs-dozen`,
+          name: "Large Grade A Eggs",
+          price: 469 + bumpCents,
+          original_price: null,
+          unit_size: 12,
+          unit_of_measurement: "ct",
+          description: "Pasture-raised dozen eggs",
+          attributes: [],
+          is_alcoholic: false,
+          is_weighted: false,
+          is_available: true,
+          max_qty: 4,
+          category: "Dairy & Eggs",
+          subcategory_id: `${prefix}-cat-dairy`,
+          customizations: [],
+        },
+      ],
+    },
+    {
+      name: "Produce",
+      subcategory_id: `${prefix}-cat-produce`,
+      menu_name: "Grocery",
+      menu_item_list: [
+        {
+          product_id: `${prefix}-bananas`,
+          name: "Fresh Yellow Bananas",
+          price: 219 + bumpCents,
+          original_price: null,
+          unit_size: 2,
+          unit_of_measurement: "lb",
+          description: "Sweet fresh bunch",
+          attributes: ["Vegan"],
+          is_alcoholic: false,
+          is_weighted: true,
+          is_available: true,
+          max_qty: 5,
+          category: "Produce",
+          subcategory_id: `${prefix}-cat-produce`,
+          customizations: [
+            {
+              customization_id: `${prefix}-cust-ripeness`,
+              name: "Ripeness Preference",
+              min_choice_options: 1,
+              max_choice_options: 1,
+              charge_threshold: 0,
+              options: [
+                { option_id: `${prefix}-opt-ripe-yellow`, name: "Yellow & Ready to Eat", price: 0, default_qty: 1, min_qty: 0, max_qty: 1, is_required: false, charge_threshold: 0, is_available: true },
+                { option_id: `${prefix}-opt-ripe-green`, name: "Slightly Green (Lasts Longer)", price: 0, default_qty: 0, min_qty: 0, max_qty: 1, is_required: false, charge_threshold: 0, is_available: true },
+                { option_id: `${prefix}-opt-ripe-organic`, name: "Organic Upgrade", price: 60, default_qty: 0, min_qty: 0, max_qty: 1, is_required: false, charge_threshold: 0, is_available: true },
+              ],
+            },
+          ],
+        },
+        {
+          product_id: `${prefix}-blueberries-oos`,
+          name: "Seasonal Heirloom Blueberries",
+          price: 599 + bumpCents,
+          original_price: null,
+          unit_size: 12,
+          unit_of_measurement: "oz",
+          description: "Currently out of stock",
+          attributes: ["Vegan"],
+          is_alcoholic: false,
+          is_weighted: false,
+          is_available: false,
+          max_qty: 4,
+          category: "Produce",
+          subcategory_id: `${prefix}-cat-produce`,
+          customizations: [],
+        },
+      ],
+    },
+    {
+      name: "Deli & Meat",
+      subcategory_id: `${prefix}-cat-deli`,
+      menu_name: "Grocery",
+      menu_item_list: [
+        {
+          product_id: `${prefix}-turkey-deli`,
+          name: "Oven-Roasted Turkey Breast",
+          price: 899 + bumpCents,
+          original_price: null,
+          unit_size: 1,
+          unit_of_measurement: "lb",
+          description: "Freshly sliced to order",
+          attributes: ["Low-Sodium"],
+          is_alcoholic: false,
+          is_weighted: true,
+          is_available: true,
+          max_qty: 4,
+          category: "Deli & Meat",
+          subcategory_id: `${prefix}-cat-deli`,
+          customizations: [
+            {
+              customization_id: `${prefix}-cust-slice`,
+              name: "Deli Slice Thickness",
+              min_choice_options: 1,
+              max_choice_options: 1,
+              charge_threshold: 0,
+              options: [
+                { option_id: `${prefix}-opt-slice-thin`, name: "Thin Sliced", price: 0, default_qty: 1, min_qty: 0, max_qty: 1, is_required: false, charge_threshold: 0, is_available: true },
+                { option_id: `${prefix}-opt-slice-thick`, name: "Sandwich Cut", price: 0, default_qty: 0, min_qty: 0, max_qty: 1, is_required: false, charge_threshold: 0, is_available: true },
+              ],
+            },
+            {
+              customization_id: `${prefix}-cust-extras`,
+              name: "Deli Extras (1 Included Free)",
+              min_choice_options: 0,
+              max_choice_options: 3,
+              charge_threshold: 1,
+              options: [
+                { option_id: `${prefix}-opt-mustard`, name: "Honey Mustard Packet", price: 75, default_qty: 0, min_qty: 0, max_qty: 1, is_required: false, charge_threshold: 1, is_available: true },
+                { option_id: `${prefix}-opt-cheese`, name: "Sliced Swiss Cheese", price: 150, default_qty: 0, min_qty: 0, max_qty: 1, is_required: false, charge_threshold: 1, is_available: true },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      name: "Bakery & Pantry",
+      subcategory_id: `${prefix}-cat-pantry`,
+      menu_name: "Grocery",
+      menu_item_list: [
+        {
+          product_id: `${prefix}-sourdough`,
+          name: "Artisan Sourdough Bread",
+          price: 549 + bumpCents,
+          original_price: null,
+          unit_size: 24,
+          unit_of_measurement: "oz",
+          description: "Fresh baked loaf",
+          attributes: [],
+          is_alcoholic: false,
+          is_weighted: false,
+          is_available: true,
+          max_qty: 4,
+          category: "Bakery & Pantry",
+          subcategory_id: `${prefix}-cat-pantry`,
+          customizations: [],
+        },
+        {
+          product_id: `${prefix}-broth`,
+          name: "Low Sodium Chicken Broth",
+          price: 349 + bumpCents,
+          original_price: null,
+          unit_size: 32,
+          unit_of_measurement: "oz",
+          description: "Rich low-sodium broth",
+          attributes: ["Low-Sodium"],
+          is_alcoholic: false,
+          is_weighted: false,
+          is_available: true,
+          max_qty: 6,
+          category: "Bakery & Pantry",
+          subcategory_id: `${prefix}-cat-pantry`,
+          customizations: [],
+        },
+      ],
+    },
+    {
+      name: "Beverages & Alcohol",
+      subcategory_id: `${prefix}-cat-beverages`,
+      menu_name: "Grocery",
+      menu_item_list: [
+        {
+          product_id: `${prefix}-wine`,
+          name: "Valley Reserve Chardonnay Wine",
+          price: 1899 + bumpCents,
+          original_price: null,
+          unit_size: 750,
+          unit_of_measurement: "ml",
+          description: "Age-restricted beverage",
+          attributes: [],
+          is_alcoholic: true,
+          is_weighted: false,
+          is_available: true,
+          max_qty: 2,
+          category: "Beverages & Alcohol",
+          subcategory_id: `${prefix}-cat-beverages`,
+          customizations: [],
+        },
+      ],
+    },
+  ];
+}
+
+const RESTAURANT_CATEGORIES: readonly FakeCategory[] = [
+  {
+    name: "Soups & Comfort",
+    subcategory_id: "homestead-cat-soups",
+    menu_name: "All Day",
+    menu_item_list: [
+      {
+        product_id: "homestead-chicken-soup",
+        name: "Homestyle Chicken Noodle Soup",
+        price: 1199,
+        original_price: null,
+        unit_size: 16,
+        unit_of_measurement: "oz",
+        description: "Slow-simmered soup with egg noodles",
+        attributes: ["Low-Sodium"],
+        is_alcoholic: false,
+        is_weighted: false,
+        is_available: true,
+        max_qty: 4,
+        category: "Soups & Comfort",
+        subcategory_id: "homestead-cat-soups",
+        customizations: [],
+      },
+    ],
+  },
+];
+
 export function fakeEnclave(
   answer: (request: FakeEnclaveRequest, count: number) => number | Promise<number> = () => 200,
-  options: { readonly sessionToken?: string } = {},
+  options: FakeEnclaveOptions = {},
 ) {
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
   const requests: FakeEnclaveRequest[] = [];
   let auditSeq = 0;
+  let submitMode = options.grocerySubmitMode ?? "placed";
+  const paymentMethods = [
+    { id: "pm_visa_4242", brand: "Visa", last4: "4242", expMonth: 12, expYear: 2028, isDefault: true },
+  ];
+
   const fetcher: EnclaveFetcher = async (input, init) => {
     const rawUrl = String(input instanceof Request ? input.url : input);
     const parsed = URL.parse(rawUrl);
@@ -76,9 +450,309 @@ export function fakeEnclave(
       }
       return Response.json({ ok: true, householdId: 1, auditSeq }, { status });
     }
+    if (path === "/api/product/enclave/concierge/grocery/search") {
+      auditSeq += 1;
+      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      const op = str(parsedBody.op, "stores");
+      if (op === "stores") {
+        const storeType = typeof parsedBody.storeType === "string" ? parsedBody.storeType : "";
+        const filtered = storeType === ""
+          ? SEED_STORES
+          : SEED_STORES.filter((s) => s.type === storeType);
+        return Response.json({ ok: true, stores: filtered }, { status });
+      }
+      if (op === "inventory") {
+        const storeId = str(parsedBody.storeId, "store-safeway-1");
+        const categories = storeId === "store-homestead-1"
+          ? RESTAURANT_CATEGORIES
+          : storeId === "store-hillside-1"
+            ? groceryCategoriesFor("hillside", -20)
+            : storeId === "store-wholefoods-1"
+              ? groceryCategoriesFor("wf", 80)
+              : groceryCategoriesFor("safeway", 0);
+        return Response.json(
+          {
+            ok: true,
+            menuId: str(parsedBody.menuId, `menu-${storeId}`),
+            quote: { time_estimate: { minimum: 30, maximum: 45, scheduled: SEED_SLOTS } },
+            categories,
+          },
+          { status },
+        );
+      }
+      if (op === "products") {
+        const q = str(parsedBody.query, "").toLowerCase();
+        const all: readonly FakeProduct[] = [
+          ...groceryCategoriesFor("safeway", 0).flatMap((c) => c.menu_item_list),
+          ...RESTAURANT_CATEGORIES.flatMap((c) => c.menu_item_list),
+        ];
+        const matches = all.filter((item) => item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q));
+        return Response.json({ ok: true, products: matches }, { status });
+      }
+      if (op === "recommend") {
+        const itemsObj = typeof parsedBody.items === "object" && parsedBody.items !== null
+          ? parsedBody.items as Record<string, number>
+          : {};
+        const requestedCount = Math.max(1, Object.keys(itemsObj).length);
+        const priority = str(parsedBody.priority, "BestOverall");
+        const requestedStoreName = str(parsedBody.requestedStoreName, "");
+        const candidates = [
+          {
+            storeId: "store-hillside-1",
+            menuId: "menu-hillside-1",
+            storeName: "Hillside Neighborhood Market",
+            storeType: "grocery",
+            matchedItems: requestedCount,
+            requestedItems: requestedCount,
+            missingItems: [],
+            subtotalCents: 1850,
+            landedCostCents: 2349,
+            orderMinimumCents: 1200,
+            minimumMet: true,
+            shortfallCents: 0,
+            etaMin: 25,
+            etaMax: 40,
+            miles: 0.9,
+            rating: 4.8,
+            isFavorite: false,
+            avoidsBusyWindow: true,
+            summaryLine: `Hillside Neighborhood Market: ${String(requestedCount)}/${String(requestedCount)} items, ~$23.49, 25-40 min`,
+          },
+          {
+            storeId: "store-safeway-1",
+            menuId: "menu-safeway-1",
+            storeName: "Safeway",
+            storeType: "grocery",
+            matchedItems: requestedCount,
+            requestedItems: requestedCount,
+            missingItems: [],
+            subtotalCents: 1920,
+            landedCostCents: 2519,
+            orderMinimumCents: 1500,
+            minimumMet: true,
+            shortfallCents: 0,
+            etaMin: 35,
+            etaMax: 50,
+            miles: 1.4,
+            rating: 4.7,
+            isFavorite: true,
+            avoidsBusyWindow: true,
+            summaryLine: `Safeway: ${String(requestedCount)}/${String(requestedCount)} items, ~$25.19, 35-50 min`,
+          },
+          {
+            storeId: "store-wholefoods-1",
+            menuId: "menu-wholefoods-1",
+            storeName: "Whole Foods Market",
+            storeType: "grocery",
+            matchedItems: requestedCount,
+            requestedItems: requestedCount,
+            missingItems: [],
+            subtotalCents: 2280,
+            landedCostCents: 2999,
+            orderMinimumCents: 2000,
+            minimumMet: true,
+            shortfallCents: 0,
+            etaMin: 45,
+            etaMax: 60,
+            miles: 2.3,
+            rating: 4.6,
+            isFavorite: false,
+            avoidsBusyWindow: true,
+            summaryLine: `Whole Foods Market: ${String(requestedCount)}/${String(requestedCount)} items, ~$29.99, 45-60 min`,
+          },
+        ];
+        const ordered = priority === "LowestCost" || priority === "Fastest"
+          ? [candidates[0], candidates[1], candidates[2]]
+          : [candidates[1], candidates[0], candidates[2]];
+        const unavailableRequestedStore = requestedStoreName.toLowerCase().includes("trader")
+          ? { storeName: "Trader Joe's", reason: "Trader Joe's doesn't offer delivery here" }
+          : undefined;
+        const best = ordered[0];
+        const runner = ordered[1];
+        const prefix = unavailableRequestedStore ? `${unavailableRequestedStore.reason}, so ` : "";
+        const explanation = `${prefix}${best.storeName} has all ${String(requestedCount)} items, delivers in ${String(best.etaMin)} min, and totals about $${(best.landedCostCents / 100).toFixed(2)} compared to ${runner.storeName}.`;
+        return Response.json(
+          {
+            ok: true,
+            recommendation: {
+              recommended: best,
+              alternatives: ordered.slice(1),
+              ...(unavailableRequestedStore ? { unavailableRequestedStore } : {}),
+              explanation,
+            },
+            carts: [],
+          },
+          { status },
+        );
+      }
+      return Response.json({ ok: true, stores: SEED_STORES }, { status });
+    }
+    if (path === "/api/product/enclave/concierge/grocery/quote") {
+      auditSeq += 1;
+      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      const orderId = str(parsedBody.orderId, `order-${auditSeq}`);
+      const storeId = str(parsedBody.storeId, "store-safeway-1");
+      const storeName = str(parsedBody.storeName, "Safeway");
+      const fulfillmentMode = str(parsedBody.fulfillmentMode, "Delivery");
+      const items = Array.isArray(parsedBody.items) ? parsedBody.items as Array<Record<string, unknown>> : [];
+      const subtotalCents = items.reduce((sum, item) => {
+        const qty = typeof item.quantity === "number" ? item.quantity : 1;
+        const price = typeof item.unitPriceCents === "number" ? item.unitPriceCents : 400;
+        return sum + qty * price;
+      }, 0);
+      const storeSeed = SEED_STORES.find((s) => s._id === storeId);
+      const minimumOrderCents = fulfillmentMode === "Pickup" ? 0 : (storeSeed?.quotes?.delivery?.order_minimum ?? 1500);
+      const minimumMet = subtotalCents >= minimumOrderCents;
+      const deliveryFeeCents = fulfillmentMode === "Pickup" ? 0 : 399;
+      const serviceFeeCents = Math.max(150, Math.round(subtotalCents * 0.05));
+      const smallOrderFeeCents = minimumMet ? 0 : 200;
+      const taxCents = Math.round(subtotalCents * 0.065);
+      const tipCents = fulfillmentMode === "Pickup" ? 0 : (typeof parsedBody.tipCents === "number" ? parsedBody.tipCents : 0);
+      const promo = str(parsedBody.promoCode, "").toUpperCase();
+      const promoDiscountCents = promo === "SAVE5" && subtotalCents >= 1000 ? 500 : promo === "FREEDELIV" ? deliveryFeeCents : 0;
+      const estWeightBufferCents = 250;
+      const totalCents = Math.max(100, subtotalCents + deliveryFeeCents + serviceFeeCents + smallOrderFeeCents + taxCents + tipCents - promoDiscountCents);
+      const preAuthHoldCents = totalCents + estWeightBufferCents;
+      const quoteHash = `qh-${orderId}-${String(totalCents)}-${promo || "none"}`;
+      return Response.json(
+        {
+          ok: true,
+          orderId,
+          mealmeOrderId: `mm-ord-${orderId}`,
+          storeId,
+          storeName,
+          quoteHash,
+          quoteExpiresAt: 600,
+          quote: {
+            subtotalCents,
+            deliveryFeeCents,
+            serviceFeeCents,
+            smallOrderFeeCents,
+            taxCents,
+            tipCents,
+            promoDiscountCents,
+            estWeightBufferCents,
+            totalCents,
+            preAuthHoldCents,
+            minimumOrderCents,
+            minimumMet,
+            deliveryTimeMin: 35,
+            deliveryTimeMax: 50,
+            scheduledSlots: SEED_SLOTS,
+          },
+        },
+        { status },
+      );
+    }
+    if (path === "/api/product/enclave/concierge/grocery/payment-methods") {
+      auditSeq += 1;
+      if (method === "POST" && body !== "") {
+        const parsedBody = JSON.parse(body) as Record<string, unknown>;
+        paymentMethods.push({
+          id: str(parsedBody.paymentMethodId, `pm_${auditSeq}`),
+          brand: str(parsedBody.brand, "Visa"),
+          last4: str(parsedBody.last4, "1111"),
+          expMonth: 12,
+          expYear: 2029,
+          isDefault: Boolean(parsedBody.setDefault),
+        });
+      }
+      return Response.json({ ok: true, householdId: 1, paymentMethods }, { status });
+    }
     if (path === "/api/product/enclave/concierge/grocery") {
       auditSeq += 1;
       const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      if (method === "GET") {
+        return Response.json(
+          {
+            ok: true,
+            householdId: 1,
+            auditSeq,
+            deliveryPreferences: {
+              deliveryAddress: "412 Oakridge Ln, Apt 2B, Oakridge, CA 94110",
+              dropoffPreference: "LeaveAtDoor",
+              deliveryNote: "Leave by the front door",
+              preferredGroceryStoreId: "store-safeway-1",
+              preferredMealStoreId: "store-homestead-1",
+              hasAccessCode: true,
+            },
+            paymentMethods,
+          },
+          { status },
+        );
+      }
+      if (parsedBody.action === "submitMealMeOrder") {
+        const id = str(parsedBody.id, "order-1");
+        if (submitMode === "uncertain") {
+          return Response.json({ ok: true, outcome: "uncertain", id, auditSeq }, { status });
+        }
+        if (submitMode === "quoteDrifted") {
+          return Response.json(
+            {
+              ok: true,
+              outcome: "failed",
+              quoteDrifted: true,
+              orderId: id,
+              mealmeOrderId: `mm-ord-${id}`,
+              quoteHash: `qh-${id}-refreshed`,
+              quoteExpiresAt: 620,
+              refreshedQuote: {
+                orderId: id,
+                mealmeOrderId: `mm-ord-${id}`,
+                quoteHash: `qh-${id}-refreshed`,
+                quoteExpiresAt: 620,
+                subtotalCents: 2100,
+                deliveryFeeCents: 399,
+                serviceFeeCents: 150,
+                smallOrderFeeCents: 0,
+                taxCents: 137,
+                tipCents: 210,
+                promoDiscountCents: 0,
+                estWeightBufferCents: 250,
+                totalCents: 2996,
+                preAuthHoldCents: 3246,
+                minimumOrderCents: 1500,
+                minimumMet: true,
+                deliveryTimeMin: 35,
+                deliveryTimeMax: 50,
+                scheduledSlots: SEED_SLOTS,
+              },
+            },
+            { status },
+          );
+        }
+        return Response.json(
+          {
+            ok: true,
+            outcome: "placed",
+            householdId: 1,
+            auditSeq,
+            orderRef: `mm-rcpt-${id}`,
+            receiptRef: `mm-rcpt-${id}`,
+            mealmeOrderId: `mm-ord-${id}`,
+            trackingUrl: `https://track.mealme.ai/mm-ord-${id}`,
+            windowEnd: 180,
+          },
+          { status },
+        );
+      }
+      if (parsedBody.action === "reconcileUncertainOrder") {
+        const id = str(parsedBody.id, "order-1");
+        return Response.json(
+          {
+            ok: true,
+            householdId: 1,
+            auditSeq,
+            receiptRef: `mm-rcpt-${id}`,
+            mealmeOrderId: `mm-ord-${id}`,
+            trackingUrl: `https://track.mealme.ai/mm-ord-${id}`,
+            phase: "StoreAccepted",
+            courierEtaMin: 30,
+            windowEnd: 180,
+          },
+          { status },
+        );
+      }
       return Response.json(
         {
           ok: true,
@@ -189,5 +863,9 @@ export function fakeEnclave(
     return Response.json({ ok: true }, { status });
   };
   const token = options.sessionToken ?? "test-enclave-session-token";
-  return { requests, client: createEnclaveClient("https://enclave.grace.test", fetcher, token) };
+  return {
+    requests,
+    setGrocerySubmitMode: (next: "placed" | "uncertain" | "quoteDrifted") => { submitMode = next; },
+    client: createEnclaveClient("https://enclave.grace.test", fetcher, token),
+  };
 }

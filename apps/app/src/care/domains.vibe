@@ -1,4 +1,4 @@
-// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   conciergeSentBy,
   type RideProvider,
@@ -6,9 +6,7 @@ import {
   type WhenMode,
   type ReturnMode,
   type PriceKind,
-  type DeliveryKind,
   type Fulfilment,
-  type GroceryChannel,
   type Category,
   type GroceryService,
   type HomeServicesService,
@@ -44,6 +42,8 @@ import { sentBy } from "../actors.auth.vibe"
 import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
+import { groceryDomainHandlers } from "./groceryHandlers.vibe"
+import type { GroceryWorkspace } from "./groceryTypes.ts"
 import { primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 import { maxReminderSnoozes, type NewReminderInput, type TabletReminder } from "./reminders.ts"
@@ -537,6 +537,7 @@ export function conciergeHandlers(
   circle: CareCircleService.Shape,
   rides: RidePlanningService.Shape,
   grocery: GroceryService.Shape,
+  groceryUiRef: Ref.Ref<GroceryWorkspace>,
   medications: MedicationsService.Shape,
   homeServices: HomeServicesService.Shape,
   rideDraftRef: Ref.Ref<RideBookingDraft | null>,
@@ -547,22 +548,21 @@ export function conciergeHandlers(
   recordSyncDegraded?: (area: string | null) => void!!,
 ) {
   return {
-    ...rideAndGroceryHandlers({ rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded }),
+    ...rideHandlers({ rides, rideDraftRef, enclave, dispatchContext, run, recordSyncDegraded }),
+    ...groceryDomainHandlers({ grocery, groceryUiRef, enclave, run, recordSyncDegraded }),
     ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run),
   }
 }
 
-function rideAndGroceryHandlers(deps: {
+function rideHandlers(deps: {
   readonly rides: RidePlanningService.Shape
-  readonly grocery: GroceryService.Shape
   readonly rideDraftRef: Ref.Ref<RideBookingDraft | null>
-  readonly householdIdRef: Ref.Ref<string>
   readonly enclave: EnclaveSyncClient
   readonly dispatchContext: ConciergeDispatchContext
   readonly run: RunCareEffect
   readonly recordSyncDegraded?: (area: string | null) => void!!
 }) {
-  const { rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded } = deps
+  const { rides, rideDraftRef, enclave, dispatchContext, run, recordSyncDegraded } = deps
   effect function applyDriverFromResponse(rideId: string, response: EnclavePayload | undefined) {
     if (!response) return
     const driver = isObject(response.driver) ? response.driver : undefined
@@ -688,77 +688,6 @@ function rideAndGroceryHandlers(deps: {
         })
       }
     }),
-    buildAndSubmitGroceryOrder: (req: {
-      readonly id: string
-      readonly kind: DeliveryKind
-      readonly channel: GroceryChannel
-      readonly itemCount: number
-      readonly totalCents: number
-      readonly askCaregiver: boolean
-      readonly itemSkus?: readonly string[]
-    }) => run(effect () => {
-      const householdId = try Ref.get(householdIdRef)
-      const skus = req.itemSkus && req.itemSkus.length > 0 ? [...req.itemSkus] : ["order-items"]
-      const cartBody = {
-        id: req.id,
-        kind: req.kind,
-        channel: req.channel,
-        itemCount: req.itemCount,
-        totalCents: req.totalCents,
-        totalKnown: true,
-        restricted: false,
-        deliveryNote: "Leave by the front door and ring the bell",
-      }
-      try grocery.buildReviewableCart({ ...cartBody, clinicalNote: "", by: conciergeSentBy("SeniorOwner") })
-      if (enclave.configured) {
-        try enclave.postConcierge("grocery", { action: "buildReviewableCart", ...cartBody })
-      }
-      if (req.askCaregiver) {
-        try grocery.requestCoSign(req.id, conciergeSentBy("SeniorOwner"))
-        if (enclave.configured) {
-          try enclave.postConcierge("grocery", { action: "requestCoSign", id: req.id })
-        }
-      } else {
-        dispatchContext.nextOrderId = req.id
-        dispatchContext.nextOrderAddress = "Home address on file"
-        dispatchContext.nextOrderSkus = skus
-        const submitted = try grocery.submitGroceryCart({
-          id: req.id,
-          householdId,
-          deliveryAddress: "Home address on file",
-          itemSkus: skus,
-          by: conciergeSentBy("SeniorOwner"),
-        })
-        if (enclave.configured) {
-          const response = enclave.getConcierge("grocery") catch effect () => {
-            if (recordSyncDegraded !== undefined) try recordSyncDegraded("grocery")
-            return undefined
-          }
-          const receiptRef = readString(response, "receiptRef")
-          const windowEnd = readNumber(response, "windowEnd")
-          if (receiptRef !== undefined) {
-            grocery.confirmGroceryOrder(req.id, receiptRef, windowEnd ?? 180) catch () => undefined
-          } else if (submitted.receipt.orderRef !== "" && submitted.receipt.orderRef !== req.id) {
-            grocery.confirmGroceryOrder(req.id, submitted.receipt.orderRef, 180) catch () => undefined
-          }
-        }
-      }
-    }, "Couldn’t place that delivery order"),
-    observeGroceryConfirmed: (id: string, receiptRef: string, windowEndMin: number) => run(effect () => {
-      try grocery.confirmGroceryOrder(id, receiptRef, windowEndMin)
-    }, "Couldn’t confirm delivery order"),
-    answerGroceryDidItCome: (id: string, answer: "AllCame" | "SomeMissing" | "NoneCame") => run(effect () => {
-      try grocery.answerDidItCome(id, answer, conciergeSentBy("SeniorOwner"))
-      if (enclave.configured) {
-        try enclave.postConcierge("grocery", { action: "answerDidItCome", id, answer })
-      }
-    }, "Couldn’t save your answer"),
-    cancelGroceryOrder: (id: string) => run(effect () => {
-      try grocery.cancelGroceryOrder(id, conciergeSentBy("SeniorOwner"))
-      if (enclave.configured) {
-        try enclave.postConcierge("grocery", { action: "cancelGroceryOrder", id })
-      }
-    }, "Couldn’t cancel that order"),
   }
 }
 

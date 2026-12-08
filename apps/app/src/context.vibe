@@ -1,5 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/mailboxes.md, "Grace is shown only what Margaret can see"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/calendars.md, "A switched-off account’s appointments and reminders show nowhere, to her or to Grace"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
-import { classifyHealthQuery } from "@repo/platform"
+import { classifyHealthQuery, detectPhiLeak, detectSecretCredentialLeak } from "@repo/platform"
+import { needsCoSign } from "@repo/concierge"
 import { Machine as Accounts, type Accounts as Registry, mailAccounts, type Problem, type Provider, told as accountsTold } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { calendarContext, type CalendarSource, type CalendarTold, dayRows, lead, openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
@@ -17,6 +18,8 @@ import type { MailContent } from "./connector.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import type { GuidedManagedSelection } from "./managedReads.vibe"
 import { namesCode, withhold } from "./private.ts"
+import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe"
+import { formatDropoffPreference, formatMinutesOfDay, formatMoneyCents } from "./care/groceryTypes.ts"
 import { Action } from "./reply.schema.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
@@ -34,6 +37,7 @@ export type Scene = {
   readonly walkthroughHistory?: readonly WalkthroughTrajectoryEntry[]
   readonly walkthroughDetails?: readonly NotedPageDetail[]
   readonly savedDetails?: readonly { readonly kind: string; readonly value: string }[]
+  readonly care?: CarePlatformSnapshot
 }
 
 export type Shown = { readonly text: string; readonly targets: ReadonlySet<string> }
@@ -48,6 +52,7 @@ export effect function looker() {
   const chosen = try MailChoiceMachine
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const savedDetailsService = try Effect.serviceOption(SavedDetailsService)
+  const carePlatform = try Effect.serviceOption(CarePlatform)
   return effect (refreshPage = true): Scene!! => {
     const registry = try accounts.get()
     const mail: MailSource[] = []
@@ -78,6 +83,9 @@ export effect function looker() {
     const savedDetails = Option.isSome(savedDetailsService)
       ? (try savedDetailsService.value.storedFacts())
       : undefined
+    const care = Option.isSome(carePlatform)
+      ? (try carePlatform.value.snapshot())
+      : undefined
     return {
       workspace: current,
       registry,
@@ -90,6 +98,7 @@ export effect function looker() {
       ...(walkthroughHistory && walkthroughHistory.length > 0 ? { walkthroughHistory } : {}),
       ...(walkthroughDetails && walkthroughDetails.length > 0 ? { walkthroughDetails } : {}),
       ...(savedDetails && savedDetails.length > 0 ? { savedDetails } : {}),
+      ...(care !== undefined ? { care } : {}),
     }
   }
 }
@@ -569,6 +578,106 @@ function walkthroughStatusLines(
   return lines
 }
 
+function safeGroceryText(text: string): string {
+  const clean = oneLine(text)
+  if (clean === "" || detectPhiLeak(clean) || detectSecretCredentialLeak(clean)) return ""
+  return clean
+}
+
+function groceryContextLines(s: Scene, now: number): readonly string[] {
+  const care = s.care
+  if (care === undefined) return []
+  const { deliveries, groceryUi } = care
+  const lines: string[] = []
+  const prefs = groceryUi.deliveryPreferences
+  const addressLabel = safeGroceryText(prefs.deliveryAddress)
+  const pm = groceryUi.paymentMethods.find((m) => m.id === groceryUi.selectedPaymentMethodId) ?? groceryUi.paymentMethods[0]
+  const storeName = safeGroceryText(groceryUi.selectedStoreName)
+  const headerParts = [
+    storeName !== "" ? `selected store ${storeName}` : "no store selected yet",
+    `mode ${groceryUi.activeKind}/${groceryUi.fulfillmentMode}`,
+    addressLabel !== "" ? `address ${addressLabel}` : "delivery address not set",
+    `dropoff ${formatDropoffPreference(prefs.dropoffPreference)}`,
+    prefs.hasAccessCode ? "encrypted access code on file" : "no access code on file",
+    pm !== undefined ? `payment ${pm.brand} ending in ${pm.last4}` : "no payment card saved",
+    `substitution default ${deliveries.substitution}`,
+    `auto-approve limit ${formatMoneyCents(deliveries.spendCapCents)}${deliveries.askEveryTime ? " (caregiver OK every time)" : ""}`,
+  ]
+  lines.push(`Delivery & groceries: ${headerParts.join("; ")}.`)
+
+  if (groceryUi.recommendation?.explanation) {
+    const recText = safeGroceryText(groceryUi.recommendation.explanation)
+    if (recText !== "") lines.push(`Latest store recommendation: ${recText}`)
+  }
+
+  if (groceryUi.cartItems.length > 0) {
+    const cartSummary = groceryUi.cartItems
+      .slice(0, 12)
+      .map((item) => {
+        const name = safeGroceryText(item.name) || "item"
+        const opts = item.selectedOptions.length > 0 ? ` [${item.selectedOptions.map((o) => o.name).join(", ")}]` : ""
+        const sub = item.substitutionRule !== "Default" ? ` (sub: ${item.substitutionRule})` : ""
+        return `${String(item.quantity)}x ${name}${opts}${sub} (${formatMoneyCents(item.unitPriceCents)})`
+      })
+      .join(", ")
+    lines.push(`Current cart: ${cartSummary}.`)
+  }
+
+  const quote = groceryUi.activeQuote
+  const activeDraft = deliveries.orders.find((o) => o.id === (quote?.orderId ?? groceryUi.activeOrderId))
+  if (quote !== null) {
+    const coSignText = activeDraft !== undefined && needsCoSign(deliveries, activeDraft.totalCents, activeDraft.restricted) ? "caregiver co-sign required" : "under household limit"
+    const revText = activeDraft !== undefined ? `revision ${String(activeDraft.revision)}, ` : ""
+    lines.push(
+      `Active quote (${quote.orderId}, ${revText}quoteHash ${quote.quoteHash}): subtotal ${formatMoneyCents(quote.subtotalCents)}, delivery ${formatMoneyCents(quote.deliveryFeeCents)}, service ${formatMoneyCents(quote.serviceFeeCents)}, tax ${formatMoneyCents(quote.taxCents)}, tip ${formatMoneyCents(quote.tipCents)}${quote.promoDiscountCents > 0 ? `, promo -${formatMoneyCents(quote.promoDiscountCents)}` : ""}${quote.estWeightBufferCents > 0 ? `, est. weight buffer ${formatMoneyCents(quote.estWeightBufferCents)}` : ""}, total ${formatMoneyCents(quote.totalCents)}, pre-auth hold ${formatMoneyCents(quote.preAuthHoldCents)} (${coSignText}).`,
+    )
+  }
+
+  const dueStaples = deliveries.staples.filter((st) => deliveries.clock - st.lastDelivered >= st.everyDays * 1440)
+  if (dueStaples.length > 0) {
+    lines.push(`Staples due for restock: ${dueStaples.map((st) => safeGroceryText(st.name)).filter(Boolean).join(", ")}.`)
+  }
+
+  const activeOrders = deliveries.orders.filter((o) => o.phase !== "Cancelled" && o.phase !== "Settled" && o.phase !== "Reviewing" && o.phase !== "Quoted")
+  for (const order of activeOrders.slice(0, 3)) {
+    const meta = groceryUi.orderMetaById[order.id]
+    const courier = meta?.courierName ? `, courier ${safeGroceryText(meta.courierName)}` : ""
+    const eta = order.courierEtaMin > 0 ? `, ETA ${String(order.courierEtaMin)} min` : ""
+    lines.push(`Order ${order.id} (${meta?.storeName ? safeGroceryText(meta.storeName) : order.storeId}): phase ${order.phase}, total ${formatMoneyCents(order.totalCents)}${eta}${courier}${order.uncertainLocked ? " [checking status, duplicate submit locked]" : ""}.`)
+  }
+
+  const pendingSubs = deliveries.substitutions.filter((sub) => sub.status === "SubPending")
+  for (const sub of pendingSubs) {
+    const delta = `${sub.priceDeltaCents >= 0 ? "+" : "-"}${formatMoneyCents(Math.abs(sub.priceDeltaCents))}`
+    lines.push(`Pending shopper substitution (${sub.subId} on ${sub.orderId}): replace ${safeGroceryText(sub.originalItem)} with ${safeGroceryText(sub.replacementItem)} (${delta}). Only the person's tap resolves it.`)
+  }
+
+  if (deliveries.standingOrders.length > 0) {
+    const plans = deliveries.standingOrders
+      .map((p) => `${p.planId} (${p.kind} every ${String(p.cadenceDays)}d, ${p.enabled ? "active reminder" : "paused"}, creates draft only)`)
+      .join("; ")
+    lines.push(`Standing-order reminders: ${plans}.`)
+  }
+
+  const dayStart = new Date(now)
+  dayStart.setHours(0, 0, 0, 0)
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000)
+  const todayEvents = calendarContext(s.registry, s.calendars, dayStart.getTime(), dayEnd.getTime())
+  const busyFromCalendar = todayEvents.map((ev) => {
+    const start = new Date(ev.details.startAt)
+    const end = new Date(ev.details.endAt)
+    return `${formatMinutesOfDay(start.getHours() * 60 + start.getMinutes())}-${formatMinutesOfDay(end.getHours() * 60 + end.getMinutes())} (${safeGroceryText(ev.details.title) || "event"})`
+  })
+  const busyFromUi = groceryUi.busyWindows.map((w) => `${formatMinutesOfDay(w.startMin)}-${formatMinutesOfDay(w.endMin)} (${safeGroceryText(w.label) || "busy"})`)
+  const allBusy = [...busyFromCalendar, ...busyFromUi]
+  if (allBusy.length > 0) {
+    lines.push(`Today's busy windows to avoid for deliveries: ${allBusy.join("; ")}.`)
+  }
+
+  lines.push("Grocery guardrails: you may recommend stores, search items, update the cart, adjust delivery options, and fetch an itemized quote. Only the person's own tap places an order, requests caregiver co-sign, resolves a shopper substitution, or cancels an order.")
+  return lines
+}
+
 export function render(s: Scene, now: number, { notDone, unread }: Last, told: readonly string[], selected: GuidedManagedSelection): Shown {
   const { device, assistant, preferences: { session } } = s.workspace
   const legacy = selected.kind === "legacy"
@@ -586,6 +695,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     ...part.targets.length === 0 ? [] : [`Targets you may point at: ${part.targets.join(", ")}.`],
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
     ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
+    ...!privateView ? groceryContextLines(s, now) : [],
     ...legacy && !privateView ? always(s, now) : [],
     ...assistant.activity === "NoTask" ? [] : [`You are helping with: ${assistant.goal}.`],
     ...walkthroughStatusLines(s.workspace, s.walkthroughHistory, s.walkthroughDetails),
