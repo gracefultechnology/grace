@@ -64,6 +64,7 @@ import { Machine as SavedDetailsMachine, machine as savedDetailsMachine, type Sa
 import {
   type HouseholdFeature,
   type HouseholdReach,
+  type PendingCompanionJoin,
   answeredZone,
   householdAnswered,
   householdFeatureOffered,
@@ -71,6 +72,9 @@ import {
   householdRefused,
   householdReplyApplies,
   householdRouteServed,
+  mayAnswerCompanionJoin,
+  noPendingCompanionJoin,
+  shouldPromptCompanionJoin,
 } from "../gen/app__setup.effect.vibe"
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
@@ -262,6 +266,7 @@ export service CarePlatform {
   reportHomeServiceNoShow(jobId: string): CarePlatformSnapshot!!
   completeHomeService(jobId: string): CarePlatformSnapshot!!
   cancelHomeService(jobId: string): CarePlatformSnapshot!!
+  answerCompanionJoin(memberId: string, yes: boolean): CarePlatformSnapshot!!
 }
 
 const snapshotKeys = [
@@ -289,6 +294,7 @@ const snapshotKeys = [
   "syncDegraded",
   "syncError",
   "householdReach",
+  "pendingPairing",
 ] as const satisfies readonly (keyof CarePlatformSnapshot)[]
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -411,9 +417,61 @@ effect function createCareDomain(
   }
 }
 
+function parseCircleMemberEntry(entry: unknown): {
+  readonly id: string
+  readonly name: string
+  readonly role: string
+  readonly active: boolean
+  readonly hasCompanion: boolean
+  readonly access: unknown
+} | undefined {
+  if (!isObject(entry)) return undefined
+  const id = typeof entry.memberId === "string" ? entry.memberId : typeof entry.id === "string" ? entry.id : ""
+  const person = isObject(entry.person) ? entry.person : entry
+  const name = typeof person.name === "string" ? person.name : ""
+  const role = typeof entry.role === "string" ? entry.role : ""
+  const active = entry.status === undefined || entry.status === "ActiveMember"
+  const hasCompanion = person.hasCompanion === true
+  const access = person.access
+  return id !== "" ? { id, name, role, active, hasCompanion, access } : undefined
+}
+
+function detectPendingCompanionJoin(
+  members: readonly unknown[],
+  pairingPayload: Record<string, unknown> | undefined,
+  localAnswered: { readonly memberId: string; readonly revision: number } | null,
+): PendingCompanionJoin | null {
+  const pairingRevision = typeof pairingPayload?.revision === "number" ? pairingPayload.revision : 0
+  const pairingData = isObject(pairingPayload?.data) ? pairingPayload.data : undefined
+  const serverAnsweredId = (pairingData?.action === "seniorAnswerJoin" || pairingData?.seniorAnswered === true)
+    && typeof pairingData?.memberId === "string"
+    ? pairingData.memberId.trim()
+    : ""
+  for (const raw of members) {
+    const entry = parseCircleMemberEntry(raw)
+    if (entry === undefined) continue
+    const answeredId = localAnswered?.memberId === entry.id
+      ? localAnswered.memberId
+      : serverAnsweredId === entry.id
+        ? serverAnsweredId
+        : ""
+    const answeredRev = localAnswered?.memberId === entry.id
+      ? localAnswered.revision
+      : serverAnsweredId === entry.id
+        ? pairingRevision
+        : -1
+    if (shouldPromptCompanionJoin(entry.id, entry.name, entry.active, entry.hasCompanion, answeredId, answeredRev, pairingRevision)) {
+      return { memberId: entry.id, name: entry.name, revision: pairingRevision }
+    }
+  }
+  return null
+}
+
 function isAuthRefusal(err: unknown): boolean {
   return err instanceof EnclaveRequestError && (err.status === 401 || err.status === 403)
 }
+
+error CompanionPairingUnavailable {}
 
 effect function hydrateCareFromEnclave(input: {
   readonly enclave: EnclaveSyncClient
@@ -423,6 +481,8 @@ effect function hydrateCareFromEnclave(input: {
   readonly domain: CareDomain
   readonly householdIdRef: Ref.Ref<string>
   readonly householdReachRef: Ref.Ref<HouseholdReach>
+  readonly pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>
+  readonly answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>
   readonly livekitRef: Ref.Ref<LiveKitConnection | null>
   readonly remindersRef: Ref.Ref<readonly TabletReminder[]>
   readonly morningMood: Ref.Ref<string | null>
@@ -439,6 +499,8 @@ effect function hydrateCareFromEnclave(input: {
     domain,
     householdIdRef,
     householdReachRef,
+    pendingPairingRef,
+    answeredPairingRef,
     livekitRef,
     remindersRef,
     morningMood,
@@ -514,22 +576,26 @@ effect function hydrateCareFromEnclave(input: {
         try Ref.set(householdIdRef, String(hid))
       }
       const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
-      for (const entry of members) {
-        if (!isObject(entry)) continue
-        const id = typeof entry.memberId === "string" ? entry.memberId : typeof entry.id === "string" ? entry.id : ""
-        const name = typeof entry.name === "string" ? entry.name : ""
-        const role = entry.role
-        const hasCompanion = entry.hasCompanion === true
-        if (id !== "" && id !== "senior" && name !== "" && (role === "PrimaryCaregiver" || role === "CaregiverEditor" || role === "FamilyMember" || role === "CareHelper")) {
-          circle.invite(id, name, role, sharedSentBy("SeniorOwner")) catch () => undefined
-          circle.accept(id, sharedSentBy(role)) catch () => undefined
-          if (hasCompanion) circle.pairCompanion(id, sharedSentBy(role)) catch () => undefined
+      for (const rawEntry of members) {
+        const entry = parseCircleMemberEntry(rawEntry)
+        if (entry === undefined) continue
+        if (entry.id !== "senior" && entry.name !== "" && entry.active && (entry.role === "PrimaryCaregiver" || entry.role === "CaregiverEditor" || entry.role === "FamilyMember" || entry.role === "CareHelper")) {
+          circle.invite(entry.id, entry.name, entry.role, sharedSentBy("SeniorOwner")) catch () => undefined
+          circle.accept(entry.id, sharedSentBy(entry.role)) catch () => undefined
+          if (entry.hasCompanion) circle.pairCompanion(entry.id, sharedSentBy(entry.role)) catch () => undefined
           if (entry.access === "SeeScreen" || entry.access === "HelpOnScreen") {
-            circle.setAccess(id, entry.access, sharedSentBy("SeniorOwner")) catch () => undefined
+            circle.setAccess(entry.id, entry.access, sharedSentBy("SeniorOwner")) catch () => undefined
           }
         }
       }
       try syncCircleToCalling()
+      if (isCurrent() && routeServed("/api/product/enclave/companion/pairing")) {
+        const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
+        if (isCurrent()) {
+          const localAnswered = try Ref.get(answeredPairingRef)
+          try Ref.set(pendingPairingRef, detectPendingCompanionJoin(members, pairingPayload, localAnswered))
+        }
+      }
     }
   }
 
@@ -773,7 +839,39 @@ function bindCarePlatformService(
     reportHomeServiceNoShow: (jobId) => via((m) => m.reportHomeServiceNoShow(jobId)),
     completeHomeService: (jobId) => via((m) => m.completeHomeService(jobId)),
     cancelHomeService: (jobId) => via((m) => m.cancelHomeService(jobId)),
+    answerCompanionJoin: (memberId, yes) => via((m) => m.answerCompanionJoin(memberId, yes)),
   }
+}
+
+effect function watchCompanionPairingPolls(
+  enclave: EnclaveSyncClient,
+  pollIntervalMs: number,
+  householdReachRef: Ref.Ref<HouseholdReach>,
+  pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>,
+  answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>,
+  refresh: () => CarePlatformSnapshot!!,
+) {
+  if (!enclave.configured || pollIntervalMs <= 0) return
+  try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => effect {
+    const reach = try Ref.get(householdReachRef)
+    if (
+      reach.zone === "HouseholdUnchecked"
+      || !householdRouteServed(reach, reach.caller, "/api/product/enclave/circle")
+      || !householdRouteServed(reach, reach.caller, "/api/product/enclave/companion/pairing")
+    ) return
+    const pollEpoch = enclave.currentEpoch()
+    const circlePayload = enclave.getCircle() catch () => undefined
+    if (circlePayload === undefined || enclave.currentEpoch() !== pollEpoch) return
+    const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
+    if (enclave.currentEpoch() !== pollEpoch) return
+    const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
+    const localAnswered = try Ref.get(answeredPairingRef)
+    const nextPending = detectPendingCompanionJoin(members, pairingPayload, localAnswered)
+    const prior = try Ref.get(pendingPairingRef)
+    if (prior?.memberId === nextPending?.memberId && prior?.name === nextPending?.name && prior?.revision === nextPending?.revision) return
+    try Ref.set(pendingPairingRef, nextPending)
+    try refresh()
+  })
 }
 
 export const carePlatform = (
@@ -800,6 +898,8 @@ export const carePlatform = (
     const initialCaller = enclave.accountBound ? enclave.currentAccountId() : (enclave.currentAccountId() || "fixture")
     const initialEpoch = enclave.currentEpoch()
     const householdReachRef = try Ref.make<HouseholdReach>(householdReachFor(initialCaller, enclave.configured))
+    const pendingPairingRef = try Ref.make<PendingCompanionJoin | null>(null)
+    const answeredPairingRef = try Ref.make<{ readonly memberId: string; readonly revision: number } | null>(null)
     const livekitRef = try Ref.make<LiveKitConnection | null>(null)
     const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>(boundary.stationUrls ?? {})
     const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
@@ -842,6 +942,7 @@ export const carePlatform = (
         syncDegraded: Ref.get(syncDegradedRef),
         syncError: Ref.get(syncErrorRef),
         householdReach: Ref.get(householdReachRef),
+        pendingPairing: Ref.get(pendingPairingRef),
       })
     }
     const initial: CarePlatformSnapshot = try read
@@ -888,6 +989,27 @@ export const carePlatform = (
           ...mediaHandlers(d.music, d.videos, enclave, run, featureOffered),
           ...benefitsAndMemoryHandlers(d.benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run, featureOffered),
           ...conciergeHandlers(d.circle, d.rides, d.grocery, d.medications, d.homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded),
+          answerCompanionJoin: (memberId: string, yes: boolean) => run(effect () => {
+            const pending = try Ref.get(pendingPairingRef)
+            const reach = try Ref.get(householdReachRef)
+            if (!mayAnswerCompanionJoin(pending ?? noPendingCompanionJoin, memberId)) {
+              throw new CompanionPairingUnavailable()
+            }
+            if (!householdRouteServed(reach, reach.caller, "/api/product/enclave/companion/pairing")) {
+              throw new CompanionPairingUnavailable()
+            }
+            try enclave.postCompanion("pairing", {
+              action: "seniorAnswerJoin",
+              data: {
+                action: "seniorAnswerJoin",
+                seniorAnswered: true,
+                memberId,
+                yes,
+              },
+            })
+            try Ref.set(answeredPairingRef, { memberId, revision: (pending?.revision ?? 0) + 1 })
+            try Ref.set(pendingPairingRef, null)
+          }, "Couldn’t answer that family join request right now"),
         },
       }
     }
@@ -913,6 +1035,7 @@ export const carePlatform = (
       recordSyncDegraded,
     )
     try initialHandlers.syncCircleToCalling()
+    try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh)
     try fork.scoped Stream.runForEach(savedDetails.changes, () => Effect.asVoid(refresh()))
 
     effect function startHydration(startCaller: string, startEpoch: number, domain: CareDomain, hydrateBoundary: CareBoundary, syncCircle: () => void!!) {
@@ -930,6 +1053,8 @@ export const carePlatform = (
         domain,
         householdIdRef,
         householdReachRef,
+        pendingPairingRef,
+        answeredPairingRef,
         livekitRef,
         remindersRef,
         morningMood,
@@ -972,6 +1097,8 @@ export const carePlatform = (
           try Ref.set(syncDegradedRef, false)
           try Ref.set(syncErrorRef, null)
           try Ref.set(householdReachRef, householdReachFor(nextSession.caller, enclave.configured))
+          try Ref.set(pendingPairingRef, null)
+          try Ref.set(answeredPairingRef, null)
           try refresh()
           return { freshDomain, freshHandlers }
         })

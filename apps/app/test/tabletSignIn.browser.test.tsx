@@ -927,3 +927,74 @@ it("Hosted browser tablet reaches the household API via same-origin session with
   expect(enclaveCalls.map((c) => c.path)).toEqual(["/api/product/enclave/health", "/api/product/enclave/circle"]);
   expect(enclaveCalls.every((c) => c.credentials === "include" && c.authorization === null)).toBe(true);
 });
+
+it("Tablet confirms a pending Companion join with Yes or Not now using seniorAnswerJoin", async () => {
+  const pairingPosts: unknown[] = [];
+  let pairingRevision = 1;
+  const memberRequests = (hasCompanion: boolean) => ({
+    householdId: "pilot-hh-join",
+    members: [
+      { memberId: "senior", role: "SeniorOwner", status: "ActiveMember", person: { name: "Margaret", hasCompanion: false } },
+      { memberId: "susan", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion } },
+    ],
+  });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    care: { pollIntervalMs: 0 },
+    account: {
+      ...signedInTablet("pairing-owner", "pairing-lease-1"),
+      enclaveRequest: (req) => {
+        if (req.path === "/api/product/enclave/health") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              status: "ok",
+              zoneMode: "synthetic-pilot",
+              enclaveHostZone: "synthetic-pilot",
+              householdId: "pilot-hh-join",
+              availability: {
+                routes: [
+                  "/api/product/enclave/health",
+                  "/api/product/enclave/circle",
+                  "/api/product/enclave/companion/pairing",
+                ],
+                providers: [],
+              },
+            }),
+          });
+        }
+        if (req.path === "/api/product/enclave/circle") {
+          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests(false)) });
+        }
+        if (req.path === "/api/product/enclave/companion/pairing" && req.method === "GET") {
+          return Promise.resolve({ status: 200, body: JSON.stringify({ area: "pairing", revision: pairingRevision, data: { inviteCode: "123456" } }) });
+        }
+        if (req.path === "/api/product/enclave/companion/pairing" && req.method === "POST") {
+          pairingPosts.push(req.body);
+          pairingRevision += 1;
+          return Promise.resolve({ status: 200, body: JSON.stringify({ ok: true, revision: pairingRevision, data: req.body }) });
+        }
+        return Promise.resolve({ status: 404, body: JSON.stringify({ error: "pilot_route_unavailable" }) });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+
+  await expect.element(page.getByRole("heading", { name: "Susan wants to join", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Yes", exact: true })));
+  await expect.element(page.getByRole("heading", { name: "Susan wants to join", exact: true })).not.toBeInTheDocument();
+  expect(pairingPosts).toEqual([
+    {
+      action: "seniorAnswerJoin",
+      data: {
+        action: "seniorAnswerJoin",
+        seniorAnswered: true,
+        memberId: "susan",
+        yes: true,
+      },
+    },
+  ]);
+});
