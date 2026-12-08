@@ -330,6 +330,13 @@ describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret b
     assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `eliza-session=${rawSession}` } }))), rawSession)
     assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `__Host-eliza-session=${rawSession}; __Host-eliza-session=${rawSession}` } }))), undefined)
     assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: "Bearer invalid", cookie: `__Host-eliza-session=${rawSession}` } }))), undefined)
+    const rawDevice = "eliza_mobile_" + "d".repeat(64)
+    const deviceBearer = try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: `Bearer ${rawDevice}` } }))
+    assert.strictEqual(sessionToken(deviceBearer), undefined)
+    assert.strictEqual(sessionToken(deviceBearer, true), rawDevice)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `__Host-eliza-session=${rawDevice}` } })), true), undefined)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: `Bearer ${rawDevice.slice(0, -1)}G` } })), true), undefined)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: `Bearer eliza_lease_${"l".repeat(43)}` } })), true), undefined)
 
     const carrierConfigured = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("carrier-secret-fixture")
     const carrierMatch = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("carrier-secret-fixture")

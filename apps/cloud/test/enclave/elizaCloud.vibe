@@ -85,6 +85,10 @@ export async function startElizaCloud(accounts: readonly CloudAccount[]) {
       return answer.status === 200 ? (try Schema.decodeUnknownEffect(Refreshed)(try answer.json)).accessToken : undefined
     }),
     deviceKey: (account: string, key: string) => runtime.runPromise(seedDeviceKey(account, key)),
+    revokeDevice: (token: string) => runtime.runPromise(effect {
+      const request = HttpClientRequest.make("DELETE")(`${url}/api/v1/api-keys/current`).pipe(HttpClientRequest.bearerToken(token))
+      return (try HttpClient.execute(request)).status
+    }),
     statusOf: (token: string) => runtime.runPromise(effect {
       return (try HttpClient.execute(HttpClientRequest.get(`${url}/api/v1/user`).pipe(HttpClientRequest.bearerToken(token)))).status
     }),

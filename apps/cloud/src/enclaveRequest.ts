@@ -2,6 +2,7 @@
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true })
 
 const ENCLAVE_SESSION_TOKEN_PATTERN = /^eliza_session_[A-Za-z0-9_-]{43}$/
+const ENCLAVE_DEVICE_BEARER_PATTERN = /^Bearer (eliza_mobile_[0-9a-f]{64})$/
 const SESSION_COOKIE_PREFIXES = ["__Host-eliza-session=", "eliza-session="] as const
 
 function extractSingleCookieToken(cookieHeader: string, prefix: string): string | undefined {
@@ -15,10 +16,11 @@ function extractSingleCookieToken(cookieHeader: string, prefix: string): string 
 }
 
 /** @throws {never} */
-export function sessionToken(request: Request): string | undefined {
+export function sessionToken(request: Request, allowDeviceBearer = false): string | undefined {
   const authorization = request.headers.get("authorization")
   if (authorization !== null) {
-    return /^Bearer (eliza_session_[A-Za-z0-9_-]{43})$/.exec(authorization)?.[1]
+    return /^Bearer (eliza_session_[A-Za-z0-9_-]{43})$/.exec(authorization)?.[1] ??
+      (allowDeviceBearer ? ENCLAVE_DEVICE_BEARER_PATTERN.exec(authorization)?.[1] : undefined)
   }
   const cookieHeader = request.headers.get("cookie")
   if (cookieHeader === null) return undefined

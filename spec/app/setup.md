@@ -991,12 +991,14 @@ pure def stepTheGoogleLinkChangesOnlyByReport(before: Setup, via: str, after: Se
 Care, calling, services and files reach the household service through one
 transport. On Android each request goes through the native account
 custodian to the household origin the build was configured with, using the
-lease the custodian holds at that moment. The hosted web page sends it
+credential the custodian holds at that moment. The synthetic pilot accepts
+the active tablet device key, while the protected service requires a sign-in
+session. The hosted web page sends its request
 through the Grace service's same-origin gateway with its own browser
 session. Neither the page nor the build ever holds a household credential.
 Each request names the account shown when it was asked, and its reply
 applies only while that account is still the one shown. After sign-out, an
-account switch, an expired lease or a restart, a reply to the earlier
+account switch, an expired credential or a restart, a reply to the earlier
 account is dropped and the household that account reached is forgotten.
 
 ```quint
