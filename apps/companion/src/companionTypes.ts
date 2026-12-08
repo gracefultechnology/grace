@@ -52,6 +52,12 @@ export const INITIAL_AVAILABILITY_STATE: CompanionAvailabilityState = {
   providers: [],
 };
 
+export const CLOSED_AVAILABILITY_STATE: CompanionAvailabilityState = {
+  restricted: true,
+  routes: [],
+  providers: [],
+};
+
 export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";
 
 export interface SentMediaItem {

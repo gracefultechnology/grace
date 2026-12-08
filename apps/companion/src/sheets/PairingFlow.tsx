@@ -373,6 +373,7 @@ export function PairingFlow({
 
         {pairing.stage === "Unpaired" ? (
           <div className="flex flex-col gap-3">
+            <PairingSignInCard busy={busy} run={run} />
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="pairing-invite-code">Invite code</Label>
               <Input

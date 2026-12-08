@@ -37,6 +37,7 @@ import {
 import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
+  CLOSED_AVAILABILITY_STATE,
   INITIAL_AVAILABILITY_STATE,
   callerIdForRole,
   memberIdForRole,
@@ -47,7 +48,7 @@ import {
   type HouseholdArea,
   type HouseholdSession,
 } from "../companionTypes.ts"
-import type { EnclaveClient, EnclaveInvitePayload } from "../enclaveClient.vibe"
+import { EnclaveRequestError, type EnclaveClient, type EnclaveInvitePayload } from "../enclaveClient.vibe"
 import {
   INITIAL_IDENTITY_SESSION,
   type CompanionIdentityClient,
@@ -150,7 +151,12 @@ interface PairingActionContext {
   readonly identityClient: CompanionIdentityClient.Shape
   readonly enclave: EnclaveClient.Shape
   readonly hydrateHousehold: () => void!!
-  readonly requireIdentityForInvite: boolean
+}
+
+effect function clearConnectedSession(ctx: PairingActionContext) {
+  try ctx.sessionSvc.set({ kind: "NotConnected" })
+  try savePersistedCompanionSession(ctx.bridge, { kind: "NotConnected" })
+  try ctx.resetter.wipeAll()
 }
 
 effect function applyHealthAvailabilityAndRestore(
@@ -160,8 +166,14 @@ effect function applyHealthAvailabilityAndRestore(
 ) {
   const healthExit = try exit(ctx.enclave.fetchEnclaveSessionHealth())
   if (Exit.isFailure(healthExit)) {
+    const failure = Cause.squash(healthExit.cause)
+    const deniedByServer = failure instanceof EnclaveRequestError && (failure.status === 401 || failure.status === 403)
     const current = try ctx.sessionSvc.get()
-    if (current.kind === "Connected" && accountId !== undefined) {
+    if (deniedByServer) {
+      if (current.kind === "Connected") {
+        try clearConnectedSession(ctx)
+      }
+    } else if (current.kind === "Connected" && accountId !== undefined) {
       const persistedOk = persistedSessionCompatible(
         {
           schemaVersion: 2,
@@ -172,12 +184,10 @@ effect function applyHealthAvailabilityAndRestore(
         { tag: "IdentitySignedIn", accountId },
       )
       if (!persistedOk) {
-        try ctx.sessionSvc.set({ kind: "NotConnected" })
-        try savePersistedCompanionSession(ctx.bridge, { kind: "NotConnected" })
-        try ctx.resetter.wipeAll()
+        try clearConnectedSession(ctx)
       }
     }
-    try sync(() => ctx.availabilityStore.set(INITIAL_AVAILABILITY_STATE))
+    try sync(() => ctx.availabilityStore.set(CLOSED_AVAILABILITY_STATE))
     return false
   }
   const health = healthExit.value
@@ -236,9 +246,7 @@ function makeIdentityActions(
       try sync(() => ctx.identityStore.set(nextIdentity))
       if (nextIdentity.auth.tag !== "IdentitySignedIn") {
         if (persisted.kind === "Connected") {
-          try ctx.sessionSvc.set({ kind: "NotConnected" })
-          try savePersistedCompanionSession(ctx.bridge, { kind: "NotConnected" })
-          try ctx.resetter.wipeAll()
+          try clearConnectedSession(ctx)
         }
         return false
       }
@@ -261,14 +269,10 @@ function makeIdentityActions(
           }
           try ctx.sessionSvc.set(restored)
         } else {
-          try ctx.sessionSvc.set({ kind: "NotConnected" })
-          try savePersistedCompanionSession(ctx.bridge, { kind: "NotConnected" })
-          try ctx.resetter.wipeAll()
+          try clearConnectedSession(ctx)
         }
       } else if (current.kind === "Connected" && current.accountId !== undefined && current.accountId !== accountId) {
-        try ctx.sessionSvc.set({ kind: "NotConnected" })
-        try savePersistedCompanionSession(ctx.bridge, { kind: "NotConnected" })
-        try ctx.resetter.wipeAll()
+        try clearConnectedSession(ctx)
       }
       const restoredFromServer = try applyHealthAvailabilityAndRestore(ctx, accountId, nextIdentity.accessToken)
       if (restoredFromServer) {
@@ -330,16 +334,14 @@ interface PairingDraftRef {
 effect function pollSeniorPairingAnswer(ctx: PairingActionContext, draft: PairingDraftRef) {
   const current = try ctx.pairing.get()
   if (current.stage !== "AwaitingSeniorYes") return false
+  const expectedMemberId = (draft.pendingMeta.memberId ?? draft.activeInvite?.memberId ?? "").trim()
+  if (expectedMemberId === "") return false
   const snap = ctx.enclave.fetchPairing() catch effect () => undefined
   if (snap === undefined) return false
   const data = snap.data
-  const expectedMemberId = draft.pendingMeta.memberId ?? draft.activeInvite?.memberId ?? ""
-  const actionMatches = data.action === "seniorAnswerJoin" || data.seniorAnswered === true
-  const memberMatches =
-    expectedMemberId === "" ||
-    typeof data.memberId !== "string" ||
-    data.memberId.trim() === expectedMemberId
-  if (!actionMatches || !memberMatches || typeof data.yes !== "boolean") return false
+  const memberMatches = typeof data.memberId === "string" && data.memberId.trim() === expectedMemberId
+  const actionValid = data.action === undefined || data.action === "seniorAnswerJoin"
+  if (!memberMatches || !actionValid || typeof data.yes !== "boolean") return false
   const sender = seniorTabletPairingSender({ source: "SeniorTablet", verifiedByEnclave: true })
   if (sender === undefined || !canSeniorAnswerJoin(current, data.yes, sender)) return false
   ctx.pairing.send({ type: "seniorAnswerJoin", yes: data.yes }, sender) catch effect () => undefined
@@ -427,7 +429,6 @@ export function makePairingActions(
   identityClient: CompanionIdentityClient.Shape,
   enclave: EnclaveClient.Shape,
   hydrateHousehold: () => void!!,
-  requireIdentityForInvite: boolean,
 ) {
   const ctx: PairingActionContext = {
     sessionSvc,
@@ -441,7 +442,6 @@ export function makePairingActions(
     identityClient,
     enclave,
     hydrateHousehold,
-    requireIdentityForInvite,
   }
   const draft: PairingDraftRef = {
     pendingMeta: { role: "PrimaryCaregiver" },
@@ -511,23 +511,21 @@ export function makePairingActions(
       const by = caregiverTapSender()
       try ensureAllowed(canJoinCircle(current, by), "Open an invite first.")
       const identity = try sync(() => identityStore.get())
-      const memberId = draft.pendingMeta.memberId ?? draft.activeInvite?.memberId ?? ""
-      if (requireIdentityForInvite) {
-        try ensureAllowed(
-          mayAcceptInviteWithAccount(identity.auth, current.inviteCode, memberId || memberIdForRole(draft.pendingMeta.role)),
-          "Sign in to your Grace account before accepting this invite.",
-        )
-      }
+      const memberId = (draft.pendingMeta.memberId ?? draft.activeInvite?.memberId ?? "").trim()
+      try ensureAllowed(
+        mayAcceptInviteWithAccount(identity.auth, current.inviteCode, memberId),
+        memberId === ""
+          ? "This invite is missing its member assignment."
+          : "Sign in to your Grace account before accepting this invite.",
+      )
       const inviteToken = draft.activeInvite?.inviteToken ?? current.inviteCode
-      if (memberId !== "") {
-        const accepted = try enclave.syncCircleAction({
-          action: "accept",
-          memberId,
-          inviteToken,
-        })
-        if (accepted.householdId.trim() !== "") {
-          draft.pendingMeta = { ...draft.pendingMeta, householdId: accepted.householdId.trim() }
-        }
+      const accepted = try enclave.syncCircleAction({
+        action: "accept",
+        memberId,
+        inviteToken,
+      })
+      if (accepted.householdId.trim() !== "") {
+        draft.pendingMeta = { ...draft.pendingMeta, householdId: accepted.householdId.trim() }
       }
       try enclave.syncPairing({ action: "joinCircle", data: { inviteCode: current.inviteCode, inviteToken } })
       const proven = try pairing.send({ type: "joinCircle" }, by)

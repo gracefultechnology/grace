@@ -265,15 +265,11 @@ export function companionIdentityClientFromHttp(
           return `${origin}/api/auth/google/start`
         },
         effect logout(bearerToken?: string) {
-          const parsedBearer = parseEnclaveSessionToken(bearerToken)
-          if (parsedBearer !== undefined) {
-            const endpoint = "/api/auth/device/revoke"
-            const req = withEnclaveSessionBearer(HttpClientRequest.post(`${origin}${endpoint}`), parsedBearer)
-            execute(endpoint, req) catch effect () => undefined
-            return
-          }
           const endpoint = "/api/auth/logout"
-          const response = try execute(endpoint, HttpClientRequest.post(`${origin}${endpoint}`))
+          const parsedBearer = parseEnclaveSessionToken(bearerToken)
+          const baseReq = HttpClientRequest.post(`${origin}${endpoint}`)
+          const req = parsedBearer !== undefined ? withEnclaveSessionBearer(baseReq, parsedBearer) : baseReq
+          const response = try execute(endpoint, req)
           if (response.status < 200 || response.status >= 300) {
             throw new IdentityRequestError({ endpoint, status: response.status, reason: "Could not sign out cleanly." })
           }

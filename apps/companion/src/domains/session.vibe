@@ -61,8 +61,9 @@ export effect function savePersistedCompanionSession(
 ): void!! {
   if (session.kind === "NotConnected") {
     try sync(() => persistSession(session))
-    if (bridge.vault.clearSession !== undefined) {
-      invokeNativeCall(vaultClearSession, () => bridge.vault.clearSession!()) catch effect () => undefined
+    const clear = bridge.vault.clearSession
+    if (clear !== undefined) {
+      invokeNativeCall(vaultClearSession, () => clear()) catch effect () => undefined
     }
     return
   }
@@ -78,13 +79,15 @@ export effect function readPersistedCompanionSession(
   bridge: CompanionNativeBridge,
   expectedAccountId?: string,
 ): HouseholdSession!! {
-  if (bridge.vault.loadSession !== undefined) {
-    const loaded = invokeNativeCall(vaultLoadSession, () => bridge.vault.loadSession!()) catch effect () => undefined
+  const load = bridge.vault.loadSession
+  if (load !== undefined) {
+    const loaded = invokeNativeCall(vaultLoadSession, () => load()) catch effect () => undefined
     if (loaded !== undefined && loaded.sessionJson !== null) {
       const parsed = decodePersistedSessionJson(loaded.sessionJson, expectedAccountId)
       if (parsed.kind === "Connected") return parsed
-      if (bridge.vault.clearSession !== undefined) {
-        invokeNativeCall(vaultClearSession, () => bridge.vault.clearSession!()) catch effect () => undefined
+      const clear = bridge.vault.clearSession
+      if (clear !== undefined) {
+        invokeNativeCall(vaultClearSession, () => clear()) catch effect () => undefined
       }
     }
   }

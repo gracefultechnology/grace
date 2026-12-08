@@ -60,6 +60,8 @@ export const LegacyInviteLookupSchema = Schema.Struct({
   inviteId: Schema.optionalKey(Schema.String),
   householdId: Schema.optionalKey(Schema.String),
   inviteToken: Schema.optionalKey(Schema.String),
+  memberId: Schema.optionalKey(Schema.String),
+  role: Schema.optionalKey(Schema.String),
 });
 
 export const LiveKitConnectionSchema = Schema.Struct({

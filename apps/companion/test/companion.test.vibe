@@ -633,7 +633,16 @@ it.effect(
   () =>
     effect {
       const fixture = enclaveFixture()
-      provide companionApplication({ bridge: permissiveNativeBridge(), enclaveLayer: respondingEnclave(fixture) }) {
+      provide companionApplication({
+        bridge: permissiveNativeBridge(),
+        identity: {
+          auth: { tag: "IdentitySignedIn", accountId: "acc_susan_unit" },
+          email: "susan@example.com",
+          providers: { google: true, email: true },
+          accessToken: "eliza_session_test_token_12345",
+        },
+        enclaveLayer: respondingEnclave(fixture),
+      }) {
         const shell = try CompanionShell
         const sessionSvc = try CompanionSession
         const pairing = try PairingMachine
@@ -1314,6 +1323,8 @@ it.effect(
             responsePayload = {
               inviteId: "inv-1",
               householdId: "hh-1",
+              memberId: "primary",
+              role: "PrimaryCaregiver",
               seniorName: "Margaret",
               status: "InvitedMember",
               expiresAt: "2027-01-01T00:00:00Z",
@@ -1624,14 +1635,9 @@ it.effect(
               ),
             )
           }
-          if (url.pathname === "/api/auth/logout" || url.pathname === "/api/auth/device/revoke") {
+          if (url.pathname === "/api/auth/logout") {
             currentAccount = null
-            return Effect.succeed(
-              HttpClientResponse.fromWeb(
-                req,
-                HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 })),
-              ),
-            )
+            return jsonReply(req, { ok: true }, 200)
           }
           return Effect.succeed(
             HttpClientResponse.fromWeb(
@@ -1799,24 +1805,40 @@ it.effect(
             )
           }
 
+          if (url.pathname === "/api/product/enclave/companion/pairing" && req.method === "POST" && body.action === "lookupInvite") {
+            const data = typeof body.data === "object" && body.data !== null ? (body.data as Record<string, unknown>) : {}
+            const code = typeof data.code === "string" ? data.code : ""
+            const inv = invites.get(code)
+            if (inv === undefined || inv.status !== "valid") {
+              return jsonReply(req, { error: "invite_not_found" }, inv?.status === "expired" ? 410 : 404)
+            }
+            return jsonReply(
+              req,
+              {
+                code: inv.code,
+                invitedBy: "Margaret",
+                firstName: "Margaret",
+                memberId: inv.memberId,
+                role: inv.role,
+                householdId: inv.householdId,
+                grants: { call: true, screen: true, help: true, calendar: true, alerts: true },
+              },
+              200,
+            )
+          }
+
           if (url.pathname === "/api/product/enclave/companion/pairing" && req.method === "GET") {
-            return Effect.succeed(
-              HttpClientResponse.fromWeb(
-                req,
-                HttpServerResponse.toWeb(
-                  HttpServerResponse.jsonUnsafe(
-                    {
-                      householdId: membership.householdId,
-                      area: "pairing",
-                      revision: tabletAnsweredYes ? 2 : 1,
-                      data: tabletAnsweredYes
-                        ? { action: "seniorAnswerJoin", memberId: membership.memberId, yes: true }
-                        : {},
-                    },
-                    { status: 200 },
-                  ),
-                ),
-              ),
+            return jsonReply(
+              req,
+              {
+                householdId: membership.householdId,
+                area: "pairing",
+                revision: tabletAnsweredYes ? 2 : 1,
+                data: tabletAnsweredYes
+                  ? { memberId: membership.memberId, yes: true }
+                  : { memberId: "someone_else", yes: true },
+              },
+              200,
             )
           }
 
@@ -1880,7 +1902,6 @@ it.effect(
       const makePilotLayer = () =>
         companionApplication({
           bridge: secureBridge,
-          requireIdentityForInvite: true,
           identityLayer: Layer.provide(companionIdentityClientFromHttp("https://api-staging.graceforseniors.com"), identityHttp),
           enclaveLayer: Layer.provide(
             enclaveClientFromHttp("https://grace-pilot-enclave-pilot.up.railway.app", () => tokenRef.current),
@@ -1915,6 +1936,9 @@ it.effect(
         const outsiderSignedIn = try shell.verifySignInEmailCode("outsider@example.com", "654321")
         tokenRef.current = outsiderSignedIn.accessToken ?? ""
         const outsiderHealthRefused = try refusal(shell.fetchEnclaveHealth())
+        const outsiderAvailabilityClosed = (try sync(() => availabilityStore.get())).restricted === true &&
+          (try sync(() => availabilityStore.get())).routes.length === 0
+        const outsiderSessionDisconnected = (try sessionSvc.get()).kind === "NotConnected"
 
         try shell.signOutAccount()
         tokenRef.current = ""
@@ -1937,6 +1961,12 @@ it.effect(
 
         const replayedLookup = try refusal(shell.openInvite("JOIN-VALID"))
 
+        const beforeRevokeStored = secureStoredSession
+        activeMembers.delete("acc_susan_pilot")
+        const revokedRefresh = try shell.refreshAvailability()
+        const revokedSessionAfterHealthDeny = (try sessionSvc.get()).kind
+        const revokedAvailabilityAfterHealthDeny = try sync(() => availabilityStore.get())
+
         try Effect.try(() => {
           assert.strictEqual(bootstrappedSignedOut, false)
           assert.strictEqual(staleSessionCleared, true)
@@ -1945,6 +1975,8 @@ it.effect(
           assert.strictEqual(unauthJoinRefused, "Sign in to your Grace account before accepting this invite.")
           assert.strictEqual(String(wrongAccountAcceptRefused).includes("already connected"), true)
           assert.strictEqual(outsiderHealthRefused !== "succeeded", true)
+          assert.strictEqual(outsiderAvailabilityClosed, true)
+          assert.strictEqual(outsiderSessionDisconnected, true)
           assert.strictEqual(polledBeforeYes, false)
           assert.strictEqual(polledAfterYes, true)
           assert.strictEqual(pairedStage, "Paired")
@@ -1956,7 +1988,8 @@ it.effect(
             assert.strictEqual(pairedSession.role, "CaregiverEditor")
             assert.strictEqual(pairedSession.accountId, "acc_susan_pilot")
           }
-          assert.strictEqual(secureStoredSession !== null && secureStoredSession.includes("hh-pilot-1"), true)
+          assert.strictEqual(beforeRevokeStored !== null && beforeRevokeStored.includes("hh-pilot-1"), true)
+          assert.strictEqual(secureStoredSession, null)
           assert.strictEqual(pairedAvailability.restricted, true)
           assert.strictEqual(
             isCompanionFeatureAvailable("FeatureRides", pairedAvailability.restricted, [...pairedAvailability.routes], [...pairedAvailability.providers]),
@@ -1975,6 +2008,10 @@ it.effect(
             false,
           )
           assert.strictEqual(replayedLookup !== "succeeded", true)
+          assert.strictEqual(revokedRefresh, false)
+          assert.strictEqual(revokedSessionAfterHealthDeny, "NotConnected")
+          assert.strictEqual(revokedAvailabilityAfterHealthDeny.restricted, true)
+          assert.deepStrictEqual(revokedAvailabilityAfterHealthDeny.routes, [])
         })
       }
     },

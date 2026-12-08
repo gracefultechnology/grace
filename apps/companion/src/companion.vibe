@@ -134,7 +134,6 @@ export interface CompanionOptions {
   readonly availability?: CompanionAvailabilityState
   readonly loadPersisted?: boolean
   readonly enablePolling?: boolean
-  readonly requireIdentityForInvite?: boolean
   readonly enclaveLayer?: Layer.Layer<EnclaveClient>
   readonly identityLayer?: Layer.Layer<CompanionIdentityClient>
 }
@@ -326,7 +325,6 @@ effect function makeResettable<S, M extends { readonly changes: Stream.Stream<S>
 const companionShellLive = (
   bridge: CompanionNativeBridge,
   enablePolling: boolean,
-  requireIdentityForInvite: boolean,
 ) =>
   Layer.effect(
     CompanionShell,
@@ -372,7 +370,6 @@ const companionShellLive = (
         identityClient,
         enclave,
         circleActions.hydrateHousehold,
-        requireIdentityForInvite,
       )
       const operatorAndHydration = makeOperatorAndHydrationActions(
         sessionSvc,
@@ -533,12 +530,8 @@ export function companionApplication(options: CompanionOptions = {}) {
     return current.kind === "Connected" ? (current.sessionToken ?? "") : ""
   }
 
-  const requireIdentity =
-    options.requireIdentityForInvite ??
-    (options.identityLayer !== undefined || options.identity !== undefined || options.enclaveLayer === undefined)
-
   return Layer.provideMerge(
-    companionShellLive(options.bridge ?? createCompanionNativeBridge(), options.enablePolling === true, requireIdentity),
+    companionShellLive(options.bridge ?? createCompanionNativeBridge(), options.enablePolling === true),
     Layer.mergeAll(
       domainMachinesLayer,
       Layer.succeed(MediaShareStore, { store: mediaStore }),

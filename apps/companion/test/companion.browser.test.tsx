@@ -328,6 +328,12 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   localStorage.clear();
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
+    identity: {
+      auth: { tag: "IdentitySignedIn", accountId: "acc_susan_browser" },
+      email: "susan@example.com",
+      providers: { google: true, email: true },
+      accessToken: "eliza_session_test_token_12345",
+    },
     enclaveLayer: acceptingEnclave,
   });
 

@@ -794,8 +794,23 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
         },
         effect lookupInvite(code: string) {
           const endpoint = `${ROUTE_PATHS.pairingInvite}?code=${encodeURIComponent(code)}`
-          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`), false)
-          const raw = try readJson(endpoint, response, "invite")
+          const anonAttempt = try exit(execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`), false))
+          let response: HttpClientResponse.HttpClientResponse
+          let activeEndpoint = endpoint
+          if (Exit.isSuccess(anonAttempt)) {
+            response = anonAttempt.value
+          } else {
+            const failure = Cause.squash(anonAttempt.cause)
+            if (failure instanceof EnclaveRequestError && failure.status === 403) {
+              activeEndpoint = ROUTE_PATHS.pairing
+              response = try postJson(ROUTE_PATHS.pairing, { action: "lookupInvite", data: { code } })
+            } else if (failure instanceof EnclaveRequestError) {
+              throw failure
+            } else {
+              throw new EnclaveRequestError({ endpoint, status: 0, reason: "Could not look up invite" })
+            }
+          }
+          const raw = try readJson(activeEndpoint, response, "invite")
           const cloudInvite = Schema.decodeUnknownOption(CloudInviteLookupSchema)(raw)
           if (Option.isSome(cloudInvite)) {
             const v = cloudInvite.value
@@ -817,16 +832,19 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
             }
           }
           const legacy = Schema.decodeUnknownEffect(LegacyInviteLookupSchema)(raw) catch effect () => {
-            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected invite payload" })
+            throw new EnclaveRequestError({ endpoint: activeEndpoint, status: response.status, reason: "Unexpected invite payload" })
           }
+          const legacyRole = parseCaregiverRole(legacy.role)
           return {
             code: legacy.code,
             inviteToken: legacy.inviteToken ?? legacy.code,
-            inviteId: legacy.inviteId ?? legacy.code,
+            inviteId: legacy.inviteId ?? legacy.memberId ?? legacy.code,
             householdId: legacy.householdId ?? "",
             invitedBy: legacy.invitedBy,
             firstName: legacy.firstName,
             grants: legacy.grants,
+            ...(legacy.memberId !== undefined ? { memberId: legacy.memberId } : {}),
+            ...(legacyRole !== undefined ? { role: legacyRole } : {}),
           }
         },
         effect fetchPairing() {

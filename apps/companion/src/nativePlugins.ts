@@ -317,19 +317,22 @@ export function decodePersistedSessionJson(raw: string | null | undefined, expec
   const v = decoded.value;
   if (v.schemaVersion !== 2) return { kind: "NotConnected" };
   const savedAccountId = v.accountId?.trim() ?? "";
-  if (expectedAccountId !== undefined && expectedAccountId.trim() !== "") {
-    if (savedAccountId === "" || savedAccountId !== expectedAccountId.trim()) {
-      return { kind: "NotConnected" };
-    }
+  const savedHouseholdId = v.householdId?.trim() ?? "";
+  const savedMemberId = v.memberId?.trim() ?? "";
+  if (savedAccountId === "" || savedHouseholdId === "" || savedMemberId === "") {
+    return { kind: "NotConnected" };
+  }
+  if (expectedAccountId !== undefined && expectedAccountId.trim() !== "" && savedAccountId !== expectedAccountId.trim()) {
+    return { kind: "NotConnected" };
   }
   return {
     kind: "Connected",
     role: v.role,
     areas: v.areas.length > 0 ? v.areas : ALL_HOUSEHOLD_AREAS,
-    ...(savedAccountId !== "" ? { accountId: savedAccountId } : {}),
-    ...(v.memberId !== undefined ? { memberId: v.memberId } : {}),
+    accountId: savedAccountId,
+    memberId: savedMemberId,
+    householdId: savedHouseholdId,
     ...(v.callerId !== undefined ? { callerId: v.callerId } : {}),
-    ...(v.householdId !== undefined ? { householdId: v.householdId } : {}),
     ...(v.sessionToken !== undefined ? { sessionToken: v.sessionToken } : {}),
   };
 }
