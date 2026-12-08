@@ -31,6 +31,8 @@ browser read the refresh refusal and present sign-in. Foreign origins and
 webhook routes receive no browser CORS grant from the gateway.
 The Google sign-in callback goes to the identity service for state and code
 verification.
+The Google Workspace consent callbacks reach the connector with their query
+intact so it can verify each attempt's state and authorization code.
 
 ```quint
 type CloudActor = SignedInBrowser | StripeWebhookSender | PublicCaller
@@ -453,6 +455,7 @@ pure val googleAttachmentsDeviceRoute: Endpoint = { method: Get, path: "/api/v1/
 pure val googleStatusRoute: Endpoint = { method: Get, path: "/api/v1/eliza/google/status", does: "", as: "", machine: reflected }
 pure val googleAccountsRoute: Endpoint = { method: Get, path: "/api/v1/eliza/google/accounts", does: "", as: "", machine: reflected }
 pure val googleConnectCallbackRoute: Endpoint = { method: Get, path: "/api/v1/eliza/google/connect/callback", does: "", as: "", machine: reflected }
+pure val googleManagedConnectCallbackRoute: Endpoint = { method: Get, path: "/api/v1/oauth/google/callback", does: "", as: "", machine: reflected }
 pure val googleGmailInboxArrivalRoute: Endpoint = { method: Get, path: "/api/v1/eliza/google/gmail/inbox-v1/arrival", does: "", as: "", machine: reflected }
 pure val googleGmailInboxCapabilitiesRoute: Endpoint = { method: Get, path: "/api/v1/eliza/google/gmail/inbox-v1/capabilities", does: "", as: "", machine: reflected }
 pure val googleGmailInboxThreadRoute: Endpoint = { method: Get, path: "/api/v1/eliza/google/gmail/inbox-v1/thread", does: "", as: "", machine: reflected }
