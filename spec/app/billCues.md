@@ -1,0 +1,238 @@
+# Cues on the bill payment pages
+
+While Margaret pays a bill on the provider's website, Grace marks the one thing on the page she should look at or tap next, as the prototype does (prototype/Grace Prototype.html:1220–1250, 1580–1615). This library decides which mark that is from what the page shows now; the shell finds the targets on the page, draws the mark there and never taps for her. It holds no state: the person's answer to the fill offer is the [preparation's](./prep.md), and the verified outcome is the [commitment's](./commitment.md).
+
+## Story: See on the page what to look at or tap next
+
+> As Margaret paying my card bill, I want Grace to ring the box, button or figure she is talking about, with a few words when it is my turn to tap, so I always know where to look, and I want the green done mark only once my payment has really gone through.
+
+### A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring
+
+The targets are the ones a card payment passes through: the user name and password boxes, Sign in, the balance, Pay card, the amount, the payment date, the account it is paid from, Continue, the summary to check, Submit payment and the confirmation number. A point is the ring alone, for something to look at. An instruction adds a label of a few words beside the ring, for something to tap or type into. A confirm is the green check of something done. Grace's working ring marks the box she is typing into, with no label. A cue is drawn only on a target the page shows now. Only a box, a button or a choice is tapped, so only those get the tap labels the prototype gives them; the balance, the summary and the confirmation number are figures to look at. Only a target that carries an amount, a date or a confirmation number may carry a detail line under its label.
+
+```quint
+import prep as P from "./prep"
+import commitment as CM from "./commitment"
+
+type BillTarget =
+  UsernameBox | PasswordBox | SignInButton | Balance | PayCard | AmountChoice
+  | PayDate | PayFrom | ContinueButton | Summary | SubmitPayment | ConfirmationNumber
+type CueKind = Point | Instruction | Confirm | Working
+type Cue = NoCue | ShowCue({ target: BillTarget, kind: CueKind, title: str, detail: str })
+type Filling = NotFilling | FillingIn({ target: BillTarget })
+type PageView = {
+  shown: List[BillTarget], mentions: List[BillTarget],
+  usernameTyped: bool, passwordTyped: bool, amountChosen: bool, dateTyped: bool,
+  filling: Filling, fillBy: P::FillBy, outcomeVerified: bool, expanded: bool, helping: bool
+}
+type GraceGuide = NoGuide | GuideAt({ named: BillTarget, asked: CueKind, words: str, figure: str })
+
+pure def tapTarget(t: BillTarget): bool =
+  t == UsernameBox or t == PasswordBox or t == SignInButton or t == PayCard or t == AmountChoice or
+  t == PayDate or t == PayFrom or t == ContinueButton or t == SubmitPayment
+pure def typedInto(t: BillTarget): bool = t == UsernameBox or t == PasswordBox or t == PayDate
+pure def carriesFigure(t: BillTarget): bool =
+  t == Balance or t == AmountChoice or t == PayDate or t == ConfirmationNumber
+pure def titleOf(t: BillTarget): str =
+  if (typedInto(t)) "Tap here, then type"
+  else if (t == SignInButton) "Tap Sign in"
+  else if (t == Balance) "Statement balance"
+  else if (t == PayCard) "Tap Pay card"
+  else if (t == AmountChoice) "Tap an amount"
+  else if (t == PayFrom) "Choose the account"
+  else if (t == ContinueButton) "Tap Continue"
+  else if (t == Summary) "Check these details"
+  else if (t == SubmitPayment) "Tap Submit payment"
+  else "Confirmation number"
+pure def onPage(v: PageView, t: BillTarget): bool = v.shown.includes(t)
+pure def cueAt(t: BillTarget, kind: CueKind, title: str, detail: str): Cue =
+  ShowCue({
+    target: t, kind: kind,
+    title: if (kind == Point or kind == Working) "" else title,
+    detail: if (kind == Point or kind == Working or not(carriesFigure(t))) "" else detail
+  })
+pure def drawnOn(v: PageView, cue: Cue): bool = match cue {
+  | NoCue => true
+  | ShowCue(c) => onPage(v, c.target)
+}
+pure def lawACueIsOnlyDrawnOnTheCurrentPage(v: PageView, guide: GraceGuide): bool = drawnOn(v, pickCue(v, guide))
+pure def lawADetailOnlyGoesWithAFigure(v: PageView, guide: GraceGuide): bool =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => c.detail != "" implies carriesFigure(c.target)
+}
+pure def lawAPointIsTheRingAlone(v: PageView, guide: GraceGuide): bool =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => (c.kind == Point or c.kind == Working) implies (c.title == "" and c.detail == "")
+}
+pure def lawOnlyATapTargetIsLabelledToTap(v: PageView, guide: GraceGuide): bool =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => (c.kind == Instruction and guide == NoGuide) implies tapTarget(c.target)
+}
+```
+
+### Green means the payment is done, and nothing else turns green
+
+The green check is drawn only once the payment's outcome is verified: the commitment is resolved with a positive result whose reference is saved (`doneOutcome`, the same test as the task's Done status in [the task view](./taskBridge.md)). Until then a confirm Grace asks for is drawn as the cue that target would have without it: a labelled ring on something to tap, a plain ring on a figure (prototype/Grace Prototype.html:1598). No other cue is green.
+
+```quint
+pure def doneOutcome(c: CM::Commitment): bool =
+  c.stage == CM::Resolved and CM::positiveOutcome(c.result) and c.reference != "" and not(CM::outcomeNeedsSave(c))
+pure def asAsked(v: PageView, t: BillTarget, kind: CueKind, title: str, detail: str): Cue =
+  if (kind == Confirm and not(v.outcomeVerified))
+    (if (tapTarget(t)) cueAt(t, Instruction, titleOf(t), detail) else cueAt(t, Point, "", ""))
+  else if (kind == Working) cueAt(t, Point, "", "")
+  else cueAt(t, kind, if (title == "") titleOf(t) else title, detail)
+pure def lawGreenOnlyAfterAVerifiedOutcome(v: PageView, guide: GraceGuide): bool =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => c.kind == Confirm implies v.outcomeVerified
+}
+```
+
+### When Grace names nothing, the cue is the obvious next step of the page
+
+Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (prototype/Grace Prototype.html:1588–1615): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task the page is not a step of one, so in both cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
+
+```quint
+pure def pageNext(v: PageView): List[BillTarget] =
+  if (onPage(v, ConfirmationNumber)) List(ConfirmationNumber)
+  else if (onPage(v, SubmitPayment))
+    (if (v.mentions.includes(SubmitPayment)) List(SubmitPayment) else List(Summary))
+  else if (onPage(v, PasswordBox) or onPage(v, SignInButton))
+    (if (onPage(v, UsernameBox) and not(v.usernameTyped)) List(UsernameBox)
+     else if (onPage(v, PasswordBox) and not(v.passwordTyped)) List(PasswordBox)
+     else List(SignInButton))
+  else if (onPage(v, AmountChoice) or onPage(v, PayDate) or onPage(v, ContinueButton))
+    (if (onPage(v, AmountChoice) and not(v.amountChosen)) List(AmountChoice)
+     else if (onPage(v, PayDate) and not(v.dateTyped)) List(PayDate)
+     else List(ContinueButton))
+  else if (onPage(v, PayCard))
+    (if (v.mentions.includes(PayCard) and not(v.mentions.includes(Balance))) List(PayCard) else List(Balance))
+  else List()
+pure def defaultCue(v: PageView): Cue =
+  val steps = pageNext(v)
+  val t = steps.nthOr(0, Balance)
+  if (v.expanded or not(v.helping) or steps.length() == 0 or not(onPage(v, t))) NoCue
+  else if (tapTarget(t)) cueAt(t, Instruction, titleOf(t), "")
+  else cueAt(t, Point, "", "")
+pure def signInTooEarly(v: PageView, t: BillTarget): bool =
+  t == SignInButton and onPage(v, PasswordBox) and not(v.passwordTyped)
+pure def lawNeverSignInBeforeThePassword(v: PageView, guide: GraceGuide): bool =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => not(signInTooEarly(v, c.target))
+}
+pure def lawAnExpandedWindowOrNoTaskMarksOnlyWhatGraceNamed(v: PageView): bool =
+  ((v.expanded or not(v.helping)) and v.filling == NotFilling) implies pickCue(v, NoGuide) == NoCue
+```
+
+### Grace's working ring follows only the person's yes to the fill offer
+
+Grace types the amount and date only after "Yes, fill it in" ([the preparation](./prep.md), "The person's answer to the fill offer decides whether Grace may fill the task's form"). While she types into a box after that yes, her working ring marks that box and nothing else is marked. After "No, I'll do it" she never shows a working ring: she points at the amount until one is chosen, then at the date until it is typed, then at Continue, and waits.
+
+```quint
+pure def graceFills(t: BillTarget): bool = t == AmountChoice or t == PayDate
+pure def pickCue(v: PageView, guide: GraceGuide): Cue =
+  val filling = v.filling
+  match filling {
+  | FillingIn(f) =>
+      if (v.fillBy == P::GraceFills and graceFills(f.target) and onPage(v, f.target)) cueAt(f.target, Working, "", "")
+      else NoCue
+  | NotFilling => match guide {
+      | NoGuide => defaultCue(v)
+      | GuideAt(g) =>
+          if (onPage(v, g.named) and not(signInTooEarly(v, g.named))) asAsked(v, g.named, g.asked, g.words, g.figure)
+          else defaultCue(v)
+    }
+}
+pure def lawWorkingOnlyAfterTheirYes(v: PageView, guide: GraceGuide): bool =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => c.kind == Working implies (v.fillBy == P::GraceFills and v.filling == FillingIn({ target: c.target }))
+}
+pure def lawTheirOwnFormIsPointedAtAmountThenDate(v: PageView): bool =
+  (v.fillBy == P::PersonFills and v.filling == NotFilling and not(v.expanded) and v.helping and onPage(v, AmountChoice) and
+    not(onPage(v, SubmitPayment)) and not(onPage(v, ConfirmationNumber)) and not(onPage(v, PasswordBox)) and not(onPage(v, SignInButton))) implies
+    pickCue(v, NoGuide) == (if (not(v.amountChosen)) cueAt(AmountChoice, Instruction, titleOf(AmountChoice), "")
+      else if (onPage(v, PayDate) and not(v.dateTyped)) cueAt(PayDate, Instruction, titleOf(PayDate), "")
+      else if (onPage(v, ContinueButton)) cueAt(ContinueButton, Instruction, titleOf(ContinueButton), "")
+      else NoCue)
+
+pure val signInView: PageView = {
+  shown: List(UsernameBox, PasswordBox, SignInButton), mentions: List(),
+  usernameTyped: true, passwordTyped: false, amountChosen: false, dateTyped: false,
+  filling: NotFilling, fillBy: P::NotAsked, outcomeVerified: false, expanded: false, helping: true
+}
+pure val formView: PageView = {
+  ...signInView, shown: List(AmountChoice, PayDate, PayFrom, ContinueButton), fillBy: P::PersonFills
+}
+pure val vValues = Set(
+  signInView, { ...signInView, passwordTyped: true }, { ...signInView, usernameTyped: false }, { ...signInView, helping: false },
+  { ...signInView, shown: List(Balance, PayCard), mentions: List(PayCard) },
+  { ...signInView, shown: List(Balance, PayCard), mentions: List(PayCard, Balance), expanded: true },
+  formView, { ...formView, amountChosen: true }, { ...formView, amountChosen: true, dateTyped: true },
+  { ...formView, fillBy: P::GraceFills, filling: FillingIn({ target: AmountChoice }) },
+  { ...formView, fillBy: P::PersonFills, filling: FillingIn({ target: PayDate }) },
+  { ...formView, shown: List(Summary, SubmitPayment), mentions: List(SubmitPayment) },
+  { ...formView, shown: List(SubmitPayment) },
+  { ...formView, shown: List(ConfirmationNumber), outcomeVerified: true },
+  { ...formView, shown: List(ConfirmationNumber) }
+)
+pure val guideValues = Set(
+  NoGuide,
+  GuideAt({ named: SignInButton, asked: Instruction, words: "Tap Sign in", figure: "" }),
+  GuideAt({ named: ConfirmationNumber, asked: Confirm, words: "Confirmation number", figure: "RP-20419" }),
+  GuideAt({ named: SubmitPayment, asked: Confirm, words: "All done", figure: "today" }),
+  GuideAt({ named: Balance, asked: Point, words: "Statement balance", figure: "$84.12" }),
+  GuideAt({ named: AmountChoice, asked: Working, words: "", figure: "" }),
+  GuideAt({ named: Summary, asked: Instruction, words: "", figure: "$84.12" })
+)
+```
+
+## Story: Pay my bill with my own taps while Grace keeps pace
+
+> As Margaret paying my card bill, I want to tap every button on the bank's page myself, and I want Grace to tell me the next step as soon as each page opens, so the payment is mine and I never wait for her to catch up.
+
+### Only the person presses the bill page's buttons
+
+Sign in, Pay card, Continue and Submit payment are Margaret's taps (prototype/Grace Prototype.html:1594, "Margaret's taps are hers"). Grace points at them and waits: a step of hers that would press one is refused and changes nothing on the page, and she never offers to press one for her. What Grace may do there is type the amount and the date, and only after "Yes, fill it in".
+
+```quint
+pure def personPresses(t: BillTarget): bool =
+  t == SignInButton or t == PayCard or t == ContinueButton or t == SubmitPayment
+pure def graceMayPress(t: BillTarget): bool = not(personPresses(t)) and not(typedInto(t) and t != PayDate)
+pure def lawSubmitPaymentIsHers(t: BillTarget): bool =
+  t == SubmitPayment implies (personPresses(t) and not(graceMayPress(t)))
+pure def lawGraceNeverTypesHerSignIn(t: BillTarget): bool =
+  (t == UsernameBox or t == PasswordBox) implies not(graceMayPress(t))
+pure val tValues = Set(
+  UsernameBox, PasswordBox, SignInButton, Balance, PayCard, AmountChoice,
+  PayDate, PayFrom, ContinueButton, Summary, SubmitPayment, ConfirmationNumber
+)
+```
+
+### Grace says the next step when the person's tap opens a new page
+
+While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (prototype/Grace Prototype.html:1160–1168). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent.
+
+```quint
+type PageMoment = { billUnderWay: bool, newPage: bool, chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }
+pure def pageStartsTurn(m: PageMoment): bool =
+  m.billUnderWay and m.newPage and m.chatOpen and m.graceQuiet and not(m.sheSpokeSince)
+pure def lawNoBillNoPageTurn(m: PageMoment): bool = not(m.billUnderWay) implies not(pageStartsTurn(m))
+pure def lawHerWordsComeFirst(m: PageMoment): bool = m.sheSpokeSince implies not(pageStartsTurn(m))
+pure val quietNewPage: PageMoment = { billUnderWay: true, newPage: true, chatOpen: true, graceQuiet: true, sheSpokeSince: false }
+pure val mValues = Set(
+  quietNewPage, { ...quietNewPage, billUnderWay: false }, { ...quietNewPage, newPage: false },
+  { ...quietNewPage, chatOpen: false }, { ...quietNewPage, graceQuiet: false }, { ...quietNewPage, sheSpokeSince: true }
+)
+```

@@ -1,0 +1,111 @@
+// spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"; spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
+import { personPresses, type BillTarget, type CueKind, type GraceGuide } from "../gen/app__billCues.ts"
+import type { FillBy } from "../gen/app__prep.ts"
+import type { LinkObservation } from "./nativePage.schema.ts"
+import { foldApostrophes } from "./words.ts"
+
+type PageElement = LinkObservation["result"]["elements"][number]
+
+export type FoundTarget = { readonly nodeId: string; readonly done: boolean }
+export type FoundTargets = ReadonlyMap<BillTarget, FoundTarget>
+
+export const targetNames: Readonly<Record<BillTarget, string>> = {
+  UsernameBox: "username", PasswordBox: "password", SignInButton: "signin", Balance: "balance", PayCard: "paycard",
+  AmountChoice: "amount", PayDate: "date", PayFrom: "from", ContinueButton: "continue", Summary: "summary",
+  SubmitPayment: "submit", ConfirmationNumber: "confirmation",
+}
+
+const byName = new Map(Object.entries(targetNames).map(([target, name]) => [name, target as BillTarget]))
+
+const wordsOf = (element: PageElement) => (element.label ?? element.title ?? "").normalize("NFC").replace(/\s+/gu, " ").trim()
+const typeOf = (element: PageElement) => (element.type ?? "").toLowerCase()
+const pressable = (element: PageElement) => element.tag === "button" || element.tag === "a" || element.role === "button" || element.role === "link" ||
+  (element.tag === "input" && ["submit", "button", "image"].includes(typeOf(element)))
+const typedField = (element: PageElement) => element.tag === "textarea" ||
+  (element.tag === "input" && !["hidden", "submit", "button", "reset", "checkbox", "radio", "image", "file"].includes(typeOf(element)))
+const secret = (element: PageElement) => element.sensitive === "password" || typeOf(element) === "password"
+const entered = (element: PageElement) => element.hasInput === true || element.edited === true ||
+  (!secret(element) && (element.value ?? "").trim() !== "")
+const amountWords = /\b(?:amount|balance|minimum)\b/iu
+
+const pressed: readonly (readonly [BillTarget, RegExp])[] = [
+  ["SignInButton", /^(?:sign|log)[ -]?(?:in|on)$/iu],
+  ["PayCard", /^(?:pay (?:card|bill|(?:your|my|this) bill)|make a payment)$/iu],
+  ["ContinueButton", /^(?:continue|next|review(?: payment)?)$/iu],
+  ["SubmitPayment", /^(?:submit(?: payment)?|pay now|make payment|confirm(?: payment)?|schedule payment|authorize payment)$/iu],
+]
+
+function targetOf(element: PageElement, hasPassword: boolean, submits: boolean): BillTarget | undefined {
+  if (secret(element)) return "PasswordBox"
+  const words = wordsOf(element)
+  if (pressable(element)) return pressed.find(([, pattern]) => pattern.test(words))?.[0]
+  const type = typeOf(element)
+  if (type === "date" || (typedField(element) && /\bdate\b/iu.test(words))) return "PayDate"
+  if (element.tag === "select" || type === "radio") {
+    if (/\b(?:pay from|from account|checking|savings)\b/iu.test(`${words} ${element.group ?? ""}`)) return "PayFrom"
+    if (type === "radio" && (amountWords.test(words) || /amount/iu.test(element.fieldName ?? ""))) return submits ? "Summary" : "AmountChoice"
+    return undefined
+  }
+  if (typedField(element) && amountWords.test(words)) return submits ? "Summary" : "AmountChoice"
+  if (typedField(element) && hasPassword && element.form != null) return "UsernameBox"
+  return undefined
+}
+
+export function billTargets(observation: LinkObservation): FoundTargets {
+  const elements = observation.result.elements.filter((element) => element.disabled !== true)
+  const passwordForms = new Set(elements.filter(secret).map((element) => element.form?.index))
+  const submits = hasSubmitButton(elements)
+  const found = new Map<BillTarget, FoundTarget>()
+  for (const element of elements) {
+    const target = targetOf(element, element.form != null && passwordForms.has(element.form.index), submits)
+    if (target === undefined) continue
+    const done = target === "AmountChoice" || target === "PayFrom" ? element.checked === true || entered(element) : entered(element)
+    const earlier = found.get(target)
+    if (earlier === undefined || (!earlier.done && done && target === "AmountChoice")) found.set(target, { nodeId: element.id, done: (earlier?.done ?? false) || done })
+    else if (done) found.set(target, { ...earlier, done: true })
+  }
+  return found
+}
+
+export function mentionedTargets(words: string): BillTarget[] {
+  const said = foldApostrophes(words)
+  return [
+    ...(/\$\s?\d|\bdue\b|\bbalance\b/iu.test(said) ? ["Balance" as const] : []),
+    ...(/\bpay card\b|\btap pay\b|\bpay it\b|\bpaying\b/iu.test(said) ? ["PayCard" as const] : []),
+    ...(/\bsubmit\b|\bpay now\b/iu.test(said) ? ["SubmitPayment" as const] : []),
+  ]
+}
+
+const labelWords = 5
+const fewWords = (title: string) => title.trim().split(/\s+/u).length <= labelWords ? title.trim() : ""
+
+const kinds: Readonly<Record<"point" | "instruction" | "confirm", CueKind>> = { point: "Point", instruction: "Instruction", confirm: "Confirm" }
+
+export function graceGuide(guide: { readonly target: string; readonly emphasis: "point" | "instruction" | "confirm"; readonly title: string; readonly detail?: string } | undefined): GraceGuide {
+  const named = guide === undefined ? undefined : byName.get(guide.target.trim().toLowerCase())
+  return guide === undefined || named === undefined ? { tag: "NoGuide" }
+    : { tag: "GuideAt", named, asked: kinds[guide.emphasis], words: fewWords(guide.title), figure: guide.detail ?? "" }
+}
+
+const fillAnswers: ReadonlyMap<string, Exclude<FillBy, "NotAsked">> = new Map([["yes, fill it in", "GraceFills"], ["no, i'll do it", "PersonFills"]])
+
+export function fillAnswerOf(answer: string): Exclude<FillBy, "NotAsked"> | undefined {
+  return fillAnswers.get(foldApostrophes(answer).trim().replace(/\s+/gu, " ").toLowerCase())
+}
+
+function hasPasswordForm(elements: readonly PageElement[], element: PageElement): boolean {
+  return element.form != null && elements.some((item) => item.disabled !== true && secret(item) && item.form?.index === element.form?.index)
+}
+
+function hasSubmitButton(elements: readonly PageElement[]): boolean {
+  return elements.some((item) => item.disabled !== true && pressable(item) && pressed.some(([target, pattern]) => target === "SubmitPayment" && pattern.test(wordsOf(item))))
+}
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+export function personOnlyPress(observation: LinkObservation, nodeId: string): boolean {
+  const elements = observation.result.elements
+  const element = elements.find((item) => item.id === nodeId)
+  if (element === undefined) return false
+  const target = targetOf(element, hasPasswordForm(elements, element), hasSubmitButton(elements))
+  return target !== undefined && personPresses(target)
+}
