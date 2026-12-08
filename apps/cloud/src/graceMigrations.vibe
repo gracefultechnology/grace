@@ -71,7 +71,11 @@ export effect function setGraceAppCredential(appDatabaseUrl: string) {
   const verifier = scramSha256Verifier(password)
   const store = try Store
   try store.transaction(effect (tx) => {
-    try tx.query(`ALTER ROLE grace_app WITH LOGIN PASSWORD '${verifier}'`)
+    const quoted = (try tx.query("SELECT format('%L', $1::text) AS literal", [verifier]))[0]
+    if (quoted === undefined) {
+      throw new GraceAppCredentialInvalid({ detail: "Failed to quote grace_app credential verifier" })
+    }
+    try tx.query(`ALTER ROLE grace_app WITH LOGIN PASSWORD ${toText(quoted.literal)}`)
     const role = (try tx.query("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'grace_app'"))[0]
     if (role?.rolsuper !== false || role.rolbypassrls !== false) {
       throw new GraceAppCredentialInvalid({ detail: "grace_app must be neither superuser nor BYPASSRLS" })

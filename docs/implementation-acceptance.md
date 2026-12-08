@@ -159,6 +159,26 @@ provider-sandbox evidence, and the acceptance rows below before inviting pilot
 testers. Configure health probes, a rollback target and a checklist to resolve
 pending provider operations before re-enabling dispatch after rollback.
 
+### Pilot verification on December 7, 2026
+
+- Railway's private synthetic pilot applied all ten enclave migrations. The
+  API reported healthy, an anonymous grocery request returned `401`, and a
+  protected route returned `404`. Authenticated device pairing is a separate
+  acceptance step.
+- [Stripe staging](https://github.com/gracefultechnology/grace/pull/526)
+  offered the existing $30 monthly sandbox plan. The Worker rejected an invalid
+  signature, queued a signed synthetic event and recognized its replay as a
+  duplicate. Staging verified an email code and its API session, and the
+  browser preflights for email sign-in and checkout succeeded. Hosted checkout
+  and the resulting entitlement are pending.
+- Plaid Sandbox authenticated, exchanged a disposable test Item, and returned
+  18 synthetic transactions through `/transactions/sync`. The test Item was removed.
+  Grace's Plaid Link, persisted synchronization and bill-pay integration are
+  pending.
+- Checkbook Sandbox accepted the API key pair on its read-only bank
+  institutions endpoint. The Grace bill-pay adapter, simulated payment, and
+  signed status delivery are pending.
+
 ### Protected and production release work
 
 Keep these milestones after the synthetic pilot. Establish the required

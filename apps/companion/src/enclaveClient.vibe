@@ -401,11 +401,6 @@ function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
   return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
 }
 
-function configuredCarrierWebhookSecret(): string {
-  const raw = (import.meta.env as Record<string, unknown>).VITE_CARRIER_WEBHOOK_SECRET
-  return typeof raw === "string" ? raw.trim() : ""
-}
-
 export type EnclaveSessionTokenSource = SecretEnclaveSessionToken | (() => string | undefined)
 
 type ParsedOrigin =
@@ -975,10 +970,6 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             action: "inbound",
             inboundKind: payload.inboundKind,
           })
-          const carrierSecret = configuredCarrierWebhookSecret()
-          if (carrierSecret !== "") {
-            request = HttpClientRequest.setHeader(request, "x-grace-carrier-secret", carrierSecret)
-          }
           const householdId = payload.householdId?.trim() ?? ""
           if (householdId !== "") {
             request = HttpClientRequest.setHeader(request, "x-grace-household-id", householdId)

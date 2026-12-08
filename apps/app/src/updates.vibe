@@ -197,8 +197,9 @@ export function updates(plugin: GraceUpdaterPlugin | undefined) {
       if ((try machine.get()).busy !== busy) {
         try sendHost(machine, { type: "setBusy", busy })
         try publish
-        if (plugin?.setBusy !== undefined) {
-          tryPromise(() => plugin.setBusy!({ busy })) catch () => undefined
+        const setBusy = plugin?.setBusy
+        if (setBusy !== undefined) {
+          tryPromise(() => setBusy({ busy })) catch () => undefined
         }
       }
     }

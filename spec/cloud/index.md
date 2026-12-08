@@ -25,6 +25,10 @@ subscription plans, session file scopes, device reminders and attachments,
 Google mail and calendar reads, and provider-neutral mail and calendar reads.
 The configured web origin may preflight declared browser API routes. A
 preflight neither dispatches to a provider nor advances any gateway counter.
+Early gateway refusals on those methods and paths retain their status and body
+and are readable by the configured browser origin. This lets a signed-out
+browser read the refresh refusal and present sign-in. Foreign origins and
+webhook routes receive no browser CORS grant from the gateway.
 The Google sign-in callback goes to the identity service for state and code
 verification.
 
