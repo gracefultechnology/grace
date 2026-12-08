@@ -18,7 +18,7 @@ const signedInTablet = (accountId: string, leaseVersion: string) => ({
   addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
 });
 
-it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s) (spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
+it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reconnect Google (%s) (spec/app/setup.md, "A signed-in account with an inactive subscription can redeem a membership code"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
   const original = location.href;
   history.replaceState(null, "", "#account");
   const account = { id: "membership-owner", email: "member@example.test" };
@@ -68,7 +68,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
         webPermissions.push(await new Response(init?.body).json());
         return Response.json({ authorizeUrl });
       case "/api/v1/billing/limits": return Response.json(browserBillingSnapshot(grant));
-      case "/api/v1/subscriptions/plans": return Response.json({ plans: [{ key: "plus_monthly" }] });
+      case "/api/v1/subscriptions/plans": return new Response(null, { status: 503 });
       case "/api/v1/subscriptions/checkout":
         charges.push(url.pathname);
         return new Response(null, { status: 503 });
@@ -96,6 +96,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
     await act(() => userEvent.fill(page.getByRole("textbox", { name: "Sign-in code" }), "123456"));
     await act(() => userEvent.click(page.getByRole("button", { name: "Sign in", exact: true })));
     await expect.element(page.getByText(account.email, { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Subscribe", exact: true })).not.toBeInTheDocument();
     const redeem = page.getByRole("button", { name: "Redeem code" });
     await act(() => userEvent.fill(code, "FFFF-FFFF-FFFF-FFFF"));
     await act(() => userEvent.click(redeem));
@@ -183,7 +184,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
           const { data } = browserBillingSnapshot(deviceGrant);
           return body({ replayed: false, grant: data.grant, entitlement: { plan: data.plan } });
         }
-        return body(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : browserBillingSnapshot(deviceGrant));
+        return body(request.action === "plans" ? { plans: [] } : browserBillingSnapshot(deviceGrant));
       },
     },
   })));
