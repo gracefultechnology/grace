@@ -2,7 +2,7 @@
 import { stripeWebhookRoute } from "../gen/cloud.ts";
 
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
-const unforwardedHeaders = new Set(["cookie", "origin", "host", "content-length"]);
+const forwardedEnclaveHeaders = new Set(["authorization", "accept", "content-type", "idempotency-key", "x-request-id"]);
 
 export function forwardedRequest(request: Request, name: string, value: string): Request {
   const headers = new Headers(request.headers);
@@ -48,7 +48,7 @@ export async function boundedRequestBody(request: Request, fits: (bytes: number)
 export function enclaveGatewayRequest(request: Request, target: string, body: ArrayBuffer | null): Request {
   const headers = new Headers();
   for (const [name, value] of request.headers) {
-    if (!unforwardedHeaders.has(name) && !name.startsWith("cf-")) headers.set(name, value);
+    if (forwardedEnclaveHeaders.has(name.toLowerCase())) headers.set(name, value);
   }
   return new Request(target, { method: request.method, headers, body, redirect: "manual" });
 }

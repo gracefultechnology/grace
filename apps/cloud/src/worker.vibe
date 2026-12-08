@@ -393,7 +393,7 @@ function enclaveAnswer(status: number, payload: unknown, headers: Readonly<Recor
 
 function trustedEnclaveOrigin(request: Request, env: GraceCloud): string | undefined {
   const origin = request.headers.get("origin")
-  return origin !== null && (origin === env.WEB_ORIGIN || origin === env.COMPANION_ORIGIN) ? origin : undefined
+  return origin !== null && origin !== "" && (origin === env.WEB_ORIGIN || origin === env.COMPANION_ORIGIN) ? origin : undefined
 }
 
 function enclaveGatewayClaim(request: Request, url: URL, env: GraceCloud, method: string): EnclaveGatewayRequest {
