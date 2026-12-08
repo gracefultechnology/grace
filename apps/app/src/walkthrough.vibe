@@ -180,7 +180,6 @@ export service Walkthrough {
   pageObservation(): (LinkObservation | undefined)!!
   billTask(): boolean!!
   fillAnswer(): FillBy!!
-  answerFillOffer(fillBy: Exclude<FillBy, "NotAsked">): boolean!!
   notedDetails(): readonly NotedPageDetail[]!!
 }
 
@@ -2035,10 +2034,6 @@ export const walkthrough = Layer.provide(
       pageObservation: () => Ref.get(deps.lastObservation),
       billTask: () => Effect.map(deps.prep.get(), billUnderWay),
       fillAnswer: () => Effect.map(deps.prep.get(), (prep) => prep.fillBy),
-      answerFillOffer: effect (fillBy) => {
-        const prep = try deps.prep.get()
-        return (deps.prep.send({ type: "decideFill", fillBy, expectedVersion: prep.version }, sentBy("Person")) catch () => undefined) !== undefined
-      },
       notedDetails: () => Ref.get(deps.notedDetails),
     }
   }),

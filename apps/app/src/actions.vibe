@@ -334,10 +334,9 @@ effect function performWalkthroughAction(
   const guide = walkthrough.value
   const words = s.workspace.assistant.conversation.messages.findLast((message) => message.author === "HumanMessage")?.text ?? ""
   const owner = walkthroughOwner((try setup.get()).graceAccount)
-  // spec/app/billCues.md, "Only the person presses the bill page's buttons": on a bill, the approval card never opens by itself
+  // spec/app/billCues.md, "Only the person presses the bill page's buttons"
   const onBill = try guide.billTask()
   const autoStage = !hasExplicitStage && !onBill
-  // Owner decision, December 7: on a bill the person taps Continue and Submit payment themselves; Grace opens no approval card
   if (onBill && (action.kind === "stageCommitment" || action.kind === "approveCommitment")) {
     return { outcome: "OwnerRefused", detail: "On a bill the person taps the website's own buttons: point at the button with guide (emphasis instruction) and ask them to tap it." }
   }
@@ -711,7 +710,7 @@ export const agent = Layer.effect(Agent, effect {
     if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }
     const direct = try performDirectAction({ action, s, request, stamp, workspace, shelf, files, nativePage, sent })
     if (direct !== undefined) return direct
-    // spec/app/billCues.md, "Only the person presses the bill page's buttons": on a bill Grace points at every button and never presses one
+    // spec/app/billCues.md, "Only the person presses the bill page's buttons"
     const onBill = Option.isSome(walkthrough) && (try walkthrough.value.billTask())
     const refusedGuide = onBill ? undefined : refuseRoutineWalkthroughGuide(action, s, request)
     if (refusedGuide !== undefined) return refusedGuide

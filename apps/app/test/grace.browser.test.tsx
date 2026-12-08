@@ -715,7 +715,7 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
       if (command.subaction === "guide" && command.guidance !== undefined) {
         const guidance = command.guidance.kind === "show" ? { ...command.guidance, origin: site.location.origin } : command.guidance;
         const accepted = run(`(${String(pageGuidance)})(${JSON.stringify(guidance)})`).accepted === true;
-        shown.push({ guidance: command.guidance as ShownGuide | { kind: string }, accepted });
+        shown.push({ guidance: command.guidance, accepted });
         return Promise.resolve({ documentId: `doc-${at}`, frameScope: "main", result: { accepted } });
       }
       return Promise.resolve({ documentId: `doc-${at}`, frameScope: "main", result: {} });
@@ -793,7 +793,11 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
   await turn("I picked the balance.", { text: "Tap Continue.", actions: [] });
   expect(cue()).toMatchObject({ at: "Continue", text: "Tap Continue", tone: "instruction" });
   // spec/app/billCues.md, "Only the person presses the bill page's buttons"
-  await turn("Press it for me.", { text: "Only you tap Continue. Tap it when you're ready.", actions: [{ kind: "walkthroughStep", operation: "click", target: "Continue" }] });
+  const secondContinue = site.document.createElement("button");
+  secondContinue.type = "button";
+  secondContinue.textContent = "Next";
+  site.document.body.append(secondContinue);
+  await turn("Press it for me.", { text: "Only you tap Continue. Tap it when you're ready.", actions: [{ kind: "walkthroughStep", operation: "click", target: "Continue" }, { kind: "walkthroughStep", operation: "click", target: "Next" }] });
   expect(pressed).toEqual([]);
   expect(cue()).toMatchObject({ at: "Continue", text: "Tap Continue", tone: "instruction" });
 
@@ -803,7 +807,7 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
   await turn("Yes, that's right.", { text: "Tap Pay now. This sends the payment.", actions: [{ kind: "guide", target: "submit", emphasis: "confirm", title: "All done" }] });
   expect(cue()).toMatchObject({ at: "Pay now", text: "Tap Submit payment", tone: "instruction" });
   expect(shown.some(({ guidance }) => "tone" in guidance && guidance.tone === "success")).toBe(false);
-  // Owner decision, December 7: on a bill no approval card opens, even when Grace asks for one; the person taps Pay now
+  // spec/app/billCues.md, "Only the person presses the bill page's buttons"
   await Effect.runPromise(Effect.provide(script(cloud, secret, [{ said: "Submit it for me.", answer: JSON.stringify({ isQuestion: false, answers: [], text: "Only you tap Pay now. Tap it when you're ready.", actions: [{ kind: "stageCommitment", summary: "Pay Riverside Power $84.12", target: "submit", amountCents: 8412, currency: "USD", recurring: false }] }) }]), client));
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Submit it for me."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
@@ -814,7 +818,6 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
 
   await opened("confirmation", bank + "confirmation.html", { text: "Your payment is received. The confirmation number is RP-20419.", actions: [{ kind: "guide", target: "confirmation", emphasis: "confirm", title: "Confirmation number", detail: "RP-20419" }] });
   expect(toldGrace()).toContain("On a bill the person taps the website's own buttons");
-  // Only the early Sign in guide, moved to the password box, is reported back; a guide whose ring was drawn is not.
   expect(new Set(toldGrace().match(/guide was not done: [^.]*/gu))).toEqual(new Set(["guide was not done: the screen does not allow it as it is now"]));
   expect(shown.at(-1)?.guidance.kind).toBe("hide");
   expect(shown.some(({ guidance }) => "tone" in guidance && guidance.tone === "success")).toBe(false);

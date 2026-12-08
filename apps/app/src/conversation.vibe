@@ -692,6 +692,48 @@ effect function followOpenedWebsites(
   })
 }
 
+// spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
+effect function followBillPages(
+  link: CloudLink | "browser" | undefined,
+  walkthrough: Option.Option<Walkthrough.Shape>,
+  workspace: Workspaces.Shape,
+  onMoved: () => boolean!!,
+) {
+  if (link === undefined || !Option.isSome(walkthrough)) return
+  const guide = walkthrough.value
+  const seen = try Ref.make("")
+  const waiting = try Ref.make<{ readonly load: string; readonly generation: number } | undefined>(undefined)
+  try fork.scoped Stream.runForEach(workspace.changes, effect (w) => {
+    const tab = activeTab(w.browser)
+    const load = w.device.surface === "Browser" && tab.load === "Loaded" ? `${tab.id}:${tab.loadVersion}` : ""
+    const c = w.assistant.conversation
+    if (load !== "" && load !== (try Ref.getAndSet(seen, load)) && w.assistant.activity !== "NoTask" && (try guide.billTask()))
+      try Ref.set(waiting, { load, generation: c.generation })
+    const pending = try Ref.get(waiting)
+    if (pending === undefined) return
+    const moment = {
+      billUnderWay: w.assistant.activity !== "NoTask" && (try guide.billTask()), newPage: pending.load === load,
+      chatOpen: w.assistant.presentation !== "Closed", graceQuiet: (c.turn === "Ready" && !c.voice) || c.turn === "Listening", sheSpokeSince: c.generation !== pending.generation,
+    }
+    if (!moment.billUnderWay || !moment.newPage || !moment.chatOpen || moment.sheSpokeSince) return try Ref.set(waiting, undefined)
+    if (!(try Effect.orDie(Effect.try(() => pageStartsTurn(moment))))) return
+    try Ref.set(waiting, undefined)
+    try onMoved()
+  })
+}
+
+effect function unappliedAfterReplyCue(
+  cues: Option.Option<PageCues.Shape>,
+  text: string,
+  resolvedActions: readonly GraceAction[],
+  applied: Last["notDone"],
+): Last["notDone"]!! {
+  const pointed = resolvedActions.find((action) => action.kind === "guide")
+  const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed) : undefined
+  const ringed = cue?.tag === "ShowCue" && pointed !== undefined && targetNames[cue.target] === pointed.target.trim().toLowerCase()
+  return applied.filter((a) => a.outcome !== "Applied" && !(a.action.kind === "guide" && (a.outcome === "NotHerTurn" || (ringed && a.action === pointed))))
+}
+
 effect function resumeReadPlanFor(
   workspace: Workspaces.Shape,
   recovery: GuidedRecovery.Shape,
@@ -841,11 +883,8 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (unavailableSave) return
     const applied = planned ?? (try agent.apply(resolvedActions, requested))
     if (Option.isSome(walkthrough) && hasWalkthrough && (try workspace.get()).execution.phase === "NeedObservation") try walkthrough.value.observe()
-    // A guide whose target the page cue rings was shown, whatever the workspace's own guide answered.
-    const pointed = resolvedActions.find((action) => action.kind === "guide")
-    const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed) : undefined
-    const ringed = cue?.tag === "ShowCue" && pointed !== undefined && targetNames[cue.target] === pointed.target.trim().toLowerCase()
-    try Ref.set(last, { notDone: applied.filter((a) => a.outcome !== "Applied" && !(a.action.kind === "guide" && (a.outcome === "NotHerTurn" || (ringed && a.action === pointed)))), unread })
+    const notDone = try unappliedAfterReplyCue(cues, text, resolvedActions, applied)
+    try Ref.set(last, { notDone, unread })
   }
 
   function take(input: PersonTurn | SpokenTurn | typeof askedForHelp | typeof pageLoaded, source: TurnSource, by: "Person" | "Host" = "Person") {
@@ -866,28 +905,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   try followOpenedWebsites(walkthrough, workspace, (context) => take(pageLoaded, { origin: "FromPage", context }, "Host"))
 
   // spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
-  if (link !== undefined && Option.isSome(walkthrough)) {
-    const guide = walkthrough.value
-    const seen = try Ref.make("")
-    const waiting = try Ref.make<{ readonly load: string; readonly generation: number } | undefined>(undefined)
-    try fork.scoped Stream.runForEach(workspace.changes, effect (w) => {
-      const tab = activeTab(w.browser)
-      const load = w.device.surface === "Browser" && tab.load === "Loaded" ? `${tab.id}:${tab.loadVersion}` : ""
-      const c = w.assistant.conversation
-      if (load !== "" && load !== (try Ref.getAndSet(seen, load)) && w.assistant.activity !== "NoTask" && (try guide.billTask()))
-        try Ref.set(waiting, { load, generation: c.generation })
-      const pending = try Ref.get(waiting)
-      if (pending === undefined) return
-      const moment = {
-        billUnderWay: w.assistant.activity !== "NoTask" && (try guide.billTask()), newPage: pending.load === load,
-        chatOpen: w.assistant.presentation !== "Closed", graceQuiet: c.turn === "Ready" && !c.voice, sheSpokeSince: c.generation !== pending.generation,
-      }
-      if (!moment.billUnderWay || !moment.newPage || !moment.chatOpen || moment.sheSpokeSince) return try Ref.set(waiting, undefined)
-      if (!(try Effect.orDie(Effect.try(() => pageStartsTurn(moment))))) return
-      try Ref.set(waiting, undefined)
-      try take(pageLoaded, { origin: "FromPage", context: pageMoved }, "Host")
-    })
-  }
+  try followBillPages(link, walkthrough, workspace, () => take(pageLoaded, { origin: "FromPage", context: pageMoved }, "Host"))
 
   return {
     turnSource,
@@ -1004,7 +1022,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     say: effect (input) => {
       const taken = try sayOnline(workspace, input, take(input, { origin: origins[input.tag] }))
       const fillBy = input.tag === "ChooseAnswer" ? try Effect.orDie(Effect.try(() => fillAnswerOf(input.text))) : undefined
-      if (taken && fillBy !== undefined && Option.isSome(walkthrough)) try walkthrough.value.answerFillOffer(fillBy)
+      if (taken && fillBy !== undefined && Option.isSome(walkthrough)) try walkthrough.value.decidePrepFill(fillBy)
       return taken
     },
     hear: (input) => take(input, { origin: "Spoken" }, "Host"),

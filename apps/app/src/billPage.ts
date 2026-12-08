@@ -54,7 +54,7 @@ function targetOf(element: PageElement, hasPassword: boolean, submits: boolean):
 export function billTargets(observation: LinkObservation): FoundTargets {
   const elements = observation.result.elements.filter((element) => element.disabled !== true)
   const passwordForms = new Set(elements.filter(secret).map((element) => element.form?.index))
-  const submits = elements.some((element) => pressable(element) && pressed.some(([target, pattern]) => target === "SubmitPayment" && pattern.test(wordsOf(element))))
+  const submits = hasSubmitButton(elements)
   const found = new Map<BillTarget, FoundTarget>()
   for (const element of elements) {
     const target = targetOf(element, element.form != null && passwordForms.has(element.form.index), submits)
@@ -93,7 +93,19 @@ export function fillAnswerOf(answer: string): Exclude<FillBy, "NotAsked"> | unde
   return fillAnswers.get(foldApostrophes(answer).trim().replace(/\s+/gu, " ").toLowerCase())
 }
 
-/** Whether the node is one of the bill page's buttons that only the person presses: Sign in, Pay card, Continue or Submit payment. */
+function hasPasswordForm(elements: readonly PageElement[], element: PageElement): boolean {
+  return element.form != null && elements.some((item) => item.disabled !== true && secret(item) && item.form?.index === element.form?.index)
+}
+
+function hasSubmitButton(elements: readonly PageElement[]): boolean {
+  return elements.some((item) => item.disabled !== true && pressable(item) && pressed.some(([target, pattern]) => target === "SubmitPayment" && pattern.test(wordsOf(item))))
+}
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
 export function personOnlyPress(observation: LinkObservation, nodeId: string): boolean {
-  return [...billTargets(observation)].some(([target, at]) => at.nodeId === nodeId && personPresses(target))
+  const elements = observation.result.elements
+  const element = elements.find((item) => item.id === nodeId)
+  if (element === undefined) return false
+  const target = targetOf(element, hasPasswordForm(elements, element), hasSubmitButton(elements))
+  return target !== undefined && personPresses(target)
 }
