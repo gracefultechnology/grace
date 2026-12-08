@@ -7,10 +7,13 @@ import { enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.v
 import { createStoreEnclaveDbClient } from "../../src/server.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
 import { type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
+import { startProviderAdapterServer } from "../../src/providerAdapter.vibe"
 
 module node {
   import { createHash, createHmac } from "node:crypto"
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import path from "node:path"
+  import { pathToFileURL } from "node:url"
 
   export type RecordedUpstreamCall = {
     readonly method: string
@@ -318,9 +321,82 @@ module node {
       return { status: res.status, body: {} }
     }
   }
+
+  export interface E2eEmulators {
+    readonly checkbookPlaidOrigin: string
+    readonly groceryOrigin: string
+    readonly uberHealthOrigin: string
+    readonly triggerWebhook: (origin: string, payload: Readonly<Record<string, unknown>>) => Promise<Record<string, unknown>>
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {Error} */
+  export async function startE2eEmulators(testDir: string): Promise<E2eEmulators> {
+    const root = path.resolve(testDir, "../../../..")
+    const load = (rel: string) => import(pathToFileURL(path.join(root, rel)).href) as Promise<Record<string, unknown>>
+    const [cbMod, grocMod, uberMod] = await Promise.all([
+      load("emulators/checkbook-plaid.ts"),
+      load("emulators/grocery.ts"),
+      load("emulators/uber-health.ts"),
+    ])
+    type EmuHandle = { readonly origin: string; stop(): Promise<void> }
+    const mkCb = cbMod.createCheckbookPlaidEmulator as (opts: Record<string, unknown>) => Promise<EmuHandle>
+    const mkGroc = grocMod.createGroceryEmulator as (opts: Record<string, unknown>) => Promise<EmuHandle>
+    const mkUber = uberMod.createUberHealthEmulator as (opts: Record<string, unknown>) => Promise<EmuHandle>
+    const [cb, groc, uber] = await Promise.all([
+      mkCb({
+        checkbookPublishableKey: "cb-pub-e2e",
+        checkbookSecretKey: "cb-sec-e2e",
+        checkbookWebhookSecret: "cb-wh-e2e-secret",
+        plaidClientId: "plaid-cid-e2e",
+        plaidSecret: "plaid-sec-e2e",
+      }),
+      mkGroc({ instacartApiKey: "ic-key-e2e" }),
+      mkUber({ clientId: "uber-cid-e2e", clientSecret: "uber-csec-e2e" }),
+    ])
+    return {
+      checkbookPlaidOrigin: cb.origin,
+      groceryOrigin: groc.origin,
+      uberHealthOrigin: uber.origin,
+      triggerWebhook: async (origin, payload) => {
+        const res = await fetch(`${origin}/__control/send-webhook`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+        return (await res.json()) as Record<string, unknown>
+      },
+      close: async () => {
+        await Promise.all([cb.stop(), groc.stop(), uber.stop()])
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeEnclaveCallbackFetch(
+    enclaveLoopbackOrigin: string,
+    getHandler: () => ((req: Request) => Promise<Response>) | undefined,
+  ): typeof fetch {
+    return (input, init) => {
+      const targetUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (targetUrl.startsWith(enclaveLoopbackOrigin)) {
+        const handler = getHandler()
+        if (handler === undefined) return Promise.resolve(new Response("no_handler", { status: 503 }))
+        const req = input instanceof Request ? input : new Request(targetUrl, init)
+        return handler(req)
+      }
+      return globalThis.fetch(input, init)
+    }
+  }
 }
 
-import { dispatchToHandler, signedProviderEventHeaders, startFulfillmentUpstreamServer } from node
+import {
+  dispatchToHandler,
+  makeEnclaveCallbackFetch,
+  signedProviderEventHeaders,
+  startE2eEmulators,
+  startFulfillmentUpstreamServer,
+} from node
 
 const enclaveOrigin = "https://api.graceforseniors.com"
 const webOrigin = "https://app.graceforseniors.com"
@@ -744,4 +820,120 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
       try expectDeep(Array.isArray(opsList.body.operations) && (opsList.body.operations as unknown[]).length >= 3, true)
     }),
   )
+
+  it.live("executes full enclave -> providerAdapter -> emulators -> signed webhook -> enclave settlement end to end", () => effect {
+    const emus = try tryPromise(() => startE2eEmulators(import.meta.dirname))
+    const callbackLoopback = "http://127.0.0.1:19999"
+    let activeHandler: ((req: Request) => Promise<Response>) | undefined
+    const adapter = try startProviderAdapterServer({
+      config: { host: "127.0.0.1", port: 0 },
+      env: {
+        PLAID_API_KEY: "plaid-internal-key",
+        CHECKBOOK_API_KEY: "checkbook-internal-key",
+        GROCERY_API_KEY: "grocery-internal-key",
+        UBER_HEALTH_API_KEY: "uber-internal-key",
+        ENCLAVE_ORIGIN: callbackLoopback,
+        ENCLAVE_SYSTEM_SECRET: systemSecret,
+        PLAID_CLIENT_ID: "plaid-cid-e2e",
+        PLAID_SECRET: "plaid-sec-e2e",
+        PLAID_BASE_URL: emus.checkbookPlaidOrigin,
+        PLAID_TOKEN_KEY: "a".repeat(64),
+        CHECKBOOK_PUBLISHABLE_KEY: "cb-pub-e2e",
+        CHECKBOOK_SECRET_KEY: "cb-sec-e2e",
+        CHECKBOOK_BASE_URL: emus.checkbookPlaidOrigin,
+        CHECKBOOK_WEBHOOK_SECRET: "cb-wh-e2e-secret",
+        INSTACART_API_KEY: "ic-key-e2e",
+        INSTACART_BASE_URL: emus.groceryOrigin,
+        UBER_HEALTH_CLIENT_ID: "uber-cid-e2e",
+        UBER_HEALTH_CLIENT_SECRET: "uber-csec-e2e",
+        UBER_HEALTH_BASE_URL: emus.uberHealthOrigin,
+        UBER_AUTH_URL: `${emus.uberHealthOrigin}/oauth/v2/token`,
+      },
+      deps: {
+        fetchImpl: makeEnclaveCallbackFetch(callbackLoopback, () => activeHandler),
+      },
+    })
+    try Effect.ensuring(
+      effect {
+        provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+          try seedFulfillmentHousehold()
+          const handler = try buildHandler(makeEnv(adapter.url))
+          activeHandler = handler
+
+          try configureUberRides(handler)
+          try prepareAndQuoteRide(handler, "ride-e2e-1", "Clinic")
+          const liveQuote = try callHandler(handler, {
+            method: "POST",
+            path: ridesPath,
+            body: {
+              action: "requestProviderQuote",
+              id: "ride-e2e-1",
+              provider: "UberHealth",
+              pickup: { latitude: 47.6, longitude: -122.3, address: "100 Main St" },
+              dropoff: { latitude: 47.62, longitude: -122.34, address: "200 Clinic Way" },
+            },
+          })
+          try expectDeep(liveQuote.status, 200)
+          const booked = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-e2e-1" } })
+          try expectDeep(booked.status, 200)
+          const rideOp = booked.body.operation as Record<string, unknown>
+          try expectDeep(rideOp.phase, "OpAccepted")
+          const uberWh = try tryPromise(() =>
+            emus.triggerWebhook(emus.uberHealthOrigin, {
+              targetUrl: `${adapter.url}/webhooks/uber-health`,
+              requestId: rideOp.providerRef,
+              status: "completed",
+              eventId: "uber-e2e-done-1",
+            }),
+          )
+          try expectDeep(uberWh.status, 200)
+
+          try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries" } })).status, 200)
+          try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-e2e-1", kind: "Groceries", channel: "InstacartList", itemCount: 1, totalCents: 1200, totalKnown: true, restricted: false, deliveryNote: "Front" } })).status, 200)
+          const icLink = try callHandler(handler, {
+            method: "POST",
+            path: "/api/product/enclave/concierge/grocery",
+            body: { action: "createShoppingListLink", id: "g-e2e-1", title: "Milk run", items: [{ name: "Milk", quantity: 1 }] },
+          })
+          try expectDeep(icLink.status, 200)
+          try expectDeep((icLink.body.handoff as Record<string, unknown>).stopAtLink, true)
+
+          const plaidLink = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "createPlaidLinkToken" } })
+          try expectDeep(plaidLink.status, 200)
+          const plaidEx = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "exchangePlaidPublicToken", publicToken: "public-sandbox-e2e" } })
+          try expectDeep(plaidEx.status, 200)
+          const itemRef = (plaidEx.body.result as Record<string, unknown>).itemRef as string
+          const plaidSync = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "syncPlaidTransactions", itemRef } })
+          try expectDeep(plaidSync.status, 200)
+
+          try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, account: "acc_f_primary", body: { action: "configureBillPolicy", autoLimitCents: 20000, askEveryTime: false, carePlan: "Independent" } })).status, 200)
+          try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "evaluateBill", payeeRef: "power-co", amountCents: 4500, rollingAvgCents: 4500, payeeVerified: true, portalSupported: false, preferDigitalCheck: true, fundingTokenRef: "tok-e2e" } })).status, 200)
+          try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, account: "acc_f_primary", body: { action: "caregiverCoSignBill" } })).status, 200)
+          const paid = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "dispatchPayment" } })
+          try expectDeep(paid.status, 200)
+          const billOp = paid.body.operation as Record<string, unknown>
+          const cbWh = try tryPromise(() =>
+            emus.triggerWebhook(emus.checkbookPlaidOrigin, {
+              targetUrl: `${adapter.url}/webhooks/checkbook`,
+              checkId: billOp.providerRef,
+              status: "PAID",
+            }),
+          )
+          try expectDeep(cbWh.status, 200)
+
+          const listed = try callHandler(handler, { method: "GET", path: operationsPath })
+          try expectDeep(listed.status, 200)
+          const ops = listed.body.operations as Record<string, unknown>[]
+          const settledRide = ops.find((o) => o.operationId === rideOp.operationId)
+          const settledBill = ops.find((o) => o.operationId === billOp.operationId)
+          try expectDeep(settledRide?.phase, "OpCompleted")
+          try expectDeep(settledBill?.phase, "OpCompleted")
+        }
+      },
+      Effect.promise(async () => {
+        await adapter.close()
+        await emus.close()
+      }),
+    )
+  })
 })

@@ -87,11 +87,12 @@ export function redactForAuditLog(value: unknown, depth = 0): unknown {
     return value.map((item) => redactForAuditLog(item, depth + 1))
   }
   if (typeof value === "object") {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = isRedactedKey(k) ? "[REDACTED]" : redactForAuditLog(v, depth + 1)
-    }
-    return out
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+        key,
+        isRedactedKey(key) ? "[REDACTED]" : redactForAuditLog(entry, depth + 1),
+      ]),
+    )
   }
   return "[REDACTED]"
 }

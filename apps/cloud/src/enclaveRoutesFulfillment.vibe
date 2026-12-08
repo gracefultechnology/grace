@@ -82,7 +82,7 @@ import {
 
 const PROVIDER_EVENT_PREFIXES: Readonly<Record<ProviderAdapterName, readonly string[]>> = {
   Checkbook: ["check.", "payment."],
-  UberHealth: ["ride.", "trip.", "driver."],
+  UberHealth: ["ride.", "trip.", "driver.", "guests.trips."],
   LyftConcierge: ["ride.", "trip.", "driver."],
   Instacart: ["grocery.", "order.", "list."],
   GroceryMerchant: ["grocery.", "order.", "list."],

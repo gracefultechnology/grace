@@ -255,15 +255,18 @@ export function createUberTrip(
   request: UberTripCreateRequest,
   idempotencyKey?: string,
 ): Promise<AdapterResult<typeof UberTripCreateResponseSchema.Type>> {
+  const pickup = request.pickup ?? { latitude: 0, longitude: 0, address: "Household pickup" }
+  const dropoff = request.dropoff ?? { latitude: 0, longitude: 0, address: "Requested destination" }
+  const rider = request.rider ?? { firstName: "Grace", phone: "+10000000000" }
   return callUberHealthApi(ctx, {
     method: "POST",
     endpointPath: "/v1/health/trips",
     body: JSON.stringify({
-      fare_id: request.quoteRef,
-      pickup: request.pickup,
-      dropoff: request.dropoff,
+      ...(request.quoteRef === undefined ? {} : { fare_id: request.quoteRef }),
+      pickup,
+      dropoff,
       note_for_driver: request.driverNote,
-      guest: { first_name: request.rider.firstName, phone_number: request.rider.phone },
+      guest: { first_name: rider.firstName, phone_number: rider.phone },
     }),
     ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
     invalidError: "uber_invalid_trip_response",

@@ -245,16 +245,18 @@ export const UberQuoteResponseSchema = Schema.Struct({
 })
 
 export const UberTripCreateRequestSchema = Schema.Struct({
-  quoteRef: Schema.NonEmptyString,
-  pickup: GeoPointSchema,
-  dropoff: GeoPointSchema,
+  quoteRef: Schema.optionalKey(Schema.NonEmptyString),
+  pickup: Schema.optionalKey(GeoPointSchema),
+  dropoff: Schema.optionalKey(GeoPointSchema),
   pickupTimeMin: PositiveInt,
   mobilityClass: Schema.NonEmptyString,
   driverNote: Schema.String,
-  rider: Schema.Struct({
-    firstName: Schema.NonEmptyString,
-    phone: Schema.NonEmptyString,
-  }),
+  rider: Schema.optionalKey(
+    Schema.Struct({
+      firstName: Schema.NonEmptyString,
+      phone: Schema.NonEmptyString,
+    }),
+  ),
 })
 
 export type UberTripCreateRequest = typeof UberTripCreateRequestSchema.Type

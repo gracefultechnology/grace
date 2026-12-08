@@ -471,7 +471,7 @@ const RideQuoteResponseSchema = Schema.Struct({
   fareCents: Schema.Number,
   fareMaxCents: Schema.Number,
   pickupEtaMin: Schema.Number,
-  expiresAt: Schema.Number,
+  expiresAt: Schema.Union([Schema.Number, NonBlankText]),
 })
 
 const RideDriverSchema = Schema.Struct({
@@ -601,12 +601,19 @@ export function parseRideQuoteResponse(raw: unknown): FetchedRideQuote {
   if (value.fareCents < 0 || value.fareMaxCents < value.fareCents || value.pickupEtaMin < 0) {
     throw new Error("Ride quote response contained invalid fare or ETA")
   }
+  const parsedExpiresAt =
+    typeof value.expiresAt === "number"
+      ? Math.round(value.expiresAt)
+      : (() => {
+          const parsedMs = Date.parse(value.expiresAt)
+          return Number.isFinite(parsedMs) ? Math.max(1, Math.floor(parsedMs / 60_000)) : 1800
+        })()
   return {
     quoteRef: value.quoteRef,
     fareCents: Math.round(value.fareCents),
     fareMaxCents: Math.round(value.fareMaxCents),
     pickupEtaMin: Math.round(value.pickupEtaMin),
-    expiresAt: Math.round(value.expiresAt),
+    expiresAt: parsedExpiresAt,
   }
 }
 
