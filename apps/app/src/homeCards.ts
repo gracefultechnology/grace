@@ -1,4 +1,5 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"
+import { deliveryGlance } from "@repo/concierge"
 import { benefitsGlance, homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { musicGlance } from "../gen/app__music.ts";
@@ -317,26 +318,146 @@ export function buildDeliveryCard(
 ): HomeServiceCardProps {
   if (!online) return offlineServiceCard("Delivery", open);
   const helperName = primaryHelperNameOf(snapshot.circle);
-  const activeOrder = snapshot.deliveries.orders.find((o) => o.phase !== "Cancelled" && o.phase !== "Delivered" && o.phase !== "Settled");
+  const glance = deliveryGlance(snapshot.deliveries);
+  const order = glance.orderId !== ""
+    ? snapshot.deliveries.orders.find((o) => o.id === glance.orderId)
+    : undefined;
+  const meta = order ? snapshot.groceryUi.orderMetaById[order.id] : undefined;
+  const storeLabel = meta?.storeName || (order ? order.kind : "Delivery");
   const lowMeds = snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7);
-  if (activeOrder) {
-    return {
-      title: "Delivery",
-      status: activeOrder.phase === "AwaitingCoSign" ? `Waiting for ${helperName}` : `${activeOrder.kind} order placed`,
-      badge: activeOrder.phase === "AwaitingCoSign" ? "Waiting" : "Active",
-      badgeTone: activeOrder.phase === "AwaitingCoSign" ? "warn" : "ok",
-      rows: [],
-      ...open,
-    };
+
+  switch (glance.kind) {
+    case "CheckingOrderStatus":
+      return {
+        title: "Delivery",
+        status: "Checking order status…",
+        badge: "Checking",
+        badgeTone: "warn",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: "Confirming with store" }] : [],
+        ...open,
+      };
+    case "SubstitutionAlert": {
+      const sub = snapshot.deliveries.substitutions.find((s) => s.orderId === glance.orderId && s.status === "SubPending");
+      return {
+        title: "Delivery",
+        status: sub ? `Swap: ${sub.originalItem}` : "Shopper asked about a swap",
+        badge: "Action needed",
+        badgeTone: "signal",
+        rows: sub ? [{ id: sub.subId, label: `${sub.originalItem} → ${sub.replacementItem}`, detail: "Tap to approve or refund" }] : [],
+        ...open,
+      };
+    }
+    case "FinishYourOrder":
+      return {
+        title: "Delivery",
+        status: "Finish your order",
+        badge: "Tap to finish",
+        badgeTone: "signal",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: "Ready for your tap" }] : [],
+        ...open,
+      };
+    case "ProblemWithOrder":
+      return {
+        title: "Delivery",
+        status: order?.phase === "Failed" ? "Order didn’t go through" : "Problem with your order",
+        badge: "Needs help",
+        badgeTone: "warn",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: "Tap to review" }] : [],
+        ...open,
+      };
+    case "DidItCome":
+      return {
+        title: "Delivery",
+        status: "Did your order come?",
+        badge: "Check in",
+        badgeTone: "warn",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: "Tap to let Grace know" }] : [],
+        ...open,
+      };
+    case "WaitingForCaregiver":
+      return {
+        title: "Delivery",
+        status: `Waiting for ${helperName}`,
+        badge: "Waiting",
+        badgeTone: "warn",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: `Asked ${helperName} to OK it` }] : [],
+        ...open,
+      };
+    case "CaregiverSaidNo":
+      return {
+        title: "Delivery",
+        status: `${helperName} said not now`,
+        badge: "Not placed",
+        badgeTone: "info",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: "Cart saved for review" }] : [],
+        ...open,
+      };
+    case "Arriving":
+      return {
+        title: "Delivery",
+        status: order && order.courierEtaMin > 0 ? `Arriving in ${String(order.courierEtaMin)} min` : "On the way",
+        badge: "On the way",
+        badgeTone: "ok",
+        rows: order
+          ? [{ id: order.id, label: storeLabel, detail: meta?.courierName ? `Courier: ${meta.courierName}` : "Out for delivery" }]
+          : [],
+        ...open,
+      };
+    case "PreparingOrder":
+      return {
+        title: "Delivery",
+        status: order?.phase === "Shopping" ? "Shopper is picking items" : order?.phase === "StoreAccepted" ? "Store accepted order" : `${order?.kind ?? "Delivery"} order placed`,
+        badge: order?.phase === "Shopping" ? "Shopping" : "Active",
+        badgeTone: "ok",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: order.courierEtaMin > 0 ? `Est. ${String(order.courierEtaMin)} min` : "Preparing your order" }] : [],
+        ...open,
+      };
+    case "CameToday":
+      return {
+        title: "Delivery",
+        status: "Delivered today",
+        badge: "Delivered",
+        badgeTone: "ok",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: "Tap to view receipt or reorder" }] : [],
+        ...open,
+      };
+    case "ReadyToCheckOut":
+      return {
+        title: "Delivery",
+        status: "Cart ready to review",
+        badge: "Ready",
+        badgeTone: "info",
+        rows: order ? [{ id: order.id, label: storeLabel, detail: `${String(order.itemCount)} item${order.itemCount === 1 ? "" : "s"}` }] : [],
+        ...open,
+      };
+    case "RestockDue":
+      return {
+        title: "Delivery",
+        status: `${String(glance.dueCount)} usual${glance.dueCount === 1 ? "" : "s"} due to restock`,
+        badge: "Restock",
+        badgeTone: "info",
+        rows: [],
+        ...open,
+      };
+    case "DeliveryNotSetUp":
+      return {
+        title: "Delivery",
+        status: lowMeds.length > 0 ? `${lowMeds[0].name} running low` : "Not set up",
+        badge: lowMeds.length > 0 ? "Refill" : undefined,
+        badgeTone: "warn",
+        rows: [],
+        ...open,
+      };
+    case "NothingOnTheWay":
+      return {
+        title: "Delivery",
+        status: lowMeds.length > 0 ? `${lowMeds[0].name} running low` : "Groceries & refills",
+        badge: lowMeds.length > 0 ? "Refill" : undefined,
+        badgeTone: "warn",
+        rows: [],
+        ...open,
+      };
   }
-  return {
-    title: "Delivery",
-    status: lowMeds.length > 0 ? `${lowMeds[0].name} running low` : "Groceries & refills",
-    badge: lowMeds.length > 0 ? "Refill" : undefined,
-    badgeTone: "warn",
-    rows: [],
-    ...open,
-  };
 }
 
 export function buildServicesCard(

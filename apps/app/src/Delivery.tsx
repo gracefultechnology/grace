@@ -1,51 +1,22 @@
-// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
-import type { Fulfilment, OrderPhase } from "@repo/concierge";
-import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SegmentedControl, SignalBadge } from "@repo/ui";
-import { Car, Check, Minus, Pill, Plus, ShoppingBag, ShoppingBasket } from "lucide-react";
+// spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
+import type { DeliveryKind, Fulfilment, StorePriority } from "@repo/concierge";
+import { Alert, AppWindow, Button, EmptyState, PageHeading, PageText, Panel, SegmentedControl, SignalBadge } from "@repo/ui";
+import { ArrowRight, Car, Check, Pill, ShoppingBasket, Sparkles, Store } from "lucide-react";
 import { useState } from "react";
+import {
+  type GroceryCatalogProduct,
+  cartItemCount,
+  cartSubtotalCents,
+  formatMoneyCents,
+} from "./care/groceryTypes.ts";
+import { CartCheckoutReview } from "./delivery/CartCheckoutReview.tsx";
+import { GroceryCatalogView } from "./delivery/GroceryCatalogView.tsx";
+import { ItemCustomizationSheet } from "./delivery/ItemCustomizationSheet.tsx";
+import { LiveOrderTracker } from "./delivery/LiveOrderTracker.tsx";
+import { OrderHistoryView } from "./delivery/OrderHistoryView.tsx";
+import { StorePickerSheet } from "./delivery/StorePickerSheet.tsx";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { type Covered, useCareSurface } from "./useApp.ts";
-
-type GroceryItem = {
-  readonly id: string;
-  readonly name: string;
-  readonly priceCents: number;
-};
-
-const usualItems: readonly GroceryItem[] = [
-  { id: "milk", name: "2% Milk (half gallon)", priceCents: 350 },
-  { id: "bread", name: "Whole wheat bread", priceCents: 420 },
-  { id: "bananas", name: "Bananas (bunch)", priceCents: 210 },
-  { id: "oatmeal", name: "Rolled oats", priceCents: 480 },
-  { id: "eggs", name: "Large eggs (dozen)", priceCents: 450 },
-  { id: "soup", name: "Chicken noodle soup (2 cans)", priceCents: 520 },
-];
-
-function money(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
-}
-
-function orderBadge(phase: OrderPhase, helperName: string): { readonly label: string; readonly tone: "ok" | "info" | "warn" | "neutral" } {
-  switch (phase) {
-    case "AwaitingCoSign":
-      return { label: `Waiting for ${helperName}`, tone: "warn" };
-    case "Placed":
-    case "OnTheWay":
-      return { label: "Placed", tone: "ok" };
-    case "Delivered":
-    case "Settled":
-      return { label: "Delivered", tone: "ok" };
-    case "Unobserved":
-      return { label: "Did it come?", tone: "warn" };
-    case "Problem":
-      return { label: "Problem noted", tone: "warn" };
-    case "Cancelled":
-      return { label: "Cancelled", tone: "neutral" };
-    case "Reviewing":
-    case "AtCheckout":
-      return { label: "In progress", tone: "info" };
-  }
-}
 
 function MedicineRefillsSection({ online }: { online: boolean }) {
   const { snapshot, run, send } = useCareSurface();
@@ -133,36 +104,255 @@ function MedicineRefillsSection({ online }: { online: boolean }) {
   );
 }
 
-export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void }) {
+type DeliveryTab = "groceries" | "meals" | "refills";
+type ShoppingView = "shop" | "review" | "history";
+
+function GroceryShoppingBody({
+  activeKind,
+  view,
+  onChangeView,
+  onOpenStoreSheet,
+  onCustomizeProduct,
+}: {
+  readonly activeKind: DeliveryKind;
+  readonly view: ShoppingView;
+  readonly onChangeView: (view: ShoppingView) => void;
+  readonly onOpenStoreSheet: () => void;
+  readonly onCustomizeProduct: (product: GroceryCatalogProduct) => void;
+}) {
   const { snapshot, run, online, helperName } = useCareSurface();
-  const [tab, setTab] = useState<"groceries" | "refills">("groceries");
-  const [customItems, setCustomItems] = useState<readonly GroceryItem[]>([]);
-  const [newItemName, setNewItemName] = useState("");
-  const [quantities, setQuantities] = useState<Readonly<Record<string, number>>>({ milk: 1, bread: 1, bananas: 1 });
-  const [cancelOrderId, setCancelOrderId] = useState<string | null>(null);
+  const { deliveries, groceryUi } = snapshot;
+  const count = cartItemCount(groceryUi.cartItems);
+  const subtotalCents = cartSubtotalCents(groceryUi.cartItems);
+  const selectedStore = groceryUi.stores.find((s) => s.storeId === groceryUi.selectedStoreId);
 
-  const allItems = [...usualItems, ...customItems];
-  const selectedItems = allItems.filter((item) => (quantities[item.id] ?? 0) > 0);
-  const itemCount = selectedItems.reduce((sum, item) => sum + (quantities[item.id] ?? 0), 0);
-  const totalCents = selectedItems.reduce((sum, item) => sum + item.priceCents * (quantities[item.id] ?? 0), 0);
-  const overCap = totalCents > snapshot.deliveries.spendCapCents || snapshot.deliveries.askEveryTime;
+  const trackerElement = (
+    <LiveOrderTracker
+      deliveries={deliveries}
+      orderMetaById={groceryUi.orderMetaById}
+      helperName={helperName}
+      online={online}
+      onCheckStatus={(id) => void run((care) => care.reconcileGroceryOrder(id))}
+      onResolveSubstitution={(orderId, subId, resolution) =>
+        void run((care) => care.resolveGrocerySubstitution(orderId, subId, resolution))
+      }
+      onAnswerDidItCome={(id, answer) => void run((care) => care.answerGroceryDidItCome(id, answer))}
+      onReportIssue={(id, missing, note) => void run((care) => care.reportGroceryOrderIssue(id, missing, note))}
+      onSettleProblem={(id) => void run((care) => care.settleGroceryProblem(id))}
+      onCancelOrder={(id) => void run((care) => care.cancelGroceryOrder(id))}
+      onReorder={(id) => {
+        void run((care) => care.triggerGroceryReorder(id));
+        onChangeView("review");
+      }}
+    />
+  );
 
-  const adjust = (id: string, delta: number) => {
-    setQuantities((prev) => ({ ...prev, [id]: Math.max(0, (prev[id] ?? 0) + delta) }));
+  return (
+    <>
+      <Panel variant="white" className="flex flex-wrap items-center justify-between gap-3 p-4 shadow-tile">
+        <div className="flex items-center gap-3">
+          <Store size={24} aria-hidden className="text-primary" />
+          <div>
+            <div className="text-body-lg font-bold text-foreground">
+              {groceryUi.selectedStoreName || "Choose a store"}
+            </div>
+            <div className="text-body text-muted-foreground">
+              {selectedStore
+                ? `${String(selectedStore.etaMin)}–${String(selectedStore.etaMax)} min · ${formatMoneyCents(selectedStore.deliveryFeeCents)} delivery · ${groceryUi.fulfillmentMode}`
+                : groceryUi.deliveryPreferences.deliveryAddress || "Browse deliverable stores nearby"}
+            </div>
+          </div>
+        </div>
+        <Button variant="tinted" size="compact" disabled={!online} onClick={onOpenStoreSheet}>
+          <Sparkles size={18} aria-hidden />
+          Compare stores
+        </Button>
+      </Panel>
+
+      {groceryUi.recommendation?.explanation && view === "shop" ? (
+        <Panel variant="white" className="flex flex-wrap items-center justify-between gap-2 bg-lavender-soft p-4">
+          <div className="flex items-center gap-2 text-body font-semibold text-primary">
+            <Sparkles size={18} aria-hidden />
+            <span>{groceryUi.recommendation.explanation}</span>
+          </div>
+        </Panel>
+      ) : null}
+
+      <SegmentedControl
+        aria-label="Grocery views"
+        className="w-full max-w-[640px]"
+        options={[
+          { value: "shop", label: "Browse & Search" },
+          { value: "review", label: count > 0 ? `Review cart (${String(count)})` : "Review cart" },
+          { value: "history", label: "Orders & Plans" },
+        ]}
+        value={view}
+        onValueChange={(next) => {
+          if (next === "shop" || next === "review" || next === "history") onChangeView(next);
+        }}
+      />
+
+      {view === "shop" ? (
+        <>
+          {trackerElement}
+          <GroceryCatalogView
+            categories={groceryUi.catalogCategories}
+            searchQuery={groceryUi.searchQuery}
+            searchResults={groceryUi.searchResults}
+            stapleNames={deliveries.staples.map((s) => s.name)}
+            cartItems={groceryUi.cartItems}
+            online={online}
+            onSearch={(q) => void run((care) => care.searchGroceryProducts(q))}
+            onAddProduct={(product) =>
+              void run((care) =>
+                care.updateGroceryCart([
+                  { op: "add", productId: product.productId, name: product.name, quantity: 1, unitPriceCents: product.priceCents, isAlcoholic: product.isAlcoholic, isWeighted: product.isWeighted },
+                ]),
+              )
+            }
+            onAdjustQty={(productId, nextQty) =>
+              void run((care) => care.updateGroceryCart([{ op: "setQty", productId, quantity: nextQty }]))
+            }
+            onCustomizeProduct={onCustomizeProduct}
+            onReloadStores={() =>
+              void run((care) => care.loadGroceryStores({ storeType: activeKind === "Meals" ? "restaurant" : "grocery", open: true }))
+            }
+          />
+          {count > 0 ? (
+            <Panel className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-body-lg font-bold text-foreground">
+                  {count} item{count === 1 ? "" : "s"} · Est. {formatMoneyCents(subtotalCents)}
+                </div>
+                <PageText tone="secondary">
+                  Review exact taxes, fees, delivery window, and payment before placing.
+                </PageText>
+              </div>
+              <Button
+                variant="prominent"
+                size="pill"
+                disabled={!online}
+                onClick={() => {
+                  onChangeView("review");
+                  void run((care) => care.fetchGroceryQuote());
+                }}
+              >
+                Review &amp; quote
+                <ArrowRight size={20} aria-hidden />
+              </Button>
+            </Panel>
+          ) : null}
+        </>
+      ) : view === "review" ? (
+        count === 0 ? (
+          <EmptyState title="Your cart is empty">
+            <PageText tone="secondary">
+              Add items from the store catalog or reorder a past delivery to get an itemized quote.
+            </PageText>
+            <Button variant="prominent" size="pill" onClick={() => onChangeView("shop")}>
+              Browse store items
+            </Button>
+          </EmptyState>
+        ) : (
+          <CartCheckoutReview
+            deliveries={deliveries}
+            groceryUi={groceryUi}
+            online={online}
+            helperName={helperName}
+            onSetFulfillment={(mode) => void run((care) => care.setGroceryFulfillment(mode))}
+            onSetDropoff={(opts) => void run((care) => care.setGroceryDropoff(opts))}
+            onSetWindow={(slotId) => void run((care) => care.setGroceryWindow(slotId))}
+            onSetTipAndPromo={(opts) => void run((care) => care.setGroceryTipAndPromo(opts))}
+            onSetPaymentMethod={(pmId) => void run((care) => care.setGroceryPaymentMethod(pmId))}
+            onSetSubstitutionPolicy={(policy) => void run((care) => care.setGrocerySubstitutionPolicy(policy))}
+            onToggleStandingOrder={(enabled) =>
+              void run((care) =>
+                care.configureGroceryStandingOrder({
+                  planId: `plan-${activeKind.toLowerCase()}-weekly`,
+                  kind: activeKind,
+                  storeId: groceryUi.selectedStoreId || "store-safeway-1",
+                  cadenceDays: 7,
+                  preferredWindowStartMin: 600,
+                  planEnabled: enabled,
+                }),
+              )
+            }
+            onFetchQuote={() => void run((care) => care.fetchGroceryQuote())}
+            onPlaceOrder={(orderId) => {
+              void run((care) => care.submitMealMeOrder(orderId));
+              onChangeView("shop");
+            }}
+            onRequestCoSign={(orderId) => {
+              void run((care) => care.requestGroceryCoSign(orderId));
+              onChangeView("shop");
+            }}
+          />
+        )
+      ) : (
+        <div className="flex flex-col gap-5">
+          {trackerElement}
+          <OrderHistoryView
+            deliveries={deliveries}
+            orderMetaById={groceryUi.orderMetaById}
+            onReorder={(id) => {
+              void run((care) => care.triggerGroceryReorder(id));
+              onChangeView("review");
+            }}
+            onTogglePlan={(plan, enabled) =>
+              void run((care) =>
+                care.configureGroceryStandingOrder({
+                  planId: plan.planId,
+                  kind: plan.kind,
+                  storeId: plan.storeId,
+                  cadenceDays: plan.cadenceDays,
+                  preferredWindowStartMin: plan.preferredWindowStartMin,
+                  planEnabled: enabled,
+                }),
+              )
+            }
+            onTriggerPlanDraft={(planId) => {
+              void run((care) => care.triggerGroceryStandingOrder(planId));
+              onChangeView("review");
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void }) {
+  const { snapshot, run, online } = useCareSurface();
+  const [tab, setTab] = useState<DeliveryTab>(() => (snapshot.groceryUi.activeKind === "Meals" ? "meals" : "groceries"));
+  const [view, setView] = useState<ShoppingView>("shop");
+  const [storeSheetOpen, setStoreSheetOpen] = useState(false);
+  const [rankPriority, setRankPriority] = useState<StorePriority>("BestOverall");
+  const [customizingProduct, setCustomizingProduct] = useState<GroceryCatalogProduct | null>(null);
+
+  const { deliveries, groceryUi } = snapshot;
+  const activeKind: DeliveryKind = tab === "meals" ? "Meals" : "Groceries";
+  const isKindSetUp = deliveries.storesSetUp.includes(activeKind);
+
+  const compareItemsMap = (): Readonly<Record<string, number>> => {
+    if (groceryUi.cartItems.length > 0) {
+      return Object.fromEntries(groceryUi.cartItems.map((item) => [item.name, item.quantity]));
+    }
+    if (deliveries.staples.length > 0) {
+      return Object.fromEntries(deliveries.staples.map((s) => [s.name, 1]));
+    }
+    return { "2% Milk": 1, "Bananas": 1, "Eggs": 1 };
   };
 
-  const addCustomItem = () => {
-    const clean = newItemName.trim();
-    if (clean === "") return;
-    const existing = allItems.find((item) => item.name.toLowerCase() === clean.toLowerCase());
-    if (existing) {
-      adjust(existing.id, 1);
-    } else {
-      const id = `custom-${customItems.length + 1}`;
-      setCustomItems((prev) => [...prev, { id, name: clean, priceCents: 400 }]);
-      setQuantities((prev) => ({ ...prev, [id]: 1 }));
+  const handleTabChange = (next: string) => {
+    if (next !== "groceries" && next !== "meals" && next !== "refills") return;
+    setTab(next);
+    if (next === "groceries") {
+      setView("shop");
+      void run((care) => care.setGroceryKind("Groceries"));
+    } else if (next === "meals") {
+      setView("shop");
+      void run((care) => care.setGroceryKind("Meals"));
     }
-    setNewItemName("");
   };
 
   return (
@@ -180,167 +370,111 @@ export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void 
 
         <SegmentedControl
           aria-label="Delivery sections"
-          className="w-full max-w-[480px]"
+          className="w-full max-w-[600px]"
           options={[
             { value: "groceries", label: "Groceries" },
+            { value: "meals", label: "Meals" },
             { value: "refills", label: "Medicine refills" },
           ]}
           value={tab}
-          onValueChange={(next) => {
-            if (next === "groceries" || next === "refills") setTab(next);
-          }}
+          onValueChange={handleTabChange}
         />
 
-        {tab === "groceries" ? (
-          <>
-            <section aria-label="On your list" className="flex flex-col gap-3">
-              <PageHeading level="title">On your list</PageHeading>
-              <Panel className="flex flex-wrap items-end gap-3">
-                <div className="flex min-w-[240px] flex-1 flex-col gap-1.5">
-                  <label htmlFor="delivery-add-item" className="text-body font-bold text-foreground">
-                    Add something else
-                  </label>
-                  <Input
-                    id="delivery-add-item"
-                    placeholder="For example: apples or herbal tea"
-                    value={newItemName}
-                    onChange={(event) => setNewItemName(event.currentTarget.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") addCustomItem();
-                    }}
-                  />
-                </div>
-                <Button variant="tinted" size="pill" disabled={newItemName.trim() === ""} onClick={addCustomItem}>
-                  <Plus size={22} aria-hidden />
-                  Add item
-                </Button>
-              </Panel>
-
-              <div className="flex flex-col gap-2.5">
-                {allItems.map((item) => {
-                  const qty = quantities[item.id] ?? 0;
-                  return (
-                    <ListRow
-                      key={item.id}
-                      leading={<ShoppingBag size={22} strokeWidth={2} className="text-primary" aria-hidden />}
-                      title={item.name}
-                      subtitle={money(item.priceCents)}
-                      trailing={
-                        <div className="flex items-center gap-2">
-                          <Button variant="tinted" size="compact-icon" aria-label={`Remove ${item.name}`} disabled={qty === 0} onClick={() => adjust(item.id, -1)}>
-                            <Minus size={18} aria-hidden />
-                          </Button>
-                          <span className="min-w-7 text-center text-body-lg font-bold tabular-nums">{qty}</span>
-                          <Button variant="tinted" size="compact-icon" aria-label={`Add ${item.name}`} onClick={() => adjust(item.id, 1)}>
-                            <Plus size={18} aria-hidden />
-                          </Button>
-                        </div>
-                      }
-                    />
-                  );
-                })}
-              </div>
-
-              <Panel className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <div className="text-body-lg font-bold text-foreground">
-                    {itemCount} item{itemCount === 1 ? "" : "s"} · {money(totalCents)}
-                  </div>
-                  <PageText tone="secondary">
-                    {overCap ? `Over your automatic limit — ${helperName} will OK it first.` : "Delivered to your front door."}
-                  </PageText>
-                </div>
-                <Button
-                  variant="prominent"
-                  size="pill"
-                  disabled={!online || itemCount === 0}
-                  onClick={() =>
-                    void run((care) =>
-                      care.buildAndSubmitGroceryOrder({
-                        id: `order-${snapshot.deliveries.orders.length + 1}`,
-                        kind: "Groceries",
-                        channel: "KrogerCart",
-                        itemCount,
-                        totalCents,
-                        askCaregiver: overCap,
-                        itemSkus: selectedItems.map((item) => item.name),
-                      }),
-                    )
-                  }
-                >
-                  <Check size={22} aria-hidden />
-                  {overCap ? `Ask ${helperName} to OK it` : "Check out"}
-                </Button>
-              </Panel>
-            </section>
-
-            {snapshot.deliveries.orders.length > 0 ? (
-              <section aria-label="Orders" className="flex flex-col gap-3">
-                <PageHeading level="title">Your orders</PageHeading>
-                <div className="flex flex-col gap-3">
-                  {snapshot.deliveries.orders.map((order) => {
-                    const badge = orderBadge(order.phase, helperName);
-                    return (
-                      <Panel key={order.id} variant="white" className="flex flex-col gap-3 p-5 shadow-tile">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-body-lg font-bold text-foreground">
-                            {order.kind} · {order.itemCount} items · {money(order.totalCents)}
-                          </div>
-                          <SignalBadge tone={badge.tone} size="sm">{badge.label}</SignalBadge>
-                        </div>
-                        {order.phase === "Unobserved" ? (
-                          <div className="flex flex-wrap gap-2.5">
-                            <Button variant="tinted" size="pill" onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "AllCame"))}>
-                              Yes, it came
-                            </Button>
-                            <Button variant="tinted" size="pill" onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "SomeMissing"))}>
-                              Something missing
-                            </Button>
-                            <Button variant="tinted-warn" size="pill" onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "NoneCame"))}>
-                              Didn’t come
-                            </Button>
-                          </div>
-                        ) : order.phase !== "Delivered" && order.phase !== "Settled" && order.phase !== "Cancelled" ? (
-                          <div>
-                            <Button variant="tinted-warn" size="pill" onClick={() => setCancelOrderId(order.id)}>
-                              Cancel order
-                            </Button>
-                          </div>
-                        ) : null}
-                      </Panel>
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null}
-          </>
-        ) : (
+        {tab === "refills" ? (
           <MedicineRefillsSection online={online} />
-        )}
-
-        <Dialog open={cancelOrderId !== null} onOpenChange={(open) => { if (!open) setCancelOrderId(null); }}>
-          <DialogContent className="gap-4">
-            <DialogTitle>Cancel this order?</DialogTitle>
+        ) : !isKindSetUp ? (
+          <EmptyState title={activeKind === "Meals" ? "Meal delivery isn’t set up yet" : "Grocery delivery isn’t set up yet"}>
             <PageText tone="secondary">
-              We’ll cancel this delivery order if it hasn’t left the store yet.
+              Connect nearby deliverable stores to browse real prices, compare stores, and check out with your own tap.
             </PageText>
-            <DialogActions>
-              <Button
-                variant="tinted-warn"
-                size="pill"
-                onClick={() => {
-                  if (cancelOrderId) void run((care) => care.cancelGroceryOrder(cancelOrderId));
-                  setCancelOrderId(null);
-                }}
-              >
-                Cancel order
-              </Button>
-              <Button variant="tinted" size="pill" onClick={() => setCancelOrderId(null)}>
-                Keep order
-              </Button>
-            </DialogActions>
-          </DialogContent>
-        </Dialog>
+            <Button
+              variant="prominent"
+              size="pill"
+              disabled={!online}
+              onClick={() =>
+                void run((care) => care.setUpGroceryStore(activeKind))
+                  .then(() => run((care) => care.loadGroceryStores({ storeType: activeKind === "Meals" ? "restaurant" : "grocery", open: true })))
+              }
+            >
+              Set up {activeKind === "Meals" ? "meal" : "grocery"} delivery
+            </Button>
+          </EmptyState>
+        ) : (
+          <>
+            <GroceryShoppingBody
+              activeKind={activeKind}
+              view={view}
+              onChangeView={setView}
+              onOpenStoreSheet={() => {
+                setStoreSheetOpen(true);
+                if (groceryUi.stores.length === 0) {
+                  void run((care) => care.loadGroceryStores({ storeType: activeKind === "Meals" ? "restaurant" : "grocery", open: true }));
+                }
+              }}
+              onCustomizeProduct={setCustomizingProduct}
+            />
+
+            <StorePickerSheet
+              open={storeSheetOpen}
+              onOpenChange={setStoreSheetOpen}
+              stores={groceryUi.stores}
+              selectedStoreId={groceryUi.selectedStoreId}
+              favoriteStoreIds={groceryUi.favoriteStoreIds}
+              recommendation={groceryUi.recommendation}
+              priority={rankPriority}
+              online={online}
+              canCompare={true}
+              onChangePriority={setRankPriority}
+              onCompareStores={(priority) =>
+                void run((care) =>
+                  care.recommendGroceryStores({
+                    items: compareItemsMap(),
+                    storeType: activeKind === "Meals" ? "restaurant" : "grocery",
+                    priority,
+                  }),
+                )
+              }
+              onSelectStore={(storeId, storeName, menuId) =>
+                void run((care) => care.selectGroceryStore(storeId, storeName, menuId))
+              }
+              onToggleFavorite={(storeId) => void run((care) => care.toggleFavoriteGroceryStore(storeId))}
+            />
+
+            <ItemCustomizationSheet
+              product={customizingProduct}
+              cartItem={customizingProduct ? groceryUi.cartItems.find((i) => i.productId === customizingProduct.productId) : undefined}
+              onClose={() => setCustomizingProduct(null)}
+              onSave={({ product, selectedOptions, notes, substitutionRule, backupItemName }) => {
+                const exists = groceryUi.cartItems.some((i) => i.productId === product.productId);
+                void run((care) =>
+                  care.updateGroceryCart(
+                    exists
+                      ? [
+                          { op: "setOptions", productId: product.productId, selectedOptions },
+                          { op: "setNote", productId: product.productId, notes },
+                          { op: "setSubstitution", productId: product.productId, substitutionRule, backupItemName },
+                        ]
+                      : [
+                          {
+                            op: "add",
+                            productId: product.productId,
+                            name: product.name,
+                            quantity: 1,
+                            unitPriceCents: product.priceCents,
+                            isAlcoholic: product.isAlcoholic,
+                            isWeighted: product.isWeighted,
+                            selectedOptions,
+                            notes,
+                            substitutionRule,
+                            backupItemName,
+                          },
+                        ],
+                  ),
+                );
+              }}
+            />
+          </>
+        )}
       </div>
     </AppWindow>
   );

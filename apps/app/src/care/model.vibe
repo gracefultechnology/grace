@@ -6,6 +6,7 @@ import type { Music } from "../../gen/app__music.effect.vibe"
 import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
 import type { Videos } from "../../gen/app__videos.effect.vibe"
 import type { TabletReminder } from "./reminders.ts"
+import type { GroceryWorkspace } from "./groceryTypes.ts"
 
 export type LiveKitConnection = {
   readonly url: string
@@ -41,6 +42,7 @@ export type CarePlatformSnapshot = {
   readonly rides: Rides
   readonly rideDraft: RideBookingDraft | null
   readonly deliveries: Deliveries
+  readonly groceryUi: GroceryWorkspace
   readonly medicines: Medicines
   readonly services: Services
   readonly reminders: readonly TabletReminder[]

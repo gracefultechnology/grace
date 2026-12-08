@@ -44,6 +44,78 @@ const careActions = [
     recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
     tellFamily: Schema.optionalKey(Schema.Boolean),
   }),
+  action("recommendGroceryStores", {
+    items: Schema.NonEmptyArray(Words),
+    requestedStoreName: Schema.optionalKey(Words),
+    storeType: Schema.optionalKey(Schema.Literals(["grocery", "restaurant"])),
+    priority: Schema.optionalKey(Schema.Literals(["BestOverall", "LowestCost", "Fastest", "BestMatch"])),
+    dietaryTags: Schema.optionalKey(Schema.Array(Words)),
+  }),
+  action("searchGroceries", {
+    query: Words,
+    storeName: Schema.optionalKey(Words),
+  }),
+  action("updateGroceryCart", {
+    op: Schema.Literals(["add", "remove", "setQty", "swap", "setNote", "setSubstitution"]),
+    item: Words,
+    quantity: Schema.optionalKey(Schema.Int),
+    replacement: Schema.optionalKey(Words),
+    notes: Schema.optionalKey(Words),
+    substitutionRule: Schema.optionalKey(Schema.Literals(["Default", "PickSimilar", "AskMeFirst", "AskCaregiver", "SkipAndRefund"])),
+    backupItem: Schema.optionalKey(Words),
+  }),
+  action("setGroceryFulfilment", {
+    mode: Schema.Literals(["Delivery", "Pickup"]),
+  }),
+  action("setGroceryWindow", {
+    scheduledSlotId: Schema.optionalKey(Words),
+    asap: Schema.optionalKey(Schema.Boolean),
+  }),
+  action("setGroceryTipAndPromo", {
+    tipCents: Schema.optionalKey(Schema.Int),
+    tipPreset: Schema.optionalKey(Schema.Literals(["0", "10", "15", "20", "custom"])),
+    promoCode: Schema.optionalKey(Words),
+  }),
+  action("setGrocerySubstitutionPolicy", {
+    policy: Schema.Literals(["PickSimilar", "AskMeFirst", "AskCaregiver", "SkipAndRefund"]),
+  }),
+  action("fetchGroceryQuote", {}),
+  action("triggerGroceryReorder", {
+    orderId: Schema.optionalKey(Words),
+  }),
+  action("checkGroceryOrderStatus", {
+    orderId: Schema.optionalKey(Words),
+  }),
+  action("reportGroceryIssue", {
+    orderId: Words,
+    missingItems: Schema.Int,
+    note: Schema.optionalKey(Words),
+  }),
+  action("configureGroceryStandingOrder", {
+    planId: Words,
+    deliveryKind: Schema.optionalKey(Schema.Literals(["Groceries", "Meals"])),
+    storeId: Schema.optionalKey(Words),
+    cadenceDays: Schema.Int,
+    preferredWindowStartMin: Schema.optionalKey(Schema.Int),
+    enabled: Schema.Boolean,
+  }),
+  action("placeGroceryOrder", {
+    orderId: Words,
+    rev: Schema.Int,
+    expectedQuoteHash: Words,
+  }),
+  action("requestGroceryCoSign", {
+    orderId: Words,
+  }),
+  action("resolveGrocerySubstitution", {
+    orderId: Words,
+    subId: Words,
+    resolution: Schema.Literals(["SubApproved", "SubPickedBackup", "SubRefunded"]),
+    replacementProductId: Schema.optionalKey(Words),
+  }),
+  action("cancelGroceryOrder", {
+    orderId: Words,
+  }),
 ] as const
 
 export type CareAction = (typeof careActions)[number]["Type"]
@@ -55,6 +127,10 @@ export const tapOnlyCareActions = [
   "reportHomeHazard",
   "askSusanForHelp",
   "askFamilyForHelp",
+  "placeGroceryOrder",
+  "requestGroceryCoSign",
+  "resolveGrocerySubstitution",
+  "cancelGroceryOrder",
 ] as const satisfies readonly CareAction["kind"][]
 
 export const Action = Schema.Union([
@@ -166,7 +242,15 @@ const normal: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
   ["volume", whole],
   ["brightness", whole],
   ["amountCents", whole],
+  ["quantity", whole],
+  ["tipCents", whole],
+  ["missingItems", whole],
+  ["cadenceDays", whole],
+  ["preferredWindowStartMin", whole],
+  ["rev", whole],
   ["recurring", flag],
+  ["asap", flag],
+  ["enabled", flag],
   ["time", padded],
   ["until", padded],
 ])

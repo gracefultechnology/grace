@@ -1310,8 +1310,8 @@ describe("Grace story-driven QA coverage", () => {
             enclaveRoutes.add(`${(entry[1] ?? "").toUpperCase()} ${entry[2] ?? ""}`)
           }
           const drifted = APP_ENCLAVE_ENDPOINTS.filter((ep) => !enclaveRoutes.has(`${ep.method} ${ep.path}`))
-          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 35)
-          assert.equal(enclaveRoutes.size, 59)
+          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 39)
+          assert.equal(enclaveRoutes.size, 64)
           assert.deepStrictEqual(drifted, [])
         })
       }

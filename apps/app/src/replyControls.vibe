@@ -1,4 +1,5 @@
 // spec/app/workspace.md, "Story: Open an available control from Grace's reply"
+import { mayCancelOrderBeforeCutoff, needsCoSign } from "@repo/concierge"
 import { caregiverCallButtonLabel } from "@repo/platform"
 import { personOf } from "@repo/shared"
 import { sentBy } from "./actors.auth.vibe"
@@ -17,6 +18,7 @@ import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { withhold } from "./private.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
+import { type GroceryCartDiffOp, formatMoneyCents } from "./care/groceryTypes.ts"
 import { FileLibrary } from "./fileLibrary.vibe"
 import { buildWalkthroughReview, Walkthrough } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
@@ -104,6 +106,12 @@ const careActionKinds: ReadonlySet<string> = new Set([
   "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
   "playMusic", "pauseMusic", "placeCall", "callFamily",
   "reportHomeHazard", "askSusanForHelp", "askFamilyForHelp", "addReminder",
+  "recommendGroceryStores", "searchGroceries", "updateGroceryCart",
+  "setGroceryFulfilment", "setGroceryWindow", "setGroceryTipAndPromo",
+  "setGrocerySubstitutionPolicy", "fetchGroceryQuote", "triggerGroceryReorder",
+  "checkGroceryOrderStatus", "reportGroceryIssue", "configureGroceryStandingOrder",
+  "placeGroceryOrder", "requestGroceryCoSign", "resolveGrocerySubstitution",
+  "cancelGroceryOrder",
 ])
 
 const urgentHelpActions: ReadonlySet<string> = new Set(["reportHomeHazard", "askSusanForHelp", "askFamilyForHelp"])
@@ -207,6 +215,178 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
       }),
       { available: title.trim() !== "" },
     );
+    when { kind: "recommendGroceryStores" }: (() => {
+      const itemMap: Record<string, number> = {}
+      for (const raw of action.items) {
+        const parsed = /^(\d+)\s*x?\s+(.+)$/i.exec(raw.trim())
+        if (parsed !== null) itemMap[parsed[2].trim()] = Math.max(1, Number(parsed[1]))
+        else if (raw.trim() !== "") itemMap[raw.trim()] = 1
+      }
+      return careActionStep(
+        "Delivery",
+        "Compare stores for your list",
+        (care) => care.recommendGroceryStores({
+          items: itemMap,
+          ...(action.requestedStoreName !== undefined ? { requestedStoreName: action.requestedStoreName } : {}),
+          ...(action.storeType !== undefined ? { storeType: action.storeType } : {}),
+          ...(action.priority !== undefined ? { priority: action.priority } : {}),
+          ...(action.dietaryTags !== undefined ? { dietaryTags: action.dietaryTags } : {}),
+          autoSelect: true,
+        }),
+        { available: Object.keys(itemMap).length > 0 },
+      )
+    })();
+    when { kind: "searchGroceries" }: careActionStep(
+      "Delivery",
+      "Search groceries: " + action.query,
+      (care) => care.searchGroceryProducts(action.query, action.storeName),
+      { available: action.query.trim() !== "" },
+    );
+    when { kind: "updateGroceryCart" }: (() => {
+      const diffOp: GroceryCartDiffOp | undefined = action.op === "add"
+        ? { op: "add", name: action.item, ...(action.quantity !== undefined ? { quantity: action.quantity } : {}), ...(action.notes !== undefined ? { notes: action.notes } : {}), ...(action.substitutionRule !== undefined ? { substitutionRule: action.substitutionRule } : {}), ...(action.backupItem !== undefined ? { backupItemName: action.backupItem } : {}) }
+        : action.op === "remove"
+          ? { op: "remove", name: action.item }
+          : action.op === "setQty"
+            ? { op: "setQty", name: action.item, quantity: action.quantity ?? 1 }
+            : action.op === "swap" && action.replacement !== undefined
+              ? { op: "swap", targetName: action.item, replacementName: action.replacement, ...(action.quantity !== undefined ? { quantity: action.quantity } : {}) }
+              : action.op === "setNote" && action.notes !== undefined
+                ? { op: "setNote", name: action.item, notes: action.notes }
+                : action.op === "setSubstitution" && action.substitutionRule !== undefined
+                  ? { op: "setSubstitution", name: action.item, substitutionRule: action.substitutionRule, ...(action.backupItem !== undefined ? { backupItemName: action.backupItem } : {}) }
+                  : undefined
+      return careActionStep(
+        "Delivery",
+        action.op === "swap" && action.replacement ? `Swap ${action.item} for ${action.replacement}` : `Update cart: ${action.item}`,
+        (care) => diffOp !== undefined ? care.updateGroceryCart([diffOp]) : care.snapshot(),
+        { available: diffOp !== undefined },
+      )
+    })();
+    when { kind: "setGroceryFulfilment" }: careActionStep(
+      "Delivery",
+      action.mode === "Pickup" ? "Switch to store pickup" : "Switch to delivery",
+      (care) => care.setGroceryFulfillment(action.mode),
+      { openSurface: false },
+    );
+    when { kind: "setGroceryWindow" }: careActionStep(
+      "Delivery",
+      action.asap === true || !action.scheduledSlotId ? "Set delivery window to ASAP" : "Set scheduled delivery window",
+      (care) => care.setGroceryWindow(action.asap === true ? "" : (action.scheduledSlotId ?? "")),
+      { openSurface: false },
+    );
+    when { kind: "setGroceryTipAndPromo" }: careActionStep(
+      "Delivery",
+      "Update delivery tip and promo",
+      (care) => care.setGroceryTipAndPromo({
+        ...(action.tipCents !== undefined ? { tipCents: action.tipCents } : {}),
+        ...(action.tipPreset !== undefined ? { tipPreset: action.tipPreset } : {}),
+        ...(action.promoCode !== undefined ? { promoCode: action.promoCode } : {}),
+      }),
+      { openSurface: false },
+    );
+    when { kind: "setGrocerySubstitutionPolicy" }: careActionStep(
+      "Delivery",
+      "Update substitution preference",
+      (care) => care.setGrocerySubstitutionPolicy(action.policy),
+      { openSurface: false },
+    );
+    when { kind: "fetchGroceryQuote" }: careActionStep(
+      "Delivery",
+      "Get itemized quote",
+      (care) => care.fetchGroceryQuote(),
+      { available: s.groceryUi.cartItems.length > 0 },
+    );
+    when { kind: "triggerGroceryReorder" }: (() => {
+      const targetId = action.orderId ?? s.deliveries.orders.find((o) => o.phase === "Delivered" || o.phase === "Settled")?.id ?? ""
+      return careActionStep(
+        "Delivery",
+        "Start a reorder draft",
+        (care) => targetId !== "" ? care.triggerGroceryReorder(targetId) : care.snapshot(),
+        { available: targetId !== "" },
+      )
+    })();
+    when { kind: "checkGroceryOrderStatus" }: (() => {
+      const targetId = action.orderId ?? s.deliveries.orders.find((o) => o.uncertainLocked || o.phase === "Placed" || o.phase === "StoreAccepted" || o.phase === "Shopping" || o.phase === "OnTheWay")?.id ?? ""
+      return careActionStep(
+        "Delivery",
+        "Check delivery status",
+        (care) => targetId !== "" ? care.reconcileGroceryOrder(targetId) : care.snapshot(),
+        { available: targetId !== "" },
+      )
+    })();
+    when { kind: "reportGroceryIssue" }: (() => {
+      const order = s.deliveries.orders.find((o) => o.id === action.orderId && o.phase === "Delivered")
+      return careActionStep(
+        "Delivery",
+        "Report missing or damaged item",
+        (care) => care.reportGroceryOrderIssue(action.orderId, action.missingItems, action.note),
+        { available: order !== undefined && action.missingItems > 0 },
+      )
+    })();
+    when { kind: "configureGroceryStandingOrder" }: careActionStep(
+      "Delivery",
+      action.enabled ? "Set recurring grocery reminder" : "Pause recurring grocery reminder",
+      (care) => care.configureGroceryStandingOrder({
+        planId: action.planId,
+        kind: action.deliveryKind ?? s.groceryUi.activeKind,
+        storeId: action.storeId ?? (s.groceryUi.selectedStoreId || "store-safeway-1"),
+        cadenceDays: action.cadenceDays,
+        preferredWindowStartMin: action.preferredWindowStartMin ?? 600,
+        planEnabled: action.enabled,
+      }),
+      { available: action.cadenceDays > 0 },
+    );
+    when { kind: "placeGroceryOrder" }: (() => {
+      const order = s.deliveries.orders.find((o) => o.id === action.orderId)
+      const valid =
+        order !== undefined &&
+        order.phase === "Quoted" &&
+        !order.uncertainLocked &&
+        order.revision === action.rev &&
+        order.quoteHash === action.expectedQuoteHash &&
+        !needsCoSign(s.deliveries, order.totalCents, order.restricted)
+      return careActionStep(
+        "Delivery",
+        order !== undefined ? `Place order · ${formatMoneyCents(order.totalCents)}` : "Place order",
+        (care) => care.submitMealMeOrder(action.orderId),
+        { available: valid },
+      )
+    })();
+    when { kind: "requestGroceryCoSign" }: (() => {
+      const order = s.deliveries.orders.find((o) => o.id === action.orderId && (o.phase === "Quoted" || o.phase === "Reviewing"))
+      const valid = order !== undefined && needsCoSign(s.deliveries, order.totalCents, order.restricted)
+      return careActionStep(
+        "Delivery",
+        `Ask ${helperName} to OK order`,
+        (care) => care.requestGroceryCoSign(action.orderId),
+        { available: valid },
+      )
+    })();
+    when { kind: "resolveGrocerySubstitution" }: (() => {
+      const sub = s.deliveries.substitutions.find((item) => item.orderId === action.orderId && item.subId === action.subId && item.status === "SubPending")
+      const label = action.resolution === "SubApproved"
+        ? `Approve swap: ${sub?.replacementItem ?? "replacement"}`
+        : action.resolution === "SubPickedBackup"
+          ? "Pick backup item"
+          : "Skip & refund item"
+      return careActionStep(
+        "Delivery",
+        label,
+        (care) => care.resolveGrocerySubstitution(action.orderId, action.subId, action.resolution, action.replacementProductId),
+        { available: sub !== undefined },
+      )
+    })();
+    when { kind: "cancelGroceryOrder" }: (() => {
+      const order = s.deliveries.orders.find((o) => o.id === action.orderId)
+      const valid = order !== undefined && mayCancelOrderBeforeCutoff(order)
+      return careActionStep(
+        "Delivery",
+        "Cancel delivery order",
+        (care) => care.cancelGroceryOrder(action.orderId),
+        { available: valid },
+      )
+    })();
   }
 }
 

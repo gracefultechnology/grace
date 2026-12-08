@@ -48,6 +48,9 @@ const APP_ENCLAVE_PATHS = {
   deviceHardening: "/api/product/enclave/device/hardening",
   companion: (area: EnclaveCompanionArea) => `/api/product/enclave/companion/${area}`,
   concierge: (vertical: EnclaveConciergeVertical) => `/api/product/enclave/concierge/${vertical}`,
+  grocerySearch: "/api/product/enclave/concierge/grocery/search",
+  groceryQuote: "/api/product/enclave/concierge/grocery/quote",
+  groceryPaymentMethods: "/api/product/enclave/concierge/grocery/payment-methods",
 } as const
 
 export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST" | "DELETE"; readonly path: string }[] = [
@@ -76,6 +79,10 @@ export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST" |
     { method: "GET" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
     { method: "POST" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
   ]),
+  { method: "POST", path: APP_ENCLAVE_PATHS.grocerySearch },
+  { method: "POST", path: APP_ENCLAVE_PATHS.groceryQuote },
+  { method: "GET", path: APP_ENCLAVE_PATHS.groceryPaymentMethods },
+  { method: "POST", path: APP_ENCLAVE_PATHS.groceryPaymentMethods },
 ]
 
 export type EnclaveAuditInput = {
@@ -121,6 +128,10 @@ export type EnclaveSyncClient = {
   postCompanionMedia(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getConcierge(vertical: EnclaveConciergeVertical): (EnclavePayload | undefined)!unknown
   postConcierge(vertical: EnclaveConciergeVertical, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  postGrocerySearch(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  postGroceryQuote(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  getGroceryPaymentMethods(): (EnclavePayload | undefined)!unknown
+  postGroceryPaymentMethods(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
 }
 
 function normalizeEnclaveOrigin(raw: string | undefined): string {
@@ -257,5 +268,9 @@ export function createEnclaveClient(
     postCompanionMedia: (body) => postObject(APP_ENCLAVE_PATHS.companion("media"), companionBody(body)),
     getConcierge: (vertical) => getObject(APP_ENCLAVE_PATHS.concierge(vertical)),
     postConcierge: (vertical, body) => postObject(APP_ENCLAVE_PATHS.concierge(vertical), body),
+    postGrocerySearch: (body) => postObject(APP_ENCLAVE_PATHS.grocerySearch, body),
+    postGroceryQuote: (body) => postObject(APP_ENCLAVE_PATHS.groceryQuote, body),
+    getGroceryPaymentMethods: () => getObject(APP_ENCLAVE_PATHS.groceryPaymentMethods),
+    postGroceryPaymentMethods: (body) => postObject(APP_ENCLAVE_PATHS.groceryPaymentMethods, body),
   }
 }

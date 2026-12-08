@@ -1,10 +1,10 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   type Category,
   type Deliveries,
   type DeliveryKind,
   type Fulfilment,
-  type GroceryChannel,
+  type FulfillmentMode,
   GroceryService,
   HomeServicesService,
   type Medicines,
@@ -15,6 +15,8 @@ import {
   RidePlanningService,
   type RideProvider,
   type Services,
+  type StorePriority,
+  type SubstitutionPolicy,
   type TripPurpose,
   type WhenMode,
   billPayGuardrailLive,
@@ -65,6 +67,15 @@ import { Machine as VideosMachine, machine as videosMachine, type Show, type Vid
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { benefitsAndMemoryHandlers, circleHandlers, conciergeHandlers, mediaHandlers } from "./care/domains.vibe"
+import { hydrateGroceryFromEnclave } from "./care/groceryHandlers.vibe"
+import {
+  type DropoffPreference,
+  type GroceryBusyWindow,
+  type GroceryCartDiffOp,
+  type GroceryWorkspace,
+  type TipPreset,
+  initialGroceryWorkspace,
+} from "./care/groceryTypes.ts"
 import {
   type CarePlatformSnapshot,
   type LiveKitConnection,
@@ -100,6 +111,7 @@ export type CareBoundary = {
   readonly savedDetails?: SavedDetails
   readonly rides?: Rides
   readonly deliveries?: Deliveries
+  readonly groceryUi?: GroceryWorkspace
   readonly medicines?: Medicines
   readonly services?: Services
   readonly reminders?: readonly TabletReminder[]
@@ -206,18 +218,77 @@ export service CarePlatform {
   cancelRide(id: string): CarePlatformSnapshot!!
   triggerReadyToGoHome(id: string, homeId: string): CarePlatformSnapshot!!
   reportRideHereAck(id: string, status: "comingOut" | "needAMinute"): CarePlatformSnapshot!!
-  buildAndSubmitGroceryOrder(req: {
-    readonly id: string
-    readonly kind: DeliveryKind
-    readonly channel: GroceryChannel
-    readonly itemCount: number
-    readonly totalCents: number
-    readonly askCaregiver: boolean
-    readonly itemSkus?: readonly string[]
+  loadGroceryStores(opts?: {
+    readonly query?: string
+    readonly storeType?: "grocery" | "restaurant" | ""
+    readonly pickup?: boolean
+    readonly open?: boolean
+    readonly sort?: string
+    readonly maximumMiles?: number
   }): CarePlatformSnapshot!!
-  observeGroceryConfirmed(id: string, receiptRef: string, windowEndMin: number): CarePlatformSnapshot!!
+  selectGroceryStore(storeId: string, storeName?: string, menuId?: string): CarePlatformSnapshot!!
+  toggleFavoriteGroceryStore(storeId: string): CarePlatformSnapshot!!
+  recommendGroceryStores(req: {
+    readonly items: Readonly<Record<string, number>>
+    readonly requestedStoreName?: string
+    readonly storeType?: "grocery" | "restaurant"
+    readonly pickup?: boolean
+    readonly priority?: StorePriority
+    readonly dietaryTags?: readonly string[]
+    readonly autoSelect?: boolean
+  }): CarePlatformSnapshot!!
+  searchGroceryProducts(query: string, storeName?: string): CarePlatformSnapshot!!
+  setGroceryKind(kind: DeliveryKind): CarePlatformSnapshot!!
+  setGroceryFulfillment(mode: FulfillmentMode): CarePlatformSnapshot!!
+  updateGroceryCart(ops: readonly GroceryCartDiffOp[]): CarePlatformSnapshot!!
+  setGroceryTipAndPromo(opts: { readonly tipPreset?: TipPreset; readonly tipCents?: number; readonly promoCode?: string }): CarePlatformSnapshot!!
+  setGroceryWindow(scheduledSlotId: string): CarePlatformSnapshot!!
+  setGroceryDropoff(opts: { readonly dropoffPreference?: DropoffPreference; readonly deliveryNote?: string }): CarePlatformSnapshot!!
+  setGroceryPaymentMethod(paymentMethodId: string): CarePlatformSnapshot!!
+  setGrocerySubstitutionPolicy(policy: SubstitutionPolicy): CarePlatformSnapshot!!
+  setUpGroceryStore(kind: DeliveryKind): CarePlatformSnapshot!!
+  setGroceryStaple(stapleName: string, everyDays: number): CarePlatformSnapshot!!
+  configureGroceryStandingOrder(req: {
+    readonly planId: string
+    readonly kind: DeliveryKind
+    readonly storeId: string
+    readonly cadenceDays: number
+    readonly preferredWindowStartMin: number
+    readonly planEnabled: boolean
+  }): CarePlatformSnapshot!!
+  triggerGroceryStandingOrder(planId: string): CarePlatformSnapshot!!
+  fetchGroceryQuote(): CarePlatformSnapshot!!
+  requestGroceryCoSign(orderId?: string): CarePlatformSnapshot!!
+  submitMealMeOrder(orderId?: string): CarePlatformSnapshot!!
+  reconcileGroceryOrder(orderId: string): CarePlatformSnapshot!!
+  resolveGrocerySubstitution(orderId: string, subId: string, resolution: "SubApproved" | "SubPickedBackup" | "SubRefunded", replacementProductId?: string): CarePlatformSnapshot!!
+  triggerGroceryReorder(orderId: string): CarePlatformSnapshot!!
+  observeGroceryConfirmed(id: string, receiptRef: string, windowEndMin: number, mealmeOrderId?: string, trackingUrl?: string): CarePlatformSnapshot!!
+  observeGroceryStage(req: {
+    readonly id: string
+    readonly stage: "StoreAccepted" | "Shopping" | "OnTheWay" | "Delivered"
+    readonly courierEtaMin?: number
+    readonly trackingUrl?: string
+    readonly courierName?: string
+    readonly courierVehicle?: string
+    readonly missingItems?: number
+    readonly finalTotalCents?: number
+  }): CarePlatformSnapshot!!
+  recordGrocerySubstitution(req: {
+    readonly orderId: string
+    readonly subId: string
+    readonly originalItem: string
+    readonly replacementItem: string
+    readonly priceDeltaCents: number
+    readonly expiresAt: number
+  }): CarePlatformSnapshot!!
   answerGroceryDidItCome(id: string, answer: "AllCame" | "SomeMissing" | "NoneCame"): CarePlatformSnapshot!!
+  reportGroceryOrderIssue(id: string, missingItems: number, note?: string): CarePlatformSnapshot!!
+  settleGroceryProblem(id: string): CarePlatformSnapshot!!
   cancelGroceryOrder(id: string): CarePlatformSnapshot!!
+  declineGroceryCart(id: string): CarePlatformSnapshot!!
+  setGroceryBusyWindows(windows: readonly GroceryBusyWindow[]): CarePlatformSnapshot!!
+  advanceGroceryClock(deltaMinutes: number): CarePlatformSnapshot!!
   requestMedicationRefill(medId: string, fulfilment: Fulfilment): CarePlatformSnapshot!!
   observePharmacyResponse(medId: string, observedCopay: number, confirmationRef: string): CarePlatformSnapshot!!
   completeMedicationRefill(medId: string): CarePlatformSnapshot!!
@@ -259,6 +330,7 @@ const snapshotKeys = [
   "rides",
   "rideDraft",
   "deliveries",
+  "groceryUi",
   "medicines",
   "services",
   "reminders",
@@ -326,6 +398,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly remindersRef: Ref.Ref<readonly TabletReminder[]>
   readonly morningMood: Ref.Ref<string | null>
   readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
+  readonly groceryUiRef: Ref.Ref<GroceryWorkspace>
   readonly syncCircleToCalling: () => void!!
   readonly recordSyncDegraded: (area: string | null) => void!!
   readonly refresh: () => CarePlatformSnapshot!!
@@ -344,6 +417,7 @@ effect function hydrateCareFromEnclave(input: {
     remindersRef,
     morningMood,
     clipsMetaRef,
+    groceryUiRef,
     syncCircleToCalling,
     recordSyncDegraded,
     refresh,
@@ -492,6 +566,8 @@ effect function hydrateCareFromEnclave(input: {
     music.send({ type: "reportRadioList", reached: true }, sentBy("MusicHost")) catch () => undefined
   }
 
+  try hydrateGroceryFromEnclave(enclave, groceryUiRef, (area) => { degradedAreas.push(area) })
+
   try recordSyncDegraded(degradedAreas.length > 0 ? degradedAreas.join(", ") : null)
   try refresh()
 }
@@ -524,6 +600,7 @@ const carePlatformFromServices = (
     const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>(boundary.stationUrls ?? {})
     const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
     const rideDraftRef = try Ref.make<RideBookingDraft | null>(null)
+    const groceryUiRef = try Ref.make<GroceryWorkspace>(boundary.groceryUi ?? initialGroceryWorkspace)
     const remindersRef = try Ref.make<readonly TabletReminder[]>(boundary.reminders ?? [])
     const dueReminderRef = try Ref.make<string | null>(null)
     const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
@@ -553,6 +630,7 @@ const carePlatformFromServices = (
       rides: rides.state(),
       rideDraft: Ref.get(rideDraftRef),
       deliveries: grocery.state(),
+      groceryUi: Ref.get(groceryUiRef),
       medicines: medications.state(),
       services: homeServices.state(),
       reminders: Ref.get(remindersRef),
@@ -626,6 +704,7 @@ const carePlatformFromServices = (
           remindersRef,
           morningMood,
           clipsMetaRef,
+          groceryUiRef,
           syncCircleToCalling: circleDomain.syncCircleToCalling,
           recordSyncDegraded,
           refresh,
@@ -642,7 +721,7 @@ const carePlatformFromServices = (
       ...circleDomain.handlers,
       ...mediaHandlers(music, videos, enclave, run),
       ...benefitsAndMemoryHandlers(benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run),
-      ...conciergeHandlers(circle, rides, grocery, medications, homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
+      ...conciergeHandlers(circle, rides, grocery, groceryUiRef, medications, homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
     }
   },
 )
