@@ -183,10 +183,39 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
     assert.strictEqual((try preflight("/api/v1/billing/webhook", web, "POST")).status, 404)
   })
 
+  it.effect("routes native email enrollment without granting browser-cookie authorization", () => effect {
+    const isolated = createGatewayWorker(async () => HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 200 })))
+    const api = gatewayFixtureEnv.PUBLIC_API_ORIGIN
+    const web = gatewayFixtureEnv.WEB_ORIGIN
+    const nativeBearer = "Bearer eliza_session_" + "s".repeat(43)
+    const cookie = "__Host-eliza-session=eliza_session_" + "s".repeat(43)
+    effect function request(method: "POST" | "DELETE" | "OPTIONS", path: string, headers: Record<string, string> = {}) {
+      const received = HttpClientRequest.make(method)(api + path, { headers })
+      const message = try HttpClientRequest.toWeb(method === "POST" ? HttpClientRequest.bodyText(received, "{}", "application/json") : received)
+      return try promise(() => isolated.fetch(message, gatewayFixtureEnv))
+    }
+    const emailSend = "/api/v1/auth/email/code/send"
+    const connect = "/api/v1/app-auth/connect"
+    const revoke = "/api/v1/api-keys/current"
+    try ensuring(effect {
+      assert.strictEqual((try request("POST", emailSend)).status, 200)
+      assert.strictEqual((try request("POST", "/api/v1/auth/email/code/verify")).status, 200)
+      assert.strictEqual((try request("POST", connect, { Origin: web, Cookie: cookie })).status, 401)
+      const connected = try request("POST", connect, { Authorization: nativeBearer })
+      assert.strictEqual(connected.status, 200)
+      assert.strictEqual((try request("POST", "/api/v1/app-auth/mobile/token")).status, 200)
+      assert.strictEqual((try request("POST", "/api/v1/app-auth/mobile/renew")).status, 200)
+      assert.strictEqual((try request("POST", "/api/v1/auth/logout")).status, 200)
+      assert.strictEqual((try request("DELETE", revoke)).status, 401)
+      assert.strictEqual((try request("DELETE", revoke, { Authorization: "Bearer eliza_mobile_" + "a".repeat(64) })).status, 200)
+      assert.strictEqual((try request("OPTIONS", emailSend, { Origin: web, "Access-Control-Request-Method": "POST" })).status, 404)
+    }, promise(() => isolated.dispose()))
+  })
+
   it.effect("lowers all declared Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
       assert.strictEqual(readOnlyEndpoints.length, 49)
-      assert.strictEqual(gatewayRoutes.length, 44)
+      assert.strictEqual(gatewayRoutes.length, 51)
       assert.strictEqual(instances.Endpoint.length, readOnlyEndpoints.length + gatewayRoutes.length)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
       assert.deepStrictEqual({ step: chat.receipt.step, effect: chat.receipt.effect, chatTurns: chat.proof.chatTurns }, {

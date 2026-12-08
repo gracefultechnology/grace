@@ -400,6 +400,58 @@ pure def acknowledgeMobileAuth(g: CloudGateway, by: CloudActor): CloudGateway =
   { ...g, authChallenges: g.authChallenges + 1 }
 ```
 
+### Grace Android completes email sign-in and manages its device credential
+
+Grace Cloud forwards native email challenge requests, code verification, grant
+exchange, renewal, and temporary session logout to the identity service for
+proof validation. Connecting a device or revoking its current key requires an
+explicit bearer. These routes do not acquire authorization from browser cookies
+or receive browser CORS grants.
+
+```quint
+pure def canSendMobileEmailCode(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def sendMobileEmailCode(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canVerifyMobileEmailCode(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def verifyMobileEmailCode(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canConnectMobileDevice(g: CloudGateway, by: CloudActor): bool =
+  by == SignedInBrowser
+
+pure def connectMobileDevice(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, sessionActions: g.sessionActions + 1 }
+
+pure def canExchangeMobileDeviceGrant(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def exchangeMobileDeviceGrant(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canRenewMobileDeviceGrant(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def renewMobileDeviceGrant(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canCloseMobileSignInSession(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def closeMobileSignInSession(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, sessionActions: g.sessionActions + 1 }
+
+pure def canRevokeMobileDeviceKey(g: CloudGateway, by: CloudActor): bool =
+  by == SignedInBrowser
+
+pure def revokeMobileDeviceKey(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, sessionActions: g.sessionActions + 1 }
+```
+
 ### Stripe delivers billing webhooks at its registered route
 
 ```quint
@@ -537,6 +589,18 @@ pure val authSmsSendRoute: Endpoint = { method: Post, path: "/api/auth/sms/send"
 pure val authSmsVerifyRoute: Endpoint = { method: Post, path: "/api/auth/sms/verify", does: "verifySmsCode", as: senderName(PublicCaller), machine: reflected }
 pure val mobileGoogleAuthRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mobile/google", does: "exchangeMobileGoogle", as: senderName(PublicCaller), machine: reflected }
 pure val mobileAuthAckRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mobile/ack", does: "acknowledgeMobileAuth", as: senderName(PublicCaller), machine: reflected }
+```
+
+### Native sign-in routes serve the Android enrollment flow
+
+```quint
+pure val mobileEmailSendRoute: Endpoint = { method: Post, path: "/api/v1/auth/email/code/send", does: "sendMobileEmailCode", as: senderName(PublicCaller), machine: reflected }
+pure val mobileEmailVerifyRoute: Endpoint = { method: Post, path: "/api/v1/auth/email/code/verify", does: "verifyMobileEmailCode", as: senderName(PublicCaller), machine: reflected }
+pure val mobileConnectRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/connect", does: "connectMobileDevice", as: senderName(SignedInBrowser), machine: reflected }
+pure val mobileTokenRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mobile/token", does: "exchangeMobileDeviceGrant", as: senderName(PublicCaller), machine: reflected }
+pure val mobileRenewRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mobile/renew", does: "renewMobileDeviceGrant", as: senderName(PublicCaller), machine: reflected }
+pure val mobileSessionLogoutRoute: Endpoint = { method: Post, path: "/api/v1/auth/logout", does: "closeMobileSignInSession", as: senderName(PublicCaller), machine: reflected }
+pure val mobileKeyRevokeRoute: Endpoint = { method: Delete, path: "/api/v1/api-keys/current", does: "revokeMobileDeviceKey", as: senderName(SignedInBrowser), machine: reflected }
 ```
 
 ### Billing webhook delivery requires the Stripe webhook sender
