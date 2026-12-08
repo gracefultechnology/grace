@@ -14,14 +14,14 @@ A server-side watcher stands in for a tablet that cannot speak for itself. For e
 
 ### Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours
 
-A problem at home, her asking for help and a call of hers that went unanswered are **Needs you now**. A reminder she has not answered, a tablet that cannot be reached, a co-sign, being stuck on a task and a ride or delivery update are **Needs you**. Her yes to a new phone is **Join approved**. Marketing has no kind and is never sent. While quiet hours are on, a **Needs you** push is held and goes out when they end; every other kind goes out at once on the standard channel.
+A problem at home, her asking for help and a call of hers that went unanswered are **Needs you now**. A reminder she has not answered, a tablet that cannot be reached, a co-sign, being stuck on a task, a live grocery substitution needing approval, and a ride or delivery update are **Needs you**. Her yes to a new phone is **Join approved**. Marketing has no kind and is never sent. While quiet hours are on, a **Needs you** push is held and goes out when they end; every other kind goes out at once on the standard channel.
 
 ```quint
 import careCircle as CC from "../shared/careCircle"
 
 type NotifyActor = EnclaveNotifier | ServerClock | TabletReporter | CallSignaler | CompanionUser | DeviceLockHost | PushArrival
 type AlertSource = HomeHazard | SheAsked | MissedCall | MissedReminder | TabletUnreachable | CoSignWaiting | StuckOnTask
-  | RideOrDeliveryUpdate | JoinAnswered | MarketingPromo
+  | RideOrDeliveryUpdate | GrocerySubstitutionNeeded | GroceryOrderUpdate | JoinAnswered | MarketingPromo
 type PushKind = NeedsYouNow | NeedsYou | JoinApproved | IncomingCall | NoPush
 type PushChannel = ApnsFcmStandard | VoipPushKit
 type SecretPhiSnippet = str
@@ -92,6 +92,8 @@ pure def pushKindFor(source: AlertSource): PushKind =
     | CoSignWaiting => NeedsYou
     | StuckOnTask => NeedsYou
     | RideOrDeliveryUpdate => NeedsYou
+    | GrocerySubstitutionNeeded => NeedsYou
+    | GroceryOrderUpdate => NeedsYou
     | JoinAnswered => JoinApproved
     | MarketingPromo => NoPush
   }
@@ -106,6 +108,8 @@ pure def categoryFor(source: AlertSource): str =
     | CoSignWaiting => "needs_ok"
     | StuckOnTask => "stuck"
     | RideOrDeliveryUpdate => "ride_update"
+    | GrocerySubstitutionNeeded => "grocery_substitution_needed"
+    | GroceryOrderUpdate => "grocery_order_update"
     | JoinAnswered => "join_answered"
     | MarketingPromo => ""
   }
@@ -113,7 +117,8 @@ pure def categoryFor(source: AlertSource): str =
 pure def isKnownCategory(category: str): bool =
   category == "home_problem" or category == "she_asked" or category == "missed_call" or
   category == "missed_reminder" or category == "tablet_unreachable" or category == "needs_ok" or
-  category == "stuck" or category == "ride_update" or category == "join_answered" or category == "incoming_call"
+  category == "stuck" or category == "ride_update" or category == "grocery_substitution_needed" or
+  category == "grocery_order_update" or category == "join_answered" or category == "incoming_call"
 
 pure def isAlertToSusan(source: AlertSource): bool = source == HomeHazard or source == SheAsked
 
@@ -138,7 +143,7 @@ pure def deliverOrHold(p: LockScreenPayload, n: CompanionNotifications, phiSnipp
 pure def canSendAlertPush(n: CompanionNotifications, eventId: str, source: AlertSource, atMin: int, alertNumber: int, by: NotifyActor): bool =
   by == EnclaveNotifier and eventId != "" and atMin >= 0 and pushKindFor(source) != NoPush and
   source != MissedReminder and source != TabletUnreachable and
-  (source == RideOrDeliveryUpdate implies n.rideUpdatesOn) and
+  ((source == RideOrDeliveryUpdate or source == GroceryOrderUpdate) implies n.rideUpdatesOn) and
   (isAlertToSusan(source) iff alertNumber >= 1) and alertNumber >= 0
 
 pure def sendAlertPush(n: CompanionNotifications, eventId: str, source: AlertSource, atMin: int, alertNumber: int, phiSnippet: SecretPhiSnippet, by: NotifyActor): NotifyStep =
@@ -419,7 +424,7 @@ pure def lawVoipPushRefusedWithoutActiveCall(n: CompanionNotifications, eventId:
 ### A problem at home in quiet hours, a held push released, a ride update pushed, a missed reminder, an unreachable tablet, a paired call, an unlocked detail and Susan's receipt are reachable
 
 ```quint
-pure val eventIdValues = Set("", "ev-home", "ev-ok", "ev-call", "ev-ride")
+pure val eventIdValues = Set("", "ev-home", "ev-ok", "ev-call", "ev-ride", "ev-sub", "ev-groc")
 pure val callIdValues = Set("", "call-1")
 pure val occurrenceIdValues = Set("", "occ-8am", "occ-8pm")
 pure val dueMinValues = Set(-1, 480, 1200)
@@ -435,6 +440,12 @@ pure def sometimesHeldPushReleasedAfterQuietHours(n: CompanionNotifications): bo
 
 pure def sometimesLogisticsPushSent(n: CompanionNotifications): bool =
   n.rideUpdatesOn and n.queuedPushes.some(p => p.category == "ride_update")
+
+pure def sometimesGrocerySubstitutionPushSent(n: CompanionNotifications): bool =
+  n.queuedPushes.some(p => p.category == "grocery_substitution_needed" and not(p.containsPhi))
+
+pure def sometimesGroceryOrderUpdatePushSent(n: CompanionNotifications): bool =
+  n.rideUpdatesOn and n.queuedPushes.some(p => p.category == "grocery_order_update" and not(p.containsPhi))
 
 pure def sometimesMissedReminderPushed(n: CompanionNotifications): bool =
   n.queuedPushes.some(p => p.category == "missed_reminder")
@@ -463,6 +474,13 @@ pure val eval_witness_sometimesHeldPushReleasedAfterQuietHours = (
 pure val eval_witness_sometimesLogisticsPushSent = (
   ("setRideUpdates", true, CompanionUser),
   ("sendAlertPush", "ev-ride", RideOrDeliveryUpdate, 0, 0, "phi-ride", EnclaveNotifier))
+
+pure val eval_witness_sometimesGrocerySubstitutionPushSent =
+  ("sendAlertPush", "ev-sub", GrocerySubstitutionNeeded, 0, 0, "phi-sub", EnclaveNotifier)
+
+pure val eval_witness_sometimesGroceryOrderUpdatePushSent = (
+  ("setRideUpdates", true, CompanionUser),
+  ("sendAlertPush", "ev-groc", GroceryOrderUpdate, 0, 0, "phi-groc", EnclaveNotifier))
 
 pure val eval_witness_sometimesMissedReminderPushed = (
   ("watchReminder", "occ-8am", 480, EnclaveNotifier),

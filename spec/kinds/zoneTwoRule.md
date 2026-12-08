@@ -26,7 +26,7 @@ type ZoneTwoAllowRule = {
 
 ```quint
 pure def wfKnownVendor(r: ZoneTwoAllowRule): Set[str] =
-  if (Set("StripeVendor", "PlaidVendor", "InstacartVendor", "UberGuestVendor", "GooglePlacesVendor", "ApnsFcmVendor").contains(r.vendor)) Set()
+  if (Set("StripeVendor", "PlaidVendor", "InstacartVendor", "MealMeVendor", "UberGuestVendor", "GooglePlacesVendor", "ApnsFcmVendor").contains(r.vendor)) Set()
   else Set(r.vendor)
 ```
 
@@ -38,11 +38,21 @@ pure def wfKnownMachineAndActor(r: ZoneTwoAllowRule): Set[(str, str)] =
   else Set((r.machine.spec, r.actor))
 ```
 
-### No Zone-2 allowlist rule may permit PHI or unlisted fields
+### No Zone-2 allowlist rule may permit PHI, secret credentials, or unlisted fields
 
 ```quint
 pure def wfNeverAllowsPhi(r: ZoneTwoAllowRule): Set[(str, str)] =
-  if (r.isPhi or Set("MedicalDiagnosisField", "MedicationNameField", "ClinicSpecialtyField", "UnlistedCustomField").contains(r.fieldKind))
+  if (r.isPhi or Set(
+    "MedicalDiagnosisField",
+    "MedicationNameField",
+    "ClinicSpecialtyField",
+    "ClinicalNoteField",
+    "CardPanField",
+    "MealMeApiKeyField",
+    "MealMeWebhookSecretField",
+    "VaultCredentialField",
+    "UnlistedCustomField"
+  ).contains(r.fieldKind))
     Set((r.vendor, r.fieldKind))
   else Set()
 ```
@@ -52,7 +62,7 @@ pure def wfNeverAllowsPhi(r: ZoneTwoAllowRule): Set[(str, str)] =
 ```quint
 pure def wfActorMatchesVendor(r: ZoneTwoAllowRule): Set[(str, str)] =
   if ((r.vendor == "StripeVendor" or r.vendor == "PlaidVendor") and r.actor == "BillingBroker") Set()
-  else if ((r.vendor == "InstacartVendor" or r.vendor == "UberGuestVendor" or r.vendor == "GooglePlacesVendor") and r.actor == "ConciergeBroker") Set()
+  else if ((r.vendor == "InstacartVendor" or r.vendor == "MealMeVendor" or r.vendor == "UberGuestVendor" or r.vendor == "GooglePlacesVendor") and r.actor == "ConciergeBroker") Set()
   else if (r.vendor == "ApnsFcmVendor" and r.actor == "PushBroker") Set()
   else Set((r.vendor, r.actor))
 ```
