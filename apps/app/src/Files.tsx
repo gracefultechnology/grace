@@ -6,7 +6,7 @@ import { Camera, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCirc
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
 import { enabled, type Event, familyMark, fileAt, type Files as Library, highlightedFile, isPaged, photos as libraryPhotos, type SavedFile, shareLine } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
+import { isHouseholdFeatureAvailable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
 import { WindowNotice } from "./Notices.tsx";
 import { canImport, FileLibrary, type FileSnapshot } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
@@ -248,7 +248,10 @@ function useSelectedFileDialogs(
       fileKind,
       itemName: selected.name,
       online,
-      recipients: activeFamilyRecipients(care.circle),
+      recipients: isHouseholdFeatureAvailable(care, "HouseholdMedia")
+        && (fileKind !== "document" || isHouseholdFeatureAvailable(care, "HouseholdDocuments"))
+        ? activeFamilyRecipients(care.circle)
+        : [],
       shareOpen,
       onShareOpenChange: setShareOpen,
       confirmDeleteOpen,
@@ -331,7 +334,7 @@ function SelectedPhotoView({
               {model.slideshow ? <Square size={20} aria-hidden /> : <Play size={20} aria-hidden />}
               {model.slideshow ? "Stop slideshow" : "Slideshow"}
             </Button>
-            {sender && resolvedSenderId ? (
+            {sender && resolvedSenderId && isHouseholdFeatureAvailable(dialogs.care, "HouseholdCalling") ? (
               <Button
                 variant="plain"
                 size="compact"

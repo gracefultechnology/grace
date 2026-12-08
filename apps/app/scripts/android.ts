@@ -537,6 +537,7 @@ function buildAndroid({
         ...Object.entries({
           CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
           CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
+          ENCLAVE_API_ORIGIN: enclaveOrigin,
           GRACE_UPDATE_MANIFEST_URL: resolvedUpdateManifestUrl,
           GRACE_UPDATE_ALLOWED_HOSTS: resolvedUpdateHosts,
           GRACE_UPDATE_SIGNER_SHA256: resolvedSignerSha256,

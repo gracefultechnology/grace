@@ -11,7 +11,7 @@ import { openDatabaseStore } from "../src/db.egress.vibe"
 import { NotThisSender } from "../src/kinds/endpoint.vibe"
 import { sessionScopeDigest } from "../src/session.egress.vibe"
 import worker, {
-  NoGatewayRoute, admitGatewayRoute, createGatewayWorker, gatewayRoutes, hostedSessionRequest,
+  type GraceCloud, NoGatewayRoute, admitGatewayRoute, createGatewayWorker, gatewayRoutes, hostedSessionRequest,
   readOnlyEndpoints, requestActor,
 } from "../src/worker.vibe"
 import { stripeWebhookRequest, stripJsoncComments } from "../src/workerRequest.ts"
@@ -321,6 +321,117 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
       assert.isTrue(modeled.has("GET /api/health"))
       assert.isTrue(modeled.has("GET /api/v1/voice/speech/ws"))
     }
+  })
+})
+
+module node {
+  import { createServer, type IncomingHttpHeaders } from "node:http"
+
+  export type EnclaveHit = {
+    readonly method: string
+    readonly url: string
+    readonly headers: IncomingHttpHeaders
+    readonly body: string
+  }
+
+  /** @throws {never} */
+  export function listenAsEnclave(hits: EnclaveHit[]): Promise<{ readonly origin: string; readonly close: () => Promise<void> }> {
+    const server = createServer((req, res) => {
+      let body = ""
+      req.setEncoding("utf8")
+      req.on("data", (chunk: string) => { body += chunk })
+      req.on("end", () => {
+        hits.push({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body })
+        if (req.method === "DELETE") {
+          res.writeHead(204, { "set-cookie": "enclave=leak" })
+          res.end()
+          return
+        }
+        res.writeHead(201, { "content-type": "application/json", "set-cookie": "enclave=leak" })
+        res.end(JSON.stringify({ household: "pilot", method: req.method }))
+      })
+    })
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address()
+        const port = typeof address === "object" && address !== null ? address.port : 0
+        resolve({ origin: `http://127.0.0.1:${port}`, close: () => new Promise((done) => { server.close(() => done()) }) })
+      })
+    })
+  }
+}
+
+import { listenAsEnclave, type EnclaveHit } from node
+
+describe('Reach the synthetic pilot enclave through the cloud gateway (spec/cloud/index.md, "Story: Reach the synthetic pilot enclave through the cloud gateway")', () => {
+  it.effect("forwards signed-in pilot requests from trusted origins with the session bearer and refuses everything else without contacting the enclave", () => effect {
+    const hits: EnclaveHit[] = []
+    const enclave = try promise(() => listenAsEnclave(hits))
+    const isolated = createGatewayWorker(async () => HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ upstream: true }, { status: 200 })))
+    const companion = "https://companion.example.test"
+    const configured: GraceCloud = { ...gatewayFixtureEnv, ENCLAVE_API_ORIGIN: enclave.origin, COMPANION_ORIGIN: companion }
+    const token = "eliza_session_" + "e".repeat(43)
+    const signedIn = {
+      origin: gatewayFixtureEnv.WEB_ORIGIN,
+      cookie: `__Host-eliza-session=${token}; theme=dark`,
+      "cf-ray": "8f00",
+      "cf-connecting-ip": "203.0.113.9",
+      "x-grace-system-actor": "spoofed",
+      "x-grace-system-secret": "spoofed-secret",
+      "x-grace-system-signature": "spoofed-sig",
+      "x-grace-system-timestamp": "0",
+      "x-forwarded-for": "127.0.0.1",
+      "idempotency-key": "pilot-1",
+      "x-request-id": "req-1",
+    }
+    effect function call(method: "GET" | "POST" | "DELETE" | "PATCH" | "OPTIONS", path: string, headers: Readonly<Record<string, string>>, env: GraceCloud = configured, body?: string) {
+      const base = HttpClientRequest.make(method)(gatewayFixtureEnv.PUBLIC_API_ORIGIN + path, { headers })
+      const web = try HttpClientRequest.toWeb(body === undefined ? base : HttpClientRequest.bodyText(base, body, "application/json"))
+      const res = try promise(() => isolated.fetch(web, env))
+      const text = try promise(() => res.text())
+      return {
+        status: res.status, body: text,
+        cache: res.headers.get("cache-control"), allowOrigin: res.headers.get("access-control-allow-origin"), cookie: res.headers.get("set-cookie"),
+      }
+    }
+    try ensuring(effect {
+      const posted = try call("POST", "/api/product/enclave/circle?view=members", signedIn, configured, "{\"action\":\"accept\"}")
+      assert.deepStrictEqual(posted, {
+        status: 201, body: "{\"household\":\"pilot\",\"method\":\"POST\"}",
+        cache: "no-store", allowOrigin: gatewayFixtureEnv.WEB_ORIGIN, cookie: null,
+      })
+      const read = try call("GET", "/api/product/enclave/health", { ...signedIn, origin: companion })
+      assert.deepStrictEqual([read.status, read.allowOrigin], [201, companion])
+      const removed = try call("DELETE", "/api/product/enclave/companion/pairing", signedIn)
+      assert.deepStrictEqual([removed.status, removed.body, removed.cache], [204, "", "no-store"])
+      const forwarded = hits.map((hit) => ({
+        method: hit.method, url: hit.url, body: hit.body, authorization: hit.headers.authorization, idempotency: hit.headers["idempotency-key"], requestId: hit.headers["x-request-id"],
+        stripped: Object.keys(hit.headers).filter((name) => name === "cookie" || name === "origin" || name.startsWith("cf-") || name.startsWith("x-grace-system-") || name.startsWith("x-forwarded-")),
+      }))
+      assert.deepStrictEqual(forwarded, [
+        { method: "POST", url: "/api/product/enclave/circle?view=members", body: "{\"action\":\"accept\"}", authorization: `Bearer ${token}`, idempotency: "pilot-1", requestId: "req-1", stripped: [] },
+        { method: "GET", url: "/api/product/enclave/health", body: "", authorization: `Bearer ${token}`, idempotency: "pilot-1", requestId: "req-1", stripped: [] },
+        { method: "DELETE", url: "/api/product/enclave/companion/pairing", body: "", authorization: `Bearer ${token}`, idempotency: "pilot-1", requestId: "req-1", stripped: [] },
+      ])
+      const preflight = try call("OPTIONS", "/api/product/enclave/circle", { origin: companion, "access-control-request-method": "POST" })
+      assert.deepStrictEqual([preflight.status, preflight.allowOrigin], [204, companion])
+      const notServed = { status: 403, body: "{\"error\":\"enclave_route_not_served_here\"}", cache: "no-store", allowOrigin: null, cookie: null }
+      const { cookie: _cookie, ...withoutSession } = signedIn
+      assert.deepStrictEqual(try call("POST", "/api/product/enclave/circle", withoutSession, configured, "{}"), {
+        status: 401, body: "{\"error\":\"authentication_required\"}", cache: "no-store", allowOrigin: gatewayFixtureEnv.WEB_ORIGIN, cookie: null,
+      })
+      assert.deepStrictEqual((try call("GET", "/api/product/enclave/health", { ...signedIn, origin: "https://foreign.example.test" })).body, "{\"error\":\"forbidden_origin\"}")
+      assert.deepStrictEqual((try call("GET", "/api/product/enclave/health", { ...signedIn, origin: "" }, { ...configured, COMPANION_ORIGIN: "" })).body, "{\"error\":\"forbidden_origin\"}")
+      assert.deepStrictEqual((try call("OPTIONS", "/api/product/enclave/circle", { origin: "https://foreign.example.test", "access-control-request-method": "POST" })).status, 403)
+      assert.deepStrictEqual((try call("POST", "/api/product/enclave/circle", signedIn, configured, JSON.stringify({ note: "x".repeat(131072) }))).status, 413)
+      assert.deepStrictEqual(try call("GET", "/api/product/enclave/vault", signedIn), notServed)
+      assert.deepStrictEqual(try call("GET", "/api/product/enclave/companion/pairing/invite?code=ABC", signedIn), notServed)
+      assert.deepStrictEqual(try call("PATCH", "/api/product/enclave/circle", signedIn, configured, "{}"), notServed)
+      assert.deepStrictEqual(try call("OPTIONS", "/api/product/enclave/circle", { origin: companion, "access-control-request-method": "PATCH" }), notServed)
+      assert.deepStrictEqual(try call("GET", "/api/product/enclave/health", signedIn, gatewayFixtureEnv), notServed)
+      assert.deepStrictEqual(try call("GET", "/api/product/enclave/health", signedIn, { ...configured, ENCLAVE_API_ORIGIN: "http://enclave.example.test" }), notServed)
+      assert.strictEqual(hits.length, 3)
+    }, promise(() => Promise.all([isolated.dispose(), enclave.close()])))
   })
 })
 

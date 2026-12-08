@@ -14,7 +14,8 @@ import {
 import { Alert, AppWindow, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Check, Coins, ExternalLink, FileCheck2, HelpCircle } from "lucide-react";
 import { type ComponentProps, useState } from "react";
-import { primaryHelperNameOf } from "./carePlatform.vibe";
+import { isHouseholdFeatureAvailable, primaryHelperNameOf } from "./carePlatform.vibe";
+import { HouseholdUnavailableWindow } from "./NoInternet.tsx";
 import { useCarePlatform, useCarePlatformActions, useWorkspaceActions } from "./useApp.ts";
 
 type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
@@ -565,6 +566,19 @@ export function Benefits({ onClose, ...cover }: Covered & { onClose: () => void 
   const helperName = primaryHelperNameOf(snapshot.circle);
   const [answering, setAnswering] = useState(false);
   const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null);
+
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdBenefits")) {
+    return (
+      <HouseholdUnavailableWindow
+        {...cover}
+        snapshot={snapshot}
+        title="Benefits"
+        featureLabel="Benefits"
+        icon={<Coins size={26} strokeWidth={2} aria-hidden />}
+        onClose={onClose}
+      />
+    );
+  }
 
   const { benefits } = snapshot;
   const question = nextBenefitsQuestion(benefits.facts, benefits.alreadyHas, benefits.catalog, benefits.today);
