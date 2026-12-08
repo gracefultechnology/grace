@@ -345,6 +345,14 @@ it("Videos YouTube browse, search, embed, history persistence, and mobile layout
   await act(() => searchInput.fill("__error__"));
   await act(() => userEvent.keyboard("{Enter}"));
   await expect.element(page.getByText(/couldn’t load videos right now/i)).toBeVisible();
+  await page.viewport(390, 844);
+  const retryAlert = page.getByRole("alert").filter({ hasText: /couldn’t load videos right now/i }).element();
+  const retryMessageRect = page.getByText(/couldn’t load videos right now/i).element().getBoundingClientRect();
+  const retryButtonRect = page.getByRole("button", { name: "Try again" }).element().getBoundingClientRect();
+  const retryAlertRect = retryAlert.getBoundingClientRect();
+  expect(retryButtonRect.top).toBeGreaterThanOrEqual(retryMessageRect.bottom - 1);
+  expect(retryButtonRect.right).toBeLessThanOrEqual(retryAlertRect.right + 1);
+  await page.viewport(1280, 800);
 
   await act(() => searchInput.fill("   "));
   await act(() => userEvent.keyboard("{Enter}"));
