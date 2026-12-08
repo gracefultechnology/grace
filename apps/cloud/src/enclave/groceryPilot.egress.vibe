@@ -66,7 +66,7 @@ export async function fetchGroceryPilot(
     if (response.ok) {
       if (decoded.kind !== "ok") return groceryPilotError("mealme_invalid_response")
       const payload = decodeGroceryPilotResult[body.action](decoded.value)
-      if (Option.isNone(payload)) return groceryPilotError("mealme_invalid_response")
+      if (payload._tag === "None") return groceryPilotError("mealme_invalid_response")
       return { status: 200, payload: payload.value }
     }
     const error = decoded.kind === "ok" ? Option.getOrUndefined(decodeGroceryPilotError(decoded.value)) : undefined
