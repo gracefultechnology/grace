@@ -1,5 +1,6 @@
 import { Option } from "effect";
 import { asRecord, asString, type ParsedRequest } from "vibestack/emulate";
+import { MEALME_DEFAULT_API_KEY } from "./mealme-seed.ts";
 import {
   CALL_SERVER_ONLY_EVENTS,
   CALLING_EVENT_TYPES,
@@ -1613,7 +1614,19 @@ async function buildConciergeVerticalExtra(
   return extra;
 }
 
-function handleConciergeGroceryEmulatorRoutes(ctx: RouteContext): boolean {
+async function proxyMealMeGet(origin: string, pathname: string, params: URLSearchParams): Promise<Record<string, unknown> | undefined> {
+  try {
+    const url = new URL(pathname, origin);
+    url.search = params.toString();
+    const res = await fetch(url, { headers: { "Id-Token": MEALME_DEFAULT_API_KEY } });
+    if (!res.ok) return undefined;
+    return asRecord((await res.json()) as unknown) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function handleConciergeGroceryEmulatorRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, hh, session, reply } = ctx;
   const { householdId } = hh;
 
@@ -1668,25 +1681,114 @@ function handleConciergeGroceryEmulatorRoutes(ctx: RouteContext): boolean {
       });
     }
     const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.grocery.search.${body.op}`);
+    const origin = ctx.options.mealmeOrigin;
+    const lat = ("latitude" in body && body.latitude !== undefined) ? body.latitude : 39.1031;
+    const lon = ("longitude" in body && body.longitude !== undefined) ? body.longitude : -84.512;
     if (body.op === "stores") {
-      reply(200, { householdId, op: "stores", stores: [], auditSeq: record.seq });
+      let stores: unknown[] = [];
+      let nextPage: unknown;
+      if (origin) {
+        const params = new URLSearchParams({
+          latitude: String(lat),
+          longitude: String(lon),
+          fetch_quotes: "true",
+          default_quote: "true",
+          user_street_num: "742",
+          user_street_name: "Oak Street",
+          user_city: "Oakridge",
+          user_state: "OH",
+          user_zipcode: "45202",
+          user_country: "US",
+        });
+        if (body.query !== undefined) params.set("query", body.query);
+        if (body.storeType !== undefined) params.set("store_type", body.storeType);
+        if (body.pickup !== undefined) params.set("pickup", String(body.pickup));
+        if (body.open !== undefined) params.set("open", String(body.open));
+        if (body.sort !== undefined) params.set("sort", body.sort);
+        if (body.maximumMiles !== undefined) params.set("maximum_miles", String(body.maximumMiles));
+        const up = await proxyMealMeGet(origin, "/search/store/v3", params);
+        if (Array.isArray(up?.stores)) stores = up.stores as unknown[];
+        if (up?.next_page !== undefined) nextPage = up.next_page;
+      }
+      reply(200, { householdId, op: "stores", stores, ...(nextPage === undefined ? {} : { nextPage }), auditSeq: record.seq });
       return true;
     }
     if (body.op === "recommend") {
+      let carts: unknown[] = [];
+      if (origin) {
+        const params = new URLSearchParams({
+          query: JSON.stringify(body.items),
+          user_latitude: String(lat),
+          user_longitude: String(lon),
+          pickup: String(body.pickup ?? false),
+          store_type: body.storeType ?? "grocery",
+        });
+        const up = await proxyMealMeGet(origin, "/search/cart", params);
+        if (Array.isArray(up?.carts)) carts = up.carts as unknown[];
+      }
+      const firstCart = asRecord(carts[0]);
+      const firstStore = asRecord(firstCart?.store);
+      const recommended = firstStore
+        ? {
+            storeId: asString(firstStore._id) ?? "",
+            menuId: asString(firstStore.menu_id) ?? "",
+            storeName: asString(firstStore.name) ?? "",
+            grandTotalCents: typeof firstCart?.grand_total === "number" ? firstCart.grand_total : 0,
+          }
+        : null;
       reply(200, {
         householdId,
         op: "recommend",
-        recommendation: { recommended: null, alternatives: [], explanation: "No stores matched in emulator." },
-        carts: [],
+        recommendation: {
+          recommended,
+          alternatives: carts.slice(1),
+          explanation: recommended
+            ? `Recommended ${recommended.storeName} based on live MealMe emulator availability.`
+            : "No stores matched in emulator.",
+        },
+        carts,
         auditSeq: record.seq,
       });
       return true;
     }
     if (body.op === "inventory") {
-      reply(200, { householdId, op: "inventory", menuId: body.menuId ?? body.storeId, categories: [], auditSeq: record.seq });
+      let menuId = body.menuId ?? body.storeId;
+      let categories: unknown[] = [];
+      let quote: unknown;
+      if (origin) {
+        const params = new URLSearchParams({
+          store_id: body.storeId,
+          include_quote: String(body.includeQuote ?? true),
+        });
+        if (body.menuId !== undefined && body.menuId.trim().length > 0) params.set("menu_id", body.menuId);
+        if (body.subcategoryId !== undefined) params.set("subcategory_id", body.subcategoryId);
+        if (body.pickup !== undefined) params.set("pickup", String(body.pickup));
+        if (body.page !== undefined) params.set("page", String(body.page));
+        const up = await proxyMealMeGet(origin, "/details/inventory/v4", params);
+        if (typeof up?.menu_id === "string" && up.menu_id.length > 0) menuId = up.menu_id;
+        if (Array.isArray(up?.categories)) categories = up.categories as unknown[];
+        if (up?.quote !== undefined) quote = up.quote;
+      }
+      reply(200, { householdId, op: "inventory", menuId, ...(quote === undefined ? {} : { quote }), categories, auditSeq: record.seq });
       return true;
     }
-    reply(200, { householdId, op: "products", products: [], auditSeq: record.seq });
+    let products: unknown[] = [];
+    if (origin) {
+      const params = new URLSearchParams({
+        user_latitude: String(lat),
+        user_longitude: String(lon),
+        fetch_quotes: "true",
+      });
+      if (body.query !== undefined) params.set("query", body.query);
+      if (body.storeName !== undefined) params.set("store_name", body.storeName);
+      if (body.menuId !== undefined && body.menuId.trim().length > 0) params.set("menu_id", body.menuId);
+      if (body.productId !== undefined) params.set("product_id", body.productId);
+      if (body.pickup !== undefined) params.set("pickup", String(body.pickup));
+      if (body.page !== undefined) params.set("page", String(body.page));
+      const up = await proxyMealMeGet(origin, "/search/product/v4", params);
+      if (Array.isArray(up?.products)) products = up.products as unknown[];
+    }
+    reply(200, { householdId, op: "products", products, auditSeq: record.seq });
     return true;
   }
 
@@ -1732,12 +1834,42 @@ function handleConciergeGroceryEmulatorRoutes(ctx: RouteContext): boolean {
       deliveryTimeMax: 45,
       scheduledSlots: [],
     };
+    const groceryState = hh.conciergeVerticals.grocery;
+    const rawOrders = Array.isArray(groceryState?.orders) ? [...(groceryState.orders as Record<string, unknown>[])] : [];
+    const existingIdx = rawOrders.findIndex((o) => o.id === orderId);
+    const prevOrder = existingIdx >= 0 ? rawOrders[existingIdx] : undefined;
+    const prevRev = typeof prevOrder?.revision === "number" ? prevOrder.revision : 1;
+    const rev = prevRev + 1;
+    const nextOrder: Record<string, unknown> = {
+      ...(prevOrder ?? {}),
+      id: orderId,
+      kind: body.kind,
+      channel: body.kind === "Meals" ? "MealMeMeals" : "MealMeGrocery",
+      storeId: body.storeId,
+      fulfillmentMode: body.fulfillmentMode,
+      itemCount: body.items.reduce((sum, i) => sum + i.quantity, 0),
+      ...quote,
+      quoteHash,
+      quoteExpiresAt,
+      mealmeOrderId,
+      revision: rev,
+      phase: "Quoted",
+    };
+    if (existingIdx >= 0) {
+      rawOrders[existingIdx] = nextOrder;
+    } else {
+      rawOrders.push(nextOrder);
+    }
+    if (groceryState) {
+      groceryState.orders = rawOrders;
+    }
     const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "concierge.grocery.quote");
     reply(200, {
       householdId,
       state: hh.conciergeVerticals.grocery,
       orderId,
       mealmeOrderId,
+      rev,
       quoteHash,
       quoteExpiresAt,
       quote,
@@ -1878,7 +2010,7 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
     }
   }
 
-  if (handleConciergeGroceryEmulatorRoutes(ctx)) {
+  if (await handleConciergeGroceryEmulatorRoutes(ctx)) {
     return true;
   }
 
@@ -1971,6 +2103,112 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
   return false;
 }
 
+function handleCompanionAreaSyncRoute(ctx: RouteContext): boolean {
+  const { req, hh, session, reply } = ctx;
+  const { householdId } = hh;
+  const companionPrefix = "/api/product/enclave/companion/";
+  if (!req.pathname.startsWith(companionPrefix)) return false;
+  const area = req.pathname.slice(companionPrefix.length);
+  if (!COMPANION_AREAS.has(area)) return false;
+  const recordArea = hh.companion[area];
+  if (!recordArea) return false;
+  if (session.actorRole === "ConciergeAgent") {
+    return auditedDeny(ctx, "Auth", `companion.${area}.role_denied`, 403, { error: "companion_sync_denied", area });
+  }
+  if (req.method === "GET") {
+    if (area === "digest") {
+      const seniorName =
+        typeof recordArea.data.seniorName === "string" && recordArea.data.seniorName.trim().length > 0
+          ? recordArea.data.seniorName
+          : "Margaret Hill";
+      const online = typeof recordArea.data.online === "boolean" ? recordArea.data.online : true;
+      const batteryPct =
+        typeof recordArea.data.batteryPct === "number" && Number.isFinite(recordArea.data.batteryPct)
+          ? recordArea.data.batteryPct
+          : 92;
+      reply(200, { seniorName, online, batteryPct, householdId, area, revision: recordArea.revision, data: recordArea.data });
+      return true;
+    }
+    if (area === "services") {
+      reply(200, {
+        householdId,
+        area,
+        revision: recordArea.revision,
+        data: recordArea.data,
+        deliveryPreferences: hh.groceryDeliveryPreferences,
+      });
+      return true;
+    }
+    reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data });
+    return true;
+  }
+  if (req.method === "POST") {
+    if (
+      (session.actorRole === "CareHelper" || session.actorRole === "FamilyMember") &&
+      CARE_HELPER_BLOCKED_COMPANION_AREAS.has(area)
+    ) {
+      return auditedDeny(ctx, "Auth", `companion.${area}.write.role_denied`, 403, {
+        error: "forbidden_actor",
+        area,
+        actorRole: session.actorRole,
+      });
+    }
+    const body = parseBodyOrReject(ctx, decodeCompanionSyncBody);
+    if (!body) return true;
+    if (body.expectedRevision !== undefined && body.expectedRevision !== recordArea.revision) {
+      reply(409, {
+        error: "companion_sync_conflict",
+        area,
+        expectedRevision: body.expectedRevision,
+        currentRevision: recordArea.revision,
+      });
+      return true;
+    }
+    recordArea.revision += 1;
+    if (area === "services" && (body.action === "saveDeliveryPreferences" || "accessCode" in body.data || "deliveryAddress" in body.data)) {
+      const sanitized: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(body.data)) {
+        if (k === "accessCode") continue;
+        sanitized[k] = v;
+      }
+      if (typeof body.data.accessCode === "string") {
+        hh.groceryAccessCodeSealed = body.data.accessCode.trim();
+      }
+      hh.groceryDeliveryPreferences = {
+        deliveryAddress: typeof body.data.deliveryAddress === "string" ? body.data.deliveryAddress : hh.groceryDeliveryPreferences.deliveryAddress,
+        dropoffPreference: typeof body.data.dropoffPreference === "string" ? body.data.dropoffPreference : hh.groceryDeliveryPreferences.dropoffPreference,
+        deliveryNote: typeof body.data.deliveryNote === "string" ? body.data.deliveryNote : hh.groceryDeliveryPreferences.deliveryNote,
+        preferredGroceryStoreId: typeof body.data.preferredGroceryStoreId === "string" ? body.data.preferredGroceryStoreId : hh.groceryDeliveryPreferences.preferredGroceryStoreId,
+        preferredMealStoreId: typeof body.data.preferredMealStoreId === "string" ? body.data.preferredMealStoreId : hh.groceryDeliveryPreferences.preferredMealStoreId,
+        hasAccessCode: hh.groceryAccessCodeSealed.length > 0,
+      };
+      recordArea.data = { ...recordArea.data, ...sanitized, hasAccessCode: hh.groceryDeliveryPreferences.hasAccessCode };
+    } else {
+      recordArea.data = { ...recordArea.data, ...body.data };
+    }
+    const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
+    if (area === "media") {
+      const mediaId =
+        typeof recordArea.data.id === "string" && recordArea.data.id.trim().length > 0
+          ? recordArea.data.id
+          : `media-${String(record.seq)}`;
+      const tabletReported = typeof recordArea.data.tabletReported === "boolean" ? recordArea.data.tabletReported : false;
+      reply(200, { id: mediaId, tabletReported, householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
+      return true;
+    }
+    reply(200, {
+      householdId,
+      area,
+      revision: recordArea.revision,
+      data: recordArea.data,
+      ...(area === "services" ? { deliveryPreferences: hh.groceryDeliveryPreferences } : {}),
+      auditSeq: record.seq,
+    });
+    return true;
+  }
+  return false;
+}
+
 export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
   const { req, hh, session, reply } = ctx;
   const { householdId } = hh;
@@ -1996,89 +2234,8 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
     return true;
   }
 
-  const companionPrefix = "/api/product/enclave/companion/";
-  if (req.pathname.startsWith(companionPrefix)) {
-    const area = req.pathname.slice(companionPrefix.length);
-    if (!COMPANION_AREAS.has(area)) return false;
-    const recordArea = hh.companion[area];
-    if (!recordArea) return false;
-    if (session.actorRole === "ConciergeAgent") {
-      return auditedDeny(ctx, "Auth", `companion.${area}.role_denied`, 403, { error: "companion_sync_denied", area });
-    }
-    if (req.method === "GET") {
-      if (area === "digest") {
-        const seniorName =
-          typeof recordArea.data.seniorName === "string" && recordArea.data.seniorName.trim().length > 0
-            ? recordArea.data.seniorName
-            : "Margaret Hill";
-        const online = typeof recordArea.data.online === "boolean" ? recordArea.data.online : true;
-        const batteryPct =
-          typeof recordArea.data.batteryPct === "number" && Number.isFinite(recordArea.data.batteryPct)
-            ? recordArea.data.batteryPct
-            : 92;
-        reply(200, { seniorName, online, batteryPct, householdId, area, revision: recordArea.revision, data: recordArea.data });
-        return true;
-      }
-      reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data });
-      return true;
-    }
-    if (req.method === "POST") {
-      if (
-        (session.actorRole === "CareHelper" || session.actorRole === "FamilyMember") &&
-        CARE_HELPER_BLOCKED_COMPANION_AREAS.has(area)
-      ) {
-        return auditedDeny(ctx, "Auth", `companion.${area}.write.role_denied`, 403, {
-          error: "forbidden_actor",
-          area,
-          actorRole: session.actorRole,
-        });
-      }
-      const body = parseBodyOrReject(ctx, decodeCompanionSyncBody);
-      if (!body) return true;
-      if (body.expectedRevision !== undefined && body.expectedRevision !== recordArea.revision) {
-        reply(409, {
-          error: "companion_sync_conflict",
-          area,
-          expectedRevision: body.expectedRevision,
-          currentRevision: recordArea.revision,
-        });
-        return true;
-      }
-      recordArea.revision += 1;
-      if (area === "services" && (body.action === "saveDeliveryPreferences" || "accessCode" in body.data || "deliveryAddress" in body.data)) {
-        const sanitized: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(body.data)) {
-          if (k === "accessCode") continue;
-          sanitized[k] = v;
-        }
-        if (typeof body.data.accessCode === "string") {
-          hh.groceryAccessCodeSealed = body.data.accessCode.trim();
-        }
-        hh.groceryDeliveryPreferences = {
-          deliveryAddress: typeof body.data.deliveryAddress === "string" ? body.data.deliveryAddress : hh.groceryDeliveryPreferences.deliveryAddress,
-          dropoffPreference: typeof body.data.dropoffPreference === "string" ? body.data.dropoffPreference : hh.groceryDeliveryPreferences.dropoffPreference,
-          deliveryNote: typeof body.data.deliveryNote === "string" ? body.data.deliveryNote : hh.groceryDeliveryPreferences.deliveryNote,
-          preferredGroceryStoreId: typeof body.data.preferredGroceryStoreId === "string" ? body.data.preferredGroceryStoreId : hh.groceryDeliveryPreferences.preferredGroceryStoreId,
-          preferredMealStoreId: typeof body.data.preferredMealStoreId === "string" ? body.data.preferredMealStoreId : hh.groceryDeliveryPreferences.preferredMealStoreId,
-          hasAccessCode: hh.groceryAccessCodeSealed.length > 0,
-        };
-        recordArea.data = { ...recordArea.data, ...sanitized, hasAccessCode: hh.groceryDeliveryPreferences.hasAccessCode };
-      } else {
-        recordArea.data = { ...recordArea.data, ...body.data };
-      }
-      const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
-      if (area === "media") {
-        const mediaId =
-          typeof recordArea.data.id === "string" && recordArea.data.id.trim().length > 0
-            ? recordArea.data.id
-            : `media-${String(record.seq)}`;
-        const tabletReported = typeof recordArea.data.tabletReported === "boolean" ? recordArea.data.tabletReported : false;
-        reply(200, { id: mediaId, tabletReported, householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
-        return true;
-      }
-      reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
-      return true;
-    }
+  if (handleCompanionAreaSyncRoute(ctx)) {
+    return true;
   }
 
   if (req.pathname === "/api/product/enclave/reminders") {

@@ -10,42 +10,39 @@ import { createStoreEnclaveDbClient } from "../../src/server.vibe"
 module node {
   import { createHmac } from "node:crypto"
   import { existsSync } from "node:fs"
-  import http from "node:http"
   import path from "node:path"
   import { pathToFileURL } from "node:url"
 
-  export interface RunningMealMeEmulator {
+  export interface MealMeHandle {
     readonly origin: string
     readonly stop: () => Promise<void>
     readonly reset: () => void
   }
 
-  export interface CapturedPushRequest {
+  export interface PushCapture {
     readonly url: string
     readonly bodyText: string
   }
 
-  export interface PushEchoServer {
-    readonly origin: string
-    readonly seen: CapturedPushRequest[]
-    readonly close: () => void
-  }
-
-  function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-    return typeof value === "object" && value !== null
+  export interface HttpCapture {
+    readonly method: string
+    readonly pathname: string
+    readonly idToken: string | null
+    readonly idempotencyKey: string | null
+    readonly bodyText: string
   }
 
   /** @throws {never} */
-  export async function startMealMeEmulator(options: Readonly<Record<string, unknown>> = {}): Promise<RunningMealMeEmulator> {
-    const cwd = process.cwd()
-    const direct = path.resolve(cwd, "emulators/mealme.ts")
-    const modPath = existsSync(direct) ? direct : path.resolve(cwd, "../../emulators/mealme.ts")
-    const mod: unknown = await import(pathToFileURL(modPath).href)
-    if (!isRecord(mod) || typeof mod.createMealMeEmulator !== "function") {
-      throw new Error(`createMealMeEmulator not found at ${modPath}`)
+  export async function bootMealMeServer(opts: Readonly<Record<string, unknown>> = {}): Promise<MealMeHandle> {
+    const candidates = [path.resolve(process.cwd(), "emulators/mealme.ts"), path.resolve(process.cwd(), "../../emulators/mealme.ts")]
+    const resolved = candidates.find((p) => existsSync(p)) ?? candidates[1]
+    const loaded = (await import(pathToFileURL(resolved).href)) as {
+      readonly createMealMeEmulator?: (o?: Readonly<Record<string, unknown>>) => Promise<MealMeHandle>
     }
-    const create = mod.createMealMeEmulator as (opts?: Readonly<Record<string, unknown>>) => Promise<RunningMealMeEmulator>
-    return create(options)
+    if (typeof loaded.createMealMeEmulator !== "function") {
+      throw new Error(`Missing emulator factory at ${resolved}`)
+    }
+    return loaded.createMealMeEmulator(opts)
   }
 
   /** @throws {never} */
@@ -67,70 +64,37 @@ module node {
   }
 
   /** @throws {never} */
-  export async function startPushEchoServer(): Promise<PushEchoServer> {
-    const seen: CapturedPushRequest[] = []
-    const server = http.createServer(async (req, res) => {
-      const chunks: Buffer[] = []
-      for await (const chunk of req) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
+  export function createEnclaveExternalFetch(httpLog: HttpCapture[], pushLog: PushCapture[], pushOrigin: string): typeof fetch {
+    return async (target, init) => {
+      const parsedUrl = target instanceof URL ? target : new URL(typeof target === "string" ? target : target.url)
+      const bodyStr = typeof init?.body === "string" ? init.body : ""
+      if (parsedUrl.origin === pushOrigin) {
+        pushLog.push({ url: parsedUrl.pathname + parsedUrl.search, bodyText: bodyStr })
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
       }
-      seen.push({
-        url: req.url ?? "",
-        bodyText: Buffer.concat(chunks).toString("utf8"),
-      })
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }))
-    })
-    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve) })
-    const addr = server.address()
-    const port = typeof addr === "object" && addr !== null ? addr.port : 0
-    return {
-      origin: `http://127.0.0.1:${String(port)}`,
-      seen,
-      close: () => {
-        server.close()
-        server.closeAllConnections()
-      },
-    }
-  }
-
-  /** @throws {never} */
-  export function closePushEcho(echo: PushEchoServer): void {
-    echo.close()
-  }
-
-  export interface MealMeHttpCapture {
-    readonly method: string
-    readonly pathname: string
-    readonly idToken: string | null
-    readonly idempotencyKey: string | null
-    readonly bodyText: string
-  }
-
-  /** @throws {never} */
-  export function createCapturingFetch(log: MealMeHttpCapture[]): typeof fetch {
-    return async (input, init) => {
-      const url = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL(input.url)
-      const headers = new Headers(init?.headers)
-      log.push({
+      const hdrs = new Headers(init?.headers)
+      httpLog.push({
         method: init?.method ?? "GET",
-        pathname: url.pathname,
-        idToken: headers.get("id-token"),
-        idempotencyKey: headers.get("idempotency-key"),
-        bodyText: typeof init?.body === "string" ? init.body : "",
+        pathname: parsedUrl.pathname,
+        idToken: hdrs.get("id-token"),
+        idempotencyKey: hdrs.get("idempotency-key"),
+        bodyText: bodyStr,
       })
-      return globalThis.fetch(input, init)
+      return globalThis.fetch(target, init)
     }
   }
 }
 
 import {
-  type MealMeHttpCapture,
-  closePushEcho,
-  createCapturingFetch,
+  type HttpCapture,
+  type PushCapture,
+  bootMealMeServer,
+  createEnclaveExternalFetch,
   postMealMeControl,
   signMealMeWebhook,
-  startMealMeEmulator,
-  startPushEchoServer,
 } from node
 
 const HOUSEHOLD = "hh_mealme_e2e"
@@ -213,15 +177,77 @@ effect function sendSignedWebhook(
   return { status: response.status, body: parsed }
 }
 
+const PUSH_ORIGIN = "https://apns.mealme.test"
+
+effect function saveDeliveryPrefs(
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+  accessCode: string,
+  extra: Readonly<Record<string, unknown>> = {},
+) {
+  return try callEnclave("POST", "/api/product/enclave/companion/services", env, PRIMARY_ACCOUNT, {
+    action: "saveDeliveryPreferences",
+    data: {
+      deliveryAddress: "742 Oak Street, Oakridge, OH 45202",
+      dropoffPreference: "LeaveAtDoor",
+      deliveryNote: "Leave by the porch bench",
+      ...extra,
+      accessCode,
+    },
+  }, deps)
+}
+
+effect function quoteSafewayOrder(
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+  orderId: string,
+  productId: string,
+  extra: {
+    readonly quantity?: number
+    readonly tipCents?: number
+    readonly dropoffPreference?: string
+    readonly dropoffNotes?: string
+  } = {},
+) {
+  return try callEnclave("POST", "/api/product/enclave/concierge/grocery/quote", env, SENIOR_ACCOUNT, {
+    orderId,
+    storeId: "store-safeway-1",
+    storeName: "Safeway",
+    kind: "Groceries",
+    fulfillmentMode: "Delivery",
+    items: [{ productId, name: "Whole Milk", quantity: extra.quantity ?? 5 }],
+    tipCents: extra.tipCents ?? 200,
+    ...(extra.dropoffPreference === undefined ? {} : { dropoffPreference: extra.dropoffPreference }),
+    ...(extra.dropoffNotes === undefined ? {} : { dropoffNotes: extra.dropoffNotes }),
+  }, deps)
+}
+
+effect function approveMealMeOrder(
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+  id: string,
+  rev: number,
+  expectedQuoteHash: string,
+  idempotencyKey: string,
+) {
+  return try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, PRIMARY_ACCOUNT, {
+    action: "approveMealMeOrder",
+    id,
+    rev,
+    expectedQuoteHash,
+    idempotencyKey,
+  }, deps)
+}
+
 describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Only a person's tap submits a quote-bound order, and uncertain submissions stay locked against duplicates"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")`, () => {
   it.effect("runs search, recommendation, quote, drift rejection, under-cap submit, co-sign submit, uncertain reconciliation, signed webhook with deduplication & zero-PHI push, live substitution, encrypted access code, PAN rejection, and Zone-2 PHI blocking against the real MealMe emulator", () => effect {
-    const mealme = try promise(() => startMealMeEmulator({ apiKey: MEALME_API_KEY, webhookSecret: MEALME_WEBHOOK_SECRET }))
-    const pushEcho = try promise(() => startPushEchoServer())
+    const mealme = try promise(() => bootMealMeServer({ apiKey: MEALME_API_KEY, webhookSecret: MEALME_WEBHOOK_SECRET }))
     try ensuring(effect {
       provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
         try seedHousehold()
-        const httpLog: MealMeHttpCapture[] = []
-        const deps: EnclaveDependencies = { externalFetch: createCapturingFetch(httpLog) }
+        const httpLog: HttpCapture[] = []
+        const pushSeen: PushCapture[] = []
+        const deps: EnclaveDependencies = { externalFetch: createEnclaveExternalFetch(httpLog, pushSeen, PUSH_ORIGIN) }
         const env: EnclaveEnv = {
           ENCLAVE_ZONE_MODE: "two-zone-hipaa",
           WEB_ORIGIN: "https://app.mealme.test",
@@ -231,7 +257,7 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
           MEALME_API_URL: mealme.origin,
           MEALME_API_KEY: MEALME_API_KEY,
           MEALME_WEBHOOK_SECRET: MEALME_WEBHOOK_SECRET,
-          APNS_ORIGIN: pushEcho.origin,
+          APNS_ORIGIN: PUSH_ORIGIN,
           APNS_AUTH_TOKEN: "apns-test-token",
         }
 
@@ -242,17 +268,10 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         }, deps)
         assert.strictEqual(pushReg.status, 200)
 
-        const savePrefs = try callEnclave("POST", "/api/product/enclave/companion/services", env, PRIMARY_ACCOUNT, {
-          action: "saveDeliveryPreferences",
-          data: {
-            deliveryAddress: "742 Oak Street, Oakridge, OH 45202",
-            dropoffPreference: "LeaveAtDoor",
-            deliveryNote: "Leave by the porch bench",
-            preferredGroceryStoreId: "store-safeway-1",
-            preferredMealStoreId: "store-homestead-1",
-            accessCode: "#4829",
-          },
-        }, deps)
+        const savePrefs = try saveDeliveryPrefs(env, deps, "#4829", {
+          preferredGroceryStoreId: "store-safeway-1",
+          preferredMealStoreId: "store-homestead-1",
+        })
         assert.strictEqual(savePrefs.status, 200)
         assert.isFalse(JSON.stringify(savePrefs.body).includes("#4829"))
         const prefsData = savePrefs.body.data as Record<string, unknown>
@@ -389,24 +408,19 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         }, deps)
         assert.strictEqual(policyRes.status, 200)
 
-        const quote1 = try callEnclave("POST", "/api/product/enclave/concierge/grocery/quote", env, SENIOR_ACCOUNT, {
-          orderId: "ord-under-cap",
-          storeId: "store-safeway-1",
-          storeName: "Safeway",
-          kind: "Groceries",
-          fulfillmentMode: "Delivery",
-          items: [{ productId: firstProductId, name: "Whole Milk", quantity: 5 }],
+        const quote1 = try quoteSafewayOrder(env, deps, "ord-under-cap", firstProductId, {
           tipCents: 300,
           dropoffPreference: "LeaveAtDoor",
           dropoffNotes: "Leave by the porch bench",
-        }, deps)
+        })
         assert.strictEqual(quote1.status, 200)
         const quoteHash1 = String(quote1.body.quoteHash ?? "")
         const mealmeOrd1 = String(quote1.body.mealmeOrderId ?? "")
         assert.isTrue(quoteHash1.startsWith("qh-"))
         assert.isTrue(mealmeOrd1.length > 0)
         const stateAfterQuote1 = quote1.body.state as { readonly orders: ReadonlyArray<{ readonly id: string; readonly revision: number }> }
-        const rev1 = stateAfterQuote1.orders.find((o) => o.id === "ord-under-cap")?.revision ?? 0
+        const rev1 = Number(quote1.body.rev ?? 0)
+        assert.strictEqual(rev1, stateAfterQuote1.orders.find((o) => o.id === "ord-under-cap")?.revision)
 
         const badHashSubmit = try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, SENIOR_ACCOUNT, {
           action: "submitMealMeOrder",
@@ -470,12 +484,12 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         const subId = String(subTrigger.substitution?.substitution_id ?? "")
         assert.isTrue(subId.length > 0)
 
-        pushEcho.seen.length = 0
+        pushSeen.length = 0
         const whSub = try sendSignedWebhook(env, { order_id: mealmeOrd1, event: "substitution_requested" }, undefined, deps)
         assert.strictEqual(whSub.status, 200)
         assert.strictEqual(whSub.body.pushDispatched, 1)
-        assert.strictEqual(pushEcho.seen.length, 1)
-        const subPushText = pushEcho.seen[0]?.bodyText ?? ""
+        assert.strictEqual(pushSeen.length, 1)
+        const subPushText = pushSeen[0]?.bodyText ?? ""
         assert.isTrue(subPushText.includes("grocery_substitution_needed"))
         assert.isFalse(subPushText.includes("Milk"))
         assert.isFalse(subPushText.includes("#4829"))
@@ -488,12 +502,12 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         }, deps)
         assert.strictEqual(resolvedSub.status, 200)
 
-        pushEcho.seen.length = 0
+        pushSeen.length = 0
         try promise(() => postMealMeControl(mealme.origin, "/__control/advance_order", { order_id: mealmeOrd1, target_stage: "driver_assigned" }))
         const whDriver = try sendSignedWebhook(env, { order_id: mealmeOrd1, event: "driver_assigned" }, undefined, deps)
         assert.strictEqual(whDriver.status, 200)
         assert.strictEqual(whDriver.body.pushDispatched, 1)
-        assert.isTrue((pushEcho.seen[0]?.bodyText ?? "").includes("grocery_order_update"))
+        assert.isTrue((pushSeen[0]?.bodyText ?? "").includes("grocery_order_update"))
 
         try promise(() => postMealMeControl(mealme.origin, "/__control/advance_order", { order_id: mealmeOrd1, target_stage: "completed" }))
         const whDelivered = try sendSignedWebhook(env, { order_id: mealmeOrd1, event: "completed" }, undefined, deps)
@@ -514,6 +528,56 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         }, deps)
         assert.strictEqual(settleRes.status, 200)
 
+        const specialAccessCode = 'Gate "1234"\n#'
+        const updatedPrefs = try saveDeliveryPrefs(env, deps, specialAccessCode)
+        assert.strictEqual(updatedPrefs.status, 200)
+        assert.isFalse(JSON.stringify(updatedPrefs.body).includes("1234"))
+
+        const builtDraft = try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, SENIOR_ACCOUNT, {
+          action: "buildReviewableCart",
+          id: "ord-draft-sync",
+          kind: "Groceries",
+          channel: "MealMeGrocery",
+          storeId: "store-safeway-1",
+          fulfillmentMode: "Delivery",
+          itemCount: 5,
+          totalCents: 2000,
+          totalKnown: false,
+          restricted: false,
+          deliveryNote: "Leave by the porch bench",
+          dropoffPreference: "LeaveAtDoor",
+        }, deps)
+        assert.strictEqual(builtDraft.status, 200)
+
+        const draftQuote = try quoteSafewayOrder(env, deps, "ord-draft-sync", firstProductId, { tipCents: 200 })
+        assert.strictEqual(draftQuote.status, 200)
+        assert.strictEqual(draftQuote.body.rev, 2)
+        const draftQuoteHash = String(draftQuote.body.quoteHash ?? "")
+        assert.isTrue(draftQuoteHash.startsWith("qh-"))
+
+        httpLog.length = 0
+        const draftSubmitted = try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, SENIOR_ACCOUNT, {
+          action: "submitMealMeOrder",
+          id: "ord-draft-sync",
+          rev: Number(draftQuote.body.rev),
+          expectedQuoteHash: draftQuoteHash,
+          idempotencyKey: "idem-ord-draft-sync-1",
+        }, deps)
+        assert.strictEqual(draftSubmitted.status, 200)
+        assert.strictEqual(draftSubmitted.body.outcome, "placed")
+        const escapedFinalize = httpLog.find((r) => r.pathname === "/order/finalize")
+        assert.isDefined(escapedFinalize)
+        const parsedFinalizeBody = (try Effect.try(() => JSON.parse(escapedFinalize.bodyText))) as { readonly user_dropoff_notes?: string }
+        assert.isTrue(String(parsedFinalizeBody.user_dropoff_notes ?? "").includes(specialAccessCode))
+        assert.strictEqual(
+          (try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, SENIOR_ACCOUNT, {
+            action: "cancelGroceryOrder",
+            id: "ord-draft-sync",
+            reason: "Closing regression order",
+          }, deps)).status,
+          200,
+        )
+
         const lowCap = try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, PRIMARY_ACCOUNT, {
           action: "configureGroceryPolicy",
           spendCapCents: 100,
@@ -522,19 +586,15 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         }, deps)
         assert.strictEqual(lowCap.status, 200)
 
-        const quoteCoSign = try callEnclave("POST", "/api/product/enclave/concierge/grocery/quote", env, SENIOR_ACCOUNT, {
-          orderId: "ord-over-cap",
-          storeId: "store-safeway-1",
-          storeName: "Safeway",
-          kind: "Groceries",
-          fulfillmentMode: "Delivery",
-          items: [{ productId: firstProductId, name: "Whole Milk", quantity: 5 }],
-          tipCents: 200,
-        }, deps)
+        const quoteCoSign = try quoteSafewayOrder(env, deps, "ord-over-cap", firstProductId)
         assert.strictEqual(quoteCoSign.status, 200)
         const quoteHash2 = String(quoteCoSign.body.quoteHash ?? "")
-        const rev2 = (quoteCoSign.body.state as { readonly orders: ReadonlyArray<{ readonly id: string; readonly revision: number }> })
-          .orders.find((o) => o.id === "ord-over-cap")?.revision ?? 0
+        const rev2 = Number(quoteCoSign.body.rev ?? 0)
+        assert.strictEqual(
+          rev2,
+          (quoteCoSign.body.state as { readonly orders: ReadonlyArray<{ readonly id: string; readonly revision: number }> })
+            .orders.find((o) => o.id === "ord-over-cap")?.revision,
+        )
 
         const seniorBypass = try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, SENIOR_ACCOUNT, {
           action: "submitMealMeOrder",
@@ -552,31 +612,26 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         assert.strictEqual(reqCoSign.status, 200)
 
         try promise(() => postMealMeControl(mealme.origin, "/__control/set_scenario", { scenario: "price_drift", deltaCents: 250 }))
-        const drifted = try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, PRIMARY_ACCOUNT, {
-          action: "approveMealMeOrder",
-          id: "ord-over-cap",
-          rev: rev2,
-          expectedQuoteHash: quoteHash2,
-          idempotencyKey: "idem-drift-1",
-        }, deps)
+        const drifted = try approveMealMeOrder(env, deps, "ord-over-cap", rev2, quoteHash2, "idem-drift-1")
         assert.strictEqual(drifted.status, 409)
         assert.strictEqual(drifted.body.error, "QuoteDrifted")
-        assert.isDefined(drifted.body.refreshedQuote)
+        assert.strictEqual(drifted.body.outcome, "failed")
+        assert.strictEqual(drifted.body.orderId, "ord-over-cap")
+        assert.strictEqual(drifted.body.rev, rev2 + 1)
+        assert.isTrue(String(drifted.body.quoteHash ?? "").startsWith("qh-"))
+        const refreshed = drifted.body.refreshedQuote as Record<string, unknown>
+        assert.isDefined(refreshed)
+        assert.strictEqual(refreshed.orderId, "ord-over-cap")
+        assert.strictEqual(refreshed.rev, rev2 + 1)
+        assert.strictEqual(refreshed.quoteHash, drifted.body.quoteHash)
+        assert.isTrue(typeof refreshed.subtotalCents === "number" && refreshed.subtotalCents > 0)
+        assert.isTrue(typeof refreshed.totalCents === "number" && refreshed.totalCents > 0)
 
         try promise(() => postMealMeControl(mealme.origin, "/__control/set_scenario", { scenario: "none" }))
-        const requoteCoSign = try callEnclave("POST", "/api/product/enclave/concierge/grocery/quote", env, SENIOR_ACCOUNT, {
-          orderId: "ord-over-cap",
-          storeId: "store-safeway-1",
-          storeName: "Safeway",
-          kind: "Groceries",
-          fulfillmentMode: "Delivery",
-          items: [{ productId: firstProductId, name: "Whole Milk", quantity: 5 }],
-          tipCents: 200,
-        }, deps)
+        const requoteCoSign = try quoteSafewayOrder(env, deps, "ord-over-cap", firstProductId)
         assert.strictEqual(requoteCoSign.status, 200)
         const quoteHash2b = String(requoteCoSign.body.quoteHash ?? "")
-        const rev2b = (requoteCoSign.body.state as { readonly orders: ReadonlyArray<{ readonly id: string; readonly revision: number }> })
-          .orders.find((o) => o.id === "ord-over-cap")?.revision ?? 0
+        const rev2b = Number(requoteCoSign.body.rev ?? 0)
 
         assert.strictEqual(
           (try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, SENIOR_ACCOUNT, { action: "requestCoSign", id: "ord-over-cap" }, deps)).status,
@@ -584,23 +639,11 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         )
 
         try promise(() => postMealMeControl(mealme.origin, "/__control/set_scenario", { scenario: "slow_timeout_uncertain" }))
-        const uncertainRes = try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, PRIMARY_ACCOUNT, {
-          action: "approveMealMeOrder",
-          id: "ord-over-cap",
-          rev: rev2b,
-          expectedQuoteHash: quoteHash2b,
-          idempotencyKey: "idem-uncertain-1",
-        }, deps)
+        const uncertainRes = try approveMealMeOrder(env, deps, "ord-over-cap", rev2b, quoteHash2b, "idem-uncertain-1")
         assert.strictEqual(uncertainRes.status, 202)
         assert.strictEqual(uncertainRes.body.outcome, "uncertain")
 
-        const dupBlocked = try callEnclave("POST", "/api/product/enclave/concierge/grocery", env, PRIMARY_ACCOUNT, {
-          action: "approveMealMeOrder",
-          id: "ord-over-cap",
-          rev: rev2b,
-          expectedQuoteHash: quoteHash2b,
-          idempotencyKey: "idem-uncertain-dup",
-        }, deps)
+        const dupBlocked = try approveMealMeOrder(env, deps, "ord-over-cap", rev2b, quoteHash2b, "idem-uncertain-dup")
         assert.strictEqual(dupBlocked.status, 403)
 
         try promise(() => postMealMeControl(mealme.origin, "/__control/set_scenario", { scenario: "none" }))
@@ -619,7 +662,6 @@ describe(`MealMe grocery enclave integration (spec/concierge/groceryAndErrands.m
         assert.strictEqual(cancelledBeforeCutoff.status, 200)
       }
     }, effect {
-      closePushEcho(pushEcho)
       try promise(() => mealme.stop())
     })
   })

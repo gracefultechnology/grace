@@ -182,6 +182,64 @@ function promoDiscountFromFinalQuote(fq: MealMeFinalQuote): number {
     .reduce((sum, fee) => sum + Math.abs(fee.amount_cents), 0)
 }
 
+function normalizeMealMeFinalQuote(args: {
+  readonly orderId: string
+  readonly storeId: string
+  readonly fulfillmentMode: "Delivery" | "Pickup"
+  readonly scheduledSlotId?: string
+  readonly fq: MealMeFinalQuote
+}) {
+  const { fq } = args
+  const promoDiscountCents = promoDiscountFromFinalQuote(fq)
+  const deliveryFeeCents = args.fulfillmentMode === "Pickup" ? 0 : fq.quote.delivery_fee_cents
+  const effectiveTipCents = args.fulfillmentMode === "Pickup" ? 0 : fq.tip
+  const totalCents = quoteTotalCents(
+    fq.quote.subtotal,
+    deliveryFeeCents,
+    fq.quote.service_fee_cents,
+    fq.quote.small_order_fee_cents,
+    fq.quote.sales_tax_cents,
+    effectiveTipCents,
+    promoDiscountCents,
+  )
+  const preAuthHoldCents = totalCents + fq.est_weight_buffer_cents
+  const quoteMoney = {
+    subtotalCents: fq.quote.subtotal,
+    deliveryFeeCents,
+    serviceFeeCents: fq.quote.service_fee_cents,
+    smallOrderFeeCents: fq.quote.small_order_fee_cents,
+    taxCents: fq.quote.sales_tax_cents,
+    tipCents: effectiveTipCents,
+    promoDiscountCents,
+    estWeightBufferCents: fq.est_weight_buffer_cents,
+  }
+  const quoteHash = computeQuoteHash({
+    orderId: args.orderId,
+    storeId: fq.store_id || args.storeId,
+    fulfillmentMode: args.fulfillmentMode,
+    ...quoteMoney,
+    totalCents,
+    ...(args.scheduledSlotId === undefined || args.scheduledSlotId.length === 0 ? {} : { scheduledSlotId: args.scheduledSlotId }),
+    items: fq.items.map((item) => ({
+      productId: item.product_id,
+      quantity: item.quantity,
+      unitPriceCents: item.base_price,
+    })),
+  })
+  const quoteSummary = {
+    ...quoteMoney,
+    totalCents,
+    preAuthHoldCents,
+    minimumOrderCents: 0,
+    minimumMet: true,
+    deliveryTimeMin: fq.quote.delivery_time_min,
+    deliveryTimeMax: fq.quote.delivery_time_max,
+    scheduledSlots: [] as readonly unknown[],
+    items: fq.items,
+  }
+  return { quoteMoney, totalCents, preAuthHoldCents, quoteHash, quoteSummary }
+}
+
 function isMealMeError(err: unknown): err is MealMeError {
   return (
     err instanceof MealMeValidationError ||
@@ -708,44 +766,15 @@ export effect function handleConciergeGroceryQuote(
     }
     const quoted = externalQuote.value
     const fq = quoted.final_quote
-    const promoDiscountCents = promoDiscountFromFinalQuote(fq)
-    const deliveryFeeCents = body.fulfillmentMode === "Pickup" ? 0 : fq.quote.delivery_fee_cents
-    const effectiveTipCents = body.fulfillmentMode === "Pickup" ? 0 : fq.tip
-    const totalCents = quoteTotalCents(
-      fq.quote.subtotal,
-      deliveryFeeCents,
-      fq.quote.service_fee_cents,
-      fq.quote.small_order_fee_cents,
-      fq.quote.sales_tax_cents,
-      effectiveTipCents,
-      promoDiscountCents,
-    )
-    const preAuthHoldCents = totalCents + fq.est_weight_buffer_cents
-    const restricted = body.items.some((i) => i.restricted === true) || fq.items.some((i) => i.is_alcoholic)
-    const totalItemCount = body.items.reduce((sum, i) => sum + i.quantity, 0)
-    const quoteMoney = {
-      subtotalCents: fq.quote.subtotal,
-      deliveryFeeCents,
-      serviceFeeCents: fq.quote.service_fee_cents,
-      smallOrderFeeCents: fq.quote.small_order_fee_cents,
-      taxCents: fq.quote.sales_tax_cents,
-      tipCents: effectiveTipCents,
-      promoDiscountCents,
-      estWeightBufferCents: fq.est_weight_buffer_cents,
-    }
-    const quoteHash = computeQuoteHash({
+    const normalized = normalizeMealMeFinalQuote({
       orderId,
       storeId: fq.store_id || body.storeId,
       fulfillmentMode: body.fulfillmentMode,
-      ...quoteMoney,
-      totalCents,
       ...(body.scheduledId === undefined ? {} : { scheduledSlotId: body.scheduledId }),
-      items: fq.items.map((item) => ({
-        productId: item.product_id,
-        quantity: item.quantity,
-        unitPriceCents: item.base_price,
-      })),
+      fq,
     })
+    const restricted = body.items.some((i) => i.restricted === true) || fq.items.some((i) => i.is_alcoholic)
+    const totalItemCount = body.items.reduce((sum, i) => sum + i.quantity, 0)
 
     const fresh = try loadConciergeVerticalState(tx, caller.householdId, "grocery", groceryInitial, decodeGroceryState)
     const depsLayer = Layer.mergeAll(replayGroceryMerchantLayer(), platformLive())
@@ -766,7 +795,7 @@ export effect function handleConciergeGroceryQuote(
             storeId: fq.store_id || body.storeId,
             fulfillmentMode: body.fulfillmentMode,
             itemCount: totalItemCount,
-            totalCents,
+            totalCents: normalized.totalCents,
             totalKnown: true,
             restricted,
             deliveryNote: dropoffNotes,
@@ -774,11 +803,11 @@ export effect function handleConciergeGroceryQuote(
             clinicalNote: "",
             by,
           })
-        } else {
+        } else if (existing.phase === "AwaitingCoSign" || existing.itemCount !== totalItemCount || existing.restricted !== restricted) {
           state = try grocery.changeCart({
             id: orderId,
             itemCount: totalItemCount,
-            totalCents,
+            totalCents: normalized.totalCents,
             restricted,
             by,
           })
@@ -789,26 +818,17 @@ export effect function handleConciergeGroceryQuote(
         state = try grocery.quoteGroceryCart({
           id: orderId,
           fulfillmentMode: body.fulfillmentMode,
-          ...quoteMoney,
+          ...normalized.quoteMoney,
           minimumMet: true,
-          quoteHash,
+          quoteHash: normalized.quoteHash,
           quoteExpiresAt,
           scheduledSlotId: body.scheduledId ?? "",
           windowStartMin,
           windowEndMin,
           by,
         })
-        const quoteSummary = {
-          ...quoteMoney,
-          totalCents,
-          preAuthHoldCents,
-          minimumOrderCents: 0,
-          minimumMet: true,
-          deliveryTimeMin: fq.quote.delivery_time_min,
-          deliveryTimeMax: fq.quote.delivery_time_max,
-          scheduledSlots: [] as readonly unknown[],
-          items: fq.items,
-        }
+        const quotedOrder = state.orders.find((o) => o.id === orderId)
+        const rev = quotedOrder?.revision ?? 1
         try upsertMealMeOrderLink(tx, {
           mealmeOrderId: quoted.order_id,
           householdId: caller.householdId,
@@ -816,9 +836,9 @@ export effect function handleConciergeGroceryQuote(
           storeId: fq.store_id || body.storeId,
           storeName: fq.store || body.storeName,
           menuId: body.menuId ?? "",
-          quoteHash,
+          quoteHash: normalized.quoteHash,
           paymentMethodId: paymentMethodId ?? "",
-          quoteJson: quoteSummary,
+          quoteJson: normalized.quoteSummary,
         })
         const auditSeq = try persistAndAuditGrocery(tx, caller, "concierge.grocery.quote", state)
         return enclaveJson(200, {
@@ -827,9 +847,10 @@ export effect function handleConciergeGroceryQuote(
           glance: deliveryGlance(state),
           orderId,
           mealmeOrderId: quoted.order_id,
-          quoteHash,
+          rev,
+          quoteHash: normalized.quoteHash,
           quoteExpiresAt,
-          quote: quoteSummary,
+          quote: normalized.quoteSummary,
           auditSeq,
         })
       } catch effect (err) => {
@@ -838,6 +859,109 @@ export effect function handleConciergeGroceryQuote(
         throw err
       }
     }
+  })
+}
+
+effect function handleQuoteDriftedOutcome(args: {
+  readonly tx: EnclaveDbQueryable
+  readonly caller: { readonly householdId: string; readonly actorRole: Parameters<typeof resolveAuditActor>[0] }
+  readonly by: NonNullable<ReturnType<typeof grocerySender>>
+  readonly grocery: GroceryService.Shape
+  readonly mode: "submitMealMeOrder" | "approveMealMeOrder"
+  readonly orderId: string
+  readonly fallbackRev: number
+  readonly targetMealMeOrderId: string
+  readonly err: MealMeQuoteDriftedError
+}) {
+  const { tx, caller, grocery, mode, orderId, err } = args
+  let nextState = try grocery.failGrocerySubmission(orderId, "StoreRejected")
+  const driftedOrder = nextState.orders.find((o) => o.id === orderId)
+  const refreshedMealmeOrderId = err.orderId ?? args.targetMealMeOrderId
+  if (err.refreshedQuote !== undefined && err.refreshedQuote.quote.subtotal > 0) {
+    const fq = err.refreshedQuote
+    const fulfillmentMode = driftedOrder?.fulfillmentMode ?? "Delivery"
+    const storeId = fq.store_id || driftedOrder?.storeId || "store-default"
+    const scheduledSlotId = driftedOrder?.scheduledSlotId ?? ""
+    const normalized = normalizeMealMeFinalQuote({
+      orderId,
+      storeId,
+      fulfillmentMode,
+      ...(scheduledSlotId.length > 0 ? { scheduledSlotId } : {}),
+      fq,
+    })
+    const quoteExpiresAt = nextState.clock + 10
+    const windowStartMin = nextState.clock + fq.quote.delivery_time_min
+    const windowEndMin = Math.max(windowStartMin, nextState.clock + fq.quote.delivery_time_max)
+    if (normalized.totalCents > 0) {
+      nextState = try grocery.quoteGroceryCart({
+        id: orderId,
+        fulfillmentMode,
+        ...normalized.quoteMoney,
+        minimumMet: true,
+        quoteHash: normalized.quoteHash,
+        quoteExpiresAt,
+        scheduledSlotId,
+        windowStartMin,
+        windowEndMin,
+        by: args.by,
+      })
+      const existingLink = try loadMealMeOrderLinkByOrderId(tx, caller.householdId, orderId)
+      try upsertMealMeOrderLink(tx, {
+        mealmeOrderId: refreshedMealmeOrderId,
+        householdId: caller.householdId,
+        orderId,
+        storeId,
+        storeName: fq.store || existingLink?.storeName || storeId,
+        menuId: existingLink?.menuId ?? "",
+        quoteHash: normalized.quoteHash,
+        paymentMethodId: existingLink?.paymentMethodId ?? "",
+        quoteJson: normalized.quoteSummary,
+      })
+    }
+    const refreshedOrder = nextState.orders.find((o) => o.id === orderId)
+    const rev = refreshedOrder?.revision ?? args.fallbackRev
+    const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${mode}.quote_drifted`, nextState)
+    return enclaveJson(409, {
+      householdId: caller.householdId,
+      vertical: "grocery",
+      action: mode,
+      outcome: "failed",
+      error: "QuoteDrifted",
+      code: err.code,
+      reason: err.reason,
+      ...(err.previousTotalCents === undefined ? {} : { previousTotalCents: err.previousTotalCents }),
+      orderId,
+      mealmeOrderId: refreshedMealmeOrderId,
+      rev,
+      quoteHash: normalized.quoteHash,
+      quoteExpiresAt,
+      quote: normalized.quoteSummary,
+      refreshedQuote: {
+        orderId,
+        mealmeOrderId: refreshedMealmeOrderId,
+        rev,
+        quoteHash: normalized.quoteHash,
+        quoteExpiresAt,
+        ...normalized.quoteSummary,
+      },
+      state: nextState,
+      glance: deliveryGlance(nextState),
+      auditSeq,
+    })
+  }
+  const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${mode}.failed`, nextState)
+  return enclaveJson(409, {
+    householdId: caller.householdId,
+    vertical: "grocery",
+    action: mode,
+    outcome: "failed",
+    ...quoteDriftedFields(err),
+    orderId,
+    mealmeOrderId: refreshedMealmeOrderId,
+    rev: driftedOrder?.revision ?? args.fallbackRev,
+    state: nextState,
+    glance: deliveryGlance(nextState),
+    auditSeq,
   })
 }
 
@@ -888,6 +1012,7 @@ effect function handleTwoPhaseMealMeSubmit(
         return {
           kind: "locked" as const,
           caller,
+          by,
           lockedState: locked.state,
           idempotencyKey: locked.idempotencyKey,
           mealmeOrderId,
@@ -992,24 +1117,26 @@ effect function handleTwoPhaseMealMeSubmit(
         })
       }
 
+      if (err instanceof MealMeQuoteDriftedError) {
+        return try handleQuoteDriftedOutcome({
+          tx,
+          caller,
+          by: phase1.by,
+          grocery,
+          mode,
+          orderId: body.id,
+          fallbackRev: body.rev,
+          targetMealMeOrderId,
+          err,
+        })
+      }
+
       const problem =
         err instanceof MealMeValidationError && (err.status === 402 || err.code === "payment_declined")
           ? ("PaymentDeclined" as const)
           : ("StoreRejected" as const)
       const failed = try grocery.failGrocerySubmission(body.id, problem)
       const auditSeq = try persistAndAuditGrocery(tx, caller, `concierge.grocery.${mode}.failed`, failed)
-      if (err instanceof MealMeQuoteDriftedError) {
-        return enclaveJson(409, {
-          householdId: caller.householdId,
-          vertical: "grocery",
-          action: mode,
-          outcome: "failed",
-          ...quoteDriftedFields(err),
-          state: failed,
-          glance: deliveryGlance(failed),
-          auditSeq,
-        })
-      }
       const status = isMealMeError(err) ? mealMeErrorStatus(err) : 422
       return enclaveJson(status, {
         householdId: caller.householdId,
@@ -1018,7 +1145,7 @@ effect function handleTwoPhaseMealMeSubmit(
         outcome: "failed",
         error: "mealme_submission_failed",
         problem,
-        reason: err instanceof Error ? err.message : String(err),
+        reason: isMealMeError(err) ? err.reason : (err instanceof Error ? err.message : String(err)),
         state: failed,
         glance: deliveryGlance(failed),
         auditSeq,

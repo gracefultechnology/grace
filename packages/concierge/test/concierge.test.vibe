@@ -1001,6 +1001,34 @@ it.effect(
     },
 )
 
+function makeDeliveryQuote(
+  id: string,
+  subtotalCents: number,
+  fees: {
+    readonly deliveryFeeCents?: number
+    readonly serviceFeeCents?: number
+    readonly taxCents?: number
+    readonly tipCents?: number
+    readonly estWeightBufferCents?: number
+  } = {},
+) {
+  return {
+    id,
+    fulfillmentMode: "Delivery" as const,
+    subtotalCents,
+    deliveryFeeCents: fees.deliveryFeeCents ?? 0,
+    serviceFeeCents: fees.serviceFeeCents ?? 0,
+    smallOrderFeeCents: 0,
+    taxCents: fees.taxCents ?? 0,
+    tipCents: fees.tipCents ?? 0,
+    promoDiscountCents: 0,
+    estWeightBufferCents: fees.estWeightBufferCents ?? 0,
+    minimumMet: true,
+    quoteExpiresAt: 600,
+    by: sentBy("GroceryAgent"),
+  }
+}
+
 it.effect(
   'Restock the usual: Zone-2 PHI scrubbing on the delivery note, only a tap checks out, a co-sign covers one revision, and status comes only from what is observed (spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Story: Over the limit")',
   () =>
@@ -1034,21 +1062,7 @@ it.effect(
 
         const built = try grocery.buildReviewableCart(cart("order-1", 15000, "Leave bags inside screened porch"))
         try assertDeep([orderOf(built, "order-1")?.phase, orderOf(built, "order-1")?.coSignNeeded], ["Reviewing", true])
-        try grocery.quoteGroceryCart({
-          id: "order-1",
-          fulfillmentMode: "Delivery",
-          subtotalCents: 13500,
-          deliveryFeeCents: 399,
-          serviceFeeCents: 250,
-          smallOrderFeeCents: 0,
-          taxCents: 351,
-          tipCents: 500,
-          promoDiscountCents: 0,
-          estWeightBufferCents: 300,
-          minimumMet: true,
-          quoteExpiresAt: 600,
-          by: sentBy("GroceryAgent"),
-        })
+        try grocery.quoteGroceryCart(makeDeliveryQuote("order-1", 13500, { deliveryFeeCents: 399, serviceFeeCents: 250, taxCents: 351, tipCents: 500, estWeightBufferCents: 300 }))
         try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: sentBy("SeniorOwner") })), "Rejected")
 
         try grocery.requestCoSign("order-1", sentBy("SeniorOwner"))
@@ -1058,21 +1072,7 @@ it.effect(
 
         const changed = try grocery.changeCart({ id: "order-1", itemCount: 4, totalCents: 16000, restricted: false, by: sentBy("SeniorOwner") })
         try assertDeep([orderOf(changed, "order-1")?.revision, orderOf(changed, "order-1")?.coSignedBy], [3, "NoTap"])
-        try grocery.quoteGroceryCart({
-          id: "order-1",
-          fulfillmentMode: "Delivery",
-          subtotalCents: 14500,
-          deliveryFeeCents: 399,
-          serviceFeeCents: 250,
-          smallOrderFeeCents: 0,
-          taxCents: 351,
-          tipCents: 500,
-          promoDiscountCents: 0,
-          estWeightBufferCents: 300,
-          minimumMet: true,
-          quoteExpiresAt: 600,
-          by: sentBy("GroceryAgent"),
-        })
+        try grocery.quoteGroceryCart(makeDeliveryQuote("order-1", 14500, { deliveryFeeCents: 399, serviceFeeCents: 250, taxCents: 351, tipCents: 500, estWeightBufferCents: 300 }))
         try assertDeep(try captureErrorTag(grocery.submitGroceryCart({ id: "order-1", by: sentBy("SeniorOwner") })), "Rejected")
         try grocery.requestCoSign("order-1", sentBy("SeniorOwner"))
         try grocery.approveGroceryCart("order-1", 4, sentBy("PrimaryCaregiver"))
@@ -2582,39 +2582,11 @@ it.effect(
           clinicalNote: sealClinicalNote("low-sodium preference"),
           by: sentBy("GroceryAgent"),
         })
-        try grocery.quoteGroceryCart({
-          id: "g-edge-1",
-          fulfillmentMode: "Delivery",
-          subtotalCents: 6500,
-          deliveryFeeCents: 0,
-          serviceFeeCents: 0,
-          smallOrderFeeCents: 0,
-          taxCents: 0,
-          tipCents: 0,
-          promoDiscountCents: 0,
-          estWeightBufferCents: 0,
-          minimumMet: true,
-          quoteExpiresAt: 600,
-          by: sentBy("GroceryAgent"),
-        })
+        try grocery.quoteGroceryCart(makeDeliveryQuote("g-edge-1", 6500))
         try grocery.requestCoSign("g-edge-1", sentBy("SeniorOwner"))
         const declined = try grocery.declineGroceryCart("g-edge-1", sentBy("PrimaryCaregiver"))
         const reduced = try grocery.changeCart({ id: "g-edge-1", itemCount: 2, totalCents: 3500, restricted: false, by: sentBy("GroceryAgent") })
-        try grocery.quoteGroceryCart({
-          id: "g-edge-1",
-          fulfillmentMode: "Delivery",
-          subtotalCents: 3500,
-          deliveryFeeCents: 0,
-          serviceFeeCents: 0,
-          smallOrderFeeCents: 0,
-          taxCents: 0,
-          tipCents: 0,
-          promoDiscountCents: 0,
-          estWeightBufferCents: 0,
-          minimumMet: true,
-          quoteExpiresAt: 600,
-          by: sentBy("GroceryAgent"),
-        })
+        try grocery.quoteGroceryCart(makeDeliveryQuote("g-edge-1", 3500))
         try grocery.submitGroceryCart({ id: "g-edge-1", householdId: HOUSEHOLD, deliveryAddress: "742 Evergreen Terrace", itemSkus: ["sku-1"], by: sentBy("SeniorOwner") })
         try grocery.confirmGroceryOrder("g-edge-1", "rcpt-g-1", 800)
         const onTheWay = try grocery.observeOnTheWay("g-edge-1")
@@ -2632,21 +2604,7 @@ it.effect(
           clinicalNote: sealClinicalNote(""),
           by: sentBy("GroceryAgent"),
         })
-        try grocery.quoteGroceryCart({
-          id: "g-edge-2",
-          fulfillmentMode: "Delivery",
-          subtotalCents: 1500,
-          deliveryFeeCents: 0,
-          serviceFeeCents: 0,
-          smallOrderFeeCents: 0,
-          taxCents: 0,
-          tipCents: 0,
-          promoDiscountCents: 0,
-          estWeightBufferCents: 0,
-          minimumMet: true,
-          quoteExpiresAt: 600,
-          by: sentBy("GroceryAgent"),
-        })
+        try grocery.quoteGroceryCart(makeDeliveryQuote("g-edge-2", 1500))
         try grocery.submitGroceryCart({ id: "g-edge-2", by: sentBy("SeniorOwner") })
         try grocery.confirmGroceryOrder("g-edge-2", "rcpt-g-2", 200)
         try grocery.advanceDeliveryClock(300)
@@ -2667,21 +2625,7 @@ it.effect(
         try grocery.buildReviewableCart(smallCart("g-edge-3"))
         const cancelledByTap = try grocery.cancelGroceryOrder("g-edge-3", sentBy("SeniorOwner"))
         try grocery.buildReviewableCart(smallCart("g-edge-4"))
-        try grocery.quoteGroceryCart({
-          id: "g-edge-4",
-          fulfillmentMode: "Delivery",
-          subtotalCents: 1200,
-          deliveryFeeCents: 0,
-          serviceFeeCents: 0,
-          smallOrderFeeCents: 0,
-          taxCents: 0,
-          tipCents: 0,
-          promoDiscountCents: 0,
-          estWeightBufferCents: 0,
-          minimumMet: true,
-          quoteExpiresAt: 600,
-          by: sentBy("GroceryAgent"),
-        })
+        try grocery.quoteGroceryCart(makeDeliveryQuote("g-edge-4", 1200))
         try grocery.submitGroceryCart({ id: "g-edge-4", by: sentBy("SeniorOwner") })
         try grocery.confirmGroceryOrder("g-edge-4", "rcpt-g-4", 900)
         const cancelledByStore = try grocery.observeOrderCancelled("g-edge-4")

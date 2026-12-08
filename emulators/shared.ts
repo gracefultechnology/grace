@@ -135,16 +135,20 @@ export async function sendChatCompletionResponse(res: ServerResponse, payload: C
   );
 }
 
-export function readFormOrJson(json: unknown, rawBody: string): Record<string, string> {
+export function flattenStringMap(raw: unknown): Record<string, string> {
+  const rec = asRecord(raw);
+  if (!rec) return {};
   const out: Record<string, string> = {};
-  const rec = asRecord(json);
-  if (rec) {
-    for (const [k, v] of Object.entries(rec)) {
-      if (typeof v === "string") out[k] = v;
-      else if (typeof v === "number" || typeof v === "boolean") out[k] = String(v);
-    }
-    return out;
+  for (const [k, v] of Object.entries(rec)) {
+    if (typeof v === "string") out[k] = v;
+    else if (typeof v === "number" || typeof v === "boolean") out[k] = String(v);
   }
+  return out;
+}
+
+export function readFormOrJson(json: unknown, rawBody: string): Record<string, string> {
+  if (asRecord(json)) return flattenStringMap(json);
+  const out: Record<string, string> = {};
   const params = new URLSearchParams(rawBody);
   for (const [k, v] of params.entries()) out[k] = v;
   return out;

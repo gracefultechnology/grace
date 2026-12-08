@@ -29,7 +29,7 @@ import {
   type MealMeScheduledTime,
   type MealMeStoreSeed,
 } from "./mealme-seed.ts";
-import { idempotencyFingerprint, readIdempotencyKey } from "./shared.ts";
+import { flattenStringMap, idempotencyFingerprint, readIdempotencyKey } from "./shared.ts";
 
 export type MealMeOrderStatus =
   | "unplaced"
@@ -198,7 +198,7 @@ export interface MealMeOrderRecord {
   readonly delivery_latitude: number | null;
   readonly delivery_longitude: number | null;
   readonly delivery_address_text: string;
-  readonly dropoff_notes: string;
+  dropoff_notes: string;
   readonly pickup_notes: string;
   readonly scheduled_id: string | null;
   readonly dropoff_window: { readonly start_time: number; readonly end_time: number } | null;
@@ -517,17 +517,6 @@ function parseOrderItemsInput(raw: unknown): MealMeOrderItemInput[] | undefined 
       ...(selectedOptions.length > 0 ? { selected_options: selectedOptions } : {}),
       ...(notes ? { notes } : {}),
     });
-  }
-  return out;
-}
-
-function parseMetadata(raw: unknown): Record<string, string> {
-  const rec = asRecord(raw);
-  if (!rec) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(rec)) {
-    if (typeof v === "string") out[k] = v;
-    else if (typeof v === "number" || typeof v === "boolean") out[k] = String(v);
   }
   return out;
 }
@@ -1921,7 +1910,7 @@ function handleSearchStores(rt: MealMeRuntime, req: ParsedRequest, res: ServerRe
       }
     }
 
-    const metadata = parseMetadata(body.metadata);
+    const metadata = flattenStringMap(body.metadata);
     const promoCode = asString(body.promo_code) ?? metadata["Promo Code"] ?? null;
     const extraMiscFees = parseExtraMiscFees(body);
     const autofill = body.autofill_selected_options === true;
@@ -2394,6 +2383,11 @@ async function handleOrderCoreRoutes(
       saveIdempotency(state, idem.key, idem.fingerprint, 200, alreadyPlaced);
       sendJson(res, 200, alreadyPlaced);
       return true;
+    }
+
+    const finalizeDropoffNotes = asString(body.user_dropoff_notes);
+    if (finalizeDropoffNotes !== undefined && finalizeDropoffNotes.length > 0) {
+      order.dropoff_notes = finalizeDropoffNotes;
     }
 
     const nowSec = Math.floor(rt.currentNowMs(state) / 1000);
