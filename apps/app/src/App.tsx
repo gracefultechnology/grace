@@ -21,7 +21,7 @@ import { Browser } from "./Browser.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
-import { type CarePlatformSnapshot, isRemoteStopPillVisible, primaryHelperNameOf } from "./carePlatform.vibe";
+import { type CarePlatformSnapshot, isHouseholdFeatureAvailable, isRemoteStopPillVisible, primaryHelperNameOf } from "./carePlatform.vibe";
 import { DueReminderSheet } from "./DueReminderSheet.tsx";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
@@ -39,6 +39,7 @@ import {
   buildVideoCallingCard,
   buildVideosCard,
   greetingNameOf,
+  householdUnavailableStatus,
 } from "./homeCards.ts";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
@@ -845,8 +846,10 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
 
   const passwordsCardProps = useMemo(
-    () => passwordsProps(saved, visitProps.passwords),
-    [saved, visitProps.passwords],
+    () => isHouseholdFeatureAvailable(care, "HouseholdVault")
+      ? passwordsProps(saved, visitProps.passwords)
+      : { ...visitProps.passwords, status: householdUnavailableStatus(care) },
+    [care, saved, visitProps.passwords],
   );
 
   if (!slice) return null;
@@ -977,6 +980,45 @@ function RemoteStopSafeZone({ top }: { top: number }) {
         onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
       />
     </OverPage>
+  );
+}
+
+const selectPendingPairing = (snapshot: CarePlatformSnapshot) => snapshot.pendingPairing;
+
+function CompanionJoinOverlay() {
+  const pending = useCarePlatformSelector(selectPendingPairing);
+  const { run } = useCarePlatformActions();
+  const open = pending !== null;
+  const label = pending?.name ?? "Your family";
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}>
+      {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
+      <DialogContent className="gap-4">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Avatar name={label} size={88} />
+          <DialogTitle>{label} wants to join</DialogTitle>
+          <p className="m-0 text-body text-foreground">
+            {label} wants to join your Grace care circle from their phone.
+          </p>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+          <Button
+            variant="prominent"
+            size="pill"
+            onClick={() => { if (pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, true)); }}
+          >
+            Yes
+          </Button>
+          <Button
+            variant="tinted"
+            size="pill"
+            onClick={() => { if (pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}
+          >
+            Not now
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1296,6 +1338,7 @@ function Screen() {
           <ActiveHazardSheet />
           <RideHereSheet />
           <DueReminderSheet />
+          <CompanionJoinOverlay />
           <RemoteApprovalOverlay />
           <RemoteStopSafeZone top={16} />
           <MusicAudioHost />

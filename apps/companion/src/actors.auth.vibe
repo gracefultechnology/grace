@@ -96,6 +96,13 @@ export function enclaveRevocationSender(envelope: VerifiedRelayEnvelope): Sender
   return envelope.source === "EnclaveRelay" && envelope.verifiedByEnclave ? authenticated("EnclaveRelay") : undefined
 }
 
+export function seniorTabletPairingSender(envelope: {
+  readonly source: "SeniorTablet"
+  readonly verifiedByEnclave: true
+}): Sender<"SeniorTablet"> | undefined {
+  return envelope.source === "SeniorTablet" && envelope.verifiedByEnclave ? authenticated("SeniorTablet") : undefined
+}
+
 export function pushArrivalSender(envelope: VerifiedPushEnvelope): Sender<"PushArrival"> | undefined {
   return envelope.source === "PushArrival" && envelope.eventId.trim() !== "" ? authenticated("PushArrival") : undefined
 }

@@ -1,0 +1,95 @@
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"
+import {
+  Schemas,
+  declassifyInstacartApiKeyPresent,
+  declassifyToInstacartBearerHeader,
+  type SecretInstacartApiKey,
+} from "../../gen/cloud__providerAdapters.effect.vibe"
+import { callVendorAndMap, resolveVendorUrl, type AdapterResult } from "./http.ts"
+import {
+  INSTACART_DEV_HOST,
+  InstacartShoppingListResponseSchema,
+  InstacartVendorLinkResponseSchema,
+  parsePositiveIntEnv,
+  type InstacartShoppingListRequest,
+  type ProviderAdapterEnv,
+} from "./schemas.ts"
+
+module node {
+  import { createHash } from "node:crypto"
+
+  /** @throws {never} */
+  export function deriveInstacartLinkRef(url: string): string {
+    return `ic_${createHash("sha256").update(url, "utf8").digest("hex").slice(0, 24)}`
+  }
+}
+
+import { deriveInstacartLinkRef } from node
+
+function sealInstacartKey(env: ProviderAdapterEnv): SecretInstacartApiKey | undefined {
+  const raw = env.INSTACART_API_KEY?.trim() ?? ""
+  if (raw.length === 0) return undefined
+  const key = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretInstacartApiKey)(raw))
+  return key !== undefined && declassifyInstacartApiKeyPresent(key) ? key : undefined
+}
+
+export function isInstacartConfigured(env: ProviderAdapterEnv): boolean {
+  return sealInstacartKey(env) !== undefined
+}
+
+export function createInstacartShoppingListLink(input: {
+  readonly env: ProviderAdapterEnv
+  readonly request: InstacartShoppingListRequest
+  readonly idempotencyKey?: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<typeof InstacartShoppingListResponseSchema.Type>> {
+  const apiKey = sealInstacartKey(input.env)
+  const url = resolveVendorUrl(
+    input.env.INSTACART_BASE_URL,
+    INSTACART_DEV_HOST,
+    "/idp/v1/products/products_link",
+  )
+  if (apiKey === undefined || url === undefined) {
+    return Promise.resolve({ ok: false, status: 503, error: "instacart_unconfigured", retryable: true })
+  }
+  const payload = {
+    title: input.request.title,
+    link_type: "shopping_list",
+    line_items: input.request.items.map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      ...(item.unit === undefined ? {} : { unit: item.unit }),
+    })),
+    ...(input.request.linkbackUrl === undefined
+      ? {}
+      : { landing_page_configuration: { partner_linkback_url: input.request.linkbackUrl } }),
+  }
+  return callVendorAndMap({
+    url,
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${declassifyToInstacartBearerHeader(apiKey)}`,
+      accept: "application/json",
+      "content-type": "application/json",
+      "x-grace-correlation-id": input.correlationId,
+      ...(input.idempotencyKey === undefined ? {} : { "Idempotency-Key": input.idempotencyKey }),
+    },
+    body: JSON.stringify(payload),
+    timeoutMs: parsePositiveIntEnv(input.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
+    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    invalidError: "instacart_invalid_response",
+    mapBody: (body) => {
+      const vendor = Option.getOrUndefined(Schema.decodeUnknownOption(InstacartVendorLinkResponseSchema)(body))
+      if (vendor === undefined) return undefined
+      const linkRef = vendor.id ?? deriveInstacartLinkRef(vendor.products_link_url)
+      return Option.getOrUndefined(
+        Schema.decodeUnknownOption(InstacartShoppingListResponseSchema)({
+          linkRef,
+          url: vendor.products_link_url,
+          ...(vendor.expires_at === undefined ? {} : { expiresAt: vendor.expires_at }),
+        }),
+      )
+    },
+  })
+}

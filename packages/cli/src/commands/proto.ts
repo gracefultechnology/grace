@@ -527,7 +527,9 @@ async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome>
       return found;
     };
     const mirror = document.getElementById("gxCpMirror")?.shadowRoot;
-    const tablet = shown(document.getElementById("screen") as Node);
+    const screen = document.getElementById("screen");
+    if (!screen) throw new Error("Missing #screen element");
+    const tablet = shown(screen);
     const copy = mirror ? shown(mirror) : new Set<string>();
     return { onlyTablet: [...tablet].filter((text) => !copy.has(text)), onlyMirror: [...copy].filter((text) => !tablet.has(text)) };
   });

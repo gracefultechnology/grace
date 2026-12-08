@@ -1,6 +1,8 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import type { BoundaryActor, CloudEndpoint, FieldKind, ZoneTwoProjectedPayload, ZoneTwoVendor } from "@repo/platform"
 import { Schema } from "effect"
+import { mealMePilotMenuLimit, mealMePilotSearchLimit } from "../gen/cloud__providerAdapters.ts"
+import { MealMePilotIdSchema, MealMePilotRequestSchema } from "./adapters/schemas.ts"
 
 export interface EnclaveDbQueryable {
   query(
@@ -19,7 +21,7 @@ const ServiceOrigin = Schema.String.check(
 )
 
 export const EnclaveEnvSchema = Schema.Struct({
-  ENCLAVE_ZONE_MODE: Schema.optionalKey(Schema.String),
+  ENCLAVE_ZONE_MODE: Schema.optionalKey(Schema.Literals(["two-zone-hipaa", "synthetic-pilot"])),
   WEB_ORIGIN: ServiceOrigin,
   PUBLIC_API_ORIGIN: ServiceOrigin,
   APP_ORIGIN: Schema.optionalKey(ServiceOrigin),
@@ -83,7 +85,11 @@ export const EnclaveServerEnvSchema = Schema.Struct({
   TLS_KEY_PATH: Schema.optionalKey(Schema.String),
   TLS_CERT_PEM: Schema.optionalKey(Schema.String),
   TLS_KEY_PEM: Schema.optionalKey(Schema.String),
-})
+}).check(Schema.makeFilter((env) => env.ENCLAVE_ZONE_MODE !== "synthetic-pilot" || (
+  URL.parse(env.DATABASE_URL)?.pathname === "/grace_pilot" &&
+  env.ZONE1_BAA_EXECUTED !== "true" &&
+  env.TELNYX_BAA_EXECUTED !== "true"
+), { message: "Synthetic pilot requires the grace_pilot database and inactive BAA flags" }))
 
 export const ElizaUserSchema = Schema.Struct({
   success: Schema.Literal(true),
@@ -162,6 +168,58 @@ const HexCiphertext = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{2})+$/)
 const HexWrappedDek = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{2}){16,}$/))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+const GroceryPilotMoney = NonNegativeInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
+
+export const decodeGroceryPilotBody = Schema.decodeUnknownOption(MealMePilotRequestSchema, { onExcessProperty: "error" })
+
+const GroceryPilotStoreResult = Schema.Struct({
+  stores: Schema.Array(Schema.Struct({
+    id: MealMePilotIdSchema,
+    name: NonBlankText,
+    address: NonBlankText,
+  })).check(Schema.isMaxLength(mealMePilotSearchLimit)),
+})
+
+const GroceryPilotMenuResult = Schema.Struct({
+  items: Schema.Array(Schema.Struct({
+    id: MealMePilotIdSchema,
+    name: NonBlankText,
+    priceCents: GroceryPilotMoney,
+  })).check(Schema.isMaxLength(mealMePilotMenuLimit)),
+})
+
+const GroceryPilotQuoteResult = Schema.Struct({
+  quote: Schema.Struct({
+    subtotalCents: GroceryPilotMoney,
+    taxCents: GroceryPilotMoney,
+    deliveryFeeCents: GroceryPilotMoney,
+    serviceFeeCents: GroceryPilotMoney,
+    tipCents: GroceryPilotMoney,
+    totalCents: GroceryPilotMoney,
+    currency: Schema.Literal("usd"),
+    expiresAt: Schema.String.check(
+      Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/),
+      Schema.makeFilter((expiry) => Number.isFinite(Date.parse(expiry))),
+    ),
+  }),
+})
+
+export const decodeGroceryPilotResult = {
+  search: Schema.decodeUnknownOption(GroceryPilotStoreResult),
+  menu: Schema.decodeUnknownOption(GroceryPilotMenuResult),
+  quote: Schema.decodeUnknownOption(GroceryPilotQuoteResult),
+}
+
+export const decodeGroceryPilotError = Schema.decodeUnknownOption(Schema.Struct({
+  error: Schema.Literals([
+    "mealme_unconfigured",
+    "mealme_request_rejected",
+    "mealme_unavailable",
+    "mealme_invalid_response",
+    "mealme_timeout",
+  ]),
+}))
 
 const AuditCategorySchema = Schema.Literals(["Phi", "Vault", "RemoteControl", "VoiceCall", "Auth"])
 const AuditResultKindSchema = Schema.Literals(["AllowAudit", "DenyAudit", "ErrorAudit"])
@@ -516,6 +574,22 @@ export const ConciergeRidesBodySchema = Schema.Union([
     quoteRef: NonBlankText,
     expiresAt: PositiveInt,
   }),
+  Schema.Struct({
+    action: Schema.Literal("requestProviderQuote"),
+    id: NonBlankText,
+    provider: RideProviderSchema,
+    pickup: Schema.Struct({
+      latitude: Schema.Number,
+      longitude: Schema.Number,
+      address: NonBlankText,
+    }),
+    dropoff: Schema.Struct({
+      latitude: Schema.Number,
+      longitude: Schema.Number,
+      address: NonBlankText,
+    }),
+    pickupAt: Schema.optionalKey(PositiveInt),
+  }),
   Schema.Struct({ action: Schema.Literal("askCaregiverToBook"), id: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("declineRide"), id: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("bookRide"), id: NonBlankText }),
@@ -577,6 +651,19 @@ export const ConciergeGroceryBodySchema = Schema.Union([
     id: NonBlankText,
     deliveryAddress: Schema.optionalKey(NonBlankText),
     itemSkus: Schema.optionalKey(Schema.Array(NonBlankText)),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("createShoppingListLink"),
+    id: NonBlankText,
+    title: NonBlankText,
+    items: Schema.Array(
+      Schema.Struct({
+        name: NonBlankText,
+        quantity: PositiveInt,
+        unit: Schema.optionalKey(NonBlankText),
+      }),
+    ),
+    linkbackUrl: Schema.optionalKey(NonBlankText),
   }),
   Schema.Struct({ action: Schema.Literal("confirmGroceryOrder"), id: NonBlankText, receiptRef: NonBlankText, windowEnd: NonNegativeInt }),
   Schema.Struct({ action: Schema.Literal("observeOnTheWay"), id: NonBlankText }),
@@ -656,6 +743,13 @@ export const ConciergeBillPayBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("dispatchPayment") }),
   Schema.Struct({ action: Schema.Literal("confirmBillPayment"), confirmationRef: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("haltBillPayment") }),
+  Schema.Struct({ action: Schema.Literal("createPlaidLinkToken") }),
+  Schema.Struct({ action: Schema.Literal("exchangePlaidPublicToken"), publicToken: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("syncPlaidTransactions"),
+    itemRef: NonBlankText,
+    cursor: Schema.optionalKey(Schema.String),
+  }),
 ])
 
 const HomeServiceCategorySchema = Schema.Literals(["Plumber", "Cleaner", "Handyman", "YardWork", "Electrician", "Errands"])
@@ -678,6 +772,7 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("checkTrustedPros"), jobId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("searchGooglePlaces"), jobId: NonBlankText, categoryQuery: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("getPlaceDetails"), jobId: NonBlankText, placeId: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("placeVendorQuoteCall"),
     jobId: NonBlankText,
@@ -929,7 +1024,47 @@ export const decodeConciergeGroceryBody = Schema.decodeUnknownOption(ConciergeGr
 export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(ConciergeMedicationsBodySchema)
 export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema)
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema)
+export const ProviderAdapterNameSchema = Schema.Literals([
+  "Checkbook",
+  "UberHealth",
+  "LyftConcierge",
+  "Instacart",
+  "GroceryMerchant",
+])
+export type ProviderAdapterName = typeof ProviderAdapterNameSchema.Type
+
+export const ProviderEventBodySchema = Schema.Struct({
+  provider: ProviderAdapterNameSchema,
+  eventId: NonBlankText,
+  providerRef: NonBlankText,
+  operationKey: Schema.optionalKey(NonBlankText),
+  eventType: NonBlankText,
+  status: NonBlankText,
+  occurredAt: NonBlankText,
+  evidence: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+})
+
+export const ConciergeOperationsBodySchema = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("reconcile"),
+    operationId: NonBlankText,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("markStaleUncertain"),
+    operationId: NonBlankText,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("resolveManual"),
+    operationId: NonBlankText,
+    confirmed: Schema.Boolean,
+    providerRef: Schema.optionalKey(Schema.String),
+    evidenceRef: NonBlankText,
+  }),
+])
+
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema)
+export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(ConciergeOperationsBodySchema)
+export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema)
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema)
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema)

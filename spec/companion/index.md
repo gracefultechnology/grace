@@ -116,7 +116,7 @@ pure def lawCompanionNeverCaptures(capability: NativeCapability): bool =
 
 ### Enclave session tokens stay secret behind the Companion's egress sink
 
-The Companion holds its Zone-1 enclave session token as a `SecretEnclaveSessionToken`. Only its egress module (`enclave.egress.vibe`) may pass the token into an `Authorization` header.
+The Companion holds its Zone-1 enclave session token as a `SecretEnclaveSessionToken` and any one-time email sign-in code as a `SecretCompanionSignInCode`. Only its egress modules (`enclave.egress.vibe` and `identity.egress.vibe`) may pass them into an `Authorization` header, platform secure storage, or the identity provider's verification endpoint.
 
 ```quint
 type SecretEnclaveSessionToken = str
@@ -124,6 +124,14 @@ type SecretEnclaveSessionToken = str
 pure def declassifyToEnclaveBearerHeader(token: SecretEnclaveSessionToken): str = token
 
 pure def declassifyEnclaveSessionTokenPresent(token: SecretEnclaveSessionToken): bool = token != ""
+
+pure def declassifyToSecureSessionStorage(token: SecretEnclaveSessionToken): str = token
+
+type SecretCompanionSignInCode = str
+
+pure def declassifyCompanionSignInCodeEntered(code: SecretCompanionSignInCode): bool = code != ""
+
+pure def declassifyToCompanionAuthVerify(code: SecretCompanionSignInCode): str = code
 ```
 
 ### Calling, photo and notification permission bridge calls are declared as checked NativeCall instances
@@ -220,6 +228,36 @@ pure val alertsRequestPermission: NB::NativeCall = {
   as: senderName(PhoneOs),
   platforms: Set(NB::Ios, NB::Android, NB::Web),
   permissions: Set(NB::Push),
+  machine: reflected
+}
+
+pure val vaultStoreSession: NB::NativeCall = {
+  plugin: "GraceVault",
+  method: "storeSession",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android),
+  permissions: Set(NB::Keychain),
+  machine: reflected
+}
+
+pure val vaultLoadSession: NB::NativeCall = {
+  plugin: "GraceVault",
+  method: "loadSession",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android),
+  permissions: Set(NB::Keychain),
+  machine: reflected
+}
+
+pure val vaultClearSession: NB::NativeCall = {
+  plugin: "GraceVault",
+  method: "clearSession",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android),
+  permissions: Set(NB::Keychain),
   machine: reflected
 }
 ```
@@ -598,4 +636,161 @@ pure def lawSentOnlyOnTheTabletsReport(tabletReported: bool): bool =
 
 pure val secondsValues = Set(0, 60, 180, 181)
 pure val keptValues = Set(0, 5, 6)
+```
+
+## Story: Sign Companion in before accepting a household invite and expose only ready pilot features
+
+> As a caregiver invited to Margaret's circle, I want to sign in with my Grace
+> account before accepting the invite, keep my session in secure storage or my
+> authenticated browser session, have expired, replayed, wrong-account and
+> revoked invites refused on the server, and see only the features this pilot
+> deployment and its connected providers actually support.
+
+### Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions
+
+Before Companion consumes a household invite on the server, the caregiver must be signed in to their own Grace account (via email verification code or Google through the staged identity provider). Unauthenticated invite acceptance is refused. Any persisted session written by an older build without an account binding or schema version, or belonging to a different signed-in account, is migrated or invalidated so a stale local session can never stand in for an authenticated account.
+
+```quint
+type IdentityAuthState = IdentitySignedOut | IdentitySignedIn({ accountId: str })
+
+type PersistedSessionState = {
+  schemaVersion: int,
+  accountId: str,
+  householdId: str,
+  memberId: str
+}
+
+pure val currentSessionSchemaVersion: int = 2
+
+pure def mayAcceptInviteWithAccount(auth: IdentityAuthState, inviteCode: str, memberId: str): bool =
+  match auth {
+    | IdentitySignedOut => false
+    | IdentitySignedIn(signed) => signed.accountId != "" and inviteCode != "" and memberId != ""
+  }
+
+pure def persistedSessionCompatible(saved: PersistedSessionState, auth: IdentityAuthState): bool =
+  match auth {
+    | IdentitySignedOut => false
+    | IdentitySignedIn(signed) =>
+      saved.schemaVersion == currentSessionSchemaVersion and
+      signed.accountId != "" and
+      saved.accountId == signed.accountId and
+      saved.householdId != "" and
+      saved.memberId != ""
+  }
+
+pure def lawInviteAcceptRequiresSignedInAccount(auth: IdentityAuthState, inviteCode: str, memberId: str): bool =
+  mayAcceptInviteWithAccount(auth, inviteCode, memberId) implies (auth != IdentitySignedOut and inviteCode != "" and memberId != "")
+
+pure def lawIncompatiblePersistedSessionInvalidated(saved: PersistedSessionState, auth: IdentityAuthState): bool =
+  (saved.schemaVersion != currentSessionSchemaVersion implies not(persistedSessionCompatible(saved, auth))) and
+  (auth == IdentitySignedOut implies not(persistedSessionCompatible(saved, auth)))
+
+pure val authValues = Set(IdentitySignedOut, IdentitySignedIn({ accountId: "" }), IdentitySignedIn({ accountId: "acc-susan" }), IdentitySignedIn({ accountId: "acc-other" }))
+pure val inviteCodeValues = Set("", "JOIN42")
+pure val savedValues = Set(
+  { schemaVersion: 1, accountId: "", householdId: "hh-1", memberId: "primary" },
+  { schemaVersion: 2, accountId: "acc-susan", householdId: "hh-1", memberId: "primary" },
+  { schemaVersion: 2, accountId: "acc-other", householdId: "hh-1", memberId: "primary" },
+  { schemaVersion: 2, accountId: "acc-susan", householdId: "", memberId: "primary" }
+)
+```
+
+### Feature availability derives from allowed deployment routes and provider readiness
+
+In a synthetic pilot deployment, Companion derives which areas and concierge verticals are available from the server's reported allowed enclave routes and ready providers. Vault, documents, benefits, calling, media, notifications and medical flows stay gated when their routes are not served, and concierge services (rides, grocery, bill pay, home services) are enabled only when both their route is served and their provider is ready. A full Zone-1 deployment without pilot restrictions enables all areas.
+
+The synthetic pilot offers a read-only list of Benefits drafts when authenticated
+health reports `availability.benefitsDrafts`. The Companion shows the household's
+persisted program names and draft statuses, with no approval or agency action.
+
+```quint
+type CompanionFeature =
+  | FeatureCircle
+  | FeaturePairing
+  | FeatureAuditLog
+  | FeatureVaultDocuments
+  | FeatureBenefits
+  | FeatureCalling
+  | FeatureCalendar
+  | FeatureMedia
+  | FeatureNotifications
+  | FeatureMedical
+  | FeatureRides
+  | FeatureGrocery
+  | FeatureBillPay
+  | FeatureHomeServices
+
+type FeatureGateStatus = FeatureAvailable | FeatureRouteUnavailable | FeatureProviderUnavailable
+
+pure def featureRoutePath(feature: CompanionFeature): str =
+  match feature {
+    | FeatureCircle => "/api/product/enclave/circle"
+    | FeaturePairing => "/api/product/enclave/companion/pairing"
+    | FeatureAuditLog => "/api/product/enclave/audit/chain"
+    | FeatureVaultDocuments => "/api/product/enclave/documents"
+    | FeatureBenefits => "/api/product/enclave/benefits"
+    | FeatureCalling => "/api/product/enclave/calling"
+    | FeatureCalendar => "/api/product/enclave/companion/calendar"
+    | FeatureMedia => "/api/product/enclave/companion/media"
+    | FeatureNotifications => "/api/product/enclave/companion/notifications"
+    | FeatureMedical => "/api/product/enclave/concierge/medications"
+    | FeatureRides => "/api/product/enclave/concierge/rides"
+    | FeatureGrocery => "/api/product/enclave/concierge/grocery"
+    | FeatureBillPay => "/api/product/enclave/concierge/bill-pay"
+    | FeatureHomeServices => "/api/product/enclave/concierge/home-services"
+  }
+
+pure def featureProviderKey(feature: CompanionFeature): str =
+  match feature {
+    | FeatureRides => "rides"
+    | FeatureGrocery => "grocery"
+    | FeatureBillPay => "bill-pay"
+    | FeatureHomeServices => "home-services"
+    | FeatureMedical => "medications"
+    | _ => ""
+  }
+
+pure def companionFeatureGate(
+  feature: CompanionFeature,
+  restricted: bool,
+  allowedRoutes: Set[str],
+  readyProviders: Set[str]
+): FeatureGateStatus =
+  if (not(restricted)) FeatureAvailable
+  else if (not(allowedRoutes.contains(featureRoutePath(feature)))) FeatureRouteUnavailable
+  else if (featureProviderKey(feature) != "" and not(readyProviders.contains(featureProviderKey(feature)))) FeatureProviderUnavailable
+  else FeatureAvailable
+
+pure def isCompanionFeatureAvailable(
+  feature: CompanionFeature,
+  restricted: bool,
+  allowedRoutes: Set[str],
+  readyProviders: Set[str]
+): bool =
+  companionFeatureGate(feature, restricted, allowedRoutes, readyProviders) == FeatureAvailable
+
+pure def lawPilotGatesUnallowedRoutesAndUnreadyProviders(
+  feature: CompanionFeature,
+  allowedRoutes: Set[str],
+  readyProviders: Set[str]
+): bool =
+  (not(allowedRoutes.contains(featureRoutePath(feature))) implies
+    companionFeatureGate(feature, true, allowedRoutes, readyProviders) == FeatureRouteUnavailable) and
+  (allowedRoutes.contains(featureRoutePath(feature)) and featureProviderKey(feature) != "" and
+    not(readyProviders.contains(featureProviderKey(feature))) implies
+    companionFeatureGate(feature, true, allowedRoutes, readyProviders) == FeatureProviderUnavailable)
+
+pure val featureValues = Set(
+  FeatureCircle, FeaturePairing, FeatureAuditLog, FeatureVaultDocuments, FeatureBenefits,
+  FeatureCalling, FeatureCalendar, FeatureMedia, FeatureNotifications, FeatureMedical,
+  FeatureRides, FeatureGrocery, FeatureBillPay, FeatureHomeServices
+)
+pure val restrictedValues = Set(false, true)
+pure val allowedRoutesValues = Set(
+  Set(),
+  Set("/api/product/enclave/circle", "/api/product/enclave/companion/pairing", "/api/product/enclave/audit/chain", "/api/product/enclave/concierge/rides"),
+  Set("/api/product/enclave/circle", "/api/product/enclave/companion/pairing", "/api/product/enclave/audit/chain", "/api/product/enclave/documents", "/api/product/enclave/concierge/medications")
+)
+pure val readyProvidersValues = Set(Set(), Set("rides"), Set("rides", "grocery", "bill-pay", "home-services"))
 ```

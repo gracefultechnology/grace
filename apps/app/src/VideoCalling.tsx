@@ -3,8 +3,8 @@ import { connectLiveKitRoom, personOf } from "@repo/shared";
 import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
-import { type CarePlatformSnapshot, isRemoteStopPillVisible } from "./carePlatform.vibe";
-import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { type CarePlatformSnapshot, isHouseholdFeatureAvailable, isRemoteStopPillVisible } from "./carePlatform.vibe";
+import { HouseholdUnavailableWindow, OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { OverPage } from "./PageLayer.tsx";
 import { type Covered, useCarePlatform, useCarePlatformActions, useCareSurface, useWorkspaceActions } from "./useApp.ts";
 
@@ -220,6 +220,19 @@ function LiveCallStage({
 export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => void }) {
   const { snapshot, run, online } = useCareSurface();
   const [inviteOpen, setInviteOpen] = useState(false);
+
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdCalling")) {
+    return (
+      <HouseholdUnavailableWindow
+        {...cover}
+        snapshot={snapshot}
+        title="Video calling"
+        featureLabel="Video calling"
+        icon={<Video size={26} strokeWidth={2} aria-hidden />}
+        onClose={onClose}
+      />
+    );
+  }
 
   const { remote } = snapshot;
   const callable = remote.callable;

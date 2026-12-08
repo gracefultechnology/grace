@@ -980,6 +980,238 @@ pure def stepTheGoogleLinkChangesOnlyByReport(before: Setup, via: str, after: Se
   after.googleLink != before.googleLink implies (via == "reportGraceAccount" or via == "reportGraceService")
 ```
 
+## Story: Reach my household through my own account
+
+> As a person using Grace, my tablet reaches my household's care circle and
+> services only as the Grace account signed in on it, and offers only what my
+> household service provides now.
+
+### Household requests belong to the account signed in when they were asked
+
+Care, calling, services and files reach the household service through one
+transport. On Android each request goes through the native account
+custodian to the household origin the build was configured with, using the
+credential the custodian holds at that moment. The synthetic pilot accepts
+the active tablet device key, while the protected service requires a sign-in
+session. The hosted web page sends its request
+through the Grace service's same-origin gateway with its own browser
+session. Neither the page nor the build ever holds a household credential.
+Each request names the account shown when it was asked, and its reply
+applies only while that account is still the one shown. After sign-out, an
+account switch, an expired credential or a restart, a reply to the earlier
+account is dropped and the household that account reached is forgotten.
+
+```quint
+type HouseholdZone = HouseholdLocal | HouseholdUnchecked | HouseholdDenied | HouseholdProtected | HouseholdPilot
+type HouseholdReach = { caller: str, zone: HouseholdZone, routes: Set[str], providers: Set[str] }
+pure val householdHealthRoute: str = "/api/product/enclave/health"
+pure def householdCaller(account: GraceAccount): str =
+  val details = accountDetails(account)
+  match details {
+    | TabletAccountKnown(info) => info.accountId
+    | TabletAccountUnavailable => tabletMailAccountId(account)
+  }
+pure def householdReplyApplies(issuedFor: str, activeCaller: str): bool = issuedFor != "" and issuedFor == activeCaller
+pure def householdReachFor(caller: str, configured: bool): HouseholdReach = {
+  caller: caller,
+  zone: if (not(configured)) HouseholdLocal else if (caller == "") HouseholdDenied else HouseholdUnchecked,
+  routes: Set(),
+  providers: Set(),
+}
+pure def lawAReplyAppliesOnlyToTheAccountThatAskedForIt(issuedFor: str, activeCaller: str): bool =
+  householdReplyApplies(issuedFor, activeCaller) implies (activeCaller == issuedFor and activeCaller != "")
+pure def lawASignedOutTabletAppliesNoHouseholdReply(issuedFor: str, account: GraceAccount): bool =
+  (accountDetails(account) == TabletAccountUnavailable and tabletMailAccountId(account) == "") implies not(householdReplyApplies(issuedFor, householdCaller(account)))
+pure def lawEveryAccountStartsWithoutAnAnswer(caller: str, configured: bool): bool =
+  val reach = householdReachFor(caller, configured)
+  reach.caller == caller and size(reach.routes) == 0 and size(reach.providers) == 0 and reach.zone != HouseholdProtected and reach.zone != HouseholdPilot
+pure val issuedForValues: Set[str] = Set("", "known", "other")
+pure val activeCallerValues: Set[str] = Set("", "known", "other")
+pure val callerValues: Set[str] = Set("", "known", "other")
+pure val configuredValues: Set[bool] = Set(false, true)
+```
+
+### Only what the household service offers now is offered on the tablet
+
+The household service's own authenticated health answer, for the account
+shown, says what it offers. The protected household service serves every
+route. The synthetic pilot lists the routes it serves and the services whose
+providers are ready. A feature is offered when the service serves its route
+and, for a fulfilled service, when its provider is ready. Until the service
+has answered, and on a build with no household service, the tablet keeps its
+own local behavior. When the service refuses the account shown, or nobody is
+signed in, the tablet offers no household feature and sends no household
+request but the health check. The service picks the household from the
+session, so knowing another household's ID gives an unrelated account
+nothing. Medication records and refills, documents, calling, reminders,
+wellness and vault are not pilot routes, so the pilot tablet neither offers
+nor syncs them. The tablet's passwords stay on the device.
+
+Benefits waits for authenticated health on a configured tablet. When the
+synthetic pilot advertises Benefits, the tablet takes screening answers and
+drafts from the household's enclave and updates them on a successful reply.
+It identifies the catalog as a practice catalog and hides agency handoff and
+submission. Local and protected tablets can offer agency handoff.
+
+Delivery offers grocery orders on local and protected tablets. While a
+configured household is being checked, Delivery waits for its health answer.
+For a synthetic household, Delivery offers a grocery quote when its signed-in
+account's health answer advertises the quote route. Search uses the fixed New
+York Public Library test address, 476 5th Ave, New York, NY 10018. The person
+chooses a returned store and adds items from its menu to a temporary basket.
+Delivery shows the provider's subtotal, tax, delivery and service fees, tip,
+total and expiry for that basket. Changing the store or basket clears the
+quote. The pilot has no address entry, checkout, or order controls.
+
+```quint
+type HouseholdFeature = HouseholdCircle | HouseholdCalling | HouseholdBenefits | HouseholdDocuments | HouseholdReminders
+  | HouseholdWellness | HouseholdMedia | HouseholdDevice | HouseholdVault | HouseholdMedications | HouseholdRides | HouseholdGrocery
+  | HouseholdBillPay | HouseholdHomeServices
+pure def householdFeatureRoute(feature: HouseholdFeature): str = match feature {
+  | HouseholdCircle => "/api/product/enclave/circle"
+  | HouseholdCalling => "/api/product/enclave/calling"
+  | HouseholdBenefits => "/api/product/enclave/benefits"
+  | HouseholdDocuments => "/api/product/enclave/documents"
+  | HouseholdReminders => "/api/product/enclave/reminders"
+  | HouseholdWellness => "/api/product/enclave/wellness"
+  | HouseholdMedia => "/api/product/enclave/companion/media"
+  | HouseholdDevice => "/api/product/enclave/device/hardening"
+  | HouseholdVault => "/api/product/enclave/vault/envelopes"
+  | HouseholdMedications => "/api/product/enclave/concierge/medications"
+  | HouseholdRides => "/api/product/enclave/concierge/rides"
+  | HouseholdGrocery => "/api/product/enclave/concierge/grocery"
+  | HouseholdBillPay => "/api/product/enclave/concierge/bill-pay"
+  | HouseholdHomeServices => "/api/product/enclave/concierge/home-services"
+}
+pure def householdFeatureProvider(feature: HouseholdFeature): str = match feature {
+  | HouseholdMedications => "medications"
+  | HouseholdRides => "rides"
+  | HouseholdGrocery => "grocery"
+  | HouseholdBillPay => "bill-pay"
+  | HouseholdHomeServices => "home-services"
+  | _ => ""
+}
+pure def answeredZone(zoneMode: str, hostZone: str): HouseholdZone =
+  if (zoneMode == "synthetic-pilot" or hostZone == "synthetic-pilot") HouseholdPilot else HouseholdProtected
+pure def householdAnswered(reach: HouseholdReach, caller: str, zone: HouseholdZone, routes: Set[str], providers: Set[str]): HouseholdReach =
+  if (reach.caller == caller and caller != "" and reach.zone != HouseholdLocal) { caller: caller, zone: zone, routes: routes, providers: providers } else reach
+pure def householdRefused(reach: HouseholdReach, caller: str): HouseholdReach =
+  if (reach.caller == caller and reach.zone != HouseholdLocal) { caller: caller, zone: HouseholdDenied, routes: Set(), providers: Set() } else reach
+pure def householdRouteServed(reach: HouseholdReach, caller: str, path: str): bool =
+  val zone = reach.zone
+  caller != "" and reach.caller == caller and match zone {
+    | HouseholdLocal => false
+    | HouseholdUnchecked => true
+    | HouseholdDenied => path == householdHealthRoute
+    | HouseholdProtected => true
+    | HouseholdPilot => path == householdHealthRoute or reach.routes.contains(path)
+  }
+pure val householdGroceryPilotRoute: str = "/api/product/enclave/concierge/grocery/pilot"
+pure def householdGroceryPilotOffered(reach: HouseholdReach, caller: str): bool =
+  reach.zone == HouseholdPilot and householdRouteServed(reach, caller, householdGroceryPilotRoute)
+pure def householdBenefitsAgencyOffered(reach: HouseholdReach): bool =
+  reach.zone == HouseholdLocal or reach.zone == HouseholdProtected
+pure def householdFeatureOffered(reach: HouseholdReach, caller: str, feature: HouseholdFeature): bool =
+  val zone = reach.zone
+  if (feature == HouseholdGrocery and (zone == HouseholdUnchecked or zone == HouseholdPilot)) false
+  else if (feature == HouseholdBenefits and zone == HouseholdUnchecked) false
+  else match zone {
+    | HouseholdLocal => true
+    | HouseholdDenied => false
+    | HouseholdPilot =>
+      householdRouteServed(reach, caller, householdFeatureRoute(feature)) and
+      (householdFeatureProvider(feature) == "" or reach.providers.contains(householdFeatureProvider(feature)))
+    | _ => householdRouteServed(reach, caller, householdFeatureRoute(feature))
+  }
+pure def lawGroceryPilotShowsOnlyQuotesForTheCurrentHousehold(reach: HouseholdReach, caller: str): bool =
+  householdGroceryPilotOffered(reach, caller) implies
+    (reach.zone == HouseholdPilot and reach.routes.contains(householdGroceryPilotRoute) and
+     householdReplyApplies(caller, reach.caller) and not(householdFeatureOffered(reach, caller, HouseholdGrocery)))
+pure def lawARefusedOrSignedOutTabletOffersNoHouseholdFeature(reach: HouseholdReach, caller: str, feature: HouseholdFeature): bool =
+  (reach.zone == HouseholdDenied or (reach.zone != HouseholdLocal and caller == "")) implies not(householdFeatureOffered(reach, caller, feature))
+pure def lawAnotherAccountsAnswerOffersNothing(reach: HouseholdReach, caller: str, feature: HouseholdFeature): bool =
+  (reach.zone != HouseholdLocal and reach.caller != caller) implies not(householdFeatureOffered(reach, caller, feature))
+pure def lawThePilotOffersOnlyServedRoutesWithReadyProviders(reach: HouseholdReach, caller: str, feature: HouseholdFeature): bool =
+  (reach.zone == HouseholdPilot and householdFeatureOffered(reach, caller, feature)) implies
+    (reach.routes.contains(householdFeatureRoute(feature)) and
+     (householdFeatureProvider(feature) == "" or reach.providers.contains(householdFeatureProvider(feature))))
+pure def sameHouseholdReach(a: HouseholdReach, b: HouseholdReach): bool =
+  a.caller == b.caller and a.zone == b.zone and
+  a.routes.subseteq(b.routes) and b.routes.subseteq(a.routes) and
+  a.providers.subseteq(b.providers) and b.providers.subseteq(a.providers)
+pure def lawAnAnswerForAnotherAccountChangesNothing(reach: HouseholdReach, caller: str, zone: HouseholdZone): bool =
+  reach.caller != caller implies
+    (sameHouseholdReach(householdAnswered(reach, caller, zone, Set(), Set()), reach) and
+     sameHouseholdReach(householdRefused(reach, caller), reach))
+pure def lawOnlyTheHealthCheckLeavesARefusedTablet(reach: HouseholdReach, caller: str, path: str): bool =
+  (reach.zone == HouseholdDenied and householdRouteServed(reach, caller, path)) implies path == householdHealthRoute
+pure val pilotRoutes: Set[str] = Set("/api/product/enclave/health", "/api/product/enclave/circle", "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/grocery")
+pure val reachValues: Set[HouseholdReach] = Set(
+  householdReachFor("known", false), householdReachFor("known", true), householdReachFor("", true),
+  { caller: "known", zone: HouseholdDenied, routes: Set(), providers: Set() },
+  { caller: "known", zone: HouseholdProtected, routes: Set(), providers: Set() },
+  { caller: "known", zone: HouseholdPilot, routes: pilotRoutes, providers: Set("rides") },
+  { caller: "other", zone: HouseholdPilot, routes: pilotRoutes.union(Set(householdGroceryPilotRoute)), providers: Set("rides", "grocery") }
+)
+pure val featureValues: Set[HouseholdFeature] = Set(HouseholdCircle, HouseholdCalling, HouseholdDocuments, HouseholdVault, HouseholdMedications, HouseholdRides, HouseholdGrocery, HouseholdBillPay)
+pure val zoneValues: Set[HouseholdZone] = Set(HouseholdUnchecked, HouseholdProtected, HouseholdPilot)
+pure val pathValues: Set[str] = Set("/api/product/enclave/health", "/api/product/enclave/circle", "/api/product/enclave/documents")
+```
+
+### Confirming a family member's Companion join answers only the pending member
+
+When a household member accepts an invitation on their phone, the tablet asks
+the person whether that member may join with Yes or Not now, and records the
+answer on the household pairing channel (`seniorAnswerJoin`) for that member
+only. The tablet never prompts for the senior herself, for someone who is not
+an active member, for someone whose Companion is already paired, or again for
+an answer already recorded at the current pairing revision.
+
+```quint
+type PendingCompanionJoin = { memberId: str, name: str, revision: int }
+pure val noPendingCompanionJoin: PendingCompanionJoin = { memberId: "", name: "", revision: 0 }
+pure def hasPendingCompanionJoin(joinRequest: PendingCompanionJoin): bool =
+  joinRequest.memberId != "" and joinRequest.name != ""
+pure def shouldPromptCompanionJoin(
+  memberId: str,
+  memberName: str,
+  memberActive: bool,
+  hasCompanion: bool,
+  answeredMemberId: str,
+  answeredRevision: int,
+  pairingRevision: int,
+): bool =
+  memberId != "" and memberId != "senior" and memberName != "" and memberActive and not(hasCompanion) and
+  not(answeredMemberId == memberId and answeredRevision >= pairingRevision)
+pure def mayAnswerCompanionJoin(joinRequest: PendingCompanionJoin, memberId: str): bool =
+  hasPendingCompanionJoin(joinRequest) and joinRequest.memberId == memberId
+pure def lawSeniorOrAlreadyPairedMemberNeverPrompts(
+  memberId: str,
+  memberName: str,
+  memberActive: bool,
+  hasCompanion: bool,
+  answeredMemberId: str,
+  answeredRevision: int,
+  pairingRevision: int,
+): bool =
+  (memberId == "senior" or not(memberActive) or hasCompanion) implies
+    not(shouldPromptCompanionJoin(memberId, memberName, memberActive, hasCompanion, answeredMemberId, answeredRevision, pairingRevision))
+pure def lawOnlyTheShownPendingMemberCanBeAnswered(joinRequest: PendingCompanionJoin, memberId: str): bool =
+  mayAnswerCompanionJoin(joinRequest, memberId) implies (joinRequest.memberId == memberId and joinRequest.memberId != "")
+pure val memberIdValues: Set[str] = Set("", "senior", "susan", "david")
+pure val memberNameValues: Set[str] = Set("", "Susan", "David")
+pure val memberActiveValues: Set[bool] = Set(false, true)
+pure val hasCompanionValues: Set[bool] = Set(false, true)
+pure val answeredMemberIdValues: Set[str] = Set("", "susan", "david")
+pure val answeredRevisionValues: Set[int] = Set(0, 1, 2)
+pure val pairingRevisionValues: Set[int] = Set(0, 1, 2)
+pure val joinRequestValues: Set[PendingCompanionJoin] = Set(
+  noPendingCompanionJoin,
+  { memberId: "susan", name: "Susan", revision: 1 },
+  { memberId: "david", name: "David", revision: 2 }
+)
+```
+
 
 ## Story: Read the Google mail and calendar I connected
 
@@ -1641,6 +1873,7 @@ pure val graceAccountDisconnectGoogleCall: NativeCall = { plugin: "GraceAccount"
 pure val graceAccountSendSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "sendSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "verifySignInCode", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network, Keychain), machine: reflected }
 pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", method: "readGoogle", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountEnclaveRequestCall: NativeCall = { plugin: "GraceAccount", method: "enclaveRequest", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStopSpeechCall: NativeCall = { plugin: "GraceAccount", method: "stopSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }

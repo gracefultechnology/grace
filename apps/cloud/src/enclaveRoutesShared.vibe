@@ -33,7 +33,11 @@ import {
   findForbiddenVaultPlaintextKeys,
 } from "./enclaveSchemas.ts"
 import { Schemas as EnclaveSecretSchemas } from "../gen/cloud__enclave.effect.vibe"
-import { verifyEnclaveSystemSecret, verifyEnclaveSystemSignature } from "./enclave/systemAuth.egress.vibe"
+import {
+  verifyEnclaveProviderEventSignature,
+  verifyEnclaveSystemSecret,
+  verifyEnclaveSystemSignature,
+} from "./enclave/systemAuth.egress.vibe"
 import { type ResolvedCaller, appendPersistedAudit, withHouseholdTransaction } from "./enclaveStore.vibe"
 import { jsonResponse, readBoundedJsonBody } from "./enclaveRequest.ts"
 
@@ -293,12 +297,16 @@ export function isZoneOneBaaConfigured(env: EnclaveEnv): boolean {
   return env.ZONE1_BAA_EXECUTED === "true" && (env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa") === "two-zone-hipaa"
 }
 
-export function hasTrustedSystemActor(request: Request, env: EnclaveEnv): boolean {
+function decodeConfiguredSystemSecret(env: EnclaveEnv) {
   const configuredRaw = env.ENCLAVE_SYSTEM_SECRET?.trim() ?? ""
-  if (configuredRaw.length === 0) return false
-  const configured = Option.getOrUndefined(
+  if (configuredRaw.length === 0) return undefined
+  return Option.getOrUndefined(
     Schema.decodeUnknownOption(EnclaveSecretSchemas.SecretEnclaveSystemSecret)(configuredRaw),
   )
+}
+
+export function hasTrustedSystemActor(request: Request, env: EnclaveEnv): boolean {
+  const configured = decodeConfiguredSystemSecret(env)
   if (configured === undefined) return false
   const presentedSecretRaw = request.headers.get("x-grace-system-secret")?.trim() ?? ""
   if (presentedSecretRaw.length > 0) {
@@ -314,6 +322,30 @@ export function hasTrustedSystemActor(request: Request, env: EnclaveEnv): boolea
     return verifyEnclaveSystemSignature(configured, actorHeader, timestampHeader, signatureHeader)
   }
   return false
+}
+
+export function verifySignedProviderAdapterEvent(
+  request: Request,
+  path: string,
+  rawBody: string,
+  env: EnclaveEnv,
+  nowSeconds: number,
+): boolean {
+  const configured = decodeConfiguredSystemSecret(env)
+  if (configured === undefined) return false
+  if ((request.headers.get("x-grace-system-actor")?.trim() ?? "") !== "ProviderAdapter") return false
+  const signatureHeader = request.headers.get("x-grace-system-signature")?.trim() ?? ""
+  const timestampHeader = request.headers.get("x-grace-system-timestamp")?.trim() ?? ""
+  if (signatureHeader.length === 0 || timestampHeader.length === 0) return false
+  return verifyEnclaveProviderEventSignature(
+    configured,
+    request.method,
+    path,
+    timestampHeader,
+    rawBody,
+    signatureHeader,
+    nowSeconds,
+  )
 }
 
 export effect function forbiddenActorDeny(

@@ -239,7 +239,9 @@
       ],
       "capabilities": [
         "inference",
-        "speech"
+        "speech",
+        "managedGoogle",
+        "billing"
       ],
       "documents": {
         "terms": {
@@ -319,6 +321,33 @@
             "defaultMaxTokens": 2048
           }
         ]
+      },
+      "google": {
+        "clientId": "956889611717-i0igjld9e47qfi84l37o6218e785p3hv.apps.googleusercontent.com",
+        "serverClientId": "956889611717-i0igjld9e47qfi84l37o6218e785p3hv.apps.googleusercontent.com",
+        "clientSecretEnv": "GOOGLE_CLIENT_SECRET",
+        "nativeSignIn": true,
+        "accountsUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenUrl": "https://oauth2.googleapis.com/token",
+        "revokeUrl": "https://oauth2.googleapis.com/revoke",
+        "jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
+        "apiUrl": "https://www.googleapis.com",
+        "issuers": [
+          "https://accounts.google.com",
+          "accounts.google.com"
+        ]
+      },
+      "billing": {
+        "apiUrl": "https://api.stripe.com",
+        "secretKeyEnv": "STRIPE_SECRET_KEY",
+        "webhookSecretEnv": "STRIPE_WEBHOOK_SECRET",
+        "publishableKey": "pk_test_51Ud0OWQpXMuXaXSnHEssSsvzVuLnHtapybYcxaAePhVGUHnN49mlYgyaSwddimhJfUdyCp1ccQVS6ezn42RsgPB100uOb02fWa",
+        "plans": {
+          "plus_monthly": {
+            "priceId": "price_1Ud0bGQpXMuXaXSnJVGq4Q4a",
+            "productId": "prod_VeJDz4NRhINmuH"
+          }
+        }
       },
       "speech": {
         "provider": "cartesia",

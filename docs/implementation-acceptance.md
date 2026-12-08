@@ -13,6 +13,188 @@ new direction replaces is `superseded`, with what replaces it. The
 [requirements coverage](requirements-coverage.md) maps the specs to these
 ids in more detail.
 
+## Develop-next implementation plan
+
+Use this sequence for the synthetic Railway pilot and the remaining release
+work. The [provider setup runbook](../README.md#synthetic-pilot-on-railway)
+lists the service dashboards and credential destinations. Track each journey
+as built, fixture-verified, sandbox-verified, or device-verified. A configured
+credential is evidence of setup. A provider receipt and the resulting Grace
+state are evidence of fulfillment.
+
+### Pilot deployment and device identity
+
+1. **Verify and deploy the pilot API.** Use the `enclave-image` artifact from
+   [PR 525](https://github.com/gracefultechnology/grace/pull/525). Deploy the
+   one-shot migrator against private `grace_pilot` PostgreSQL, then deploy the
+   API with the restricted `grace_app` connection. Check the migration ledger,
+   role privileges, `/health`, and the protected-route denials. Use controlled
+   staging logins to seed two fictional households. Keep the migrator private.
+   Set the device API origin to the Railway HTTPS hostname when the devices
+   need it. The enclave requires a direct host or DNS-only alias.
+2. **Publish the matching staging Worker and clients.** Add a staging-only
+   enclave origin to the hosted tablet build and use `GRACE_ENCLAVE_ORIGIN`
+   for the Android build and `VITE_ENCLAVE_API_ORIGIN` for Companion. The
+   Cloudflare workflow automatically deploys `develop`. Select the candidate
+   ref and staging environment explicitly for pilot verification. Check that
+   the installed assets, staging profile, API build and environment agree.
+   Recheck browser email-code preflight, Google callback, session discovery,
+   native lease creation and revocation against the deployed Worker.
+3. **Wire the tablet's account to the household API.** In
+   [`runtime.ts`](../apps/app/src/runtime.ts) and the tablet enclave client,
+   supply Care Platform and Files through the same account-bound transport.
+   Extend the native account bridge with scoped requests to the configured
+   enclave origin. Use the current session at request time. Cover sign-out,
+   account switch, lease expiry and restart. The browser path must use its
+   authenticated session through an authorized same-origin gateway or
+   account-bound session exchange. The native bridge retains its credential.
+4. **Sign Companion in before accepting a household invite.** Add independent
+   identity bootstrap to [`companion.vibe`](../apps/companion/src/companion.vibe)
+   and [`pairing.vibe`](../apps/companion/src/domains/pairing.vibe). Reuse the
+   staged identity provider and keep the session in platform secure storage
+   or the browser's authenticated session. Migrate or invalidate incompatible
+   persisted sessions. Consume the invite on the server, use its household,
+   member and grants to populate the local session, and synchronize both
+   devices. Exercise expired, replayed, wrong-account and revoked invites.
+5. **Expose implemented pilot journeys on both devices.** Derive availability
+   from the allowed routes and provider readiness. Gate vault, medical and
+   other unimplemented flows in the UI. For each newly enabled feature, extend
+   the synthetic route model only when its data contract and authorization are
+   ready. Exercise fresh setup on a signed Android tablet build and fresh
+   Companion Android and iOS builds. An unrelated account must be denied even
+   when it knows a household ID.
+
+### Cloud account, agent and subscription
+
+| Work | Implementation and acceptance |
+| --- | --- |
+| Identity, email codes and device grants | Verify the staged Google identity credentials, email delivery and native redirect or verified application link. Exercise real email code and Google sign-in, restart, expire a challenge, revoke a device and switch accounts. Add SMS only if that channel is in the release, then configure a verified sandbox sender and exercise resend, expiry and replay. |
+| Agent, speech and local storage | Keep the agent on the tablet's authenticated local socket. Verify the exact Android bundle boots, completes and cancels a turn, resumes after app and service restart, and revokes access on sign-out. Verify Cerebras inference, Cartesia transcription and synthesis, audio routing, relay renewal, quotas and cache persistence against staging. Cover failed connection, microphone permission and a second household. Only a reviewed user action can commit a write. |
+| Gmail and Google Calendar | Add the staging `managedGoogle` profile, supported scopes, managed-Google callback, consent test users and `GOOGLE_CONNECT_TOKEN_KEY`. Verify separate consent, inbox, threaded reply, supported attachments through Files, Calendar create/edit/delete, reminders, token renewal and disconnect with controlled test accounts. Check that the Companion feed obeys sharing permissions. Track unsupported Gmail/Calendar semantics against their existing stories. |
+| Stripe Grace Plus | Create the sandbox product and USD 30 monthly price, configure the staging-only billing profile, and bind `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on the staging Worker. Configure the Customer Portal and Workbench event destination. Reuse the Stripe mode and signature checks. Verify sandbox Checkout, one allowance for a replayed invoice, portal access, failed payment, cancellation and resulting entitlement and inference behavior. The earlier Stripe sandbox exercise in this document is a test precedent. Repeat it on the pilot build and account. |
+| Other mail and model providers | The emulator manifest includes Microsoft Graph, Yahoo, iCloud, AOL, IMAP/SMTP/CalDAV, DNS/autoconfiguration, OpenAI, Ollama and Workers AI. Select supported releases explicitly. For each shipped provider, implement its actual authorization and transport, discover capabilities, and exercise connect, read, reviewed write, revoke and outage recovery. Configure provider credentials only for the connectors selected in the stage profile. |
+
+### Reliable fulfillment before provider writes
+
+1. Extend the concierge models around approval, dispatch, uncertain outcome and
+   confirmed outcome. In [`enclaveRoutesVerticals.vibe`](../apps/cloud/src/enclaveRoutesVerticals.vibe)
+   and the enclave store, create a durable operation for the current approval
+   and household in the same transaction. Anchor it to the proposed amount or
+   provider quote and version. After admission, dispatch with its stable
+   idempotency key. Persist provider, provider reference, attempt state and
+   confirmation evidence. A timeout with a possible side effect enters
+   reconciliation using that reference or operation key.
+2. Keep vendor adapters behind a private service contract. Decode request and
+   response types at each network boundary. Use explicit environment and
+   provider ownership when polling or canceling after a restart. Audit with
+   correlation IDs and redact contact, payment and credential fields. Bind
+   any trusted request signature to the actual method, path, raw body and
+   timestamp or use private service identity. The browser cannot report
+   observed provider outcomes or verified funding and payee facts.
+3. Give callback handlers the smallest public surface the provider needs.
+   Verify the provider signature over the original payload, tie the provider
+   object to an existing operation, and deduplicate notifications in a durable
+   inbox. Add private service admission for verified events because ordinary
+   enclave routes use the human account session. Resolve the household from
+   the stored provider operation and scope each adapter to its own event types.
+   Apply state transitions through the same models as polling. Store retry
+   and audit evidence. Exercise simultaneous taps, a callback before
+   acknowledgment, duplicate and out-of-order events, an accepted request
+   followed by timeout, adapter restart, event replay and manual recovery.
+
+### Concierge providers and completion tests
+
+| Journey | Remaining build work | Evidence required |
+| --- | --- | --- |
+| Groceries | Model Instacart shopping-list handoff separately from a confirmed purchase. Replace the hardcoded Kroger selection in Delivery with supported store capabilities. Carry stable item IDs, quantities and substitutions through the current approval. Add the Instacart link adapter. Finish Kroger cart or a selected meal merchant with an authorized cart/checkout flow and its own observed receipt contract. A full checkout requires a merchant sandbox or a separately approved live test. | Tablet builds a fictional basket, an over-limit basket goes to Companion, an approved basket opens the matching Instacart list, and Grace displays the handoff state. Verify quantities, changes after approval, a declined request and repeat taps. At a supported checkout boundary, observe the merchant order and delivery status. |
+| Rides | Implement Uber Health sandbox OAuth, quote, guest dispatch, status and cancel. Add the Lyft Concierge adapter when an approved test program is available. Use the provider fare, route, quote expiry, pickup and drop-off, travel and accessibility settings, and allowed passenger contact. Persist the provider and reference for each outbound or return leg. Apply approval again if the fare or quote changes. | Compare the quote shown on the tablet to the sandbox quote. Book and cancel a simulated ride, reconcile status and a receipt, and exercise Companion co-sign, late/no-show, moved appointment and one-leg failure. Confirm retries create one trip per approved leg. |
+| Spending and bill pay | Implement Plaid Link, the token exchange and Transactions Sync using sandbox items. Derive rolling spend and verification server-side. Add Checkbook sandbox payment creation, lookup and signed status delivery with synthetic payees and funding. Keep a reviewed vendor website payment as its own portal journey with observed receipt. Bind funding, payee, amount, anomaly and co-sign decisions to the approved revision. | Connect a synthetic institution, produce the expected baseline, trigger the modeled spending anomaly and pause for caregiver approval. Send one simulated check, reconcile decline/return and duplicate callbacks, and check that approval withdrawal and retries preserve the ledger. Exercise portal review and receipt separately. |
+| Home services and local discovery | Enable Places search and Place Details for contact resolution. Implement a trusted professional/contact resolver and a quote transport for a controlled provider account. Store a provider quote and availability as evidence before displaying a confirmed quote. Implement observed confirmation for booking/reschedule/cancel. Release address details only after the approved action and only to the chosen provider. | Find a service, observe its quote, co-sign when required, book and cancel through a real test integration or controlled provider account. A lookup, dial attempt or caller-entered price leaves the journey awaiting confirmation. |
+| Medication references | Verify RxNav and openFDA lookup with synthetic identifiers. Add error, rate limit and ambiguous match handling. The protected refill journey needs an approved pharmacy integration or approved manual handoff, user review and an observed pharmacy response. Keep household medication records and refills behind the protected release gate. | Public lookup returns the intended label from the official service. For the later refill release, exercise a fake prescription through its pharmacy test flow, approval, denial, and audited pharmacy response. |
+
+### Companion sync, notifications and calling
+
+- **Shared Home, reminders and calendar.** Implement real tablet heartbeat and
+  stale-state detection where the API currently returns default device status.
+  Synchronize reminder/digest/calendar changes by member and revision, including
+  ignored reminders, dismissal, delete reasons and conflict recovery. Connect
+  external calendars only after the OAuth feed and sharing projection exist.
+- **Push.** Add native APNs and FCM registration and refresh, store tokens
+  against the enrolled member and revoke them on sign-out. Use the signed
+  app's APNs topic and HTTP/2 transport. Refresh APNs or FCM provider auth on
+  the server. Surface registration failures. Verify a foreground and background
+  push, revoked token, and notification text with no private details on actual
+  phones. Add the modeled token and notification routes for the synthetic cases.
+- **Calling and remote help.** Replace the emulator signaling in the shared
+  LiveKit client with provider-compatible signaling and room-scoped grants.
+  Implement incoming calls, reconnect, mute/camera and screen-share consent
+  and teardown. Exercise both sides with real devices and the test LiveKit
+  project. Keep carrier outbound fulfillment gated until its separate adapter,
+  signature and source-of-truth confirmation work. Reserve protected Telnyx
+  and the human desk for their listed release prerequisites.
+- **Media, Files and benefits.** Move approved media bytes through private
+  upload and download paths with membership, type, size, retention and
+  delivery acknowledgments. Exercise controlled photos and media on the signed
+  tablet. Complete remaining device file import, reopen, delete, share and print
+  journeys from the acceptance index. Verify benefits browsing with a sourced
+  catalog and the modeled disclosure and consent rules. Do not advertise external
+  link, media delivery or application submission until the journey can observe it.
+
+### Credential walkthrough and release evidence
+
+| Session | Collect or verify | Destination |
+| --- | --- | --- |
+| Stripe first | Test server and publishable keys, test `prod_` and `price_`, endpoint signing secret | `grace-cloud-staging` secrets and staging billing profile |
+| Plaid and Checkbook | Plaid Client ID and Sandbox secret. Checkbook Sandbox publishable and secret keys and its callback signing secret once the endpoint exists | Private Railway bank and bill-pay adapters |
+| Instacart, Uber and Lyft | Instacart Development key. Uber Health client ID and secret with `health.sandbox`. Lyft approved Concierge test program and OAuth credentials when selected | Private Railway grocery and ride adapters |
+| Google, inference and speech | Staging OAuth registration and consent users, connector token key, Places key as needed, existing Cerebras and Cartesia keys and cache gateway bindings | Cloudflare staging for identity, Google connectors, cache and speech/inference. Railway Places integration for discovery |
+| Push and calling | APNs signing credential and team/key/topic metadata, FCM service account for Android, test LiveKit URL and API key/secret, carrier test credentials only for its enabled path | The pilot services that issue grants, validate events and send notifications |
+| Internal deployment | Pilot app database URL, migration-only owner reference, staging identity and web origins, API-to-adapter credentials and, if automated, environment-scoped Railway deployment token | Railway `pilot`. GitHub Actions uses its existing Cloudflare deploy authorization |
+
+For each journey, retain the app build and backend revision, isolated tenant,
+provider environment and reference, request or event ID, expected and observed
+state, denial and replay results, and cleanup. Check the reproducible build,
+`pnpm check`, `pnpm lint`, the enclave and gateway suites, real-device and
+provider-sandbox evidence, and the acceptance rows below before inviting pilot
+testers. Configure health probes, a rollback target and a checklist to resolve
+pending provider operations before re-enabling dispatch after rollback.
+
+### Pilot verification on December 7, 2026
+
+- Railway's private synthetic pilot applied all ten enclave migrations. The
+  API reported healthy, an anonymous grocery request returned `401`, and a
+  protected route returned `404`. Authenticated device pairing is a separate
+  acceptance step.
+- [Stripe staging](https://github.com/gracefultechnology/grace/pull/526)
+  offered the existing $30 monthly sandbox plan. The Worker rejected an invalid
+  signature, queued a signed synthetic event and recognized its replay as a
+  duplicate. Staging verified an email code and its API session, and the
+  browser preflights for email sign-in and checkout succeeded. Hosted checkout
+  and the resulting entitlement are pending.
+- Plaid Sandbox authenticated, exchanged a disposable test Item, and returned
+  18 synthetic transactions through `/transactions/sync`. The test Item was removed.
+  Grace's Plaid Link, persisted synchronization and bill-pay integration are
+  pending.
+- Checkbook Sandbox accepted the API key pair on its read-only bank
+  institutions endpoint. The Grace bill-pay adapter, simulated payment, and
+  signed status delivery are pending.
+
+### Protected and production release work
+
+Keep these milestones after the synthetic pilot. Establish the required
+provider agreements and qualify the production deployment boundary before
+admitting protected data. Verify tenant isolation, audited caregiver/elevated
+access, vault pairing and recovery, document consent and sharing,
+KMS/S3 key lifecycle, restore and crypto-shred, immutable audit retention and
+the Zone-2 allowlist. Replace native attestation placeholders with nonce-bound
+Android and iOS claims and server verification, then test revocation, lock and
+wipe. Exercise wellness guardrails, B2B export, the protected
+carrier and human desk workflows through their actual permission and data
+boundaries. Finish signed device distribution, launcher/kiosk behavior, image
+boot and OTA rollback where required by the release target. Reconcile the
+remaining PRD and owner-direction acceptance rows below using signed-device and
+provider evidence before promoting any sandbox workflow to production.
+
 ## Eliza integration inventory
 
 The deployed Grace release `56fbef12050ab598e069cdf0d517ab3976f628e8`

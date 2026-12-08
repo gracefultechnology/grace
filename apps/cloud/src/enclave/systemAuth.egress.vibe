@@ -1,21 +1,27 @@
-// spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+// spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"; spec/cloud/enclave.md, "Provider adapter events require the signed provider adapter sender"
 import { timingSafeEqualStrings } from "@repo/shared"
 import {
   declassifySystemSecretPresent,
   declassifyToSystemActorVerify,
+  providerEventSignatureFresh,
   type SecretEnclaveSystemSecret,
 } from "../../gen/cloud__enclave.effect.vibe"
 
 module node {
-  import { createHmac } from "node:crypto"
+  import { createHash, createHmac } from "node:crypto"
 
   /** @throws {never} */
   export function computeSystemActorHmacHex(secret: string, message: string): string {
     return createHmac("sha256", secret).update(message, "utf8").digest("hex")
   }
+
+  /** @throws {never} */
+  export function computeSha256Hex(rawBody: string): string {
+    return createHash("sha256").update(rawBody, "utf8").digest("hex")
+  }
 }
 
-import { computeSystemActorHmacHex } from node
+import { computeSha256Hex, computeSystemActorHmacHex } from node
 
 export function verifyEnclaveSystemSecret(
   configured: SecretEnclaveSystemSecret,
@@ -31,6 +37,13 @@ export function verifyEnclaveSystemSecret(
   )
 }
 
+function normalizeHexSignature(presentedSignature: string): string | undefined {
+  const normalized = presentedSignature.startsWith("sha256=")
+    ? presentedSignature.slice("sha256=".length).toLowerCase()
+    : presentedSignature.toLowerCase()
+  return /^[0-9a-f]{64}$/.test(normalized) ? normalized : undefined
+}
+
 export function verifyEnclaveSystemSignature(
   configured: SecretEnclaveSystemSecret,
   actorHeader: string,
@@ -38,12 +51,28 @@ export function verifyEnclaveSystemSignature(
   presentedSignature: string,
 ): boolean {
   if (!declassifySystemSecretPresent(configured) || actorHeader.length === 0) return false
-  const normalized = presentedSignature.startsWith("sha256=")
-    ? presentedSignature.slice("sha256=".length).toLowerCase()
-    : presentedSignature.toLowerCase()
-  if (!/^[0-9a-f]{64}$/.test(normalized)) return false
+  const normalized = normalizeHexSignature(presentedSignature)
+  if (normalized === undefined) return false
   const secret = declassifyToSystemActorVerify(configured)
   const payload = timestampHeader.length > 0 ? `${actorHeader}:${timestampHeader}` : actorHeader
-  const expected = computeSystemActorHmacHex(secret, payload)
-  return timingSafeEqualStrings(expected, normalized)
+  return timingSafeEqualStrings(computeSystemActorHmacHex(secret, payload), normalized)
+}
+
+export function verifyEnclaveProviderEventSignature(
+  configured: SecretEnclaveSystemSecret,
+  method: string,
+  path: string,
+  timestampHeader: string,
+  rawBody: string,
+  presentedSignature: string,
+  nowSeconds: number,
+): boolean {
+  if (!declassifySystemSecretPresent(configured)) return false
+  const trimmedTs = timestampHeader.trim()
+  if (!/^\d{1,12}$/.test(trimmedTs)) return false
+  if (!providerEventSignatureFresh(nowSeconds, Number.parseInt(trimmedTs, 10))) return false
+  const normalized = normalizeHexSignature(presentedSignature)
+  if (normalized === undefined) return false
+  const canonical = `${method.toUpperCase()}\n${path}\n${trimmedTs}\n${computeSha256Hex(rawBody)}`
+  return timingSafeEqualStrings(computeSystemActorHmacHex(declassifyToSystemActorVerify(configured), canonical), normalized)
 }

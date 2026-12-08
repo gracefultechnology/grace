@@ -1,0 +1,1017 @@
+// spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"; spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Tell signed-in devices which pilot journeys this deployment serves"; spec/concierge/groceryAndErrands.md, "Story: Preview grocery delivery in the New York City pilot"
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
+import { Store, storeLayer } from "@elizaos/cloud-worker"
+import { NodeFileSystem } from "@effect/platform-node"
+import { startElizaCloud, type CloudAccount } from "./elizaCloud.vibe"
+import { enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
+import { createStoreEnclaveDbClient } from "../../src/server.vibe"
+import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
+import { type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
+import { startProviderAdapterServer } from "../../src/providerAdapter.vibe"
+
+module node {
+  import { createHash, createHmac } from "node:crypto"
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import path from "node:path"
+  import { pathToFileURL } from "node:url"
+
+  export type RecordedUpstreamCall = {
+    readonly method: string
+    readonly url: string
+    readonly idempotencyKey: string
+    readonly correlationId: string
+    readonly body: Record<string, unknown>
+  }
+
+  export type FulfillmentMockControls = {
+    holdNextReply: boolean
+    releaseHold?: () => void
+    onHoldEntered?: () => void
+    failMode: "none" | "timeout_after_accept" | "timeout_not_accepted" | "reject_422"
+    onBeforeReply?: (call: RecordedUpstreamCall, assignedRef: string) => Promise<void>
+  }
+
+  export type ReplyHoldBarrier = {
+    /** @throws {never} */
+    readonly waitForEntry: () => Promise<void>
+    /** @throws {never} */
+    readonly release: () => void
+  }
+
+  export type FulfillmentUpstreamServer = {
+    readonly origin: string
+    readonly calls: RecordedUpstreamCall[]
+    readonly controls: FulfillmentMockControls
+    /** @throws {never} */
+    readonly armReplyHold: () => ReplyHoldBarrier
+    readonly close: () => Promise<void>
+  }
+
+  function readBodyRecord(req: IncomingMessage): Promise<Record<string, unknown>> {
+    return new Promise((resolve) => {
+      const chunks: Buffer[] = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8").trim()
+        if (text === "") {
+          resolve({})
+          return
+        }
+        try {
+          resolve(JSON.parse(text) as Record<string, unknown>)
+        } catch {
+          resolve({})
+        }
+      })
+    })
+  }
+
+  function replyJson(res: ServerResponse, status: number, payload: unknown): void {
+    res.writeHead(status, { "content-type": "application/json" })
+    res.end(JSON.stringify(payload))
+  }
+
+  function sendByRefLookup<T>(res: ServerResponse, map: Map<string, T>, encodedRef: string): void {
+    const hit = map.get(decodeURIComponent(encodedRef))
+    replyJson(res, hit === undefined ? 404 : 200, hit ?? { error: "not_found" })
+  }
+
+  /** @throws {never} */
+  export function startFulfillmentUpstreamServer(): Promise<FulfillmentUpstreamServer> {
+    return new Promise((resolve, reject) => {
+      const calls: RecordedUpstreamCall[] = []
+      const controls: FulfillmentMockControls = { holdNextReply: false, failMode: "none" }
+      const tripsByKey = new Map<string, { readonly tripRef: string; status: string }>()
+      const tripsByRef = new Map<string, { readonly tripRef: string; status: string }>()
+      const paymentsByKey = new Map<string, { readonly paymentRef: string; status: string; amountCents: number }>()
+      const paymentsByRef = new Map<string, { readonly paymentRef: string; status: string; amountCents: number }>()
+      let seq = 0
+
+      async function handleIdempotentWrite<T>(
+        res: ServerResponse,
+        recorded: RecordedUpstreamCall,
+        byKey: Map<string, T>,
+        byRef: Map<string, T>,
+        createRecord: () => { readonly ref: string; readonly record: T },
+        refOf: (item: T) => string,
+        okPayload: (item: T) => Record<string, unknown>,
+      ): Promise<void> {
+        if (controls.failMode === "reject_422") {
+          replyJson(res, 422, { error: "validation_rejected", retryable: false })
+          return
+        }
+        if (controls.failMode === "timeout_not_accepted") {
+          replyJson(res, 503, { error: "upstream_unavailable" })
+          return
+        }
+        const existing = recorded.idempotencyKey !== "" ? byKey.get(recorded.idempotencyKey) : undefined
+        const item = existing ?? (() => {
+          const created = createRecord()
+          if (recorded.idempotencyKey !== "") byKey.set(recorded.idempotencyKey, created.record)
+          byRef.set(created.ref, created.record)
+          return created.record
+        })()
+        if (controls.onBeforeReply !== undefined) {
+          await controls.onBeforeReply(recorded, refOf(item))
+        }
+        if (controls.failMode === "timeout_after_accept") {
+          replyJson(res, 504, { error: "gateway_timeout" })
+          return
+        }
+        replyJson(res, 200, okPayload(item))
+      }
+
+      const server = createServer((req, res) => {
+        void (async () => {
+          const method = req.method ?? "GET"
+          const rawUrl = req.url ?? "/"
+          const parsedUrl = new URL(rawUrl, "http://127.0.0.1")
+          const pathname = parsedUrl.pathname
+          const body = method === "GET" ? {} : await readBodyRecord(req)
+          const idempotencyKey = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : ""
+          const correlationId = typeof req.headers["x-grace-correlation-id"] === "string" ? req.headers["x-grace-correlation-id"] : ""
+          const recorded: RecordedUpstreamCall = { method, url: rawUrl, idempotencyKey, correlationId, body }
+          calls.push(recorded)
+
+          if (controls.holdNextReply) {
+            controls.holdNextReply = false
+            await new Promise<void>((release) => {
+              controls.releaseHold = release
+              controls.onHoldEntered?.()
+            })
+            controls.releaseHold = undefined
+          }
+
+          if (method === "POST" && pathname === "/v1/quotes") {
+            replyJson(res, 200, { quoteRef: "uh-quote-live-1", fareCents: 2100, fareMaxCents: 2400, pickupEtaMin: 6, expiresAt: 1800 })
+            return
+          }
+          if (method === "POST" && pathname === "/v1/trips") {
+            await handleIdempotentWrite(
+              res,
+              recorded,
+              tripsByKey,
+              tripsByRef,
+              () => {
+                seq += 1
+                const record = { tripRef: `uh-trip-${String(seq)}`, status: "accepted" }
+                return { ref: record.tripRef, record }
+              },
+              (t) => t.tripRef,
+              (t) => ({ tripRef: t.tripRef, status: t.status }),
+            )
+            return
+          }
+          if (method === "GET" && pathname === "/v1/trips") {
+            const hit = tripsByKey.get(parsedUrl.searchParams.get("idempotencyKey") ?? "")
+            replyJson(res, 200, { trips: hit === undefined ? [] : [hit] })
+            return
+          }
+          const tripGetMatch = /^\/v1\/trips\/([^/]+)$/.exec(pathname)
+          if (method === "GET" && tripGetMatch?.[1] !== undefined) {
+            sendByRefLookup(res, tripsByRef, tripGetMatch[1])
+            return
+          }
+          const tripCancelMatch = /^\/v1\/trips\/([^/]+)\/cancel$/.exec(pathname)
+          if (method === "POST" && tripCancelMatch?.[1] !== undefined) {
+            const ref = decodeURIComponent(tripCancelMatch[1])
+            const hit = tripsByRef.get(ref)
+            if (hit !== undefined) hit.status = "cancelled"
+            replyJson(res, 200, { tripRef: ref, status: "cancelled", cancelled: true })
+            return
+          }
+          if (method === "POST" && pathname === "/v1/shopping-list-links") {
+            seq += 1
+            replyJson(res, 200, {
+              linkRef: `ic-link-${String(seq)}`,
+              url: `https://connect.dev.instacart.tools/lists/ic-link-${String(seq)}`,
+              expiresAt: "2026-12-31T23:59:59Z",
+            })
+            return
+          }
+          if (method === "POST" && (pathname === "/v3/check/digital" || pathname === "/v3/check/physical")) {
+            await handleIdempotentWrite(
+              res,
+              recorded,
+              paymentsByKey,
+              paymentsByRef,
+              () => {
+                seq += 1
+                const record = {
+                  paymentRef: `cb-chk-${String(seq)}`,
+                  status: "paid",
+                  amountCents: typeof body.amountCents === "number" ? body.amountCents : 5000,
+                }
+                return { ref: record.paymentRef, record }
+              },
+              (p) => p.paymentRef,
+              (p) => ({ paymentRef: p.paymentRef, status: "in_process" }),
+            )
+            return
+          }
+          if (method === "GET" && pathname === "/v3/payments") {
+            const hit = paymentsByKey.get(parsedUrl.searchParams.get("idempotencyKey") ?? "")
+            replyJson(res, 200, { payments: hit === undefined ? [] : [hit] })
+            return
+          }
+          const payGetMatch = /^\/v3\/payments\/([^/]+)$/.exec(pathname)
+          if (method === "GET" && payGetMatch?.[1] !== undefined) {
+            sendByRefLookup(res, paymentsByRef, payGetMatch[1])
+            return
+          }
+          if (method === "POST" && pathname === "/v1/link/token") {
+            replyJson(res, 200, { linkToken: "link-sandbox-tok-1", expiration: "2026-12-31T00:00:00Z" })
+            return
+          }
+          if (method === "POST" && pathname === "/v1/item/exchange") {
+            replyJson(res, 200, { itemRef: "plaid-item-opaque-1" })
+            return
+          }
+          if (method === "POST" && pathname === "/v1/transactions/sync") {
+            replyJson(res, 200, {
+              added: [
+                { transactionRef: "tx-1", amountCents: 10000, date: "2026-11-01", merchantName: "City Electric", pending: false },
+                { transactionRef: "tx-2", amountCents: 12000, date: "2026-12-01", merchantName: "City Electric", pending: false },
+              ],
+              modified: [],
+              removed: [],
+              nextCursor: "cursor-2",
+              hasMore: false,
+            })
+            return
+          }
+          if (method === "GET" && pathname.startsWith("/v1/places/")) {
+            replyJson(res, 200, {
+              id: "place-plumber-1",
+              displayName: { text: "Oak Street Plumbing" },
+              formattedAddress: "412 Oak St, Seattle, WA",
+              nationalPhoneNumber: "(206) 555-0199",
+              websiteUri: "https://oakplumbing.example",
+              rating: 4.8,
+            })
+            return
+          }
+          replyJson(res, 404, { error: `unhandled_${method}_${pathname}` })
+        })()
+      })
+      server.on("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const bound = server.address()
+        if (bound === null || typeof bound === "string") {
+          reject(new Error("fulfillment upstream failed to bind"))
+          return
+        }
+        const closeServer = (): Promise<void> =>
+          new Promise((done) => {
+            server.close(() => done())
+          })
+        resolve({
+          origin: `http://127.0.0.1:${String(bound.port)}`,
+          calls,
+          controls,
+          armReplyHold: () => {
+            controls.holdNextReply = true
+            let onEntry: (() => void) | undefined
+            const entryPromise = new Promise<void>((r) => {
+              onEntry = r
+            })
+            controls.onHoldEntered = () => onEntry?.()
+            return {
+              waitForEntry: () => entryPromise,
+              release: () => controls.releaseHold?.(),
+            }
+          },
+          close: closeServer,
+        })
+      })
+    })
+  }
+
+  /** @throws {never} */
+  export function signedProviderEventHeaders(secret: string, path: string, rawBody: string, tsOverride?: string, badSig?: boolean): Record<string, string> {
+    const ts = tsOverride ?? String(Math.floor(Date.now() / 1000))
+    const bodyHash = createHash("sha256").update(rawBody, "utf8").digest("hex")
+    const sig = badSig ? "sha256=" + "0".repeat(64) : `sha256=${createHmac("sha256", secret).update(`POST\n${path}\n${ts}\n${bodyHash}`, "utf8").digest("hex")}`
+    return {
+      "x-grace-system-actor": "ProviderAdapter",
+      "x-grace-system-timestamp": ts,
+      "x-grace-system-signature": sig,
+    }
+  }
+
+  /** @throws {never} */
+  export async function dispatchToHandler(
+    handler: (req: Request) => Promise<Response>,
+    url: string,
+    method: string,
+    headers: Record<string, string>,
+    bodyText?: string,
+  ): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
+    const req = new Request(url, {
+      method,
+      headers,
+      ...(bodyText === undefined ? {} : { body: bodyText }),
+    })
+    const res = await handler(req)
+    const text = await res.text()
+    if (text.length === 0) return { status: res.status, body: {} }
+    try {
+      return { status: res.status, body: JSON.parse(text) as Record<string, unknown> }
+    } catch {
+      return { status: res.status, body: {} }
+    }
+  }
+
+  export interface E2eEmulators {
+    readonly checkbookPlaidOrigin: string
+    readonly groceryOrigin: string
+    readonly uberHealthOrigin: string
+    readonly triggerWebhook: (origin: string, payload: Readonly<Record<string, unknown>>) => Promise<Record<string, unknown>>
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {Error} */
+  export async function startE2eEmulators(testDir: string): Promise<E2eEmulators> {
+    const root = path.resolve(testDir, "../../../..")
+    const load = (rel: string) => import(pathToFileURL(path.join(root, rel)).href) as Promise<Record<string, unknown>>
+    const [cbMod, grocMod, uberMod] = await Promise.all([
+      load("emulators/checkbook-plaid.ts"),
+      load("emulators/grocery.ts"),
+      load("emulators/uber-health.ts"),
+    ])
+    type EmuHandle = { readonly origin: string; stop(): Promise<void> }
+    const mkCb = cbMod.createCheckbookPlaidEmulator as (opts: Record<string, unknown>) => Promise<EmuHandle>
+    const mkGroc = grocMod.createGroceryEmulator as (opts: Record<string, unknown>) => Promise<EmuHandle>
+    const mkUber = uberMod.createUberHealthEmulator as (opts: Record<string, unknown>) => Promise<EmuHandle>
+    const [cb, groc, uber] = await Promise.all([
+      mkCb({
+        checkbookPublishableKey: "cb-pub-e2e",
+        checkbookSecretKey: "cb-sec-e2e",
+        checkbookWebhookSecret: "cb-wh-e2e-secret",
+        plaidClientId: "plaid-cid-e2e",
+        plaidSecret: "plaid-sec-e2e",
+      }),
+      mkGroc({ instacartApiKey: "ic-key-e2e" }),
+      mkUber({ clientId: "uber-cid-e2e", clientSecret: "uber-csec-e2e" }),
+    ])
+    return {
+      checkbookPlaidOrigin: cb.origin,
+      groceryOrigin: groc.origin,
+      uberHealthOrigin: uber.origin,
+      triggerWebhook: async (origin, payload) => {
+        const res = await fetch(`${origin}/__control/send-webhook`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+        return (await res.json()) as Record<string, unknown>
+      },
+      close: async () => {
+        await Promise.all([cb.stop(), groc.stop(), uber.stop()])
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeEnclaveCallbackFetch(
+    enclaveLoopbackOrigin: string,
+    getHandler: () => ((req: Request) => Promise<Response>) | undefined,
+    mealMeCalls: Request[],
+  ): typeof fetch {
+    return (input, init) => {
+      const targetUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (targetUrl.startsWith(enclaveLoopbackOrigin)) {
+        const handler = getHandler()
+        if (handler === undefined) return Promise.resolve(new Response("no_handler", { status: 503 }))
+        const req = input instanceof Request ? input : new Request(targetUrl, init)
+        return handler(req)
+      }
+      if (new URL(targetUrl).origin === "https://api.mealme.ai") {
+        const request = new Request(input, init)
+        mealMeCalls.push(request)
+        const pathname = new URL(targetUrl).pathname
+        if (request.method === "GET" && pathname === "/api/v2/restaurants/search") {
+          return Promise.resolve(Response.json({ data: { restaurants: [{ id: "market-nyc", name: "Market NYC", address: "100 Fifth Avenue" }] } }))
+        }
+        if (request.method === "GET" && pathname === "/api/v2/restaurants/market-nyc/menu") {
+          const catalog = Array.from({ length: 3_200 }, (_, i) => ({ id: `catalog-${String(i)}`, name: `Catalog item ${String(i)}`, priceCents: 300 }))
+          return Promise.resolve(Response.json({ data: { items: [...catalog, { id: "nyc-milk", name: "Milk", priceCents: 399 }] } }))
+        }
+        if (request.method === "POST" && pathname === "/api/v2/orders/quote") {
+          return Promise.resolve(Response.json({ data: { orderId: null, quote: {
+            subtotalCents: 798, taxCents: 60, deliveryFeeCents: 399, serviceFeeCents: 99,
+            tipCents: 0, totalCents: 1356, currency: "usd", expiresAt: "2099-01-01T00:00:00Z",
+          } } }))
+        }
+        return Promise.resolve(Response.json({ error: "unexpected_vendor_route" }, { status: 404 }))
+      }
+      return globalThis.fetch(input, init)
+    }
+  }
+}
+
+import {
+  dispatchToHandler,
+  makeEnclaveCallbackFetch,
+  signedProviderEventHeaders,
+  startE2eEmulators,
+  startFulfillmentUpstreamServer,
+} from node
+
+const enclaveOrigin = "https://api.graceforseniors.com"
+const webOrigin = "https://app.graceforseniors.com"
+const systemSecret = "fulfillment-test-system-secret-32b"
+const providerEventsPath = "/api/product/enclave/concierge/provider-events"
+const groceryPilotPath = "/api/product/enclave/concierge/grocery/pilot"
+const ridesPath = "/api/product/enclave/concierge/rides"
+const billPayPath = "/api/product/enclave/concierge/bill-pay"
+const operationsPath = "/api/product/enclave/concierge/operations"
+
+const sessionTokens: Readonly<Record<string, string>> = {
+  acc_f_senior: "eliza_session_" + "a".repeat(43),
+  acc_f_primary: "eliza_session_" + "b".repeat(43),
+  acc_f_family: "eliza_session_" + "f".repeat(43),
+  acc_f_stranger: "eliza_session_" + "z".repeat(43),
+}
+
+let cloud: Awaited<ReturnType<typeof startElizaCloud>> | undefined
+
+beforeAll(async () => {
+  const accounts: CloudAccount[] = Object.keys(sessionTokens).map((account) => ({
+    account,
+    organization: account === "acc_f_stranger" ? "hh_other" : "hh_fulfill",
+    token: sessionTokens[account] ?? "",
+    status: "active" as const,
+  }))
+  cloud = await startElizaCloud(accounts)
+}, 180_000)
+
+afterAll(async () => {
+  if (cloud !== undefined) await cloud.close()
+})
+
+function makeEnv(upstreamOrigin: string, extra?: Partial<EnclaveEnv>): EnclaveEnv {
+  return {
+    ENCLAVE_ZONE_MODE: "synthetic-pilot",
+    WEB_ORIGIN: webOrigin,
+    PUBLIC_API_ORIGIN: cloud?.url ?? "http://127.0.0.1:1",
+    ZONE1_BAA_EXECUTED: "false",
+    TELNYX_BAA_EXECUTED: "false",
+    ENCLAVE_SYSTEM_SECRET: systemSecret,
+    UBER_HEALTH_API_URL: upstreamOrigin,
+    UBER_HEALTH_API_KEY: "uber-internal-key",
+    LYFT_HEALTHCARE_API_URL: upstreamOrigin,
+    LYFT_HEALTHCARE_API_KEY: "lyft-internal-key",
+    GROCERY_API_URL: upstreamOrigin,
+    GROCERY_API_KEY: "grocery-internal-key",
+    CHECKBOOK_API_URL: upstreamOrigin,
+    CHECKBOOK_API_KEY: "checkbook-internal-key",
+    PLAID_API_URL: upstreamOrigin,
+    PLAID_API_KEY: "plaid-internal-key",
+    GOOGLE_PLACES_API_URL: upstreamOrigin,
+    GOOGLE_PLACES_API_KEY: "places-internal-key",
+    ...(extra ?? {}),
+  }
+}
+
+effect function expectDeep(actual: unknown, expected: unknown, label?: string) {
+  try Effect.sync(() => {
+    assert.deepStrictEqual(actual, expected, label)
+  })
+}
+
+effect function seedFulfillmentHousehold() {
+  try applyGraceMigrations(1795650000000, graceMigrationsDirectory())
+  const store = try Store
+  try store.transaction(effect (tx) => {
+    try tx.query("INSERT INTO grace_households (household_id, account_key) VALUES ('hh_fulfill', 'acc_f_primary')")
+    try tx.query("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ('hh_fulfill', 'alias/grace-hdek-hh_fulfill')")
+    try tx.query(
+      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, access_level, benefits_access, has_companion) VALUES " +
+        "('hh_fulfill', 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_f_senior', 'Margaret', 'CallOnly', TRUE, TRUE)," +
+        "('hh_fulfill', 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', 'acc_f_primary', 'Susan', 'HelpOnScreen', TRUE, TRUE)," +
+        "('hh_fulfill', 'family_1', 'FamilyMember', 'ActiveMember', 'primary', 'acc_f_family', 'David', 'CallOnly', FALSE, TRUE)",
+    )
+  })
+}
+
+effect function buildHandler(env: EnclaveEnv, dbOverride?: EnclaveDbClient) {
+  const store = try Store
+  const db = dbOverride ?? createStoreEnclaveDbClient(store)
+  provide enclaveHttpLayer {
+    return try enclaveFetchHandler({ env, db })
+  }
+}
+
+effect function callHandler(
+  handler: (req: Request) => Promise<Response>,
+  options: {
+    readonly method: "GET" | "POST"
+    readonly path: string
+    readonly body?: unknown
+    readonly rawBody?: string
+    readonly account?: string
+    readonly unauthenticated?: boolean
+    readonly headers?: Readonly<Record<string, string>>
+  },
+) {
+  const token = options.unauthenticated ? undefined : sessionTokens[options.account ?? "acc_f_senior"]
+  const bodyText = options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body))
+  const headers: Record<string, string> = {
+    origin: webOrigin,
+    ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    ...(bodyText === undefined ? {} : { "content-type": "application/json" }),
+    ...(options.headers ?? {}),
+  }
+  return try promise(() => dispatchToHandler(handler, `${enclaveOrigin}${options.path}`, options.method, headers, bodyText))
+}
+
+effect function configureUberRides(handler: (req: Request) => Promise<Response>) {
+  try expectDeep((try callHandler(handler, { method: "POST", path: ridesPath, account: "acc_f_primary", body: { action: "setUpRideVendor", provider: "UberHealth" } })).status, 200)
+  try expectDeep((try callHandler(handler, { method: "POST", path: ridesPath, account: "acc_f_primary", body: { action: "configureRides", fareCapCents: 5000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" } })).status, 200)
+}
+
+effect function prepareAndQuoteRide(
+  handler: (req: Request) => Promise<Response>,
+  id: string,
+  destination: string,
+  quote?: { readonly fareCents: number; readonly quoteRef: string },
+) {
+  try expectDeep(
+    (try callHandler(handler, {
+      method: "POST",
+      path: ridesPath,
+      body: { action: "prepareRide", id, purpose: "Errand", destination, calendarRef: "", whenMode: "Now", whenMin: 600, travelMin: 15, returnMode: "NoReturn", returnAtMin: 0, driverNote: "Front door" },
+    })).status,
+    200,
+  )
+  if (quote !== undefined) {
+    try expectDeep(
+      (try callHandler(handler, {
+        method: "POST",
+        path: ridesPath,
+        body: { action: "quoteRide", id, provider: "UberHealth", fareCents: quote.fareCents, fareMaxCents: quote.fareCents + 200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: quote.quoteRef, expiresAt: 1800 },
+      })).status,
+      200,
+    )
+  }
+}
+
+effect function runWithFulfillmentStore<A, E>(
+  fn: (upstream: Awaited<ReturnType<typeof startFulfillmentUpstreamServer>>) => A!E!Store,
+) {
+  const upstream = try promise(() => startFulfillmentUpstreamServer())
+  return try Effect.ensuring(
+    effect {
+      provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+        try seedFulfillmentHousehold()
+        return try fn(upstream)
+      }
+    },
+    Effect.promise(() => upstream.close()),
+  )
+}
+
+describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"; spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"; spec/cloud/enclave.md, "Story: Tell signed-in devices which pilot journeys this deployment serves")`, () => {
+  it.effect("exposes memberId and synthetic-pilot availability on authenticated health, enforces pairing contracts, omits availability in Zone-1, and denies unrelated accounts", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const pilotHandler = try buildHandler(makeEnv(upstream.origin, { GROCERY_API_URL: undefined, GROCERY_API_KEY: undefined }))
+      const pilotHealth = try callHandler(pilotHandler, { method: "GET", path: "/api/product/enclave/health", account: "acc_f_primary" })
+      try expectDeep(pilotHealth.status, 200)
+      try expectDeep(pilotHealth.body.householdId, "hh_fulfill")
+      try expectDeep(pilotHealth.body.memberId, "primary")
+      const availability = pilotHealth.body.availability as { routes: string[]; providers: string[]; benefitsDrafts: boolean }
+      try expectDeep(availability.routes.includes(ridesPath), true)
+      try expectDeep(availability.routes.includes(operationsPath), true)
+      try expectDeep(availability.routes.includes(providerEventsPath), false)
+      try expectDeep(availability.routes.includes(groceryPilotPath), false)
+      try expectDeep(availability.routes.includes("/api/product/enclave/concierge/medications"), false)
+      try expectDeep(availability.providers.includes("rides"), true)
+      try expectDeep(availability.providers.includes("bill-pay"), true)
+      try expectDeep(availability.providers.includes("home-services"), true)
+      try expectDeep(availability.providers.includes("grocery"), false)
+      try expectDeep(availability.providers.includes("medications"), false)
+      try expectDeep(availability.benefitsDrafts, true)
+
+      const familyHealth = try callHandler(pilotHandler, { method: "GET", path: "/api/product/enclave/health", account: "acc_f_family" })
+      const familyAvailability = familyHealth.body.availability as { benefitsDrafts: boolean }
+      const familyBenefits = try callHandler(pilotHandler, { method: "GET", path: "/api/product/enclave/benefits", account: "acc_f_family" })
+      try expectDeep([familyHealth.status, familyAvailability.benefitsDrafts, familyBenefits.status], [200, false, 403])
+
+      const stranger = try callHandler(pilotHandler, { method: "GET", path: "/api/product/enclave/health", account: "acc_f_stranger" })
+      try expectDeep(stranger.status, 403)
+      try expectDeep(stranger.body.availability, undefined)
+
+      const selfJoin = try callHandler(pilotHandler, {
+        method: "POST",
+        path: "/api/product/enclave/companion/pairing",
+        account: "acc_f_family",
+        body: { action: "joinCircle", data: { memberId: "family_1" } },
+      })
+      try expectDeep(selfJoin.status, 200)
+      const seniorYes = try callHandler(pilotHandler, {
+        method: "POST",
+        path: "/api/product/enclave/companion/pairing",
+        account: "acc_f_senior",
+        body: { action: "seniorAnswerJoin", data: { memberId: "family_1", yes: true } },
+      })
+      try expectDeep(seniorYes.status, 200)
+      const polledPairing = try callHandler(pilotHandler, { method: "GET", path: "/api/product/enclave/companion/pairing", account: "acc_f_family" })
+      try expectDeep(polledPairing.status, 200)
+      try expectDeep((polledPairing.body.data as Record<string, unknown>).action, "seniorAnswerJoin")
+      try expectDeep((polledPairing.body.data as Record<string, unknown>).memberId, "family_1")
+
+      const invited = try callHandler(pilotHandler, {
+        method: "POST",
+        path: "/api/product/enclave/circle",
+        account: "acc_f_primary",
+        body: { action: "invite", memberId: "exp_member", name: "Expired", role: "FamilyMember" },
+      })
+      try expectDeep(invited.status, 201)
+      const store = try Store
+      try store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_care_circle_members SET invite_expires_at = NOW() - INTERVAL '1 hour' WHERE member_id = 'exp_member'")
+      })
+      const expiredLookup = try callHandler(pilotHandler, {
+        method: "POST",
+        path: "/api/product/enclave/companion/pairing",
+        account: "acc_f_stranger",
+        body: { action: "lookupInvite", data: { code: invited.body.inviteToken } },
+      })
+      try expectDeep(expiredLookup.status, 410)
+
+      const zone1Handler = try buildHandler(makeEnv(upstream.origin, { ENCLAVE_ZONE_MODE: "two-zone-hipaa", ZONE1_BAA_EXECUTED: "true" }))
+      const zone1Health = try callHandler(zone1Handler, { method: "GET", path: "/api/product/enclave/health", account: "acc_f_senior" })
+      try expectDeep(zone1Health.status, 200)
+      try expectDeep(zone1Health.body.memberId, "senior")
+      try expectDeep(zone1Health.body.availability, undefined)
+
+      const preview = { method: "POST", path: groceryPilotPath, body: { action: "search" } } as const
+      const configuredPilot = try buildHandler(makeEnv(upstream.origin))
+      try expectDeep((try callHandler(zone1Handler, preview)).status, 404)
+      try expectDeep((try callHandler(pilotHandler, preview)).status, 503)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, unauthenticated: true })).status, 401)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, headers: { origin: "https://foreign.example" } })).status, 403)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, account: "acc_f_family" })).status, 403)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, account: "acc_f_stranger" })).status, 403)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, body: { action: "order" } })).status, 400)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, body: { action: "search", address: "10 Main St" } })).status, 400)
+      try expectDeep(upstream.calls, [])
+    }),
+  )
+
+  it.effect("handles simultaneous taps once, survives adapter restart on cancel, and supports provider quotes, Instacart link handoff, Plaid sync, and Place Details", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const env = makeEnv(upstream.origin)
+      const handler = try buildHandler(env)
+
+      try configureUberRides(handler)
+      try prepareAndQuoteRide(handler, "ride-sim", "Market")
+
+      const quoted = try callHandler(handler, {
+        method: "POST",
+        path: ridesPath,
+        body: {
+          action: "requestProviderQuote",
+          id: "ride-sim",
+          provider: "UberHealth",
+          pickup: { latitude: 47.6, longitude: -122.3, address: "100 Main St" },
+          dropoff: { latitude: 47.62, longitude: -122.34, address: "200 Market St" },
+        },
+      })
+      try expectDeep(quoted.status, 200)
+
+      const barrier = upstream.armReplyHold()
+      const tap1Fiber = try Effect.forkChild(callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-sim" } }))
+      try promise(() => barrier.waitForEntry())
+      const tap2 = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-sim" } })
+      barrier.release()
+      const tap1 = try Fiber.join(tap1Fiber)
+
+      const tripDispatches = upstream.calls.filter((c) => c.method === "POST" && c.url === "/v1/trips")
+      try expectDeep(tripDispatches.length, 1, "simultaneous taps must dispatch only once")
+      try expectDeep(tripDispatches[0]?.idempotencyKey !== "", true)
+      try expectDeep(tripDispatches[0]?.correlationId !== "", true)
+      try expectDeep([tap1.status, tap2.status].includes(200), true)
+      try expectDeep(tap1.body.deduplicated === true || tap2.body.deduplicated === true, true)
+
+      const restartedHandler = try buildHandler(env)
+      const cancelled = try callHandler(restartedHandler, { method: "POST", path: ridesPath, body: { action: "cancelRide", id: "ride-sim" } })
+      try expectDeep(cancelled.status, 200, "cancel after server restart must succeed using persisted provider ownership")
+
+      try expectDeep((try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries" } })).status, 200)
+      try expectDeep((try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-link-1", kind: "Groceries", channel: "InstacartList", itemCount: 2, totalCents: 2400, totalKnown: true, restricted: false, deliveryNote: "Porch" } })).status, 200)
+      const linkRes = try callHandler(restartedHandler, {
+        method: "POST",
+        path: "/api/product/enclave/concierge/grocery",
+        body: {
+          action: "createShoppingListLink",
+          id: "g-link-1",
+          title: "Weekly groceries",
+          items: [{ name: "Whole Milk", quantity: 1, unit: "gallon" }],
+        },
+      })
+      try expectDeep(linkRes.status, 200)
+      const handoff = linkRes.body.handoff as Record<string, unknown>
+      try expectDeep(handoff.stopAtLink, true)
+      try expectDeep(typeof handoff.url === "string" && handoff.url.startsWith("https://connect.dev.instacart.tools/"), true)
+
+      try expectDeep((try callHandler(restartedHandler, { method: "POST", path: billPayPath, body: { action: "createPlaidLinkToken" } })).status, 200)
+      try expectDeep((try callHandler(restartedHandler, { method: "POST", path: billPayPath, body: { action: "exchangePlaidPublicToken", publicToken: "public-sandbox-1" } })).status, 200)
+      const synced = try callHandler(restartedHandler, { method: "POST", path: billPayPath, body: { action: "syncPlaidTransactions", itemRef: "plaid-item-opaque-1" } })
+      try expectDeep(synced.status, 200)
+      try expectDeep((synced.body.result as Record<string, unknown>).derivedRollingAverageCents, 11000)
+
+      const details = try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "getPlaceDetails", jobId: "j-1", placeId: "place-plumber-1" } })
+      try expectDeep(details.status, 200)
+      try expectDeep((details.body.details as Record<string, unknown>).vendorId, "place-plumber-1")
+    }),
+  )
+
+  it.effect("handles callback-before-ack, duplicate/out-of-order events, signature verification, redaction, accept-then-timeout reconciliation, not-found re-dispatch, and manual recovery", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const sendSignedEvent = (payload: Record<string, unknown>, opts?: { readonly tsOverride?: string; readonly badSig?: boolean }) => {
+        const raw = JSON.stringify(payload)
+        return callHandler(handler, {
+          method: "POST",
+          path: providerEventsPath,
+          rawBody: raw,
+          unauthenticated: true,
+          headers: signedProviderEventHeaders(systemSecret, providerEventsPath, raw, opts?.tsOverride, opts?.badSig),
+        })
+      }
+
+      try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, account: "acc_f_primary", body: { action: "configureBillPolicy", autoLimitCents: 20000, askEveryTime: false, carePlan: "Independent" } })).status, 200)
+      try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "evaluateBill", payeeRef: "water-co", amountCents: 6500, rollingAvgCents: 6500, payeeVerified: true, portalSupported: false, preferDigitalCheck: true, fundingTokenRef: "tok-chk-1" } })).status, 200)
+      try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, account: "acc_f_primary", body: { action: "caregiverCoSignBill" } })).status, 200)
+
+      upstream.controls.onBeforeReply = async (call, assignedRef) => {
+        const raw = JSON.stringify({
+          provider: "Checkbook",
+          eventId: "evt-cb-early-1",
+          providerRef: assignedRef,
+          operationKey: call.idempotencyKey,
+          eventType: "check.paid",
+          status: "paid",
+          occurredAt: new Date().toISOString(),
+          evidence: { checkStatus: "paid", phone: "555-0100", email: "secret@example.com", cardNumber: "4111-1111" },
+        })
+        const res = await dispatchToHandler(
+          handler,
+          `${enclaveOrigin}${providerEventsPath}`,
+          "POST",
+          { origin: webOrigin, "content-type": "application/json", ...signedProviderEventHeaders(systemSecret, providerEventsPath, raw) },
+          raw,
+        )
+        assert.strictEqual(res.status, 200)
+      }
+
+      const paidBeforeAck = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "dispatchPayment" } })
+      upstream.controls.onBeforeReply = undefined
+      try expectDeep(paidBeforeAck.status, 200)
+      const settledOp = paidBeforeAck.body.operation as Record<string, unknown>
+      try expectDeep(settledOp.phase, "OpCompleted")
+      try expectDeep((settledOp.ignoredEvents as number) >= 1, true)
+      const storedEvidence = settledOp.evidence as Record<string, unknown>
+      try expectDeep(storedEvidence.phone, "[REDACTED]")
+      try expectDeep(storedEvidence.email, "[REDACTED]")
+      try expectDeep(storedEvidence.cardNumber, "[REDACTED]")
+
+      const dupEvent = try sendSignedEvent({ provider: "Checkbook", eventId: "evt-cb-early-1", providerRef: settledOp.providerRef, eventType: "check.paid", status: "paid", occurredAt: new Date().toISOString() })
+      try expectDeep(dupEvent.status, 200)
+      try expectDeep(dupEvent.body.duplicate, true)
+      try expectDeep(dupEvent.body.applied, false)
+
+      const outOfOrder = try sendSignedEvent({ provider: "Checkbook", eventId: "evt-cb-late-accepted", providerRef: settledOp.providerRef, eventType: "check.in_process", status: "in_process", occurredAt: new Date().toISOString() })
+      try expectDeep(outOfOrder.status, 200)
+      try expectDeep(outOfOrder.body.applied, false)
+      try expectDeep((outOfOrder.body.operation as Record<string, unknown>).phase, "OpCompleted")
+
+      const wrongScope = try sendSignedEvent({ provider: "Checkbook", eventId: "evt-wrong-scope", providerRef: settledOp.providerRef, eventType: "ride.completed", status: "completed", occurredAt: new Date().toISOString() })
+      try expectDeep(wrongScope.status, 422)
+      try expectDeep(wrongScope.body.error, "provider_event_type_mismatch")
+
+      try expectDeep((try sendSignedEvent({ provider: "Checkbook", eventId: "evt-bad-sig", providerRef: settledOp.providerRef, eventType: "check.paid", status: "paid", occurredAt: new Date().toISOString() }, { badSig: true })).status, 403)
+      try expectDeep((try sendSignedEvent({ provider: "Checkbook", eventId: "evt-stale", providerRef: settledOp.providerRef, eventType: "check.paid", status: "paid", occurredAt: new Date().toISOString() }, { tsOverride: String(Math.floor(Date.now() / 1000) - 600) })).status, 403)
+      try expectDeep((try sendSignedEvent({ provider: "Checkbook", eventId: "evt-unknown", providerRef: "cb-does-not-exist", eventType: "check.paid", status: "paid", occurredAt: new Date().toISOString() })).status, 404)
+
+      try configureUberRides(handler)
+      try prepareAndQuoteRide(handler, "ride-to-accept", "Clinic", { fareCents: 1800, quoteRef: "q-to-1" })
+
+      upstream.controls.failMode = "timeout_after_accept"
+      const timedOut = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-to-accept" } })
+      upstream.controls.failMode = "none"
+      try expectDeep(timedOut.status, 202)
+      try expectDeep(timedOut.body.reconciliationRequired, true)
+      const uncertainOp = timedOut.body.operation as Record<string, unknown>
+      try expectDeep(uncertainOp.phase, "OpUncertain")
+
+      const repeatWhileUncertain = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-to-accept" } })
+      try expectDeep(repeatWhileUncertain.status, 202)
+      try expectDeep(repeatWhileUncertain.body.deduplicated, true)
+
+      const reconciled = try callHandler(handler, { method: "POST", path: operationsPath, body: { action: "reconcile", operationId: uncertainOp.operationId } })
+      try expectDeep(reconciled.status, 200)
+      try expectDeep(reconciled.body.found, true)
+      try expectDeep((reconciled.body.operation as Record<string, unknown>).phase, "OpAccepted")
+
+      try prepareAndQuoteRide(handler, "ride-not-found", "Park", { fareCents: 1500, quoteRef: "q-nf-1" })
+      upstream.controls.failMode = "timeout_not_accepted"
+      const nfTimeout = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-not-found" } })
+      upstream.controls.failMode = "none"
+      try expectDeep(nfTimeout.status, 202)
+      const nfOp = nfTimeout.body.operation as Record<string, unknown>
+      const nfKey = nfOp.idempotencyKey as string
+
+      const humanManualDenied = try callHandler(handler, {
+        method: "POST",
+        path: operationsPath,
+        account: "acc_f_primary",
+        body: { action: "resolveManual", operationId: nfOp.operationId, confirmed: true, providerRef: "forged-ref", evidenceRef: "desk-1" },
+      })
+      try expectDeep(humanManualDenied.status, 403)
+      try expectDeep(humanManualDenied.body.error, "forbidden_actor")
+
+      const readmitted = try callHandler(handler, { method: "POST", path: operationsPath, body: { action: "reconcile", operationId: nfOp.operationId } })
+      try expectDeep(readmitted.status, 200)
+      try expectDeep(readmitted.body.readmitted, true)
+      try expectDeep((readmitted.body.operation as Record<string, unknown>).phase, "OpAdmitted")
+
+      const retried = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-not-found" } })
+      try expectDeep(retried.status, 200)
+      const retriedOp = retried.body.operation as Record<string, unknown>
+      try expectDeep(retriedOp.idempotencyKey, nfKey, "re-dispatch must reuse the exact stable idempotency key")
+      try expectDeep(retriedOp.attempts, 2)
+
+      const manualResolved = try callHandler(handler, {
+        method: "POST",
+        path: operationsPath,
+        account: "acc_f_primary",
+        headers: { "x-grace-system-secret": systemSecret },
+        body: { action: "resolveManual", operationId: retriedOp.operationId, confirmed: true, evidenceRef: "desk-ticket-42" },
+      })
+      try expectDeep(manualResolved.status, 200)
+      try expectDeep((manualResolved.body.operation as Record<string, unknown>).manuallyResolved, true)
+      try expectDeep((manualResolved.body.operation as Record<string, unknown>).phase, "OpConfirmed")
+
+      const opsList = try callHandler(handler, { method: "GET", path: operationsPath })
+      try expectDeep(opsList.status, 200)
+      try expectDeep(Array.isArray(opsList.body.operations) && (opsList.body.operations as unknown[]).length >= 3, true)
+    }),
+  )
+
+  it.live("executes full enclave -> providerAdapter -> emulators -> signed webhook -> enclave settlement end to end", () => effect {
+    const emus = try tryPromise(() => startE2eEmulators(import.meta.dirname))
+    const callbackLoopback = "http://127.0.0.1:19999"
+    const mealMeCalls: Request[] = []
+    let activeHandler: ((req: Request) => Promise<Response>) | undefined
+    const adapter = try startProviderAdapterServer({
+      config: { host: "127.0.0.1", port: 0 },
+      env: {
+        PLAID_API_KEY: "plaid-internal-key",
+        CHECKBOOK_API_KEY: "checkbook-internal-key",
+        GROCERY_API_KEY: "grocery-internal-key",
+        ENCLAVE_ZONE_MODE: "synthetic-pilot",
+        MEALME_API_KEY: "mealme-vendor-e2e-key",
+        UBER_HEALTH_API_KEY: "uber-internal-key",
+        ENCLAVE_ORIGIN: callbackLoopback,
+        ENCLAVE_SYSTEM_SECRET: systemSecret,
+        PLAID_CLIENT_ID: "plaid-cid-e2e",
+        PLAID_SECRET: "plaid-sec-e2e",
+        PLAID_BASE_URL: emus.checkbookPlaidOrigin,
+        PLAID_TOKEN_KEY: "a".repeat(64),
+        CHECKBOOK_PUBLISHABLE_KEY: "cb-pub-e2e",
+        CHECKBOOK_SECRET_KEY: "cb-sec-e2e",
+        CHECKBOOK_BASE_URL: emus.checkbookPlaidOrigin,
+        CHECKBOOK_WEBHOOK_SECRET: "cb-wh-e2e-secret",
+        INSTACART_API_KEY: "ic-key-e2e",
+        INSTACART_BASE_URL: emus.groceryOrigin,
+        UBER_HEALTH_CLIENT_ID: "uber-cid-e2e",
+        UBER_HEALTH_CLIENT_SECRET: "uber-csec-e2e",
+        UBER_HEALTH_BASE_URL: emus.uberHealthOrigin,
+        UBER_AUTH_URL: `${emus.uberHealthOrigin}/oauth/v2/token`,
+      },
+      deps: {
+        fetchImpl: makeEnclaveCallbackFetch(callbackLoopback, () => activeHandler, mealMeCalls),
+      },
+    })
+    try Effect.ensuring(
+      effect {
+        provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+          try seedFulfillmentHousehold()
+          const handler = try buildHandler(makeEnv(adapter.url))
+          activeHandler = handler
+
+          try configureUberRides(handler)
+          try prepareAndQuoteRide(handler, "ride-e2e-1", "Clinic")
+          const liveQuote = try callHandler(handler, {
+            method: "POST",
+            path: ridesPath,
+            body: {
+              action: "requestProviderQuote",
+              id: "ride-e2e-1",
+              provider: "UberHealth",
+              pickup: { latitude: 47.6, longitude: -122.3, address: "100 Main St" },
+              dropoff: { latitude: 47.62, longitude: -122.34, address: "200 Clinic Way" },
+            },
+          })
+          try expectDeep(liveQuote.status, 200)
+          const booked = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-e2e-1" } })
+          try expectDeep(booked.status, 200)
+          const rideOp = booked.body.operation as Record<string, unknown>
+          try expectDeep(rideOp.phase, "OpAccepted")
+          const uberWh = try tryPromise(() =>
+            emus.triggerWebhook(emus.uberHealthOrigin, {
+              targetUrl: `${adapter.url}/webhooks/uber-health`,
+              requestId: rideOp.providerRef,
+              status: "completed",
+              eventId: "uber-e2e-done-1",
+            }),
+          )
+          try expectDeep(uberWh.status, 200)
+
+          try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries" } })).status, 200)
+          try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-e2e-1", kind: "Groceries", channel: "InstacartList", itemCount: 1, totalCents: 1200, totalKnown: true, restricted: false, deliveryNote: "Front" } })).status, 200)
+          const icLink = try callHandler(handler, {
+            method: "POST",
+            path: "/api/product/enclave/concierge/grocery",
+            body: { action: "createShoppingListLink", id: "g-e2e-1", title: "Milk run", items: [{ name: "Milk", quantity: 1 }] },
+          })
+          try expectDeep(icLink.status, 200)
+          try expectDeep((icLink.body.handoff as Record<string, unknown>).stopAtLink, true)
+
+          const pilotHealth = try callHandler(handler, { method: "GET", path: "/api/product/enclave/health" })
+          try expectDeep((pilotHealth.body.availability as { routes: string[] }).routes.includes(groceryPilotPath), true)
+          const pilot = { method: "POST", path: groceryPilotPath } as const
+          const stores = try callHandler(handler, { ...pilot, body: { action: "search" } })
+          try expectDeep(stores.status, 200)
+          try expectDeep(stores.body, { stores: [{ id: "market-nyc", name: "Market NYC", address: "100 Fifth Avenue" }] })
+          const menu = try callHandler(handler, { ...pilot, body: { action: "menu", storeId: "market-nyc" } })
+          try expectDeep(menu.status, 200)
+          const items = menu.body.items as unknown[]
+          try expectDeep(items.length, 3_201)
+          try expectDeep(items.at(-1), { id: "nyc-milk", name: "Milk", priceCents: 399 })
+          const deliveryQuote = try callHandler(handler, { ...pilot, body: { action: "quote", storeId: "market-nyc", items: [{ id: "nyc-milk", quantity: 2 }] } })
+          try expectDeep(deliveryQuote.status, 200)
+          try expectDeep(deliveryQuote.body, { quote: {
+            subtotalCents: 798, taxCents: 60, deliveryFeeCents: 399, serviceFeeCents: 99,
+            tipCents: 0, totalCents: 1356, currency: "usd", expiresAt: "2099-01-01T00:00:00Z",
+          } })
+          try expectDeep(mealMeCalls.map((request) => [request.method, new URL(request.url).pathname]), [
+            ["GET", "/api/v2/restaurants/search"],
+            ["GET", "/api/v2/restaurants/market-nyc/menu"],
+            ["POST", "/api/v2/orders/quote"],
+          ])
+          const quoteRequest = mealMeCalls[2]
+          if (quoteRequest === undefined) return try Effect.die("Missing MealMe quote request")
+          const quoteBody: unknown = try promise(() => quoteRequest.json())
+          try expectDeep(quoteBody, {
+            externalCustomerId: "grace-nyc-grocery-pilot",
+            restaurantId: "market-nyc",
+            fulfillmentType: "delivery",
+            recipient: { name: "Grace Pilot Test", phone: "+12125550100", email: "grace-pilot@example.com" },
+            deliveryAddress: { line1: "476 5th Ave", city: "New York", state: "NY", postalCode: "10018" },
+            tipCents: 0,
+            items: [{ id: "nyc-milk", quantity: 2 }],
+          })
+
+          const plaidLink = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "createPlaidLinkToken" } })
+          try expectDeep(plaidLink.status, 200)
+          const plaidEx = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "exchangePlaidPublicToken", publicToken: "public-sandbox-e2e" } })
+          try expectDeep(plaidEx.status, 200)
+          const itemRef = (plaidEx.body.result as Record<string, unknown>).itemRef as string
+          const plaidSync = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "syncPlaidTransactions", itemRef } })
+          try expectDeep(plaidSync.status, 200)
+
+          try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, account: "acc_f_primary", body: { action: "configureBillPolicy", autoLimitCents: 20000, askEveryTime: false, carePlan: "Independent" } })).status, 200)
+          try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "evaluateBill", payeeRef: "power-co", amountCents: 4500, rollingAvgCents: 4500, payeeVerified: true, portalSupported: false, preferDigitalCheck: true, fundingTokenRef: "tok-e2e" } })).status, 200)
+          try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, account: "acc_f_primary", body: { action: "caregiverCoSignBill" } })).status, 200)
+          const paid = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "dispatchPayment" } })
+          try expectDeep(paid.status, 200)
+          const billOp = paid.body.operation as Record<string, unknown>
+          const cbWh = try tryPromise(() =>
+            emus.triggerWebhook(emus.checkbookPlaidOrigin, {
+              targetUrl: `${adapter.url}/webhooks/checkbook`,
+              checkId: billOp.providerRef,
+              status: "PAID",
+            }),
+          )
+          try expectDeep(cbWh.status, 200)
+
+          const listed = try callHandler(handler, { method: "GET", path: operationsPath })
+          try expectDeep(listed.status, 200)
+          const ops = listed.body.operations as Record<string, unknown>[]
+          const settledRide = ops.find((o) => o.operationId === rideOp.operationId)
+          const settledBill = ops.find((o) => o.operationId === billOp.operationId)
+          try expectDeep(settledRide?.phase, "OpCompleted")
+          try expectDeep(settledBill?.phase, "OpCompleted")
+        }
+      },
+      Effect.promise(async () => {
+        await adapter.close()
+        await emus.close()
+      }),
+    )
+  })
+})

@@ -17,6 +17,7 @@ import {
   nextBenefitsQuestion,
   personOf,
 } from "@repo/shared"
+import { benefitsActionAvailable } from "../gen/cloud__enclave.effect.vibe"
 import {
   benefitsEnclaveSender,
   benefitsSender,
@@ -67,9 +68,14 @@ import {
 } from "./enclaveStore.vibe"
 
 const SELF_PAIRING_ACTIONS: ReadonlySet<string> = new Set([
+  "joinCircle",
   "removeThisPhone",
   "photoStored",
+  "skipPhoto",
   "notificationsAnswered",
+  "skipNotifications",
+  "askAgain",
+  "cancelPairing",
 ])
 const OWNER_AND_PRIMARY_ONLY_AREAS: ReadonlySet<CompanionSyncArea> = new Set(["pairing"])
 const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
@@ -388,7 +394,7 @@ export effect function handleCallingPost(
   })
 }
 
-export effect function handleBenefitsGet(db: EnclaveDbClient, account: string) {
+export effect function handleBenefitsGet(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     const actor = resolveBenefitsActor(caller.actorRole)
     const circle = try loadCareCircleState(tx, caller.householdId)
@@ -406,6 +412,7 @@ export effect function handleBenefitsGet(db: EnclaveDbClient, account: string) {
     const activeCases = state.cases.filter((item) => item.phase !== "Withdrawn").length
     return enclaveJson(200, {
       connected: true,
+      syntheticPilot: env.ENCLAVE_ZONE_MODE === "synthetic-pilot",
       activeCases,
       householdId: caller.householdId,
       glance: benefitsGlance(state),
@@ -415,7 +422,7 @@ export effect function handleBenefitsGet(db: EnclaveDbClient, account: string) {
   })
 }
 
-export effect function handleBenefitsPost(request: Request, db: EnclaveDbClient, account: string) {
+export effect function handleBenefitsPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeBenefitsBody)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const actor = benefitsSender(caller)
@@ -432,6 +439,12 @@ export effect function handleBenefitsPost(request: Request, db: EnclaveDbClient,
     if (actor === undefined || !canManage || (enclaveOnlyAction && !isAdmin)) {
       return try auditedDeny(tx, caller.householdId, "Phi", `benefits.${body.action}.role_denied`, "AuditEnclaveService", 403, {
         error: "benefits_access_denied",
+        action: body.action,
+      })
+    }
+    if (!benefitsActionAvailable(env.ENCLAVE_ZONE_MODE === "synthetic-pilot", body.action)) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `benefits.${body.action}.pilot_denied`, "AuditEnclaveService", 403, {
+        error: "benefits_pilot_action_unavailable",
         action: body.action,
       })
     }
@@ -560,6 +573,9 @@ effect function handleInviteLookup(code: string, db: EnclaveDbClient) {
   if (invite === undefined) {
     return enclaveJson(404, { error: "invite_not_found" })
   }
+  if ("expired" in invite) {
+    return enclaveJson(410, { error: "invite_expired", status: "expired" })
+  }
   return enclaveJson(200, {
     code,
     invitedBy: invite.invitedBy,
@@ -588,7 +604,15 @@ effect function persistCompanionSyncPayload(
         "PrimaryCaregiver",
       )
     }
-    const saved = try persistCompanionSync(tx, caller.householdId, area, body.data, body.expectedRevision)
+    const storedData =
+      area === "pairing" &&
+      body.action !== undefined &&
+      body.action !== "" &&
+      body.action !== "save" &&
+      typeof body.data.action !== "string"
+        ? { ...body.data, action: body.action }
+        : body.data
+    const saved = try persistCompanionSync(tx, caller.householdId, area, storedData, body.expectedRevision)
     if (saved.conflict) {
       return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.revision_conflict`, "AuditEnclaveService", 409, {
         error: "companion_sync_conflict",

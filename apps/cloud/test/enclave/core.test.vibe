@@ -9,7 +9,7 @@ import { auditEnclaveService } from "../../src/callers.auth.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
 import { jsonResponse } from "../../src/enclaveRequest.ts"
 import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
-import { MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../../src/enclaveSchemas.ts"
+import { EnclaveServerEnvSchema, MAX_ENCLAVE_BODY_BYTES, isKmsKeyBoundToHousehold } from "../../src/enclaveSchemas.ts"
 import { type EnclaveFetchOptions, enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
 import { loadAuditRecords, persistedAuditLogLayer } from "../../src/enclaveStore.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
@@ -522,6 +522,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0207_grace_pass6_enclave.sql",
         "0208_drop_legacy_break_glass.sql",
         "0208_grace_pass7_hardening.sql",
+        "0209_grace_provider_operations.sql",
       ])
       try expectDeep(appliedSecond, [])
 
@@ -655,7 +656,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 10)
+      try expectDeep(applied.length, 11)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -749,7 +750,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 10)
+      try expectDeep(upgraded.length, 11)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -773,7 +774,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_grace_provider_operations.sql"])
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")
@@ -809,6 +810,71 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
 })
 
 describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2 scrubbing, and crypto-shred (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event")`, () => {
+  // spec/cloud/index.md, "Story: Reach the synthetic pilot enclave through the cloud gateway"
+  it.effect("keeps pilot journeys on their own database and outside protected routes", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      try setupEnclaveDatabase()
+      try seedHousehold("hh_alpha", "acc_alpha", "SeniorOwner")
+      const env: EnclaveEnv = {
+        ...defaultEnclaveEnv, ENCLAVE_ZONE_MODE: "synthetic-pilot", ZONE1_BAA_EXECUTED: "false",
+      }
+      const pilotDb = "postgres://grace_app:fixture@database.example.test/grace_pilot"
+      const valid = Schema.is(EnclaveServerEnvSchema)
+      try expectDeep(valid({ ...env, DATABASE_URL: pilotDb }), true)
+      try expectDeep(valid({ ...env, DATABASE_URL: pilotDb.replace("grace_pilot", "grace_production") }), false)
+      try expectDeep(valid({ ...env, DATABASE_URL: pilotDb, ZONE1_BAA_EXECUTED: "true" }), false)
+      try expectDeep(valid({ ...env, DATABASE_URL: pilotDb, TELNYX_BAA_EXECUTED: "true" }), false)
+
+      const live = try callEnclave("GET", "/health", undefined, { env, unauthenticated: true })
+      try expectDeep([live.status, live.body.zone], [200, "synthetic-pilot"])
+      const headers = { "cf-ray": "8a1b2c3d-IAD", "cf-connecting-ip": "192.0.2.1" }
+      const admitted = try callEnclave("GET", "/api/product/enclave/health", undefined, { env, headers })
+      try expectDeep([admitted.status, admitted.body.enclaveHostZone, admitted.body.rlsEnforced], [200, "synthetic-pilot", true])
+      const unrelated = try callEnclave("GET", "/api/product/enclave/health", undefined, { env, headers, account: "acc_beta" })
+      try expectDeep([unrelated.status, unrelated.body.reason], [403, "care_circle_membership_required"])
+      const missingSession = try callEnclave("GET", "/api/product/enclave/concierge/grocery", undefined, { env, headers, unauthenticated: true })
+      try expectDeep(missingSession.status, 401)
+      const benefits = "/api/product/enclave/benefits"
+      const availability = admitted.body.availability as { benefitsDrafts: boolean; routes: readonly string[] }
+      try expectDeep([availability.benefitsDrafts, availability.routes.includes(benefits)], [true, false])
+      const noBenefitsSession = try callEnclave("GET", benefits, undefined, { env, headers, unauthenticated: true })
+      const unrelatedBenefits = try callEnclave("GET", benefits, undefined, { env, headers, account: "acc_beta" })
+      try expectDeep([noBenefitsSession.status, unrelatedBenefits.status], [401, 403])
+
+      for (const [key, value] of [
+        ["MedicareA", { tag: "YesNo", yes: true }],
+        ["HouseholdSize", { tag: "Count", n: 1 }],
+        ["MonthlyIncome", { tag: "Amount", lo: 100000, hi: 120000 }],
+      ] as const) {
+        const answered = try callEnclave("POST", benefits, { action: "setFact", key, value }, { env, headers })
+        try expectDeep(answered.status, 200)
+      }
+      const caseId = "practice-extra-help"
+      const prepared = try callEnclave("POST", benefits, { action: "prepareCase", caseId, programId: "extraHelp" }, { env, headers })
+      try expectDeep([prepared.status, prepared.body.activeCases], [200, 1])
+      for (const body of [
+        { action: "openAgencySite", caseId },
+        { action: "recordTap", caseId },
+        { action: "recordEvidence", caseId, evidence: "ConfirmationPage" },
+      ]) {
+        const blocked = try callEnclave("POST", benefits, body, { env, headers })
+        try expectDeep([blocked.status, blocked.body.error], [403, "benefits_pilot_action_unavailable"])
+      }
+      const fetched = try callEnclave("GET", benefits, undefined, { env, headers })
+      const cases = (fetched.body.state as { cases: readonly { caseId: string; phase: string }[] }).cases
+      try expectDeep([fetched.status, fetched.body.syntheticPilot, fetched.body.activeCases, cases[0]?.caseId, cases[0]?.phase], [200, true, 1, caseId, "Ready"])
+
+      try seedHousehold("hh_beta", "acc_beta", "SeniorOwner")
+      const isolated = try callEnclave("GET", benefits, undefined, { env, headers, account: "acc_beta" })
+      try expectDeep([isolated.status, isolated.body.householdId, isolated.body.activeCases], [200, "hh_beta", 0])
+      const withdrawn = try callEnclave("POST", benefits, { action: "withdrawCase", caseId }, { env, headers })
+      try expectDeep([withdrawn.status, withdrawn.body.activeCases], [200, 0])
+      for (const path of ["documents", "vault/envelopes", "wellness", "concierge/medications", "privacy/shred", "phi/route", "zone2/dispatch"]) {
+        const blocked = try callEnclave("POST", `/api/product/enclave/${path}`, {}, { env, headers })
+        try expectDeep([blocked.status, blocked.body.error], [404, "pilot_route_unavailable"])
+      }
+    }
+  })
   it.effect("enforces Zone-1 ALB auth/CORS/413, BAA routing, Zone-2 PHI redaction, SHA-256 Merkle chains, and complete H-DEK crypto-shredding under grace_app", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
@@ -1290,6 +1356,19 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
         lease: try status(leaseToken),
       }
       try expectDeep(heldByTablet, { eliza: 200, key: [401, 401], lease: 401 })
+
+      const pilotEnv: EnclaveEnv = { ...defaultEnclaveEnv, ENCLAVE_ZONE_MODE: "synthetic-pilot", ZONE1_BAA_EXECUTED: "false" }
+      const pilotHealth = effect (token: string) => {
+        const { status, body } = try callEnclave("GET", "/api/product/enclave/health", undefined, { env: pilotEnv, token })
+        return [status, body.householdId ?? body.reason ?? body.error]
+      }
+      try expectDeep(try pilotHealth(deviceKey), [200, "hh_beta"])
+      try expectDeep(try pilotHealth(leaseToken), [401, "authentication_required"])
+      const unrelatedDeviceKey = `eliza_mobile_${"e".repeat(64)}`
+      try promise(() => eliza.deviceKey("acc_alpha", unrelatedDeviceKey))
+      try expectDeep(try pilotHealth(unrelatedDeviceKey), [403, "care_circle_membership_required"])
+      try expectDeep(try promise(() => eliza.revokeDevice(deviceKey)), 204)
+      try expectDeep(try pilotHealth(deviceKey), [401, "authentication_required"])
 
       const outage = effect () => {
         const known = { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ success: true, data: { id: "acc_beta", organization_id: "hh_beta" } }) }

@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Join Margaret's circle"
+// spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions"
 import {
   Alert,
   Button,
@@ -11,7 +11,7 @@ import {
   Panel,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { Bell, Camera, CheckCircle2, Phone } from "lucide-react";
+import { Bell, Camera, CheckCircle2, Mail, Phone } from "lucide-react";
 import { useState } from "react";
 import {
   canAskAgain,
@@ -20,7 +20,12 @@ import {
   type CompanionPairing,
 } from "../../gen/companion.ts";
 import { hashPhotoFile } from "../companionTypes.ts";
-import { useAboutHerState, useActionFeedback, usePairingSelector } from "../useCompanion.ts";
+import {
+  useAboutHerState,
+  useActionFeedback,
+  useIdentitySession,
+  usePairingSelector,
+} from "../useCompanion.ts";
 
 const selectPairing = (pairing: CompanionPairing) => pairing;
 
@@ -207,6 +212,114 @@ function PairingPairedStep({
   );
 }
 
+function PairingSignInCard({
+  busy,
+  run,
+}: {
+  readonly busy: boolean;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  const identity = useIdentitySession();
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+
+  if (identity.auth.tag === "IdentitySignedIn") {
+    return (
+      <Panel variant="tinted" className="flex items-center justify-between gap-2 rounded-tile px-4 py-3">
+        <span className="text-detail font-semibold text-foreground">
+          Signed in{identity.email ? ` as ${identity.email}` : ""}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-10 rounded-full"
+          onClick={() => void run((shell) => shell.signOutAccount())}
+        >
+          Sign out
+        </Button>
+      </Panel>
+    );
+  }
+
+  return (
+    <Panel variant="tinted" className="flex flex-col gap-3 rounded-tile px-4 py-3">
+      <p className="m-0 text-detail font-semibold text-foreground">Sign in with your Grace account before joining</p>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="pairing-signin-email">Email address</Label>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            id="pairing-signin-email"
+            type="email"
+            placeholder="susan@example.com"
+            value={email}
+            onChange={(event) => setEmail(event.currentTarget.value)}
+            className="h-12 flex-1 text-detail"
+          />
+          <Button
+            variant="outline"
+            size="md"
+            disabled={busy || email.trim() === ""}
+            className="min-h-12 rounded-full"
+            onClick={() =>
+              void run((shell) => shell.sendSignInEmailCode(email)).then((exit) => {
+                if (Exit.isSuccess(exit)) setCodeSent(true);
+              })
+            }
+          >
+            <Mail aria-hidden size={16} />
+            Send code
+          </Button>
+        </div>
+      </div>
+      {codeSent ? (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="pairing-signin-code">6-digit code</Label>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              id="pairing-signin-code"
+              inputMode="numeric"
+              placeholder="123456"
+              value={code}
+              onChange={(event) => setCode(event.currentTarget.value)}
+              className="h-12 flex-1 text-detail"
+            />
+            <Button
+              variant="prominent"
+              size="md"
+              loading={busy}
+              disabled={busy || code.trim() === ""}
+              className="min-h-12 rounded-full text-control font-bold"
+              onClick={() =>
+                void run((shell) => shell.verifySignInEmailCode(email, code)).then((exit) => {
+                  if (Exit.isSuccess(exit)) {
+                    setCode("");
+                    setCodeSent(false);
+                  }
+                })
+              }
+            >
+              Verify code
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {identity.providers.google ? (
+        <Button
+          variant="outline"
+          size="md"
+          disabled={busy}
+          className="min-h-12 self-start rounded-full"
+          onClick={() => void run((shell) => shell.signInWithGoogle())}
+        >
+          Continue with Google
+        </Button>
+      ) : null}
+    </Panel>
+  );
+}
+
 export function PairingFlow({
   open,
   onOpenChange,
@@ -260,6 +373,7 @@ export function PairingFlow({
 
         {pairing.stage === "Unpaired" ? (
           <div className="flex flex-col gap-3">
+            <PairingSignInCard busy={busy} run={run} />
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="pairing-invite-code">Invite code</Label>
               <Input
@@ -287,6 +401,7 @@ export function PairingFlow({
 
         {pairing.stage === "InviteOpened" ? (
           <div className="flex flex-col gap-3">
+            <PairingSignInCard busy={busy} run={run} />
             <p className="m-0 text-detail text-muted-foreground">{pairing.firstName} says yes on her tablet</p>
             <Panel variant="tinted" className="flex flex-col gap-2 rounded-tile px-4 py-3">
               {grants.map((line) => (

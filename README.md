@@ -123,6 +123,140 @@ upgrade. Restart any tablet pairing that was still in progress. If the new
 Worker has accepted writes, preserve them and reconcile any provider effects
 before recovering.
 
+## Synthetic pilot on Railway
+
+The [develop-next implementation plan](docs/implementation-acceptance.md#develop-next-implementation-plan)
+tracks the remaining code, dependencies, credential sessions and device
+acceptance for each service.
+
+The pilot uses the same enclave API and migrations with a dedicated
+`grace_pilot` PostgreSQL database and the `synthetic-pilot` server profile.
+Use fictional household data with invited testers and accounts controlled
+for testing. Keep private health information, real medication records, personal
+mailboxes and payment details out of the pilot. Production credentials and
+pilot databases belong in separate environments.
+
+1. Run `pnpm all @grace/cloud#build` and
+   `pnpm --filter @grace/cloud test test/enclave` against disposable local data.
+   The `enclave-image` PR workflow also migrates real PostgreSQL, runs the
+   enclave suite and emits a verified `grace-railway-pilot-<sha>` bundle.
+   Use `pnpm cli emulate serve --web-origin http://localhost:5173` to rehearse
+   provider journeys with the local emulators.
+2. When physical devices or callbacks need a reachable service, create a
+   separate Railway pilot environment with private PostgreSQL and a service
+   for the verified bundle. Use the unpacked bundle as the Railway source
+   directory. Set `WEB_ORIGIN` and `PUBLIC_API_ORIGIN` to Grace's staging
+   web and identity API origins, plus `COMPANION_ORIGIN` for a separate
+   Companion web host if needed. Set `DATABASE_URL` to the private
+   `grace_pilot` connection as `grace_app`. Keep the protected-service BAA
+   flags unset or false. Railway supplies `PORT` and external HTTPS.
+3. Deploy the same bundle to a private migration service with the Custom
+   Config File Path `/railway.migrate.toml` and the same `DATABASE_URL`. This
+   service runs `node enclaveMigrate.js` once. For a CLI-only upload, use a
+   separate copy of the bundle with `CMD ["node", "enclaveMigrate.js"]` in
+   its Dockerfile so Railway selects the one-shot entry point. Set `RDS_HOST`, `RDS_PORT`,
+   `RDS_DATABASE=grace_pilot`, `RDS_SSLMODE`, `MIGRATOR_USERNAME` and
+   `MIGRATOR_PASSWORD` there. The `RDS_` names are the migrator's existing
+   inputs and accept the Railway database host. Select the TLS mode appropriate
+   to the database endpoint. A synthetic deployment can use
+   `RDS_SSLMODE=disable` over Railway's encrypted private network. Keep owner
+   credentials out of the running API. Use the included
+   `provision-household.sql` as a privileged operator on that private database
+   with `psql` variables `household_id` and `senior_account_id`. Get the
+   account ID from the tester's Grace staging account. Add the caregiver via
+   the app invitation flow.
+4. Give the API a Railway HTTPS domain when needed. Check that `/health`
+   returns `zoneMode: synthetic-pilot`, a signed-in owner can reach their
+   household, and an unrelated account is denied. Build the staging tablet
+   with `GRACE_ENCLAVE_ORIGIN` and Companion with `VITE_ENCLAVE_API_ORIGIN`
+   pointing to that domain. Verify fresh sign-in and pairing on both devices
+   before inviting customers. Never bundle a session token as a Vite variable.
+5. Enable one provider sandbox at a time. Record the verified provider
+   reference, resulting Grace state and audit entry. Check that a decline or
+   repeat request cannot cause a second transaction. Instacart development
+   links can lead to actual Marketplace checkout, so stop at the link handoff
+   unless the merchant supplies a checkout sandbox.
+
+Keep provider credentials on the service that consumes them. GitHub Actions
+secret names establish availability to a workflow. Their values cannot be
+read back or transferred into another service later. Use an environment-scoped
+`RAILWAY_TOKEN` only if automating Railway deployments through Actions.
+
+| Where | Setup and verification |
+| --- | --- |
+| Cloudflare staging Worker | Preserve the existing Google sign-in, email, lease and signing bindings. Verify `CEREBRAS_API_KEY`, `CARTESIA_API_KEY`, `INFERENCE_CACHE_REST_URL` and `INFERENCE_CACHE_REST_TOKEN`. The Worker needs a staging Google profile and `GOOGLE_CONNECT_TOKEN_KEY` for Gmail/Calendar, and a sandbox Stripe profile plus `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` for billing. |
+| Railway pilot enclave | Configure the identity and database values above. Keep `ENCLAVE_SYSTEM_SECRET` server-side when enabling trusted callback adapters. `GOOGLE_PLACES_API_URL` and `GOOGLE_PLACES_API_KEY` enable live Places lookup. Public RxNav and openFDA can be checked with synthetic inputs, with optional `OPENFDA_API_KEY` for quota. |
+| Provider sandboxes and adapters | Obtain Instacart developer access, Uber Health sandbox OAuth and optionally Lyft Concierge API access, Checkbook Sandbox and Plaid Sandbox. Put direct provider credentials in their adapter services. The enclave's `GROCERY_API_*`, `UBER_HEALTH_API_*`, `LYFT_HEALTHCARE_API_*`, `CHECKBOOK_API_*` and `PLAID_API_*` refer to Grace adapter contracts. Real cart/checkout, quote/dispatch/cancel, account linking, and signed status callbacks require their corresponding adapter work. |
+| Device push, calling and other services | Verify native enrollment and push token registration first. Exercise signing, refresh, and receiving on a test phone before enabling APNs/FCM. LiveKit room grants require compatible app signaling. Carrier callbacks need a verified provider adapter. Keep medical refills and the protected health data path outside this pilot. |
+
+### Create the provider sandbox credentials
+
+Start Stripe, Plaid and Checkbook while applying for Instacart and Uber Health
+access. Use company-owned accounts. Save newly generated secrets in the team's
+vault until the destination service exists. Keep deploy credentials, provider
+credentials and webhook signing secrets separate.
+
+1. **Stripe subscriptions.** Create a `Grace Pilot` Stripe sandbox and get the
+   test publishable and secret keys from API keys. Create a recurring test
+   Grace Plus product and monthly price. Record the `pk_test_`, `prod_` and
+   `price_` values for the staging billing profile. Store the test server key
+   as `STRIPE_SECRET_KEY` on the Cloudflare staging Worker. In the sandbox
+   Workbench, add an event destination at
+   `https://api-staging.graceforseniors.com/api/v1/billing/webhook` and store
+   its endpoint signing secret as `STRIPE_WEBHOOK_SECRET` on the same Worker.
+   Subscribe to `checkout.session.completed`, `checkout.session.expired`,
+   `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `charge.refunded`,
+   `charge.dispute.funds_withdrawn` and `charge.dispute.funds_reinstated`.
+   Once staging billing is enabled, verify test checkout, entitlement update,
+   duplicate delivery and cancellation. [Stripe sandbox setup](https://docs.stripe.com/sandboxes)
+   · [Stripe webhook setup](https://docs.stripe.com/webhooks)
+2. **Plaid bank data.** In the Plaid Dashboard's API Keys section, get the
+   client ID and Sandbox secret. Hand those to the Railway bank adapter, with
+   `https://sandbox.plaid.com` as the Plaid host. Use Plaid Link with a test
+   institution, exchange the public token server-side, then run Transactions
+   Sync and verify Grace's spending baseline. Never use a real bank account.
+   [Plaid quickstart](https://plaid.com/docs/quickstart/)
+   · [Plaid Sandbox](https://plaid.com/docs/sandbox/)
+3. **Checkbook bill pay.** In the Checkbook dashboard, use Settings → Developer
+   to switch to Sandbox and select Create key in the API keys card. Save both
+   the publishable and secret keys for the Railway bill-pay adapter, which
+   calls `https://api.sandbox.checkbook.io`. Register the adapter's webhook
+   when it exists and save that endpoint's signing secret there too. Use the
+   sandbox's bank and payee fixtures. Test a simulated digital check, a status
+   webhook and a retry with the same request ID.
+   [Checkbook Sandbox](https://docs.checkbook.io/docs/concepts/environments/)
+   · [Checkbook keys](https://docs.checkbook.io/docs/api/authentication/)
+4. **Instacart groceries.** Apply for the Instacart Developer Platform. In its
+   Developer Dashboard, use API Keys → Create New API Key, choose Development
+   and save the key for the Railway grocery adapter. That adapter calls
+   `https://connect.dev.instacart.tools` and sends shoppers a generated link.
+   Check that the fictional list appears on Instacart. Stop before placing an
+   order unless Instacart provides a checkout sandbox.
+   [Instacart access](https://docs.instacart.com/developer_platform_api/get_started/overview/)
+   · [Instacart keys](https://docs.instacart.com/developer_platform_api/get_started/api-keys/)
+5. **Uber Health rides.** Request a Grace developer application with Uber
+   Health sandbox access. Save the approved application's Client ID and Client
+   Secret for the Railway ride adapter. Exchange them for application tokens
+   with `health.sandbox` and send requests to
+   `https://sandbox-api.uber.com/v1/health/`. Create a sandbox run with sample
+   coordinates, get a quote, book and cancel a simulated trip, and reconcile
+   the provider's status. No production credentials or real passengers.
+   [Uber Health access](https://www.uberhealth.com/us/en/faq/)
+   · [Uber authentication](https://developer.uber.com/docs/health/guides/authentication)
+   · [Uber ride sandbox](https://developer.uber.com/docs/health/guides/sandbox)
+
+For the NYC MealMe pilot, set `MEALME_API_KEY` on `grace-pilot-adapters` in
+Railway's `pilot` environment. The enclave reaches that adapter with its existing
+`GROCERY_API_URL` and shared `GROCERY_API_KEY`. In the signed-in Grace staging app,
+open Delivery, search for a store, add groceries to a basket, and request a quote.
+The adapter uses the public Midtown New York Public Library address and fictional
+contact details. The pilot exposes store search, menus, and delivery quote review.
+[MealMe API reference](https://platform.mealme.ai/openapi-v2.json)
+
+The existing enclave `*_API_URL` and `*_API_KEY` settings hold the adapter
+address and internal credential. Store each vendor credential on its adapter.
+
 The reference documentation for Vibestack follows.
 
 <div align="center">

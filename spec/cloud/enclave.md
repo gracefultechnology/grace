@@ -1,31 +1,48 @@
 # Zone-1 HIPAA Enclave HTTP surface
 
-The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 59 HTTP routes:
+The enclave server (`apps/cloud`) declares 63 HTTP routes:
 one unauthenticated liveness probe (`GET /health`), one invite-code-scoped
 pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), one
 shared-secret carrier inbound webhook
-(`POST /api/product/enclave/concierge/voice/carrier`), and 56
-session-authenticated household PHI, compliance, care-circle, calling,
+(`POST /api/product/enclave/concierge/voice/carrier`), one signed provider
+adapter event intake (`POST /api/product/enclave/concierge/provider-events`),
+and 58 session-authenticated household PHI, compliance, care-circle, calling,
 benefits, document, vault, reminders, wellness, device-hardening,
-concierge, and companion sync routes. Every route is
+concierge, provider operation, and companion sync routes, plus an authenticated
+synthetic grocery lookup. Every route is
 declared once as an `EnclaveEndpoint` instance checked at generation time for
 Zone-1 BAA posture, distinct `(method, path)`, anonymous-access restriction,
 and sender admission. Every enclave credential stays secret behind a named
 `*.egress.vibe` module.
 
+The synthetic pilot runs separately with the `grace_pilot` database and both
+BAA flags false. It serves liveness, authenticated household access and
+audit reads, household invitations and service preferences, synthetic
+ride, grocery, bill and home-service journeys, their provider operations and
+signed provider adapter events. Pilot clients enter fictional
+records. Only approved development and sandbox services are configured.
+Health and medication records, document uploads, vault, carrier and
+protected compliance endpoints are excluded. Only in this mode, a tablet may
+send its active Eliza device key in the Authorization bearer header. The
+enclave checks the key with Eliza on every request and uses the same household
+membership and invitation rules as it does for a sign-in session. Cookies
+still carry only sign-in sessions, and device leases are refused in all modes.
+
 ## Domain
 
 ### Enclave HTTP actors and mutation counters
 
-Mutating enclave requests arrive either from an authenticated household member
-holding a verified Grace session token (`SignedInSession`) or from the executed-BAA
+Mutating enclave requests arrive from an authenticated household member
+holding a verified Grace session token (`SignedInSession`), from the executed-BAA
 telephony carrier delivering a shared-secret inbound voice webhook
-(`CarrierWebhook`). Read-only routes serve liveness, enclave health, audit
+(`CarrierWebhook`), or from Grace's private provider adapter service delivering
+a provider event signed with the enclave system secret over the method, path,
+timestamp and raw body (`ProviderAdapter`). Read-only routes serve liveness, enclave health, audit
 chain reads, household domain snapshots, concierge vertical reads, and
 companion sync reads.
 
 ```quint
-type EnclaveHttpActor = SignedInSession | CarrierWebhook
+type EnclaveHttpActor = SignedInSession | CarrierWebhook | ProviderAdapter
 type EnclaveGateway = {
   auditWrites: int,
   phiAdmissions: int,
@@ -35,6 +52,7 @@ type EnclaveGateway = {
   conciergeMutations: int,
   companionSyncs: int,
   carrierWebhooks: int,
+  providerEvents: int,
 }
 pure val initial: EnclaveGateway = {
   auditWrites: 0,
@@ -45,6 +63,7 @@ pure val initial: EnclaveGateway = {
   conciergeMutations: 0,
   companionSyncs: 0,
   carrierWebhooks: 0,
+  providerEvents: 0,
 }
 ```
 
@@ -59,7 +78,8 @@ pure def alwaysEnclaveCountersNonNegative(e: EnclaveGateway): bool =
   e.householdMutations >= 0 and
   e.conciergeMutations >= 0 and
   e.companionSyncs >= 0 and
-  e.carrierWebhooks >= 0
+  e.carrierWebhooks >= 0 and
+  e.providerEvents >= 0
 ```
 
 ## Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission
@@ -252,6 +272,12 @@ pure def canMutateComplianceB2b(e: EnclaveGateway, by: EnclaveHttpActor): bool =
 
 pure def mutateComplianceB2b(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
   { ...e, householdMutations: e.householdMutations + 1 }
+
+pure def canMutateConciergeOperations(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def mutateConciergeOperations(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, conciergeMutations: e.conciergeMutations + 1 }
 ```
 
 ### Carrier voice webhooks require the carrier webhook sender
@@ -264,6 +290,31 @@ pure def deliverCarrierVoiceWebhook(e: EnclaveGateway, by: EnclaveHttpActor): En
   { ...e, carrierWebhooks: e.carrierWebhooks + 1 }
 ```
 
+### Provider adapter events require the signed provider adapter sender
+
+The provider adapter verifies each vendor's signature over the vendor's raw
+payload on its own public webhook, then forwards a normalized event. The
+enclave admits it only with a fresh HMAC of the enclave system secret over the
+request method, path, timestamp and SHA-256 of the raw body, resolves the
+household from the stored provider operation that the event names, records the
+event once in a durable inbox, and applies it through the same provider
+operation transitions as a status poll.
+
+```quint
+pure def canDeliverProviderEvent(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == ProviderAdapter
+
+pure def deliverProviderEvent(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, providerEvents: e.providerEvents + 1 }
+
+pure val providerEventMaxSkewSeconds: int = 300
+
+pure def providerEventSignatureFresh(nowSeconds: int, timestampSeconds: int): bool =
+  timestampSeconds > 0 and
+  nowSeconds - timestampSeconds <= providerEventMaxSkewSeconds and
+  timestampSeconds - nowSeconds <= providerEventMaxSkewSeconds
+```
+
 ### Sensitive enclave counters only advance on their dedicated route transitions
 
 ```quint
@@ -272,7 +323,8 @@ pure def stepSensitiveCountersOnlyAdvanceOnTheirRoute(before: EnclaveGateway, vi
   (after.phiAdmissions > before.phiAdmissions implies via == "admitPhiRoute") and
   (after.zoneTwoDispatches > before.zoneTwoDispatches implies via == "dispatchZoneTwo") and
   (after.shredExecutions > before.shredExecutions implies via == "shredHousehold") and
-  (after.carrierWebhooks > before.carrierWebhooks implies via == "deliverCarrierVoiceWebhook")
+  (after.carrierWebhooks > before.carrierWebhooks implies via == "deliverCarrierVoiceWebhook") and
+  (after.providerEvents > before.providerEvents implies via == "deliverProviderEvent")
 ```
 
 ### Core compliance, household, concierge, companion, and carrier webhook routes are all reachable
@@ -286,6 +338,9 @@ pure def sometimesZoneTwoAndShredUsed(e: EnclaveGateway): bool =
 
 pure def sometimesCarrierWebhookDelivered(e: EnclaveGateway): bool =
   e.carrierWebhooks > 0
+
+pure def sometimesProviderEventDelivered(e: EnclaveGateway): bool =
+  e.providerEvents > 0
 
 pure def sometimesDomainRoutesUsed(e: EnclaveGateway): bool =
   e.householdMutations > 0 and e.conciergeMutations > 0 and e.companionSyncs > 0
@@ -422,6 +477,10 @@ pure val conciergeGroceryPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/concierge/grocery", does: "mutateConciergeGrocery", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
+pure val conciergeGroceryPilotRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/grocery/pilot", does: "appendAudit", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
+}
 pure val conciergeMedicationsGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/concierge/medications", does: "", as: "", machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
@@ -453,6 +512,18 @@ pure val conciergeHumanDeskGetRoute: EnclaveEndpoint = {
 pure val conciergeHumanDeskPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/concierge/human-desk", does: "mutateConciergeHumanDesk", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val conciergeOperationsGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/concierge/operations", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val conciergeOperationsPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/operations", does: "mutateConciergeOperations", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val providerEventsRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/provider-events", does: "deliverProviderEvent", as: senderName(ProviderAdapter), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: true,
 }
 ```
 
@@ -547,6 +618,112 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/compliance/b2b-questionnaire", does: "mutateComplianceB2b", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
+
+pure val syntheticBenefitsRoute: str = "/api/product/enclave/benefits"
+
+pure def syntheticPilotPath(path: str): bool = Set(
+  "/api/product/enclave/health",
+  "/api/product/enclave/audit/chain",
+  "/api/product/enclave/circle",
+  "/api/product/enclave/benefits",
+  "/api/product/enclave/companion/pairing",
+  "/api/product/enclave/companion/pairing/invite",
+  "/api/product/enclave/companion/services",
+  "/api/product/enclave/concierge/rides",
+  "/api/product/enclave/concierge/grocery",
+  "/api/product/enclave/concierge/grocery/pilot",
+  "/api/product/enclave/concierge/bill-pay",
+  "/api/product/enclave/concierge/home-services",
+  "/api/product/enclave/concierge/operations",
+  "/api/product/enclave/concierge/provider-events"
+).contains(path)
+
+pure def verticalRoutePath(vertical: str): str =
+  if (vertical == "rides") "/api/product/enclave/concierge/rides"
+  else if (vertical == "grocery") "/api/product/enclave/concierge/grocery"
+  else if (vertical == "bill-pay") "/api/product/enclave/concierge/bill-pay"
+  else if (vertical == "home-services") "/api/product/enclave/concierge/home-services"
+  else if (vertical == "medications") "/api/product/enclave/concierge/medications"
+  else if (vertical == "human-desk") "/api/product/enclave/concierge/human-desk"
+  else if (vertical == "voice") "/api/product/enclave/concierge/voice"
+  else ""
+
+pure def servedToMember(path: str, allowAnonymous: bool, syntheticPilot: bool): bool =
+  not(allowAnonymous) and (not(syntheticPilot) or syntheticPilotPath(path))
+
+pure def groceryPilotAvailable(syntheticPilot: bool, adapterConfigured: bool): bool =
+  syntheticPilot and adapterConfigured
+
+pure def pilotRouteAdvertised(path: str, allowAnonymous: bool, groceryPilotEnabledForMember: bool): bool =
+  servedToMember(path, allowAnonymous, true) and
+    path != syntheticBenefitsRoute and
+    (path != "/api/product/enclave/concierge/grocery/pilot" or groceryPilotEnabledForMember)
+
+pure def providerAvailable(vertical: str, adapterConfigured: bool, syntheticPilot: bool): bool =
+  adapterConfigured and (not(syntheticPilot) or syntheticPilotPath(verticalRoutePath(vertical)))
+```
+
+### Synthetic Benefits stops at application preparation
+
+Signed-in pilot household members with Benefits permission can screen synthetic
+answers, prepare packets and withdraw drafts. The pilot uses the sample catalog
+and refuses agency handoff, submission, evidence, decisions and catalog changes.
+Health advertises access with `availability.benefitsDrafts` for members with
+Benefits permission. The path is absent from the general route list so that
+older tablet builds cannot offer their agency navigation controls.
+
+```quint
+pure def benefitsActionAvailable(syntheticPilot: bool, requestedAction: str): bool =
+  not(syntheticPilot) or Set("setFact", "confirmFact", "sayNotForMe", "prepareCase", "withdrawCase", "markAlreadyHas").contains(requestedAction)
+
+pure def pilotBenefitsDrafts(memberMayManageBenefits: bool): bool =
+  memberMayManageBenefits and servedToMember(syntheticBenefitsRoute, false, true)
+```
+
+### Protected enclave requests require direct ingress
+
+Except for the liveness probe, the protected enclave refuses requests marked
+with Cloudflare proxy headers. The synthetic pilot accepts staging gateway
+requests bearing those headers and applies its ordinary origin, route,
+identity, and household checks.
+
+```quint
+pure def enclaveDeniesCloudflareProxy(syntheticPilot: bool, cloudflareHeaders: bool): bool =
+  not(syntheticPilot) and cloudflareHeaders
+```
+
+## Story: Tell signed-in devices which pilot journeys this deployment serves
+
+> As Margaret's tablet or Susan's Companion, I want the enclave's signed-in
+> health answer to list the household routes it serves to me and the concierge
+> verticals whose provider adapter is configured, so that I offer only journeys
+> that can complete and an unrelated account learns nothing about a household.
+
+### Availability lists member routes and configured provider verticals from the served route set
+
+The authenticated `GET /api/product/enclave/health` answer names the caller's
+household, member and role. On the synthetic pilot it adds `availability` with
+the paths `pilotRouteAdvertised` admits, and each vertical
+among `rides`, `grocery`, `bill-pay`, `home-services`, `medications`,
+`human-desk` and `voice` for which `providerAvailable` holds given whether its
+adapter URL and key are configured. The grocery pilot lookup appears for grocery
+roles only when the synthetic pilot has a valid adapter URL and key. A caller
+without a household is refused by the household check before any availability
+is computed.
+
+```quint
+pure val verticalValues = Set("rides", "grocery", "bill-pay", "home-services", "medications", "human-desk", "voice")
+pure val pathValues = Set("/health", "/api/product/enclave/health", "/api/product/enclave/benefits", "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events", "/api/product/enclave/concierge/grocery/pilot")
+
+pure def lawPilotProvidersNeedServedRoute(vertical: str, adapterConfigured: bool): bool =
+  providerAvailable(vertical, adapterConfigured, true) implies
+    adapterConfigured and syntheticPilotPath(verticalRoutePath(vertical))
+
+pure def lawAnonymousRoutesNeverListed(path: str, allowAnonymous: bool, syntheticPilot: bool): bool =
+  allowAnonymous implies not(servedToMember(path, allowAnonymous, syntheticPilot))
+
+pure def lawGroceryPilotRequiresSyntheticAdapter(syntheticPilot: bool, adapterConfigured: bool): bool =
+  groceryPilotAvailable(syntheticPilot, adapterConfigured) implies (syntheticPilot and adapterConfigured)
 ```
 
 ## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks
@@ -559,9 +736,14 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
 
 ### Enclave session tokens leave only into Eliza identity bearer headers and one-way caller digests
 
+The synthetic pilot's device bearer uses this same secret boundary and
+identity endpoint. The protected enclave continues to require a sign-in
+session.
+
 ```quint
 type SecretEnclaveSessionToken = str
 
+pure def enclaveAllowsDeviceBearer(syntheticPilot: bool): bool = syntheticPilot
 pure def declassifyEnclaveSessionPresent(token: SecretEnclaveSessionToken): bool = token != ""
 pure def declassifyToEnclaveBearerHeader(token: SecretEnclaveSessionToken): str = token
 pure def declassifyToEnclaveCallerDigest(token: SecretEnclaveSessionToken): str = token
@@ -603,6 +785,15 @@ type SecretPushAuthToken = str
 
 pure def declassifyPushAuthTokenPresent(token: SecretPushAuthToken): bool = token != ""
 pure def declassifyToPushAuthHeader(token: SecretPushAuthToken): str = token
+```
+
+### Synthetic grocery adapter keys leave only into the fixed pilot request's authorization header
+
+```quint
+type SecretGroceryPilotAdapterKey = str
+
+pure def declassifyGroceryPilotAdapterKeyPresent(key: SecretGroceryPilotAdapterKey): bool = key != ""
+pure def declassifyToGroceryPilotBearerHeader(key: SecretGroceryPilotAdapterKey): str = key
 ```
 
 ### Telnyx BAA voice API keys leave only into Telnyx authorization headers

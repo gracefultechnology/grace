@@ -4,6 +4,31 @@ Delivery reorders the household's usual groceries or a meal. Grace builds a revi
 
 Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. Each order is keyed by its id; at most one order of each kind is open at a time.
 
+## Story: Preview grocery delivery in the New York City pilot
+
+> As a signed-in member of the synthetic pilot household, I want to find a New York City grocery store, view its menu, and see a delivery quote for selected items so I can try the grocery experience up to the cost preview.
+
+### Synthetic grocery delivery preview admits only search, menu and quote
+
+The synthetic pilot exposes `POST /api/product/enclave/concierge/grocery/pilot` to active household members with a grocery role. `search` shows available stores, `menu` takes a store ID, and `quote` takes a store ID and 1–30 item IDs with integer quantities of 1–20. The private adapter uses the New York Public Library's Stephen A. Schwarzman Building at 476 Fifth Avenue as the fixed public delivery address. Grace sends only the action and selected catalog IDs and quantities. The audit records the action and authorization result without recording the store, items, quote, or address.
+
+The provider quote shows the subtotal, tax, delivery fee, service fee, tip, total, currency and expiration. The preview ends at the quote. It creates no grocery order or payment and opens no checkout page. This pilot route is unavailable to the protected enclave.
+
+```quint
+pure val groceryPilotOperations: Set[str] = Set("search", "menu", "quote")
+
+pure def groceryPilotAdmits(operation: str, syntheticPilot: bool, groceryMember: bool): bool =
+  syntheticPilot and groceryMember and groceryPilotOperations.contains(operation)
+
+pure def lawGroceryPilotStopsAtQuote(operation: str, syntheticPilot: bool, groceryMember: bool): bool =
+  groceryPilotAdmits(operation, syntheticPilot, groceryMember) implies
+    (syntheticPilot and groceryMember and operation != "order" and operation != "checkout" and operation != "payment")
+
+pure val operationValues: Set[str] = groceryPilotOperations.union(Set("order", "checkout", "payment", ""))
+pure val syntheticPilotValues: Set[bool] = Set(false, true)
+pure val groceryMemberValues: Set[bool] = Set(false, true)
+```
+
 ## Story: Susan sets up stores and the spending limit
 
 > As Susan, I want to connect the grocery store and a restaurant, set how much an order may cost before I am asked, say what the shopper does when an item is out, and list the staples Margaret buys, so that she never sets anything up.

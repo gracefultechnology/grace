@@ -1,9 +1,11 @@
-// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
+// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
 import { Effect, Latch, ManagedRuntime, Schema } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
+import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
+import { CarePlatform } from "../src/carePlatform.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
@@ -765,4 +767,274 @@ it("Open a calendar event from Home and close Calendar", async () => {
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
 
   await verifyQa();
+});
+
+async function renderPilotTablet(options: Parameters<typeof application>[2]) {
+  const runtime = ManagedRuntime.make(application(undefined, undefined, options));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  await expect.poll(async () => {
+    const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    return { zone: snap.householdReach.zone, hasSusan: snap.circle.knownIds.includes("susan") };
+  }).toEqual({ zone: "HouseholdPilot", hasSusan: true });
+  return runtime;
+}
+
+it("Pilot tablet gates unavailable flows and denies an unrelated account", async () => {
+  let currentAccount = "pilot-owner";
+  let leaseVersion = "pilot-lease-1";
+  const sessionListeners = new Set<(status: AccountStatus) => void>();
+  const requests: TabletEnclaveRequest[] = [];
+  const quotePath = "/api/product/enclave/concierge/grocery/pilot";
+  const pilotRoutes = [
+    "/api/product/enclave/health",
+    "/api/product/enclave/circle",
+    "/api/product/enclave/concierge/rides",
+    "/api/product/enclave/concierge/grocery",
+    quotePath,
+  ];
+  const runtime = await renderPilotTablet({
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    care: { pollIntervalMs: 0 },
+    account: {
+      status: () => Promise.resolve({
+        kind: "signedIn" as const,
+        voiceDisclosureScope: "verified-owner",
+        mailLease: { accountId: currentAccount, leaseVersion },
+      }),
+      beginSignIn: () => Promise.reject(new Error("Already signed in")),
+      cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in")),
+      signOut: () => Promise.resolve(),
+      addListener: (_event, listener) => {
+        sessionListeners.add(listener);
+        return Promise.resolve({ remove: () => { sessionListeners.delete(listener); return Promise.resolve(); } });
+      },
+      enclaveRequest: (req) => {
+        requests.push(req);
+        if (req.accountId === "unrelated-account") {
+          return Promise.resolve({ status: 403, body: JSON.stringify({ error: "household_not_found" }) });
+        }
+        if (req.path === "/api/product/enclave/health") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              status: "ok",
+              zoneMode: "synthetic-pilot",
+              enclaveHostZone: "synthetic-pilot",
+              householdId: "pilot-hh-1",
+              availability: { routes: pilotRoutes, providers: ["rides", "grocery"] },
+            }),
+          });
+        }
+        if (req.path === "/api/product/enclave/circle") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              householdId: "pilot-hh-1",
+              members: [{ memberId: "susan", name: "Susan", role: "PrimaryCaregiver", hasCompanion: true }],
+            }),
+          });
+        }
+        if (req.path === quotePath && req.method === "POST") {
+          if (req.body?.action === "search") {
+            return Promise.resolve({ status: 200, body: JSON.stringify({ stores: [{ id: "store-1", name: "City Market", address: "12 W 42nd St, New York, NY" }] }) });
+          }
+          if (req.body?.action === "menu") {
+            return Promise.resolve({ status: 200, body: JSON.stringify({ items: [{ id: "apple-1", name: "Apple", priceCents: 450 }, { id: "oats-1", name: "Oats", priceCents: 699 }] }) });
+          }
+          if (req.body?.action === "quote") {
+            return Promise.resolve({ status: 200, body: JSON.stringify({ quote: {
+              subtotalCents: 900, taxCents: 80, deliveryFeeCents: 399, serviceFeeCents: 100, tipCents: 0,
+              totalCents: 1479, currency: "usd", expiresAt: "2030-12-31T21:24:00.000Z",
+            } }) });
+          }
+        }
+        return Promise.resolve({ status: 404, body: JSON.stringify({ error: "pilot_route_unavailable" }) });
+      },
+    },
+  });
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Rides\b/ })));
+  await expect.element(page.getByRole("heading", { name: "Where to?", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides", exact: true })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Delivery\b/ })));
+  await expect.element(page.getByText(/476 5th Ave, New York, NY 10018/)).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Search", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "View items at City Market" })));
+  await expect.element(page.getByRole("heading", { name: "City Market groceries" })).toBeVisible();
+  await act(() => userEvent.fill(page.getByRole("searchbox", { name: "Find items" }), "app"));
+  expect(page.getByText("Oats", { exact: true }).query()).toBeNull();
+  const addApple = page.getByRole("button", { name: "Add Apple" });
+  await act(() => userEvent.click(addApple));
+  await act(() => userEvent.click(addApple));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Get delivery quote" })));
+  await expect.element(page.getByRole("heading", { name: "Delivery quote" })).toBeVisible();
+  await expect.element(page.getByText("$14.79", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("$0.80", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("$3.99", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("$1.00", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Dec 31, 2030.*4:24\s+PM ET/)).toBeVisible();
+  expect(page.getByRole("button", { name: "Check out", exact: true }).query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Remove Apple" })));
+  expect(page.getByRole("heading", { name: "Delivery quote" }).query()).toBeNull();
+  expect(requests.filter((req) => req.path === quotePath).map((req) => req.body)).toEqual([
+    { action: "search" },
+    { action: "menu", storeId: "store-1" },
+    { action: "quote", storeId: "store-1", items: [{ id: "apple-1", quantity: 2 }] },
+  ]);
+  expect(requests.some((req) => req.path === "/api/product/enclave/concierge/grocery")).toBe(false);
+  expect(page.getByRole("radio", { name: "Medicine refills" }).query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery", exact: true })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
+  await expect.element(page.getByText("Saved passwords vault isn’t available in this pilot yet")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Passwords", exact: true })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Video calling\b/ })));
+  await expect.element(page.getByText("Video calling isn’t available in this pilot yet")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Video calling", exact: true })));
+
+  currentAccount = "unrelated-account";
+  leaseVersion = "stranger-lease-2";
+  const beforeSwitch = requests.length;
+  await act(() => {
+    const nextStatus: AccountStatus = { kind: "signedIn", voiceDisclosureScope: "other-owner", mailLease: { accountId: currentAccount, leaseVersion } };
+    for (const listener of sessionListeners) listener(nextStatus);
+    return Promise.resolve();
+  });
+  await expect.poll(async () => {
+    const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    return { caller: snap.householdReach.caller, zone: snap.householdReach.zone, hasSusan: snap.circle.knownIds.includes("susan") };
+  }).toEqual({ caller: "unrelated-account", zone: "HouseholdDenied", hasSusan: false });
+
+  expect(requests.slice(beforeSwitch).filter((r) => r.accountId === "unrelated-account").map((r) => r.path)).toEqual(["/api/product/enclave/health"]);
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Rides\b/ })));
+  await expect.element(page.getByText("Rides requires a signed-in household account")).toBeVisible();
+});
+
+it("Hosted browser tablet reaches the household API via same-origin session with no bundled token", async () => {
+  const enclaveCalls: { readonly path: string; readonly credentials?: RequestCredentials; readonly authorization: string | null }[] = [];
+  const network = window.fetch.bind(window);
+  const service = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input, location.href);
+    if (url.pathname === "/api/auth/session") {
+      return Response.json({ account: { id: "web-pilot-owner", email: "web@grace.test" } });
+    }
+    if (url.pathname === "/api/v1/billing/limits") return Response.json(browserBillingSnapshot());
+    if (url.pathname === "/api/v1/subscriptions/plans") return Response.json({ plans: [] });
+    if (url.pathname === "/api/v1/eliza/google/status") {
+      return Response.json({ accountId: "web-pilot-owner", provider: "google", side: "owner", mode: "cloud_managed", configured: false, connected: false, grantedCapabilities: [], identity: null });
+    }
+    if (url.pathname.startsWith("/api/product/enclave/")) {
+      const headers = new Headers(init?.headers);
+      enclaveCalls.push({ path: url.pathname, credentials: init?.credentials, authorization: headers.get("Authorization") });
+      if (url.pathname === "/api/product/enclave/health") {
+        return Response.json({
+          status: "ok",
+          zoneMode: "synthetic-pilot",
+          enclaveHostZone: "synthetic-pilot",
+          householdId: "web-hh-1",
+          availability: { routes: ["/api/product/enclave/health", "/api/product/enclave/circle"], providers: [] },
+        });
+      }
+      if (url.pathname === "/api/product/enclave/circle") {
+        return Response.json({
+          householdId: "web-hh-1",
+          members: [{ memberId: "susan", name: "Susan", role: "PrimaryCaregiver", hasCompanion: true }],
+        });
+      }
+      return Response.json({ error: "pilot_route_unavailable" }, { status: 404 });
+    }
+    return network(input, init);
+  });
+  onTestFinished(() => service.mockRestore());
+
+  await renderPilotTablet({
+    native: false,
+    enclaveOrigin: location.origin,
+    care: { pollIntervalMs: 0 },
+  });
+
+  expect(enclaveCalls.map((c) => c.path)).toEqual(["/api/product/enclave/health", "/api/product/enclave/circle"]);
+  expect(enclaveCalls.every((c) => c.credentials === "include" && c.authorization === null)).toBe(true);
+});
+
+it("Tablet confirms a pending Companion join with Yes or Not now using seniorAnswerJoin", async () => {
+  const pairingPosts: unknown[] = [];
+  let pairingRevision = 1;
+  const memberRequests = (hasCompanion: boolean) => ({
+    householdId: "pilot-hh-join",
+    members: [
+      { memberId: "senior", role: "SeniorOwner", status: "ActiveMember", person: { name: "Margaret", hasCompanion: false } },
+      { memberId: "susan", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion } },
+    ],
+  });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    care: { pollIntervalMs: 0 },
+    account: {
+      ...signedInTablet("pairing-owner", "pairing-lease-1"),
+      enclaveRequest: (req) => {
+        if (req.path === "/api/product/enclave/health") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              status: "ok",
+              zoneMode: "synthetic-pilot",
+              enclaveHostZone: "synthetic-pilot",
+              householdId: "pilot-hh-join",
+              availability: {
+                routes: [
+                  "/api/product/enclave/health",
+                  "/api/product/enclave/circle",
+                  "/api/product/enclave/companion/pairing",
+                ],
+                providers: [],
+              },
+            }),
+          });
+        }
+        if (req.path === "/api/product/enclave/circle") {
+          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests(false)) });
+        }
+        if (req.path === "/api/product/enclave/companion/pairing" && req.method === "GET") {
+          return Promise.resolve({ status: 200, body: JSON.stringify({ area: "pairing", revision: pairingRevision, data: { inviteCode: "123456" } }) });
+        }
+        if (req.path === "/api/product/enclave/companion/pairing" && req.method === "POST") {
+          pairingPosts.push(req.body);
+          pairingRevision += 1;
+          return Promise.resolve({ status: 200, body: JSON.stringify({ ok: true, revision: pairingRevision, data: req.body }) });
+        }
+        return Promise.resolve({ status: 404, body: JSON.stringify({ error: "pilot_route_unavailable" }) });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+
+  await expect.element(page.getByRole("heading", { name: "Susan wants to join", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Yes", exact: true })));
+  await expect.element(page.getByRole("heading", { name: "Susan wants to join", exact: true })).not.toBeInTheDocument();
+  expect(pairingPosts).toEqual([
+    {
+      action: "seniorAnswerJoin",
+      data: {
+        action: "seniorAnswerJoin",
+        seniorAnswered: true,
+        memberId: "susan",
+        yes: true,
+      },
+    },
+  ]);
 });

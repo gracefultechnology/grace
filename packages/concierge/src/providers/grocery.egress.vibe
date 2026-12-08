@@ -1,7 +1,40 @@
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
 module node {
   import { declassifyToGroceryHeader, type SecretGroceryApiKey } from "../../gen/concierge__groceryAndErrands.ts"
-  import { buildProviderUrl, parseGroceryOrderRef, parseJsonResponse } from "../providerHttp.ts"
+  import {
+    type FetchedShoppingListLink,
+    buildProviderUrl,
+    parseGroceryOrderRef,
+    parseJsonResponse,
+    parseShoppingListLinkResponse,
+  } from "../providerHttp.ts"
+
+  async function postGroceryAdapter(
+    apiUrl: string,
+    apiKey: SecretGroceryApiKey,
+    path: string,
+    payload: Readonly<Record<string, unknown>>,
+    idempotencyKey: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<unknown> {
+    const init: RequestInit = {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        "Idempotency-Key": idempotencyKey,
+        "content-type": "application/json",
+        authorization: `Bearer ${declassifyToGroceryHeader(apiKey)}`,
+        ...(correlationId !== undefined && correlationId !== "" ? { "X-Grace-Correlation-Id": correlationId } : {}),
+      },
+      body: JSON.stringify(payload),
+    }
+    const doFetch = fetchImpl ?? globalThis.fetch
+    const response = await doFetch(buildProviderUrl(apiUrl, path), init)
+    return parseJsonResponse(response)
+  }
 
   /** @throws {never} */
   export async function sendGroceryOrder(
@@ -11,22 +44,36 @@ module node {
     idempotencyKey: string,
     timeoutMs: number,
     fetchImpl?: typeof fetch,
+    correlationId?: string,
   ): Promise<string> {
-    const init: RequestInit = {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: {
-        "Idempotency-Key": idempotencyKey,
-        "content-type": "application/json",
-        authorization: `Bearer ${declassifyToGroceryHeader(apiKey)}`,
-      },
-      body: JSON.stringify(payload),
-    }
-    const doFetch = fetchImpl ?? globalThis.fetch
-    const response = await doFetch(buildProviderUrl(apiUrl, "/v1/orders"), init)
-    return parseGroceryOrderRef(await parseJsonResponse(response))
+    return parseGroceryOrderRef(
+      await postGroceryAdapter(apiUrl, apiKey, "/v1/orders", payload, idempotencyKey, timeoutMs, fetchImpl, correlationId),
+    )
+  }
+
+  /** @throws {never} */
+  export async function createInstacartShoppingListLink(
+    apiUrl: string,
+    apiKey: SecretGroceryApiKey,
+    payload: Readonly<Record<string, unknown>>,
+    idempotencyKey: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<FetchedShoppingListLink> {
+    return parseShoppingListLinkResponse(
+      await postGroceryAdapter(
+        apiUrl,
+        apiKey,
+        "/v1/shopping-list-links",
+        payload,
+        idempotencyKey,
+        timeoutMs,
+        fetchImpl,
+        correlationId,
+      ),
+    )
   }
 }
 
-export { sendGroceryOrder } from node
+export { createInstacartShoppingListLink, sendGroceryOrder } from node

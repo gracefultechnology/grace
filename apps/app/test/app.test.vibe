@@ -1,7 +1,8 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
+import { type BenefitCase, initialBenefits } from "@repo/shared"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
 import { inject } from "vitest"
 import { Client } from "pg"
@@ -9,11 +10,12 @@ import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/g
 import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from "../gen/app__setup.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
-import { accountReadResponse } from "../src/accountPlugin.ts"
-import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
-import { createEnclaveClient } from "../src/enclaveClient.vibe"
+import { accountReadResponse, type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlugin.ts"
+import { CarePlatform, carePlatform, isHouseholdFeatureAvailable, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
 import { invokeNativeCall, nativeBridgeCalls, queryNativeCall } from "../src/kinds/nativeBridge.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlugin.ts"
 import { instances, Instances, tablet } from "../src/instances.vibe"
@@ -879,5 +881,203 @@ it.effect("Every native call targets one of Grace's 11 registered Capacitor plug
     )
     const after = try wake.get()
     try Effect.try(() => assert.strictEqual(after.phase, "AwaitingSpeech"))
+  }
+})
+
+it.live('Account-bound enclave transport isolates account switch, sign-out, lease expiry, restart, pilot availability, and unrelated-account denial (spec/app/setup.md, "Story: Reach my household through my own account")', () => effect {
+  try Effect.try(() => assert.deepStrictEqual({
+    stagingHosted: resolveTabletEnclaveOrigin(false, "https://api-staging.graceforseniors.com"),
+    productionHosted: resolveTabletEnclaveOrigin(false, "https://api.graceforseniors.com"),
+    androidConfigured: resolveTabletEnclaveOrigin(true, "https://api-staging.graceforseniors.com", "https://enclave.grace.test/"),
+  }, {
+    stagingHosted: "https://api-staging.graceforseniors.com",
+    productionHosted: "",
+    androidConfigured: "https://enclave.grace.test",
+  }))
+
+  const recorded: TabletEnclaveRequest[] = []
+  const circleARequested = try Deferred.make<void>()
+  const circleAGate = try Deferred.make<void>()
+  const practiceCase: BenefitCase = {
+    caseId: "case-existing", program: "extraHelp", phase: "Ready", channel: "Online",
+    listedOrigin: "https://www.ssa.gov", openedOrigin: "", packetRevision: 1,
+    tappedBy: "NoTap", evidence: "NoEvidence", letterBy: "NoTap", deadline: 0,
+    deadlineOnCalendar: false, scamFlagged: false, moreAnswered: false,
+  }
+  let benefitState = { ...initialBenefits, cases: [practiceCase], revision: 1 }
+
+  const pilotRoutes = [
+    "/api/product/enclave/health",
+    "/api/product/enclave/circle",
+    "/api/product/enclave/concierge/rides",
+  ]
+  const bridge: AccountBridge = {
+    status: () => Promise.resolve({ kind: "signedOut" as const }),
+    beginSignIn: () => Promise.resolve(),
+    cleanupLegacySignIn: () => Promise.resolve(),
+    signOut: () => Promise.resolve(),
+    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+    enclaveRequest: async (req) => {
+      recorded.push(req)
+      if (req.accountId === "acct-stranger") {
+        return { status: 403, body: JSON.stringify({ error: "household_not_found" }) }
+      }
+      if (req.path === "/api/product/enclave/health") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            status: "ok",
+            zoneMode: "synthetic-pilot",
+            enclaveHostZone: "synthetic-pilot",
+            householdId: req.accountId === "acct-A" ? "hh-a" : "hh-b",
+            availability: { routes: pilotRoutes, providers: ["rides"], benefitsDrafts: req.accountId === "acct-B" },
+          }),
+        }
+      }
+      if (req.path === "/api/product/enclave/benefits" && req.accountId === "acct-B") {
+        if (req.method === "POST") {
+          if (req.body?.action !== "withdrawCase") return { status: 403, body: "{}" }
+          benefitState = { ...benefitState, cases: [{ ...practiceCase, phase: "Withdrawn" }], revision: 2 }
+        }
+        return { status: 200, body: JSON.stringify({ state: benefitState }) }
+      }
+      if (req.path === "/api/product/enclave/circle") {
+        if (req.accountId === "acct-A") {
+          Deferred.doneUnsafe(circleARequested, Effect.void)
+          await runPromise(Deferred.await(circleAGate))
+          return {
+            status: 200,
+            body: JSON.stringify({
+              householdId: "hh-a",
+              members: [{ memberId: "susan-a", name: "Susan A", role: "PrimaryCaregiver", hasCompanion: true }],
+            }),
+          }
+        }
+        return {
+          status: 200,
+          body: JSON.stringify({
+            householdId: "hh-b",
+            members: [{ memberId: "david-b", name: "David B", role: "PrimaryCaregiver", hasCompanion: true }],
+          }),
+        }
+      }
+      return { status: 404, body: JSON.stringify({ error: "pilot_route_unavailable" }) }
+    },
+  }
+
+  const stack = Layer.provideMerge(
+    carePlatform(undefined, { pollIntervalMs: 0 }),
+    Layer.provideMerge(
+      householdEnclave({ native: true, origin: "https://enclave.grace.test", account: bridge }),
+      Layer.mergeAll(setupMachine(), workspacesMachine()),
+    ),
+  )
+
+  const linkUnknown = { tag: "GoogleLinkUnknown" } as const
+  const acctA = tabletAccount(
+    { tag: "LeaseMailReady", accountId: "acct-A", leaseVersion: "v1" },
+    { tag: "TabletAccountKnown", accountId: "acct-A", email: "a@grace.test", plan: "PlanActive" },
+  )
+  const acctB = tabletAccount(
+    { tag: "LeaseMailReady", accountId: "acct-B", leaseVersion: "v2" },
+    { tag: "TabletAccountKnown", accountId: "acct-B", email: "b@grace.test", plan: "PlanActive" },
+  )
+  const acctStranger = tabletAccount(
+    { tag: "LeaseMailReady", accountId: "acct-stranger", leaseVersion: "v3" },
+    { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", plan: "PlanActive" },
+  )
+
+  provide stack {
+    const setup = try SetupMachine
+    const care = try CarePlatform
+
+    const initialSnap = try care.snapshot()
+    try Effect.try(() => assert.strictEqual(initialSnap.householdReach.zone, "HouseholdDenied"))
+    try Effect.try(() => assert.strictEqual(recorded.length, 0))
+
+    try setup.send({ type: "reportGraceAccount", report: acctA, link: linkUnknown })
+    try Deferred.await(circleARequested)
+
+    try setup.send({ type: "reportGraceAccount", report: acctB, link: linkUnknown })
+    Deferred.doneUnsafe(circleAGate, Effect.void)
+
+    const hydratedB = try Stream.runHead(
+      Stream.filter(care.changes, (s) => s.householdReach.zone === "HouseholdPilot" && s.circle.knownIds.includes("david-b") && s.benefits.cases[0]?.caseId === practiceCase.caseId),
+    )
+    const snapB = Option.isSome(hydratedB) ? hydratedB.value : (try care.snapshot())
+
+    try Effect.try(() => assert.deepStrictEqual({
+      zone: snapB.householdReach.zone,
+      caller: snapB.householdReach.caller,
+      hasDavidB: snapB.circle.knownIds.includes("david-b"),
+      leakedSusanA: snapB.circle.knownIds.includes("susan-a"),
+      ridesOffered: isHouseholdFeatureAvailable(snapB, "HouseholdRides"),
+      groceryOffered: isHouseholdFeatureAvailable(snapB, "HouseholdGrocery"),
+      medsOffered: isHouseholdFeatureAvailable(snapB, "HouseholdMedications"),
+      vaultOffered: isHouseholdFeatureAvailable(snapB, "HouseholdVault"),
+      callingOffered: isHouseholdFeatureAvailable(snapB, "HouseholdCalling"),
+      benefitsOffered: isHouseholdFeatureAvailable(snapB, "HouseholdBenefits"),
+      nonPilotHit: recorded.some((r) => r.path.includes("calling") || r.path.includes("documents") || r.path.includes("medications") || r.path.includes("reminders")),
+    }, {
+      zone: "HouseholdPilot",
+      caller: "acct-B",
+      hasDavidB: true,
+      leakedSusanA: false,
+      ridesOffered: true,
+      groceryOffered: false,
+      medsOffered: false,
+      vaultOffered: false,
+      callingOffered: false,
+      benefitsOffered: true,
+      nonPilotHit: false,
+    }))
+
+    const beforeDeniedAction = recorded.length
+    try care.requestMedicationRefill("med-1", "Delivery")
+    try care.openBenefitAgencySite(practiceCase.caseId)
+    try care.recordBenefitTap(practiceCase.caseId)
+    try Effect.try(() => assert.strictEqual(recorded.length, beforeDeniedAction))
+    const updatedBenefit = try care.withdrawBenefitCase(practiceCase.caseId)
+    try Effect.try(() => assert.strictEqual(updatedBenefit.benefits.cases[0]?.phase, "Withdrawn"))
+
+    try setup.send({ type: "reportGraceAccount", report: { tag: "GraceDeviceSignedOut", emailCode: true }, link: linkUnknown })
+    const afterSignOut = try Stream.runHead(
+      Stream.filter(care.changes, (s) => s.householdReach.zone === "HouseholdDenied" && !s.circle.knownIds.includes("david-b") && s.benefits.cases.length === 0),
+    )
+    try Effect.try(() => assert.strictEqual(Option.isSome(afterSignOut), true))
+
+    try setup.send({ type: "reportGraceAccount", report: acctB, link: linkUnknown })
+    try Stream.runHead(Stream.filter(care.changes, (s) => s.circle.knownIds.includes("david-b")))
+    try setup.send({ type: "reportGraceAccount", report: { tag: "GraceDeviceSignInNeedsCleanup" }, link: linkUnknown })
+    const afterLeaseExpiry = try Stream.runHead(
+      Stream.filter(care.changes, (s) => s.householdReach.zone === "HouseholdDenied" && !s.circle.knownIds.includes("david-b")),
+    )
+    try Effect.try(() => assert.strictEqual(Option.isSome(afterLeaseExpiry), true))
+
+    const beforeStranger = recorded.length
+    try setup.send({ type: "reportGraceAccount", report: acctStranger, link: linkUnknown })
+    const afterStranger = try Stream.runHead(
+      Stream.filter(care.changes, (s) => s.householdReach.caller === "acct-stranger" && s.householdReach.zone === "HouseholdDenied"),
+    )
+    const strangerRequests = recorded.slice(beforeStranger).filter((r) => r.accountId === "acct-stranger")
+    try Effect.try(() => assert.deepStrictEqual({
+      denied: Option.isSome(afterStranger),
+      strangerPaths: strangerRequests.map((r) => r.path),
+      strangerRides: Option.isSome(afterStranger) ? isHouseholdFeatureAvailable(afterStranger.value, "HouseholdRides") : true,
+    }, {
+      denied: true,
+      strangerPaths: ["/api/product/enclave/health"],
+      strangerRides: false,
+    }))
+  }
+
+  provide stack {
+    const setup = try SetupMachine
+    const care = try CarePlatform
+    try setup.send({ type: "reportGraceAccount", report: acctB, link: linkUnknown })
+    const restarted = try Stream.runHead(
+      Stream.filter(care.changes, (s) => s.householdReach.zone === "HouseholdPilot" && s.circle.knownIds.includes("david-b")),
+    )
+    try Effect.try(() => assert.strictEqual(Option.isSome(restarted), true))
   }
 })

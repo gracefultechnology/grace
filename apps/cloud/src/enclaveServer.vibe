@@ -7,7 +7,11 @@ import {
   circlePostRoute,
   companionPairingInviteRoute,
   declassifyEnclaveSessionPresent,
+  enclaveAllowsDeviceBearer,
+  enclaveDeniesCloudflareProxy,
   livenessHealthRoute,
+  providerEventsRoute,
+  syntheticPilotPath,
   type SecretEnclaveSessionToken,
 } from "../gen/cloud__enclave.effect.vibe"
 import { withEnclaveSessionBearer } from "./enclave/session.egress.vibe"
@@ -18,6 +22,7 @@ import {
   handleCarrierEnclaveWebhook,
   handleCompanionPairingInviteLookup,
   handleEnclaveRequest,
+  handleProviderEventEnclaveWebhook,
 } from "./enclaveRoutes.vibe"
 import { ElizaUserSchema, MAX_ENCLAVE_BODY_BYTES, type EnclaveDbClient, type EnclaveEnv, isElizaRefusal, isUrgentHomeAlert } from "./enclaveSchemas.ts"
 import { matchesEnclaveEndpoint } from "./kinds/enclaveEndpoint.vibe"
@@ -116,8 +121,8 @@ function attachHeaders(response: Response, requestId: string, extra: Readonly<Re
   })
 }
 
-function parseEnclaveSessionToken(request: Request): SecretEnclaveSessionToken | undefined {
-  const raw = sessionToken(request)
+function parseEnclaveSessionToken(request: Request, syntheticPilot: boolean): SecretEnclaveSessionToken | undefined {
+  const raw = sessionToken(request, enclaveAllowsDeviceBearer(syntheticPilot))
   if (raw === undefined) return undefined
   const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretEnclaveSessionToken)(raw))
   return decoded !== undefined && declassifyEnclaveSessionPresent(decoded) ? decoded : undefined
@@ -189,11 +194,12 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
   const requestId = resolveRequestId(request)
   const url = new URL(request.url)
   const route = `${request.method} ${url.pathname}`
+  const syntheticPilot = env.ENCLAVE_ZONE_MODE === "synthetic-pilot"
   if (matchesEnclaveEndpoint(livenessHealthRoute.instance, request.method, url.pathname)) {
     const probe = tryPromise(() => db.query("SELECT 1"))
     return map(probe, () => responseJson(200, {
       status: "ok",
-      zone: "zone-1-hipaa-phi-enclave",
+      zone: syntheticPilot ? "synthetic-pilot" : "zone-1-hipaa-phi-enclave",
       zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
     }, requestId)) catch effect (cause) => {
       try logServerError("enclave_health_db_failed", requestId, route, String(cause.cause))
@@ -201,12 +207,15 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
     }
   }
 
-  if (request.headers.has("cf-ray") || request.headers.has("cf-connecting-ip")) {
+  if (enclaveDeniesCloudflareProxy(syntheticPilot, request.headers.has("cf-ray") || request.headers.has("cf-connecting-ip"))) {
     return responseJson(403, { error: "orange_cloud_proxy_forbidden", zone: "zone-1-hipaa-phi-enclave" }, requestId)
   }
 
   const { foreign, headers: cors } = corsHeadersFor(request, allowedOrigins)
   if (foreign) return responseJson(403, { error: "forbidden_origin" }, requestId)
+  if (syntheticPilot && !syntheticPilotPath(url.pathname)) {
+    return responseJson(404, { error: "pilot_route_unavailable" }, requestId, cors)
+  }
   if (request.method === "OPTIONS") return emptyResponse(204, { ...cors, "x-request-id": requestId })
   if (!url.pathname.startsWith(ENCLAVE_PATH)) return responseJson(404, { error: "not_found" }, requestId, cors)
 
@@ -215,6 +224,11 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
     if (targetHousehold.length === 0) return responseJson(400, { error: "missing_carrier_household_id" }, requestId, cors)
     const webhookResponse = try promise(() => handleCarrierEnclaveWebhook(request, env, db, targetHousehold))
     return attachHeaders(webhookResponse, requestId, cors)
+  }
+
+  if (matchesEnclaveEndpoint(providerEventsRoute.instance, request.method, url.pathname)) {
+    const eventResponse = try promise(() => handleProviderEventEnclaveWebhook(request, env, db))
+    return attachHeaders(eventResponse, requestId, cors)
   }
 
   if (matchesEnclaveEndpoint(companionPairingInviteRoute.instance, request.method, url.pathname)) {
@@ -241,7 +255,7 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
     return attachHeaders(lookupResponse, requestId, cors)
   }
 
-  const token = parseEnclaveSessionToken(request)
+  const token = parseEnclaveSessionToken(request, syntheticPilot)
   if (token === undefined) return responseJson(401, { error: "authentication_required" }, requestId, cors)
   const admitted = effect {
     const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, url))

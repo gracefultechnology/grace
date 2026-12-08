@@ -7,9 +7,9 @@ import {
   initial, isPaged, photos as libraryPhotos, type step, validCatalog, type ValidCatalog,
 } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
-import { graceAccountStatusCall, Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { graceAccountStatusCall, householdRouteServed, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
-import { createEnclaveClient } from "./enclaveClient.vibe"
+import { HouseholdEnclave, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Handoffs } from "./handoffs.vibe"
@@ -91,14 +91,15 @@ effect function resolveFindOwner(port: FileStorage.Shape["port"], setup: Setup.S
 
 type FileContentAccess = {
   port: FileStorage.Shape["port"]
+  enclave: EnclaveSyncClient | undefined
+  careOption: Option.Option<CarePlatform.Shape>
   latest: SubscriptionRef.SubscriptionRef<FileSnapshot>
   advance: <E extends Event>(ready: Ready, event: E, actor: (typeof fileAdmits)[E["type"]][number]) => ({ ready: Ready; proof: Accepted<"app__files", E> })!FilesRejected
   keep: (ready: Ready) => void!FilesRejected
   exposeCatalog: (ready: Ready) => void!FilesRejected
 }
 
-function fileContents({ port, latest, advance, keep, exposeCatalog }: FileContentAccess) {
-  const enclave = createEnclaveClient()
+function fileContents({ port, enclave, careOption, latest, advance, keep, exposeCatalog }: FileContentAccess) {
 
   effect function clearBusy(lease: string) {
     const current = try SubscriptionRef.get(latest)
@@ -174,8 +175,16 @@ function fileContents({ port, latest, advance, keep, exposeCatalog }: FileConten
         effect (event, by) => (try advance({ ...removing, busy: false, image: event.fileReceipt.succeeded ? undefined : ready.image }, event, by)).proof,
       )
       if (succeeded) {
-        if (enclave.configured) {
-          enclave.deleteDocument({ docId: id, householdId: "household-1" }) catch () => undefined
+        if (enclave !== undefined && enclave.configured) {
+          const canDelete = Option.isNone(careOption)
+            ? true
+            : (effect {
+                const snap = try careOption.value.snapshot()
+                return householdRouteServed(snap.householdReach, snap.householdReach.caller, "/api/product/enclave/documents")
+              })
+          if (typeof canDelete === "boolean" ? canDelete : (try canDelete)) {
+            enclave.deleteDocument({ docId: id }) catch () => undefined
+          }
         }
         const after = try SubscriptionRef.get(latest)
         if (after.kind === "ready" && after.lease === ready.lease) try exposeCatalog(after)
@@ -518,6 +527,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   const setup = try Setup
   const mail = try Effect.serviceOption(Mail)
   const careOption = try Effect.serviceOption(CarePlatform)
+  const enclaveOption = try Effect.serviceOption(HouseholdEnclave)
   const handoff = try Effect.serviceOption(Handoffs)
   const sharedLibrary = try Effect.serviceOption(Library)
   const latest = try SubscriptionRef.make<FileSnapshot>({ kind: "out" })
@@ -634,7 +644,8 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     }
   }
 
-  const { readSelected, importOwner, deleteFile } = fileContents({ port, latest, advance, keep, exposeCatalog })
+  const enclave = Option.isSome(enclaveOption) ? enclaveOption.value.client : undefined
+  const { readSelected, importOwner, deleteFile } = fileContents({ port, enclave, careOption, latest, advance, keep, exposeCatalog })
 
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)

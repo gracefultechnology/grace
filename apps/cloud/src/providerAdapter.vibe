@@ -1,0 +1,873 @@
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"; spec/cloud/providerAdapters.md, "Story: Preview a synthetic NYC grocery basket through MealMe"
+import { fileReceipt, type Receipt, type Sender } from "../gen/_machine.ts"
+import {
+  Machine,
+  machine as providerAdapterMachine,
+  mealMePilotEnabled,
+  type Event,
+  type admits,
+} from "../gen/cloud__providerAdapters.effect.vibe"
+import { forwardProviderEventToEnclave, verifyInternalAdapterBearer } from "./adapters/auth.egress.vibe"
+import { adapterCalledBy } from "./adapters/caller.auth.vibe"
+import {
+  createCheckbookCheck,
+  getCheckbookPayment,
+  isCheckbookConfigured,
+  listCheckbookPaymentsByIdempotencyKey,
+  verifyAndParseCheckbookWebhook,
+  voidCheckbookPayment,
+} from "./adapters/checkbook.egress.vibe"
+import {
+  type AdapterIdempotencyStore,
+  type AdapterResult,
+  adapterJsonResponse,
+  createAdapterIdempotencyStore,
+  parseJsonText,
+  readBearerToken,
+  readBoundedRawBody,
+  readSafeIdempotencyKey,
+  resolveCorrelationId,
+  safeDecodePathRef,
+} from "./adapters/http.ts"
+import { createInstacartShoppingListLink, isInstacartConfigured } from "./adapters/instacart.egress.vibe"
+import { sanitizeAuditLogEntry } from "./adapters/logging.ts"
+import { requestMealMePilot } from "./adapters/mealMe.egress.vibe"
+import {
+  createPlaidLinkToken,
+  exchangePlaidPublicToken,
+  isPlaidConfigured,
+  syncPlaidTransactions,
+} from "./adapters/plaid.egress.vibe"
+import {
+  CheckbookCreateRequestSchema,
+  InstacartShoppingListRequestSchema,
+  MAX_ADAPTER_BODY_BYTES,
+  MEALME_GROCERY_PILOT_PATH,
+  MealMePilotRequestSchema,
+  PlaidItemExchangeRequestSchema,
+  PlaidLinkTokenRequestSchema,
+  PlaidTransactionsSyncRequestSchema,
+  ProviderAdapterEnvSchema,
+  UberQuoteRequestSchema,
+  UberTripCreateRequestSchema,
+  type ForwardedProviderEvent,
+  type ProviderAdapterEnv,
+} from "./adapters/schemas.ts"
+import {
+  UberOAuthTokenCache,
+  cancelUberTrip,
+  createUberTrip,
+  getUberTrip,
+  isUberHealthConfigured,
+  listUberTripsByIdempotencyKey,
+  requestUberQuote,
+  verifyAndParseUberHealthWebhook,
+} from "./adapters/uberHealth.egress.vibe"
+
+module node {
+  import http from "node:http"
+  import { pathToFileURL } from "node:url"
+  import { MAX_ADAPTER_BODY_BYTES, MEALME_GROCERY_PILOT_PATH } from "./adapters/schemas.ts"
+
+  export interface AdapterServerConfig {
+    readonly host: string
+    readonly port: number
+  }
+
+  export interface RunningAdapterServer {
+    readonly url: string
+    readonly port: number
+    readonly close: () => Promise<void>
+  }
+
+  function collectNodeBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer | "too_large"> {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+      return Promise.resolve(Buffer.alloc(0))
+    }
+    const contentLen = req.headers["content-length"]
+    const lenVal = Array.isArray(contentLen) ? contentLen[0] : contentLen
+    if (typeof lenVal === "string" && /^\d+$/.test(lenVal.trim()) && Number(lenVal.trim()) > maxBytes) {
+      req.pause()
+      return Promise.resolve("too_large")
+    }
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = []
+      let total = 0
+      req.on("data", (chunk: Buffer) => {
+        total += chunk.byteLength
+        if (total > maxBytes) {
+          req.pause()
+          resolve("too_large")
+          return
+        }
+        chunks.push(chunk)
+      })
+      req.on("end", () => resolve(Buffer.concat(chunks, total)))
+      req.on("error", (err) => reject(err))
+    })
+  }
+
+  /** @throws {Error} */
+  export function listenAdapterHttpServer(
+    config: AdapterServerConfig,
+    handler: (request: Request) => Promise<Response>,
+  ): Promise<RunningAdapterServer> {
+    const server = http.createServer((req, res) => {
+      void (async () => {
+        const isMealMePilot = req.url?.split("?", 1)[0] === MEALME_GROCERY_PILOT_PATH
+        try {
+          const raw = await collectNodeBody(req, MAX_ADAPTER_BODY_BYTES)
+          if (raw === "too_large") {
+            res.statusCode = 413
+            res.setHeader("content-type", "application/json; charset=utf-8")
+            res.end(JSON.stringify({ error: "payload_too_large", ...(isMealMePilot ? {} : { retryable: false }) }))
+            req.destroy()
+            return
+          }
+          const headers = new Headers()
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string") headers.set(k, v)
+            else if (Array.isArray(v)) {
+              for (const entry of v) headers.append(k, entry)
+            }
+          }
+          const host = req.headers.host ?? "127.0.0.1"
+          const url = new URL(req.url ?? "/", `http://${host}`)
+          const init: RequestInit = {
+            method: req.method ?? "GET",
+            headers,
+            ...(raw.byteLength > 0 ? { body: new Uint8Array(raw) } : {}),
+          }
+          const response = await handler(new Request(url, init))
+          res.statusCode = response.status
+          response.headers.forEach((val, key) => {
+            res.setHeader(key, val)
+          })
+          res.end(Buffer.from(await response.arrayBuffer()))
+        } catch {
+          if (!res.headersSent) {
+            res.statusCode = 500
+            res.setHeader("content-type", "application/json; charset=utf-8")
+            res.end(JSON.stringify({ error: "adapter_internal_error", ...(isMealMePilot ? {} : { retryable: true }) }))
+          }
+        }
+      })()
+    })
+    return new Promise((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(config.port, config.host, () => {
+        server.off("error", reject)
+        const addr = server.address()
+        const boundPort = typeof addr === "object" && addr !== null ? addr.port : config.port
+        const hostForUrl = config.host === "0.0.0.0" ? "127.0.0.1" : config.host
+        resolve({
+          url: `http://${hostForUrl}:${String(boundPort)}`,
+          port: boundPort,
+          close: () =>
+            new Promise<void>((done, fail) => {
+              server.close((err) => {
+                if (err) fail(err)
+                else done()
+              })
+            }),
+        })
+      })
+    })
+  }
+
+  /** @throws {never} */
+  export function adapterProcessEnv(): Readonly<Record<string, string | undefined>> {
+    return process.env
+  }
+
+  /** @throws {never} */
+  export function isDirectAdapterExecution(moduleUrl: string): boolean {
+    const entry = process.argv[1]
+    return entry !== undefined && moduleUrl === pathToFileURL(entry).href
+  }
+
+  /** @throws {never} */
+  export function installAdapterShutdown(onStop: () => Promise<void>): void {
+    let active = true
+    const onSignal = () => {
+      if (!active) return
+      active = false
+      void onStop()
+    }
+    process.once("SIGTERM", onSignal)
+    process.once("SIGINT", onSignal)
+  }
+}
+
+import {
+  adapterProcessEnv,
+  installAdapterShutdown,
+  isDirectAdapterExecution,
+  listenAdapterHttpServer,
+  type AdapterServerConfig,
+  type RunningAdapterServer,
+} from node
+
+export type { AdapterServerConfig, RunningAdapterServer }
+
+export interface ProviderAdapterDeps {
+  readonly fetchImpl?: typeof fetch
+  readonly nowMs?: () => number
+  readonly onLog?: (entry: Readonly<Record<string, unknown>>) => void
+  readonly idempotencyStore?: AdapterIdempotencyStore
+  readonly uberTokenCache?: UberOAuthTokenCache
+}
+
+type AdapterReceipt = Receipt<"cloud__providerAdapters", string, string>
+
+export interface ProviderAdapterOutcome {
+  readonly response: Response
+  readonly receipts: readonly AdapterReceipt[]
+}
+
+interface RequestContext {
+  readonly request: Request
+  readonly url: URL
+  readonly pathname: string
+  readonly method: string
+  readonly correlationId: string
+  readonly idempotencyKey: string | undefined
+  readonly idempotencyStore: AdapterIdempotencyStore
+  readonly uberTokenCache: UberOAuthTokenCache
+  readonly nowMillis: number
+  readonly nowSec: number
+  readonly env: ProviderAdapterEnv
+  readonly deps: ProviderAdapterDeps | undefined
+}
+
+export const providerAdapterMachineLayer = providerAdapterMachine()
+
+export effect function readProviderAdapterState() {
+  return try (try Machine).get()
+}
+
+effect function sendAdapterEvent<E extends Event>(
+  event: E,
+  by: Sender<(typeof admits)[E["type"]][number]>,
+) {
+  return try (try Machine).send(event, by)
+}
+
+effect function emitAdapterLog(
+  deps: ProviderAdapterDeps | undefined,
+  entry: Parameters<typeof sanitizeAuditLogEntry>[0],
+) {
+  const clean = sanitizeAuditLogEntry(entry)
+  if (deps?.onLog !== undefined) deps.onLog(clean)
+  try logInfo(JSON.stringify(clean))
+}
+
+function resultToResponse<T>(result: AdapterResult<T>, correlationId: string): Response {
+  if (result.ok) return adapterJsonResponse(result.status, result.data, correlationId)
+  return adapterJsonResponse(
+    result.status,
+    {
+      error: result.error,
+      retryable: result.retryable,
+      ...(result.retryable ? { uncertain: true } : {}),
+    },
+    correlationId,
+  )
+}
+
+async function readDecodedJson<S extends Schema.Top & { readonly DecodingServices: never }>(
+  request: Request,
+  schema: S,
+  strict = false,
+): Promise<
+  | { readonly kind: "ok"; readonly value: S["Type"] }
+  | { readonly kind: "error"; readonly status: number; readonly error: string }
+> {
+  const raw = await readBoundedRawBody(request, MAX_ADAPTER_BODY_BYTES)
+  if (raw.kind === "too_large") return { kind: "error", status: 413, error: "payload_too_large" }
+  if (raw.kind === "invalid") return { kind: "error", status: 400, error: raw.detail }
+  const parsed = parseJsonText(raw.text)
+  if (!parsed.ok) return { kind: "error", status: 400, error: "invalid_json" }
+  const decoded = Option.getOrUndefined(
+    Schema.decodeUnknownOption(schema, strict ? { onExcessProperty: "error" } : undefined)(parsed.value),
+  )
+  if (decoded === undefined) return { kind: "error", status: 400, error: "invalid_request" }
+  return { kind: "ok", value: decoded }
+}
+
+effect function denyUnauthorized(ctx: RequestContext, provider: string): ProviderAdapterOutcome!unknown {
+  try emitAdapterLog(ctx.deps, {
+    event: "adapter_auth_denied",
+    correlationId: ctx.correlationId,
+    provider,
+    method: ctx.method,
+    path: ctx.pathname,
+    status: 401,
+    outcome: "unauthorized",
+  })
+  return {
+    response: adapterJsonResponse(401, { error: "unauthorized", retryable: false }, ctx.correlationId),
+    receipts: [],
+  }
+}
+
+effect function runDecodedEndpoint<S extends Schema.Top & { readonly DecodingServices: never }, T>(input: {
+  readonly ctx: RequestContext
+  readonly provider: string
+  readonly schema: S
+  readonly receipts: readonly AdapterReceipt[]
+  readonly idempotencyScope?: string
+  readonly logRequestDetail?: boolean
+  readonly execute: (decoded: S["Type"]) => Promise<AdapterResult<T>>
+}): ProviderAdapterOutcome!unknown {
+  const decoded = try promise(() => readDecodedJson(input.ctx.request, input.schema))
+  if (decoded.kind === "error") {
+    return {
+      response: adapterJsonResponse(decoded.status, { error: decoded.error, retryable: false }, input.ctx.correlationId),
+      receipts: input.receipts,
+    }
+  }
+  if (input.idempotencyScope !== undefined) {
+    const cached = input.ctx.idempotencyStore.lookup(input.idempotencyScope, input.ctx.idempotencyKey, decoded.value)
+    if (cached.kind === "conflict") {
+      return {
+        response: adapterJsonResponse(409, { error: "idempotency_conflict", retryable: false }, input.ctx.correlationId),
+        receipts: input.receipts,
+      }
+    }
+    if (cached.kind === "replay") {
+      return {
+        response: adapterJsonResponse(cached.status, cached.body, input.ctx.correlationId),
+        receipts: input.receipts,
+      }
+    }
+  }
+  const result = try promise(() => input.execute(decoded.value))
+  if (input.idempotencyScope !== undefined && result.ok) {
+    input.ctx.idempotencyStore.record(
+      input.idempotencyScope,
+      input.ctx.idempotencyKey,
+      decoded.value,
+      result.status,
+      result.data,
+    )
+  }
+  try emitAdapterLog(input.ctx.deps, {
+    event: "adapter_request_completed",
+    correlationId: input.ctx.correlationId,
+    provider: input.provider,
+    method: input.ctx.method,
+    path: input.ctx.pathname,
+    status: result.status,
+    outcome: result.ok ? "ok" : result.error,
+    ...(input.idempotencyScope === undefined ? {} : { idempotencyKeyPresent: input.ctx.idempotencyKey !== undefined }),
+    ...(input.logRequestDetail === true && typeof decoded.value === "object" && decoded.value !== null
+      ? { detail: decoded.value as Readonly<Record<string, unknown>> }
+      : {}),
+  })
+  return { response: resultToResponse(result, input.ctx.correlationId), receipts: input.receipts }
+}
+
+export effect function forwardVerifiedProviderEvent(input: {
+  readonly env: ProviderAdapterEnv
+  readonly event: ForwardedProviderEvent
+  readonly by: Sender<"CheckbookWebhook" | "UberHealthWebhook">
+  readonly correlationId: string
+  readonly deps?: ProviderAdapterDeps
+}) {
+  const current = try readProviderAdapterState()
+  if (current.eventsForwarded >= current.webhooksVerified) {
+    try sendAdapterEvent({ type: "forwardProviderEvent" }, input.by)
+  }
+  const forwarded = try forwardProviderEventToEnclave({
+    env: input.env,
+    event: input.event,
+    correlationId: input.correlationId,
+    ...(input.deps?.fetchImpl === undefined ? {} : { fetchImpl: input.deps.fetchImpl }),
+    ...(input.deps?.nowMs === undefined ? {} : { nowMs: input.deps.nowMs }),
+  })
+  if (!forwarded.ok) {
+    return {
+      ok: false as const,
+      status: forwarded.status,
+      attempts: forwarded.attempts,
+      error: forwarded.error ?? "enclave_forward_failed",
+    }
+  }
+  const proof = try sendAdapterEvent({ type: "forwardProviderEvent" }, input.by)
+  return {
+    ok: true as const,
+    status: forwarded.status,
+    attempts: forwarded.attempts,
+    receipt: fileReceipt("cloud__providerAdapters", "provider-event-forwarded", proof),
+  }
+}
+
+effect function handleWebhookRoute(
+  ctx: RequestContext,
+  provider: "Checkbook" | "UberHealth",
+): ProviderAdapterOutcome!unknown!Machine {
+  const raw = try promise(() => readBoundedRawBody(ctx.request, MAX_ADAPTER_BODY_BYTES))
+  if (raw.kind === "too_large") {
+    return { response: adapterJsonResponse(413, { error: "payload_too_large", retryable: false }, ctx.correlationId), receipts: [] }
+  }
+  if (raw.kind === "invalid") {
+    return { response: adapterJsonResponse(400, { error: raw.detail, retryable: false }, ctx.correlationId), receipts: [] }
+  }
+  const verified =
+    provider === "Checkbook"
+      ? verifyAndParseCheckbookWebhook({
+          env: ctx.env,
+          signatureHeader: ctx.request.headers.get("signature"),
+          rawBytes: raw.bytes,
+          rawText: raw.text,
+          nowSec: ctx.nowSec,
+        })
+      : verifyAndParseUberHealthWebhook({
+          env: ctx.env,
+          signatureHeader: ctx.request.headers.get("x-uber-signature"),
+          rawBytes: raw.bytes,
+          rawText: raw.text,
+          nowSec: ctx.nowSec,
+        })
+  if (!verified.ok) {
+    try emitAdapterLog(ctx.deps, {
+      event: "provider_webhook_rejected",
+      correlationId: ctx.correlationId,
+      provider,
+      method: ctx.method,
+      path: ctx.pathname,
+      status: verified.status,
+      outcome: verified.error,
+    })
+    return {
+      response: adapterJsonResponse(verified.status, { error: verified.error, retryable: verified.status >= 500 }, ctx.correlationId),
+      receipts: [],
+    }
+  }
+  const receipts: AdapterReceipt[] = []
+  const caller =
+    provider === "Checkbook" ? adapterCalledBy("CheckbookWebhook") : adapterCalledBy("UberHealthWebhook")
+  if (provider === "Checkbook") {
+    const accepted = try sendAdapterEvent({ type: "acceptCheckbookWebhook" }, adapterCalledBy("CheckbookWebhook"))
+    receipts.push(fileReceipt("cloud__providerAdapters", "checkbook-webhook-verified", accepted))
+  } else {
+    const accepted = try sendAdapterEvent({ type: "acceptUberHealthWebhook" }, adapterCalledBy("UberHealthWebhook"))
+    receipts.push(fileReceipt("cloud__providerAdapters", "uber-health-webhook-verified", accepted))
+  }
+  const forwarded = try forwardVerifiedProviderEvent({
+    env: ctx.env,
+    event: verified.event,
+    by: caller,
+    correlationId: ctx.correlationId,
+    ...(ctx.deps === undefined ? {} : { deps: ctx.deps }),
+  })
+  if (!forwarded.ok) {
+    try emitAdapterLog(ctx.deps, {
+      event: "provider_webhook_forward_failed",
+      correlationId: ctx.correlationId,
+      provider,
+      method: ctx.method,
+      path: ctx.pathname,
+      status: forwarded.status,
+      outcome: forwarded.error,
+      detail: { eventId: verified.event.eventId, attempts: forwarded.attempts },
+    })
+    return {
+      response: adapterJsonResponse(
+        forwarded.status >= 500 ? forwarded.status : 502,
+        { error: forwarded.error, retryable: true, uncertain: true },
+        ctx.correlationId,
+      ),
+      receipts,
+    }
+  }
+  receipts.push(forwarded.receipt)
+  try emitAdapterLog(ctx.deps, {
+    event: "provider_webhook_forwarded",
+    correlationId: ctx.correlationId,
+    provider,
+    method: ctx.method,
+    path: ctx.pathname,
+    status: 200,
+    outcome: "forwarded",
+    detail: { eventId: verified.event.eventId, providerRef: verified.event.providerRef, status: verified.event.status },
+  })
+  return {
+    response: adapterJsonResponse(200, { accepted: true, eventId: verified.event.eventId }, ctx.correlationId),
+    receipts,
+  }
+}
+
+function vendorCallBase(ctx: RequestContext) {
+  return {
+    env: ctx.env,
+    correlationId: ctx.correlationId,
+    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
+  }
+}
+
+function uberCallCtx(ctx: RequestContext) {
+  return {
+    ...vendorCallBase(ctx),
+    cache: ctx.uberTokenCache,
+    nowMs: ctx.nowMillis,
+  }
+}
+
+effect function runRefEndpoint<T>(
+  ctx: RequestContext,
+  rawSegment: string,
+  invalidError: string,
+  receipts: readonly AdapterReceipt[],
+  execute: (ref: string) => Promise<AdapterResult<T>>,
+): ProviderAdapterOutcome!unknown {
+  const ref = safeDecodePathRef(rawSegment)
+  if (ref === undefined) {
+    return { response: adapterJsonResponse(400, { error: invalidError, retryable: false }, ctx.correlationId), receipts }
+  }
+  const result = try promise(() => execute(ref))
+  return { response: resultToResponse(result, ctx.correlationId), receipts }
+}
+
+effect function runIdemListEndpoint<T>(
+  ctx: RequestContext,
+  receipts: readonly AdapterReceipt[],
+  execute: (idempotencyKey?: string) => Promise<AdapterResult<T>>,
+): ProviderAdapterOutcome!unknown {
+  const keyQuery = ctx.url.searchParams.get("idempotencyKey")?.trim() ?? ""
+  const result = try promise(() => execute(keyQuery.length > 0 ? keyQuery : undefined))
+  return { response: resultToResponse(result, ctx.correlationId), receipts }
+}
+
+effect function handleCheckbookRoutes(
+  ctx: RequestContext,
+  bearer: string | undefined,
+): ProviderAdapterOutcome!unknown!Machine {
+  if (!verifyInternalAdapterBearer(ctx.env.CHECKBOOK_API_KEY, bearer)) {
+    return try denyUnauthorized(ctx, "Checkbook")
+  }
+  if (ctx.method === "POST" && ctx.pathname === "/v3/payment/portal") {
+    return { response: adapterJsonResponse(501, { error: "not_supported", retryable: false }, ctx.correlationId), receipts: [] }
+  }
+  const proof = try sendAdapterEvent({ type: "admitCheckbook" }, adapterCalledBy("InternalEnclave"))
+  const receipts = [fileReceipt("cloud__providerAdapters", "checkbook-call", proof)] as const
+  const base = vendorCallBase(ctx)
+
+  if (ctx.method === "POST" && (ctx.pathname === "/v3/check/digital" || ctx.pathname === "/v3/check/physical")) {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "Checkbook",
+      schema: CheckbookCreateRequestSchema,
+      receipts,
+      idempotencyScope: `checkbook:${ctx.pathname}`,
+      logRequestDetail: true,
+      execute: (reqBody) =>
+        createCheckbookCheck({
+          ...base,
+          kind: ctx.pathname === "/v3/check/physical" ? "physical" : "digital",
+          request: reqBody,
+          ...(ctx.idempotencyKey === undefined ? {} : { idempotencyKey: ctx.idempotencyKey }),
+        }),
+    })
+  }
+  if (ctx.method === "GET" && ctx.pathname === "/v3/payments") {
+    return try runIdemListEndpoint(ctx, receipts, (key) =>
+      listCheckbookPaymentsByIdempotencyKey({ ...base, ...(key === undefined ? {} : { idempotencyKey: key }) }),
+    )
+  }
+  const voidMatch = /^\/v3\/payments\/([^/]+)\/void$/.exec(ctx.pathname)
+  if (ctx.method === "POST" && voidMatch?.[1]) {
+    return try runRefEndpoint(ctx, voidMatch[1], "invalid_payment_ref", receipts, (paymentRef) =>
+      voidCheckbookPayment({ ...base, paymentRef }),
+    )
+  }
+  const getMatch = /^\/v3\/payments\/([^/]+)$/.exec(ctx.pathname)
+  if (ctx.method === "GET" && getMatch?.[1]) {
+    return try runRefEndpoint(ctx, getMatch[1], "invalid_payment_ref", receipts, (paymentRef) =>
+      getCheckbookPayment({ ...base, paymentRef }),
+    )
+  }
+  return { response: adapterJsonResponse(404, { error: "route_not_found", retryable: false }, ctx.correlationId), receipts }
+}
+
+effect function handlePlaidRoutes(
+  ctx: RequestContext,
+  bearer: string | undefined,
+): ProviderAdapterOutcome!unknown!Machine {
+  if (!verifyInternalAdapterBearer(ctx.env.PLAID_API_KEY, bearer)) {
+    return try denyUnauthorized(ctx, "Plaid")
+  }
+  const proof = try sendAdapterEvent({ type: "admitPlaid" }, adapterCalledBy("InternalEnclave"))
+  const receipts = [fileReceipt("cloud__providerAdapters", "plaid-call", proof)] as const
+  const base = vendorCallBase(ctx)
+
+  if (ctx.method === "POST" && ctx.pathname === "/v1/link/token") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "Plaid",
+      schema: PlaidLinkTokenRequestSchema,
+      receipts,
+      execute: (reqBody) => createPlaidLinkToken({ ...base, householdRef: reqBody.householdRef }),
+    })
+  }
+  if (ctx.method === "POST" && ctx.pathname === "/v1/item/exchange") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "Plaid",
+      schema: PlaidItemExchangeRequestSchema,
+      receipts,
+      logRequestDetail: true,
+      execute: (reqBody) => exchangePlaidPublicToken({ ...base, publicToken: reqBody.publicToken }),
+    })
+  }
+  if (ctx.method === "POST" && ctx.pathname === "/v1/transactions/sync") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "Plaid",
+      schema: PlaidTransactionsSyncRequestSchema,
+      receipts,
+      execute: (reqBody) =>
+        syncPlaidTransactions({
+          ...base,
+          itemRef: reqBody.itemRef,
+          ...(reqBody.cursor === undefined ? {} : { cursor: reqBody.cursor }),
+        }),
+    })
+  }
+  return { response: adapterJsonResponse(404, { error: "route_not_found", retryable: false }, ctx.correlationId), receipts }
+}
+
+effect function handleInstacartRoutes(
+  ctx: RequestContext,
+  bearer: string | undefined,
+): ProviderAdapterOutcome!unknown!Machine {
+  if (!verifyInternalAdapterBearer(ctx.env.GROCERY_API_KEY, bearer)) {
+    return try denyUnauthorized(ctx, "Instacart")
+  }
+  if (ctx.method === "POST" && ctx.pathname === "/v1/orders") {
+    return { response: adapterJsonResponse(501, { error: "not_supported", retryable: false }, ctx.correlationId), receipts: [] }
+  }
+  const proof = try sendAdapterEvent({ type: "admitInstacart" }, adapterCalledBy("InternalEnclave"))
+  const receipts = [fileReceipt("cloud__providerAdapters", "instacart-call", proof)] as const
+  const base = vendorCallBase(ctx)
+
+  if (ctx.method === "POST" && ctx.pathname === "/v1/shopping-list-links") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "Instacart",
+      schema: InstacartShoppingListRequestSchema,
+      receipts,
+      idempotencyScope: "instacart:/v1/shopping-list-links",
+      execute: (reqBody) =>
+        createInstacartShoppingListLink({
+          ...base,
+          request: reqBody,
+          ...(ctx.idempotencyKey === undefined ? {} : { idempotencyKey: ctx.idempotencyKey }),
+        }),
+    })
+  }
+  return { response: adapterJsonResponse(404, { error: "route_not_found", retryable: false }, ctx.correlationId), receipts }
+}
+
+effect function handleMealMePilotRoute(ctx: RequestContext, bearer: string | undefined): ProviderAdapterOutcome!unknown!Machine {
+  if (ctx.method !== "POST" || !mealMePilotEnabled(ctx.env.ENCLAVE_ZONE_MODE ?? "")) {
+    return { response: adapterJsonResponse(404, { error: "route_not_found" }, ctx.correlationId), receipts: [] }
+  }
+  if (!verifyInternalAdapterBearer(ctx.env.GROCERY_API_KEY, bearer)) {
+    return { response: adapterJsonResponse(401, { error: "unauthorized" }, ctx.correlationId), receipts: [] }
+  }
+  if (ctx.url.search !== "") {
+    return { response: adapterJsonResponse(400, { error: "invalid_request" }, ctx.correlationId), receipts: [] }
+  }
+  const decoded = try promise(() => readDecodedJson(ctx.request, MealMePilotRequestSchema, true))
+  if (decoded.kind === "error") {
+    return { response: adapterJsonResponse(decoded.status, { error: decoded.error }, ctx.correlationId), receipts: [] }
+  }
+  const proof = try sendAdapterEvent({ type: "admitMealMePilot" }, adapterCalledBy("InternalEnclave"))
+  const result = try promise(() => requestMealMePilot({
+    env: ctx.env,
+    request: decoded.value,
+    nowMs: ctx.nowMillis,
+    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
+  }))
+  return {
+    response: adapterJsonResponse(result.status, result.ok ? result.data : { error: result.error }, ctx.correlationId),
+    receipts: [fileReceipt("cloud__providerAdapters", "mealme-pilot-call", proof)],
+  }
+}
+
+effect function handleUberHealthRoutes(
+  ctx: RequestContext,
+  bearer: string | undefined,
+): ProviderAdapterOutcome!unknown!Machine {
+  if (!verifyInternalAdapterBearer(ctx.env.UBER_HEALTH_API_KEY, bearer)) {
+    return try denyUnauthorized(ctx, "UberHealth")
+  }
+  const proof = try sendAdapterEvent({ type: "admitUberHealth" }, adapterCalledBy("InternalEnclave"))
+  const receipts = [fileReceipt("cloud__providerAdapters", "uber-health-call", proof)] as const
+  const uCtx = uberCallCtx(ctx)
+
+  if (ctx.method === "POST" && ctx.pathname === "/v1/quotes") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "UberHealth",
+      schema: UberQuoteRequestSchema,
+      receipts,
+      logRequestDetail: true,
+      execute: (reqBody) => requestUberQuote(uCtx, reqBody),
+    })
+  }
+  if (ctx.method === "POST" && ctx.pathname === "/v1/trips") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "UberHealth",
+      schema: UberTripCreateRequestSchema,
+      receipts,
+      idempotencyScope: "uber-health:/v1/trips",
+      logRequestDetail: true,
+      execute: (reqBody) => createUberTrip(uCtx, reqBody, ctx.idempotencyKey),
+    })
+  }
+  if (ctx.method === "GET" && ctx.pathname === "/v1/trips") {
+    return try runIdemListEndpoint(ctx, receipts, (key) => listUberTripsByIdempotencyKey(uCtx, key))
+  }
+  const tripActionMatch = /^\/v1\/trips\/([^/]+)(\/cancel)?$/.exec(ctx.pathname)
+  if (tripActionMatch?.[1]) {
+    const isCancel = tripActionMatch[2] === "/cancel"
+    if (isCancel && ctx.method === "POST") {
+      return try runRefEndpoint(ctx, tripActionMatch[1], "invalid_trip_ref", receipts, (ref) => cancelUberTrip(uCtx, ref))
+    }
+    if (!isCancel && ctx.method === "GET") {
+      return try runRefEndpoint(ctx, tripActionMatch[1], "invalid_trip_ref", receipts, (ref) => getUberTrip(uCtx, ref))
+    }
+  }
+  return { response: adapterJsonResponse(404, { error: "route_not_found", retryable: false }, ctx.correlationId), receipts }
+}
+
+export effect function handleProviderAdapterRequest(
+  request: Request,
+  env: ProviderAdapterEnv,
+  deps?: ProviderAdapterDeps,
+): ProviderAdapterOutcome!unknown!Machine {
+  const url = new URL(request.url)
+  const nowMillis = deps?.nowMs !== undefined ? deps.nowMs() : try Clock.currentTimeMillis
+  const ctx: RequestContext = {
+    request,
+    url,
+    pathname: url.pathname,
+    method: request.method.toUpperCase(),
+    correlationId: resolveCorrelationId(request),
+    idempotencyKey: readSafeIdempotencyKey(request),
+    idempotencyStore: deps?.idempotencyStore ?? createAdapterIdempotencyStore(),
+    uberTokenCache: deps?.uberTokenCache ?? new UberOAuthTokenCache(),
+    nowMillis,
+    nowSec: Math.floor(nowMillis / 1000),
+    env,
+    deps,
+  }
+
+  if (ctx.method === "GET" && ctx.pathname === "/health") {
+    return {
+      response: adapterJsonResponse(
+        200,
+        {
+          status: "ok",
+          service: "grace-provider-adapter",
+          providers: {
+            checkbook: isCheckbookConfigured(env),
+            plaid: isPlaidConfigured(env),
+            instacart: isInstacartConfigured(env),
+            uberHealth: isUberHealthConfigured(env),
+          },
+        },
+        ctx.correlationId,
+      ),
+      receipts: [],
+    }
+  }
+  if (ctx.method === "POST" && ctx.pathname === "/webhooks/checkbook") {
+    return try handleWebhookRoute(ctx, "Checkbook")
+  }
+  if (ctx.method === "POST" && ctx.pathname === "/webhooks/uber-health") {
+    return try handleWebhookRoute(ctx, "UberHealth")
+  }
+
+  const bearer = readBearerToken(request)
+  if (ctx.pathname === MEALME_GROCERY_PILOT_PATH) {
+    return try handleMealMePilotRoute(ctx, bearer)
+  }
+  if (
+    ctx.pathname === "/v3/payment/portal" ||
+    ctx.pathname === "/v3/check/digital" ||
+    ctx.pathname === "/v3/check/physical" ||
+    ctx.pathname === "/v3/payments" ||
+    /^\/v3\/payments\/[^/]+(?:\/void)?$/.test(ctx.pathname)
+  ) {
+    return try handleCheckbookRoutes(ctx, bearer)
+  }
+  if (
+    ctx.pathname === "/v1/link/token" ||
+    ctx.pathname === "/v1/item/exchange" ||
+    ctx.pathname === "/v1/transactions/sync"
+  ) {
+    return try handlePlaidRoutes(ctx, bearer)
+  }
+  if (ctx.pathname === "/v1/shopping-list-links" || ctx.pathname === "/v1/orders") {
+    return try handleInstacartRoutes(ctx, bearer)
+  }
+  if (
+    ctx.pathname === "/v1/quotes" ||
+    ctx.pathname === "/v1/trips" ||
+    /^\/v1\/trips\/[^/]+(?:\/cancel)?$/.test(ctx.pathname)
+  ) {
+    return try handleUberHealthRoutes(ctx, bearer)
+  }
+  return { response: adapterJsonResponse(404, { error: "route_not_found", retryable: false }, ctx.correlationId), receipts: [] }
+}
+
+export interface StartProviderAdapterOptions {
+  readonly env: ProviderAdapterEnv
+  readonly config: AdapterServerConfig
+  readonly deps?: ProviderAdapterDeps
+}
+
+export effect function startProviderAdapterServer(options: StartProviderAdapterOptions) {
+  const sharedDeps: ProviderAdapterDeps = {
+    ...options.deps,
+    idempotencyStore: options.deps?.idempotencyStore ?? createAdapterIdempotencyStore(),
+    uberTokenCache: options.deps?.uberTokenCache ?? new UberOAuthTokenCache(),
+  }
+  const runtime = ManagedRuntime.make(providerAdapterMachineLayer)
+  const handler = async (request: Request): Promise<Response> => {
+    const outcome = await runtime.runPromise(handleProviderAdapterRequest(request, options.env, sharedDeps))
+    return outcome.response
+  }
+  const server = try tryPromise(() => listenAdapterHttpServer(options.config, handler))
+  return {
+    url: server.url,
+    port: server.port,
+    close: async () => {
+      await server.close()
+      await runtime.dispose()
+    },
+  }
+}
+
+async function runProviderAdapterService(): Promise<void> {
+  const env = await runPromise(Schema.decodeUnknownEffect(ProviderAdapterEnvSchema)(adapterProcessEnv()))
+  const server = await runPromise(
+    startProviderAdapterServer({
+      env,
+      config: { host: env.HOST ?? "0.0.0.0", port: env.PORT ?? 8444 },
+    }),
+  )
+  await runPromise(logInfo(JSON.stringify({ event: "provider_adapter_listening", url: server.url })))
+  installAdapterShutdown(async () => {
+    await server.close()
+  })
+}
+
+if (isDirectAdapterExecution(import.meta.url)) {
+  void runProviderAdapterService()
+}

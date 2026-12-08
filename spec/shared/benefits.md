@@ -14,6 +14,10 @@ The access that lets an editor manage benefits is set in the [Care Circle](./car
 
 Each fact holds its value, where it came from (said by the senior, entered by a caregiver, read from a document, or a saved detail) and whether it is proposed or confirmed. A fact read from a document names that document, which stays in Documents and opens from there ("Medicare summary · Open in Documents"); Benefits keeps no copy of it. The senior and caregivers who manage benefits enter confirmed facts in their own name; the enclave proposes facts it read from a document, which count for nothing until the senior or such a caregiver confirms them. A value must fit its field: amounts are ranges in cents, a household has at least one person, and a residence names a state.
 
+A tablet in the synthetic pilot displays a validated state from the enclave.
+If a reply arrives with an earlier revision than the state in view, the tablet
+keeps the newer state.
+
 ```quint
 type BenefitsActor = SeniorOnTablet | PrimaryInCompanion | EditorInCompanion | BenefitsEnclave | GraceAgent | ConciergeDesk
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
@@ -179,6 +183,9 @@ pure val initial: Benefits = {
   today: 100,
   revision: 0
 }
+
+pure def benefitsSnapshotIsCurrent(currentRevision: int, replyRevision: int): bool =
+  replyRevision >= currentRevision
 
 pure val allFields: List[FieldKey] = List(
   Residence, BirthDay, HouseholdSize, MonthlyIncome, CountableAssets, MedicareA, MedicareB, MedicareD,

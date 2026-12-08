@@ -2,6 +2,7 @@
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true })
 
 const ENCLAVE_SESSION_TOKEN_PATTERN = /^eliza_session_[A-Za-z0-9_-]{43}$/
+const ENCLAVE_DEVICE_BEARER_PATTERN = /^Bearer (eliza_mobile_[0-9a-f]{64})$/
 const SESSION_COOKIE_PREFIXES = ["__Host-eliza-session=", "eliza-session="] as const
 
 function extractSingleCookieToken(cookieHeader: string, prefix: string): string | undefined {
@@ -15,10 +16,11 @@ function extractSingleCookieToken(cookieHeader: string, prefix: string): string 
 }
 
 /** @throws {never} */
-export function sessionToken(request: Request): string | undefined {
+export function sessionToken(request: Request, allowDeviceBearer = false): string | undefined {
   const authorization = request.headers.get("authorization")
   if (authorization !== null) {
-    return /^Bearer (eliza_session_[A-Za-z0-9_-]{43})$/.exec(authorization)?.[1]
+    return /^Bearer (eliza_session_[A-Za-z0-9_-]{43})$/.exec(authorization)?.[1] ??
+      (allowDeviceBearer ? ENCLAVE_DEVICE_BEARER_PATTERN.exec(authorization)?.[1] : undefined)
   }
   const cookieHeader = request.headers.get("cookie")
   if (cookieHeader === null) return undefined
@@ -33,13 +35,20 @@ export function sessionToken(request: Request): string | undefined {
   return undefined
 }
 
+export type BoundedTextResult =
+  | { readonly kind: "ok"; readonly text: string }
+  | { readonly kind: "too_large" }
+  | { readonly kind: "invalid"; readonly detail: string }
+
 export type BoundedJsonResult =
   | { readonly kind: "ok"; readonly value: unknown }
   | { readonly kind: "too_large" }
   | { readonly kind: "invalid"; readonly detail: string }
 
+type HttpBody = Pick<Request, "headers" | "body">
+
 /** @throws {never} */
-export async function readBoundedJsonBody(request: Request, maxBytes: number): Promise<BoundedJsonResult> {
+export async function readBoundedTextBody(request: HttpBody, maxBytes: number): Promise<BoundedTextResult> {
   const contentLength = request.headers.get("content-length")
   if (contentLength !== null && /^\d+$/.test(contentLength.trim())) {
     if (Number(contentLength.trim()) > maxBytes) {
@@ -47,7 +56,7 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
     }
   }
   if (request.body === null) {
-    return { kind: "ok", value: {} }
+    return { kind: "ok", text: "" }
   }
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
@@ -67,17 +76,22 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
   } catch {
     return { kind: "invalid", detail: "unreadable_body" }
   }
-  if (totalBytes === 0) return { kind: "ok", value: {} }
+  if (totalBytes === 0) return { kind: "ok", text: "" }
   const merged = chunks.length === 1 ? (chunks[0] ?? new Uint8Array()) : concatChunks(chunks, totalBytes)
-  let rawText: string
   try {
-    rawText = UTF8_FATAL_DECODER.decode(merged)
+    return { kind: "ok", text: UTF8_FATAL_DECODER.decode(merged) }
   } catch {
     return { kind: "invalid", detail: "invalid_utf8" }
   }
-  if (rawText.trim().length === 0) return { kind: "ok", value: {} }
+}
+
+/** @throws {never} */
+export async function readBoundedJsonBody(request: HttpBody, maxBytes: number): Promise<BoundedJsonResult> {
+  const read = await readBoundedTextBody(request, maxBytes)
+  if (read.kind !== "ok") return read
+  if (read.text.trim().length === 0) return { kind: "ok", value: {} }
   try {
-    return { kind: "ok", value: JSON.parse(rawText) as unknown }
+    return { kind: "ok", value: JSON.parse(read.text) as unknown }
   } catch {
     return { kind: "invalid", detail: "invalid_json" }
   }

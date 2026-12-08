@@ -1,0 +1,40 @@
+// spec/concierge/groceryAndErrands.md, "Story: Preview grocery delivery in the New York City pilot"
+import { groceryPilotAvailable } from "../gen/cloud__enclave.effect.vibe"
+import { fetchGroceryPilot, groceryPilotAdapter } from "./enclave/groceryPilot.egress.vibe"
+import { auditedDeny, decodeBodyWith, enclaveJson, resolveAuditActor, resolveGroceryActor } from "./enclaveRoutesShared.vibe"
+import { type EnclaveDbClient, type EnclaveEnv, decodeGroceryPilotBody } from "./enclaveSchemas.ts"
+import { appendPersistedAudit, withHouseholdTransaction } from "./enclaveStore.vibe"
+
+export effect function handleConciergeGroceryPilot(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  fetchImpl?: typeof fetch,
+) {
+  const syntheticPilot = env.ENCLAVE_ZONE_MODE === "synthetic-pilot"
+  if (!groceryPilotAvailable(syntheticPilot, true)) return enclaveJson(404, { error: "pilot_route_unavailable" })
+  const body = try decodeBodyWith(request, decodeGroceryPilotBody)
+  const access = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (resolveGroceryActor(caller.actorRole) === undefined) {
+      const response = try auditedDeny(tx, caller.householdId, "Auth", `concierge.grocery.pilot.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+        error: "concierge_grocery_denied",
+      })
+      return { kind: "denied" as const, response }
+    }
+    const adapter = groceryPilotAdapter(env)
+    if (adapter === undefined) {
+      return { kind: "denied" as const, response: enclaveJson(503, { error: "mealme_unconfigured" }) }
+    }
+    try appendPersistedAudit(tx, caller.householdId, {
+      category: "Auth",
+      resultKind: "AllowAudit",
+      actionCode: `concierge.grocery.pilot.${body.action}.admitted`,
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return { kind: "admitted" as const, adapter }
+  })
+  if (access.kind === "denied") return access.response
+  const result = try promise(() => fetchGroceryPilot(access.adapter, body, fetchImpl))
+  return enclaveJson(result.status, result.payload)
+}

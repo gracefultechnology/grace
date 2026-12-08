@@ -6,10 +6,13 @@ same-origin session cookie into a bearer token on the hosted API routes,
 enforces sender admission on every modeled mutating route, validates checked
 cookie and route parameter shapes, derives per-session file-scope digests,
 keeps refresh cookies, inference cache credentials, and database connection
-strings behind named secrets and egress modules, and rewrites the registered
-Stripe billing webhook path before forwarding to `@elizaos/cloud-worker`.
+strings behind named secrets and egress modules, carries signed-in browser
+requests for the synthetic pilot enclave to its configured origin, and
+rewrites the registered Stripe billing webhook path before forwarding to
+`@elizaos/cloud-worker`.
 
 - [Zone-1 HIPAA Enclave HTTP surface](./enclave.md)
+- [Private provider adapter service](./providerAdapters.md)
 
 ## Domain
 
@@ -23,6 +26,14 @@ auth callbacks, approval pages, file import links, speech WebSocket upgrades,
 auth providers and sessions, user profile, mobile config, billing limits,
 subscription plans, session file scopes, device reminders and attachments,
 Google mail and calendar reads, and provider-neutral mail and calendar reads.
+The configured web origin may preflight declared browser API routes. A
+preflight neither dispatches to a provider nor advances any gateway counter.
+Early gateway refusals on those methods and paths retain their status and body
+and are readable by the configured browser origin. This lets a signed-out
+browser read the refresh refusal and present sign-in. Foreign origins and
+webhook routes receive no browser CORS grant from the gateway.
+The Google sign-in callback goes to the identity service for state and code
+verification.
 
 ```quint
 type CloudActor = SignedInBrowser | StripeWebhookSender | PublicCaller
@@ -434,6 +445,7 @@ pure val filesScopeRoute: Endpoint = { method: Get, path: "/api/product/files/sc
 pure val authProvidersRoute: Endpoint = { method: Get, path: "/api/auth/providers", does: "", as: "", machine: reflected }
 pure val authSessionRoute: Endpoint = { method: Get, path: "/api/auth/session", does: "", as: "", machine: reflected }
 pure val authGoogleStartRoute: Endpoint = { method: Get, path: "/api/auth/google/start", does: "", as: "", machine: reflected }
+pure val authGoogleCallbackRoute: Endpoint = { method: Get, path: "/api/auth/google/callback", does: "", as: "", machine: reflected }
 pure val userProfileRoute: Endpoint = { method: Get, path: "/api/v1/user", does: "", as: "", machine: reflected }
 pure val mobileConfigRoute: Endpoint = { method: Get, path: "/api/v1/app-auth/mobile/config", does: "", as: "", machine: reflected }
 pure val speechWsRoute: Endpoint = { method: Get, path: "/api/v1/voice/speech/ws", does: "", as: "", machine: reflected }
@@ -531,6 +543,53 @@ pure val mobileAuthAckRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/
 
 ```quint
 pure val stripeWebhookRoute: Endpoint = { method: Post, path: "/api/v1/billing/webhook", does: "deliverStripeWebhook", as: senderName(StripeWebhookSender), machine: reflected }
+```
+
+## Story: Reach the synthetic pilot enclave through the cloud gateway
+
+> As a signed-in person using Grace's tablet or Companion in a browser, I want
+> the cloud gateway to carry my pilot enclave requests with my session, so
+> that the browser never holds a bearer token and the enclave never sees my
+> cookies or Cloudflare's proxy headers.
+
+### The gateway forwards only signed-in pilot enclave requests from a trusted web origin
+
+The gateway forwards an enclave request only on the public API origin, only
+when an enclave origin is configured (HTTPS, or HTTP on a loopback host), only
+for `GET`, `POST`, or `DELETE` on a synthetic pilot path other than the
+anonymous companion pairing invite lookup, only from the configured web or
+Companion origin, and only with a valid browser session cookie. Any other
+enclave request is refused as not served here, a foreign origin is refused,
+and a missing session asks for sign-in without contacting the enclave. A
+trusted origin may preflight exactly the requests the gateway serves. A
+forwarded body carries at most 128 KiB.
+
+```quint
+type EnclaveGatewayRequest = {
+  apiOrigin: bool,
+  configured: bool,
+  method: str,
+  pilotPath: bool,
+  anonymousLookup: bool,
+  trustedOrigin: bool,
+  sessionPresent: bool,
+}
+
+pure def enclaveGatewayServes(r: EnclaveGatewayRequest): bool =
+  r.apiOrigin and
+  r.configured and
+  Set("GET", "POST", "DELETE").contains(r.method) and
+  r.pilotPath and
+  not(r.anonymousLookup)
+
+pure def enclaveGatewayPreflights(r: EnclaveGatewayRequest): bool =
+  enclaveGatewayServes(r) and r.trustedOrigin
+
+pure def enclaveGatewayForwards(r: EnclaveGatewayRequest): bool =
+  enclaveGatewayPreflights(r) and r.sessionPresent
+
+pure def enclaveGatewayBodyFits(bytes: int): bool =
+  bytes >= 0 and bytes <= 131072
 ```
 
 ## Story: Keep browser session tokens secret at the cloud gateway

@@ -33,11 +33,30 @@ export type HouseholdSession =
       readonly kind: "Connected";
       readonly role: CaregiverRole;
       readonly areas: readonly HouseholdArea[];
+      readonly accountId?: string;
       readonly memberId?: string;
       readonly callerId?: string;
       readonly householdId?: string;
       readonly sessionToken?: string;
     };
+
+export interface CompanionAvailabilityState {
+  readonly restricted: boolean;
+  readonly routes: readonly string[];
+  readonly providers: readonly string[];
+}
+
+export const INITIAL_AVAILABILITY_STATE: CompanionAvailabilityState = {
+  restricted: false,
+  routes: [],
+  providers: [],
+};
+
+export const CLOSED_AVAILABILITY_STATE: CompanionAvailabilityState = {
+  restricted: true,
+  routes: [],
+  providers: [],
+};
 
 export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";
 
@@ -115,6 +134,7 @@ export interface BenefitProgramSummary {
 
 export interface CompanionBenefitsState {
   readonly connected: boolean;
+  readonly syntheticPilot?: boolean;
   readonly activeCases: number;
   readonly eligibleCount: number;
   readonly nextQuestion: string;
