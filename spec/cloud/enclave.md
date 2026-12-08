@@ -1,10 +1,11 @@
 # Zone-1 HIPAA Enclave HTTP surface
 
-The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 59 HTTP routes:
+The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 64 HTTP routes:
 one unauthenticated liveness probe (`GET /health`), one invite-code-scoped
-pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), one
-shared-secret carrier inbound webhook
-(`POST /api/product/enclave/concierge/voice/carrier`), and 56
+pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), two
+shared-secret inbound webhooks
+(`POST /api/product/enclave/concierge/voice/carrier` and
+`POST /api/product/enclave/concierge/grocery/webhook`), and 60
 session-authenticated household PHI, compliance, care-circle, calling,
 benefits, document, vault, reminders, wellness, device-hardening,
 concierge, and companion sync routes. Every route is
@@ -18,14 +19,17 @@ and sender admission. Every enclave credential stays secret behind a named
 ### Enclave HTTP actors and mutation counters
 
 Mutating enclave requests arrive either from an authenticated household member
-holding a verified Grace session token (`SignedInSession`) or from the executed-BAA
+holding a verified Grace session token (`SignedInSession`), from the executed-BAA
 telephony carrier delivering a shared-secret inbound voice webhook
-(`CarrierWebhook`). Read-only routes serve liveness, enclave health, audit
+(`CarrierWebhook`), or from MealMe delivering a shared-secret grocery tracking
+webhook (`MealMeWebhook`, verified with timing-safe secret comparison and
+re-fetched authoritatively via `GET /account/orders` before advancing order
+state). Read-only routes serve liveness, enclave health, audit
 chain reads, household domain snapshots, concierge vertical reads, and
 companion sync reads.
 
 ```quint
-type EnclaveHttpActor = SignedInSession | CarrierWebhook
+type EnclaveHttpActor = SignedInSession | CarrierWebhook | MealMeWebhook
 type EnclaveGateway = {
   auditWrites: int,
   phiAdmissions: int,
@@ -35,6 +39,7 @@ type EnclaveGateway = {
   conciergeMutations: int,
   companionSyncs: int,
   carrierWebhooks: int,
+  mealmeWebhooks: int,
 }
 pure val initial: EnclaveGateway = {
   auditWrites: 0,
@@ -45,6 +50,7 @@ pure val initial: EnclaveGateway = {
   conciergeMutations: 0,
   companionSyncs: 0,
   carrierWebhooks: 0,
+  mealmeWebhooks: 0,
 }
 ```
 
@@ -59,7 +65,8 @@ pure def alwaysEnclaveCountersNonNegative(e: EnclaveGateway): bool =
   e.householdMutations >= 0 and
   e.conciergeMutations >= 0 and
   e.companionSyncs >= 0 and
-  e.carrierWebhooks >= 0
+  e.carrierWebhooks >= 0 and
+  e.mealmeWebhooks >= 0
 ```
 
 ## Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission
@@ -254,7 +261,7 @@ pure def mutateComplianceB2b(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGa
   { ...e, householdMutations: e.householdMutations + 1 }
 ```
 
-### Carrier voice webhooks require the carrier webhook sender
+### Carrier voice and MealMe grocery webhooks require their dedicated webhook senders
 
 ```quint
 pure def canDeliverCarrierVoiceWebhook(e: EnclaveGateway, by: EnclaveHttpActor): bool =
@@ -262,6 +269,12 @@ pure def canDeliverCarrierVoiceWebhook(e: EnclaveGateway, by: EnclaveHttpActor):
 
 pure def deliverCarrierVoiceWebhook(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
   { ...e, carrierWebhooks: e.carrierWebhooks + 1 }
+
+pure def canDeliverMealMeWebhook(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == MealMeWebhook
+
+pure def deliverMealMeWebhook(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, mealmeWebhooks: e.mealmeWebhooks + 1 }
 ```
 
 ### Sensitive enclave counters only advance on their dedicated route transitions
@@ -272,10 +285,11 @@ pure def stepSensitiveCountersOnlyAdvanceOnTheirRoute(before: EnclaveGateway, vi
   (after.phiAdmissions > before.phiAdmissions implies via == "admitPhiRoute") and
   (after.zoneTwoDispatches > before.zoneTwoDispatches implies via == "dispatchZoneTwo") and
   (after.shredExecutions > before.shredExecutions implies via == "shredHousehold") and
-  (after.carrierWebhooks > before.carrierWebhooks implies via == "deliverCarrierVoiceWebhook")
+  (after.carrierWebhooks > before.carrierWebhooks implies via == "deliverCarrierVoiceWebhook") and
+  (after.mealmeWebhooks > before.mealmeWebhooks implies via == "deliverMealMeWebhook")
 ```
 
-### Core compliance, household, concierge, companion, and carrier webhook routes are all reachable
+### Core compliance, household, concierge, companion, carrier webhook, and MealMe webhook routes are all reachable
 
 ```quint
 pure def sometimesPhiAndAuditUsed(e: EnclaveGateway): bool =
@@ -286,6 +300,9 @@ pure def sometimesZoneTwoAndShredUsed(e: EnclaveGateway): bool =
 
 pure def sometimesCarrierWebhookDelivered(e: EnclaveGateway): bool =
   e.carrierWebhooks > 0
+
+pure def sometimesMealMeWebhookDelivered(e: EnclaveGateway): bool =
+  e.mealmeWebhooks > 0
 
 pure def sometimesDomainRoutesUsed(e: EnclaveGateway): bool =
   e.householdMutations > 0 and e.conciergeMutations > 0 and e.companionSyncs > 0
@@ -421,6 +438,26 @@ pure val conciergeGroceryGetRoute: EnclaveEndpoint = {
 pure val conciergeGroceryPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/concierge/grocery", does: "mutateConciergeGrocery", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val conciergeGrocerySearchRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/grocery/search", does: "mutateConciergeGrocery", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val conciergeGroceryQuoteRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/grocery/quote", does: "mutateConciergeGrocery", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val conciergeGroceryPaymentMethodsGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/concierge/grocery/payment-methods", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val conciergeGroceryPaymentMethodsPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/grocery/payment-methods", does: "mutateConciergeGrocery", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val mealmeGroceryWebhookRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/grocery/webhook", does: "deliverMealMeWebhook", as: senderName(MealMeWebhook), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: true,
 }
 pure val conciergeMedicationsGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/concierge/medications", does: "", as: "", machine: reflected,
@@ -614,4 +651,25 @@ type SecretTelnyxApiKey = str
 
 pure def declassifyTelnyxApiKeyPresent(key: SecretTelnyxApiKey): bool = key != ""
 pure def declassifyToTelnyxBearerHeader(key: SecretTelnyxApiKey): str = key
+```
+
+### MealMe API keys, webhook secrets, and delivery access codes leave only through their dedicated egress sinks
+
+The MealMe API key (`SecretMealMeApiKey`) is declassified exclusively in `packages/concierge/src/providers/mealme.egress.vibe` to populate the `Id-Token` header on MealMe API requests. The MealMe webhook secret (`SecretMealMeWebhookSecret`) is declassified exclusively in `apps/cloud/src/enclave/mealmeWebhook.egress.vibe` for timing-safe signature verification on `POST /api/product/enclave/concierge/grocery/webhook` before authoritative `GET /account/orders` reconciliation. Gate and door access codes (`SecretDeliveryAccessCode`) remain Zone-1 enclave secrets that are never exposed to the LLM or lock-screen push relays and are declassified exclusively at MealMe checkout egress.
+
+```quint
+type SecretMealMeApiKey = str
+
+pure def declassifyMealMeApiKeyPresent(key: SecretMealMeApiKey): bool = key != ""
+pure def declassifyToMealMeIdTokenHeader(key: SecretMealMeApiKey): str = key
+
+type SecretMealMeWebhookSecret = str
+
+pure def declassifyMealMeWebhookSecretPresent(secret: SecretMealMeWebhookSecret): bool = secret != ""
+pure def declassifyToMealMeWebhookVerify(secret: SecretMealMeWebhookSecret): str = secret
+
+type SecretDeliveryAccessCode = str
+
+pure def declassifyDeliveryAccessCodePresent(code: SecretDeliveryAccessCode): bool = code != ""
+pure def declassifyToMealMeCheckoutDropoff(code: SecretDeliveryAccessCode): str = code
 ```

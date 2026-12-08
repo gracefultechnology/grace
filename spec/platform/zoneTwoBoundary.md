@@ -1,10 +1,10 @@
 # Fail-Closed Zone-2 Scrubbing Boundary
 
-Grace bridges Zone-1 healthcare context with Zone-2 non-BAA consumer vendors: Stripe (SSA §1179 raw payment clearing), Plaid (read-only elder-fraud banking signals), Instacart (grocery ordering), Uber Guest (non-medical consumer rides), Google Places (local business lookup), and APNs/FCM (mobile push notification relays). No Protected Health Information (PHI) may ever cross from Zone 1 into any Zone-2 vendor. This spec models PHI values with the secret type `SecretPhiField` so static taint checking forbids any PHI value from entering a Zone-2 projection, Stripe metadata record, or push payload, while the runtime scrubber fails closed on unallowlisted fields, non-opaque Stripe metadata, or detected PHI.
+Grace bridges Zone-1 healthcare context with Zone-2 non-BAA consumer vendors: Stripe (SSA §1179 raw payment clearing), Plaid (read-only elder-fraud banking signals), Instacart (grocery ordering), MealMe (direct grocery and meal discovery, quoting, and fulfillment), Uber Guest (non-medical consumer rides), Google Places (local business lookup), and APNs/FCM (mobile push notification relays). No Protected Health Information (PHI) and no enclave secret credentials (`SecretClinicalNote`, `SecretCardPan`, `SecretMealMeApiKey`, `SecretMealMeWebhookSecret`, or raw vault credentials) may ever cross from Zone 1 into any Zone-2 vendor. This spec models PHI values with the secret type `SecretPhiField` so static taint checking forbids any PHI value from entering a Zone-2 projection, Stripe metadata record, MealMe payload, or push payload, while the runtime scrubber fails closed on unallowlisted fields, secret credentials, non-opaque Stripe metadata, or detected PHI.
 
 ## Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist
 
-> As a household member and compliance officer, I want every outbound request to Stripe, Plaid, Instacart, Uber Guest, Google Places, and APNs/FCM to pass a fail-closed schema projection so zero medical PHI or unallowlisted fields ever leave the HIPAA enclave.
+> As a household member and compliance officer, I want every outbound request to Stripe, Plaid, Instacart, MealMe, Uber Guest, Google Places, and APNs/FCM to pass a fail-closed schema projection so zero medical PHI, enclave secrets, or unallowlisted fields ever leave the HIPAA enclave.
 
 ### Only allowlisted non-PHI fields with clean scrubber checks cross into Zone 2
 
@@ -17,6 +17,7 @@ type ZoneTwoVendor =
   | StripeVendor
   | PlaidVendor
   | InstacartVendor
+  | MealMeVendor
   | UberGuestVendor
   | GooglePlacesVendor
   | ApnsFcmVendor
@@ -28,10 +29,22 @@ type FieldKind =
   | DeliveryAddressField
   | CurbsideMobilityNoteField
   | ItemSkuListField
+  | StoreMenuIdField
+  | FulfillmentModeField
+  | DeliveryWindowField
+  | TipAmountField
+  | DeliveryInstructionsField
+  | SubstitutionPrefField
+  | CustomerOrderIdField
   | PlaceCategoryQueryField
   | MedicalDiagnosisField
   | MedicationNameField
   | ClinicSpecialtyField
+  | ClinicalNoteField
+  | CardPanField
+  | MealMeApiKeyField
+  | MealMeWebhookSecretField
+  | VaultCredentialField
   | UnlistedCustomField
 type ScrubDecision =
   | ScrubIdle
@@ -73,7 +86,10 @@ pure val initial: BoundaryState = {
 }
 
 pure def isPhiFieldKind(fk: FieldKind): bool =
-  fk == MedicalDiagnosisField or fk == MedicationNameField or fk == ClinicSpecialtyField
+  fk == MedicalDiagnosisField or fk == MedicationNameField or fk == ClinicSpecialtyField or fk == ClinicalNoteField
+
+pure def isSecretCredentialFieldKind(fk: FieldKind): bool =
+  fk == CardPanField or fk == MealMeApiKeyField or fk == MealMeWebhookSecretField or fk == VaultCredentialField
 
 pure def isStripeOpaqueField(fk: FieldKind): bool =
   fk == OpaqueHouseholdIdField or fk == GenericPlanCodeField
@@ -81,11 +97,24 @@ pure def isStripeOpaqueField(fk: FieldKind): bool =
 pure def isZeroPhiPushField(fk: FieldKind): bool =
   fk == OpaqueEventIdField or fk == GenericPushCategoryField
 
+pure def isMealMeAllowlistedField(fk: FieldKind): bool =
+  fk == OpaqueHouseholdIdField or
+  fk == DeliveryAddressField or
+  fk == StoreMenuIdField or
+  fk == ItemSkuListField or
+  fk == FulfillmentModeField or
+  fk == DeliveryWindowField or
+  fk == TipAmountField or
+  fk == DeliveryInstructionsField or
+  fk == SubstitutionPrefField or
+  fk == CustomerOrderIdField
+
 pure def isAllowlistedForVendor(v: ZoneTwoVendor, fk: FieldKind): bool =
   match v {
     | StripeVendor => isStripeOpaqueField(fk)
     | PlaidVendor => fk == OpaqueHouseholdIdField
     | InstacartVendor => fk == OpaqueHouseholdIdField or fk == DeliveryAddressField or fk == ItemSkuListField
+    | MealMeVendor => isMealMeAllowlistedField(fk)
     | UberGuestVendor => fk == OpaqueHouseholdIdField or fk == DeliveryAddressField or fk == CurbsideMobilityNoteField
     | GooglePlacesVendor => fk == PlaceCategoryQueryField
     | ApnsFcmVendor => isZeroPhiPushField(fk)
@@ -96,6 +125,7 @@ pure def actorOwnsVendor(actor: BoundaryActor, v: ZoneTwoVendor): bool =
     | StripeVendor => actor == BillingBroker
     | PlaidVendor => actor == BillingBroker
     | InstacartVendor => actor == ConciergeBroker
+    | MealMeVendor => actor == ConciergeBroker
     | UberGuestVendor => actor == ConciergeBroker
     | GooglePlacesVendor => actor == ConciergeBroker
     | ApnsFcmVendor => actor == PushBroker
@@ -216,6 +246,7 @@ pure def blockZoneTwo(
 pure def alwaysZeroPhiCrossesToZone2Vendor(b: BoundaryState): bool =
   isAllowlistedForVendor(b.lastSentVendor, b.lastSentField) and
   not(isPhiFieldKind(b.lastSentField)) and
+  not(isSecretCredentialFieldKind(b.lastSentField)) and
   (b.dispatchedCount > 0 implies b.lastSentValue != "")
 
 pure def alwaysStripeMetadataContainsOnlyOpaqueIds(b: BoundaryState): bool =
@@ -235,6 +266,7 @@ pure def stepZoneTwoEgressStrictlyAllowlisted(before: BoundaryState, after: Boun
     | ZoneTwoEgressSent(s) =>
       isAllowlistedForVendor(s.vendor, s.fieldKind) and
       not(isPhiFieldKind(s.fieldKind)) and
+      not(isSecretCredentialFieldKind(s.fieldKind)) and
       s.publicValue != "" and
       (s.vendor == StripeVendor implies isStripeOpaqueField(s.fieldKind)) and
       (s.vendor == ApnsFcmVendor implies isZeroPhiPushField(s.fieldKind))
@@ -244,6 +276,9 @@ pure def stepZoneTwoEgressStrictlyAllowlisted(before: BoundaryState, after: Boun
 
 pure def lawPhiKindsNeverAllowlisted(vendor: ZoneTwoVendor, fieldKind: FieldKind): bool =
   isPhiFieldKind(fieldKind) implies not(isAllowlistedForVendor(vendor, fieldKind))
+
+pure def lawSecretCredentialsNeverAllowlisted(vendor: ZoneTwoVendor, fieldKind: FieldKind): bool =
+  isSecretCredentialFieldKind(fieldKind) implies not(isAllowlistedForVendor(vendor, fieldKind))
 
 pure def lawUnlistedFieldFailsClosed(vendor: ZoneTwoVendor): bool =
   not(isAllowlistedForVendor(vendor, UnlistedCustomField))
@@ -286,6 +321,12 @@ pure def sometimesUnallowlistedFieldBlocked(b: BoundaryState): bool =
 pure def sometimesSecretPhiBlockedAtBoundary(b: BoundaryState): bool =
   b.lastDecision == BlockedPhiDetected and b.blockedCount > 0
 
+pure def sometimesMealMeAllowlistedDispatched(b: BoundaryState): bool =
+  b.dispatchedCount > 0 and b.lastSentVendor == MealMeVendor and isMealMeAllowlistedField(b.lastSentField)
+
+pure def sometimesMealMeSecretBlocked(b: BoundaryState): bool =
+  b.lastDecision == BlockedUnallowlisted and b.blockedCount > 0
+
 pure val eval_witness_sometimesStripeOpaqueMetadataDispatched =
   ("dispatchZoneTwo", StripeVendor, OpaqueHouseholdIdField, "hh_opaque_01", "", BillingBroker)
 
@@ -299,6 +340,12 @@ pure val eval_witness_sometimesSecretPhiBlockedAtBoundary = (
   ("stageZoneOnePhi", "oncology_followup", ConciergeBroker),
   ("blockZoneTwo", UberGuestVendor, CurbsideMobilityNoteField, "curbside_assist", "lisinopril_10mg", ConciergeBroker)
 )
+
+pure val eval_witness_sometimesMealMeAllowlistedDispatched =
+  ("dispatchZoneTwo", MealMeVendor, DeliveryInstructionsField, "curbside_assist", "", ConciergeBroker)
+
+pure val eval_witness_sometimesMealMeSecretBlocked =
+  ("blockZoneTwo", MealMeVendor, CardPanField, "hh_opaque_01", "", ConciergeBroker)
 ```
 
 ### Every Zone-2 vendor allowlist entry is declared as a checked ZoneTwoAllowRule instance
@@ -311,6 +358,16 @@ pure val plaidHouseholdRule: ZoneTwoAllowRule = { vendor: "PlaidVendor", fieldKi
 pure val instacartHouseholdRule: ZoneTwoAllowRule = { vendor: "InstacartVendor", fieldKind: "OpaqueHouseholdIdField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
 pure val instacartAddressRule: ZoneTwoAllowRule = { vendor: "InstacartVendor", fieldKind: "DeliveryAddressField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
 pure val instacartSkusRule: ZoneTwoAllowRule = { vendor: "InstacartVendor", fieldKind: "ItemSkuListField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeHouseholdRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "OpaqueHouseholdIdField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: true, machine: reflected }
+pure val mealMeAddressRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "DeliveryAddressField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeStoreMenuRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "StoreMenuIdField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeSkusRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "ItemSkuListField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeFulfillmentRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "FulfillmentModeField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeWindowRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "DeliveryWindowField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeTipRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "TipAmountField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeDropoffRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "DeliveryInstructionsField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeSubstitutionRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "SubstitutionPrefField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
+pure val mealMeCustomerOrderIdRule: ZoneTwoAllowRule = { vendor: "MealMeVendor", fieldKind: "CustomerOrderIdField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: true, machine: reflected }
 pure val uberGuestHouseholdRule: ZoneTwoAllowRule = { vendor: "UberGuestVendor", fieldKind: "OpaqueHouseholdIdField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
 pure val uberGuestAddressRule: ZoneTwoAllowRule = { vendor: "UberGuestVendor", fieldKind: "DeliveryAddressField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
 pure val uberGuestMobilityRule: ZoneTwoAllowRule = { vendor: "UberGuestVendor", fieldKind: "CurbsideMobilityNoteField", actor: senderName(ConciergeBroker), isPhi: false, opaqueOnly: false, machine: reflected }
