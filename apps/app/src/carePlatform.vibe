@@ -19,7 +19,9 @@ import {
   type WhenMode,
   billPayGuardrailLive,
   conciergeOrchestratorLive,
+  decodeHomeServicesState,
   groceryLive,
+  homeServicesInitial,
   homeServicesLive,
   humanDeskLive,
   medicationsLive,
@@ -82,10 +84,12 @@ import { sentBy } from "./actors.auth.vibe"
 import { benefitsAndMemoryHandlers, circleHandlers, conciergeHandlers, mediaHandlers } from "./care/domains.vibe"
 import {
   type CarePlatformSnapshot,
+  type HomeServicesView,
   type LiveKitConnection,
   type RideBookingDraft,
   type RunCareEffect,
   type VideoClipInfo,
+  homeServicesView,
   isHouseholdFeatureAvailable,
   primaryHelperNameOf,
   resolveCircleMemberId,
@@ -99,6 +103,7 @@ import {
   EnclaveRequestError,
   HouseholdEnclave,
   createEnclaveClient,
+  type EnclavePayload,
   type EnclaveSyncClient,
 } from "./enclaveClient.vibe"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
@@ -488,6 +493,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly morningMood: Ref.Ref<string | null>
   readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
   readonly syncCircleToCalling: () => void!!
+  readonly hydrateHomeServices: () => void!unknown
   readonly recordSyncDegraded: (area: string | null) => void!!
   readonly refresh: () => CarePlatformSnapshot!!
 }) {
@@ -506,6 +512,7 @@ effect function hydrateCareFromEnclave(input: {
     morningMood,
     clipsMetaRef,
     syncCircleToCalling,
+    hydrateHomeServices,
     recordSyncDegraded,
     refresh,
   } = input
@@ -562,6 +569,11 @@ effect function hydrateCareFromEnclave(input: {
 
   const reach = try Ref.get(householdReachRef)
   const routeServed = (path: string) => householdRouteServed(reach, startCaller, path)
+
+  if (enclave.accountBound && householdFeatureOffered(reach, startCaller, "HouseholdHomeServices")) {
+    try hydrateRead("home-services", hydrateHomeServices())
+    if (!isCurrent()) return
+  }
 
   if (isCurrent() && routeServed("/api/product/enclave/circle")) {
     const circlePayload = try hydrateRead("circle", enclave.getCircle())
@@ -904,6 +916,8 @@ export const carePlatform = (
     const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>(boundary.stationUrls ?? {})
     const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
     const rideDraftRef = try Ref.make<RideBookingDraft | null>(null)
+    const syncedHomeServices = try Ref.make<{ readonly epoch: number; readonly view: HomeServicesView } | null>(null)
+    const emptyHomeServices = homeServicesView(homeServicesInitial)
     const remindersRef = try Ref.make<readonly TabletReminder[]>(boundary.reminders ?? [])
     const dueReminderRef = try Ref.make<string | null>(null)
     const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
@@ -914,6 +928,27 @@ export const carePlatform = (
     const hydrationFiberRef = try Ref.make<Fiber.Fiber<void, never> | null>(null)
     const scope = try Scope.Scope
     const gate = try Semaphore.make(1)
+
+    effect function readHomeServices(domain: CareDomain): HomeServicesView!! {
+      if (!enclave.configured || !enclave.accountBound) return try domain.homeServices.state()
+      const synced = try Ref.get(syncedHomeServices)
+      return synced?.epoch === enclave.currentEpoch() ? synced.view : emptyHomeServices
+    }
+
+    effect function checkHomeServicesAccount(caller: string, epoch: number) {
+      const current = enclave.currentAccountId()
+      if (!householdReplyApplies(caller, current) || enclave.currentEpoch() !== epoch) {
+        throw new EnclaveAccountChangedError({ path: "/api/product/enclave/concierge/home-services", issuedFor: caller, current })
+      }
+    }
+
+    effect function syncHomeServices(caller: string, epoch: number, request: () => (EnclavePayload | undefined)!unknown) {
+      try checkHomeServicesAccount(caller, epoch)
+      const response = try request()
+      const state = try decodeHomeServicesState(response?.state)
+      try checkHomeServicesAccount(caller, epoch)
+      try Ref.set(syncedHomeServices, { epoch, view: homeServicesView(state) })
+    }
 
     const read = effect {
       const d = try Ref.get(domainRef)
@@ -931,7 +966,7 @@ export const carePlatform = (
         rideDraft: Ref.get(rideDraftRef),
         deliveries: d.grocery.state(),
         medicines: d.medications.state(),
-        services: d.homeServices.state(),
+        services: readHomeServices(d),
         reminders: Ref.get(remindersRef),
         dueReminderId: Ref.get(dueReminderRef),
         nonSamd: d.nonSamd.state(),
@@ -978,8 +1013,11 @@ export const carePlatform = (
         return try refresh(ok ? null : refusalNotice)
       })
 
-    function buildHandlers(d: CareDomain) {
+    function buildHandlers(d: CareDomain, caller: string, epoch: number) {
       const circleDomain = circleHandlers(d.circle, d.remote, d.benefits, d.homeServices, enclave, run, featureOffered)
+      const postHomeServices = enclave.configured && enclave.accountBound
+        ? (body: Record<string, unknown>) => syncHomeServices(caller, epoch, () => enclave.postConcierge("home-services", body))
+        : undefined
       return {
         syncCircleToCalling: circleDomain.syncCircleToCalling,
         methods: {
@@ -988,7 +1026,7 @@ export const carePlatform = (
           ...circleDomain.handlers,
           ...mediaHandlers(d.music, d.videos, enclave, run, featureOffered),
           ...benefitsAndMemoryHandlers(d.benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run, featureOffered),
-          ...conciergeHandlers(d.circle, d.rides, d.grocery, d.medications, d.homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded),
+          ...conciergeHandlers(d.circle, d.rides, d.grocery, d.medications, d.homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded, postHomeServices),
           answerCompanionJoin: (memberId: string, yes: boolean) => run(effect () => {
             const pending = try Ref.get(pendingPairingRef)
             const reach = try Ref.get(householdReachRef)
@@ -1014,7 +1052,7 @@ export const carePlatform = (
       }
     }
 
-    const initialHandlers = buildHandlers(initialDomain)
+    const initialHandlers = buildHandlers(initialDomain, initialCaller, initialEpoch)
     const handlersRef = try Ref.make(initialHandlers)
 
     const pollIntervalMs = boundary.pollIntervalMs ?? 5000
@@ -1060,6 +1098,7 @@ export const carePlatform = (
         morningMood,
         clipsMetaRef,
         syncCircleToCalling: syncCircle,
+        hydrateHomeServices: () => gate.withPermits(1)(syncHomeServices(startCaller, startEpoch, () => enclave.getConcierge("home-services"))),
         recordSyncDegraded,
         refresh,
       })
@@ -1082,7 +1121,7 @@ export const carePlatform = (
         }
         const nextBundle = try gate.withPermits(1)(effect {
           const freshDomain = try createCareDomain(enclave, dispatchContext, {})
-          const freshHandlers = buildHandlers(freshDomain)
+          const freshHandlers = buildHandlers(freshDomain, nextSession.caller, nextSession.epoch)
           try freshHandlers.syncCircleToCalling()
           try Ref.set(domainRef, freshDomain)
           try Ref.set(handlersRef, freshHandlers)
@@ -1092,6 +1131,7 @@ export const carePlatform = (
           try Ref.set(dueReminderRef, null)
           try Ref.set(morningMood, null)
           try Ref.set(rideDraftRef, null)
+          try Ref.set(syncedHomeServices, null)
           try Ref.set(clipsMetaRef, {})
           try Ref.set(lastNotice, null)
           try Ref.set(syncDegradedRef, false)

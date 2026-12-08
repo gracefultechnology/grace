@@ -560,10 +560,11 @@ export function conciergeHandlers(
   run: RunCareEffect,
   featureOffered: (feature: HouseholdFeature) => boolean!!,
   recordSyncDegraded?: (area: string | null) => void!!,
+  postHomeServices?: (body: Record<string, unknown>) => void!unknown,
 ) {
   return {
     ...rideAndGroceryHandlers({ rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded }),
-    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run, featureOffered),
+    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run, featureOffered, postHomeServices),
   }
 }
 
@@ -789,6 +790,7 @@ function medAndHomeServiceHandlers(
   dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
   featureOffered: (feature: HouseholdFeature) => boolean!!,
+  postHomeServices?: (body: Record<string, unknown>) => void!unknown,
 ) {
   return {
     requestMedicationRefill: (medId: string, fulfilment: Fulfilment) => run(effect () => {
@@ -841,6 +843,9 @@ function medAndHomeServiceHandlers(
       readonly slot: number
     }) => run(effect () => {
       if (!(try featureOffered("HouseholdHomeServices"))) throw new HouseholdFeatureUnavailable()
+      if (postHomeServices !== undefined) {
+        return try postHomeServices({ action: "requestQuotes", jobId: req.jobId, category: req.category, summary: req.summary })
+      }
       dispatchContext.nextJobId = req.jobId
       let quoteResponse: EnclavePayload | undefined
       if (enclave.configured) {
@@ -938,6 +943,9 @@ function medAndHomeServiceHandlers(
       })
     }, "Couldn’t record service quote"),
     hireHomeService: (jobId: string, proId: string, askCaregiver: boolean) => run(effect () => {
+      if (postHomeServices !== undefined) {
+        return try postHomeServices({ action: askCaregiver ? "requestHireCoSign" : "releaseAddressAndDispatch", jobId, proId })
+      }
       if (askCaregiver) {
         try homeServices.requestHireCoSign(jobId, proId, conciergeSentBy("SeniorOwner"))
         if (enclave.configured) {
@@ -975,26 +983,30 @@ function medAndHomeServiceHandlers(
       })
     }, "Couldn’t record service booking"),
     markHomeServiceArrived: (jobId: string) => run(effect () => {
+      if (postHomeServices !== undefined) return try postHomeServices({ action: "markArrived", jobId })
       try homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         try enclave.postConcierge("home-services", { action: "markArrived", jobId })
       }
     }, "Couldn’t mark that visit as arrived"),
     reportHomeServiceNoShow: (jobId: string) => run(effect () => {
+      if (postHomeServices !== undefined) return try postHomeServices({ action: "reportNoShow", jobId })
       try homeServices.reportNoShow(jobId, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         try enclave.postConcierge("home-services", { action: "reportNoShow", jobId })
       }
     }, "Couldn’t report a missed visit"),
     completeHomeService: (jobId: string) => run(effect () => {
-      homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner")) catch () => undefined
       const invoiceRef = `inv-${jobId}`
+      if (postHomeServices !== undefined) return try postHomeServices({ action: "completeService", jobId, invoiceRef })
+      homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner")) catch () => undefined
       try homeServices.completeService(jobId, invoiceRef, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         try enclave.postConcierge("home-services", { action: "completeService", jobId, invoiceRef })
       }
     }, "Couldn’t mark that visit complete"),
     cancelHomeService: (jobId: string) => run(effect () => {
+      if (postHomeServices !== undefined) return try postHomeServices({ action: "cancelService", jobId })
       try homeServices.cancelService(jobId, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         const response = try enclave.postConcierge("home-services", { action: "cancelService", jobId })

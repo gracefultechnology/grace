@@ -29,6 +29,14 @@ export type RideBookingDraft = {
   readonly purpose: TripPurpose
   readonly whenMin?: number
 }
+
+export type HomeServicesView = Omit<Services, "homeAddress">
+
+export function homeServicesView(state: Services): HomeServicesView {
+  const { jobs, asks, setUp, serviceCapCents, askEveryTime, trustedPros, openProblems } = state
+  return { jobs, asks, setUp, serviceCapCents, askEveryTime, trustedPros, openProblems }
+}
+
 export type CarePlatformSnapshot = {
   readonly remote: Call
   readonly livekit: LiveKitConnection | null
@@ -43,7 +51,7 @@ export type CarePlatformSnapshot = {
   readonly rideDraft: RideBookingDraft | null
   readonly deliveries: Deliveries
   readonly medicines: Medicines
-  readonly services: Services
+  readonly services: HomeServicesView
   readonly reminders: readonly TabletReminder[]
   readonly dueReminderId: string | null
   readonly nonSamd: NonSamdGuard

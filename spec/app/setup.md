@@ -999,6 +999,11 @@ applies only while that account is still the one shown. After sign-out, an
 account switch, an expired lease or a restart, a reply to the earlier
 account is dropped and the household that account reached is forgotten.
 
+Home Services reads the signed-in household's setup and requests. An accepted
+reply supplies the state the tablet displays, including any observed quote.
+The tablet display state carries the setup status, requests and service
+preferences. The address stays outside that display state.
+
 ```quint
 type HouseholdZone = HouseholdLocal | HouseholdUnchecked | HouseholdDenied | HouseholdProtected | HouseholdPilot
 type HouseholdReach = { caller: str, zone: HouseholdZone, routes: Set[str], providers: Set[str] }

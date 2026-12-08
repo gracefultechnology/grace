@@ -1,4 +1,5 @@
 // spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
+import { homeServicesInitial } from "@repo/concierge";
 import { Effect, Latch, ManagedRuntime, Schema } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -9,6 +10,7 @@ import { CarePlatform } from "../src/carePlatform.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
+import { setTabletOnline } from "./careFixtures.ts";
 import { actOnScreen, browserBillingSnapshot, startQaProbes, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
@@ -781,16 +783,20 @@ async function renderPilotTablet(options: Parameters<typeof application>[2]) {
   return runtime;
 }
 
-it("Pilot tablet gates unavailable flows and denies an unrelated account", async () => {
+// spec/concierge/homeServices.md, "Story: Find and hire help"
+it("Pilot tablet reads Home Services from its household, gates unavailable flows and denies an unrelated account", async () => {
   let currentAccount = "pilot-owner";
   let leaseVersion = "pilot-lease-1";
   const sessionListeners = new Set<(status: AccountStatus) => void>();
   const requests: TabletEnclaveRequest[] = [];
+  const servicesPath = "/api/product/enclave/concierge/home-services";
+  const servicesSetup = { ...homeServicesInitial, setUp: true, serviceCapCents: 23700, homeAddress: "12 Fictional Service Lane" };
   const pilotRoutes = [
     "/api/product/enclave/health",
     "/api/product/enclave/circle",
     "/api/product/enclave/concierge/rides",
     "/api/product/enclave/concierge/grocery",
+    servicesPath,
   ];
   const runtime = await renderPilotTablet({
     native: true,
@@ -822,7 +828,7 @@ it("Pilot tablet gates unavailable flows and denies an unrelated account", async
               zoneMode: "synthetic-pilot",
               enclaveHostZone: "synthetic-pilot",
               householdId: "pilot-hh-1",
-              availability: { routes: pilotRoutes, providers: ["rides", "grocery"] },
+              availability: { routes: pilotRoutes, providers: ["rides", "grocery", "home-services"] },
             }),
           });
         }
@@ -835,10 +841,30 @@ it("Pilot tablet gates unavailable flows and denies an unrelated account", async
             }),
           });
         }
+        if (req.path === servicesPath) {
+          const state = req.method === "GET" ? servicesSetup : {
+            ...servicesSetup,
+            jobs: [{
+              id: "job-plumber-1", category: "Plumber", summary: "Leaky kitchen faucet", phase: "Asking",
+              legwork: "GraceCalls", urgent: false, trustedChecked: true, searchedPlaces: true, pickedPro: "",
+              pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false, coSignedBy: "NoTap",
+              coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0,
+              addressReleased: false, bookedEvidence: "", completedBy: "NoTap", invoiceRef: "", cancelling: false,
+            }],
+          };
+          return Promise.resolve({ status: 200, body: JSON.stringify({
+            householdId: "pilot-hh-1", vertical: "home-services", state,
+            candidates: [{ vendorId: "places-plumber-1", displayName: "Fixture Plumbing", category: "plumber", ratingTenths: 47 }],
+          }) });
+        }
         return Promise.resolve({ status: 404, body: JSON.stringify({ error: "pilot_route_unavailable" }) });
       },
     },
   });
+
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).services)
+    .toMatchObject({ setUp: true, serviceCapCents: 23700, jobs: [] });
+  await setTabletOnline(runtime);
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Rides\b/ })));
@@ -850,6 +876,20 @@ it("Pilot tablet gates unavailable flows and denies an unrelated account", async
   await expect.element(page.getByRole("heading", { name: "On your list", exact: true })).toBeVisible();
   expect(page.getByRole("radio", { name: "Medicine refills" }).query()).toBeNull();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery", exact: true })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Services\b/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Check prices", exact: true })));
+  await expect.element(page.getByText("Getting prices", { exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: "Hire", exact: true }).query()).toBeNull();
+  expect(requests.filter((request) => request.path === servicesPath).map(({ method }) => method)).toEqual(["GET", "POST"]);
+  expect(requests.find((request) => request.path === servicesPath && request.method === "POST")?.body).toEqual({
+    action: "requestQuotes", jobId: "job-plumber-1", category: "Plumber", summary: "Leaky kitchen faucet",
+  });
+  const servicesView = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(servicesView.services).not.toHaveProperty("homeAddress");
+  expect(servicesView.services.jobs[0]?.searchedPlaces).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Services", exact: true })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
@@ -871,8 +911,8 @@ it("Pilot tablet gates unavailable flows and denies an unrelated account", async
   });
   await expect.poll(async () => {
     const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
-    return { caller: snap.householdReach.caller, zone: snap.householdReach.zone, hasSusan: snap.circle.knownIds.includes("susan") };
-  }).toEqual({ caller: "unrelated-account", zone: "HouseholdDenied", hasSusan: false });
+    return { caller: snap.householdReach.caller, zone: snap.householdReach.zone, hasSusan: snap.circle.knownIds.includes("susan"), jobs: snap.services.jobs.length };
+  }).toEqual({ caller: "unrelated-account", zone: "HouseholdDenied", hasSusan: false, jobs: 0 });
 
   expect(requests.slice(beforeSwitch).filter((r) => r.accountId === "unrelated-account").map((r) => r.path)).toEqual(["/api/product/enclave/health"]);
 
