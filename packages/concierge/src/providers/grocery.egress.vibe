@@ -1,4 +1,4 @@
-// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
+// spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"
 module node {
   import { declassifyToGroceryHeader, type SecretGroceryApiKey } from "../../gen/concierge__groceryAndErrands.ts"
   import { buildProviderUrl, parseGroceryOrderRef, parseJsonResponse } from "../providerHttp.ts"

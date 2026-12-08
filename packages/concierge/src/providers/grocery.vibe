@@ -1,4 +1,4 @@
-// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
+// spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"
 import { Schemas, type GroceryChannel, type SecretGroceryApiKey, type SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.effect.vibe"
 import {
   type ProviderBoundaryError,

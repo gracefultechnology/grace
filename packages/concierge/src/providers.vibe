@@ -1,20 +1,102 @@
-// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import { type RxNormOpenFdaOptions, parseHttpTimeoutMs } from "./providerHttp.ts"
 import { makeOutboundVoiceProviderHttp } from "./providers/voice.vibe"
 import { makeRxNormOpenFdaDrugLookupProvider } from "./providers/drugs.vibe"
 import { makeRideDispatchProviderHttp } from "./providers/rides.vibe"
 import { makeGroceryMerchantProviderHttp } from "./providers/grocery.vibe"
+import { makeMealMeProviderHttp } from "./providers/mealme.vibe"
 import { makeBillPayProviderHttp } from "./providers/billPay.vibe"
 import { makePlaceSearchProviderHttp } from "./providers/places.vibe"
 import type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 
-export { RXCUI_VALIDATION_ERROR, isAllowedProviderUrl, isSafePathSegmentId, isValidRxCui, verifyPathSegmentId, verifyProviderUrl, verifyRxcui, type RxNormOpenFdaOptions } from "./providerHttp.ts"
+export {
+  type CanonicalQuoteHashInput,
+  type CanonicalQuoteHashItem,
+  RXCUI_VALIDATION_ERROR,
+  computeQuoteHash,
+  isAllowedProviderUrl,
+  isSafePathSegmentId,
+  isValidRxCui,
+  verifyPathSegmentId,
+  verifyProviderUrl,
+  verifyRxcui,
+  type RxNormOpenFdaOptions,
+} from "./providerHttp.ts"
 export { ProviderBoundaryError } from "./providers/boundary.vibe"
 export type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 export { type SharedPoolDialRequest, type OutboundDialReceipt, type DisclosureReceipt, type HoldMonitorReceipt, type ConferenceBridgeReceipt, type VoicemailReceipt, type HangupReceipt, OutboundVoiceProvider } from "./providers/voice.vibe"
 export { type DrugLabelInfo, DrugLookupProvider, makeRxNormOpenFdaDrugLookupProvider } from "./providers/drugs.vibe"
 export { type ActiveRideProvider, type RideDispatchRequest, type RideDispatchReceipt, type RideCancelReceipt, RideDispatchProvider } from "./providers/rides.vibe"
 export { type GroceryCartSubmitRequest, type GrocerySubmissionReceipt, GroceryMerchantProvider } from "./providers/grocery.vibe"
+export {
+  type MealMeAccountOrder,
+  type MealMeAccountOrdersRequest,
+  type MealMeAddWebhookRequest,
+  type MealMeAddress,
+  MealMeAuthError,
+  type MealMeCancelOrderRequest,
+  type MealMeCancelOrderResponse,
+  type MealMeCartRecord,
+  type MealMeCartSearchProduct,
+  type MealMeCartSearchResult,
+  type MealMeCreateCartRequest,
+  type MealMeCreateOrderRequest,
+  type MealMeCreateOrderResponse,
+  type MealMeCustomization,
+  type MealMeCustomizationOption,
+  type MealMeDeletePaymentMethodRequest,
+  type MealMeError,
+  type MealMeFinalQuote,
+  type MealMeFinalizeOrderRequest,
+  type MealMeGeocodedAddress,
+  type MealMeInitiateSupportChatRequest,
+  type MealMeInitiateSupportChatResponse,
+  type MealMeInventoryCategory,
+  type MealMeInventoryProduct,
+  type MealMeInventoryRequest,
+  type MealMeInventoryResponse,
+  type MealMeListPaymentMethodsRequest,
+  type MealMeMiscFee,
+  type MealMeMutateCartRequest,
+  type MealMeOrderItemInput,
+  type MealMePaymentIntentRequest,
+  type MealMePaymentIntentResponse,
+  type MealMePaymentMethod,
+  type MealMePendingSubstitution,
+  type MealMePlacedOrderResponse,
+  type MealMeProductDetailsRequest,
+  type MealMeProductDetailsResponse,
+  type MealMeProductSearchHit,
+  MealMeProductUnavailableError,
+  MealMeProvider,
+  MealMeQuoteDriftedError,
+  type MealMeQuotedItem,
+  type MealMeQuotedOption,
+  MealMeRateLimitError,
+  type MealMeRespondSubstitutionRequest,
+  type MealMeRespondSubstitutionResponse,
+  type MealMeScheduledTime,
+  type MealMeSearchCartRequest,
+  type MealMeSearchCartResponse,
+  type MealMeSearchProductsRequest,
+  type MealMeSearchProductsResponse,
+  type MealMeSearchStoresRequest,
+  type MealMeSearchStoresResponse,
+  type MealMeSelectedOptionInput,
+  type MealMeSendSupportMessageRequest,
+  type MealMeStoreQuote,
+  type MealMeStoreSummary,
+  MealMeStoreUnavailableError,
+  type MealMeSupportChat,
+  type MealMeSupportMessage,
+  type MealMeTrackingInfo,
+  MealMeUncertainOutcomeError,
+  MealMeValidationError,
+  makeMealMeProviderHttp,
+  mealMeProviderLive,
+  sealDeliveryAccessCode,
+  sealMealMeApiKey,
+} from "./providers/mealme.vibe"
 export { type PortalPaymentRequest, type CheckbookCheckRequest, type BillDispatchReceipt, BillPayProvider } from "./providers/billPay.vibe"
 export { type PlaceCandidate, PlaceSearchProvider } from "./providers/places.vibe"
 
@@ -35,6 +117,7 @@ export const makeConciergeProvidersHttpLayer = (
     makeRxNormOpenFdaDrugLookupProvider(drugOptions),
     makeRideDispatchProviderHttp(env, timeoutMs, fetchImpl),
     makeGroceryMerchantProviderHttp(env, timeoutMs, fetchImpl),
+    makeMealMeProviderHttp(env, timeoutMs, fetchImpl),
     makeBillPayProviderHttp(env, timeoutMs, fetchImpl),
     makePlaceSearchProviderHttp(env, timeoutMs, fetchImpl),
   )

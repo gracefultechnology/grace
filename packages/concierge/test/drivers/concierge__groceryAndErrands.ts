@@ -9,6 +9,8 @@ export const options: Options = {
   steps: 25,
   receipts: {
     submitGroceryCart: ["grocery-order"],
+    submitMealMeOrder: ["grocery-order"],
+    approveMealMeOrder: ["grocery-order"],
     confirmGroceryOrder: ["grocery-confirm"],
   },
 };

@@ -22,6 +22,20 @@ export const InstacartProjectionSchema = Schema.Struct({
 })
 export type InstacartProjection = typeof InstacartProjectionSchema.Type
 
+export const MealMeProjectionSchema = Schema.Struct({
+  householdId: NonBlankText,
+  deliveryAddress: Schema.optionalKey(NonBlankText),
+  storeMenuId: Schema.optionalKey(NonBlankText),
+  itemSkus: Schema.optionalKey(Schema.NonEmptyArray(NonBlankText)),
+  fulfillmentMode: Schema.optionalKey(Schema.Literals(["Delivery", "Pickup"])),
+  deliveryWindow: Schema.optionalKey(NonBlankText),
+  tipCents: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  deliveryInstructions: Schema.optionalKey(NonBlankText),
+  substitutionPref: Schema.optionalKey(NonBlankText),
+  customerOrderId: Schema.optionalKey(NonBlankText),
+})
+export type MealMeProjection = typeof MealMeProjectionSchema.Type
+
 export const UberGuestProjectionSchema = Schema.Struct({
   householdId: NonBlankText,
   deliveryAddress: NonBlankText,
@@ -49,6 +63,7 @@ export type ZoneTwoProjectedPayload =
   | { readonly ok: true; readonly vendor: "StripeVendor"; readonly decision: "DispatchedClean"; readonly payload: StripeProjection }
   | { readonly ok: true; readonly vendor: "PlaidVendor"; readonly decision: "DispatchedClean"; readonly payload: PlaidProjection }
   | { readonly ok: true; readonly vendor: "InstacartVendor"; readonly decision: "DispatchedClean"; readonly payload: InstacartProjection }
+  | { readonly ok: true; readonly vendor: "MealMeVendor"; readonly decision: "DispatchedClean"; readonly payload: MealMeProjection }
   | { readonly ok: true; readonly vendor: "UberGuestVendor"; readonly decision: "DispatchedClean"; readonly payload: UberGuestProjection }
   | { readonly ok: true; readonly vendor: "GooglePlacesVendor"; readonly decision: "DispatchedClean"; readonly payload: GooglePlacesProjection }
   | { readonly ok: true; readonly vendor: "ApnsFcmVendor"; readonly decision: "DispatchedClean"; readonly payload: ApnsFcmProjection }
@@ -58,6 +73,7 @@ const ALLOWED_KEYS: Readonly<Record<ZoneTwoVendor, ReadonlySet<string>>> = {
   StripeVendor: new Set(Object.keys(StripeProjectionSchema.fields)),
   PlaidVendor: new Set(Object.keys(PlaidProjectionSchema.fields)),
   InstacartVendor: new Set(Object.keys(InstacartProjectionSchema.fields)),
+  MealMeVendor: new Set(Object.keys(MealMeProjectionSchema.fields)),
   UberGuestVendor: new Set(Object.keys(UberGuestProjectionSchema.fields)),
   GooglePlacesVendor: new Set(Object.keys(GooglePlacesProjectionSchema.fields)),
   ApnsFcmVendor: new Set(Object.keys(ApnsFcmProjectionSchema.fields)),
@@ -66,6 +82,7 @@ const ALLOWED_KEYS: Readonly<Record<ZoneTwoVendor, ReadonlySet<string>>> = {
 const decodeStripeProjection = Schema.decodeUnknownOption(StripeProjectionSchema)
 const decodePlaidProjection = Schema.decodeUnknownOption(PlaidProjectionSchema)
 const decodeInstacartProjection = Schema.decodeUnknownOption(InstacartProjectionSchema)
+const decodeMealMeProjection = Schema.decodeUnknownOption(MealMeProjectionSchema)
 const decodeUberGuestProjection = Schema.decodeUnknownOption(UberGuestProjectionSchema)
 const decodeGooglePlacesProjection = Schema.decodeUnknownOption(GooglePlacesProjectionSchema)
 const decodeApnsFcmProjection = Schema.decodeUnknownOption(ApnsFcmProjectionSchema)
@@ -95,6 +112,13 @@ const RAW_PHI_PATTERNS: readonly RegExp[] = [
   /\b(?:a1c|hba1c|spo2)\b/i,
 ]
 
+const SECRET_CREDENTIAL_KEY_PATTERN = /(?:^|[^a-z])(?:card\s*pan|card\s*number|cvc|cvv|mealme\s*api\s*key|api\s*key|id\s*token|webhook\s*secret|vault\s*credential|vault\s*password|secret\s*key|access\s*code|gate\s*code)(?:$|[^a-z])/i
+
+const SECRET_CREDENTIAL_VALUE_PATTERNS: readonly RegExp[] = [
+  /\b[3-6](?:[ -]?\d){12,18}\b/,
+  /(?:^|[^a-z0-9])(?:sk_(?:live|test)_[a-z0-9]{6,}|whsec_[a-z0-9]{6,}|id-token\s*:|mealme[_-]?api[_-]?key|mealme[_-]?webhook[_-]?secret|vault[_-]?credential|bearer\s+[a-z0-9._-]{8,})(?:$|[^a-z0-9])/i,
+]
+
 function normalizeTokenText(raw: string): string {
   return raw
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -118,6 +142,25 @@ function containsPhiInUnknown(value: unknown): boolean {
     for (const [key, entry] of Object.entries(value)) {
       if (PHI_KEY_PATTERN.test(normalizeTokenText(key))) return true
       if (containsPhiInUnknown(entry)) return true
+    }
+  }
+  return false
+}
+
+/** @throws {never} */
+export function detectSecretCredentialLeak(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed === "") return false
+  return SECRET_CREDENTIAL_VALUE_PATTERNS.some((pattern) => pattern.test(trimmed))
+}
+
+function containsSecretCredentialInUnknown(value: unknown): boolean {
+  if (typeof value === "string") return detectSecretCredentialLeak(value)
+  if (Array.isArray(value)) return value.some((item) => containsSecretCredentialInUnknown(item))
+  if (isPlainRecord(value)) {
+    for (const [key, entry] of Object.entries(value)) {
+      if (SECRET_CREDENTIAL_KEY_PATTERN.test(normalizeTokenText(key))) return true
+      if (containsSecretCredentialInUnknown(entry)) return true
     }
   }
   return false
@@ -154,6 +197,9 @@ export function projectForZoneTwo(vendor: ZoneTwoVendor, rawInput: unknown): Zon
     if (PHI_KEY_PATTERN.test(normalizeTokenText(key)) || containsPhiInUnknown(value)) {
       return refused(vendor, "BlockedPhiDetected", "PHI key or clinical content detected in Zone-2 candidate")
     }
+    if (SECRET_CREDENTIAL_KEY_PATTERN.test(normalizeTokenText(key)) || containsSecretCredentialInUnknown(value)) {
+      return refused(vendor, "BlockedUnallowlisted", `Secret credential or PAN blocked from ${vendor} Zone-2 payload`)
+    }
     if (!allowlist.has(key)) {
       if (unallowlistedKey === undefined) {
         unallowlistedKey = key
@@ -183,6 +229,12 @@ export function projectForZoneTwo(vendor: ZoneTwoVendor, rawInput: unknown): Zon
       return Option.isSome(decoded)
         ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
         : refused(vendor, "BlockedEmptyValue", "Instacart projection requires non-blank householdId, deliveryAddress, and itemSkus")
+    }
+    case "MealMeVendor": {
+      const decoded = decodeMealMeProjection(snapshot)
+      return Option.isSome(decoded)
+        ? { ok: true, vendor, decision: "DispatchedClean", payload: decoded.value }
+        : refused(vendor, "BlockedEmptyValue", "MealMe projection requires non-blank householdId and valid allowlisted fields")
     }
     case "UberGuestVendor": {
       const decoded = decodeUberGuestProjection(snapshot)

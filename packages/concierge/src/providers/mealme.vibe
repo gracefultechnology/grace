@@ -1,0 +1,1203 @@
+// spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"
+import { detectPhiLeak, detectSecretCredentialLeak } from "@repo/platform"
+import {
+  Schemas,
+  type SecretDeliveryAccessCode,
+  type SecretMealMeApiKey,
+} from "../../gen/concierge__groceryAndErrands.effect.vibe"
+import { parseHttpTimeoutMs, parseHttpsUrl } from "../providerHttp.ts"
+import type { ConciergeProvidersHttpEnv } from "./env.ts"
+import {
+  type MealMeEgressResult,
+  sendMealMeCheckoutRequest,
+  sendMealMeRequest,
+} from "./mealme.egress.vibe"
+
+export const sealMealMeApiKey = (raw: string): SecretMealMeApiKey =>
+  Schema.decodeUnknownSync(Schemas.SecretMealMeApiKey)(raw)
+
+export const sealDeliveryAccessCode = (raw: string): SecretDeliveryAccessCode =>
+  Schema.decodeUnknownSync(Schemas.SecretDeliveryAccessCode)(raw)
+
+export error MealMeValidationError {
+  operation: string
+  status: number
+  reason: string
+  code?: string
+  invalidOptionIds?: readonly string[]
+}
+
+export error MealMeAuthError {
+  operation: string
+  reason: string
+}
+
+export error MealMeStoreUnavailableError {
+  operation: string
+  reason: string
+}
+
+export error MealMeProductUnavailableError {
+  operation: string
+  reason: string
+  invalidProductIds: readonly string[]
+}
+
+export error MealMeQuoteDriftedError {
+  operation: string
+  reason: string
+  code: string
+  orderId?: string
+  previousTotalCents?: number
+  refreshedQuote?: MealMeFinalQuote
+}
+
+export error MealMeRateLimitError {
+  operation: string
+  reason: string
+}
+
+export error MealMeUncertainOutcomeError {
+  operation: string
+  status?: number
+  reason: string
+}
+
+export type MealMeError =
+  | MealMeValidationError
+  | MealMeAuthError
+  | MealMeStoreUnavailableError
+  | MealMeProductUnavailableError
+  | MealMeQuoteDriftedError
+  | MealMeRateLimitError
+  | MealMeUncertainOutcomeError
+
+export type MealMeAddress = {
+  readonly street_addr: string
+  readonly street_addr_2: string
+  readonly city: string
+  readonly state: string
+  readonly zipcode: string
+  readonly country: string
+  readonly latitude: number
+  readonly longitude: number
+}
+
+export type MealMeScheduledTime = {
+  readonly scheduled_id: string
+  readonly minimum: number
+  readonly maximum: number
+  readonly delivery_fee: number
+}
+
+export type MealMeStoreQuote = {
+  readonly time_estimate: {
+    readonly minimum: number
+    readonly maximum: number
+    readonly scheduled: readonly MealMeScheduledTime[]
+  }
+  readonly sales_tax_percent: number
+  readonly order_minimum: number
+  readonly order_maximum: number
+  readonly min_tip: number
+  readonly asap_available: boolean
+  readonly delivery_fee: {
+    readonly delivery_fee_flat: number
+    readonly delivery_fee_percent: number
+  }
+  readonly service_fee: {
+    readonly service_fee_flat: number
+    readonly service_fee_percent: number
+    readonly service_fee_min: number
+    readonly service_fee_max: number
+  }
+  readonly small_order_fee: {
+    readonly minimum_order_value: number
+    readonly small_order_fee_flat: number
+  }
+}
+
+export type MealMeStoreSummary = {
+  readonly _id: string
+  readonly menu_id: string
+  readonly name: string
+  readonly address: MealMeAddress
+  readonly type: "grocery" | "restaurant"
+  readonly description: string
+  readonly cuisines: readonly string[]
+  readonly pickup_enabled: boolean
+  readonly delivery_enabled: boolean
+  readonly is_open: boolean
+  readonly quotes?: {
+    readonly delivery?: MealMeStoreQuote
+    readonly pickup?: MealMeStoreQuote
+  }
+  readonly miles: number
+  readonly weighted_rating_value: number
+  readonly aggregated_rating_count: number
+  readonly supports_upc_codes: boolean
+  readonly estimated_delivery_fee_cents: number
+  readonly estimated_time_min: number
+  readonly estimated_time_max: number
+}
+
+export type MealMeCustomizationOption = {
+  readonly option_id: string
+  readonly name: string
+  readonly price: number
+  readonly formatted_price: string
+  readonly default_qty: number
+  readonly min_qty: number
+  readonly max_qty: number
+  readonly is_required: boolean
+  readonly charge_threshold: number
+  readonly is_available: boolean
+}
+
+export type MealMeCustomization = {
+  readonly customization_id: string
+  readonly name: string
+  readonly min_choice_options: number
+  readonly max_choice_options: number
+  readonly charge_threshold: number
+  readonly options: readonly MealMeCustomizationOption[]
+}
+
+export type MealMeInventoryProduct = {
+  readonly product_id: string
+  readonly name: string
+  readonly price: number
+  readonly original_price: number | null
+  readonly qty_available: number | null
+  readonly unit_size: number
+  readonly unit_of_measurement: string
+  readonly description: string
+  readonly image: string
+  readonly formatted_price: string
+  readonly attributes: readonly string[]
+  readonly is_alcoholic: boolean
+  readonly is_weighted: boolean
+  readonly upc_codes: readonly string[]
+  readonly should_fetch_customizations: boolean
+  readonly is_available: boolean
+  readonly max_qty: number
+  readonly category: string
+  readonly subcategory_id: string
+  readonly customizations: readonly MealMeCustomization[]
+}
+
+export type MealMeInventoryCategory = {
+  readonly name: string
+  readonly subcategory_id: string
+  readonly menu_name: string
+  readonly menu_item_list: readonly MealMeInventoryProduct[]
+}
+
+export type MealMeProductSearchHit = {
+  readonly product_id: string
+  readonly item_name: string
+  readonly image: string
+  readonly description: string
+  readonly category: string
+  readonly price: number
+  readonly formatted_price: string
+  readonly original_price: number | null
+  readonly upc_codes: readonly string[]
+  readonly unit_size: number
+  readonly unit_of_measurement: string
+  readonly should_fetch_customizations: boolean
+  readonly attributes: readonly string[]
+  readonly is_alcoholic: boolean
+  readonly menu_id: string
+  readonly grand_total: number
+  readonly quote?: MealMeStoreQuote
+  readonly store: MealMeStoreSummary
+}
+
+export type MealMeCartSearchProduct = {
+  readonly product_id: string
+  readonly name: string
+  readonly price: number
+  readonly formatted_price: string
+  readonly quantity: number
+  readonly unit_size: number
+  readonly unit_of_measurement: string
+  readonly upc_codes: readonly string[]
+  readonly should_fetch_customizations: boolean
+  readonly is_alcoholic: boolean
+  readonly attributes: readonly string[]
+}
+
+export type MealMeCartSearchResult = {
+  readonly products: Readonly<Record<string, readonly MealMeCartSearchProduct[]>>
+  readonly quote: MealMeStoreQuote
+  readonly grand_total: number
+  readonly store: MealMeStoreSummary
+}
+
+export type MealMeSelectedOptionInput = {
+  readonly option_id: string
+  readonly quantity: number
+  readonly marked_price?: number
+}
+
+export type MealMeOrderItemInput = {
+  readonly product_id: string
+  readonly quantity: number
+  readonly product_marked_price?: number
+  readonly selected_options?: readonly MealMeSelectedOptionInput[]
+  readonly notes?: string
+}
+
+export type MealMeQuotedOption = {
+  readonly option_id: string
+  readonly name: string
+  readonly quantity: number
+  readonly unit_price: number
+  readonly charged_price: number
+}
+
+export type MealMeQuotedItem = {
+  readonly product_id: string
+  readonly name: string
+  readonly quantity: number
+  readonly base_price: number
+  readonly marked_price: number
+  readonly options_price: number
+  readonly line_total_cents: number
+  readonly is_alcoholic: boolean
+  readonly is_weighted: boolean
+  readonly notes: string
+  readonly selected_options: readonly MealMeQuotedOption[]
+}
+
+export type MealMeMiscFee = {
+  readonly name: string
+  readonly amount_cents: number
+}
+
+export type MealMeFinalQuote = {
+  readonly store: string
+  readonly store_address: string
+  readonly store_id: string
+  readonly quote_id: string
+  readonly items: readonly MealMeQuotedItem[]
+  readonly tip: number
+  readonly total_with_tip: number
+  readonly added_fees: number
+  readonly misc_fees: readonly MealMeMiscFee[]
+  readonly marked_total_with_tip: number
+  readonly est_weight_buffer_cents: number
+  readonly quote_expires_at: number
+  readonly quote: {
+    readonly subtotal: number
+    readonly delivery_fee_cents: number
+    readonly service_fee_cents: number
+    readonly small_order_fee_cents: number
+    readonly sales_tax_cents: number
+    readonly delivery_time_min: number
+    readonly delivery_time_max: number
+    readonly total_without_tips: number
+    readonly expected_time_of_arrival: number
+    readonly scheduled: boolean
+    readonly marked_subtotal: number
+    readonly marked_total_without_tips: number
+  }
+}
+
+export type MealMePendingSubstitution = {
+  readonly substitution_id: string
+  readonly original_product_id: string
+  readonly original_name: string
+  readonly original_price: number
+  readonly replacement_product_id: string
+  readonly replacement_name: string
+  readonly replacement_price: number
+  readonly price_delta_cents: number
+  readonly expires_at: number
+  readonly status: "pending" | "approved" | "rejected" | "refunded"
+}
+
+export type MealMeTrackingInfo = {
+  readonly driver_latitude: number | null
+  readonly driver_longitude: number | null
+  readonly driver_name: string | null
+  readonly driver_phone: string | null
+  readonly vehicle: string | null
+  readonly dropoff_photo_url: string | null
+  readonly completion_timestamp: number | null
+}
+
+export type MealMeAccountOrder = {
+  readonly order_id: string
+  readonly store_id: string
+  readonly menu_id: string
+  readonly user_id: string
+  readonly pickup: boolean
+  readonly status: "unplaced" | "awaiting_confirmation" | "in_progress" | "completed" | "canceled"
+  readonly stage: string
+  readonly tracking_link: string
+  readonly eta_timestamp: number
+  readonly timestamp: number
+  readonly store_confirmed_timestamp: number | null
+  readonly is_ready: boolean
+  readonly total_with_tip: number
+  readonly final_quote: MealMeFinalQuote
+  readonly refunded_amount: number
+  readonly receipt_url: string | null
+  readonly cancelation_reason: string | null
+  readonly customer_order_id: string | null
+  readonly tracking: MealMeTrackingInfo
+  readonly pending_substitution: MealMePendingSubstitution | null
+}
+
+export type MealMeCartRecord = {
+  readonly cart_id: string
+  readonly store_id: string
+  readonly menu_id: string
+  readonly user_id: string
+  readonly pickup: boolean
+  readonly driver_tip_cents: number
+  readonly customer_order_id: string | null
+  readonly user_dropoff_notes: string
+  readonly items: readonly MealMeOrderItemInput[]
+  readonly created_at: number
+  readonly updated_at: number
+}
+
+export type MealMePaymentMethod = {
+  readonly id: string
+  readonly exp_month: number
+  readonly exp_year: number
+  readonly last4: string
+  readonly network: string
+}
+
+export type MealMeSupportMessage = {
+  readonly sender: "user" | "support"
+  readonly text: string
+  readonly timestamp: number
+}
+
+export type MealMeSupportChat = {
+  readonly chat_id: string
+  readonly order_id: string
+  readonly user_id: string
+  readonly active: boolean
+  readonly messages: readonly MealMeSupportMessage[]
+}
+
+export type MealMeGeocodedAddress = {
+  readonly formatted_address: string
+  readonly street_num: string
+  readonly street_name: string
+  readonly apt_num: string
+  readonly city: string
+  readonly state: string
+  readonly zipcode: string
+  readonly country: "US" | "CA"
+  readonly latitude: number
+  readonly longitude: number
+}
+
+export type MealMeSearchStoresRequest = {
+  readonly latitude: number
+  readonly longitude: number
+  readonly query?: string
+  readonly storeType?: "grocery" | "restaurant" | ""
+  readonly pickup?: boolean
+  readonly open?: boolean
+  readonly fetchQuotes?: boolean
+  readonly defaultQuote?: boolean
+  readonly sort?: "relevance" | "cheapest" | "fastest" | "rating" | "distance"
+  readonly budget?: number
+  readonly maximumMiles?: number
+  readonly minimumRating?: number
+  readonly page?: number
+  readonly userStreetNum?: string
+  readonly userStreetName?: string
+  readonly userCity?: string
+  readonly userState?: string
+  readonly userZipcode?: string
+  readonly userCountry?: "US" | "CA"
+}
+
+export type MealMeSearchStoresResponse = {
+  readonly stores: readonly MealMeStoreSummary[]
+  readonly next_page?: number
+}
+
+export type MealMeSearchProductsRequest = {
+  readonly userLatitude: number
+  readonly userLongitude: number
+  readonly query?: string
+  readonly productId?: string
+  readonly upcCodes?: readonly string[]
+  readonly storeName?: string
+  readonly menuId?: string
+  readonly pickup?: boolean
+  readonly fetchQuotes?: boolean
+  readonly sort?: "relevance" | "cheapest" | "fastest" | "rating" | "distance"
+  readonly open?: boolean
+  readonly maximumMiles?: number
+  readonly page?: number
+}
+
+export type MealMeSearchProductsResponse = {
+  readonly products: readonly MealMeProductSearchHit[]
+}
+
+export type MealMeSearchCartRequest = {
+  readonly items: Readonly<Record<string, number>>
+  readonly userLatitude: number
+  readonly userLongitude: number
+  readonly pickup?: boolean
+  readonly maximumMiles?: number
+  readonly sort?: "relevance" | "cheapest" | "fastest" | "rating" | "distance"
+  readonly storeType?: "grocery" | "restaurant" | ""
+  readonly storeName?: string
+  readonly menuId?: string
+}
+
+export type MealMeSearchCartResponse = {
+  readonly carts: readonly MealMeCartSearchResult[]
+}
+
+export type MealMeInventoryRequest = {
+  readonly menuId?: string
+  readonly storeId?: string
+  readonly page?: number
+  readonly subcategoryId?: string
+  readonly pickup?: boolean
+  readonly includeQuote?: boolean
+  readonly includeCustomizations?: boolean
+  readonly available?: boolean
+}
+
+export type MealMeInventoryResponse = {
+  readonly menu_id: string
+  readonly quote?: MealMeStoreQuote
+  readonly categories: readonly MealMeInventoryCategory[]
+}
+
+export type MealMeProductDetailsRequest = {
+  readonly productId: string
+  readonly pickup?: boolean
+  readonly includeQuote?: boolean
+}
+
+export type MealMeProductDetailsResponse = MealMeInventoryProduct & {
+  readonly store_id: string
+  readonly menu_id: string
+  readonly quote?: MealMeStoreQuote
+}
+
+export type MealMeCreateCartRequest = {
+  readonly items: readonly MealMeOrderItemInput[]
+  readonly userId?: string
+  readonly pickup?: boolean
+  readonly driverTipCents?: number
+  readonly customerOrderId?: string
+  readonly userDropoffNotes?: string
+}
+
+export type MealMeMutateCartRequest = {
+  readonly cartId: string
+  readonly items: readonly MealMeOrderItemInput[]
+}
+
+export type MealMeCreateOrderRequest = {
+  readonly placeOrder: boolean
+  readonly orderId?: string
+  readonly userId: string
+  readonly userName: string
+  readonly userEmail: string
+  readonly userPhone: string
+  readonly pickup: boolean
+  readonly items: readonly MealMeOrderItemInput[]
+  readonly chargeUser?: boolean
+  readonly paymentMethodId?: string
+  readonly userLatitude?: number
+  readonly userLongitude?: number
+  readonly userStreetNum?: string
+  readonly userStreetName?: string
+  readonly userAptNum?: string
+  readonly userCity?: string
+  readonly userState?: string
+  readonly userZipcode?: string
+  readonly userCountry?: "US" | "CA"
+  readonly userDropoffNotes?: string
+  readonly userPickupNotes?: string
+  readonly driverTipCents?: number
+  readonly pickupTipCents?: number
+  readonly scheduledId?: string
+  readonly dropoffWindow?: { readonly start_time: number; readonly end_time: number }
+  readonly customerOrderId?: string
+  readonly promoCode?: string
+  readonly metadata?: Readonly<Record<string, string>>
+  readonly autofillSelectedOptions?: boolean
+  readonly trackingLink?: string
+  readonly accessCode?: SecretDeliveryAccessCode
+  readonly idempotencyKey?: string
+}
+
+export type MealMeCreateOrderResponse = {
+  readonly order_placed: boolean
+  readonly order_id: string
+  readonly tracking_link?: string
+  readonly final_quote: MealMeFinalQuote
+  readonly is_sandbox?: boolean
+}
+
+export type MealMeFinalizeOrderRequest = {
+  readonly orderId: string
+  readonly idempotencyKey?: string
+  readonly accessCode?: SecretDeliveryAccessCode
+}
+
+export type MealMePlacedOrderResponse = {
+  readonly order_placed: true
+  readonly order_id: string
+  readonly tracking_link: string
+  readonly final_quote: MealMeFinalQuote
+  readonly is_sandbox?: boolean
+}
+
+export type MealMePaymentIntentRequest =
+  | { readonly orderId: string }
+  | Omit<MealMeCreateOrderRequest, "placeOrder">
+
+export type MealMePaymentIntentResponse = {
+  readonly client_secret: string
+  readonly order_id: string
+  readonly payment_intent_id: string
+  readonly tracking_link: string
+}
+
+export type MealMeListPaymentMethodsRequest = {
+  readonly userId?: string
+  readonly userEmail?: string
+}
+
+export type MealMeDeletePaymentMethodRequest = {
+  readonly paymentMethodId: string
+  readonly userId?: string
+}
+
+export type MealMeAccountOrdersRequest = {
+  readonly orderId?: string
+  readonly customerOrderId?: string
+  readonly userId?: string
+  readonly status?: string
+  readonly includeOrderCount?: boolean
+  readonly page?: number
+}
+
+export type MealMeAddWebhookRequest = {
+  readonly endpoint: string
+  readonly secret?: string
+}
+
+export type MealMeInitiateSupportChatRequest = {
+  readonly userId: string
+  readonly orderId: string
+  readonly message: string
+  readonly autoRefundCents?: number
+}
+
+export type MealMeInitiateSupportChatResponse = {
+  readonly chat_id: string
+  readonly success: boolean
+  readonly refunded_amount?: number
+}
+
+export type MealMeSendSupportMessageRequest = {
+  readonly chatId: string
+  readonly message: string
+}
+
+export type MealMeRespondSubstitutionRequest = {
+  readonly orderId: string
+  readonly substitutionId: string
+  readonly action: "approve" | "reject" | "refund"
+  readonly replacementProductId?: string
+}
+
+export type MealMeRespondSubstitutionResponse = {
+  readonly order_id: string
+  readonly substitution: MealMePendingSubstitution
+  readonly final_quote: MealMeFinalQuote
+  readonly refunded_amount: number
+}
+
+export type MealMeCancelOrderRequest = {
+  readonly orderId: string
+  readonly reason?: string
+}
+
+export type MealMeCancelOrderResponse = {
+  readonly order_id: string
+  readonly status: string
+  readonly cancelation_reason: string
+}
+
+export service MealMeProvider {
+  static readonly key = "@repo/concierge/MealMeProvider"
+  searchStores(req: MealMeSearchStoresRequest): MealMeSearchStoresResponse!MealMeError
+  searchProducts(req: MealMeSearchProductsRequest): MealMeSearchProductsResponse!MealMeError
+  searchCart(req: MealMeSearchCartRequest): MealMeSearchCartResponse!MealMeError
+  getInventory(req: MealMeInventoryRequest): MealMeInventoryResponse!MealMeError
+  getProductDetails(req: MealMeProductDetailsRequest): MealMeProductDetailsResponse!MealMeError
+  lookupStores(storeIds: readonly string[]): { readonly stores: readonly MealMeStoreSummary[] }!MealMeError
+  geocode(address: string): MealMeGeocodedAddress!MealMeError
+  createCart(req: MealMeCreateCartRequest): { readonly cart_id: string }!MealMeError
+  addToCart(req: MealMeMutateCartRequest): MealMeCartRecord!MealMeError
+  removeFromCart(req: MealMeMutateCartRequest): MealMeCartRecord!MealMeError
+  retrieveCart(cartId: string): MealMeCartRecord!MealMeError
+  listCarts(userId?: string): { readonly carts: readonly MealMeCartRecord[] }!MealMeError
+  createOrUpdateOrder(req: MealMeCreateOrderRequest): MealMeCreateOrderResponse!MealMeError
+  finalizeOrder(req: MealMeFinalizeOrderRequest): MealMePlacedOrderResponse!MealMeError
+  getPaymentIntent(req: MealMePaymentIntentRequest): MealMePaymentIntentResponse!MealMeError
+  listPaymentMethods(req: MealMeListPaymentMethodsRequest): { readonly payment_methods: readonly MealMePaymentMethod[] }!MealMeError
+  deletePaymentMethod(req: MealMeDeletePaymentMethodRequest): { readonly status: string; readonly deleted: boolean }!MealMeError
+  getAccountOrders(req?: MealMeAccountOrdersRequest): { readonly orders: readonly MealMeAccountOrder[]; readonly order_count?: number }!MealMeError
+  addTrackingWebhook(req: MealMeAddWebhookRequest): { readonly status: string }!MealMeError
+  initiateSupportChat(req: MealMeInitiateSupportChatRequest): MealMeInitiateSupportChatResponse!MealMeError
+  sendSupportMessage(req: MealMeSendSupportMessageRequest): { readonly success: boolean; readonly chat_id: string; readonly message_count: number }!MealMeError
+  readSupportMessages(chatId: string): MealMeSupportChat!MealMeError
+  exitSupportChat(chatId: string): { readonly success: boolean; readonly chat_id: string }!MealMeError
+  respondSubstitution(req: MealMeRespondSubstitutionRequest): MealMeRespondSubstitutionResponse!MealMeError
+  cancelOrder(req: MealMeCancelOrderRequest): MealMeCancelOrderResponse!MealMeError
+}
+
+function asObj(raw: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw)
+    ? (raw as Readonly<Record<string, unknown>>)
+    : undefined
+}
+
+function strField(rec: Readonly<Record<string, unknown>> | undefined, key: string): string | undefined {
+  const val = rec?.[key]
+  return typeof val === "string" ? val : undefined
+}
+
+function numField(rec: Readonly<Record<string, unknown>> | undefined, key: string): number | undefined {
+  const val = rec?.[key]
+  return typeof val === "number" && Number.isFinite(val) ? val : undefined
+}
+
+function strArrayField(rec: Readonly<Record<string, unknown>> | undefined, key: string): readonly string[] | undefined {
+  const val = rec?.[key]
+  if (!Array.isArray(val)) return undefined
+  return val.filter((entry): entry is string => typeof entry === "string")
+}
+
+effect function assertCleanOutboundText(operation: string, field: string, value: string | undefined) {
+  if (value === undefined) return
+  const trimmed = value.trim()
+  if (trimmed === "") return
+  if (detectPhiLeak(trimmed)) {
+    throw new MealMeValidationError({
+      operation,
+      status: 400,
+      reason: `PHI detected in MealMe ${field}`,
+      code: "phi_blocked",
+    })
+  }
+  if (detectSecretCredentialLeak(trimmed)) {
+    throw new MealMeValidationError({
+      operation,
+      status: 400,
+      reason: `Secret credential or PAN blocked from MealMe ${field}`,
+      code: "secret_blocked",
+    })
+  }
+}
+
+effect function assertCleanItems(operation: string, items: readonly MealMeOrderItemInput[]) {
+  for (const item of items) {
+    try assertCleanOutboundText(operation, "item.notes", item.notes)
+  }
+}
+
+effect function requireMealMeConfig(env: ConciergeProvidersHttpEnv, operation: string) {
+  const rawUrl = env.MEALME_API_URL ?? env.MEALME_BASE_URL
+  const parsed = parseHttpsUrl(rawUrl)
+  const rawKey = env.MEALME_API_KEY?.trim() ?? ""
+  if (parsed === undefined || rawKey === "") {
+    throw new MealMeValidationError({
+      operation,
+      status: 400,
+      reason: "MealMe HTTPS/loopback API URL (MEALME_API_URL or MEALME_BASE_URL) and MEALME_API_KEY are required",
+      code: "missing_config",
+    })
+  }
+  return { apiUrl: rawUrl?.trim() ?? parsed.origin, apiKey: sealMealMeApiKey(rawKey) }
+}
+
+effect function interpretMealMeResponse<T>(operation: string, res: MealMeEgressResult): T!MealMeError {
+  if (res.kind === "transport") {
+    throw new MealMeUncertainOutcomeError({ operation, reason: res.reason })
+  }
+  const { status, body } = res
+  if (status >= 200 && status < 300) {
+    if (body === null || body === undefined) {
+      throw new MealMeUncertainOutcomeError({ operation, status, reason: "MealMe returned empty or invalid JSON" })
+    }
+    return body as T
+  }
+  const rec = asObj(body)
+  const reason = strField(rec, "error") ?? `MealMe returned HTTP ${String(status)}`
+  if (status === 401) {
+    throw new MealMeAuthError({ operation, reason })
+  }
+  if (status === 406) {
+    throw new MealMeStoreUnavailableError({ operation, reason })
+  }
+  if (status === 420) {
+    throw new MealMeProductUnavailableError({
+      operation,
+      reason,
+      invalidProductIds: strArrayField(rec, "invalid_product_ids") ?? [],
+    })
+  }
+  if (status === 409) {
+    const orderId = strField(rec, "order_id")
+    const previousTotalCents = numField(rec, "previous_total_with_tip")
+    const refreshedQuote = asObj(rec?.final_quote) as MealMeFinalQuote | undefined
+    throw new MealMeQuoteDriftedError({
+      operation,
+      reason,
+      code: strField(rec, "code") ?? "conflict",
+      ...(orderId !== undefined ? { orderId } : {}),
+      ...(previousTotalCents !== undefined ? { previousTotalCents } : {}),
+      ...(refreshedQuote !== undefined ? { refreshedQuote } : {}),
+    })
+  }
+  if (status === 429) {
+    throw new MealMeRateLimitError({ operation, reason })
+  }
+  if (status === 400 || status === 402 || status === 404 || status === 422) {
+    const invalidOptionIds = strArrayField(rec, "invalid_option_ids")
+    const code = status === 402 ? "payment_declined" : strField(rec, "code")
+    throw new MealMeValidationError({
+      operation,
+      status,
+      reason,
+      ...(code !== undefined ? { code } : {}),
+      ...(invalidOptionIds !== undefined ? { invalidOptionIds } : {}),
+    })
+  }
+  throw new MealMeUncertainOutcomeError({ operation, status, reason })
+}
+
+function buildOrderBody(req: Omit<MealMeCreateOrderRequest, "placeOrder"> & { readonly placeOrder?: boolean }): Record<string, unknown> {
+  return {
+    ...(req.placeOrder !== undefined ? { place_order: req.placeOrder } : {}),
+    ...(req.orderId !== undefined ? { order_id: req.orderId } : {}),
+    user_id: req.userId,
+    user_name: req.userName,
+    user_email: req.userEmail,
+    user_phone: req.userPhone,
+    pickup: req.pickup,
+    items: req.items,
+    ...(req.chargeUser !== undefined ? { charge_user: req.chargeUser } : {}),
+    ...(req.paymentMethodId !== undefined ? { payment_method_id: req.paymentMethodId } : {}),
+    ...(req.userLatitude !== undefined ? { user_latitude: req.userLatitude } : {}),
+    ...(req.userLongitude !== undefined ? { user_longitude: req.userLongitude } : {}),
+    ...(req.userStreetNum !== undefined ? { user_street_num: req.userStreetNum } : {}),
+    ...(req.userStreetName !== undefined ? { user_street_name: req.userStreetName } : {}),
+    ...(req.userAptNum !== undefined ? { user_apt_num: req.userAptNum } : {}),
+    ...(req.userCity !== undefined ? { user_city: req.userCity } : {}),
+    ...(req.userState !== undefined ? { user_state: req.userState } : {}),
+    ...(req.userZipcode !== undefined ? { user_zipcode: req.userZipcode } : {}),
+    ...(req.userCountry !== undefined ? { user_country: req.userCountry } : {}),
+    ...(req.userDropoffNotes !== undefined ? { user_dropoff_notes: req.userDropoffNotes } : {}),
+    ...(req.userPickupNotes !== undefined ? { user_pickup_notes: req.userPickupNotes } : {}),
+    ...(req.driverTipCents !== undefined ? { driver_tip_cents: req.driverTipCents } : {}),
+    ...(req.pickupTipCents !== undefined ? { pickup_tip_cents: req.pickupTipCents } : {}),
+    ...(req.scheduledId !== undefined ? { scheduled_id: req.scheduledId } : {}),
+    ...(req.dropoffWindow !== undefined ? { dropoff_window: req.dropoffWindow } : {}),
+    ...(req.customerOrderId !== undefined ? { customer_order_id: req.customerOrderId } : {}),
+    ...(req.promoCode !== undefined ? { promo_code: req.promoCode } : {}),
+    ...(req.metadata !== undefined ? { metadata: req.metadata } : {}),
+    ...(req.autofillSelectedOptions !== undefined ? { autofill_selected_options: req.autofillSelectedOptions } : {}),
+    ...(req.trackingLink !== undefined ? { tracking_link: req.trackingLink } : {}),
+  }
+}
+
+type MealMeRequestOptions = {
+  readonly query?: Readonly<Record<string, string | number | boolean | undefined>>
+  readonly body?: Readonly<Record<string, unknown>>
+  readonly idempotencyKey?: string
+}
+
+type MealMeCheckoutOptions = {
+  readonly accessCode?: SecretDeliveryAccessCode
+  readonly idempotencyKey?: string
+}
+
+type MealMeCallJson = <T>(
+  operation: string,
+  method: "GET" | "POST",
+  path: string,
+  options?: MealMeRequestOptions,
+) => T!MealMeError
+
+type MealMeCallCheckout = <T>(
+  operation: string,
+  path: "/order/order/v4" | "/order/finalize",
+  body: Readonly<Record<string, unknown>>,
+  options?: MealMeCheckoutOptions,
+) => T!MealMeError
+
+function makeMealMeDiscoveryMethods(callJson: MealMeCallJson) {
+  return {
+    effect searchStores(req: MealMeSearchStoresRequest) {
+      try assertCleanOutboundText("searchStores", "query", req.query)
+      return try callJson<MealMeSearchStoresResponse>("searchStores", "GET", "/search/store/v3", {
+        query: {
+          latitude: req.latitude,
+          longitude: req.longitude,
+          query: req.query,
+          store_type: req.storeType,
+          pickup: req.pickup,
+          open: req.open,
+          fetch_quotes: req.fetchQuotes,
+          default_quote: req.defaultQuote,
+          sort: req.sort,
+          budget: req.budget,
+          maximum_miles: req.maximumMiles,
+          minimum_rating: req.minimumRating,
+          page: req.page,
+          user_street_num: req.userStreetNum,
+          user_street_name: req.userStreetName,
+          user_city: req.userCity,
+          user_state: req.userState,
+          user_zipcode: req.userZipcode,
+          user_country: req.userCountry,
+        },
+      })
+    },
+    effect searchProducts(req: MealMeSearchProductsRequest) {
+      try assertCleanOutboundText("searchProducts", "query", req.query)
+      return try callJson<MealMeSearchProductsResponse>("searchProducts", "GET", "/search/product/v4", {
+        query: {
+          user_latitude: req.userLatitude,
+          user_longitude: req.userLongitude,
+          query: req.query,
+          product_id: req.productId,
+          upc_codes: req.upcCodes !== undefined ? req.upcCodes.join(",") : undefined,
+          store_name: req.storeName,
+          menu_id: req.menuId,
+          pickup: req.pickup,
+          fetch_quotes: req.fetchQuotes,
+          sort: req.sort,
+          open: req.open,
+          maximum_miles: req.maximumMiles,
+          page: req.page,
+        },
+      })
+    },
+    effect searchCart(req: MealMeSearchCartRequest) {
+      for (const itemName of Object.keys(req.items)) {
+        try assertCleanOutboundText("searchCart", "items", itemName)
+      }
+      return try callJson<MealMeSearchCartResponse>("searchCart", "GET", "/search/cart", {
+        query: {
+          query: JSON.stringify(req.items),
+          user_latitude: req.userLatitude,
+          user_longitude: req.userLongitude,
+          pickup: req.pickup,
+          maximum_miles: req.maximumMiles,
+          sort: req.sort,
+          store_type: req.storeType,
+          store_name: req.storeName,
+          menu_id: req.menuId,
+        },
+      })
+    },
+    effect getInventory(req: MealMeInventoryRequest) {
+      return try callJson<MealMeInventoryResponse>("getInventory", "GET", "/details/inventory/v4", {
+        query: {
+          menu_id: req.menuId,
+          store_id: req.storeId,
+          page: req.page,
+          subcategory_id: req.subcategoryId,
+          pickup: req.pickup,
+          include_quote: req.includeQuote,
+          include_customizations: req.includeCustomizations,
+          available: req.available,
+        },
+      })
+    },
+    effect getProductDetails(req: MealMeProductDetailsRequest) {
+      return try callJson<MealMeProductDetailsResponse>("getProductDetails", "GET", "/details/product/v2", {
+        query: {
+          product_id: req.productId,
+          pickup: req.pickup,
+          include_quote: req.includeQuote,
+        },
+      })
+    },
+    effect lookupStores(storeIds: readonly string[]) {
+      return try callJson<{ readonly stores: readonly MealMeStoreSummary[] }>("lookupStores", "GET", "/utils/store_lookup/v3", {
+        query: { store_ids: storeIds.join(",") },
+      })
+    },
+    effect geocode(address: string) {
+      try assertCleanOutboundText("geocode", "address", address)
+      return try callJson<MealMeGeocodedAddress>("geocode", "POST", "/location/geocode/v2", {
+        body: { address },
+      })
+    },
+    effect createCart(req: MealMeCreateCartRequest) {
+      try assertCleanOutboundText("createCart", "userDropoffNotes", req.userDropoffNotes)
+      try assertCleanItems("createCart", req.items)
+      return try callJson<{ readonly cart_id: string }>("createCart", "POST", "/cart/create", {
+        body: {
+          items: req.items,
+          ...(req.userId !== undefined ? { user_id: req.userId } : {}),
+          ...(req.pickup !== undefined ? { pickup: req.pickup } : {}),
+          ...(req.driverTipCents !== undefined ? { driver_tip_cents: req.driverTipCents } : {}),
+          ...(req.customerOrderId !== undefined ? { customer_order_id: req.customerOrderId } : {}),
+          ...(req.userDropoffNotes !== undefined ? { user_dropoff_notes: req.userDropoffNotes } : {}),
+        },
+      })
+    },
+    effect addToCart(req: MealMeMutateCartRequest) {
+      try assertCleanItems("addToCart", req.items)
+      return try callJson<MealMeCartRecord>("addToCart", "POST", "/cart/add", {
+        body: { cart_id: req.cartId, items: req.items },
+      })
+    },
+    effect removeFromCart(req: MealMeMutateCartRequest) {
+      return try callJson<MealMeCartRecord>("removeFromCart", "POST", "/cart/remove", {
+        body: { cart_id: req.cartId, items: req.items },
+      })
+    },
+    effect retrieveCart(cartId: string) {
+      return try callJson<MealMeCartRecord>("retrieveCart", "GET", "/cart/retrieve/v2", {
+        query: { cart_id: cartId },
+      })
+    },
+    effect listCarts(userId?: string) {
+      return try callJson<{ readonly carts: readonly MealMeCartRecord[] }>("listCarts", "GET", "/cart/list/v2", {
+        query: { user_id: userId },
+      })
+    },
+  }
+}
+
+function makeMealMeOrderAndSupportMethods(callJson: MealMeCallJson, callCheckout: MealMeCallCheckout) {
+  return {
+    effect createOrUpdateOrder(req: MealMeCreateOrderRequest) {
+      try assertCleanOutboundText("createOrUpdateOrder", "userDropoffNotes", req.userDropoffNotes)
+      try assertCleanOutboundText("createOrUpdateOrder", "userPickupNotes", req.userPickupNotes)
+      try assertCleanItems("createOrUpdateOrder", req.items)
+      const body = buildOrderBody(req)
+      if (req.placeOrder) {
+        return try callCheckout<MealMeCreateOrderResponse>("createOrUpdateOrder", "/order/order/v4", body, {
+          ...(req.accessCode !== undefined ? { accessCode: req.accessCode } : {}),
+          ...(req.idempotencyKey !== undefined ? { idempotencyKey: req.idempotencyKey } : {}),
+        })
+      }
+      return try callJson<MealMeCreateOrderResponse>("createOrUpdateOrder", "POST", "/order/order/v4", {
+        body,
+        ...(req.idempotencyKey !== undefined ? { idempotencyKey: req.idempotencyKey } : {}),
+      })
+    },
+    effect finalizeOrder(req: MealMeFinalizeOrderRequest) {
+      return try callCheckout<MealMePlacedOrderResponse>(
+        "finalizeOrder",
+        "/order/finalize",
+        { order_id: req.orderId },
+        {
+          ...(req.accessCode !== undefined ? { accessCode: req.accessCode } : {}),
+          ...(req.idempotencyKey !== undefined ? { idempotencyKey: req.idempotencyKey } : {}),
+        },
+      )
+    },
+    effect getPaymentIntent(req: MealMePaymentIntentRequest) {
+      if ("items" in req) {
+        try assertCleanOutboundText("getPaymentIntent", "userDropoffNotes", req.userDropoffNotes)
+        try assertCleanItems("getPaymentIntent", req.items)
+        return try callJson<MealMePaymentIntentResponse>("getPaymentIntent", "POST", "/payment/get_payment_intent", {
+          body: buildOrderBody(req),
+        })
+      }
+      return try callJson<MealMePaymentIntentResponse>("getPaymentIntent", "POST", "/payment/get_payment_intent", {
+        body: { order_id: req.orderId },
+      })
+    },
+    effect listPaymentMethods(req: MealMeListPaymentMethodsRequest) {
+      return try callJson<{ readonly payment_methods: readonly MealMePaymentMethod[] }>("listPaymentMethods", "GET", "/payment/list", {
+        query: { user_id: req.userId, user_email: req.userEmail },
+      })
+    },
+    effect deletePaymentMethod(req: MealMeDeletePaymentMethodRequest) {
+      return try callJson<{ readonly status: string; readonly deleted: boolean }>("deletePaymentMethod", "POST", "/payment/delete", {
+        body: {
+          payment_method_id: req.paymentMethodId,
+          ...(req.userId !== undefined ? { user_id: req.userId } : {}),
+        },
+      })
+    },
+    effect getAccountOrders(req?: MealMeAccountOrdersRequest) {
+      return try callJson<{ readonly orders: readonly MealMeAccountOrder[]; readonly order_count?: number }>(
+        "getAccountOrders",
+        "GET",
+        "/account/orders",
+        {
+          query: {
+            order_id: req?.orderId,
+            customer_order_id: req?.customerOrderId,
+            user_id: req?.userId,
+            status: req?.status,
+            include_order_count: req?.includeOrderCount,
+            page: req?.page,
+          },
+        },
+      )
+    },
+    effect addTrackingWebhook(req: MealMeAddWebhookRequest) {
+      return try callJson<{ readonly status: string }>("addTrackingWebhook", "POST", "/account/tracking/add_webhook", {
+        body: {
+          endpoint: req.endpoint,
+          ...(req.secret !== undefined ? { secret: req.secret } : {}),
+        },
+      })
+    },
+    effect initiateSupportChat(req: MealMeInitiateSupportChatRequest) {
+      try assertCleanOutboundText("initiateSupportChat", "message", req.message)
+      return try callJson<MealMeInitiateSupportChatResponse>("initiateSupportChat", "POST", "/customer/service/initiate_chat", {
+        body: {
+          user_id: req.userId,
+          order_id: req.orderId,
+          message: req.message,
+          ...(req.autoRefundCents !== undefined ? { auto_refund_cents: req.autoRefundCents } : {}),
+        },
+      })
+    },
+    effect sendSupportMessage(req: MealMeSendSupportMessageRequest) {
+      try assertCleanOutboundText("sendSupportMessage", "message", req.message)
+      return try callJson<{ readonly success: boolean; readonly chat_id: string; readonly message_count: number }>(
+        "sendSupportMessage",
+        "POST",
+        "/customer/service/send_message",
+        { body: { chat_id: req.chatId, message: req.message } },
+      )
+    },
+    effect readSupportMessages(chatId: string) {
+      return try callJson<MealMeSupportChat>("readSupportMessages", "GET", "/customer/service/read_messages", {
+        query: { chat_id: chatId },
+      })
+    },
+    effect exitSupportChat(chatId: string) {
+      return try callJson<{ readonly success: boolean; readonly chat_id: string }>(
+        "exitSupportChat",
+        "POST",
+        "/customer/service/exit_chat",
+        { body: { chat_id: chatId } },
+      )
+    },
+    effect respondSubstitution(req: MealMeRespondSubstitutionRequest) {
+      return try callJson<MealMeRespondSubstitutionResponse>("respondSubstitution", "POST", "/order/substitution/respond", {
+        body: {
+          order_id: req.orderId,
+          substitution_id: req.substitutionId,
+          action: req.action,
+          ...(req.replacementProductId !== undefined ? { replacement_product_id: req.replacementProductId } : {}),
+        },
+      })
+    },
+    effect cancelOrder(req: MealMeCancelOrderRequest) {
+      try assertCleanOutboundText("cancelOrder", "reason", req.reason)
+      return try callJson<MealMeCancelOrderResponse>("cancelOrder", "POST", "/order/cancel", {
+        body: {
+          order_id: req.orderId,
+          ...(req.reason !== undefined ? { reason: req.reason } : {}),
+        },
+      })
+    },
+  }
+}
+
+export function makeMealMeProviderHttp(
+  env: ConciergeProvidersHttpEnv,
+  timeoutMs: number,
+  fetchImpl?: typeof fetch,
+) {
+  effect function runEgress<T>(
+    operation: string,
+    idempotencyKey: string | undefined,
+    task: (base: {
+      readonly apiUrl: string
+      readonly apiKey: SecretMealMeApiKey
+      readonly timeoutMs: number
+      readonly idempotencyKey?: string
+      readonly fetchImpl?: typeof fetch
+    }) => Promise<MealMeEgressResult>,
+  ): T!MealMeError {
+    const config = try requireMealMeConfig(env, operation)
+    const base = {
+      apiUrl: config.apiUrl,
+      apiKey: config.apiKey,
+      timeoutMs,
+      ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+      ...(fetchImpl !== undefined ? { fetchImpl } : {}),
+    }
+    const raw = try tryPromise({
+      try: () => task(base),
+      catch: (cause) =>
+        new MealMeValidationError({
+          operation,
+          status: 400,
+          reason: cause instanceof Error ? cause.message : String(cause),
+          code: "invalid_url",
+        }),
+    })
+    return try interpretMealMeResponse<T>(operation, raw)
+  }
+
+  effect function callJson<T>(
+    operation: string,
+    method: "GET" | "POST",
+    path: string,
+    options?: MealMeRequestOptions,
+  ): T!MealMeError {
+    return try runEgress<T>(operation, options?.idempotencyKey, (base) =>
+      sendMealMeRequest({
+        ...base,
+        path,
+        method,
+        ...(options?.query !== undefined ? { query: options.query } : {}),
+        ...(options?.body !== undefined ? { body: options.body } : {}),
+      }),
+    )
+  }
+
+  effect function callCheckout<T>(
+    operation: string,
+    path: "/order/order/v4" | "/order/finalize",
+    body: Readonly<Record<string, unknown>>,
+    options?: MealMeCheckoutOptions,
+  ): T!MealMeError {
+    return try runEgress<T>(operation, options?.idempotencyKey, (base) =>
+      sendMealMeCheckoutRequest({
+        ...base,
+        path,
+        body,
+        ...(options?.accessCode !== undefined ? { accessCode: options.accessCode } : {}),
+      }),
+    )
+  }
+
+  return Layer.succeed(MealMeProvider, {
+    ...makeMealMeDiscoveryMethods(callJson),
+    ...makeMealMeOrderAndSupportMethods(callJson, callCheckout),
+  })
+}
+
+export const mealMeProviderLive = (env: ConciergeProvidersHttpEnv = {}, fetchImpl?: typeof fetch) =>
+  makeMealMeProviderHttp(env, parseHttpTimeoutMs(env.CONCIERGE_HTTP_TIMEOUT_MS), fetchImpl)

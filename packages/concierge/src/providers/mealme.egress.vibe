@@ -1,0 +1,130 @@
+// spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"
+module node {
+  import {
+    declassifyDeliveryAccessCodePresent,
+    declassifyToMealMeCheckoutDropoff,
+    declassifyToMealMeIdTokenHeader,
+    type SecretDeliveryAccessCode,
+    type SecretMealMeApiKey,
+  } from "../../gen/concierge__groceryAndErrands.ts"
+  import { buildProviderUrl } from "../providerHttp.ts"
+
+  export type MealMeEgressResult =
+    | { readonly kind: "http"; readonly status: number; readonly body: unknown }
+    | { readonly kind: "transport"; readonly reason: string }
+
+  async function readMealMeResult(pending: Promise<Response>): Promise<MealMeEgressResult> {
+    let response: Response
+    try {
+      response = await pending
+    } catch (cause) {
+      return {
+        kind: "transport",
+        reason: cause instanceof Error ? cause.message : String(cause),
+      }
+    }
+    const body: unknown = await response.json().catch(() => null)
+    return { kind: "http", status: response.status, body }
+  }
+
+  function buildCheckoutEnvelope(body: Readonly<Record<string, unknown>>): { readonly prefix: string; readonly suffix: string } {
+    const existingNotes = typeof body.user_dropoff_notes === "string"
+      ? body.user_dropoff_notes.trim()
+      : ""
+    const rest: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(body)) {
+      if (key !== "user_dropoff_notes") {
+        rest[key] = value
+      }
+    }
+    const restJson = JSON.stringify(rest)
+    const notesOpen = existingNotes !== ""
+      ? `${JSON.stringify(existingNotes).slice(0, -1)} (Access code: `
+      : `"Access code: `
+    const prefix = restJson === "{}"
+      ? `{"user_dropoff_notes":${notesOpen}`
+      : `${restJson.slice(0, -1)},"user_dropoff_notes":${notesOpen}`
+    const suffix = existingNotes !== "" ? `")"}`.slice(1) : `"}`
+    return { prefix, suffix }
+  }
+
+  function optionalHeaders(method: "GET" | "POST", idempotencyKey?: string): Record<string, string> {
+    const idem = idempotencyKey?.trim() ?? ""
+    return {
+      ...(idem !== "" ? { "Idempotency-Key": idem } : {}),
+      ...(method === "POST" ? { "content-type": "application/json" } : {}),
+    }
+  }
+
+  /** @throws {never} */
+  export async function sendMealMeRequest(args: {
+    readonly apiUrl: string
+    readonly path: string
+    readonly method: "GET" | "POST"
+    readonly apiKey: SecretMealMeApiKey
+    readonly query?: Readonly<Record<string, string | number | boolean | undefined>>
+    readonly body?: Readonly<Record<string, unknown>>
+    readonly idempotencyKey?: string
+    readonly timeoutMs: number
+    readonly fetchImpl?: typeof fetch
+  }): Promise<MealMeEgressResult> {
+    const target = buildProviderUrl(args.apiUrl, args.path)
+    if (args.query !== undefined) {
+      for (const [key, value] of Object.entries(args.query)) {
+        if (value !== undefined) {
+          target.searchParams.set(key, String(value))
+        }
+      }
+    }
+    const doFetch = args.fetchImpl ?? globalThis.fetch
+    return readMealMeResult(
+      doFetch(target, {
+        method: args.method,
+        redirect: "error",
+        signal: AbortSignal.timeout(args.timeoutMs),
+        headers: {
+          ...optionalHeaders(args.method, args.idempotencyKey),
+          "Id-Token": declassifyToMealMeIdTokenHeader(args.apiKey),
+        },
+        ...(args.method === "POST" ? { body: JSON.stringify(args.body ?? {}) } : {}),
+      }),
+    )
+  }
+
+  /** @throws {never} */
+  export async function sendMealMeCheckoutRequest(args: {
+    readonly apiUrl: string
+    readonly path: "/order/order/v4" | "/order/finalize"
+    readonly apiKey: SecretMealMeApiKey
+    readonly body: Readonly<Record<string, unknown>>
+    readonly accessCode?: SecretDeliveryAccessCode
+    readonly idempotencyKey?: string
+    readonly timeoutMs: number
+    readonly fetchImpl?: typeof fetch
+  }): Promise<MealMeEgressResult> {
+    const target = buildProviderUrl(args.apiUrl, args.path)
+    const doFetch = args.fetchImpl ?? globalThis.fetch
+    const hasAccessCode = args.accessCode !== undefined && declassifyDeliveryAccessCodePresent(args.accessCode)
+    const envelope = hasAccessCode ? buildCheckoutEnvelope(args.body) : undefined
+    return readMealMeResult(
+      doFetch(target, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(args.timeoutMs),
+        headers: {
+          ...optionalHeaders("POST", args.idempotencyKey),
+          "Id-Token": declassifyToMealMeIdTokenHeader(args.apiKey),
+        },
+        body: args.accessCode !== undefined && envelope !== undefined
+          ? `${envelope.prefix}${declassifyToMealMeCheckoutDropoff(args.accessCode)}${envelope.suffix}`
+          : JSON.stringify(args.body),
+      }),
+    )
+  }
+}
+
+export {
+  type MealMeEgressResult,
+  sendMealMeCheckoutRequest,
+  sendMealMeRequest,
+} from node
