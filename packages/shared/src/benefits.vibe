@@ -8,6 +8,7 @@ import {
   type admits,
   allFields,
   benefitsGlance,
+  benefitsSnapshotIsCurrent,
   caseOf,
   decodeEvent,
   decodeState,
@@ -26,7 +27,6 @@ import {
   mayQualifyCount,
   mayView,
   nextQuestion,
-  newerBenefitsSnapshot,
   programOf,
   programWellFormed,
   questionCount,
@@ -182,7 +182,7 @@ export const benefitsLive = (start?: Benefits) =>
         const m = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
         effect function adoptSnapshot(input: unknown) {
           const next = try decodeState(input)
-          try Ref.update(kept, (current) => newerBenefitsSnapshot(current, next))
+          try Ref.update(kept, (current) => benefitsSnapshotIsCurrent(current.revision, next.revision) ? next : current)
         }
         effect function sendTracked<E extends BenefitsEvent>(event: E, by: By<E["type"]>) {
           const proven = try m.send(event, by)
