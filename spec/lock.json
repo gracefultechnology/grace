@@ -3823,6 +3823,19 @@
         "452361232973",
         "d31db331a334"
       ],
+      "## Story: Reach my household through my own account": [
+        "41c549fccf8a"
+      ],
+      "Story: Reach my household through my own account / Household requests belong to the account signed in when they were asked": [
+        "e1275a94ca2d",
+        "25b6fc358518",
+        "cc9a1eecb68e"
+      ],
+      "Story: Reach my household through my own account / Only what the household service offers now is offered on the tablet": [
+        "59fc2962e087",
+        "6218f470acdc",
+        "08fd0b992b42"
+      ],
       "## Story: Read the Google mail and calendar I connected": [
         "6cadbae68f72"
       ],
@@ -3892,7 +3905,7 @@
       ],
       "Story: Back up and recover my saved passwords / Account and password native bridge calls use only registered plugins and admitted steps": [
         "e3b0c44298fc",
-        "e2e51ae8ee04",
+        "282bed212c56",
         "4fb541dee923"
       ]
     },
@@ -4083,7 +4096,7 @@
     },
     "spec/cloud/enclave.md": {
       "@document": [
-        "4b500bbcdc32"
+        "d9adb99637b4"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -4137,7 +4150,7 @@
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Companion sync enclave routes": [
         "e3b0c44298fc",
-        "b0a261dc68d4",
+        "e1a2a321866a",
         "b3f4daa0f006"
       ],
       "## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks": [
@@ -4168,7 +4181,7 @@
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "a2903df8d789",
+        "6b6c1e05440a",
         "d6980b018e3e"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
@@ -4210,7 +4223,7 @@
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve health, asset links, callbacks, approval pages, auth metadata, user profile, billing, file scopes, speech WebSockets, Google reads, and provider reads": [
         "e3b0c44298fc",
-        "44e40ff1494f",
+        "c982dc35a895",
         "e5a159acca1d"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [

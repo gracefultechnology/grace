@@ -21,7 +21,7 @@ import { Browser } from "./Browser.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative, timeLabel } from "./calendar.vibe";
-import { type CarePlatformSnapshot, isRemoteStopPillVisible, primaryHelperNameOf } from "./carePlatform.vibe";
+import { type CarePlatformSnapshot, isHouseholdFeatureAvailable, isRemoteStopPillVisible, primaryHelperNameOf } from "./carePlatform.vibe";
 import { DueReminderSheet } from "./DueReminderSheet.tsx";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
@@ -39,6 +39,7 @@ import {
   buildVideoCallingCard,
   buildVideosCard,
   greetingNameOf,
+  householdUnavailableStatus,
 } from "./homeCards.ts";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
@@ -845,8 +846,10 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
 
   const passwordsCardProps = useMemo(
-    () => passwordsProps(saved, visitProps.passwords),
-    [saved, visitProps.passwords],
+    () => isHouseholdFeatureAvailable(care, "HouseholdVault")
+      ? passwordsProps(saved, visitProps.passwords)
+      : { ...visitProps.passwords, status: householdUnavailableStatus(care) },
+    [care, saved, visitProps.passwords],
   );
 
   if (!slice) return null;

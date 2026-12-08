@@ -4,8 +4,9 @@ import { homePaused, visitPaused } from "@repo/shared";
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Check, MessageCircleHeart, ShieldAlert, Wrench } from "lucide-react";
 import { useRef, useState } from "react";
+import { isHouseholdFeatureAvailable } from "./carePlatform.vibe";
 import { HazardChooserDialog } from "./HazardSheet.tsx";
-import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { HouseholdUnavailableWindow, OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { type Covered, useCareSurface } from "./useApp.ts";
 
 const trades: readonly { readonly category: Category; readonly label: string; readonly defaultSummary: string; readonly quoteCents: number }[] = [
@@ -68,6 +69,19 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
     setSummary(`Follow-up: ${job.summary}`);
     summaryRef.current?.focus();
   };
+
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdHomeServices")) {
+    return (
+      <HouseholdUnavailableWindow
+        {...cover}
+        snapshot={snapshot}
+        title="Services"
+        featureLabel="Home services"
+        icon={<Wrench size={26} strokeWidth={2} aria-hidden />}
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <AppWindow

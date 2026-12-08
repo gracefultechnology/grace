@@ -38,6 +38,7 @@ import {
 import type { FactProposal } from "../../gen/app__memory.effect.vibe"
 import { Schemas as MusicSchemas, playMusicAction, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
 import type { Machine as SavedDetailsMachine } from "../../gen/app__savedDetails.effect.vibe"
+import type { HouseholdFeature } from "../../gen/app__setup.effect.vibe"
 import { playVideoAction, type Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import type { ReminderPlugin } from "../accountPlugin.ts"
 import { sentBy } from "../actors.auth.vibe"
@@ -65,6 +66,7 @@ function readBoolean(record: Record<string, unknown> | undefined, key: string): 
 }
 
 error EnclaveNotConnected {}
+error HouseholdFeatureUnavailable {}
 
 effect function encryptDocumentEnvelopeHex(req: {
   readonly id: string
@@ -108,6 +110,7 @@ export function circleHandlers(
   homeServices: HomeServicesService.Shape,
   enclave: EnclaveSyncClient,
   run: RunCareEffect,
+  featureOffered: (feature: HouseholdFeature) => boolean!!,
 ) {
   effect function syncCircleToCalling() {
     const c = try circle.state()
@@ -134,6 +137,7 @@ export function circleHandlers(
     syncCircleToCalling,
     handlers: {
       setCircleAccess: (memberId: string, level: Access) => run(effect () => {
+        if (!(try featureOffered("HouseholdCircle"))) throw new HouseholdFeatureUnavailable()
         try circle.setAccess(memberId, level, sharedSentBy("SeniorOwner"))
         try syncCircleToCalling()
         if (enclave.configured) {
@@ -220,6 +224,7 @@ export function mediaHandlers(
   videos: VideosMachine.Shape,
   enclave: EnclaveSyncClient,
   run: RunCareEffect,
+  featureOffered: (feature: HouseholdFeature) => boolean!!,
 ) {
   return {
     playMusic: (stationId: string) => run(effect () => {
@@ -263,7 +268,7 @@ export function mediaHandlers(
     }, "Music is already stopped"),
     tryRadioListAgain: () => run(effect () => {
       try music.send({ type: "tryRadioListAgain" }, sentBy("Listener"))
-      const reached = !enclave.configured || (Effect.as(enclave.getCompanion("media"), true) catch () => false)
+      const reached = !enclave.configured || !(try featureOffered("HouseholdMedia")) || (Effect.as(enclave.getCompanion("media"), true) catch () => false)
       try music.send({ type: "reportRadioList", reached }, sentBy("MusicHost"))
     }, "Couldn’t reach the radio list"),
     reportRadioList: (reached: boolean) => run(effect () => {
@@ -335,9 +340,11 @@ export function benefitsAndMemoryHandlers(
   enclave: EnclaveSyncClient,
   reminderPlugin: ReminderPlugin | undefined,
   run: RunCareEffect,
+  featureOffered: (feature: HouseholdFeature) => boolean!!,
 ) {
   effect function syncBenefits(body: Record<string, unknown>) {
     if (!enclave.configured) return
+    if (!(try featureOffered("HouseholdBenefits"))) throw new HouseholdFeatureUnavailable()
     try enclave.postBenefits(body)
   }
 
@@ -353,7 +360,7 @@ export function benefitsAndMemoryHandlers(
   }
 
   effect function syncReminders(body: Record<string, unknown>) {
-    if (enclave.configured) {
+    if (enclave.configured && (try featureOffered("HouseholdReminders"))) {
       try enclave.postReminders(body)
     }
     if (reminderPlugin !== undefined) {
@@ -363,6 +370,7 @@ export function benefitsAndMemoryHandlers(
 
   return {
     setBenefitFact: (key: FieldKey, value: FactValue) => run(effect () => {
+      if (!(try featureOffered("HouseholdBenefits"))) throw new HouseholdFeatureUnavailable()
       try benefits.setFact(key, value, sharedSentBy("SeniorOnTablet"))
       try syncBenefits({ action: "setFact", key, value })
     }, "Couldn’t save that answer"),
@@ -412,6 +420,12 @@ export function benefitsAndMemoryHandlers(
     shareMediaWithFamily: (req: { readonly kind: "photo" | "document"; readonly id: string; readonly name: string; readonly recipientId: string; readonly content?: Uint8Array }) => run(effect () => {
       if (!enclave.configured) {
         throw new EnclaveNotConnected()
+      }
+      if (req.kind === "document" && !(try featureOffered("HouseholdDocuments"))) {
+        throw new HouseholdFeatureUnavailable()
+      }
+      if (!(try featureOffered("HouseholdMedia"))) {
+        throw new HouseholdFeatureUnavailable()
       }
       if (req.kind === "document") {
         const ciphertextHex = try encryptDocumentEnvelopeHex(req)
@@ -544,11 +558,12 @@ export function conciergeHandlers(
   enclave: EnclaveSyncClient,
   dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
+  featureOffered: (feature: HouseholdFeature) => boolean!!,
   recordSyncDegraded?: (area: string | null) => void!!,
 ) {
   return {
-    ...rideAndGroceryHandlers({ rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded }),
-    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run),
+    ...rideAndGroceryHandlers({ rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded }),
+    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run, featureOffered),
   }
 }
 
@@ -560,9 +575,10 @@ function rideAndGroceryHandlers(deps: {
   readonly enclave: EnclaveSyncClient
   readonly dispatchContext: ConciergeDispatchContext
   readonly run: RunCareEffect
+  readonly featureOffered: (feature: HouseholdFeature) => boolean!!
   readonly recordSyncDegraded?: (area: string | null) => void!!
 }) {
-  const { rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded } = deps
+  const { rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded } = deps
   effect function applyDriverFromResponse(rideId: string, response: EnclavePayload | undefined) {
     if (!response) return
     const driver = isObject(response.driver) ? response.driver : undefined
@@ -590,6 +606,7 @@ function rideAndGroceryHandlers(deps: {
       readonly fareCents: number
       readonly provider: RideProvider
     }) => run(effect () => {
+      if (!(try featureOffered("HouseholdRides"))) throw new HouseholdFeatureUnavailable()
       const rideBody = {
         id: req.id,
         purpose: req.purpose,
@@ -697,6 +714,7 @@ function rideAndGroceryHandlers(deps: {
       readonly askCaregiver: boolean
       readonly itemSkus?: readonly string[]
     }) => run(effect () => {
+      if (!(try featureOffered("HouseholdGrocery"))) throw new HouseholdFeatureUnavailable()
       const householdId = try Ref.get(householdIdRef)
       const skus = req.itemSkus && req.itemSkus.length > 0 ? [...req.itemSkus] : ["order-items"]
       const cartBody = {
@@ -770,9 +788,11 @@ function medAndHomeServiceHandlers(
   enclave: EnclaveSyncClient,
   dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
+  featureOffered: (feature: HouseholdFeature) => boolean!!,
 ) {
   return {
     requestMedicationRefill: (medId: string, fulfilment: Fulfilment) => run(effect () => {
+      if (!(try featureOffered("HouseholdMedications"))) throw new HouseholdFeatureUnavailable()
       const householdId = try Ref.get(householdIdRef)
       try medications.requestPharmacyRefill(householdId, medId, fulfilment, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
@@ -820,6 +840,7 @@ function medAndHomeServiceHandlers(
       readonly priceCents: number
       readonly slot: number
     }) => run(effect () => {
+      if (!(try featureOffered("HouseholdHomeServices"))) throw new HouseholdFeatureUnavailable()
       dispatchContext.nextJobId = req.jobId
       let quoteResponse: EnclavePayload | undefined
       if (enclave.configured) {

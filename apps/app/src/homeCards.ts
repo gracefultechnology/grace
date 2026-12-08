@@ -3,9 +3,21 @@ import { benefitsGlance, homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { musicGlance } from "../gen/app__music.ts";
 import { videoGlance } from "../gen/app__videos.ts";
-import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
+import { type CarePlatformSnapshot, isHouseholdFeatureAvailable, primaryHelperNameOf } from "./carePlatform.vibe";
 import { reminderTabletStatus } from "./care/reminders.ts";
 import type { FileHome } from "./fileLibrary.vibe";
+
+export function householdUnavailableStatus(snapshot: CarePlatformSnapshot): string {
+  return snapshot.householdReach.zone === "HouseholdDenied"
+    ? "Household account needed"
+    : "Not available in pilot";
+}
+
+export function householdUnavailableTitle(snapshot: CarePlatformSnapshot, featureLabel: string): string {
+  return snapshot.householdReach.zone === "HouseholdDenied"
+    ? `${featureLabel} requires a signed-in household account`
+    : `${featureLabel} isn’t available in this pilot yet`;
+}
 
 export function greetingNameOf(snapshot: CarePlatformSnapshot): string | undefined {
   const fact = snapshot.savedDetails.facts.find((f) => f.factKey === "name" && f.status === "Stored");
@@ -26,6 +38,9 @@ export function buildVideoCallingCard(
   online: boolean,
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdCalling")) {
+    return { title: "Video calling", status: householdUnavailableStatus(snapshot), rows: [], ...open };
+  }
   const { remote, circle } = snapshot;
   if (!online) {
     return {
@@ -78,10 +93,15 @@ export function buildRemindersCard(
   snapshot: CarePlatformSnapshot,
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdReminders")) {
+    return { title: "Reminders", status: householdUnavailableStatus(snapshot), rows: [], ...open };
+  }
   const helperName = primaryHelperNameOf(snapshot.circle);
   const doneCount = snapshot.reminders.filter((r) => r.outcome === "Done").length;
   const due = snapshot.reminders.filter((r) => r.outcome === "Reminded");
-  const lowMeds = snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7);
+  const lowMeds = isHouseholdFeatureAvailable(snapshot, "HouseholdMedications")
+    ? snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7)
+    : [];
   return {
     title: "Reminders",
     status: snapshot.reminders.length > 0
@@ -230,6 +250,9 @@ export function buildBenefitsCard(
   online: boolean,
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdBenefits")) {
+    return { title: "Benefits", status: householdUnavailableStatus(snapshot), rows: [], ...open };
+  }
   if (!online) {
     return { title: "Benefits", status: "Needs the internet", rows: [], ...open };
   }
@@ -294,6 +317,9 @@ export function buildRidesCard(
   online: boolean,
   open: OpenCard,
 ): HomeServiceCardProps {
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdRides")) {
+    return { title: "Rides", status: householdUnavailableStatus(snapshot), rows: [], ...open };
+  }
   if (!online) return offlineServiceCard("Rides", open);
   const helperName = primaryHelperNameOf(snapshot.circle);
   const active = snapshot.rides.rides.find((r) => r.phase !== "Cancelled" && r.phase !== "Arrived");
@@ -315,10 +341,15 @@ export function buildDeliveryCard(
   online: boolean,
   open: OpenCard,
 ): HomeServiceCardProps {
+  const groceryOffered = isHouseholdFeatureAvailable(snapshot, "HouseholdGrocery");
+  const medsOffered = isHouseholdFeatureAvailable(snapshot, "HouseholdMedications");
+  if (!groceryOffered && !medsOffered) {
+    return { title: "Delivery", status: householdUnavailableStatus(snapshot), rows: [], ...open };
+  }
   if (!online) return offlineServiceCard("Delivery", open);
   const helperName = primaryHelperNameOf(snapshot.circle);
   const activeOrder = snapshot.deliveries.orders.find((o) => o.phase !== "Cancelled" && o.phase !== "Delivered" && o.phase !== "Settled");
-  const lowMeds = snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7);
+  const lowMeds = medsOffered ? snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7) : [];
   if (activeOrder) {
     return {
       title: "Delivery",
@@ -331,7 +362,7 @@ export function buildDeliveryCard(
   }
   return {
     title: "Delivery",
-    status: lowMeds.length > 0 ? `${lowMeds[0].name} running low` : "Groceries & refills",
+    status: lowMeds.length > 0 ? `${lowMeds[0].name} running low` : medsOffered ? "Groceries & refills" : "Groceries",
     badge: lowMeds.length > 0 ? "Refill" : undefined,
     badgeTone: "warn",
     rows: [],
@@ -344,6 +375,9 @@ export function buildServicesCard(
   online: boolean,
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdHomeServices")) {
+    return { title: "Services", status: householdUnavailableStatus(snapshot), rows: [], ...open };
+  }
   if (homePaused(snapshot.circle)) {
     return {
       title: "Services",

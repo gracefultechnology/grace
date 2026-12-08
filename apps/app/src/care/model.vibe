@@ -1,9 +1,10 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 import type { Deliveries, Medicines, Rides, Services, TripPurpose } from "@repo/concierge"
 import type { DeviceHardening, NonSamdGuard, WellnessEnrichment } from "@repo/platform"
 import { type Benefits, type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
 import type { Music } from "../../gen/app__music.effect.vibe"
 import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
+import { type HouseholdFeature, householdFeatureOffered, type HouseholdReach } from "../../gen/app__setup.effect.vibe"
 import type { Videos } from "../../gen/app__videos.effect.vibe"
 import type { TabletReminder } from "./reminders.ts"
 
@@ -52,6 +53,11 @@ export type CarePlatformSnapshot = {
   readonly lastNotice: string | null
   readonly syncDegraded: boolean
   readonly syncError: string | null
+  readonly householdReach: HouseholdReach
+}
+
+export function isHouseholdFeatureAvailable(snapshot: CarePlatformSnapshot, feature: HouseholdFeature): boolean {
+  return householdFeatureOffered(snapshot.householdReach, snapshot.householdReach.caller, feature)
 }
 
 export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!

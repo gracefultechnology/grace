@@ -6,8 +6,10 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { type LoginSummary, type PasswordGuide, type VaultIssue, type VaultNotice } from "../gen/app.ts";
 import { useMachine } from "../gen/app.react.ts";
 import { sentBy } from "./actors.auth.vibe";
+import { isHouseholdFeatureAvailable } from "./carePlatform.vibe";
+import { householdUnavailableTitle } from "./homeCards.ts";
 import { Passwords, type PasswordAction } from "./passwords.vibe";
-import { useAutofillSetupAvailable, useRuntime } from "./useApp.ts";
+import { useAutofillSetupAvailable, useCarePlatform, useRuntime } from "./useApp.ts";
 
 const collator = new Intl.Collator();
 
@@ -131,6 +133,7 @@ function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: Open
 
 export function PasswordsApp() {
   const runtime = useRuntime();
+  const care = useCarePlatform();
   const { state, can, send } = useMachine(runtime);
   const act = useCallback((action: PasswordAction) => void runtime.runPromiseExit(Effect.flatMap(Effect.service(Passwords), (service) => service.act(action))), [runtime]);
   const vault = state?.vault;
@@ -140,6 +143,14 @@ export function PasswordsApp() {
     const event = { type: "selectLogin", id } as const;
     if (can(event, "PasswordsPerson")) void send(event, sentBy("PasswordsPerson"));
   }, [can, send]);
+
+  if (!isHouseholdFeatureAvailable(care, "HouseholdVault")) {
+    return (
+      <div className="flex flex-col gap-5">
+        <EmptyState title={householdUnavailableTitle(care, "Saved passwords vault")} />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">
