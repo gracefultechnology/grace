@@ -63,6 +63,7 @@ import {
   useCalendarMeta,
   useCalendarSelector,
   useCareCircleSelector,
+  useFeatureAvailable,
   useRidesSelector,
   useSeniorLabel,
   useSession,
@@ -827,6 +828,7 @@ export function CalendarTab() {
   const circle = useCareCircleSelector(selectCircle);
   const uiMeta = useUiMetaState();
   const seniorLabel = useSeniorLabel();
+  const calendarAvailable = useFeatureAvailable("FeatureCalendar");
   const { error, busy, run } = useActionFeedback();
 
   const [viewMode, setViewMode] = useState<"week" | "month">("week");
@@ -861,6 +863,15 @@ export function CalendarTab() {
       <div data-companion-tab="calendar" className="flex flex-col gap-4">
         <h1 className="m-0 text-title-sm font-bold text-foreground">Calendar</h1>
         <NotConnected />
+      </div>
+    );
+  }
+
+  if (!calendarAvailable) {
+    return (
+      <div data-companion-tab="calendar" className="flex flex-col gap-4">
+        <h1 className="m-0 text-title-sm font-bold text-foreground">Calendar</h1>
+        <Alert variant="info">Shared calendar is not enabled in this pilot yet.</Alert>
       </div>
     );
   }
