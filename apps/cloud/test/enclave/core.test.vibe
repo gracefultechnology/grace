@@ -523,6 +523,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0208_drop_legacy_break_glass.sql",
         "0208_grace_pass7_hardening.sql",
         "0209_grace_provider_operations.sql",
+        "0210_video_history.sql",
       ])
       try expectDeep(appliedSecond, [])
 
@@ -656,7 +657,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 11)
+      try expectDeep(applied.length, 12)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -750,7 +751,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 11)
+      try expectDeep(upgraded.length, 12)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -774,7 +775,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_grace_provider_operations.sql"])
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_grace_provider_operations.sql", "0210_video_history.sql"])
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")

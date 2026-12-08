@@ -1,4 +1,4 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
 import { benefitsGlance, homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { musicGlance } from "../gen/app__music.ts";
@@ -200,17 +200,6 @@ export function buildVideosCard(
 ): HomeServiceCardProps {
   const { videos, clipsMeta } = snapshot;
   const glance = videoGlance(videos);
-  if (glance.tag === "VideosNotSetUp") {
-    return { title: "Videos", status: "Not set up", rows: [], ...open };
-  }
-  if (glance.tag === "NoVideos") {
-    return {
-      title: "Videos",
-      status: "No videos yet",
-      rows: [{ id: "empty-videos", label: "Videos your family sends will appear here.", detail: "" }],
-      ...open,
-    };
-  }
   if (glance.tag === "LatestVideo") {
     const info = clipsMeta[glance.clip];
     const fallbackLabel = glance.clip.replace(/^clip-/, "").replace(/-/g, " ");
@@ -224,11 +213,28 @@ export function buildVideosCard(
       ...open,
     };
   }
-  const show = videos.shows.find((s) => s.id === glance.show);
+  if (glance.tag === "RecentWatch") {
+    const recent = videos.history.find((entry) => entry.id === glance.id);
+    return {
+      title: "Videos",
+      status: online ? "Watch again" : "Last updated a few minutes ago",
+      rows: [{ id: glance.id, label: glance.title, detail: recent?.channel || "Watched recently" }],
+      ...open,
+    };
+  }
+  if (glance.tag === "FirstShow") {
+    const show = videos.shows.find((s) => s.id === glance.show);
+    return {
+      title: "Videos",
+      status: online ? (show?.title ?? glance.show) : "Last updated a few minutes ago",
+      rows: show ? [{ id: show.id, label: show.title, detail: `Added by ${show.addedBy}` }] : [],
+      ...open,
+    };
+  }
   return {
     title: "Videos",
-    status: online ? (show?.title ?? glance.show) : "Last updated a few minutes ago",
-    rows: show ? [{ id: show.id, label: show.title, detail: `Added by ${show.addedBy}` }] : [],
+    status: online ? "Search and watch videos" : "Needs the internet",
+    rows: [],
     ...open,
   };
 }

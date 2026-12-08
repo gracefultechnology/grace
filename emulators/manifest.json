@@ -579,6 +579,19 @@
       "status": "unverified",
       "contractHash": "1dbec8fee69fc838552f2b31203fb675261818de7384135e3ca8e8e5c2875be3",
       "notes": "Stateful Uber Health Grace-contract and vendor-shaped sandbox emulator (/v1/quotes, /v1/trips, /oauth/v2/token, /v1/health/trips/estimates, /v1/health/trips, /__control/send-webhook)."
+    },
+    {
+      "service": "youtube",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "YOUTUBE_API_BASE_URL",
+      "docsUrl": "https://developers.google.com/youtube/v3/docs",
+      "files": [
+        "emulators/youtube.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "4a35cc1cb63ded66badfd0ca6be659e4c9bf7ef27a15656db27a0e418487d8e5",
+      "notes": "Stateful YouTube Data API v3 emulator (/youtube/v3/search and /youtube/v3/videos with curated topic fixtures, non-embeddable filtering, HTML entity fixtures, and deterministic quota/error modes)."
     }
   ],
   "ignoreHosts": [

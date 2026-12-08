@@ -11,8 +11,10 @@ import type { Folder, MessageRecord } from "../gen/app__emailItem.effect.vibe"
 import { folderRows, fromChoices, mailContext, type MailChoices, Machine as MailChoiceMachine, type MailTold, needsSignIn, openSource, outboxCount, outboxRows, showsMail, showsOutbox, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { type Ask, Machine as Proposal, type Pending } from "../gen/app__proposal.effect.vibe"
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
+import type { Videos } from "../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, mayReadBrowser, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import type { Applied, Outcome } from "./agent.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
 import type { MailContent } from "./connector.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import type { GuidedManagedSelection } from "./managedReads.vibe"
@@ -34,6 +36,7 @@ export type Scene = {
   readonly walkthroughHistory?: readonly WalkthroughTrajectoryEntry[]
   readonly walkthroughDetails?: readonly NotedPageDetail[]
   readonly savedDetails?: readonly { readonly kind: string; readonly value: string }[]
+  readonly videos?: Videos
 }
 
 export type Shown = { readonly text: string; readonly targets: ReadonlySet<string> }
@@ -48,6 +51,7 @@ export effect function looker() {
   const chosen = try MailChoiceMachine
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const savedDetailsService = try Effect.serviceOption(SavedDetailsService)
+  const carePlatform = try Effect.serviceOption(CarePlatform)
   return effect (refreshPage = true): Scene!! => {
     const registry = try accounts.get()
     const mail: MailSource[] = []
@@ -78,6 +82,9 @@ export effect function looker() {
     const savedDetails = Option.isSome(savedDetailsService)
       ? (try savedDetailsService.value.storedFacts())
       : undefined
+    const videos = Option.isSome(carePlatform)
+      ? (try carePlatform.value.snapshot()).videos
+      : undefined
     return {
       workspace: current,
       registry,
@@ -90,6 +97,7 @@ export effect function looker() {
       ...(walkthroughHistory && walkthroughHistory.length > 0 ? { walkthroughHistory } : {}),
       ...(walkthroughDetails && walkthroughDetails.length > 0 ? { walkthroughDetails } : {}),
       ...(savedDetails && savedDetails.length > 0 ? { savedDetails } : {}),
+      ...(videos ? { videos } : {}),
     }
   }
 }
@@ -470,11 +478,42 @@ export function helpWith(need: Help, registry: Registry): string {
   }
 }
 
+function videosScreen(s: Scene): Part {
+  const v = s.videos
+  if (v === undefined) return { lines: ["Videos is open."], targets: [] }
+  if (v.watching.tag === "Watching") {
+    const by = v.watching.channel !== "" ? ` by ${cleaned(v.watching.channel)}` : ""
+    return { lines: [`Videos is open, watching ${quoted(cleaned(v.watching.title))}${by}.`], targets: [] }
+  }
+  if (v.tab === "Watched") {
+    return {
+      lines: [
+        v.history.length === 0
+          ? "Videos is open on Watched, with no watched videos yet."
+          : `Videos is open on Watched, showing ${counted(v.history.length, "watched video")}.`,
+      ],
+      targets: [],
+    }
+  }
+  const scope = v.query !== ""
+    ? `searching for ${quoted(cleaned(v.query))}`
+    : v.activeTopic !== ""
+      ? `browsing ${cleaned(v.activeTopic)}`
+      : "browsing featured videos"
+  const state = v.searchStatus === "Loading"
+    ? "loading"
+    : v.searchStatus === "Failed"
+      ? "could not load right now"
+      : `${counted(v.results.length, "video")} shown`
+  return { lines: [`Videos is open on Browse, ${scope} (${state}).`], targets: [] }
+}
+
 export function screen(s: Scene): Part {
   return match (s.workspace.device.surface) {
     when "Browser": browserScreen(s);
     when "Email": emailScreen(s);
     when "Calendar": calendarScreen(s);
+    when "Videos": videosScreen(s);
     when "DeviceSettings": settingsScreen(s);
     default: { lines: [], targets: [] };
   }

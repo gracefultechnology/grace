@@ -102,7 +102,7 @@ const careActionStep = (
 
 const careActionKinds: ReadonlySet<string> = new Set([
   "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
-  "playMusic", "pauseMusic", "placeCall", "callFamily",
+  "playMusic", "pauseMusic", "searchVideos", "placeCall", "callFamily",
   "reportHomeHazard", "askSusanForHelp", "askFamilyForHelp", "addReminder",
 ])
 
@@ -159,6 +159,12 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
       )
     })();
     when { kind: "pauseMusic" }: careActionStep("Music", "Pause radio", (care) => care.pauseMusic(), { openSurface: false, available: s.music.playback === "Playing" });
+    when { kind: "searchVideos", let query }: careActionStep(
+      "Videos",
+      "Search videos: " + query,
+      (care) => care.searchVideos(query),
+      { available: query.trim() !== "" },
+    );
     when { kind: "placeCall", let callee }: (() => {
       const target = matchCallable(callee, s)
       return careActionStep(

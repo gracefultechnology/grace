@@ -1,0 +1,236 @@
+// spec/cloud/index.md, "Story: Keep YouTube API credentials secret at the cloud gateway"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { declassifyToYoutubeQueryKey, type SecretYoutubeApiKey } from "../gen/cloud.effect.vibe"
+
+export interface YoutubeVideoItem {
+  readonly id: string
+  readonly title: string
+  readonly channel: string
+  readonly thumbnailUrl: string
+  readonly durationSeconds: number
+  readonly durationLabel: string
+}
+
+export type YoutubeFetchErrorKind = "youtube_quota_exceeded" | "youtube_unavailable"
+
+export type YoutubeSearchOutcome =
+  | { readonly ok: true; readonly items: readonly YoutubeVideoItem[] }
+  | { readonly ok: false; readonly status: 429 | 502; readonly error: YoutubeFetchErrorKind }
+
+export const youtubeBrowseTopics = {
+  featured: "relaxing nature music documentary cooking",
+  music: "relaxing classic music concert performance",
+  nature: "peaceful nature wildlife documentary 4k",
+  cooking: "easy home cooking recipe step by step",
+  "classic-tv": "classic television comedy variety show full episode",
+  news: "today world news broadcast summary",
+} as const
+
+export type YoutubeBrowseTopic = keyof typeof youtubeBrowseTopics
+
+export function resolveBrowseTopic(raw: string | null): { readonly topic: YoutubeBrowseTopic; readonly query: string } {
+  const normalized = (raw ?? "").trim().toLowerCase()
+  if (normalized === "music" || normalized === "nature" || normalized === "cooking" || normalized === "classic-tv" || normalized === "news") {
+    return { topic: normalized, query: youtubeBrowseTopics[normalized] }
+  }
+  return { topic: "featured", query: youtubeBrowseTopics.featured }
+}
+
+const ThumbnailEntry = Schema.Struct({
+  url: Schema.optionalKey(Schema.String),
+})
+
+const SearchItemSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.Struct({
+    videoId: Schema.optionalKey(Schema.String),
+  })),
+  snippet: Schema.optionalKey(Schema.Struct({
+    title: Schema.optionalKey(Schema.String),
+    channelTitle: Schema.optionalKey(Schema.String),
+    thumbnails: Schema.optionalKey(Schema.Struct({
+      high: Schema.optionalKey(ThumbnailEntry),
+      medium: Schema.optionalKey(ThumbnailEntry),
+      default: Schema.optionalKey(ThumbnailEntry),
+    })),
+  })),
+})
+
+const SearchResponseSchema = Schema.Struct({
+  items: Schema.optionalKey(Schema.Array(SearchItemSchema)),
+})
+
+const VideoDetailSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.String),
+  contentDetails: Schema.optionalKey(Schema.Struct({
+    duration: Schema.optionalKey(Schema.String),
+  })),
+  status: Schema.optionalKey(Schema.Struct({
+    embeddable: Schema.optionalKey(Schema.Boolean),
+  })),
+})
+
+const VideoDetailsResponseSchema = Schema.Struct({
+  items: Schema.optionalKey(Schema.Array(VideoDetailSchema)),
+})
+
+const UpstreamErrorSchema = Schema.Struct({
+  error: Schema.optionalKey(Schema.Struct({
+    message: Schema.optionalKey(Schema.String),
+    errors: Schema.optionalKey(Schema.Array(Schema.Struct({
+      reason: Schema.optionalKey(Schema.String),
+    }))),
+  })),
+})
+
+const quotaReasons = new Set(["quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"])
+const defaultYoutubeBaseUrl = "https://www.googleapis.com/youtube/v3"
+const youtubeVideoIdPattern = /^[A-Za-z0-9_-]{1,64}$/
+const httpsUrlPattern = /^https:\/\//i
+
+export function isValidYoutubeVideoId(id: string): boolean {
+  return youtubeVideoIdPattern.test(id)
+}
+
+export function isValidThumbnailUrl(url: string): boolean {
+  return url === "" || httpsUrlPattern.test(url)
+}
+
+function resolveHttpsThumbnail(candidates: readonly (string | undefined)[], id: string): string {
+  for (const raw of candidates) {
+    const trimmed = (raw ?? "").trim()
+    if (trimmed !== "" && httpsUrlPattern.test(trimmed)) return trimmed
+  }
+  return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+}
+
+function decodeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#(\d+);/g, (_match, code: string) => {
+      const value = Number(code)
+      return Number.isFinite(value) && value >= 32 && value <= 0x10ffff ? String.fromCodePoint(value) : ""
+    })
+    .trim()
+}
+
+export function parseIsoDuration(raw: string): { readonly durationSeconds: number; readonly durationLabel: string } {
+  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(raw.trim())
+  if (!match) return { durationSeconds: 0, durationLabel: "" }
+  const hours = Number(match[1] ?? "0")
+  const minutes = Number(match[2] ?? "0")
+  const seconds = Number(match[3] ?? "0")
+  const total = hours * 3600 + minutes * 60 + seconds
+  if (total <= 0) return { durationSeconds: 0, durationLabel: "" }
+  const sec = String(seconds).padStart(2, "0")
+  if (hours > 0) return { durationSeconds: total, durationLabel: `${hours}:${String(minutes).padStart(2, "0")}:${sec}` }
+  return { durationSeconds: total, durationLabel: `${minutes}:${sec}` }
+}
+
+function classifyUpstreamFailure(status: number, bodyText: string): { readonly ok: false; readonly status: 429 | 502; readonly error: YoutubeFetchErrorKind } {
+  if (status === 429) return { ok: false, status: 429, error: "youtube_quota_exceeded" }
+  if (status === 403) {
+    const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(UpstreamErrorSchema))(bodyText))
+    const hasQuotaReason = parsed?.error?.errors?.some((entry) => entry.reason !== undefined && quotaReasons.has(entry.reason)) ?? false
+    const mentionsQuota = (parsed?.error?.message ?? "").toLowerCase().includes("quota")
+    if (hasQuotaReason || mentionsQuota) return { ok: false, status: 429, error: "youtube_quota_exceeded" }
+  }
+  return { ok: false, status: 502, error: "youtube_unavailable" }
+}
+
+function normalizeYoutubeBaseUrl(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim().replace(/\/+$/, "")
+  return trimmed !== "" ? trimmed : defaultYoutubeBaseUrl
+}
+
+effect function fetchYoutubeEndpoint(url: string): ({ readonly ok: boolean; readonly status: number; readonly text: string } | undefined)!! {
+  return (effect {
+    provide FetchHttpClient.layer {
+      const request = HttpClientRequest.acceptJson(HttpClientRequest.get(url))
+      const response = try (try HttpClient.HttpClient).execute(request)
+      const text = response.text catch () => ""
+      return { ok: response.status >= 200 && response.status < 300, status: response.status, text } as const
+    }
+  }) catch () => undefined
+}
+
+export effect function queryYoutubeVideos(
+  query: string,
+  apiKey: SecretYoutubeApiKey,
+  baseUrl?: string,
+): YoutubeSearchOutcome!! {
+  const trimmedQuery = query.trim().slice(0, 200)
+  if (trimmedQuery === "") return { ok: true, items: [] }
+  const base = normalizeYoutubeBaseUrl(baseUrl)
+  const key = declassifyToYoutubeQueryKey(apiKey)
+  const searchParams = new URLSearchParams({
+    part: "snippet",
+    type: "video",
+    videoEmbeddable: "true",
+    safeSearch: "moderate",
+    maxResults: "12",
+    q: trimmedQuery,
+    key,
+  })
+  const searchRes = try fetchYoutubeEndpoint(`${base}/search?${searchParams.toString()}`)
+  if (searchRes === undefined) return { ok: false, status: 502, error: "youtube_unavailable" }
+  if (!searchRes.ok) return classifyUpstreamFailure(searchRes.status, searchRes.text)
+  const decodedSearch = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(SearchResponseSchema))(searchRes.text))
+  if (decodedSearch === undefined) return { ok: false, status: 502, error: "youtube_unavailable" }
+  const candidates: Array<{ readonly id: string; readonly title: string; readonly channel: string; readonly thumbnailUrl: string }> = []
+  const seen = new Set<string>()
+  for (const entry of decodedSearch.items ?? []) {
+    const id = (entry.id?.videoId ?? "").trim()
+    const title = decodeHtmlEntities(entry.snippet?.title ?? "")
+    if (!isValidYoutubeVideoId(id) || title === "" || seen.has(id)) continue
+    seen.add(id)
+    const channel = decodeHtmlEntities(entry.snippet?.channelTitle ?? "")
+    const thumbnailUrl = resolveHttpsThumbnail(
+      [
+        entry.snippet?.thumbnails?.high?.url,
+        entry.snippet?.thumbnails?.medium?.url,
+        entry.snippet?.thumbnails?.default?.url,
+      ],
+      id,
+    )
+    candidates.push({ id, title, channel, thumbnailUrl })
+  }
+  if (candidates.length === 0) return { ok: true, items: [] }
+  const detailParams = new URLSearchParams({
+    part: "contentDetails,status",
+    id: candidates.map((item) => item.id).join(","),
+    key,
+  })
+  const detailRes = try fetchYoutubeEndpoint(`${base}/videos?${detailParams.toString()}`)
+  if (detailRes === undefined) return { ok: false, status: 502, error: "youtube_unavailable" }
+  if (!detailRes.ok) return classifyUpstreamFailure(detailRes.status, detailRes.text)
+  const decodedDetails = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(VideoDetailsResponseSchema))(detailRes.text))
+  if (decodedDetails === undefined) return { ok: false, status: 502, error: "youtube_unavailable" }
+  const detailsById = new Map<string, { readonly embeddable: boolean; readonly duration: string }>()
+  for (const item of decodedDetails.items ?? []) {
+    const id = (item.id ?? "").trim()
+    if (!isValidYoutubeVideoId(id)) continue
+    detailsById.set(id, {
+      embeddable: item.status?.embeddable === true,
+      duration: item.contentDetails?.duration ?? "",
+    })
+  }
+  const items: YoutubeVideoItem[] = []
+  for (const candidate of candidates) {
+    const detail = detailsById.get(candidate.id)
+    if (!detail || !detail.embeddable) continue
+    const parsed = parseIsoDuration(detail.duration)
+    items.push({
+      id: candidate.id,
+      title: candidate.title,
+      channel: candidate.channel,
+      thumbnailUrl: candidate.thumbnailUrl,
+      durationSeconds: parsed.durationSeconds,
+      durationLabel: parsed.durationLabel,
+    })
+  }
+  return { ok: true, items }
+}

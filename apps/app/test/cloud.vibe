@@ -3,6 +3,7 @@
 import { Base64Url } from "effect/encoding"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { DraftSnapshot } from "../gen/app__email.effect.vibe"
+import type { HistoryItem, VideoItem } from "../gen/app__videos.effect.vibe"
 import type { Attached, MailConnection, NeedsSignIn, SendOutcome } from "../src/connector.vibe"
 import policy from "../agent/policy.json" with { type: "json" }
 import type { CloudControlHooks, CloudControlPlane } from "./emulators/cloud.ts"
@@ -1441,6 +1442,174 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     return try HttpServerResponse.json({ account: { id: key, email: owner, name: ownerName } })
   }
 
+  type TestYoutubeCatalogItem = VideoItem & {
+    readonly topics: readonly string[]
+    readonly keywords: readonly string[]
+  }
+
+  const seededYoutubeVideos: readonly TestYoutubeCatalogItem[] = [
+    {
+      id: "yt-music-1",
+      title: "Peaceful Piano & Strings Concert — Evening Classics",
+      channel: "Symphony Hall Live",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-music-1/hqdefault.jpg",
+      durationSeconds: 2538,
+      durationLabel: "42:18",
+      topics: ["music", "featured"],
+      keywords: ["music", "piano", "classical", "concert", "relaxing", "strings"],
+    },
+    {
+      id: "yt-music-2",
+      title: "Golden Era Swing & Big Band Favorites",
+      channel: "Golden Era Music",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-music-2/hqdefault.jpg",
+      durationSeconds: 1685,
+      durationLabel: "28:05",
+      topics: ["music"],
+      keywords: ["music", "jazz", "swing", "big band", "favorites"],
+    },
+    {
+      id: "yt-nature-1",
+      title: "Yellowstone National Park Scenic Tour in 4K",
+      channel: "National Parks Cinema",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-nature-1/hqdefault.jpg",
+      durationSeconds: 1450,
+      durationLabel: "24:10",
+      topics: ["nature", "featured"],
+      keywords: ["nature", "yellowstone", "park", "scenic", "wildlife", "garden"],
+    },
+    {
+      id: "yt-nature-2",
+      title: "Spring Garden Birds & Morning Song",
+      channel: "Backyard Wildlife",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-nature-2/hqdefault.jpg",
+      durationSeconds: 930,
+      durationLabel: "15:30",
+      topics: ["nature"],
+      keywords: ["nature", "garden", "birds", "flowers", "spring"],
+    },
+    {
+      id: "yt-cooking-1",
+      title: "Homemade Chicken Noodle Soup — Easy One-Pot Recipe",
+      channel: "Warm Kitchen",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-cooking-1/hqdefault.jpg",
+      durationSeconds: 735,
+      durationLabel: "12:15",
+      topics: ["cooking", "featured"],
+      keywords: ["cooking", "soup", "chicken", "recipe", "kitchen"],
+    },
+    {
+      id: "yt-classic-1",
+      title: "Classic Comedy Half Hour — Restored Broadcast",
+      channel: "Golden Television Archive",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-classic-1/hqdefault.jpg",
+      durationSeconds: 1680,
+      durationLabel: "28:00",
+      topics: ["classic-tv", "featured"],
+      keywords: ["classic", "tv", "comedy", "retro", "broadcast"],
+    },
+    {
+      id: "yt-news-1",
+      title: "Evening News Roundup & Weather Forecast",
+      channel: "Public News Desk",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-news-1/hqdefault.jpg",
+      durationSeconds: 900,
+      durationLabel: "15:00",
+      topics: ["news", "featured"],
+      keywords: ["news", "evening", "weather", "headlines"],
+    },
+  ]
+
+  function toSeedProductVideo(video: TestYoutubeCatalogItem): VideoItem {
+    return {
+      id: video.id,
+      title: video.title,
+      channel: video.channel,
+      thumbnailUrl: video.thumbnailUrl,
+      durationSeconds: video.durationSeconds,
+      durationLabel: video.durationLabel,
+    }
+  }
+
+  const videoHistories = new Map<string, HistoryItem[]>()
+
+  effect function videosBrowse() {
+    const request = try HttpServerRequest.HttpServerRequest
+    const parsed = new URL(request.url, "http://cloud.local")
+    const rawTopic = (parsed.searchParams.get("topic") ?? "").trim().toLowerCase()
+    const topic = rawTopic === "music" || rawTopic === "nature" || rawTopic === "cooking" || rawTopic === "classic-tv" || rawTopic === "news"
+      ? rawTopic
+      : "featured"
+    const items = seededYoutubeVideos
+      .filter((v) => v.topics.includes(topic))
+      .map(toSeedProductVideo)
+    return try HttpServerResponse.json({ topic, items })
+  }
+
+  effect function videosSearch() {
+    const request = try HttpServerRequest.HttpServerRequest
+    const parsed = new URL(request.url, "http://cloud.local")
+    const q = (parsed.searchParams.get("q") ?? "").trim()
+    const lower = q.toLowerCase()
+    if (lower.includes("__quota__")) {
+      return try HttpServerResponse.json({ error: "youtube_quota_exceeded" }, { status: 429 })
+    }
+    if (lower.includes("__error__")) {
+      return try HttpServerResponse.json({ error: "youtube_unavailable" }, { status: 502 })
+    }
+    if (q === "" || lower.includes("__empty__") || lower.includes("zzznomatch")) {
+      return try HttpServerResponse.json({ query: q, items: [] })
+    }
+    const tokens = lower.split(/[^a-z0-9-]+/).filter((t) => t.length > 1)
+    const items = seededYoutubeVideos
+      .filter((v) => {
+        const hay = `${v.title} ${v.channel} ${v.topics.join(" ")} ${v.keywords.join(" ")}`.toLowerCase()
+        return tokens.some((tok) => hay.includes(tok))
+      })
+      .map(toSeedProductVideo)
+    return try HttpServerResponse.json({ query: q, items })
+  }
+
+  effect function videosHistoryGet() {
+    const { key } = try signedIn()
+    return try HttpServerResponse.json({ items: videoHistories.get(key) ?? [] })
+  }
+
+  effect function videosHistoryPost() {
+    const { key } = try signedIn()
+    const request = try HttpServerRequest.HttpServerRequest
+    const raw = (try request.json) as Record<string, unknown>
+    const id = typeof raw.id === "string" ? raw.id.trim() : ""
+    const title = typeof raw.title === "string" ? raw.title.trim() : ""
+    if (id === "" || title === "") {
+      return try HttpServerResponse.json({ error: "invalid_video_history_item" }, { status: 400 })
+    }
+    const entry: HistoryItem = {
+      id,
+      title,
+      channel: typeof raw.channel === "string" ? raw.channel.trim() : "",
+      thumbnailUrl: typeof raw.thumbnailUrl === "string" ? raw.thumbnailUrl.trim() : "",
+      durationSeconds: typeof raw.durationSeconds === "number" && raw.durationSeconds >= 0 ? Math.trunc(raw.durationSeconds) : 0,
+      durationLabel: typeof raw.durationLabel === "string" ? raw.durationLabel.trim() : "",
+      watchedAt: typeof raw.watchedAt === "number" && raw.watchedAt >= 0 ? Math.trunc(raw.watchedAt) : Date.now(),
+    }
+    const existing = videoHistories.get(key) ?? []
+    const next = [entry, ...existing.filter((item) => item.id !== id)].slice(0, 50)
+    videoHistories.set(key, next)
+    return try HttpServerResponse.json({ items: next })
+  }
+
+  effect function videosHistoryDelete() {
+    const { key } = try signedIn()
+    const request = try HttpServerRequest.HttpServerRequest
+    const parsed = new URL(request.url, "http://cloud.local")
+    const videoId = (parsed.searchParams.get("videoId") ?? "").trim()
+    const existing = videoHistories.get(key) ?? []
+    const next = videoId !== "" ? existing.filter((item) => item.id !== videoId) : []
+    videoHistories.set(key, next)
+    return try HttpServerResponse.json({ items: next })
+  }
+
   effect function inspect() {
     const { key } = try signedIn()
     const settled = Stream.filter(Stream.map(SubscriptionRef.changes(accounts), (all) => all.get(key)), (a): a is Account => a !== undefined && !streaming(a))
@@ -1507,7 +1676,12 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     HttpRouter.route("POST", "/fake/expire", tracked(expire())),
     HttpRouter.route("POST", "/fake/outage", tracked(outage())),
     HttpRouter.route("POST", "/fake/chat/script", tracked(script())),
-    HttpRouter.route("GET", "/fake/account", tracked(inspect()))
+    HttpRouter.route("GET", "/fake/account", tracked(inspect())),
+    HttpRouter.route("GET", "/api/product/videos/browse", tracked(videosBrowse())),
+    HttpRouter.route("GET", "/api/product/videos/search", tracked(videosSearch())),
+    HttpRouter.route("GET", "/api/product/videos/history", tracked(videosHistoryGet())),
+    HttpRouter.route("POST", "/api/product/videos/history", tracked(videosHistoryPost())),
+    HttpRouter.route("DELETE", "/api/product/videos/history", tracked(videosHistoryDelete()))
   ] as const
 }
 

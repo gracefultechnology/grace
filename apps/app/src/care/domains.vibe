@@ -1,4 +1,5 @@
-// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import type * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   conciergeSentBy,
   type RideProvider,
@@ -39,13 +40,26 @@ import type { FactProposal } from "../../gen/app__memory.effect.vibe"
 import { Schemas as MusicSchemas, playMusicAction, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
 import type { Machine as SavedDetailsMachine } from "../../gen/app__savedDetails.effect.vibe"
 import type { HouseholdFeature } from "../../gen/app__setup.effect.vibe"
-import { playVideoAction, type Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
+import {
+  Schemas as VideoSchemas,
+  dedupeHistory,
+  playVideoAction,
+  validHistoryItem,
+  validVideoItem,
+  type HistoryItem,
+  type Machine as VideosMachine,
+  type VideoActor,
+  type VideoErrorKind,
+  type VideoItem,
+  type VideosTab,
+} from "../../gen/app__videos.effect.vibe"
 import type { ReminderPlugin } from "../accountPlugin.ts"
 import { sentBy } from "../actors.auth.vibe"
 import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
+import { hostFetch } from "../platformFetch.ts"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
-import { primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
+import { primaryHelperNameOf, type RefreshCare, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 import { maxReminderSnoozes, type NewReminderInput, type TabletReminder } from "./reminders.ts"
 
@@ -219,14 +233,257 @@ export function circleHandlers(
   }
 }
 
+export function videoHistoryStorageKey(caller = ""): string {
+  const clean = caller.trim()
+  return clean !== "" ? `grace:videos:history:v1:${clean}` : "grace:videos:history:v1"
+}
+const VideoItemsResponse = Schema.Struct({ items: Schema.Array(VideoSchemas.VideoItem) })
+const HistoryItemsResponse = Schema.Struct({ items: Schema.Array(VideoSchemas.HistoryItem) })
+const StoredHistoryItems = Schema.fromJsonString(Schema.Array(VideoSchemas.HistoryItem))
+
+export type VideoFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+export type VideosHostRuntime = {
+  readonly apiOrigin: string
+  readonly fetcher?: VideoFetcher
+  readonly kv: Option.Option<KeyValueStore.KeyValueStore>
+  readonly gate: Semaphore.Semaphore
+  readonly scope: Scope.Scope
+  readonly refresh: RefreshCare
+  readonly isOnline: () => boolean!!
+  readonly isSignedIn: () => boolean!!
+  readonly currentCaller: () => string!!
+}
+
+export effect function readLocalVideoHistory(
+  kv: Option.Option<KeyValueStore.KeyValueStore>,
+  caller = "",
+): HistoryItem[]!! {
+  if (Option.isNone(kv)) return []
+  const raw = kv.value.get(videoHistoryStorageKey(caller)) catch () => undefined
+  if (raw === undefined) return []
+  const decoded = Schema.decodeUnknownEffect(StoredHistoryItems)(raw) catch () => undefined
+  if (decoded === undefined) return []
+  return dedupeHistory(decoded.filter((entry) => validHistoryItem(entry)))
+}
+
+export effect function writeLocalVideoHistory(
+  kv: Option.Option<KeyValueStore.KeyValueStore>,
+  items: readonly HistoryItem[],
+  caller = "",
+): void!! {
+  if (Option.isNone(kv)) return
+  kv.value.set(videoHistoryStorageKey(caller), JSON.stringify(items)) catch () => undefined
+}
+
+export effect function fetchCloudVideoHistory(
+  apiOrigin: string,
+  fetcher?: VideoFetcher,
+): (HistoryItem[] | undefined)!! {
+  const runFetch: VideoFetcher = fetcher ?? hostFetch
+  const response = timeout(
+    tryPromise((signal) =>
+      runFetch(`${apiOrigin}/api/product/videos/history`, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal,
+      }),
+    ),
+    "10 seconds",
+  ) catch () => undefined
+  if (response === undefined || !response.ok) return undefined
+  const body = tryPromise(() => response.json()) catch () => undefined
+  if (body === undefined) return undefined
+  const decoded = Schema.decodeUnknownEffect(HistoryItemsResponse)(body) catch () => undefined
+  if (decoded === undefined) return undefined
+  return dedupeHistory(decoded.items.filter((entry) => validHistoryItem(entry)))
+}
+
+function youtubeVideosHandlers(
+  music: MusicMachine.Shape,
+  videos: VideosMachine.Shape,
+  run: RunCareEffect,
+  videosRuntime: VideosHostRuntime,
+) {
+  const runFetch: VideoFetcher = videosRuntime.fetcher ?? hostFetch
+  let searchSeq = 0
+
+  effect function fetchVideoList(path: string): ({ readonly ok: true; readonly items: VideoItem[] } | { readonly ok: false; readonly errorKind: Exclude<VideoErrorKind, "None"> })!! {
+    if (!(try videosRuntime.isOnline())) {
+      return { ok: false, errorKind: "Offline" }
+    }
+    const response = timeout(
+      tryPromise((signal) =>
+        runFetch(`${videosRuntime.apiOrigin}${path}`, {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+          signal,
+        }),
+      ),
+      "10 seconds",
+    ) catch () => undefined
+    if (response === undefined) {
+      return { ok: false, errorKind: (try videosRuntime.isOnline()) ? "Unavailable" : "Offline" }
+    }
+    if (response.status === 429) {
+      return { ok: false, errorKind: "Quota" }
+    }
+    if (!response.ok) {
+      return { ok: false, errorKind: "Unavailable" }
+    }
+    const body = tryPromise(() => response.json()) catch () => undefined
+    if (body === undefined) {
+      return { ok: false, errorKind: "Unavailable" }
+    }
+    const decoded = Schema.decodeUnknownEffect(VideoItemsResponse)(body) catch () => undefined
+    if (decoded === undefined) {
+      return { ok: false, errorKind: "Unavailable" }
+    }
+    const items = decoded.items.filter((item) => validVideoItem(item))
+    return { ok: true, items }
+  }
+
+  effect function settleSearch(
+    seq: number,
+    path: string,
+  ) {
+    const outcome = try fetchVideoList(path)
+    return try videosRuntime.gate.withPermits(1)(effect {
+      if (seq !== searchSeq) return try videosRuntime.refresh()
+      const current = try videos.get()
+      if (current.searchStatus !== "Loading") return try videosRuntime.refresh()
+      if (outcome.ok) {
+        videos.send({ type: "receiveSearchResults", results: outcome.items }, sentBy("VideoHost")) catch () => undefined
+      } else {
+        videos.send({ type: "failSearch", errorKind: outcome.errorKind }, sentBy("VideoHost")) catch () => undefined
+      }
+      return try videosRuntime.refresh(null)
+    })
+  }
+
+  effect function runBrowse(topic: string, actor: Extract<VideoActor, "Viewer" | "VideoHost">) {
+    const cleanTopic = topic.trim()
+    const seq = try videosRuntime.gate.withPermits(1)(effect {
+      searchSeq += 1
+      const currentSeq = searchSeq
+      videos.send({ type: "beginBrowse", topic: cleanTopic }, sentBy(actor)) catch () => undefined
+      try videosRuntime.refresh(null)
+      return currentSeq
+    })
+    const querySuffix = cleanTopic !== "" ? `?topic=${encodeURIComponent(cleanTopic)}` : ""
+    return try settleSearch(seq, `/api/product/videos/browse${querySuffix}`)
+  }
+
+  effect function runSearch(query: string) {
+    const trimmed = query.trim()
+    if (trimmed === "") {
+      try videosRuntime.gate.withPermits(1)(effect {
+        searchSeq += 1
+        videos.send({ type: "clearSearch" }, sentBy("Viewer")) catch () => undefined
+        try videosRuntime.refresh(null)
+      })
+      return try runBrowse("", "Viewer")
+    }
+    const seq = try videosRuntime.gate.withPermits(1)(effect {
+      searchSeq += 1
+      const currentSeq = searchSeq
+      videos.send({ type: "beginSearch", query: trimmed }, sentBy("Viewer")) catch () => undefined
+      try videosRuntime.refresh(null)
+      return currentSeq
+    })
+    return try settleSearch(seq, `/api/product/videos/search?q=${encodeURIComponent(trimmed)}`)
+  }
+
+  effect function syncCloudWatch(entry: HistoryItem) {
+    if (!(try videosRuntime.isSignedIn()) || !(try videosRuntime.isOnline())) return
+    try fork.in(videosRuntime.scope) Effect.ignore(
+      timeout(
+        tryPromise((signal) =>
+          runFetch(`${videosRuntime.apiOrigin}/api/product/videos/history`, {
+            method: "POST",
+            credentials: "include",
+            cache: "no-store",
+            headers: { Accept: "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify(entry),
+            signal,
+          }),
+        ),
+        "10 seconds",
+      ),
+    )
+  }
+
+  effect function syncCloudDelete(videoId?: string) {
+    if (!(try videosRuntime.isSignedIn()) || !(try videosRuntime.isOnline())) return
+    const suffix = videoId !== undefined && videoId !== "" ? `?videoId=${encodeURIComponent(videoId)}` : ""
+    try fork.in(videosRuntime.scope) Effect.ignore(
+      timeout(
+        tryPromise((signal) =>
+          runFetch(`${videosRuntime.apiOrigin}/api/product/videos/history${suffix}`, {
+            method: "DELETE",
+            credentials: "include",
+            cache: "no-store",
+            headers: { Accept: "application/json" },
+            signal,
+          }),
+        ),
+        "10 seconds",
+      ),
+    )
+  }
+
+  return {
+    selectVideosTab: (tab: VideosTab) => run(effect () => {
+      try videos.send({ type: "selectTab", tab }, sentBy("Viewer"))
+    }, "Couldn’t switch Videos tab"),
+    browseVideos: (topic = "") => runBrowse(topic, "Viewer"),
+    autoBrowseVideos: () => runBrowse("", "VideoHost"),
+    searchVideos: (query: string) => runSearch(query),
+    clearVideoSearch: () => run(effect () => {
+      searchSeq += 1
+      try videos.send({ type: "clearSearch" }, sentBy("Viewer"))
+    }, "Couldn’t clear search"),
+    watchYouTubeVideo: (video: VideoItem) => run(effect () => {
+      const m = try music.get()
+      if (!m.videoPlaying) music.send({ type: "observeVideo", playing: true }, sentBy("MusicHost")) catch () => undefined
+      const watchedAt = try Clock.currentTimeMillis
+      const after = try videos.send({ type: "watchVideo", video, watchedAt }, sentBy("Viewer"))
+      try writeLocalVideoHistory(videosRuntime.kv, after.history, try videosRuntime.currentCaller())
+      const head = after.history[0]
+      if (head !== undefined) try syncCloudWatch(head)
+    }, "Couldn’t play that video right now"),
+    stopWatchingVideo: () => run(effect () => {
+      try videos.send({ type: "stopWatching" }, sentBy("Viewer"))
+      const m = try music.get()
+      if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
+    }, "No video is open"),
+    removeVideoHistoryItem: (id: string) => run(effect () => {
+      const after = try videos.send({ type: "removeHistoryItem", id }, sentBy("Viewer"))
+      try writeLocalVideoHistory(videosRuntime.kv, after.history, try videosRuntime.currentCaller())
+      try syncCloudDelete(id)
+    }, "Couldn’t remove that video from history"),
+    clearVideoHistory: () => run(effect () => {
+      const after = try videos.send({ type: "clearHistory" }, sentBy("Viewer"))
+      try writeLocalVideoHistory(videosRuntime.kv, after.history, try videosRuntime.currentCaller())
+      try syncCloudDelete()
+    }, "No watch history to clear"),
+  }
+}
+
 export function mediaHandlers(
   music: MusicMachine.Shape,
   videos: VideosMachine.Shape,
   enclave: EnclaveSyncClient,
   run: RunCareEffect,
   featureOffered: (feature: HouseholdFeature) => boolean!!,
+  videosRuntime: VideosHostRuntime,
 ) {
   return {
+    ...youtubeVideosHandlers(music, videos, run, videosRuntime),
     playMusic: (stationId: string) => run(effect () => {
       const proven = try dispatchAgentAction(
         playMusicAction,

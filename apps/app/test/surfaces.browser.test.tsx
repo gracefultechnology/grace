@@ -1,13 +1,16 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
-import { expect, it } from "vitest";
+import { expect, inject, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { application } from "../src/app.vibe";
+import { type VideoFetcher } from "../src/care/domains.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { careStep } from "../src/replyControls.vibe";
 import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
-import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
+import { actOnScreen, mount, signInToGrace, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -124,7 +127,7 @@ it("Music uses real audio element with StreamFailed retry and Videos uses real v
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
   await expect.element(page.getByRole("region", { name: "Videos", exact: true })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
+  await act(() => userEvent.click(page.getByRole("button", { name: /Leo’s piano recital/ })));
   expect(page.getByRole("button", { name: "Finish video" }).query()).toBeNull();
 
   const video = document.querySelector<HTMLVideoElement>('video[aria-label="Leo’s piano recital"][data-video-id]');
@@ -275,4 +278,279 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
   await expect.element(page.getByText("Eleanor")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
   await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Eleanor/)).toBeVisible();
+});
+
+// spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"; spec/app/videos.md, "Story: See videos on Home"
+it("Videos YouTube browse, search, embed, history persistence, and mobile layout", async () => {
+  localStorage.removeItem("grace:videos:history:v1");
+  onTestFinished(() => localStorage.removeItem("grace:videos:history:v1"));
+  const cloudUrl = inject("cloud");
+
+  const firstRuntime = ManagedRuntime.make(application(undefined, undefined, {
+    native: false,
+    care: { videosApiOrigin: cloudUrl, pollIntervalMs: 0 },
+  }));
+  const firstView = tabletView(firstRuntime);
+  await firstView.render();
+  await setTabletOnline(firstRuntime, true);
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  const videosCard = page.getByRole("button", { name: /^Videos\b/ });
+  await expect.element(videosCard).toBeVisible();
+  await expect.element(videosCard.getByText("Search and watch videos")).toBeVisible();
+  expect(videosCard.element().textContent).not.toContain("Not set up");
+
+  await act(() => userEvent.click(videosCard));
+  await expect.element(page.getByRole("region", { name: "Videos", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Peaceful Piano & Strings Concert/ })).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Cooking", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Cooking", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByRole("button", { name: /Homemade Chicken Noodle Soup/ })).toBeVisible();
+
+  const searchInput = page.getByRole("textbox", { name: "Search videos" });
+  await act(() => searchInput.fill("piano & strings"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(page.getByRole("heading", { name: /Results for “piano & strings”/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Peaceful Piano & Strings Concert/ })).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: /Peaceful Piano & Strings Concert/ })));
+  const iframe = document.querySelector<HTMLIFrameElement>('iframe[title*="Peaceful Piano"]');
+  expect(iframe).not.toBeNull();
+  expect(iframe?.src).toContain("https://www.youtube-nocookie.com/embed/yt-music-1");
+  expect(iframe?.src).toContain("autoplay=1");
+  expect(iframe?.src).toContain("cc_load_policy=1");
+  expect(iframe?.src).toContain("rel=0");
+  expect(page.getByRole("button", { name: "Close video" }).query()).toBeNull();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Back to Videos" })));
+  await expect.element(page.getByRole("heading", { name: /Results for “piano & strings”/ })).toBeVisible();
+  await expect.element(searchInput).toHaveValue("piano & strings");
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Clear search" })));
+  await expect.element(searchInput).toHaveValue("");
+  await expect.element(page.getByRole("heading", { name: "Featured videos" })).toBeVisible();
+
+  await act(() => searchInput.fill("zzznomatch"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Search", exact: true })));
+  await expect.element(page.getByText(/No videos found for “zzznomatch”/)).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Clear search" }).last()));
+  await expect.element(page.getByRole("button", { name: /Peaceful Piano & Strings Concert/ })).toBeVisible();
+
+  await act(() => searchInput.fill("__quota__"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(page.getByText(/short break/i)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+
+  await act(() => searchInput.fill("__error__"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(page.getByText(/couldn’t load videos right now/i)).toBeVisible();
+
+  await act(() => searchInput.fill("   "));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(page.getByRole("heading", { name: "Featured videos" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Yellowstone National Park/ })).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: /Yellowstone National Park/ })));
+  await expect.element(page.getByRole("region", { name: "More videos" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("region", { name: "More videos" }).getByRole("button", { name: /Peaceful Piano & Strings Concert/ })));
+  const switchedIframe = document.querySelector<HTMLIFrameElement>('iframe[title*="Peaceful Piano"]');
+  expect(switchedIframe?.src).toContain("/embed/yt-music-1");
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Back to Videos" })));
+  await act(() => userEvent.click(page.getByRole("radio", { name: /^Watched/ })));
+  const watchedSection = page.getByRole("region", { name: "Watched videos" });
+  await expect.element(watchedSection).toBeVisible();
+  const watchedButtons = watchedSection.element().querySelectorAll<HTMLButtonElement>(".grid button:not([aria-label^='Remove'])");
+  expect(watchedButtons[0]?.textContent).toContain("Peaceful Piano & Strings Concert");
+  expect(watchedButtons[1]?.textContent).toContain("Yellowstone National Park");
+
+  await act(() => searchInput.fill("nature"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(page.getByRole("radio", { name: "Browse", exact: true })).toHaveAttribute("aria-checked", "true");
+  await expect.element(page.getByRole("heading", { name: /Results for “nature”/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Yellowstone National Park/ })).toBeVisible();
+
+  const snapBeforeAsk = await firstRuntime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  const askSearchStep = careStep({ kind: "searchVideos", query: "garden" }, snapBeforeAsk);
+  expect(askSearchStep.available).toBe(true);
+  await act(() => firstRuntime.runPromise(Effect.flatMap(CarePlatform, (care) => askSearchStep.run(care))));
+  await expect.element(page.getByRole("heading", { name: /Results for “garden”/ })).toBeVisible();
+
+  for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]] as const) {
+    await page.viewport(width, height);
+    const heading = page.getByRole("heading", { name: "Videos", exact: true }).element();
+    const titleSpan = heading.querySelector("span.truncate");
+    expect(titleSpan?.textContent).toBe("Videos");
+    expect((titleSpan?.scrollWidth ?? 0) <= (titleSpan?.clientWidth ?? 0) + 1).toBe(true);
+    for (const tabRadio of [page.getByRole("radio", { name: "Browse", exact: true }).element(), page.getByRole("radio", { name: /^Watched/ }).element()]) {
+      const labelSpan = tabRadio.querySelector("span.truncate");
+      expect((labelSpan?.scrollWidth ?? 0) <= (labelSpan?.clientWidth ?? 0) + 1).toBe(true);
+    }
+    expect(document.documentElement.scrollWidth <= window.innerWidth + 1).toBe(true);
+  }
+  await page.viewport(1280, 800);
+
+  await firstView.dispose();
+
+  const reloadedRuntime = ManagedRuntime.make(application(undefined, undefined, {
+    native: false,
+    care: { videosApiOrigin: cloudUrl, pollIntervalMs: 0 },
+  }));
+  await mount(reloadedRuntime);
+  await setTabletOnline(reloadedRuntime, true);
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  const reloadedCard = page.getByRole("button", { name: /^Videos\b/ });
+  await expect.element(reloadedCard.getByText("Watch again")).toBeVisible();
+  await expect.element(reloadedCard.getByText(/Peaceful Piano & Strings Concert/)).toBeVisible();
+
+  await act(() => userEvent.click(reloadedCard));
+  await act(() => userEvent.click(page.getByRole("radio", { name: /^Watched/ })));
+  await expect.element(page.getByRole("button", { name: /^Peaceful Piano & Strings Concert/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Yellowstone National Park/ })).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: /Remove Yellowstone National Park/ })));
+  await expect.element(page.getByRole("button", { name: /^Yellowstone National Park/ })).not.toBeInTheDocument();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Clear history" })));
+  await expect.element(page.getByRole("button", { name: "Clear all" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Cancel" })));
+  await expect.element(page.getByRole("button", { name: /^Peaceful Piano & Strings Concert/ })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Clear history" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Clear all" })));
+  await expect.element(page.getByText("Videos you watch will appear here.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Find a video" })));
+  await expect.element(page.getByRole("group", { name: "Starter topics" })).toBeVisible();
+});
+
+// spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"
+it("Videos signed-in cloud history syncs GET/POST/DELETE, keeps newer local watches, and isolates accounts", async () => {
+  const keyA = "grace:videos:history:v1:acct-a";
+  const keyB = "grace:videos:history:v1:acct-b";
+  localStorage.removeItem("grace:videos:history:v1");
+  localStorage.setItem(keyA, JSON.stringify([
+    {
+      id: "yt-music-1",
+      title: "Peaceful Piano & Strings Concert — Evening Classics",
+      channel: "Symphony Hall Live",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-music-1/hqdefault.jpg",
+      durationSeconds: 2538,
+      durationLabel: "42:18",
+      watchedAt: 5_000_000_000_000,
+    },
+  ]));
+  localStorage.setItem(keyB, JSON.stringify([
+    {
+      id: "yt-news-1",
+      title: "Evening World News Roundup",
+      channel: "Public Broadcast Desk",
+      thumbnailUrl: "https://i.ytimg.com/vi/yt-news-1/hqdefault.jpg",
+      durationSeconds: 1085,
+      durationLabel: "18:05",
+      watchedAt: 4_000_000_000_000,
+    },
+  ]));
+  onTestFinished(() => {
+    localStorage.removeItem("grace:videos:history:v1");
+    localStorage.removeItem(keyA);
+    localStorage.removeItem(keyB);
+  });
+
+  const cloudUrl = inject("cloud");
+  const historyRequests: Array<{ readonly method: string; readonly path: string; readonly body: string }> = [];
+  let activeAccount = "acct-a";
+  const videosFetcher: VideoFetcher = async (input, init) => {
+    const rawUrl = input instanceof Request ? input.url : String(input);
+    const parsed = new URL(rawUrl, cloudUrl);
+    if (parsed.pathname === "/api/product/videos/history") {
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? init.body : "";
+      historyRequests.push({ method, path: `${parsed.pathname}${parsed.search}`, body });
+      if (method === "GET") {
+        if (activeAccount === "acct-b") {
+          return Response.json({ items: [] });
+        }
+        return Response.json({
+          items: [
+            {
+              id: "yt-music-1",
+              title: "Stale Remote Piano Title",
+              channel: "Old Channel",
+              thumbnailUrl: "https://i.ytimg.com/vi/yt-music-1/hqdefault.jpg",
+              durationSeconds: 2538,
+              durationLabel: "42:18",
+              watchedAt: 1_000,
+            },
+            {
+              id: "yt-cook-1",
+              title: "Homemade Chicken Noodle Soup — Easy Step by Step",
+              channel: "Warm Kitchen",
+              thumbnailUrl: "https://i.ytimg.com/vi/yt-cook-1/hqdefault.jpg",
+              durationSeconds: 735,
+              durationLabel: "12:15",
+              watchedAt: 2_000,
+            },
+          ],
+        });
+      }
+      return Response.json({ ok: true, items: [] });
+    }
+    return fetch(input, init);
+  };
+
+  const runtime = await mountOnline({
+    native: false,
+    care: { videosApiOrigin: cloudUrl, videosFetcher, pollIntervalMs: 0 },
+  });
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount.tag).toBe("AccountUnavailable");
+  await act(() => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({
+    type: "reportGraceAccount",
+    report: {
+      tag: "GraceDeviceSignedIn",
+      mailLeaseUpgrade: { tag: "LeaseUpgradeNotRequired" },
+      details: { tag: "TabletAccountKnown", accountId: "acct-a", email: "a@example.com", plan: "PlanActive" },
+    },
+    link: { tag: "GoogleLinkUnknown" },
+  }))));
+
+  await expect.poll(() => historyRequests.some((req) => req.method === "GET" && req.path === "/api/product/videos/history")).toBe(true);
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).videos.history.length).toBe(2);
+
+  const mergedSnap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(mergedSnap.videos.history.map((item) => item.id)).toEqual(["yt-music-1", "yt-cook-1"]);
+  expect(mergedSnap.videos.history[0]?.watchedAt).toBe(5_000_000_000_000);
+  expect(mergedSnap.videos.history[0]?.title).toContain("Peaceful Piano");
+
+  await openHomeApp(3, /^Videos\b/, "Videos");
+  await expect.element(page.getByRole("button", { name: /Yellowstone National Park/ })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: /Yellowstone National Park/ })));
+  await expect.poll(() => historyRequests.some((req) => req.method === "POST" && req.path === "/api/product/videos/history" && req.body.includes("yt-nature-1"))).toBe(true);
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Back to Videos" })));
+  await act(() => userEvent.click(page.getByRole("radio", { name: /^Watched/ })));
+  await expect.element(page.getByRole("button", { name: /^Homemade Chicken Noodle Soup/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Evening World News Roundup/ }).query()).toBeNull();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: /Remove Homemade Chicken Noodle Soup/ })));
+  await expect.poll(() => historyRequests.some((req) => req.method === "DELETE" && req.path === "/api/product/videos/history?videoId=yt-cook-1")).toBe(true);
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Clear history" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Clear all" })));
+  await expect.poll(() => historyRequests.some((req) => req.method === "DELETE" && req.path === "/api/product/videos/history")).toBe(true);
+
+  activeAccount = "acct-b";
+  await act(() => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({
+    type: "reportGraceAccount",
+    report: {
+      tag: "GraceDeviceSignedIn",
+      mailLeaseUpgrade: { tag: "LeaseUpgradeNotRequired" },
+      details: { tag: "TabletAccountKnown", accountId: "acct-b", email: "b@example.com", plan: "PlanActive" },
+    },
+    link: { tag: "GoogleLinkUnknown" },
+  }))));
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).videos.history.map((item) => item.id)).toEqual(["yt-news-1"]);
+  await act(() => userEvent.click(page.getByRole("radio", { name: /^Watched/ })));
+  await expect.element(page.getByRole("button", { name: /^Evening World News Roundup/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Peaceful Piano/ }).query()).toBeNull();
 });

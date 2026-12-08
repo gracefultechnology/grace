@@ -2,6 +2,8 @@
 
 export const hostFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 
+export const isHostOnline = (): boolean => typeof navigator === "undefined" ? true : navigator.onLine
+
 export const randomUuid = (): string => globalThis.crypto.randomUUID()
 
 export function plainHeaders(headers: HeadersInit | undefined): Record<string, string> {

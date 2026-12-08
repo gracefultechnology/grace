@@ -32,6 +32,7 @@ const careActions = [
   action("stopRemoteSharing", {}),
   action("playMusic", { station: Schema.optionalKey(Words), stationId: Schema.optionalKey(Words) }),
   action("pauseMusic", {}),
+  action("searchVideos", { query: Words }),
   action("placeCall", { callee: Words }),
   action("callFamily", { who: Words }),
   action("reportHomeHazard", { hazard: Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"]) }),

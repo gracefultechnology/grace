@@ -35,7 +35,7 @@ export function SegmentedControl({ options, value, defaultValue, onValueChange, 
       onValueChange={onValueChange}
       disabled={disabled}
       rovingFocus={!disabled}
-      className={cn("flex w-full min-w-0 rounded-segment bg-panel", size === "md" ? "gap-2.5 p-2" : "gap-1 p-1.5", disabled && "opacity-40", className)}
+      className={cn("flex w-full min-w-0 rounded-segment bg-panel", size === "md" ? "gap-1 p-1 sm:gap-2.5 sm:p-2" : "gap-1 p-1.5", disabled && "opacity-40", className)}
       {...props}
     >
       {options.map((option) => (
@@ -46,7 +46,7 @@ export function SegmentedControl({ options, value, defaultValue, onValueChange, 
           className={cn(
             focusRing,
             "flex min-w-0 flex-1 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-transparent font-bold whitespace-nowrap text-grace-ink data-[state=on]:bg-card data-[state=on]:text-primary data-[state=on]:shadow-raised",
-            size === "md" ? "h-14 gap-2 px-[22px] text-body" : "h-12 gap-1.5 px-2 text-detail sm:h-14 sm:px-2.5 sm:text-control",
+            size === "md" ? "h-12 gap-1.5 px-1.5 text-detail sm:h-14 sm:gap-2 sm:px-[22px] sm:text-body" : "h-12 gap-1.5 px-2 text-detail sm:h-14 sm:px-2.5 sm:text-control",
           )}
         >
           {option.icon}

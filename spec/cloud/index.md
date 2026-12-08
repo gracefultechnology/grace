@@ -24,7 +24,8 @@ email, SMS, or mobile sign-in verification, or from Stripe delivering a signed
 billing webhook. Read-only endpoints serve public health checks, asset links,
 auth callbacks, approval pages, file import links, speech WebSocket upgrades,
 auth providers and sessions, user profile, mobile config, billing limits,
-subscription plans, session file scopes, device reminders and attachments,
+subscription plans, session file scopes, public YouTube video browse and search,
+signed-in video watch history reads, device reminders and attachments,
 Google mail and calendar reads, and provider-neutral mail and calendar reads.
 The configured web origin may preflight declared browser API routes. A
 preflight neither dispatches to a provider nor advances any gateway counter.
@@ -48,6 +49,7 @@ type CloudGateway = {
   googleActions: int,
   providerActions: int,
   decisionCalls: int,
+  videoHistoryActions: int,
 }
 pure val initial: CloudGateway = {
   speechConsented: false,
@@ -60,6 +62,7 @@ pure val initial: CloudGateway = {
   googleActions: 0,
   providerActions: 0,
   decisionCalls: 0,
+  videoHistoryActions: 0,
 }
 ```
 
@@ -75,7 +78,8 @@ pure def alwaysCountersNonNegative(g: CloudGateway): bool =
   g.sessionActions >= 0 and
   g.googleActions >= 0 and
   g.providerActions >= 0 and
-  g.decisionCalls >= 0
+  g.decisionCalls >= 0 and
+  g.videoHistoryActions >= 0
 
 pure def alwaysActiveSpeechWasConsented(g: CloudGateway): bool =
   g.speechSessions > 0 implies g.speechConsented
@@ -359,6 +363,18 @@ pure def canRequestDecision(g: CloudGateway, by: CloudActor): bool =
 
 pure def requestDecision(g: CloudGateway, by: CloudActor): CloudGateway =
   { ...g, decisionCalls: g.decisionCalls + 1 }
+
+pure def canRecordVideoHistory(g: CloudGateway, by: CloudActor): bool =
+  by == SignedInBrowser
+
+pure def recordVideoHistory(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, videoHistoryActions: g.videoHistoryActions + 1 }
+
+pure def canDeleteVideoHistory(g: CloudGateway, by: CloudActor): bool =
+  by == SignedInBrowser
+
+pure def deleteVideoHistory(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, videoHistoryActions: g.videoHistoryActions + 1 }
 ```
 
 ### Public callers request and verify email, SMS, and mobile sign-in challenges
@@ -417,7 +433,8 @@ pure def deliverStripeWebhook(g: CloudGateway, by: CloudActor): CloudGateway =
 pure def stepCountersOnlyAdvanceOnTheirRoute(before: CloudGateway, via: str, after: CloudGateway): bool =
   (after.chatTurns > before.chatTurns implies via == "forwardChat") and
   (after.webhooksDelivered > before.webhooksDelivered implies via == "deliverStripeWebhook") and
-  (after.decisionCalls > before.decisionCalls implies via == "requestDecision")
+  (after.decisionCalls > before.decisionCalls implies via == "requestDecision") and
+  (after.videoHistoryActions > before.videoHistoryActions implies (via == "recordVideoHistory" or via == "deleteVideoHistory"))
 ```
 
 ### Speech sessions, chat, billing, webhooks, auth challenges, session actions, Google actions, provider actions, and decisions are all reachable
@@ -429,6 +446,7 @@ pure def sometimesWebhookDelivered(g: CloudGateway): bool = g.webhooksDelivered 
 pure def sometimesAuthAndGoogleUsed(g: CloudGateway): bool =
   g.authChallenges > 0 and g.sessionActions > 0 and g.googleActions > 0 and g.decisionCalls > 0
 pure def sometimesProviderActionsUsed(g: CloudGateway): bool = g.providerActions > 0
+pure def sometimesVideoHistoryUsed(g: CloudGateway): bool = g.videoHistoryActions > 0
 ```
 
 ### Read-only routes serve health, asset links, callbacks, approval pages, auth metadata, user profile, billing, file scopes, speech WebSockets, Google reads, and provider reads
@@ -442,6 +460,9 @@ pure val androidCallbackRoute: Endpoint = { method: Get, path: "/android/auth/ca
 pure val passwordApproveRoute: Endpoint = { method: Get, path: "/android/passwords/approve", does: "", as: "", machine: reflected }
 pure val androidFilesImportRoute: Endpoint = { method: Get, path: "/android/files/import", does: "", as: "", machine: reflected }
 pure val filesScopeRoute: Endpoint = { method: Get, path: "/api/product/files/scope", does: "", as: "", machine: reflected }
+pure val videosBrowseRoute: Endpoint = { method: Get, path: "/api/product/videos/browse", does: "", as: "", machine: reflected }
+pure val videosSearchRoute: Endpoint = { method: Get, path: "/api/product/videos/search", does: "", as: "", machine: reflected }
+pure val videosHistoryReadRoute: Endpoint = { method: Get, path: "/api/product/videos/history", does: "", as: "", machine: reflected }
 pure val authProvidersRoute: Endpoint = { method: Get, path: "/api/auth/providers", does: "", as: "", machine: reflected }
 pure val authSessionRoute: Endpoint = { method: Get, path: "/api/auth/session", does: "", as: "", machine: reflected }
 pure val authGoogleStartRoute: Endpoint = { method: Get, path: "/api/auth/google/start", does: "", as: "", machine: reflected }
@@ -526,6 +547,8 @@ pure val providerCalendarEventCreateRoute: Endpoint = { method: Post, path: "/ap
 pure val providerCalendarEventUpdateRoute: Endpoint = { method: Patch, path: "/api/v1/eliza/calendar/:slug/events/:id", does: "updateProviderCalendarEvent", as: senderName(SignedInBrowser), machine: reflected }
 pure val providerCalendarEventDeleteRoute: Endpoint = { method: Delete, path: "/api/v1/eliza/calendar/:slug/events/:id", does: "deleteProviderCalendarEvent", as: senderName(SignedInBrowser), machine: reflected }
 pure val decisionsRoute: Endpoint = { method: Post, path: "/api/v1/decisions", does: "requestDecision", as: senderName(SignedInBrowser), machine: reflected }
+pure val videosHistoryWriteRoute: Endpoint = { method: Post, path: "/api/product/videos/history", does: "recordVideoHistory", as: senderName(SignedInBrowser), machine: reflected }
+pure val videosHistoryDeleteRoute: Endpoint = { method: Delete, path: "/api/product/videos/history", does: "deleteVideoHistory", as: senderName(SignedInBrowser), machine: reflected }
 ```
 
 ### Public sign-in challenge routes accept public callers
@@ -640,4 +663,20 @@ type SecretDatabaseUrl = str
 
 pure def declassifyDatabaseUrlPresent(url: SecretDatabaseUrl): bool = url != ""
 pure def declassifyToDatabaseConnection(url: SecretDatabaseUrl): str = url
+```
+
+## Story: Keep YouTube API credentials secret at the cloud gateway
+
+> As Grace Cloud's operator, I want the YouTube Data API key to remain secret
+> at the gateway and leave only into outbound YouTube Data API v3 requests from
+> its named egress module, so that it can never be logged, echoed, or leaked
+> into browser responses.
+
+### YouTube API keys are secret and only leave into outbound YouTube Data API requests
+
+```quint
+type SecretYoutubeApiKey = str
+
+pure def declassifyYoutubeApiKeyPresent(key: SecretYoutubeApiKey): bool = key != ""
+pure def declassifyToYoutubeQueryKey(key: SecretYoutubeApiKey): str = key
 ```

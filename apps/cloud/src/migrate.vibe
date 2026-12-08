@@ -66,6 +66,16 @@ const migration = effect {
       }
     })
     const result = try migrate(options)
+    const videoHistoryMigration = "0210_video_history.sql"
+    const videoHistorySql = try fs.readFileString(`${import.meta.dirname}/migrations/${videoHistoryMigration}`)
+    try store.transaction(effect (tx) => {
+      try tx.query("SELECT pg_advisory_xact_lock(4242001)")
+      const applied = try tx.query("SELECT 1 FROM schema_migrations WHERE name = $1", [videoHistoryMigration])
+      if (applied.length === 0) {
+        try tx.script(videoHistorySql)
+        try tx.query("INSERT INTO schema_migrations (name, applied_at) VALUES ($1, $2) ON CONFLICT DO NOTHING", [videoHistoryMigration, now])
+      }
+    })
     try revokeGraceAppCloudReads()
     try annotateLogs(logInfo("Grace database is ready"), { environment, migrations: result.applied })
   }

@@ -1,20 +1,22 @@
 import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
+import { Store, storeLayer } from "@elizaos/cloud-worker"
 import { Digest } from "effect/crypto"
 import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
 import {
   Machine, Schemas, declassifyCacheTokenPresent, declassifyDatabaseUrlPresent,
-  declassifyRefreshPresent, instances, machine,
+  declassifyRefreshPresent, declassifyYoutubeApiKeyPresent, instances, machine,
 } from "../gen/cloud.effect.vibe"
 import { bindInferenceCache, openInferenceCache } from "../src/cache.egress.vibe"
 import { openDatabaseStore } from "../src/db.egress.vibe"
 import { NotThisSender } from "../src/kinds/endpoint.vibe"
 import { sessionScopeDigest } from "../src/session.egress.vibe"
 import worker, {
-  type GraceCloud, NoGatewayRoute, admitGatewayRoute, createGatewayWorker, gatewayRoutes, hostedSessionRequest,
-  readOnlyEndpoints, requestActor,
+  type GraceCloud, type VideoHistoryDb, NoGatewayRoute, admitGatewayRoute, createGatewayWorker, gatewayRoutes,
+  handleVideoHistoryRequest, hostedSessionRequest, readOnlyEndpoints, requestActor,
 } from "../src/worker.vibe"
 import { stripeWebhookRequest, stripJsoncComments } from "../src/workerRequest.ts"
+import { parseIsoDuration, queryYoutubeVideos } from "../src/youtube.egress.vibe"
 
 schema Vars {
   PUBLIC_API_ORIGIN: string
@@ -185,8 +187,8 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
 
   it.effect("lowers all declared Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
-      assert.strictEqual(readOnlyEndpoints.length, 48)
-      assert.strictEqual(gatewayRoutes.length, 44)
+      assert.strictEqual(readOnlyEndpoints.length, 51)
+      assert.strictEqual(gatewayRoutes.length, 46)
       assert.strictEqual(instances.Endpoint.length, readOnlyEndpoints.length + gatewayRoutes.length)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
       assert.deepStrictEqual({ step: chat.receipt.step, effect: chat.receipt.effect, chatTurns: chat.proof.chatTurns }, {
@@ -224,6 +226,16 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
       assert.deepStrictEqual({ step: decision.receipt.step, effect: decision.receipt.effect, decisionCalls: decision.proof.decisionCalls }, {
         step: "requestDecision", effect: "/api/v1/decisions", decisionCalls: 1,
       })
+      const videoSave = try admitGatewayRoute("POST", "/api/product/videos/history", "SignedInBrowser")
+      assert.deepStrictEqual({ step: videoSave.receipt.step, effect: videoSave.receipt.effect, videoHistoryActions: videoSave.proof.videoHistoryActions }, {
+        step: "recordVideoHistory", effect: "/api/product/videos/history", videoHistoryActions: 1,
+      })
+      const videoDel = try admitGatewayRoute("DELETE", "/api/product/videos/history", "SignedInBrowser")
+      assert.deepStrictEqual({ step: videoDel.receipt.step, effect: videoDel.receipt.effect, videoHistoryActions: videoDel.proof.videoHistoryActions }, {
+        step: "deleteVideoHistory", effect: "/api/product/videos/history", videoHistoryActions: 2,
+      })
+      assert.isTrue(admitGatewayRoute("POST", "/api/product/videos/history", "PublicCaller") catch (error) => error instanceof NotThisSender)
+      assert.isTrue(admitGatewayRoute("DELETE", "/api/product/videos/history", "PublicCaller") catch (error) => error instanceof NotThisSender)
       const webhook = try admitGatewayRoute("POST", "/api/v1/billing/webhook", "StripeWebhookSender")
       assert.strictEqual(webhook.proof.webhooksDelivered, 1)
       assert.isTrue(admitGatewayRoute("POST", "/api/v1/billing/webhook", "SignedInBrowser") catch (error) => error instanceof NotThisSender)
@@ -241,6 +253,7 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
         googleActions: finalState.googleActions,
         providerActions: finalState.providerActions,
         decisionCalls: finalState.decisionCalls,
+        videoHistoryActions: finalState.videoHistoryActions,
       }, {
         chatTurns: 1,
         speechSessions: 0,
@@ -250,6 +263,7 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
         googleActions: 1,
         providerActions: 2,
         decisionCalls: 1,
+        videoHistoryActions: 2,
       })
     }
   })
@@ -485,5 +499,265 @@ describe('Keep database connection credentials secret at the cloud gateway (spec
     assert.isFalse(declassifyDatabaseUrlPresent(empty))
     const layer = openDatabaseStore(dbUrl)
     assert.isDefined(layer)
+  })
+})
+
+module youtubeEmu {
+  import path from "node:path"
+  import { pathToFileURL } from "node:url"
+  import type { RunningEmulator } from "vibestack/emulate"
+
+  export interface YoutubeEmuHandle {
+    readonly origin: string
+    readonly getSearches: () => readonly string[]
+    readonly stop: () => Promise<void>
+  }
+
+  /** @throws {never} */
+  export async function startYoutubeEmu(baseDir: string): Promise<YoutubeEmuHandle> {
+    const modUrl = pathToFileURL(path.resolve(baseDir, "../../../emulators/youtube.ts")).href
+    const mod = (await import(modUrl)) as {
+      readonly createYoutubeEmulator: () => Promise<RunningEmulator<{ readonly searches: readonly string[] }>>
+    }
+    const emu = await mod.createYoutubeEmulator()
+    return {
+      origin: emu.origin,
+      getSearches: () => emu.getState().searches,
+      stop: () => emu.stop(),
+    }
+  }
+}
+
+import { startYoutubeEmu } from youtubeEmu
+
+effect function webReq(
+  method: "GET" | "POST" | "DELETE" | "OPTIONS",
+  url: string,
+  headers: Readonly<Record<string, string>> = {},
+  body?: string,
+) {
+  const base = HttpClientRequest.make(method)(url, { headers })
+  return try HttpClientRequest.toWeb(body === undefined ? base : HttpClientRequest.bodyText(base, body, "application/json"))
+}
+
+effect function parseJsonText(text: string): unknown!unknown {
+  return try Effect.try(() => JSON.parse(text) as unknown)
+}
+
+describe('Keep YouTube API credentials secret at the cloud gateway (spec/cloud/index.md, "Story: Keep YouTube API credentials secret at the cloud gateway"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos")', () => {
+  it.effect("browses, searches, filters non-embeddable videos, parses ISO durations, caches responses, maps quota/errors, and enforces CORS without leaking the key", () => effect {
+    const yt = try promise(() => startYoutubeEmu(import.meta.dirname))
+    const secretKey = "yt_secret_do_not_leak_fixture"
+    const ytEnv: GraceCloud = {
+      ...gatewayFixtureEnv,
+      YOUTUBE_API_KEY: secretKey,
+      YOUTUBE_API_BASE_URL: `${yt.origin}/youtube/v3`,
+    }
+    const isolated = createGatewayWorker(async () => HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 })))
+    effect function get(path: string, env: GraceCloud = ytEnv, origin: string | undefined = gatewayFixtureEnv.WEB_ORIGIN) {
+      const headers: Record<string, string> = origin !== undefined ? { origin } : {}
+      const req = try webReq("GET", gatewayFixtureEnv.PUBLIC_API_ORIGIN + path, headers)
+      const res = try promise(() => isolated.fetch(req, env))
+      const text = try promise(() => res.text())
+      return { status: res.status, text, allowOrigin: res.headers.get("access-control-allow-origin"), cacheControl: res.headers.get("cache-control") }
+    }
+    try ensuring(effect {
+      assert.deepStrictEqual(parseIsoDuration("PT1H2M5S"), { durationSeconds: 3725, durationLabel: "1:02:05" })
+      assert.deepStrictEqual(parseIsoDuration("PT12M30S"), { durationSeconds: 750, durationLabel: "12:30" })
+      assert.deepStrictEqual(parseIsoDuration("PT45S"), { durationSeconds: 45, durationLabel: "0:45" })
+      assert.deepStrictEqual(parseIsoDuration("P0D"), { durationSeconds: 0, durationLabel: "" })
+
+      const keyDecoded = try Schema.decodeUnknownEffect(Schemas.SecretYoutubeApiKey)(secretKey)
+      const emptyDecoded = try Schema.decodeUnknownEffect(Schemas.SecretYoutubeApiKey)("")
+      assert.isTrue(declassifyYoutubeApiKeyPresent(keyDecoded))
+      assert.isFalse(declassifyYoutubeApiKeyPresent(emptyDecoded))
+
+      const direct = try queryYoutubeVideos("gardening", keyDecoded, `${yt.origin}/youtube/v3`)
+      assert.strictEqual(direct.ok, true)
+      if (direct.ok) {
+        assert.isTrue(direct.items.some((item) => item.id === "yt-garden-1"))
+        assert.isFalse(direct.items.some((item) => item.id === "yt-blocked-garden"))
+      }
+
+      const missingKey = try get("/api/product/videos/browse?topic=music", gatewayFixtureEnv)
+      assert.strictEqual(missingKey.status, 503)
+      assert.strictEqual(missingKey.allowOrigin, gatewayFixtureEnv.WEB_ORIGIN)
+      assert.deepStrictEqual(try parseJsonText(missingKey.text), { error: "youtube_not_configured" })
+
+      const foreignOrigin = try get("/api/product/videos/browse?topic=music", ytEnv, "https://foreign.example.test")
+      assert.strictEqual(foreignOrigin.status, 403)
+      assert.strictEqual(foreignOrigin.allowOrigin, null)
+
+      const preflightBrowseReq = try webReq("OPTIONS", `${gatewayFixtureEnv.PUBLIC_API_ORIGIN}/api/product/videos/browse`, {
+        origin: gatewayFixtureEnv.WEB_ORIGIN,
+        "access-control-request-method": "GET",
+      })
+      const preflightBrowse = try promise(() => isolated.fetch(preflightBrowseReq, ytEnv))
+      assert.strictEqual(preflightBrowse.status, 204)
+      assert.strictEqual(preflightBrowse.headers.get("access-control-allow-origin"), gatewayFixtureEnv.WEB_ORIGIN)
+
+      const preflightHistoryDelReq = try webReq("OPTIONS", `${gatewayFixtureEnv.PUBLIC_API_ORIGIN}/api/product/videos/history`, {
+        origin: gatewayFixtureEnv.WEB_ORIGIN,
+        "access-control-request-method": "DELETE",
+      })
+      const preflightHistoryDel = try promise(() => isolated.fetch(preflightHistoryDelReq, ytEnv))
+      assert.strictEqual(preflightHistoryDel.status, 204)
+      assert.strictEqual(preflightHistoryDel.headers.get("access-control-allow-methods"), "DELETE")
+
+      const music = try get("/api/product/videos/browse?topic=music")
+      assert.strictEqual(music.status, 200)
+      assert.strictEqual(music.allowOrigin, gatewayFixtureEnv.WEB_ORIGIN)
+      assert.strictEqual(music.cacheControl, "public, max-age=300")
+      assert.isFalse(music.text.includes(secretKey))
+      const musicBody = (try parseJsonText(music.text)) as { readonly topic: string; readonly items: readonly { readonly id: string; readonly title: string; readonly durationLabel: string }[] }
+      assert.strictEqual(musicBody.topic, "music")
+      assert.isTrue(musicBody.items.some((item) => item.id === "yt-music-1" && item.title === "Peaceful Piano & Strings Concert — Evening Classics" && item.durationLabel === "42:18"))
+      assert.isFalse(musicBody.items.some((item) => item.id === "yt-blocked-music"))
+
+      const searchesBeforeCacheHit = (try Effect.try(() => yt.getSearches())).length
+      const musicCached = try get("/api/product/videos/browse?topic=music")
+      assert.strictEqual(musicCached.status, 200)
+      assert.strictEqual((try Effect.try(() => yt.getSearches())).length, searchesBeforeCacheHit)
+
+      const searchEmpty = try get("/api/product/videos/search?q=")
+      assert.strictEqual(searchEmpty.status, 200)
+      assert.deepStrictEqual(try parseJsonText(searchEmpty.text), { query: "", items: [] })
+
+      const searchNone = try get("/api/product/videos/search?q=__empty__")
+      assert.strictEqual(searchNone.status, 200)
+      assert.deepStrictEqual(try parseJsonText(searchNone.text), { query: "__empty__", items: [] })
+
+      const searchQuota = try get("/api/product/videos/search?q=__quota__")
+      assert.strictEqual(searchQuota.status, 429)
+      assert.strictEqual(searchQuota.allowOrigin, gatewayFixtureEnv.WEB_ORIGIN)
+      assert.isFalse(searchQuota.text.includes(secretKey))
+      assert.deepStrictEqual(try parseJsonText(searchQuota.text), { error: "youtube_quota_exceeded" })
+
+      const searchErr = try get("/api/product/videos/search?q=__error__")
+      assert.strictEqual(searchErr.status, 502)
+      assert.strictEqual(searchErr.allowOrigin, gatewayFixtureEnv.WEB_ORIGIN)
+      assert.isFalse(searchErr.text.includes(secretKey))
+      assert.deepStrictEqual(try parseJsonText(searchErr.text), { error: "youtube_unavailable" })
+
+      const unauthHistoryReq = try webReq(
+        "POST",
+        `${gatewayFixtureEnv.PUBLIC_API_ORIGIN}/api/product/videos/history`,
+        { origin: gatewayFixtureEnv.WEB_ORIGIN },
+        JSON.stringify({ id: "yt-music-1", title: "Evening Piano" }),
+      )
+      const unauthHistoryPost = try promise(() => isolated.fetch(unauthHistoryReq, ytEnv))
+      assert.strictEqual(unauthHistoryPost.status, 401)
+      assert.strictEqual(unauthHistoryPost.headers.get("access-control-allow-origin"), gatewayFixtureEnv.WEB_ORIGIN)
+    }, promise(() => Promise.all([isolated.dispose(), yt.stop()])))
+  })
+
+  it.effect("persists, deduplicates, promotes to top, bounds to 50, removes single items, and clears video history in Postgres", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      const fs = try FileSystem.FileSystem
+      const store = try Store
+      const sql = try fs.readFileString(`${import.meta.dirname}/../src/migrations/0210_video_history.sql`)
+      try store.transaction(effect (tx) => { try tx.script(sql) })
+      const db: VideoHistoryDb = {
+        query: (statement, params = []) =>
+          runPromise(store.transaction(effect (tx) => {
+            const rows = try tx.query(statement, params)
+            return { rows }
+          })) as Promise<{ readonly rows: readonly never[] }>,
+      }
+      const accountA = "acct-video-a"
+      const accountB = "acct-video-b"
+      const historyUrl = "https://api.example.test/api/product/videos/history"
+
+      const initReq = try webReq("GET", historyUrl)
+      const initialRes = try promise(() => handleVideoHistoryRequest(initReq, db, accountA))
+      assert.strictEqual(initialRes.status, 200)
+      assert.deepStrictEqual(try promise(() => initialRes.json()), { items: [] })
+
+      const invalidReq = try webReq("POST", historyUrl, {}, JSON.stringify({ id: "", title: "" }))
+      const invalidRes = try promise(() => handleVideoHistoryRequest(invalidReq, db, accountA))
+      assert.strictEqual(invalidRes.status, 400)
+
+      const traversalReq = try webReq("POST", historyUrl, {}, JSON.stringify({ id: "..", title: "Bad Traversal" }))
+      const traversalRes = try promise(() => handleVideoHistoryRequest(traversalReq, db, accountA))
+      assert.strictEqual(traversalRes.status, 400)
+
+      const slashReq = try webReq("POST", historyUrl, {}, JSON.stringify({ id: "a/b", title: "Bad Slash" }))
+      const slashRes = try promise(() => handleVideoHistoryRequest(slashReq, db, accountA))
+      assert.strictEqual(slashRes.status, 400)
+
+      const jsThumbReq = try webReq(
+        "POST",
+        historyUrl,
+        {},
+        JSON.stringify({ id: "yt-good-id", title: "Bad Thumb", thumbnailUrl: "javascript:alert(1)" }),
+      )
+      const jsThumbRes = try promise(() => handleVideoHistoryRequest(jsThumbReq, db, accountA))
+      assert.strictEqual(jsThumbRes.status, 400)
+
+      const badDeleteReq = try webReq("DELETE", `${historyUrl}?videoId=../bad`)
+      const badDeleteRes = try promise(() => handleVideoHistoryRequest(badDeleteReq, db, accountA))
+      assert.strictEqual(badDeleteRes.status, 400)
+
+      for (let i = 1; i <= 52; i++) {
+        const postReq = try webReq(
+          "POST",
+          historyUrl,
+          {},
+          JSON.stringify({
+            id: `yt-item-${i}`,
+            title: `Video ${i}`,
+            channel: "Grace Channel",
+            thumbnailUrl: `https://i.ytimg.com/vi/yt-item-${i}/hqdefault.jpg`,
+            durationSeconds: 60 * i,
+            durationLabel: `${i}:00`,
+            watchedAt: 1_700_000_000_000 + i * 1000,
+          }),
+        )
+        const res = try promise(() => handleVideoHistoryRequest(postReq, db, accountA))
+        assert.strictEqual(res.status, 200)
+      }
+
+      const capReq = try webReq("GET", historyUrl)
+      const afterCap = try promise(() => handleVideoHistoryRequest(capReq, db, accountA))
+      const capped = (try promise(() => afterCap.json())) as { readonly items: readonly { readonly id: string; readonly title: string }[] }
+      assert.strictEqual(capped.items.length, 50)
+      assert.strictEqual(capped.items[0]?.id, "yt-item-52")
+      assert.strictEqual(capped.items[49]?.id, "yt-item-3")
+
+      const promoteReq = try webReq(
+        "POST",
+        historyUrl,
+        {},
+        JSON.stringify({
+          id: "yt-item-10",
+          title: "Video 10 Rewatched",
+          channel: "Grace Channel",
+          thumbnailUrl: "https://i.ytimg.com/vi/yt-item-10/hqdefault.jpg",
+          durationSeconds: 600,
+          durationLabel: "10:00",
+          watchedAt: 1_700_000_999_000,
+        }),
+      )
+      const promoteRes = try promise(() => handleVideoHistoryRequest(promoteReq, db, accountA))
+      const promoted = (try promise(() => promoteRes.json())) as { readonly items: readonly { readonly id: string; readonly title: string }[] }
+      assert.strictEqual(promoted.items.length, 50)
+      assert.strictEqual(promoted.items[0]?.id, "yt-item-10")
+      assert.strictEqual(promoted.items[0]?.title, "Video 10 Rewatched")
+      assert.strictEqual(promoted.items.filter((item) => item.id === "yt-item-10").length, 1)
+
+      const otherReq = try webReq("GET", historyUrl)
+      const otherRes = try promise(() => handleVideoHistoryRequest(otherReq, db, accountB))
+      assert.deepStrictEqual(try promise(() => otherRes.json()), { items: [] })
+
+      const delOneReq = try webReq("DELETE", `${historyUrl}?videoId=yt-item-10`)
+      const delOneRes = try promise(() => handleVideoHistoryRequest(delOneReq, db, accountA))
+      const afterDelOne = (try promise(() => delOneRes.json())) as { readonly items: readonly { readonly id: string }[] }
+      assert.strictEqual(afterDelOne.items.length, 49)
+      assert.isFalse(afterDelOne.items.some((item) => item.id === "yt-item-10"))
+
+      const clearReq = try webReq("DELETE", historyUrl)
+      const clearRes = try promise(() => handleVideoHistoryRequest(clearReq, db, accountA))
+      assert.deepStrictEqual(try promise(() => clearRes.json()), { items: [] })
+    }
   })
 })

@@ -162,7 +162,21 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
     }),
     walked,
   )
-  const cared = Layer.provideMerge(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders), enclaved)
+  const videosApiOrigin = platform.care?.videosApiOrigin ?? (cloud?.url ?? resolveApiOrigin())
+  const cared = Layer.provideMerge(
+    Layer.provide(
+      carePlatform(
+        platform.privateView ?? privateViewPlugin,
+        {
+          ...(platform.care ?? {}),
+          videosApiOrigin,
+        },
+        activeReminders,
+      ),
+      tabletStorage,
+    ),
+    enclaved,
+  )
   const noticed = Layer.provideMerge(notices(wifi, activeReminders), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)

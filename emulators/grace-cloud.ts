@@ -45,6 +45,7 @@ import {
   type GraceCloudLlmMode,
   type GraceCloudScriptedDecision,
   type GraceCloudSpeechMode,
+  type GraceCloudVideoHistoryItem,
 } from "./grace-cloud-types.ts";
 import {
   buildRenderedOtpEmail,
@@ -54,6 +55,7 @@ import {
   SEED_AUTH,
 } from "./seed-data.ts";
 import { handleScriptControl, requestOrigin } from "./shared.ts";
+import { createSeedYoutubeVideos, type EmulatedYoutubeVideo } from "./youtube.ts";
 
 export {
   ASSETLINKS_FINGERPRINT,
@@ -85,6 +87,7 @@ export {
   type GraceCloudSession,
   type GraceCloudSpeechMode,
   type GraceCloudSpeechSession,
+  type GraceCloudVideoHistoryItem,
 } from "./grace-cloud-types.ts";
 
 const RETURN_TEMPLATE_PATHS = new Set([
@@ -979,6 +982,128 @@ function handleGraceCloudControl(
   return false;
 }
 
+function parseEmulatorIsoDuration(raw: string): { readonly durationSeconds: number; readonly durationLabel: string } {
+  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(raw.trim());
+  if (!match) return { durationSeconds: 0, durationLabel: "" };
+  const hours = Number(match[1] ?? "0");
+  const minutes = Number(match[2] ?? "0");
+  const seconds = Number(match[3] ?? "0");
+  const total = hours * 3600 + minutes * 60 + seconds;
+  if (total <= 0) return { durationSeconds: 0, durationLabel: "" };
+  const sec = String(seconds).padStart(2, "0");
+  return hours > 0
+    ? { durationSeconds: total, durationLabel: `${hours}:${String(minutes).padStart(2, "0")}:${sec}` }
+    : { durationSeconds: total, durationLabel: `${minutes}:${sec}` };
+}
+
+function toProductVideo(video: EmulatedYoutubeVideo) {
+  const dur = parseEmulatorIsoDuration(video.duration);
+  return {
+    id: video.id,
+    title: video.title,
+    channel: video.channelTitle,
+    thumbnailUrl: video.thumbnailUrl,
+    durationSeconds: dur.durationSeconds,
+    durationLabel: dur.durationLabel,
+  };
+}
+
+function handleVideoProductRoutes(
+  req: ParsedRequest,
+  res: ServerResponse,
+  state: GraceCloudEmulatorState,
+): boolean {
+  if (req.method === "GET" && req.pathname === "/api/product/videos/browse") {
+    const rawTopic = (req.query.topic ?? "").trim().toLowerCase();
+    const topic = rawTopic === "music" || rawTopic === "nature" || rawTopic === "cooking" || rawTopic === "classic-tv" || rawTopic === "news"
+      ? rawTopic
+      : "featured";
+    const items = createSeedYoutubeVideos()
+      .filter((v) => v.embeddable && v.topics.includes(topic))
+      .map(toProductVideo);
+    jsonReply(req, res, 200, { topic, items });
+    return true;
+  }
+
+  if (req.method === "GET" && req.pathname === "/api/product/videos/search") {
+    const q = (req.query.q ?? "").trim().slice(0, 200);
+    const lower = q.toLowerCase();
+    if (lower.includes("__quota__")) {
+      jsonReply(req, res, 429, { error: "youtube_quota_exceeded" });
+      return true;
+    }
+    if (lower.includes("__error__")) {
+      jsonReply(req, res, 502, { error: "youtube_unavailable" });
+      return true;
+    }
+    if (q === "" || lower.includes("__empty__") || lower.includes("zzznomatch")) {
+      jsonReply(req, res, 200, { query: q, items: [] });
+      return true;
+    }
+    const tokens = lower.split(/[^a-z0-9-]+/).filter((t) => t.length > 1);
+    const items = createSeedYoutubeVideos()
+      .filter((v) => v.embeddable)
+      .filter((v) => {
+        const hay = `${v.title} ${v.channelTitle} ${v.topics.join(" ")} ${v.keywords.join(" ")}`.toLowerCase();
+        return tokens.some((tok) => hay.includes(tok));
+      })
+      .map(toProductVideo);
+    jsonReply(req, res, 200, { query: q, items });
+    return true;
+  }
+
+  if (req.pathname === "/api/product/videos/history") {
+    const session = resolveSession(req, state);
+    if (!session) {
+      jsonReply(req, res, 401, { error: "authentication_required" });
+      return true;
+    }
+    const existing: GraceCloudVideoHistoryItem[] = state.videoHistory[session.accountId] ?? [];
+    if (req.method === "GET") {
+      jsonReply(req, res, 200, { items: existing });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = asRecord(req.body);
+      const id = (asString(body?.id) ?? "").trim();
+      const title = (asString(body?.title) ?? "").trim();
+      const thumbnailUrl = (asString(body?.thumbnailUrl) ?? "").trim().slice(0, 1000);
+      const validId = /^[A-Za-z0-9_-]{1,64}$/.test(id);
+      const validThumb = thumbnailUrl === "" || /^https:\/\//i.test(thumbnailUrl);
+      if (!validId || title === "" || title.length > 300 || !validThumb) {
+        jsonReply(req, res, 400, { error: "invalid_video_history_item" });
+        return true;
+      }
+      const entry: GraceCloudVideoHistoryItem = {
+        id,
+        title,
+        channel: (asString(body?.channel) ?? "").trim().slice(0, 200),
+        thumbnailUrl,
+        durationSeconds: Math.max(0, Math.trunc(asNumber(body?.durationSeconds) ?? 0)),
+        durationLabel: (asString(body?.durationLabel) ?? "").trim().slice(0, 32),
+        watchedAt: Math.max(0, Math.trunc(asNumber(body?.watchedAt) ?? Date.now())),
+      };
+      const next: GraceCloudVideoHistoryItem[] = [entry, ...existing.filter((item) => item.id !== id)].slice(0, 50);
+      state.videoHistory[session.accountId] = next;
+      jsonReply(req, res, 200, { items: next });
+      return true;
+    }
+    if (req.method === "DELETE") {
+      const videoId = (req.query.videoId ?? "").trim();
+      if (videoId !== "" && !/^[A-Za-z0-9_-]{1,64}$/.test(videoId)) {
+        jsonReply(req, res, 400, { error: "invalid_video_history_item" });
+        return true;
+      }
+      const next: GraceCloudVideoHistoryItem[] = videoId !== "" ? existing.filter((item) => item.id !== videoId) : [];
+      state.videoHistory[session.accountId] = next;
+      jsonReply(req, res, 200, { items: next });
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export async function createGraceCloudEmulator(
   options: GraceCloudEmulatorOptions = {},
 ): Promise<RunningEmulator<GraceCloudEmulatorState>> {
@@ -1035,6 +1160,7 @@ export async function createGraceCloudEmulator(
       }
 
       if (handleWebRoutes(req, res)) return;
+      if (handleVideoProductRoutes(req, res, state)) return;
       if (await handleAuthRoutes(req, res, state, options)) return;
       if (await handleBillingRoutes(req, res, state, options)) return;
       if (await handleLlmRoutes(req, res, state, options)) return;

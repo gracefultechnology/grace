@@ -1285,8 +1285,8 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  // spec/app/videos.md, "Story: See videos on Home"
-  it.effect("CarePlatform and buildVideosCard reflect newest clip, watched state, and enclave route contract", () => effect {
+  // spec/app/videos.md, "Story: See videos on Home"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"
+  it.effect("CarePlatform and buildVideosCard reflect newest clip, watched state, YouTube search/history, and enclave route contract", () => effect {
     const videosSeed = try Effect.try(() => seededCareBoundary())
     provide application(undefined, undefined, { native: false, care: videosSeed }) {
       const videosCare = try CarePlatform
@@ -1298,6 +1298,10 @@ describe("Grace story-driven QA coverage", () => {
       try videosCare.reportVideoPlaying()
       const watched = try videosCare.snapshot()
       const watchedCard = try Effect.try(() => buildVideosCard(watched, true, openVideos))
+      const readyToBrowseSnap = { ...before, videos: Videos.initial }
+      const readyCard = try Effect.try(() => buildVideosCard(readyToBrowseSnap, true, openVideos))
+      const recentSnap = { ...before, videos: Videos.watchVideo(Videos.initial, Videos.sampleVideoA, 100, "Viewer") }
+      const recentCard = try Effect.try(() => buildVideosCard(recentSnap, true, openVideos))
       provide ExperimentalNodeFileSystem.layer {
         const fs = try FileSystem.FileSystem
         const enclaveText = try fs.readFileString(`${import.meta.dirname}/../../../spec/cloud/enclave.md`)
@@ -1305,6 +1309,11 @@ describe("Grace story-driven QA coverage", () => {
           assert.equal(newCard.badge, "New")
           assert.isUndefined(watchedCard.badge)
           assert.isTrue(Videos.lawNewOnlyUntilWatched(watched.videos))
+          assert.equal(readyCard.status, "Search and watch videos")
+          assert.isTrue(Videos.lawReadyToBrowseOnlyWhenEmpty(readyToBrowseSnap.videos))
+          assert.equal(recentCard.status, "Watch again")
+          assert.equal(recentCard.rows?.[0]?.label, Videos.sampleVideoA.title)
+          assert.isTrue(Videos.lawRecentWatchIsNewestHistory(recentSnap.videos))
           const enclaveRoutes = new Set<string>()
           for (const entry of enclaveText.matchAll(/method:\s*(Get|Post|Delete),\s*path:\s*"([^"]+)"/g)) {
             enclaveRoutes.add(`${(entry[1] ?? "").toUpperCase()} ${entry[2] ?? ""}`)

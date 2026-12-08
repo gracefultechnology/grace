@@ -110,6 +110,8 @@ export const options: Options = {
     updateProviderCalendarEvent: ["/api/v1/eliza/calendar/:slug/events/:id"],
     deleteProviderCalendarEvent: ["/api/v1/eliza/calendar/:slug/events/:id"],
     requestDecision: ["/api/v1/decisions"],
+    recordVideoHistory: ["/api/product/videos/history"],
+    deleteVideoHistory: ["/api/product/videos/history"],
     sendEmailCode: ["/api/auth/email/send"],
     verifyEmailCode: ["/api/auth/email/verify"],
     sendSmsCode: ["/api/auth/sms/send"],

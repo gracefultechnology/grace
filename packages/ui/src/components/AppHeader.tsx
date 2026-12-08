@@ -16,13 +16,13 @@ export function AppTitle({ icon, small = false, className, children, ...props }:
   return (
     <span
       className={cn(
-        "flex min-w-0 items-center gap-3.5 font-sans font-bold text-chrome",
-        small ? "pl-4 text-lead leading-[34px]" : "pl-1 text-title leading-[34px]",
+        "flex min-w-0 items-center gap-2 font-sans font-bold text-chrome sm:gap-3.5",
+        small ? "pl-2 text-lead leading-[34px] sm:pl-4" : "pl-1 text-lead leading-[34px] sm:text-title",
         className,
       )}
       {...props}
     >
-      {icon != null && <span className="flex size-12 shrink-0 items-center justify-center rounded-tile bg-accent text-primary [&_svg]:size-[26px]">{icon}</span>}
+      {icon != null && <span className="hidden size-12 shrink-0 items-center justify-center rounded-tile bg-accent text-primary sm:flex [&_svg]:size-[26px]">{icon}</span>}
       <span className="truncate">{children}</span>
     </span>
   );
@@ -72,7 +72,7 @@ export function AppHeader({
   return (
     <header
       className={cn(
-        "pointer-events-none relative isolate flex items-center gap-2.5 p-6 font-sans",
+        "pointer-events-none relative isolate flex items-center gap-2 p-4 font-sans sm:gap-2.5 sm:p-6",
         className,
       )}
       {...props}

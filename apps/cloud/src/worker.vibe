@@ -1,21 +1,21 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
 // spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 // spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway"; spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"
-// spec/cloud/index.md, "Story: Reach the synthetic pilot enclave through the cloud gateway"
+// spec/cloud/index.md, "Story: Reach the synthetic pilot enclave through the cloud gateway"; spec/cloud/index.md, "Story: Keep YouTube API credentials secret at the cloud gateway"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"
 import { cachedGraceReadOnlyCloudWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
 import { ManagedRuntime } from "effect"
 import { HttpServerResponse } from "effect/http"
 import type { Receipt, Sender } from "../gen/_machine.ts"
 import {
   type CloudActor, type EnclaveGatewayRequest, type Event, type RefreshCookieClaim, type RouteParam, type SecretCacheToken,
-  type SecretRefreshToken, type SecretSessionToken, type SessionCookieClaim, type ValidPathSegment,
+  type SecretRefreshToken, type SecretSessionToken, type SecretYoutubeApiKey, type SessionCookieClaim, type ValidPathSegment,
   type ValidRefreshToken, type ValidSessionToken, type ValidUuidParam, type admits,
   Machine, Rejected, Schemas, androidCallbackRoute, androidFilesImportRoute, assetLinksRoute,
   authDeviceAuthorizeRoute, authEmailSendRoute, authEmailVerifyRoute, authGoogleCallbackRoute, authGoogleStartRoute,
   authLogoutRoute, authProvidersRoute, authRefreshRoute, authSessionRoute, authSmsSendRoute,
   authSmsVerifyRoute, billingLimitsRoute, calendarRemindersDeviceReadRoute,
   calendarRemindersDeviceWriteRoute, chatCompletionsRoute, decisionsRoute,
-  declassifyCacheTokenPresent, declassifyRefreshPresent, declassifySessionPresent, decodeEvent,
+  declassifyCacheTokenPresent, declassifyRefreshPresent, declassifySessionPresent, declassifyYoutubeApiKeyPresent, decodeEvent,
   enclaveGatewayBodyFits, enclaveGatewayForwards, enclaveGatewayPreflights, enclaveGatewayServes,
   filesScopeRoute, googleAccountsRoute, googleAttachmentsDeviceRoute, googleCalendarChangeRoute,
   googleCalendarEventCreateRoute, googleCalendarEventDeleteRoute, googleCalendarEventReadRoute,
@@ -41,7 +41,8 @@ import {
   providerMailInboxOperationsRoute, providerMailSearchRoute, speechConsentRoute, speechRevokeRoute,
   speechSessionRoute, speechWsRoute, stripeWebhookRoute, subscriptionCheckoutRoute,
   subscriptionPlansRoute, subscriptionPortalRoute, subscriptionRedeemRoute, userProfileRoute, validPathSegment,
-  validRefreshToken, validSessionToken, validUuidParam,
+  validRefreshToken, validSessionToken, validUuidParam, videosBrowseRoute, videosHistoryDeleteRoute,
+  videosHistoryReadRoute, videosHistoryWriteRoute, videosSearchRoute,
 } from "../gen/cloud.effect.vibe"
 import { companionPairingInviteRoute, providerEventsRoute, syntheticPilotPath } from "../gen/cloud__enclave.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -52,6 +53,7 @@ import {
   boundedRequestBody, enclaveApiOrigin, enclaveGatewayRequest, fetchEnclave, forwardedRequest, isReturnTemplate,
   stripeWebhookRequest,
 } from "./workerRequest.ts"
+import { isValidThumbnailUrl, isValidYoutubeVideoId, queryYoutubeVideos, resolveBrowseTopic, type YoutubeVideoItem } from "./youtube.egress.vibe"
 
 export type GraceCloud = CloudBindings & {
   ASSETS?: { fetch(request: Request): Promise<Response> }
@@ -59,6 +61,9 @@ export type GraceCloud = CloudBindings & {
   INFERENCE_CACHE_REST_TOKEN?: string
   ENCLAVE_API_ORIGIN?: string
   COMPANION_ORIGIN?: string
+  YOUTUBE_API_KEY?: string
+  GOOGLE_API_KEY?: string
+  YOUTUBE_API_BASE_URL?: string
 }
 
 const sessionCookie = "__Host-eliza-session="
@@ -81,10 +86,13 @@ const publicReadOnlyEndpoints = [
   mobileConfigRoute.instance,
   speechWsRoute.instance,
   googleConnectCallbackRoute.instance,
+  videosBrowseRoute.instance,
+  videosSearchRoute.instance,
 ] as const
 
 const sessionReadOnlyEndpoints = [
   filesScopeRoute.instance,
+  videosHistoryReadRoute.instance,
   userProfileRoute.instance,
   billingLimitsRoute.instance,
   subscriptionPlansRoute.instance,
@@ -169,6 +177,8 @@ const signedInBrowserRoutes = [
   route(providerCalendarEventUpdateRoute, decodeEvent, sendGatewayEvent),
   route(providerCalendarEventDeleteRoute, decodeEvent, sendGatewayEvent),
   route(decisionsRoute, decodeEvent, sendGatewayEvent),
+  route(videosHistoryWriteRoute, decodeEvent, sendGatewayEvent),
+  route(videosHistoryDeleteRoute, decodeEvent, sendGatewayEvent),
 ] as const
 
 const hostedSessionEndpoints: readonly Endpoint[] = [
@@ -178,6 +188,8 @@ const hostedSessionEndpoints: readonly Endpoint[] = [
 
 const browserApiEndpoints: readonly Endpoint[] = [
   ...hostedSessionEndpoints,
+  videosBrowseRoute.instance,
+  videosSearchRoute.instance,
   authSessionRoute.instance,
   authProvidersRoute.instance,
   authEmailSendRoute.instance,
@@ -351,6 +363,84 @@ function parseCacheToken(raw: string | undefined): SecretCacheToken | undefined 
   return decoded !== undefined && declassifyCacheTokenPresent(decoded) ? decoded : undefined
 }
 
+function parseYoutubeApiKey(raw: string | undefined): SecretYoutubeApiKey | undefined {
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretYoutubeApiKey)(trimmed))
+  return decoded !== undefined && declassifyYoutubeApiKeyPresent(decoded) ? decoded : undefined
+}
+
+const youtubeCacheTtlMs = 300_000
+const youtubeCacheLimit = 100
+const youtubeResponseCache = new Map<string, { readonly expiresAt: number; readonly items: readonly YoutubeVideoItem[] }>()
+
+function readYoutubeCache(key: string, now: number): readonly YoutubeVideoItem[] | undefined {
+  const entry = youtubeResponseCache.get(key)
+  if (entry === undefined) return undefined
+  if (entry.expiresAt <= now) {
+    youtubeResponseCache.delete(key)
+    return undefined
+  }
+  return entry.items
+}
+
+function writeYoutubeCache(key: string, items: readonly YoutubeVideoItem[], now: number): void {
+  if (youtubeResponseCache.size >= youtubeCacheLimit) {
+    const oldest = youtubeResponseCache.keys().next().value
+    if (oldest !== undefined) youtubeResponseCache.delete(oldest)
+  }
+  youtubeResponseCache.set(key, { expiresAt: now + youtubeCacheTtlMs, items })
+}
+
+function youtubeCorsHeaders(request: Request, env: GraceCloud): { readonly ok: true; readonly headers: Readonly<Record<string, string>> } | { readonly ok: false } {
+  const origin = request.headers.get("origin")
+  if (origin === null || origin === "") return { ok: true, headers: { vary: "Origin" } }
+  if (origin !== env.WEB_ORIGIN && origin !== env.PUBLIC_API_ORIGIN) return { ok: false }
+  return {
+    ok: true,
+    headers: {
+      "access-control-allow-origin": origin,
+      "access-control-allow-credentials": "true",
+      vary: "Origin",
+    },
+  }
+}
+
+function youtubeJsonResponse(status: number, payload: unknown, corsHeaders: Readonly<Record<string, string>>, cacheControl: string): Response {
+  return HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(payload, {
+    status,
+    headers: { ...corsHeaders, "cache-control": cacheControl },
+  }))
+}
+
+effect function handlePublicVideosRequest(request: Request, url: URL, env: GraceCloud, isBrowse: boolean) {
+  const cors = youtubeCorsHeaders(request, env)
+  if (!cors.ok) return youtubeJsonResponse(403, { error: "forbidden_origin" }, {}, "no-store")
+  const apiKey = parseYoutubeApiKey(env.YOUTUBE_API_KEY ?? env.GOOGLE_API_KEY)
+  if (apiKey === undefined) return youtubeJsonResponse(503, { error: "youtube_not_configured" }, cors.headers, "no-store")
+  const now = try Clock.currentTimeMillis
+  const baseKey = env.YOUTUBE_API_BASE_URL ?? ""
+  if (isBrowse) {
+    const { topic, query } = resolveBrowseTopic(url.searchParams.get("topic"))
+    const cacheKey = `${baseKey}|browse|${topic}`
+    const cached = readYoutubeCache(cacheKey, now)
+    if (cached !== undefined) return youtubeJsonResponse(200, { topic, items: cached }, cors.headers, "public, max-age=300")
+    const outcome = try queryYoutubeVideos(query, apiKey, env.YOUTUBE_API_BASE_URL)
+    if (!outcome.ok) return youtubeJsonResponse(outcome.status, { error: outcome.error }, cors.headers, "no-store")
+    writeYoutubeCache(cacheKey, outcome.items, now)
+    return youtubeJsonResponse(200, { topic, items: outcome.items }, cors.headers, "public, max-age=300")
+  }
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200)
+  if (q === "") return youtubeJsonResponse(200, { query: "", items: [] }, cors.headers, "public, max-age=60")
+  const cacheKey = `${baseKey}|search|${q.toLowerCase()}`
+  const cached = readYoutubeCache(cacheKey, now)
+  if (cached !== undefined) return youtubeJsonResponse(200, { query: q, items: cached }, cors.headers, "public, max-age=300")
+  const outcome = try queryYoutubeVideos(q, apiKey, env.YOUTUBE_API_BASE_URL)
+  if (!outcome.ok) return youtubeJsonResponse(outcome.status, { error: outcome.error }, cors.headers, "no-store")
+  writeYoutubeCache(cacheKey, outcome.items, now)
+  return youtubeJsonResponse(200, { query: q, items: outcome.items }, cors.headers, "public, max-age=300")
+}
+
 export function hostedSessionRequest(request: Request, url: URL, webOrigin: string): Request {
   if (request.headers.get("origin") !== webOrigin || request.headers.has("authorization")) return request
   if (!hostedSessionEndpoints.some((endpoint) => matchesEndpoint(endpoint, request.method, url.pathname, validateGatewayParam))) return request
@@ -368,8 +458,176 @@ function scopeResponse(status: number, payload: unknown) {
   return HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(payload, { status, headers: { "cache-control": "private, no-store" } }))
 }
 
+const VideoHistoryInputSchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  channel: Schema.optionalKey(Schema.String),
+  thumbnailUrl: Schema.optionalKey(Schema.String),
+  durationSeconds: Schema.optionalKey(Schema.Number),
+  durationLabel: Schema.optionalKey(Schema.String),
+  watchedAt: Schema.optionalKey(Schema.Number),
+})
+
+export interface VideoHistoryRow {
+  readonly video_id: string
+  readonly title: string
+  readonly channel: string
+  readonly thumbnail_url: string
+  readonly duration_seconds: number | string
+  readonly duration_label: string
+  readonly watched_at_ms: number | string
+}
+
+export interface VideoHistoryRecord {
+  readonly id: string
+  readonly title: string
+  readonly channel: string
+  readonly thumbnailUrl: string
+  readonly durationSeconds: number
+  readonly durationLabel: string
+  readonly watchedAt: number
+}
+
+export interface VideoHistoryDb {
+  query<Row = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<{ readonly rows: readonly Row[] }>
+}
+
+function isUndefinedTableError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { readonly code?: unknown }).code === "42P01"
+}
+
+async function ensureVideoHistoryTable(db: VideoHistoryDb): Promise<void> {
+  await db.query(
+    `CREATE TABLE IF NOT EXISTS grace_video_history (
+      account_key TEXT NOT NULL,
+      video_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      channel TEXT NOT NULL DEFAULT '',
+      thumbnail_url TEXT NOT NULL DEFAULT '',
+      duration_seconds INTEGER NOT NULL DEFAULT 0 CHECK (duration_seconds >= 0),
+      duration_label TEXT NOT NULL DEFAULT '',
+      watched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (account_key, video_id)
+    )`,
+  )
+  await db.query(
+    `CREATE INDEX IF NOT EXISTS idx_grace_video_history_account_recent
+      ON grace_video_history (account_key, watched_at DESC, video_id ASC)`,
+  )
+}
+
+async function withVideoHistoryTable<T>(db: VideoHistoryDb, action: () => Promise<T>): Promise<T> {
+  try {
+    return await action()
+  } catch (error) {
+    if (!isUndefinedTableError(error)) throw error
+    await ensureVideoHistoryTable(db)
+    return await action()
+  }
+}
+
+async function readAccountVideoHistory(db: VideoHistoryDb, account: string): Promise<readonly VideoHistoryRecord[]> {
+  const result = await db.query<VideoHistoryRow>(
+    `SELECT video_id, title, channel, thumbnail_url, duration_seconds, duration_label,
+            FLOOR(EXTRACT(EPOCH FROM watched_at) * 1000)::bigint AS watched_at_ms
+       FROM grace_video_history
+      WHERE account_key = $1
+      ORDER BY watched_at DESC, video_id ASC
+      LIMIT 50`,
+    [account],
+  )
+  return result.rows.map((row) => ({
+    id: String(row.video_id),
+    title: String(row.title),
+    channel: String(row.channel),
+    thumbnailUrl: String(row.thumbnail_url),
+    durationSeconds: Math.max(0, Math.trunc(Number(row.duration_seconds) || 0)),
+    durationLabel: String(row.duration_label),
+    watchedAt: Math.max(0, Math.trunc(Number(row.watched_at_ms) || 0)),
+  }))
+}
+
+export async function handleVideoHistoryRequest(request: Request, db: VideoHistoryDb, account: string): Promise<Response> {
+  const url = new URL(request.url)
+  const method = request.method.toUpperCase()
+  if (method === "GET") {
+    const items = await withVideoHistoryTable(db, () => readAccountVideoHistory(db, account))
+    return scopeResponse(200, { items })
+  }
+  if (method === "POST") {
+    const rawBody = await request.text().catch(() => "")
+    const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(VideoHistoryInputSchema))(rawBody))
+    const id = parsed?.id.trim() ?? ""
+    const title = parsed?.title.trim() ?? ""
+    const thumbnailUrl = (parsed?.thumbnailUrl ?? "").trim().slice(0, 1000)
+    if (parsed === undefined || !isValidYoutubeVideoId(id) || title === "" || title.length > 300 || !isValidThumbnailUrl(thumbnailUrl)) {
+      return scopeResponse(400, { error: "invalid_video_history_item" })
+    }
+    const channel = (parsed.channel ?? "").trim().slice(0, 200)
+    const rawSeconds = parsed.durationSeconds ?? 0
+    const durationSeconds = Number.isFinite(rawSeconds) && rawSeconds >= 0 ? Math.trunc(rawSeconds) : 0
+    const durationLabel = (parsed.durationLabel ?? "").trim().slice(0, 32)
+    const rawWatchedAt = parsed.watchedAt
+    const watchedAt = rawWatchedAt !== undefined && Number.isFinite(rawWatchedAt) && rawWatchedAt > 0
+      ? Math.trunc(rawWatchedAt)
+      : Date.now()
+    const items = await withVideoHistoryTable(db, async () => {
+      await db.query(
+        `INSERT INTO grace_video_history (
+          account_key, video_id, title, channel, thumbnail_url, duration_seconds, duration_label, watched_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, to_timestamp($8::double precision / 1000.0))
+        ON CONFLICT (account_key, video_id) DO UPDATE SET
+          title = EXCLUDED.title,
+          channel = EXCLUDED.channel,
+          thumbnail_url = EXCLUDED.thumbnail_url,
+          duration_seconds = EXCLUDED.duration_seconds,
+          duration_label = EXCLUDED.duration_label,
+          watched_at = EXCLUDED.watched_at`,
+        [account, id, title, channel, thumbnailUrl, durationSeconds, durationLabel, watchedAt],
+      )
+      await db.query(
+        `DELETE FROM grace_video_history
+          WHERE account_key = $1
+            AND video_id NOT IN (
+              SELECT video_id
+                FROM grace_video_history
+               WHERE account_key = $1
+               ORDER BY watched_at DESC, video_id ASC
+               LIMIT 50
+            )`,
+        [account],
+      )
+      return await readAccountVideoHistory(db, account)
+    })
+    return scopeResponse(200, { items })
+  }
+  if (method === "DELETE") {
+    const videoId = (url.searchParams.get("videoId") ?? "").trim()
+    if (videoId !== "" && !isValidYoutubeVideoId(videoId)) {
+      return scopeResponse(400, { error: "invalid_video_history_item" })
+    }
+    const items = await withVideoHistoryTable(db, async () => {
+      if (videoId !== "") {
+        await db.query("DELETE FROM grace_video_history WHERE account_key = $1 AND video_id = $2", [account, videoId])
+      } else {
+        await db.query("DELETE FROM grace_video_history WHERE account_key = $1", [account])
+      }
+      return await readAccountVideoHistory(db, account)
+    })
+    return scopeResponse(200, { items })
+  }
+  return scopeResponse(404, { error: "not_found" })
+}
+
 const cloud = cachedGraceReadOnlyCloudWorker<GraceCloud>(async (request, _env, db, account) => {
   const pathname = new URL(request.url).pathname
+  if (
+    matchesEndpoint(videosHistoryReadRoute.instance, request.method, pathname, validateGatewayParam) ||
+    matchesEndpoint(videosHistoryWriteRoute.instance, request.method, pathname, validateGatewayParam) ||
+    matchesEndpoint(videosHistoryDeleteRoute.instance, request.method, pathname, validateGatewayParam)
+  ) {
+    return await handleVideoHistoryRequest(request, db, account)
+  }
   if (!matchesEndpoint(filesScopeRoute.instance, request.method, pathname, validateGatewayParam)) return scopeResponse(404, { error: "not_found" })
   const token = browserSessionToken(request)
   if (token === undefined) return scopeResponse(401, { error: "authentication_required" })
@@ -499,6 +757,12 @@ export effect function handleGatewayRequest(
     return { response: HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 404 })), receipts: [] }
   }
   if (request.method === "OPTIONS") return { response: browserPreflight(request, url, env.WEB_ORIGIN), receipts: [] }
+  if (matchesEndpoint(videosBrowseRoute.instance, webMethod, url.pathname, validateGatewayParam)) {
+    return { response: try handlePublicVideosRequest(request, url, env, true), receipts: [] }
+  }
+  if (matchesEndpoint(videosSearchRoute.instance, webMethod, url.pathname, validateGatewayParam)) {
+    return { response: try handlePublicVideosRequest(request, url, env, false), receipts: [] }
+  }
   const forwarded = request.headers.has("x-forwarded-host")
     ? try Effect.try(() => forwardedRequest(request, "x-forwarded-host", url.host))
     : request

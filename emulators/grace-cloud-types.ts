@@ -48,6 +48,7 @@ export interface GraceCloudLlmAuditEvent {
 
 export interface GraceCloudEmulatorOptions extends EmulatorOptions {
   readonly googleOrigin?: string;
+  readonly youtubeOrigin?: string;
   readonly mailProvidersOrigin?: string;
   readonly cartesiaOrigin?: string;
   readonly stripeOrigin?: string;
@@ -167,6 +168,16 @@ export type GraceCloudBillingStatus = "active" | "trialing" | "past_due" | "canc
 export type GraceCloudLlmMode = "normal" | "warming" | "allowance_exhausted";
 export type GraceCloudSpeechMode = "normal" | "warming" | "allowance_exhausted" | "ws_allowance_exhausted";
 
+export interface GraceCloudVideoHistoryItem {
+  readonly id: string;
+  readonly title: string;
+  readonly channel: string;
+  readonly thumbnailUrl: string;
+  readonly durationSeconds: number;
+  readonly durationLabel: string;
+  readonly watchedAt: number;
+}
+
 export interface GraceCloudEmulatorState {
   seq: number;
   llmCallSeq: number;
@@ -216,6 +227,7 @@ export interface GraceCloudEmulatorState {
   scriptedReplies: string[];
   scriptedDecision?: GraceCloudScriptedDecision;
   scriptedDecisions: GraceCloudScriptedDecision[];
+  videoHistory: Record<string, GraceCloudVideoHistoryItem[]>;
 }
 
 export const SESSION_COOKIE = "__Host-eliza-session";
@@ -370,6 +382,7 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
     },
     scriptedReplies: [],
     scriptedDecisions: [],
+    videoHistory: {},
   };
 }
 

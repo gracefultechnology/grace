@@ -35,6 +35,15 @@ async function loadRedisRestEmulator(): Promise<RedisRestModule> {
   return (await import(modUrl)) as RedisRestModule;
 }
 
+interface YoutubeEmulatorModule {
+  readonly createYoutubeEmulator: () => Promise<RunningEmulator<unknown>>;
+}
+
+async function loadYoutubeEmulator(): Promise<YoutubeEmulatorModule> {
+  const modUrl = pathToFileURL(path.resolve(import.meta.dirname, "../../../emulators/youtube.ts")).href;
+  return (await import(modUrl)) as YoutubeEmulatorModule;
+}
+
 const cloudDir = path.resolve(import.meta.dirname, "..");
 const workerBundlePath = path.join(cloudDir, "dist/bundle/worker.mjs");
 const wranglerConfigPath = path.join(cloudDir, "wrangler.jsonc");
@@ -69,7 +78,14 @@ interface HttpResult {
   readonly body: string;
 }
 
-function requestWithHost(baseUrl: string, host: string, requestPath: string, method = "GET"): Promise<HttpResult> {
+function requestWithHost(
+  baseUrl: string,
+  host: string,
+  requestPath: string,
+  method = "GET",
+  extraHeaders: Readonly<Record<string, string>> = {},
+  body?: string,
+): Promise<HttpResult> {
   const parsed = new URL(baseUrl);
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -78,7 +94,7 @@ function requestWithHost(baseUrl: string, host: string, requestPath: string, met
         port: parsed.port ? Number(parsed.port) : 80,
         path: requestPath,
         method,
-        headers: { host },
+        headers: { host, ...extraHeaders },
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -95,6 +111,7 @@ function requestWithHost(baseUrl: string, host: string, requestPath: string, met
       },
     );
     req.on("error", reject);
+    if (body !== undefined) req.write(body);
     req.end();
   });
 }
@@ -150,6 +167,7 @@ const GraceCloudWorkerdStack = Alchemy.Stack(
   },
   Effect.gen(function* () {
     const { origin } = yield* database;
+    const yt = yield* youtubeEmu;
     const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("Hyperdrive", { origin, dev: { ...origin, sslmode: "disable" } });
     const assets = hashAssetDirectory(fixtureAssetsDir);
     const signInEmail = yield* Cloudflare.Email.SendEmail("SIGN_IN_EMAIL", {
@@ -174,6 +192,8 @@ const GraceCloudWorkerdStack = Alchemy.Stack(
         ...wrangler.env.staging.vars,
         WEB_ORIGIN: localWebOrigin,
         PUBLIC_API_ORIGIN: localApiOrigin,
+        YOUTUBE_API_KEY: "workerd-yt-test-key",
+        YOUTUBE_API_BASE_URL: `${yt.origin}/youtube/v3`,
         HYPERDRIVE: hyperdrive,
         AI: Cloudflare.Workers.AI(),
         SIGN_IN_EMAIL: signInEmail,
@@ -190,11 +210,16 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 });
 
 const database = beforeAll(Effect.promise(startDatabase));
+const youtubeEmu = beforeAll(Effect.promise(async () => (await loadYoutubeEmulator()).createYoutubeEmulator()));
 const stack = beforeAll(deploy(GraceCloudWorkerdStack));
 afterAll(
   Effect.gen(function* () {
     const pg = yield* database;
-    yield* destroy(GraceCloudWorkerdStack).pipe(Effect.ensuring(Effect.sync(() => pg.close())));
+    const yt = yield* youtubeEmu;
+    yield* destroy(GraceCloudWorkerdStack).pipe(
+      Effect.ensuring(Effect.promise(() => (yt ? yt.stop() : Promise.resolve()))),
+      Effect.ensuring(Effect.sync(() => pg?.close())),
+    );
     fs.rmSync(fixtureAssetsDir, { recursive: true, force: true });
   }),
 );
@@ -250,6 +275,61 @@ test("boots Grace Cloud in local workerd and serves assetlinks, SPA assets, CSP,
   const health = yield* Effect.promise(() => requestWithHost(url, apiHost, "/api/health"));
   expect(health.status).toBe(503);
   expect(pg.reads()).toBeGreaterThan(reads);
+}));
+
+test('serves YouTube browse, search, CORS preflight, quota handling, and history auth in local workerd (spec/cloud/index.md, "Story: Keep YouTube API credentials secret at the cloud gateway"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos")', Effect.gen(function* () {
+  const outputs = yield* stack;
+  const url = outputs?.url;
+  if (!url) throw new Error("Missing local workerd URL");
+
+  const browse = yield* Effect.promise(() =>
+    requestWithHost(url, apiHost, "/api/product/videos/browse?topic=music", "GET", { origin: localWebOrigin }),
+  );
+  expect(browse.status).toBe(200);
+  expect(browse.headers["access-control-allow-origin"]).toBe(localWebOrigin);
+  expect(browse.body).not.toContain("workerd-yt-test-key");
+  const browseJson = JSON.parse(browse.body) as { readonly topic: string; readonly items: readonly { readonly id: string }[] };
+  expect(browseJson.topic).toBe("music");
+  expect(browseJson.items.some((item) => item.id === "yt-music-1")).toBe(true);
+  expect(browseJson.items.some((item) => item.id === "yt-blocked-music")).toBe(false);
+
+  const search = yield* Effect.promise(() =>
+    requestWithHost(url, apiHost, "/api/product/videos/search?q=gardening", "GET", { origin: localWebOrigin }),
+  );
+  expect(search.status).toBe(200);
+  const searchJson = JSON.parse(search.body) as { readonly query: string; readonly items: readonly { readonly id: string }[] };
+  expect(searchJson.query).toBe("gardening");
+  expect(searchJson.items.some((item) => item.id === "yt-garden-1")).toBe(true);
+  expect(searchJson.items.some((item) => item.id === "yt-blocked-garden")).toBe(false);
+
+  const quota = yield* Effect.promise(() =>
+    requestWithHost(url, apiHost, "/api/product/videos/search?q=__quota__", "GET", { origin: localWebOrigin }),
+  );
+  expect(quota.status).toBe(429);
+  expect(JSON.parse(quota.body)).toEqual({ error: "youtube_quota_exceeded" });
+
+  const preflight = yield* Effect.promise(() =>
+    requestWithHost(url, apiHost, "/api/product/videos/history", "OPTIONS", {
+      origin: localWebOrigin,
+      "access-control-request-method": "DELETE",
+    }),
+  );
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers["access-control-allow-origin"]).toBe(localWebOrigin);
+  expect(preflight.headers["access-control-allow-methods"]).toBe("DELETE");
+
+  const unauthHistory = yield* Effect.promise(() =>
+    requestWithHost(
+      url,
+      apiHost,
+      "/api/product/videos/history",
+      "POST",
+      { origin: localWebOrigin, "content-type": "application/json" },
+      JSON.stringify({ id: "yt-music-1", title: "Evening Piano" }),
+    ),
+  );
+  expect(unauthHistory.status).toBe(401);
+  expect(unauthHistory.headers["access-control-allow-origin"]).toBe(localWebOrigin);
 }));
 
 test('retire prepaid speech and chat after preserving each account’s receipts (spec/app/conversation.md, "Story: Talk with Grace through her cloud voice")', Effect.scoped(Effect.gen(function* () {

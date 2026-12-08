@@ -1,4 +1,5 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Find, watch, and revisit YouTube videos"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   type Category,
   type Deliveries,
@@ -62,11 +63,13 @@ import type { FactProposal } from "../gen/app__memory.effect.vibe"
 import { Machine as MusicMachine, machine as musicMachine, type Music, type Station } from "../gen/app__music.effect.vibe"
 import { Machine as SavedDetailsMachine, machine as savedDetailsMachine, type SavedDetails } from "../gen/app__savedDetails.effect.vibe"
 import {
+  Machine as Setup,
   type HouseholdFeature,
   type HouseholdReach,
   type PendingCompanionJoin,
   answeredZone,
   householdAnswered,
+  householdCaller,
   householdFeatureOffered,
   householdGroceryPilotOffered,
   householdBenefitsAgencyOffered,
@@ -79,10 +82,28 @@ import {
   noPendingCompanionJoin,
   shouldPromptCompanionJoin,
 } from "../gen/app__setup.effect.vibe"
-import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
+import {
+  Machine as VideosMachine,
+  dedupeHistory,
+  machine as videosMachine,
+  type Show,
+  type VideoItem,
+  type Videos,
+  type VideosTab,
+} from "../gen/app__videos.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { benefitsAndMemoryHandlers, circleHandlers, conciergeHandlers, mediaHandlers } from "./care/domains.vibe"
+import {
+  benefitsAndMemoryHandlers,
+  circleHandlers,
+  conciergeHandlers,
+  fetchCloudVideoHistory,
+  mediaHandlers,
+  readLocalVideoHistory,
+  writeLocalVideoHistory,
+  type VideoFetcher,
+} from "./care/domains.vibe"
 import {
   type CarePlatformSnapshot,
   type LiveKitConnection,
@@ -108,6 +129,7 @@ import {
   type GroceryPilotQuote,
   type GroceryPilotStore,
 } from "./enclaveClient.vibe"
+import { isHostOnline } from "./platformFetch.ts"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
 export type { CarePlatformSnapshot, RideBookingDraft, RemoteHelpRequest, NewReminderInput, VideoClipInfo }
@@ -125,6 +147,8 @@ export type CareBoundary = {
   readonly music?: Music
   readonly stationUrls?: Readonly<Record<string, string>>
   readonly videos?: Videos
+  readonly videosApiOrigin?: string
+  readonly videosFetcher?: VideoFetcher
   readonly clipsMeta?: Readonly<Record<string, VideoClipInfo>>
   readonly savedDetails?: SavedDetails
   readonly rides?: Rides
@@ -179,6 +203,14 @@ export service CarePlatform {
   tryRadioListAgain(): CarePlatformSnapshot!!
   reportRadioList(reached: boolean): CarePlatformSnapshot!!
   chooseStations(stations: readonly Station[]): CarePlatformSnapshot!!
+  selectVideosTab(tab: VideosTab): CarePlatformSnapshot!!
+  browseVideos(topic?: string): CarePlatformSnapshot!!
+  searchVideos(query: string): CarePlatformSnapshot!!
+  clearVideoSearch(): CarePlatformSnapshot!!
+  watchYouTubeVideo(video: VideoItem): CarePlatformSnapshot!!
+  stopWatchingVideo(): CarePlatformSnapshot!!
+  removeVideoHistoryItem(id: string): CarePlatformSnapshot!!
+  clearVideoHistory(): CarePlatformSnapshot!!
   observeVideoClips(clips: readonly string[]): CarePlatformSnapshot!!
   playVideo(id: string): CarePlatformSnapshot!!
   reportVideoPlaying(): CarePlatformSnapshot!!
@@ -798,6 +830,14 @@ function bindCarePlatformService(
     tryRadioListAgain: () => via((m) => m.tryRadioListAgain()),
     reportRadioList: (reached) => via((m) => m.reportRadioList(reached)),
     chooseStations: (stations) => via((m) => m.chooseStations(stations)),
+    selectVideosTab: (tab) => via((m) => m.selectVideosTab(tab)),
+    browseVideos: (topic) => via((m) => m.browseVideos(topic)),
+    searchVideos: (query) => via((m) => m.searchVideos(query)),
+    clearVideoSearch: () => via((m) => m.clearVideoSearch()),
+    watchYouTubeVideo: (video) => via((m) => m.watchYouTubeVideo(video)),
+    stopWatchingVideo: () => via((m) => m.stopWatchingVideo()),
+    removeVideoHistoryItem: (id) => via((m) => m.removeVideoHistoryItem(id)),
+    clearVideoHistory: () => via((m) => m.clearVideoHistory()),
     observeVideoClips: (clips) => via((m) => m.observeVideoClips(clips)),
     playVideo: (id) => via((m) => m.playVideo(id)),
     reportVideoPlaying: () => via((m) => m.reportVideoPlaying()),
@@ -891,6 +931,196 @@ effect function watchCompanionPairingPolls(
   })
 }
 
+effect function hydrateLocalVideoHistory(
+  videos: VideosMachine.Shape,
+  kv: Option.Option<KeyValueStore.KeyValueStore>,
+  caller: string,
+  seed?: Videos,
+) {
+  if (seed !== undefined && seed.history.length > 0) return
+  const stored = try readLocalVideoHistory(kv, caller)
+  if (stored.length > 0) {
+    videos.send({ type: "hydrateHistory", items: stored }, sentBy("VideoHost")) catch () => undefined
+  }
+}
+
+effect function syncCloudVideoHistoryForDomain(input: {
+  readonly target: CareDomain
+  readonly caller: string
+  readonly videosApiOrigin: string
+  readonly fetcher?: VideoFetcher
+  readonly kv: Option.Option<KeyValueStore.KeyValueStore>
+  readonly gate: Semaphore.Semaphore
+  readonly currentCaller: () => string!!
+  readonly isSignedIn: () => boolean!!
+  readonly isOnline: () => boolean!!
+  readonly refresh: () => CarePlatformSnapshot!!
+}) {
+  if (!(try input.isSignedIn()) || !(try input.isOnline())) return
+  const syncCaller = input.caller !== "" ? input.caller : (try input.currentCaller())
+  const remoteItems = try fetchCloudVideoHistory(input.videosApiOrigin, input.fetcher)
+  if (remoteItems === undefined || remoteItems.length === 0) return
+  try input.gate.withPermits(1)(effect {
+    if ((try input.currentCaller()) !== syncCaller) return
+    const current = try input.target.videos.get()
+    if (current.watching.tag !== "NotWatching") return
+    const combined = [...current.history, ...remoteItems].sort((a, b) => b.watchedAt - a.watchedAt)
+    const merged = dedupeHistory(combined)
+    input.target.videos.send({ type: "hydrateHistory", items: merged }, sentBy("VideoHost")) catch () => undefined
+    try writeLocalVideoHistory(input.kv, merged, syncCaller)
+    try input.refresh()
+  })
+}
+
+effect function watchVideosSurfaceAutoBrowse(
+  workspaceOption: Option.Option<Workspaces.Shape>,
+  domainRef: Ref.Ref<CareDomain>,
+  autoBrowse: () => CarePlatformSnapshot!!,
+  scope: Scope.Scope,
+) {
+  if (Option.isNone(workspaceOption)) return
+  const maybeAutoBrowse = effect (surface: string) => {
+    if (surface !== "Videos") return
+    const currentVideos = try (try Ref.get(domainRef)).videos.get()
+    if (
+      currentVideos.searchStatus === "Idle"
+      && currentVideos.query === ""
+      && currentVideos.activeTopic === ""
+      && currentVideos.results.length === 0
+    ) {
+      try fork.in(scope) Effect.asVoid(autoBrowse())
+    }
+  }
+  try maybeAutoBrowse((try workspaceOption.value.get()).device.surface)
+  try fork.scoped Stream.runForEach(workspaceOption.value.changes, (state) => maybeAutoBrowse(state.device.surface))
+}
+
+type CareRefs = {
+  readonly domainRef: Ref.Ref<CareDomain>
+  readonly livekitRef: Ref.Ref<LiveKitConnection | null>
+  readonly stationUrlsRef: Ref.Ref<Readonly<Record<string, string>>>
+  readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
+  readonly savedDetails: SavedDetailsMachine.Shape
+  readonly rideDraftRef: Ref.Ref<RideBookingDraft | null>
+  readonly remindersRef: Ref.Ref<readonly TabletReminder[]>
+  readonly dueReminderRef: Ref.Ref<string | null>
+  readonly morningMood: Ref.Ref<string | null>
+  readonly lastNotice: Ref.Ref<string | null>
+  readonly syncDegradedRef: Ref.Ref<boolean>
+  readonly syncErrorRef: Ref.Ref<string | null>
+  readonly householdReachRef: Ref.Ref<HouseholdReach>
+  readonly pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>
+}
+
+effect function readCareSnapshot(refs: CareRefs): CarePlatformSnapshot!! {
+  const d = try Ref.get(refs.domainRef)
+  return try all({
+    remote: d.remote.state(),
+    livekit: Ref.get(refs.livekitRef),
+    circle: d.circle.state(),
+    benefits: d.benefits.state(),
+    music: d.music.get(),
+    stationUrls: Ref.get(refs.stationUrlsRef),
+    videos: d.videos.get(),
+    clipsMeta: Ref.get(refs.clipsMetaRef),
+    savedDetails: refs.savedDetails.get(),
+    rides: d.rides.state(),
+    rideDraft: Ref.get(refs.rideDraftRef),
+    deliveries: d.grocery.state(),
+    medicines: d.medications.state(),
+    services: d.homeServices.state(),
+    reminders: Ref.get(refs.remindersRef),
+    dueReminderId: Ref.get(refs.dueReminderRef),
+    nonSamd: d.nonSamd.state(),
+    wellness: d.wellness.state(),
+    deviceHardening: d.deviceHardening.state(),
+    morningMood: Ref.get(refs.morningMood),
+    lastNotice: Ref.get(refs.lastNotice),
+    syncDegraded: Ref.get(refs.syncDegradedRef),
+    syncError: Ref.get(refs.syncErrorRef),
+    householdReach: Ref.get(refs.householdReachRef),
+    pendingPairing: Ref.get(refs.pendingPairingRef),
+  })
+}
+
+effect function resetCareRefsOnSessionSwitch(input: {
+  readonly freshDomain: CareDomain
+  readonly freshCaller: string
+  readonly enclaveConfigured: boolean
+  readonly refs: CareRefs
+  readonly householdIdRef: Ref.Ref<string>
+  readonly answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>
+}) {
+  try Ref.set(input.refs.domainRef, input.freshDomain)
+  try Ref.set(input.householdIdRef, "")
+  try Ref.set(input.refs.livekitRef, null)
+  try Ref.set(input.refs.remindersRef, [])
+  try Ref.set(input.refs.dueReminderRef, null)
+  try Ref.set(input.refs.morningMood, null)
+  try Ref.set(input.refs.rideDraftRef, null)
+  try Ref.set(input.refs.clipsMetaRef, {})
+  try Ref.set(input.refs.lastNotice, null)
+  try Ref.set(input.refs.syncDegradedRef, false)
+  try Ref.set(input.refs.syncErrorRef, null)
+  try Ref.set(input.refs.householdReachRef, householdReachFor(input.freshCaller, input.enclaveConfigured))
+  try Ref.set(input.refs.pendingPairingRef, null)
+  try Ref.set(input.answeredPairingRef, null)
+}
+
+effect function createCareRefs(
+  initialDomain: CareDomain,
+  savedDetails: SavedDetailsMachine.Shape,
+  boundary: CareBoundary,
+  initialCaller: string,
+  enclaveConfigured: boolean,
+): CareRefs!! {
+  return {
+    domainRef: try Ref.make<CareDomain>(initialDomain),
+    livekitRef: try Ref.make<LiveKitConnection | null>(null),
+    stationUrlsRef: try Ref.make<Readonly<Record<string, string>>>(boundary.stationUrls ?? {}),
+    clipsMetaRef: try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {}),
+    savedDetails,
+    rideDraftRef: try Ref.make<RideBookingDraft | null>(null),
+    remindersRef: try Ref.make<readonly TabletReminder[]>(boundary.reminders ?? []),
+    dueReminderRef: try Ref.make<string | null>(null),
+    morningMood: try Ref.make<string | null>(null),
+    lastNotice: try Ref.make<string | null>(null),
+    syncDegradedRef: try Ref.make<boolean>(false),
+    syncErrorRef: try Ref.make<string | null>(null),
+    householdReachRef: try Ref.make<HouseholdReach>(householdReachFor(initialCaller, enclaveConfigured)),
+    pendingPairingRef: try Ref.make<PendingCompanionJoin | null>(null),
+  }
+}
+
+effect function answerCompanionJoinAction(input: {
+  readonly memberId: string
+  readonly yes: boolean
+  readonly enclave: EnclaveSyncClient
+  readonly pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>
+  readonly householdReachRef: Ref.Ref<HouseholdReach>
+  readonly answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>
+}) {
+  const pending = try Ref.get(input.pendingPairingRef)
+  const reach = try Ref.get(input.householdReachRef)
+  if (!mayAnswerCompanionJoin(pending ?? noPendingCompanionJoin, input.memberId)) {
+    throw new CompanionPairingUnavailable()
+  }
+  if (!householdRouteServed(reach, reach.caller, "/api/product/enclave/companion/pairing")) {
+    throw new CompanionPairingUnavailable()
+  }
+  try input.enclave.postCompanion("pairing", {
+    action: "seniorAnswerJoin",
+    data: {
+      action: "seniorAnswerJoin",
+      seniorAnswered: true,
+      memberId: input.memberId,
+      yes: input.yes,
+    },
+  })
+  try Ref.set(input.answeredPairingRef, { memberId: input.memberId, revision: (pending?.revision ?? 0) + 1 })
+  try Ref.set(input.pendingPairingRef, null)
+}
+
 export const carePlatform = (
   privacy: PrivateViewPlugin | undefined = undefined,
   boundary: CareBoundary = {},
@@ -909,59 +1139,43 @@ export const carePlatform = (
     const savedDetails = Option.isSome(sharedSavedDetails) && boundary.savedDetails === undefined
       ? sharedSavedDetails.value
       : try Effect.provide(SavedDetailsMachine, savedDetailsMachine(boundary.savedDetails))
+    const kv = try Effect.serviceOption(KeyValueStore.KeyValueStore)
+    const workspaceOption = try Effect.serviceOption(Workspaces)
+    const setupOption = try Effect.serviceOption(Setup)
+    const videosApiOrigin = (boundary.videosApiOrigin ?? "").replace(/\/+$/u, "")
 
+    const currentVideosCaller = effect () => {
+      const accountId = enclave.currentAccountId().trim()
+      if (accountId !== "") return accountId
+      return Option.isSome(setupOption) ? householdCaller((try setupOption.value.get()).graceAccount).trim() : ""
+    }
+    const bootVideosCaller = try currentVideosCaller()
     const initialDomain = try createCareDomain(enclave, dispatchContext, boundary)
-    const domainRef = try Ref.make<CareDomain>(initialDomain)
+    try hydrateLocalVideoHistory(initialDomain.videos, kv, bootVideosCaller, boundary.videos)
     const initialCaller = enclave.accountBound ? enclave.currentAccountId() : (enclave.currentAccountId() || "fixture")
     const initialEpoch = enclave.currentEpoch()
-    const householdReachRef = try Ref.make<HouseholdReach>(householdReachFor(initialCaller, enclave.configured))
-    const pendingPairingRef = try Ref.make<PendingCompanionJoin | null>(null)
+    const careRefs = try createCareRefs(initialDomain, savedDetails, boundary, initialCaller, enclave.configured)
+    const {
+      domainRef,
+      livekitRef,
+      clipsMetaRef,
+      rideDraftRef,
+      remindersRef,
+      dueReminderRef,
+      morningMood,
+      lastNotice,
+      syncDegradedRef,
+      syncErrorRef,
+      householdReachRef,
+      pendingPairingRef,
+    } = careRefs
     const answeredPairingRef = try Ref.make<{ readonly memberId: string; readonly revision: number } | null>(null)
-    const livekitRef = try Ref.make<LiveKitConnection | null>(null)
-    const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>(boundary.stationUrls ?? {})
-    const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
-    const rideDraftRef = try Ref.make<RideBookingDraft | null>(null)
-    const remindersRef = try Ref.make<readonly TabletReminder[]>(boundary.reminders ?? [])
-    const dueReminderRef = try Ref.make<string | null>(null)
     const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
-    const morningMood = try Ref.make<string | null>(null)
-    const lastNotice = try Ref.make<string | null>(null)
-    const syncDegradedRef = try Ref.make<boolean>(false)
-    const syncErrorRef = try Ref.make<string | null>(null)
     const hydrationFiberRef = try Ref.make<Fiber.Fiber<void, never> | null>(null)
     const scope = try Scope.Scope
     const gate = try Semaphore.make(1)
 
-    const read = effect {
-      const d = try Ref.get(domainRef)
-      return try all({
-        remote: d.remote.state(),
-        livekit: Ref.get(livekitRef),
-        circle: d.circle.state(),
-        benefits: d.benefits.state(),
-        music: d.music.get(),
-        stationUrls: Ref.get(stationUrlsRef),
-        videos: d.videos.get(),
-        clipsMeta: Ref.get(clipsMetaRef),
-        savedDetails: savedDetails.get(),
-        rides: d.rides.state(),
-        rideDraft: Ref.get(rideDraftRef),
-        deliveries: d.grocery.state(),
-        medicines: d.medications.state(),
-        services: d.homeServices.state(),
-        reminders: Ref.get(remindersRef),
-        dueReminderId: Ref.get(dueReminderRef),
-        nonSamd: d.nonSamd.state(),
-        wellness: d.wellness.state(),
-        deviceHardening: d.deviceHardening.state(),
-        morningMood: Ref.get(morningMood),
-        lastNotice: Ref.get(lastNotice),
-        syncDegraded: Ref.get(syncDegradedRef),
-        syncError: Ref.get(syncErrorRef),
-        householdReach: Ref.get(householdReachRef),
-        pendingPairing: Ref.get(pendingPairingRef),
-      })
-    }
+    const read = readCareSnapshot(careRefs)
     const initial: CarePlatformSnapshot = try read
     const stateRef = try SubscriptionRef.make(initial)
 
@@ -1010,41 +1224,58 @@ export const carePlatform = (
         return try refresh(ok ? null : refusalNotice)
       })
 
+    const isVideosOnline = effect () => Option.isSome(workspaceOption)
+      ? (try workspaceOption.value.get()).device.connectivity === "Online"
+      : try Effect.sync(() => isHostOnline())
+    const isVideosSignedIn = effect () => (try currentVideosCaller()) !== ""
+    const syncCloudVideoHistory = (target: CareDomain, caller: string) => syncCloudVideoHistoryForDomain({
+      target,
+      caller,
+      videosApiOrigin,
+      fetcher: boundary.videosFetcher,
+      kv,
+      gate,
+      currentCaller: currentVideosCaller,
+      isSignedIn: isVideosSignedIn,
+      isOnline: isVideosOnline,
+      refresh,
+    })
+
     function buildHandlers(d: CareDomain) {
       const circleDomain = circleHandlers(d.circle, d.remote, d.benefits, d.homeServices, enclave, run, featureOffered)
+      const media = mediaHandlers(d.music, d.videos, enclave, run, featureOffered, {
+        apiOrigin: videosApiOrigin,
+        fetcher: boundary.videosFetcher,
+        kv,
+        gate,
+        scope,
+        refresh,
+        isOnline: isVideosOnline,
+        isSignedIn: isVideosSignedIn,
+        currentCaller: currentVideosCaller,
+      })
+      const { autoBrowseVideos, ...mediaMethods } = media
       return {
         syncCircleToCalling: circleDomain.syncCircleToCalling,
+        autoBrowseVideos,
         methods: {
           ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, gate, scope, privacy, enclave, refresh, run, featureOffered),
           ...wellnessHandlers(d.wellness, d.nonSamd, morningMood, enclave, run, featureOffered),
           ...circleDomain.handlers,
-          ...mediaHandlers(d.music, d.videos, enclave, run, featureOffered),
+          ...mediaMethods,
           ...benefitsAndMemoryHandlers(d.benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run, featureOffered, benefitsPilot, benefitsAgencyOffered),
           ...conciergeHandlers(d.circle, d.rides, d.grocery, d.medications, d.homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded),
           searchGroceryPilotStores: () => withGroceryPilotAccess(() => enclave.searchGroceryPilotStores()),
           loadGroceryPilotMenu: (storeId: string) => withGroceryPilotAccess(() => enclave.loadGroceryPilotMenu(storeId)),
           quoteGroceryPilot: (storeId: string, items: GroceryPilotBasket) => withGroceryPilotAccess(() => enclave.quoteGroceryPilot(storeId, items)),
-          answerCompanionJoin: (memberId: string, yes: boolean) => run(effect () => {
-            const pending = try Ref.get(pendingPairingRef)
-            const reach = try Ref.get(householdReachRef)
-            if (!mayAnswerCompanionJoin(pending ?? noPendingCompanionJoin, memberId)) {
-              throw new CompanionPairingUnavailable()
-            }
-            if (!householdRouteServed(reach, reach.caller, "/api/product/enclave/companion/pairing")) {
-              throw new CompanionPairingUnavailable()
-            }
-            try enclave.postCompanion("pairing", {
-              action: "seniorAnswerJoin",
-              data: {
-                action: "seniorAnswerJoin",
-                seniorAnswered: true,
-                memberId,
-                yes,
-              },
-            })
-            try Ref.set(answeredPairingRef, { memberId, revision: (pending?.revision ?? 0) + 1 })
-            try Ref.set(pendingPairingRef, null)
-          }, "Couldn’t answer that family join request right now"),
+          answerCompanionJoin: (memberId: string, yes: boolean) => run(() => answerCompanionJoinAction({
+            memberId,
+            yes,
+            enclave,
+            pendingPairingRef,
+            householdReachRef,
+            answeredPairingRef,
+          }), "Couldn’t answer that family join request right now"),
         },
       }
     }
@@ -1072,6 +1303,14 @@ export const carePlatform = (
     try initialHandlers.syncCircleToCalling()
     try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh)
     try fork.scoped Stream.runForEach(savedDetails.changes, () => Effect.asVoid(refresh()))
+
+    try watchVideosSurfaceAutoBrowse(
+      workspaceOption,
+      domainRef,
+      effect () => try (try Ref.get(handlersRef)).autoBrowseVideos(),
+      scope,
+    )
+    try fork.in(scope) syncCloudVideoHistory(initialDomain, bootVideosCaller)
 
     effect function startHydration(startCaller: string, startEpoch: number, domain: CareDomain, hydrateBoundary: CareBoundary, syncCircle: () => void!!) {
       const previous = try Ref.get(hydrationFiberRef)
@@ -1117,28 +1356,26 @@ export const carePlatform = (
         }
         const nextBundle = try gate.withPermits(1)(effect {
           const freshDomain = try createCareDomain(enclave, dispatchContext, {})
+          try hydrateLocalVideoHistory(freshDomain.videos, kv, nextSession.caller)
           const freshHandlers = buildHandlers(freshDomain)
           try freshHandlers.syncCircleToCalling()
-          try Ref.set(domainRef, freshDomain)
           try Ref.set(handlersRef, freshHandlers)
-          try Ref.set(householdIdRef, "")
-          try Ref.set(livekitRef, null)
-          try Ref.set(remindersRef, [])
-          try Ref.set(dueReminderRef, null)
-          try Ref.set(morningMood, null)
-          try Ref.set(rideDraftRef, null)
-          try Ref.set(clipsMetaRef, {})
-          try Ref.set(lastNotice, null)
-          try Ref.set(syncDegradedRef, false)
-          try Ref.set(syncErrorRef, null)
-          try Ref.set(householdReachRef, householdReachFor(nextSession.caller, enclave.configured))
-          try Ref.set(pendingPairingRef, null)
-          try Ref.set(answeredPairingRef, null)
+          try resetCareRefsOnSessionSwitch({
+            freshDomain,
+            freshCaller: nextSession.caller,
+            enclaveConfigured: enclave.configured,
+            refs: careRefs,
+            householdIdRef,
+            answeredPairingRef,
+          })
           try refresh()
           return { freshDomain, freshHandlers }
         })
         if (enclave.configured && nextSession.caller !== "") {
           try startHydration(nextSession.caller, nextSession.epoch, nextBundle.freshDomain, {}, nextBundle.freshHandlers.syncCircleToCalling)
+        }
+        if (nextSession.caller !== "") {
+          try fork.in(scope) syncCloudVideoHistory(nextBundle.freshDomain, nextSession.caller)
         }
       })
     }
