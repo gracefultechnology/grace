@@ -4083,9 +4083,9 @@
         "3716cfbddc04",
         "e18ee53833fb"
       ],
-      "An enclave endpoint / Anonymous access is permitted only on the liveness probe, the carrier voice webhook, and invite-code pairing lookup": [
+      "An enclave endpoint / Non-session access is permitted only on the liveness probe, invite-code pairing lookup, carrier voice webhook, and signed provider adapter event intake": [
         "e3b0c44298fc",
-        "d016c240c426",
+        "258e49d55861",
         "e18ee53833fb"
       ],
       "An enclave endpoint / No two enclave endpoints in the project share a method and a path": [
@@ -4096,62 +4096,75 @@
     },
     "spec/cloud/enclave.md": {
       "@document": [
-        "d9adb99637b4"
+        "6f965a3ad124"
       ],
       "## Domain": [
         "e3b0c44298fc"
       ],
       "Domain / Enclave HTTP actors and mutation counters": [
-        "4e88fdc844dc",
-        "8f840756ba91"
+        "3651c873788b",
+        "b2c7a0fbc89a"
       ],
       "Domain / Enclave mutation counters never go negative": [
         "e3b0c44298fc",
-        "5e041b82a007",
-        "a995eb67d1ff"
+        "c9cf3031e34e",
+        "9b4a0d537a2d"
       ],
       "## Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission": [
         "29fc9ace20b8"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Signed-in sessions drive core compliance, household, concierge, and companion mutations": [
         "e3b0c44298fc",
-        "d17967c1e0e9",
-        "a995eb67d1ff"
+        "f301a928b92c",
+        "9b4a0d537a2d"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Carrier voice webhooks require the carrier webhook sender": [
         "e3b0c44298fc",
         "ba1cb3bf2f37",
-        "a995eb67d1ff"
+        "9b4a0d537a2d"
+      ],
+      "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Provider adapter events require the signed provider adapter sender": [
+        "5a500b1bbd9b",
+        "cda9dea36dbe",
+        "9b4a0d537a2d"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Sensitive enclave counters only advance on their dedicated route transitions": [
         "e3b0c44298fc",
-        "b0cae06a76fd",
-        "a995eb67d1ff"
+        "125511f1d328",
+        "9b4a0d537a2d"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Core compliance, household, concierge, companion, and carrier webhook routes are all reachable": [
         "e3b0c44298fc",
-        "d1ab9220695e",
-        "a995eb67d1ff"
+        "2fdf3122a3c7",
+        "9b4a0d537a2d"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Liveness probe and core compliance enclave routes": [
         "e3b0c44298fc",
         "ee5488f58fb8",
-        "b3f4daa0f006"
+        "a06658b313a9"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Shared household, calling, benefits, document, and vault enclave routes": [
         "e3b0c44298fc",
         "ac85ca6d71e2",
-        "b3f4daa0f006"
+        "a06658b313a9"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Concierge vertical and carrier voice webhook enclave routes": [
         "e3b0c44298fc",
-        "406b81a3b3b6",
-        "b3f4daa0f006"
+        "ebac0f1a5f9d",
+        "a06658b313a9"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Companion sync enclave routes": [
         "e3b0c44298fc",
-        "e1a2a321866a",
-        "b3f4daa0f006"
+        "844dee77cad8",
+        "a06658b313a9"
+      ],
+      "## Story: Tell signed-in devices which pilot journeys this deployment serves": [
+        "506056e181e2"
+      ],
+      "Story: Tell signed-in devices which pilot journeys this deployment serves / Availability lists member routes and configured provider verticals from the served route set": [
+        "bab1ed9d6266",
+        "e94063091ffc",
+        "bab5c7776c39"
       ],
       "## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks": [
         "6adb73657964"
@@ -4175,7 +4188,7 @@
     },
     "spec/cloud/index.md": {
       "@document": [
-        "425cec7cc8c0"
+        "3470093051c3"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -4268,6 +4281,81 @@
       "Story: Keep database connection credentials secret at the cloud gateway / Database connection URLs are secret and only leave into the database store layer": [
         "e3b0c44298fc",
         "935a8bb97499"
+      ]
+    },
+    "spec/cloud/providerAdapters.md": {
+      "@document": [
+        "a211b53e6a91"
+      ],
+      "## Domain": [
+        "e3b0c44298fc"
+      ],
+      "Domain / Provider adapter callers and counters": [
+        "c54babea2be9",
+        "98d1618ba09a"
+      ],
+      "Domain / Adapter counters never go negative and forwarded events never exceed verified webhooks": [
+        "e3b0c44298fc",
+        "1591d896fdc8",
+        "2e1b5c953bc7"
+      ],
+      "Domain / Upstream HTTP error classification separates definite 4xx rejections from uncertain outcomes": [
+        "a5a59ac37028",
+        "2fa4f2ed55c3"
+      ],
+      "## Story: Admit internal enclave provider requests and translate them to vendor sandboxes": [
+        "6fdcf994ffd5"
+      ],
+      "Story: Admit internal enclave provider requests and translate them to vendor sandboxes / Internal enclave callers drive Checkbook, Plaid, Instacart, and Uber Health adapter calls": [
+        "e3b0c44298fc",
+        "afeb93a36607",
+        "2e1b5c953bc7"
+      ],
+      "Story: Admit internal enclave provider requests and translate them to vendor sandboxes / Every vendor adapter counter is reachable through internal enclave calls": [
+        "e3b0c44298fc",
+        "ba45926eca01",
+        "2e1b5c953bc7"
+      ],
+      "## Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave": [
+        "e72982319a5c"
+      ],
+      "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave / Verified Checkbook and Uber Health webhooks admit provider event forwarding": [
+        "e3b0c44298fc",
+        "3ab92b70cf7e",
+        "2e1b5c953bc7"
+      ],
+      "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave / Adapter counters advance only on their dedicated transitions and never decrease": [
+        "e3b0c44298fc",
+        "a5cc9e445a40",
+        "2e1b5c953bc7"
+      ],
+      "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave / Verified webhook intake and enclave forwarding are reachable": [
+        "e3b0c44298fc",
+        "8c7af3262d56",
+        "2e1b5c953bc7"
+      ],
+      "## Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks": [
+        "089df8a8b1d4"
+      ],
+      "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks / Internal adapter bearer keys and enclave forwarding secret leave only into timing-safe auth and HMAC signing": [
+        "e3b0c44298fc",
+        "023d71749427"
+      ],
+      "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks / Plaid credentials, sealing key, and access tokens leave only into Plaid API requests and AES-GCM sealing": [
+        "e3b0c44298fc",
+        "ce5fbd424bae"
+      ],
+      "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks / Checkbook credentials and webhook secret leave only into Checkbook headers and webhook HMAC verification": [
+        "e3b0c44298fc",
+        "5ee46c7bf116"
+      ],
+      "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks / Instacart API keys leave only into Instacart authorization headers": [
+        "e3b0c44298fc",
+        "555ea97b017e"
+      ],
+      "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks / Uber Health OAuth credentials and tokens leave only into Uber OAuth, API bearer headers, and webhook HMAC verification": [
+        "e3b0c44298fc",
+        "8ec3e3ecdcac"
       ]
     },
     "spec/companion/index.md": {
@@ -4809,6 +4897,41 @@
         "ac3f50bf9560"
       ]
     },
+    "spec/concierge/fulfillment.md": {
+      "@document": [
+        "794868ea7685"
+      ],
+      "## Story: Dispatch an approved provider write exactly once": [
+        "c0eab4328130"
+      ],
+      "Story: Dispatch an approved provider write exactly once / An operation is admitted once for the current approval, anchored to its revision, amount and idempotency key": [
+        "c4bbf27acaa4",
+        "b88bb135c583"
+      ],
+      "Story: Dispatch an approved provider write exactly once / Dispatch sends the stable key once per attempt, and an uncertain attempt is never resent blind": [
+        "550d5892468c",
+        "b55a3e321b02",
+        "2cf3555f0ce9"
+      ],
+      "## Story: Settle uncertain and confirmed outcomes only from observed provider evidence": [
+        "c870fd92e633"
+      ],
+      "Story: Settle uncertain and confirmed outcomes only from observed provider evidence / Callbacks and polling apply the same status transitions, ignore duplicates and never regress": [
+        "ed72a95ee4cb",
+        "46046a69e11d",
+        "2cf3555f0ce9"
+      ],
+      "Story: Settle uncertain and confirmed outcomes only from observed provider evidence / An operations specialist resolves a stuck operation only with recorded evidence": [
+        "9352ccb89bc5",
+        "e9a4a80ee1fa",
+        "2cf3555f0ce9"
+      ],
+      "Story: Settle uncertain and confirmed outcomes only from observed provider evidence / Single dispatch, timeout reconciliation, callback before acknowledgment, duplicate events and manual recovery are reachable": [
+        "e3b0c44298fc",
+        "80bca694397b",
+        "2cf3555f0ce9"
+      ]
+    },
     "spec/concierge/humanDesk.md": {
       "@document": [
         "f919d41672ea"
@@ -4836,7 +4959,7 @@
     },
     "spec/concierge/index.md": {
       "@document": [
-        "b88ee57df75e"
+        "10280a7c2d9e"
       ]
     },
     "spec/concierge/medicationsAndRefills.md": {
