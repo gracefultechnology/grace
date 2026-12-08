@@ -102,15 +102,12 @@ export const CheckbookVendorListSchema = Schema.Struct({
 })
 
 export const CheckbookWebhookPayloadSchema = Schema.Struct({
-  event: Schema.optionalKey(Schema.String),
-  timestamp: Schema.optionalKey(Schema.String),
-  data: Schema.Struct({
-    id: Schema.NonEmptyString,
-    status: Schema.NonEmptyString,
-    amount: Schema.optionalKey(Schema.Finite),
-    currency: Schema.optionalKey(Schema.String),
-    created: Schema.optionalKey(Schema.String),
-  }),
+  type: Schema.Literal("CHECK"),
+  id: Schema.NonEmptyString,
+  status: Schema.NonEmptyString,
+  event_ts: Schema.NonEmptyString,
+  amount: Schema.optionalKey(Schema.Finite),
+  currency: Schema.optionalKey(Schema.String),
 })
 
 export const PlaidLinkTokenRequestSchema = Schema.Struct({

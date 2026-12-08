@@ -269,10 +269,6 @@ export function verifyAndParseCheckbookWebhook(input: {
   if (parsedHeader === undefined) {
     return { ok: false, status: 401, error: "invalid_webhook_signature" }
   }
-  const maxSkewSec = parsePositiveIntEnv(input.env.WEBHOOK_MAX_SKEW_SECONDS, 300)
-  if (/^\d{9,11}$/.test(parsedHeader.nonce) && !isFreshWebhookTimestamp(input.nowSec, Number(parsedHeader.nonce), maxSkewSec)) {
-    return { ok: false, status: 401, error: "stale_webhook_timestamp" }
-  }
   const expected = computeCheckbookWebhookHmac(
     declassifyToCheckbookWebhookVerify(secret),
     input.rawBytes,
@@ -284,25 +280,25 @@ export function verifyAndParseCheckbookWebhook(input: {
   const decoded = decodeWebhookJson(input.rawText, CheckbookWebhookPayloadSchema)
   if (!decoded.ok) return decoded
   const payload = decoded.value
-  if (payload.timestamp !== undefined) {
-    const tsMs = Date.parse(payload.timestamp)
-    if (!Number.isFinite(tsMs)) return { ok: false, status: 400, error: "invalid_webhook_timestamp" }
-    if (!isFreshWebhookTimestamp(input.nowSec, Math.floor(tsMs / 1000), maxSkewSec)) {
-      return { ok: false, status: 401, error: "stale_webhook_timestamp" }
-    }
+  const timestamp = /(?:Z|[+-]\d{2}:\d{2})$/i.test(payload.event_ts) ? payload.event_ts : `${payload.event_ts}Z`
+  const tsMs = Date.parse(timestamp)
+  if (!Number.isFinite(tsMs)) return { ok: false, status: 400, error: "invalid_webhook_timestamp" }
+  const maxSkewSec = parsePositiveIntEnv(input.env.WEBHOOK_MAX_SKEW_SECONDS, 300)
+  if (!isFreshWebhookTimestamp(input.nowSec, Math.floor(tsMs / 1000), maxSkewSec)) {
+    return { ok: false, status: 401, error: "stale_webhook_timestamp" }
   }
-  const normalizedStatus = normalizeCheckbookStatus(payload.data.status)
-  const eventType = payload.event?.trim() || "check.update"
-  const occurredAt = payload.timestamp ?? new Date(input.nowSec * 1000).toISOString()
+  const normalizedStatus = normalizeCheckbookStatus(payload.status)
+  const eventType = "check.update"
+  const occurredAt = new Date(tsMs).toISOString()
   const evidence: Record<string, string | number | boolean> = {
-    currency: payload.data.currency ?? "USD",
-    ...(payload.data.amount !== undefined ? { amountCents: Math.max(0, Math.round(payload.data.amount * 100)) } : {}),
+    ...(payload.currency !== undefined ? { currency: payload.currency } : {}),
+    ...(payload.amount !== undefined ? { amountCents: Math.max(0, Math.round(payload.amount * 100)) } : {}),
   }
   const event = Option.getOrUndefined(
     Schema.decodeUnknownOption(ForwardedProviderEventSchema)({
       provider: "Checkbook",
-      eventId: `cb_${checkbookEventIdHash(`${payload.data.id}:${eventType}:${normalizedStatus}:${parsedHeader.nonce}`)}`,
-      providerRef: payload.data.id,
+      eventId: `cb_${checkbookEventIdHash(`${payload.id}:${eventType}:${normalizedStatus}:${occurredAt}`)}`,
+      providerRef: payload.id,
       eventType,
       status: normalizedStatus,
       occurredAt,

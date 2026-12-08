@@ -699,7 +699,7 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
           targetUrl: `${adapter.url}/webhooks/checkbook`,
           checkId: "cb-dchk-1",
           status: "PAID",
-          nonce: "1600000000",
+          timestamp: "2020-09-13T12:26:40.000Z",
         }),
       )
       const badUber = try tryPromise(() =>
