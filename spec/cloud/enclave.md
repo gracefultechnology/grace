@@ -21,8 +21,11 @@ ride, grocery, bill and home-service journeys, their provider operations and
 signed provider adapter events. Pilot clients enter fictional
 records. Only approved development and sandbox services are configured.
 Health and medication records, document uploads, vault, carrier and
-protected compliance endpoints are excluded. The pilot uses the same
-sign-in and household checks as the protected enclave.
+protected compliance endpoints are excluded. Only in this mode, a tablet may
+send its active Eliza device key in the Authorization bearer header. The
+enclave checks the key with Eliza on every request and uses the same household
+membership and invitation rules as it does for a sign-in session. Cookies
+still carry only sign-in sessions, and device leases are refused in all modes.
 
 ## Domain
 
@@ -682,9 +685,14 @@ pure def lawAnonymousRoutesNeverListed(path: str, allowAnonymous: bool, syntheti
 
 ### Enclave session tokens leave only into Eliza identity bearer headers and one-way caller digests
 
+The synthetic pilot's device bearer uses this same secret boundary and
+identity endpoint. The protected enclave continues to require a sign-in
+session.
+
 ```quint
 type SecretEnclaveSessionToken = str
 
+pure def enclaveAllowsDeviceBearer(syntheticPilot: bool): bool = syntheticPilot
 pure def declassifyEnclaveSessionPresent(token: SecretEnclaveSessionToken): bool = token != ""
 pure def declassifyToEnclaveBearerHeader(token: SecretEnclaveSessionToken): str = token
 pure def declassifyToEnclaveCallerDigest(token: SecretEnclaveSessionToken): str = token
