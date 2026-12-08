@@ -426,6 +426,8 @@ describe('Reach the synthetic pilot enclave through the cloud gateway (spec/clou
       assert.deepStrictEqual((try call("POST", "/api/product/enclave/circle", signedIn, configured, JSON.stringify({ note: "x".repeat(131072) }))).status, 413)
       assert.deepStrictEqual(try call("GET", "/api/product/enclave/vault", signedIn), notServed)
       assert.deepStrictEqual(try call("GET", "/api/product/enclave/companion/pairing/invite?code=ABC", signedIn), notServed)
+      assert.deepStrictEqual(try call("POST", "/api/product/enclave/concierge/provider-events", signedIn, configured, "{}"), notServed)
+      assert.deepStrictEqual(try call("OPTIONS", "/api/product/enclave/concierge/provider-events", { origin: companion, "access-control-request-method": "POST" }), notServed)
       assert.deepStrictEqual(try call("PATCH", "/api/product/enclave/circle", signedIn, configured, "{}"), notServed)
       assert.deepStrictEqual(try call("OPTIONS", "/api/product/enclave/circle", { origin: companion, "access-control-request-method": "PATCH" }), notServed)
       assert.deepStrictEqual(try call("GET", "/api/product/enclave/health", signedIn, gatewayFixtureEnv), notServed)

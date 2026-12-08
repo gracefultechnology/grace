@@ -43,7 +43,7 @@ import {
   subscriptionPlansRoute, subscriptionPortalRoute, subscriptionRedeemRoute, userProfileRoute, validPathSegment,
   validRefreshToken, validSessionToken, validUuidParam,
 } from "../gen/cloud.effect.vibe"
-import { companionPairingInviteRoute, syntheticPilotPath } from "../gen/cloud__enclave.effect.vibe"
+import { companionPairingInviteRoute, providerEventsRoute, syntheticPilotPath } from "../gen/cloud__enclave.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { bindInferenceCache } from "./cache.egress.vibe"
 import { type Endpoint, NotThisSender, matchesEndpoint, route } from "./kinds/endpoint.vibe"
@@ -402,7 +402,9 @@ function enclaveGatewayClaim(request: Request, url: URL, env: GraceCloud, method
     configured: enclaveApiOrigin(env.ENCLAVE_API_ORIGIN) !== undefined,
     method: method.toUpperCase(),
     pilotPath: syntheticPilotPath(url.pathname),
-    anonymousLookup: url.pathname === companionPairingInviteRoute.instance.path,
+    anonymousLookup:
+      url.pathname === companionPairingInviteRoute.instance.path ||
+      url.pathname === providerEventsRoute.instance.path,
     trustedOrigin: trustedEnclaveOrigin(request, env) !== undefined,
     sessionPresent: browserSessionToken(request) !== undefined,
   }
