@@ -659,6 +659,18 @@ pure def providerAvailable(vertical: str, adapterConfigured: bool, syntheticPilo
   adapterConfigured and (not(syntheticPilot) or syntheticPilotPath(verticalRoutePath(vertical)))
 ```
 
+### Protected enclave requests require direct ingress
+
+Except for the liveness probe, the protected enclave refuses requests marked
+with Cloudflare proxy headers. The synthetic pilot accepts staging gateway
+requests bearing those headers and applies its ordinary origin, route,
+identity, and household checks.
+
+```quint
+pure def enclaveDeniesCloudflareProxy(syntheticPilot: bool, cloudflareHeaders: bool): bool =
+  not(syntheticPilot) and cloudflareHeaders
+```
+
 ## Story: Tell signed-in devices which pilot journeys this deployment serves
 
 > As Margaret's tablet or Susan's Companion, I want the enclave's signed-in

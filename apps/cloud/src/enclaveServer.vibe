@@ -8,6 +8,7 @@ import {
   companionPairingInviteRoute,
   declassifyEnclaveSessionPresent,
   enclaveAllowsDeviceBearer,
+  enclaveDeniesCloudflareProxy,
   livenessHealthRoute,
   providerEventsRoute,
   syntheticPilotPath,
@@ -206,7 +207,7 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
     }
   }
 
-  if (request.headers.has("cf-ray") || request.headers.has("cf-connecting-ip")) {
+  if (enclaveDeniesCloudflareProxy(syntheticPilot, request.headers.has("cf-ray") || request.headers.has("cf-connecting-ip"))) {
     return responseJson(403, { error: "orange_cloud_proxy_forbidden", zone: "zone-1-hipaa-phi-enclave" }, requestId)
   }
 
