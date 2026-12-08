@@ -60,6 +60,8 @@ export const LegacyInviteLookupSchema = Schema.Struct({
   inviteId: Schema.optionalKey(Schema.String),
   householdId: Schema.optionalKey(Schema.String),
   inviteToken: Schema.optionalKey(Schema.String),
+  memberId: Schema.optionalKey(Schema.String),
+  role: Schema.optionalKey(Schema.String),
 });
 
 export const LiveKitConnectionSchema = Schema.Struct({
@@ -95,4 +97,24 @@ export const EnclaveDocumentRowSchema = Schema.Struct({
 export const EnclaveDocumentsGetSchema = Schema.Struct({
   householdId: Schema.String,
   documents: Schema.Array(EnclaveDocumentRowSchema),
+});
+
+export const EnclaveAvailabilitySchema = Schema.Struct({
+  routes: Schema.Array(Schema.String),
+  providers: Schema.Array(Schema.String),
+});
+
+export const EnclaveHealthResponseSchema = Schema.Struct({
+  status: Schema.optionalKey(Schema.String),
+  zoneMode: Schema.optionalKey(Schema.String),
+  householdId: Schema.optionalKey(Schema.String),
+  memberId: Schema.optionalKey(Schema.String),
+  actorRole: Schema.optionalKey(Schema.String),
+  availability: Schema.optionalKey(EnclaveAvailabilitySchema),
+});
+
+export const EnclaveErrorBodySchema = Schema.Struct({
+  error: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(Schema.String),
 });

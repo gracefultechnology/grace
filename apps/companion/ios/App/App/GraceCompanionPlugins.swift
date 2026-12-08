@@ -138,6 +138,9 @@ public class GraceVaultPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "verifyDeviceAttestation", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authenticateBiometric", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sealSecretPayload", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "storeSession", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "loadSession", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deriveArgon2Key", returnType: CAPPluginReturnPromise),
     ]
 
@@ -197,6 +200,57 @@ public class GraceVaultPlugin: CAPPlugin, CAPBridgedPlugin {
             "sealedRef": sealedRef,
             "epoch": epoch,
         ])
+    }
+
+    @objc func storeSession(_ call: CAPPluginCall) {
+        guard let sessionJson = call.getString("sessionJson"), !sessionJson.isEmpty else {
+            call.reject("sessionJson is required")
+            return
+        }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "technology.graceful.companion.session",
+            kSecAttrAccount as String: "companion_session_v2",
+        ]
+        SecItemDelete(query as CFDictionary)
+        var addQuery = query
+        addQuery[kSecValueData as String] = Data(sessionJson.utf8)
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let status = SecItemAdd(addQuery as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            call.reject("Keychain session store failed with status \(status)")
+            return
+        }
+        call.resolve(["stored": true])
+    }
+
+    @objc func loadSession(_ call: CAPPluginCall) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "technology.graceful.companion.session",
+            kSecAttrAccount as String: "companion_session_v2",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess,
+              let data = item as? Data,
+              let sessionJson = String(data: data, encoding: .utf8) else {
+            call.resolve(["sessionJson": NSNull()])
+            return
+        }
+        call.resolve(["sessionJson": sessionJson])
+    }
+
+    @objc func clearSession(_ call: CAPPluginCall) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "technology.graceful.companion.session",
+            kSecAttrAccount as String: "companion_session_v2",
+        ]
+        SecItemDelete(query as CFDictionary)
+        call.resolve(["cleared": true])
     }
 
     @objc func deriveArgon2Key(_ call: CAPPluginCall) {

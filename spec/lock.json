@@ -4083,7 +4083,7 @@
     },
     "spec/cloud/enclave.md": {
       "@document": [
-        "4b500bbcdc32"
+        "d9adb99637b4"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -4137,7 +4137,7 @@
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Companion sync enclave routes": [
         "e3b0c44298fc",
-        "b0a261dc68d4",
+        "e1a2a321866a",
         "b3f4daa0f006"
       ],
       "## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks": [
@@ -4168,7 +4168,7 @@
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "a2903df8d789",
+        "6b6c1e05440a",
         "d6980b018e3e"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
@@ -4210,7 +4210,7 @@
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve health, asset links, callbacks, approval pages, auth metadata, user profile, billing, file scopes, speech WebSockets, Google reads, and provider reads": [
         "e3b0c44298fc",
-        "44e40ff1494f",
+        "c982dc35a895",
         "e5a159acca1d"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [
@@ -4274,12 +4274,12 @@
         "92733d120b5a"
       ],
       "Story: Keep companion navigation, naming and semantic tokens consistent / Enclave session tokens stay secret behind the Companion's egress sink": [
-        "d8e244765032",
-        "ce1c0ed916ee"
+        "9faf8c247e41",
+        "c89863a20067"
       ],
       "Story: Keep companion navigation, naming and semantic tokens consistent / Calling, photo and notification permission bridge calls are declared as checked NativeCall instances": [
         "fe5b07c52e2a",
-        "df028604173b",
+        "4a0bb4606da1",
         "0d3db2cb4489"
       ],
       "## Story: Join Margaret's circle": [
@@ -4343,6 +4343,17 @@
       "Story: Send photos, stations and shows to Margaret / A clip is at most three minutes, at most six stations are kept, and \"Sent\" shows only on the tablet's report": [
         "37ad8ca009a8",
         "cbacdf2bb6ba"
+      ],
+      "## Story: Sign Companion in before accepting a household invite and expose only ready pilot features": [
+        "9e0b04124b41"
+      ],
+      "Story: Sign Companion in before accepting a household invite and expose only ready pilot features / Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions": [
+        "1b5d5e49e489",
+        "5f4d00fffb52"
+      ],
+      "Story: Sign Companion in before accepting a household invite and expose only ready pilot features / Feature availability derives from allowed deployment routes and provider readiness": [
+        "d0b29b6538c0",
+        "4b340e3dd442"
       ]
     },
     "spec/companion/notifications.md": {
