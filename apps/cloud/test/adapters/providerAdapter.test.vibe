@@ -10,6 +10,14 @@ module node {
   import path from "node:path"
   import { pathToFileURL } from "node:url"
 
+  export async function vendorRequest(input: RequestInfo | URL, init?: RequestInit): Promise<Request> {
+    return new globalThis.Request(input, init)
+  }
+
+  export async function vendorJson(payload: unknown, init?: ResponseInit): Promise<Response> {
+    return globalThis.Response.json(payload, init)
+  }
+
   export interface RunningVendorEmulator {
     readonly origin: string
     readonly faults: {
@@ -209,6 +217,8 @@ import {
   httpJson,
   startLoopbackEnclaveReceiver,
   startVendorEmulators,
+  vendorJson,
+  vendorRequest,
   type AdapterEmulatorsHandle,
   type LoopbackEnclaveReceiver,
 } from node
@@ -250,30 +260,30 @@ describe("MealMe synthetic grocery pilot", () => {
     expiresAt: "2027-01-01T00:00:00.000Z",
   }
 
-  const fetchImpl: typeof fetch = (input, init) => {
-    const request = new globalThis.Request(input, init)
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const request = await vendorRequest(input, init)
     calls.push(request)
     const { pathname } = new URL(request.url)
     if (pathname === "/api/v2/restaurants/search") {
-      return Promise.resolve(globalThis.Response.json({ data: { restaurants: [
+      return vendorJson({ data: { restaurants: [
         { id: "473489", name: "Village Farm & Grocery", address: "New York, NY", menuUrl: "https://example.com/menu" },
-      ] } }))
+      ] } })
     }
     if (pathname === "/api/v2/restaurants/473489/menu") {
       const unavailable = Array.from({ length: 81 }, (_, id) => ({
         id: `unavailable-${String(id)}`, name: "Unavailable", priceCents: 150, available: false,
       }))
-      return Promise.resolve(globalThis.Response.json({ data: { items: [
+      return vendorJson({ data: { items: [
         ...unavailable,
         { id: "choice-required", name: "Build your own", priceCents: 699, groups: [{ min: 1 }] },
         { id: "price-unavailable", name: "Price unavailable", priceCents: 0 },
         { id: "363391899416", name: "Milk", priceCents: 599, available: true, imageUrl: "https://example.com/milk" },
-      ] } }))
+      ] } })
     }
     if (pathname === "/api/v2/orders/quote") {
-      return Promise.resolve(globalThis.Response.json({ data: { realOrder: true, quoteId: "hidden-quote", quote } }))
+      return vendorJson({ data: { realOrder: true, quoteId: "hidden-quote", quote } })
     }
-    return Promise.resolve(globalThis.Response.json({ error: mealMeKey }, { status: 404 }))
+    return vendorJson({ error: mealMeKey }, { status: 404 })
   }
 
   beforeAll(async () => {
