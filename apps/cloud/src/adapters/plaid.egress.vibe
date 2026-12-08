@@ -1,0 +1,263 @@
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"
+import {
+  Schemas,
+  declassifyPlaidAccessTokenPresent,
+  declassifyPlaidClientIdPresent,
+  declassifyPlaidSecretPresent,
+  declassifyPlaidTokenKeyPresent,
+  declassifyToPlaidAccessTokenBody,
+  declassifyToPlaidClientIdHeader,
+  declassifyToPlaidSecretHeader,
+  declassifyToPlaidTokenCipher,
+  type SecretPlaidAccessToken,
+  type SecretPlaidClientId,
+  type SecretPlaidSecret,
+  type SecretPlaidTokenKey,
+} from "../../gen/cloud__providerAdapters.effect.vibe"
+import { callVendorAndMap, resolveVendorUrl, type AdapterResult } from "./http.ts"
+import {
+  PLAID_SANDBOX_HOST,
+  PlaidItemExchangeResponseSchema,
+  PlaidLinkTokenResponseSchema,
+  PlaidTransactionsSyncResponseSchema,
+  PlaidVendorExchangeSchema,
+  PlaidVendorLinkTokenSchema,
+  PlaidVendorSyncSchema,
+  parsePositiveIntEnv,
+  type ProviderAdapterEnv,
+} from "./schemas.ts"
+
+module node {
+  import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
+
+  const PLAID_ITEM_REF_PREFIX = "plaid_ref_v1"
+  const PLAID_ITEM_AAD = "grace-plaid-item-v1"
+
+  function deriveAesKey(keyMaterial: string): Buffer {
+    return createHash("sha256").update(keyMaterial, "utf8").digest()
+  }
+
+  /** @throws {never} */
+  export function sealPlaidAccessTokenAesGcm(keyMaterial: string, accessToken: string, itemId: string): string {
+    const key = deriveAesKey(keyMaterial)
+    const iv = randomBytes(12)
+    const cipher = createCipheriv("aes-256-gcm", key, iv)
+    cipher.setAAD(Buffer.from(PLAID_ITEM_AAD, "utf8"))
+    const plaintext = JSON.stringify({ accessToken, itemId })
+    const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()])
+    const tag = cipher.getAuthTag()
+    return `${PLAID_ITEM_REF_PREFIX}.${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`
+  }
+
+  /** @throws {never} */
+  export function unsealPlaidAccessTokenAesGcm(keyMaterial: string, itemRef: string): string | undefined {
+    const parts = itemRef.split(".")
+    if (parts.length !== 4 || parts[0] !== PLAID_ITEM_REF_PREFIX) return undefined
+    try {
+      const iv = Buffer.from(parts[1] ?? "", "base64url")
+      const tag = Buffer.from(parts[2] ?? "", "base64url")
+      const ciphertext = Buffer.from(parts[3] ?? "", "base64url")
+      if (iv.byteLength !== 12 || tag.byteLength !== 16 || ciphertext.byteLength === 0) return undefined
+      const key = deriveAesKey(keyMaterial)
+      const decipher = createDecipheriv("aes-256-gcm", key, iv)
+      decipher.setAAD(Buffer.from(PLAID_ITEM_AAD, "utf8"))
+      decipher.setAuthTag(tag)
+      const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
+      const parsed = JSON.parse(plaintext) as Readonly<Record<string, unknown>>
+      return typeof parsed.accessToken === "string" && parsed.accessToken.length > 0
+        ? parsed.accessToken
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** @throws {never} */
+  export function serializePlaidSyncBody(accessToken: string, cursor: string | undefined): string {
+    return JSON.stringify({
+      access_token: accessToken,
+      ...(cursor === undefined ? {} : { cursor }),
+    })
+  }
+}
+
+import { sealPlaidAccessTokenAesGcm, serializePlaidSyncBody, unsealPlaidAccessTokenAesGcm } from node
+
+function sealPlaidConfig(env: ProviderAdapterEnv): {
+  readonly clientId: SecretPlaidClientId
+  readonly secret: SecretPlaidSecret
+  readonly tokenKey: SecretPlaidTokenKey
+} | undefined {
+  const cidRaw = env.PLAID_CLIENT_ID?.trim() ?? ""
+  const secRaw = env.PLAID_SECRET?.trim() ?? ""
+  const keyRaw = env.PLAID_TOKEN_KEY?.trim() ?? ""
+  if (cidRaw.length === 0 || secRaw.length === 0 || keyRaw.length === 0) return undefined
+  const clientId = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretPlaidClientId)(cidRaw))
+  const secret = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretPlaidSecret)(secRaw))
+  const tokenKey = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretPlaidTokenKey)(keyRaw))
+  if (
+    clientId === undefined ||
+    secret === undefined ||
+    tokenKey === undefined ||
+    !declassifyPlaidClientIdPresent(clientId) ||
+    !declassifyPlaidSecretPresent(secret) ||
+    !declassifyPlaidTokenKeyPresent(tokenKey)
+  ) {
+    return undefined
+  }
+  return { clientId, secret, tokenKey }
+}
+
+export function isPlaidConfigured(env: ProviderAdapterEnv): boolean {
+  return sealPlaidConfig(env) !== undefined
+}
+
+function callPlaidApi<T>(input: {
+  readonly env: ProviderAdapterEnv
+  readonly endpointPath: string
+  readonly body: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+  readonly mapBody: (body: unknown, tokenKey: SecretPlaidTokenKey) => T | undefined
+}): Promise<AdapterResult<T>> {
+  const cfg = sealPlaidConfig(input.env)
+  const url = resolveVendorUrl(input.env.PLAID_BASE_URL, PLAID_SANDBOX_HOST, input.endpointPath)
+  if (cfg === undefined || url === undefined) {
+    return Promise.resolve({ ok: false, status: 503, error: "plaid_unconfigured", retryable: true })
+  }
+  return callVendorAndMap({
+    url,
+    method: "POST",
+    headers: {
+      "PLAID-CLIENT-ID": declassifyToPlaidClientIdHeader(cfg.clientId),
+      "PLAID-SECRET": declassifyToPlaidSecretHeader(cfg.secret),
+      "content-type": "application/json",
+      "x-grace-correlation-id": input.correlationId,
+    },
+    body: input.body,
+    timeoutMs: parsePositiveIntEnv(input.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
+    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    invalidError: "plaid_invalid_response",
+    mapBody: (body) => input.mapBody(body, cfg.tokenKey),
+  })
+}
+
+export function createPlaidLinkToken(input: {
+  readonly env: ProviderAdapterEnv
+  readonly householdRef: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<{ readonly linkToken: string; readonly expiration: string }>> {
+  return callPlaidApi({
+    env: input.env,
+    endpointPath: "/link/token/create",
+    body: JSON.stringify({
+      client_name: "Grace",
+      language: "en",
+      country_codes: ["US"],
+      products: ["transactions"],
+      user: { client_user_id: input.householdRef },
+    }),
+    correlationId: input.correlationId,
+    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    mapBody: (body) => {
+      const vendor = Option.getOrUndefined(Schema.decodeUnknownOption(PlaidVendorLinkTokenSchema)(body))
+      if (vendor === undefined) return undefined
+      return Option.getOrUndefined(
+        Schema.decodeUnknownOption(PlaidLinkTokenResponseSchema)({
+          linkToken: vendor.link_token,
+          expiration: vendor.expiration,
+        }),
+      )
+    },
+  })
+}
+
+export function exchangePlaidPublicToken(input: {
+  readonly env: ProviderAdapterEnv
+  readonly publicToken: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<{ readonly itemRef: string }>> {
+  return callPlaidApi({
+    env: input.env,
+    endpointPath: "/item/public_token/exchange",
+    body: JSON.stringify({ public_token: input.publicToken }),
+    correlationId: input.correlationId,
+    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    mapBody: (body, tokenKey) => {
+      const vendor = Option.getOrUndefined(Schema.decodeUnknownOption(PlaidVendorExchangeSchema)(body))
+      if (vendor === undefined) return undefined
+      const accessToken = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretPlaidAccessToken)(vendor.access_token))
+      if (accessToken === undefined || !declassifyPlaidAccessTokenPresent(accessToken)) return undefined
+      const itemRef = sealPlaidAccessTokenAesGcm(
+        declassifyToPlaidTokenCipher(tokenKey),
+        declassifyToPlaidAccessTokenBody(accessToken),
+        vendor.item_id,
+      )
+      return Option.getOrUndefined(Schema.decodeUnknownOption(PlaidItemExchangeResponseSchema)({ itemRef }))
+    },
+  })
+}
+
+function normalizePlaidTx(tx: typeof PlaidVendorSyncSchema.Type["added"][number]) {
+  const merchantName =
+    tx.merchant_name !== null && tx.merchant_name !== undefined && tx.merchant_name.trim().length > 0
+      ? tx.merchant_name.trim()
+      : tx.name !== undefined && tx.name.trim().length > 0
+        ? tx.name.trim()
+        : undefined
+  return {
+    transactionRef: tx.transaction_id,
+    amountCents: Math.round(tx.amount * 100),
+    date: tx.date,
+    ...(merchantName === undefined ? {} : { merchantName }),
+    pending: tx.pending,
+  }
+}
+
+export function syncPlaidTransactions(input: {
+  readonly env: ProviderAdapterEnv
+  readonly itemRef: string
+  readonly cursor?: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<typeof PlaidTransactionsSyncResponseSchema.Type>> {
+  const cfg = sealPlaidConfig(input.env)
+  if (cfg === undefined) {
+    return Promise.resolve({ ok: false, status: 503, error: "plaid_unconfigured", retryable: true })
+  }
+  const rawAccessToken = unsealPlaidAccessTokenAesGcm(
+    declassifyToPlaidTokenCipher(cfg.tokenKey),
+    input.itemRef,
+  )
+  if (rawAccessToken === undefined) {
+    return Promise.resolve({ ok: false, status: 400, error: "invalid_item_ref", retryable: false })
+  }
+  const sealedAccessToken: SecretPlaidAccessToken | undefined = Option.getOrUndefined(
+    Schema.decodeUnknownOption(Schemas.SecretPlaidAccessToken)(rawAccessToken),
+  )
+  if (sealedAccessToken === undefined || !declassifyPlaidAccessTokenPresent(sealedAccessToken)) {
+    return Promise.resolve({ ok: false, status: 400, error: "invalid_item_ref", retryable: false })
+  }
+  return callPlaidApi({
+    env: input.env,
+    endpointPath: "/transactions/sync",
+    body: serializePlaidSyncBody(declassifyToPlaidAccessTokenBody(sealedAccessToken), input.cursor),
+    correlationId: input.correlationId,
+    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    mapBody: (body) => {
+      const vendor = Option.getOrUndefined(Schema.decodeUnknownOption(PlaidVendorSyncSchema)(body))
+      if (vendor === undefined) return undefined
+      return Option.getOrUndefined(
+        Schema.decodeUnknownOption(PlaidTransactionsSyncResponseSchema)({
+          added: vendor.added.map(normalizePlaidTx),
+          modified: vendor.modified.map(normalizePlaidTx),
+          removed: vendor.removed.map((entry) => entry.transaction_id),
+          nextCursor: vendor.next_cursor,
+          hasMore: vendor.has_more,
+        }),
+      )
+    },
+  })
+}

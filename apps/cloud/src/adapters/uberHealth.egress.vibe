@@ -1,0 +1,391 @@
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"
+import { timingSafeEqualStrings } from "@repo/shared"
+import {
+  Schemas,
+  declassifyToUberHealthBearerHeader,
+  declassifyToUberHealthClientIdForm,
+  declassifyToUberHealthClientSecretForm,
+  declassifyToUberHealthWebhookVerify,
+  declassifyUberHealthClientIdPresent,
+  declassifyUberHealthClientSecretPresent,
+  declassifyUberHealthOAuthTokenPresent,
+  isFreshWebhookTimestamp,
+  type SecretUberHealthClientId,
+  type SecretUberHealthClientSecret,
+  type SecretUberHealthOAuthToken,
+} from "../../gen/cloud__providerAdapters.effect.vibe"
+import { callVendorAndMap, decodeWebhookJson, resolveVendorUrl, type AdapterResult } from "./http.ts"
+import {
+  UBER_AUTH_HOST,
+  UBER_HEALTH_SANDBOX_HOST,
+  ForwardedProviderEventSchema,
+  UberQuoteResponseSchema,
+  UberTripCancelResponseSchema,
+  UberTripCreateResponseSchema,
+  UberTripSummarySchema,
+  UberTripsListResponseSchema,
+  UberVendorEstimatesResponseSchema,
+  UberVendorOAuthResponseSchema,
+  UberVendorTripSchema,
+  UberVendorTripsListSchema,
+  UberWebhookPayloadSchema,
+  normalizeUberStatus,
+  parsePositiveIntEnv,
+  type ForwardedProviderEvent,
+  type ProviderAdapterEnv,
+  type UberQuoteRequest,
+  type UberTripCreateRequest,
+  type UberTripSummary,
+} from "./schemas.ts"
+
+module node {
+  import { createHmac } from "node:crypto"
+
+  /** @throws {never} */
+  export function computeUberWebhookHmac(secret: string, rawBytes: Uint8Array): string {
+    return createHmac("sha256", secret).update(Buffer.from(rawBytes)).digest("hex")
+  }
+
+  /** @throws {never} */
+  export function encodeUberOAuthForm(clientId: string, clientSecret: string): string {
+    const params = new URLSearchParams()
+    params.set("grant_type", "client_credentials")
+    params.set("scope", "health.sandbox")
+    params.set("client_id", clientId)
+    params.set("client_secret", clientSecret)
+    return params.toString()
+  }
+}
+
+import { computeUberWebhookHmac, encodeUberOAuthForm } from node
+
+interface UberTokenCacheEntry {
+  readonly token: SecretUberHealthOAuthToken
+  readonly expiresAtMs: number
+}
+
+export class UberOAuthTokenCache {
+  #cached: UberTokenCacheEntry | undefined = undefined
+
+  get(nowMs: number): SecretUberHealthOAuthToken | undefined {
+    if (this.#cached === undefined || nowMs >= this.#cached.expiresAtMs) return undefined
+    return this.#cached.token
+  }
+
+  set(token: SecretUberHealthOAuthToken, expiresAtMs: number): void {
+    this.#cached = { token, expiresAtMs }
+  }
+}
+
+function sealUberCredentials(env: ProviderAdapterEnv): {
+  readonly clientId: SecretUberHealthClientId
+  readonly clientSecret: SecretUberHealthClientSecret
+} | undefined {
+  const cidRaw = env.UBER_HEALTH_CLIENT_ID?.trim() ?? ""
+  const secRaw = env.UBER_HEALTH_CLIENT_SECRET?.trim() ?? ""
+  if (cidRaw.length === 0 || secRaw.length === 0) return undefined
+  const clientId = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretUberHealthClientId)(cidRaw))
+  const clientSecret = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretUberHealthClientSecret)(secRaw))
+  if (
+    clientId === undefined ||
+    clientSecret === undefined ||
+    !declassifyUberHealthClientIdPresent(clientId) ||
+    !declassifyUberHealthClientSecretPresent(clientSecret)
+  ) {
+    return undefined
+  }
+  return { clientId, clientSecret }
+}
+
+export function isUberHealthConfigured(env: ProviderAdapterEnv): boolean {
+  return sealUberCredentials(env) !== undefined
+}
+
+async function acquireUberOAuthToken(input: {
+  readonly env: ProviderAdapterEnv
+  readonly cache: UberOAuthTokenCache
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+  readonly nowMs: number
+}): Promise<AdapterResult<SecretUberHealthOAuthToken>> {
+  const cached = input.cache.get(input.nowMs)
+  if (cached !== undefined) return { ok: true, status: 200, data: cached }
+  const creds = sealUberCredentials(input.env)
+  const tokenUrl = resolveVendorUrl(input.env.UBER_AUTH_URL, UBER_AUTH_HOST, "/oauth/v2/token")
+  if (creds === undefined || tokenUrl === undefined) {
+    return { ok: false, status: 503, error: "uber_health_unconfigured", retryable: true }
+  }
+  const formBody = encodeUberOAuthForm(
+    declassifyToUberHealthClientIdForm(creds.clientId),
+    declassifyToUberHealthClientSecretForm(creds.clientSecret),
+  )
+  return callVendorAndMap({
+    url: tokenUrl,
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      accept: "application/json",
+      "x-grace-correlation-id": input.correlationId,
+    },
+    body: formBody,
+    timeoutMs: parsePositiveIntEnv(input.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
+    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    invalidError: "uber_oauth_invalid_response",
+    mapBody: (body) => {
+      const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(UberVendorOAuthResponseSchema)(body))
+      if (parsed === undefined) return undefined
+      const sealed = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretUberHealthOAuthToken)(parsed.access_token))
+      if (sealed === undefined || !declassifyUberHealthOAuthTokenPresent(sealed)) return undefined
+      input.cache.set(sealed, input.nowMs + Math.max(30, parsed.expires_in - 60) * 1000)
+      return sealed
+    },
+  })
+}
+
+export interface UberCallContext {
+  readonly env: ProviderAdapterEnv
+  readonly cache: UberOAuthTokenCache
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+  readonly nowMs: number
+}
+
+async function callUberHealthApi<T>(
+  ctx: UberCallContext,
+  req: {
+    readonly method: "GET" | "POST" | "DELETE"
+    readonly endpointPath: string
+    readonly body?: string
+    readonly idempotencyKey?: string
+    readonly invalidError: string
+    readonly mapBody: (body: unknown) => T | undefined
+  },
+): Promise<AdapterResult<T>> {
+  const tokenResult = await acquireUberOAuthToken(ctx)
+  if (!tokenResult.ok) return tokenResult
+  const url = resolveVendorUrl(ctx.env.UBER_HEALTH_BASE_URL, UBER_HEALTH_SANDBOX_HOST, req.endpointPath)
+  if (url === undefined) {
+    return { ok: false, status: 503, error: "uber_health_unconfigured", retryable: true }
+  }
+  const extraHeaders: Record<string, string> = { accept: "application/json", "x-grace-correlation-id": ctx.correlationId }
+  if (req.body !== undefined) extraHeaders["content-type"] = "application/json"
+  if (req.idempotencyKey !== undefined) {
+    extraHeaders["Idempotency-Key"] = req.idempotencyKey
+    extraHeaders["x-uber-idempotency-key"] = req.idempotencyKey
+  }
+  return callVendorAndMap({
+    url,
+    method: req.method,
+    headers: {
+      ...extraHeaders,
+      authorization: `Bearer ${declassifyToUberHealthBearerHeader(tokenResult.data)}`,
+    },
+    ...(req.body === undefined ? {} : { body: req.body }),
+    timeoutMs: parsePositiveIntEnv(ctx.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
+    ...(ctx.fetchImpl === undefined ? {} : { fetchImpl: ctx.fetchImpl }),
+    invalidError: req.invalidError,
+    mapBody: req.mapBody,
+  })
+}
+
+function decodeUberTripSummary(raw: unknown): UberTripSummary | undefined {
+  const vendor = Option.getOrUndefined(Schema.decodeUnknownOption(UberVendorTripSchema)(raw))
+  if (vendor === undefined) return undefined
+  const driver =
+    vendor.driver !== undefined && vendor.vehicle !== undefined
+      ? {
+          firstName: vendor.driver.first_name,
+          carModel: `${vendor.vehicle.make} ${vendor.vehicle.model}`.trim(),
+          plate: vendor.vehicle.license_plate,
+        }
+      : undefined
+  return Option.getOrUndefined(
+    Schema.decodeUnknownOption(UberTripSummarySchema)({
+      tripRef: vendor.request_id,
+      status: normalizeUberStatus(vendor.status),
+      ...(driver === undefined ? {} : { driver }),
+      ...(vendor.eta === undefined ? {} : { etaMin: vendor.eta }),
+      ...(vendor.fare_cents === undefined ? {} : { fareCents: vendor.fare_cents }),
+    }),
+  )
+}
+
+export function requestUberQuote(
+  ctx: UberCallContext,
+  request: UberQuoteRequest,
+): Promise<AdapterResult<typeof UberQuoteResponseSchema.Type>> {
+  const pickupTimeMs =
+    typeof request.pickupAt === "number"
+      ? request.pickupAt
+      : typeof request.pickupAt === "string"
+        ? Date.parse(request.pickupAt)
+        : undefined
+  return callUberHealthApi(ctx, {
+    method: "POST",
+    endpointPath: "/v1/health/trips/estimates",
+    body: JSON.stringify({
+      pickup: request.pickup,
+      dropoff: request.dropoff,
+      ...(pickupTimeMs !== undefined && Number.isFinite(pickupTimeMs)
+        ? { scheduling: { pickup_time: Math.trunc(pickupTimeMs) } }
+        : {}),
+    }),
+    invalidError: "uber_invalid_estimate_response",
+    mapBody: (body) => {
+      const vendor = Option.getOrUndefined(Schema.decodeUnknownOption(UberVendorEstimatesResponseSchema)(body))
+      const first = vendor?.trip_estimates[0]
+      if (first === undefined) return undefined
+      const fareCents = Math.max(0, Math.round(first.fare_value * 100))
+      const fareMaxCents = Math.max(fareCents, Math.round((first.fare_high ?? first.fare_value) * 100))
+      return Option.getOrUndefined(
+        Schema.decodeUnknownOption(UberQuoteResponseSchema)({
+          quoteRef: first.fare_id,
+          fareCents,
+          fareMaxCents,
+          pickupEtaMin: first.pickup_estimate,
+          expiresAt: first.expires_at,
+        }),
+      )
+    },
+  })
+}
+
+export function createUberTrip(
+  ctx: UberCallContext,
+  request: UberTripCreateRequest,
+  idempotencyKey?: string,
+): Promise<AdapterResult<typeof UberTripCreateResponseSchema.Type>> {
+  return callUberHealthApi(ctx, {
+    method: "POST",
+    endpointPath: "/v1/health/trips",
+    body: JSON.stringify({
+      fare_id: request.quoteRef,
+      pickup: request.pickup,
+      dropoff: request.dropoff,
+      note_for_driver: request.driverNote,
+      guest: { first_name: request.rider.firstName, phone_number: request.rider.phone },
+    }),
+    ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+    invalidError: "uber_invalid_trip_response",
+    mapBody: (body) => {
+      const summary = decodeUberTripSummary(body)
+      return summary === undefined
+        ? undefined
+        : Option.getOrUndefined(
+            Schema.decodeUnknownOption(UberTripCreateResponseSchema)({
+              tripRef: summary.tripRef,
+              status: summary.status,
+            }),
+          )
+    },
+  })
+}
+
+export function getUberTrip(ctx: UberCallContext, tripRef: string): Promise<AdapterResult<UberTripSummary>> {
+  return callUberHealthApi(ctx, {
+    method: "GET",
+    endpointPath: `/v1/health/trips/${encodeURIComponent(tripRef)}`,
+    invalidError: "uber_invalid_trip_response",
+    mapBody: decodeUberTripSummary,
+  })
+}
+
+export function listUberTripsByIdempotencyKey(
+  ctx: UberCallContext,
+  idempotencyKey?: string,
+): Promise<AdapterResult<typeof UberTripsListResponseSchema.Type>> {
+  const endpointPath =
+    idempotencyKey !== undefined && idempotencyKey.length > 0
+      ? `/v1/health/trips?idempotency_key=${encodeURIComponent(idempotencyKey)}`
+      : "/v1/health/trips"
+  return callUberHealthApi(ctx, {
+    method: "GET",
+    endpointPath,
+    invalidError: "uber_invalid_trip_response",
+    mapBody: (body) => {
+      const vendorList = Option.getOrUndefined(Schema.decodeUnknownOption(UberVendorTripsListSchema)(body))
+      if (vendorList === undefined) return undefined
+      const trips: UberTripSummary[] = []
+      for (const item of vendorList.trips) {
+        if (idempotencyKey !== undefined && idempotencyKey.length > 0 && item.idempotency_key !== idempotencyKey) {
+          continue
+        }
+        const summary = decodeUberTripSummary(item)
+        if (summary !== undefined) trips.push(summary)
+      }
+      return Option.getOrUndefined(Schema.decodeUnknownOption(UberTripsListResponseSchema)({ trips }))
+    },
+  })
+}
+
+export function cancelUberTrip(
+  ctx: UberCallContext,
+  tripRef: string,
+): Promise<AdapterResult<typeof UberTripCancelResponseSchema.Type>> {
+  return callUberHealthApi(ctx, {
+    method: "DELETE",
+    endpointPath: `/v1/health/trips/${encodeURIComponent(tripRef)}`,
+    invalidError: "uber_invalid_trip_response",
+    mapBody: (body) => {
+      const vendor = Option.getOrUndefined(Schema.decodeUnknownOption(UberVendorTripSchema)(body))
+      return Option.getOrUndefined(
+        Schema.decodeUnknownOption(UberTripCancelResponseSchema)({
+          tripRef,
+          status: "cancelled",
+          ...(vendor?.cancellation_fee_cents === undefined ? {} : { feeCents: vendor.cancellation_fee_cents }),
+        }),
+      )
+    },
+  })
+}
+
+export type UberWebhookVerifyResult =
+  | { readonly ok: true; readonly event: ForwardedProviderEvent }
+  | { readonly ok: false; readonly status: number; readonly error: string }
+
+export function verifyAndParseUberHealthWebhook(input: {
+  readonly env: ProviderAdapterEnv
+  readonly signatureHeader: string | null
+  readonly rawBytes: Uint8Array
+  readonly rawText: string
+  readonly nowSec: number
+}): UberWebhookVerifyResult {
+  const creds = sealUberCredentials(input.env)
+  if (creds === undefined) {
+    return { ok: false, status: 503, error: "uber_webhook_unconfigured" }
+  }
+  const presented = input.signatureHeader?.trim().toLowerCase() ?? ""
+  if (!/^[0-9a-f]{64}$/.test(presented)) {
+    return { ok: false, status: 401, error: "invalid_webhook_signature" }
+  }
+  const expected = computeUberWebhookHmac(
+    declassifyToUberHealthWebhookVerify(creds.clientSecret),
+    input.rawBytes,
+  )
+  if (!timingSafeEqualStrings(expected, presented)) {
+    return { ok: false, status: 401, error: "invalid_webhook_signature" }
+  }
+  const decoded = decodeWebhookJson(input.rawText, UberWebhookPayloadSchema)
+  if (!decoded.ok) return decoded
+  const payload = decoded.value
+  const maxSkewSec = parsePositiveIntEnv(input.env.WEBHOOK_MAX_SKEW_SECONDS, 300)
+  if (!isFreshWebhookTimestamp(input.nowSec, payload.event_time, maxSkewSec)) {
+    return { ok: false, status: 401, error: "stale_webhook_timestamp" }
+  }
+  const event = Option.getOrUndefined(
+    Schema.decodeUnknownOption(ForwardedProviderEventSchema)({
+      provider: "UberHealth",
+      eventId: payload.event_id,
+      providerRef: payload.meta.resource_id,
+      eventType: payload.event_type,
+      status: normalizeUberStatus(payload.meta.status),
+      occurredAt: new Date(payload.event_time * 1000).toISOString(),
+      evidence: {
+        resourceHrefPresent: payload.resource_href !== undefined,
+      },
+    }),
+  )
+  return event === undefined
+    ? { ok: false, status: 500, error: "event_normalization_failed" }
+    : { ok: true, event }
+}

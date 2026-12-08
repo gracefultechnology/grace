@@ -1,0 +1,7 @@
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"
+import { authenticated, type Sender } from "../../gen/_machine.ts"
+import type { AdapterCaller } from "../../gen/cloud__providerAdapters.effect.vibe"
+
+export function adapterCalledBy<const By extends AdapterCaller>(caller: By): Sender<By> {
+  return authenticated(caller)
+}

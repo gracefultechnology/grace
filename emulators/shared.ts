@@ -158,17 +158,34 @@ export type RideDispatchStatus =
   | "completed"
   | "cancelled";
 
+export interface RideQuoteRecord {
+  readonly quoteRef: string;
+  readonly fareCents: number;
+  readonly fareMaxCents: number;
+  readonly pickupEtaMin: number;
+  readonly expiresAt: string;
+  readonly mobility: string;
+}
+
 export interface RideDispatchTrip {
   readonly trip_id: string;
   readonly tripRef: string;
   readonly id: string;
   readonly provider: string;
+  readonly idempotencyKey?: string;
+  readonly quoteRef?: string;
   readonly pickupTimeMin: number;
   readonly mobilityClass: string;
   readonly driverNote: string;
   readonly driverName: string;
   readonly carModel: string;
   readonly plate: string;
+  readonly driver?: {
+    readonly firstName: string;
+    readonly carModel: string;
+    readonly plate: string;
+  };
+  fareCents?: number;
   etaMin: number;
   status: RideDispatchStatus;
   readonly createdAt: string;
@@ -183,6 +200,7 @@ export interface IdempotentRecordEntry {
 export interface RideDispatchEmulatorState {
   seq: number;
   trips: Record<string, RideDispatchTrip>;
+  quotes: Record<string, RideQuoteRecord>;
   byIdempotencyKey: Record<string, IdempotentRecordEntry>;
 }
 
@@ -202,7 +220,7 @@ export function idempotencyFingerprint(scope: string, payload: unknown): string 
 }
 
 export function readIdempotencyKey(req: ParsedRequest): string | undefined {
-  const raw = req.headers["idempotency-key"];
+  const raw = req.headers["idempotency-key"] ?? req.headers["x-uber-idempotency-key"];
   return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined;
 }
 
@@ -285,8 +303,36 @@ const RIDE_DRIVER_ROSTER = [
   { driverName: "Kevin Brooks", carModel: "White Subaru Forester", plate: "OH-GRC-205" },
 ] as const;
 
+function buildDriverFields(driver: (typeof RIDE_DRIVER_ROSTER)[number]) {
+  return {
+    driverName: driver.driverName,
+    carModel: driver.carModel,
+    plate: driver.plate,
+    driver: {
+      firstName: driver.driverName.split(" ")[0] ?? driver.driverName,
+      carModel: driver.carModel,
+      plate: driver.plate,
+    },
+  };
+}
+
 export async function createRideDispatchEmulator(
-  config: { readonly label: string; readonly tripPrefix: string; readonly defaultProvider: string },
+  config: {
+    readonly label: string;
+    readonly tripPrefix: string;
+    readonly defaultProvider: string;
+    readonly onExtraControl?: (
+      req: ParsedRequest,
+      res: ServerResponse,
+      state: RideDispatchEmulatorState,
+    ) => Promise<boolean> | boolean;
+    readonly onExtraRequest?: (
+      req: ParsedRequest,
+      res: ServerResponse,
+      state: RideDispatchEmulatorState,
+    ) => Promise<boolean> | boolean;
+    readonly onResetExtra?: () => void;
+  },
   options: RideDispatchEmulatorOptions = {},
 ): Promise<RunningEmulator<RideDispatchEmulatorState>> {
   const requireAuth = options.requireAuth ?? true;
@@ -295,6 +341,7 @@ export async function createRideDispatchEmulator(
   return createEmulatorServer<RideDispatchEmulatorState>({
     options,
     createInitial: () => {
+      config.onResetExtra?.();
       const driver = RIDE_DRIVER_ROSTER[0];
       return {
         seq: 0,
@@ -307,18 +354,21 @@ export async function createRideDispatchEmulator(
             pickupTimeMin: 15,
             mobilityClass: "Standard",
             driverNote: "Front porch walkway; please knock gently",
-            driverName: driver.driverName,
-            carModel: driver.carModel,
-            plate: driver.plate,
+            ...buildDriverFields(driver),
+            fareCents: 2450,
             etaMin: 8,
             status: "en_route",
             createdAt: new Date(1764000000000).toISOString(),
           },
         },
+        quotes: {},
         byIdempotencyKey: {},
       };
     },
-    onControl: (req, res, ctx) => {
+    onControl: async (req, res, ctx) => {
+      if (config.onExtraControl && (await config.onExtraControl(req, res, ctx.getState()))) {
+        return true;
+      }
       if (req.method !== "POST" || req.pathname !== "/__control/advance") return false;
       const body = asRecord(req.body);
       const tripRef = asString(body?.tripRef) ?? asString(body?.trip_id) ?? asString(body?.id);
@@ -348,9 +398,56 @@ export async function createRideDispatchEmulator(
       sendJson(res, 200, trip);
       return true;
     },
-    onRequest: (req, res, ctx) => {
+    onRequest: async (req, res, ctx) => {
       const state = ctx.getState();
-      if (requireBearerAndList(req, res, requireAuth, "/v1/trips", "trips", state.trips)) {
+      if (config.onExtraRequest && (await config.onExtraRequest(req, res, state))) {
+        return;
+      }
+      if (req.method === "GET" && req.pathname === "/v1/trips") {
+        if (requireBearerAuth(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
+          return;
+        }
+        const keyFilter = req.query.idempotencyKey?.trim();
+        const trips = keyFilter
+          ? Object.values(state.trips).filter((trip) => trip.idempotencyKey === keyFilter)
+          : Object.values(state.trips);
+        sendJson(res, 200, { trips });
+        return;
+      }
+      if (requireBearerAuth(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
+        return;
+      }
+      if (req.method === "POST" && req.pathname === "/v1/quotes") {
+        const body = asRecord(req.body) ?? {};
+        const pickup = asRecord(body.pickup);
+        const dropoff = asRecord(body.dropoff);
+        const pickupLat = asNumber(pickup?.latitude);
+        const pickupLng = asNumber(pickup?.longitude);
+        const dropoffLat = asNumber(dropoff?.latitude);
+        const dropoffLng = asNumber(dropoff?.longitude);
+        const mobility = asString(body.mobility)?.trim() || "Standard";
+        if (
+          pickupLat === undefined ||
+          pickupLng === undefined ||
+          dropoffLat === undefined ||
+          dropoffLng === undefined
+        ) {
+          sendJson(res, 400, { error: "invalid_quote_coordinates" });
+          return;
+        }
+        state.seq += 1;
+        const quoteRef = `${config.tripPrefix}-quote-${String(state.seq)}`;
+        const fareCents = mobility.toLowerCase().includes("wheelchair") ? 3200 : 2450;
+        const quote: RideQuoteRecord = {
+          quoteRef,
+          fareCents,
+          fareMaxCents: fareCents + 350,
+          pickupEtaMin: 6,
+          expiresAt: new Date(Date.now() + 300_000).toISOString(),
+          mobility,
+        };
+        state.quotes[quoteRef] = quote;
+        sendJson(res, 200, quote);
         return;
       }
       if (req.method === "POST" && req.pathname === "/v1/trips") {
@@ -364,6 +461,7 @@ export async function createRideDispatchEmulator(
         const mobilityClass = asString(body.mobilityClass) ?? "Standard";
         const driverNote = asString(body.driverNote) ?? "";
         const provider = asString(body.provider) ?? config.defaultProvider;
+        const quoteRef = asString(body.quoteRef);
         if (!Number.isInteger(pickupTimeMin) || pickupTimeMin <= 0) {
           sendJson(res, 400, { error: "invalid_pickup_time" });
           return;
@@ -371,17 +469,19 @@ export async function createRideDispatchEmulator(
         state.seq += 1;
         const tripRef = `${config.tripPrefix}-${String(state.seq)}`;
         const driver = RIDE_DRIVER_ROSTER[state.seq % RIDE_DRIVER_ROSTER.length] ?? RIDE_DRIVER_ROSTER[0];
+        const quote = quoteRef ? state.quotes[quoteRef] : undefined;
         const trip: RideDispatchTrip = {
           trip_id: tripRef,
           tripRef,
           id: tripRef,
           provider,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+          ...(quoteRef ? { quoteRef } : {}),
           pickupTimeMin,
           mobilityClass,
           driverNote,
-          driverName: driver.driverName,
-          carModel: driver.carModel,
-          plate: driver.plate,
+          ...buildDriverFields(driver),
+          fareCents: quote?.fareCents ?? 2450,
           etaMin: Math.max(3, Math.min(pickupTimeMin, 12)),
           status: "dispatched",
           createdAt: new Date(1764000000000 + state.seq * 1000).toISOString(),
@@ -406,7 +506,7 @@ export async function createRideDispatchEmulator(
         existing.status = "cancelled";
         existing.etaMin = 0;
         existing.cancelledAt = new Date(1764000000000 + (state.seq + 1) * 1000).toISOString();
-        sendJson(res, 200, { trip_id: tripRef, tripRef, cancelled: true, status: existing.status });
+        sendJson(res, 200, { trip_id: tripRef, tripRef, cancelled: true, status: existing.status, feeCents: 0 });
         return;
       }
       const getMatch = /^\/v1\/trips\/([^/]+)$/.exec(req.pathname);

@@ -3,6 +3,7 @@ import {
   asRecord,
   asString,
   asStringArray,
+  bearerToken,
   createEmulatorServer,
   sendJson,
   type EmulatorOptions,
@@ -14,6 +15,7 @@ import {
   readIdempotencyKey,
   replayIdempotentRecord,
   requireBearerAndList,
+  requireBearerAuth,
   type IdempotentRecordEntry,
 } from "./shared.ts";
 
@@ -44,14 +46,34 @@ export interface GroceryOrderRecord {
   cancelledAt?: string;
 }
 
+export interface ShoppingListLinkRecord {
+  readonly linkRef: string;
+  readonly url: string;
+  readonly expiresAt: string;
+  readonly title: string;
+  readonly itemCount: number;
+  readonly linkbackUrl?: string;
+}
+
+export interface InstacartVendorLinkRecord {
+  readonly id: string;
+  readonly products_link_url: string;
+  readonly expires_at: string;
+  readonly title: string;
+  readonly item_count: number;
+}
+
 export interface GroceryEmulatorState {
   seq: number;
   orders: Record<string, GroceryOrderRecord>;
+  shoppingListLinks: Record<string, ShoppingListLinkRecord>;
+  instacartLinks: Record<string, InstacartVendorLinkRecord>;
   byIdempotencyKey: Record<string, IdempotentRecordEntry>;
 }
 
 export interface GroceryEmulatorOptions extends EmulatorOptions {
   readonly requireAuth?: boolean;
+  readonly instacartApiKey?: string;
 }
 
 const GROCERY_PROGRESSION: readonly GroceryOrderStatus[] = [
@@ -99,6 +121,8 @@ export async function createGroceryEmulator(
     createInitial: () => ({
       seq: 0,
       orders: createSeedGroceryOrders(),
+      shoppingListLinks: {},
+      instacartLinks: {},
       byIdempotencyKey: {},
     }),
     onControl: (req, res, ctx) => {
@@ -130,6 +154,93 @@ export async function createGroceryEmulator(
     },
     onRequest: (req, res, ctx) => {
       const state = ctx.getState();
+
+      if (req.method === "POST" && req.pathname === "/idp/v1/products/products_link") {
+        const token = bearerToken(req.headers);
+        if (requireAuth && (!token || (options.instacartApiKey !== undefined && token !== options.instacartApiKey))) {
+          sendJson(res, 401, { error: "unauthorized", message: "Valid Instacart Bearer API key required" });
+          return;
+        }
+        const body = asRecord(req.body) ?? {};
+        const idempotencyKey = readIdempotencyKey(req);
+        const fingerprint = idempotencyFingerprint("instacart:POST:/idp/v1/products/products_link", body);
+        if (replayIdempotentRecord(res, idempotencyKey, fingerprint, state.byIdempotencyKey, state.instacartLinks)) {
+          return;
+        }
+        const title = asString(body.title)?.trim();
+        const lineItems = Array.isArray(body.line_items) ? body.line_items : [];
+        if (!title || lineItems.length === 0) {
+          sendJson(res, 400, { error: "invalid_line_items", message: "title and non-empty line_items are required" });
+          return;
+        }
+        for (const item of lineItems) {
+          const rec = asRecord(item);
+          const name = asString(rec?.name)?.trim();
+          const qty = asNumber(rec?.quantity);
+          if (!name || (qty !== undefined && (!Number.isFinite(qty) || qty <= 0))) {
+            sendJson(res, 400, { error: "invalid_line_item", message: "Each line item requires a valid name and positive quantity" });
+            return;
+          }
+        }
+        state.seq += 1;
+        const id = `ic-link-${String(state.seq)}`;
+        const expiresInDays = asNumber(body.expires_in) ?? 7;
+        const expiresAt = new Date(Date.now() + Math.max(1, expiresInDays) * 86_400_000).toISOString();
+        const record: InstacartVendorLinkRecord = {
+          id,
+          products_link_url: `https://www.instacart.com/store/lists/${id}`,
+          expires_at: expiresAt,
+          title,
+          item_count: lineItems.length,
+        };
+        state.instacartLinks[id] = record;
+        if (idempotencyKey) state.byIdempotencyKey[idempotencyKey] = { id, fingerprint };
+        sendJson(res, 200, record);
+        return;
+      }
+
+      if (req.method === "POST" && req.pathname === "/v1/shopping-list-links") {
+        if (requireBearerAuth(req, res, requireAuth, { error: "unauthorized", message: "Bearer token required" })) {
+          return;
+        }
+        const body = asRecord(req.body) ?? {};
+        const idempotencyKey = readIdempotencyKey(req);
+        const fingerprint = idempotencyFingerprint("grocery:POST:/v1/shopping-list-links", body);
+        if (replayIdempotentRecord(res, idempotencyKey, fingerprint, state.byIdempotencyKey, state.shoppingListLinks)) {
+          return;
+        }
+        const title = asString(body.title)?.trim();
+        const items = Array.isArray(body.items) ? body.items : [];
+        if (!title || items.length === 0) {
+          sendJson(res, 400, { error: "invalid_shopping_list", message: "title and non-empty items are required" });
+          return;
+        }
+        for (const item of items) {
+          const rec = asRecord(item);
+          const name = asString(rec?.name)?.trim();
+          const quantity = asNumber(rec?.quantity);
+          if (!name || quantity === undefined || !Number.isFinite(quantity) || quantity <= 0) {
+            sendJson(res, 400, { error: "invalid_shopping_list_item" });
+            return;
+          }
+        }
+        state.seq += 1;
+        const linkRef = `groc-link-${String(state.seq)}`;
+        const linkbackUrl = asString(body.linkbackUrl)?.trim();
+        const record: ShoppingListLinkRecord = {
+          linkRef,
+          url: `https://www.instacart.com/store/lists/${linkRef}`,
+          expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+          title,
+          itemCount: items.length,
+          ...(linkbackUrl ? { linkbackUrl } : {}),
+        };
+        state.shoppingListLinks[linkRef] = record;
+        if (idempotencyKey) state.byIdempotencyKey[idempotencyKey] = { id: linkRef, fingerprint };
+        sendJson(res, 200, record);
+        return;
+      }
+
       if (requireBearerAndList(req, res, requireAuth, "/v1/orders", "orders", state.orders)) {
         return;
       }
