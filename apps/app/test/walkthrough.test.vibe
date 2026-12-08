@@ -336,7 +336,7 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
     const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/accounts/123/pay", false)
     workspaceRef = desk
 
-    const begun = try guide.begin({ kind: "PayBill", goal: "Pay statement balance $124.50", owner: "owner-1", account: "acct-1" })
+    const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Pay statement balance $124.50", owner: "owner-1", account: "acct-1" })
     const afterBegin = try desk.get()
     const startSummary = try guide.currentSummary()
     const cookieConsequence = startSummary?.targets.find((item) => item.id === "e-cookies")?.consequence
@@ -525,7 +525,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
   provide walkthroughLayer(fakePage) {
     const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/", false)
 
-    try guide.begin({ kind: "PayBill", goal: "Pay $1.00 bill", owner: "owner-1", account: "acct-1" })
+    try guide.begin({ kind: "WebWalkthrough", goal: "Pay $1.00 bill", owner: "owner-1", account: "acct-1" })
     const followedSignIn = try guide.step({ operation: "click", target: "e-signin-link" })
     const signinSummary = try guide.currentSummary()
     const signinLines = signinSummary ? formatRedactedPageLines(signinSummary).join("\n") : ""
@@ -885,7 +885,7 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
   )
   provide walkthroughLayer(fakePage) {
     const { desk, guide } = try openWalkthroughTab("https://secure.portal.example/bills", false, true)
-    try guide.begin({ kind: "PayBill", goal: "Pay $1.00 bill", owner: "owner-1", account: "acct-1" })
+    try guide.begin({ kind: "WebWalkthrough", goal: "Pay $1.00 bill", owner: "owner-1", account: "acct-1" })
 
     const crossDocStep = try guide.step({ operation: "click", target: "e-other-v1" })
     const crossDocCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#edit-memo")
@@ -1170,9 +1170,9 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     blocksPortlessNav = isBlockedLoopbackNavigation("https://127.0.0.1/pay", homeWs)
     allowsOtherLocalPortNav = !isBlockedLoopbackNavigation("https://127.0.0.1:5002/map", homeWs)
 
-    begunPortless = try guide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1", site: "https://127.0.0.1" })
+    begunPortless = try guide.begin({ kind: "WebWalkthrough", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1", site: "https://127.0.0.1" })
     keptUrl = tabUrl(activeTab((try desk.get()).browser))
-    idempotentBegin = try guide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1" })
+    idempotentBegin = try guide.begin({ kind: "WebWalkthrough", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1" })
     const homeSummary = try guide.currentSummary()
     const homeLines = homeSummary ? formatRedactedPageLines(homeSummary).join("\n") : ""
     formatsRoles = homeLines.includes("[e-scroll] scroll-region “Page”") && homeLines.includes("[e-pay-link] link “Make A Payment”")
@@ -1333,7 +1333,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
   domRevision += 1
   provide walkthroughLayer(fakePage) {
     const { desk: premDesk, guide: premGuide } = try openWalkthroughTab(`${baseOrigin}/checkout`, false, true)
-    try premGuide.begin({ kind: "PayBill", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1" })
+    try premGuide.begin({ kind: "WebWalkthrough", goal: "Pay $84.32 bill", owner: "owner-1", account: "acct-1" })
     const premReview = buildWalkthroughReview({
       workspace: try premDesk.get(),
       summaryPage: try premGuide.currentSummary(),

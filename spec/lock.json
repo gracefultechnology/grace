@@ -2311,6 +2311,158 @@
         "afe2ae679d5d"
       ]
     },
+    "spec/app/taskKinds.md": {
+      "@document": [
+        "10c726b94df3"
+      ],
+      "## Story: Ask every kind the same questions": [
+        "b2c8f5095046"
+      ],
+      "Story: Ask every kind the same questions / A website walkthrough keeps observed costs, recurring offers and requested details explicit": [
+        "d848ee91e686",
+        "15e592dd7075",
+        "9a99821cf5ee"
+      ],
+      "Story: Ask every kind the same questions / Facts are nothing read yet or one kind's reading, and fit only a task of that kind when whole": [
+        "e3b0c44298fc",
+        "5182e27bb2fa",
+        "f0812a37d7d5"
+      ],
+      "Story: Ask every kind the same questions / A reading leaves the task actionable, with nothing to do, already under way, or unavailable for a stated reason": [
+        "1527bf06c484",
+        "635f6cb6e2bd",
+        "bc2130db0f9c"
+      ],
+      "Story: Ask every kind the same questions / Terms fit facts only of their own kind, and terms that fit whole facts are valid for the task and leave it actionable": [
+        "cd8357e6bb5e",
+        "17ff41565def",
+        "3125669c264c"
+      ],
+      "Story: Ask every kind the same questions / Grace types only what a choice says, for a bill its amount and day, for a booking its time and the kinds of detail asked, and for a website walkthrough its control and requested details": [
+        "585274fa348b",
+        "692c32749db1",
+        "f35d9cd2a747"
+      ],
+      "Story: Ask every kind the same questions / A suggestion fits the whole facts it was made from, or there is none": [
+        "e4c62203a993",
+        "e802093302da",
+        "c0bce28bf748"
+      ],
+      "Story: Ask every kind the same questions / Every kind's plan confirms the facts, reviews, asks consent and checks the outcome, and records in the calendar only a kind that does": [
+        "67653c93c4c7",
+        "fc51b056146f",
+        "84873bbf97cb"
+      ]
+    },
+    "spec/app/prep.md": {
+      "@document": [
+        "7381ecdd9221"
+      ],
+      "## Story: Understand the bill before deciding how to pay": [
+        "351edbf6c1f0"
+      ],
+      "Story: Understand the bill before deciding how to pay / A bill preparation holds evidence and choices separately": [
+        "a83ab8265d82",
+        "d464a51832e7",
+        "7374329f9937"
+      ],
+      "Story: Understand the bill before deciding how to pay / Opening a selected bill requests private sign-in without assuming account access": [
+        "45da5a5fb225",
+        "97dbf7df83ec",
+        "b9152938561d"
+      ],
+      "Story: Understand the bill before deciding how to pay / Private sign-in never supplies payment consent": [
+        "f3cde1e2e95f",
+        "01a82d1cff0b",
+        "b69333c7804a"
+      ],
+      "Story: Understand the bill before deciding how to pay / Current bill facts distinguish payment choices, no payment due and an existing payment": [
+        "2fa6f31e4cfa",
+        "abce301c87da",
+        "e03b95270e10"
+      ],
+      "Story: Understand the bill before deciding how to pay / The person checks the bill facts before any payment question, and saying they look wrong reads them again": [
+        "3a2333918971",
+        "52fe1bb3dbc9",
+        "2d2871adee48"
+      ],
+      "Story: Understand the bill before deciding how to pay / Choosing an amount, date and funding method is separate from approving submission": [
+        "905e0c81d0e9",
+        "8e4f78b02aa1",
+        "7c09824b85d9"
+      ],
+      "Story: Understand the bill before deciding how to pay / The person's answer to the fill offer decides whether Grace may fill the task's form": [
+        "658aa6df1451",
+        "fefd13de3d21",
+        "b7784859b169"
+      ],
+      "## Story: Correct the website form and review consequences": [
+        "3488398a295d"
+      ],
+      "Story: Correct the website form and review consequences / The final form must match every chosen value before consequential review": [
+        "2cbb34defe07",
+        "3597fd4fc80a",
+        "b69333c7804a"
+      ],
+      "Story: Correct the website form and review consequences / A choice the person makes on the page itself becomes the choice to check": [
+        "dbc171362cf0",
+        "49b320b373a6",
+        "b69333c7804a"
+      ],
+      "Story: Correct the website form and review consequences / Pausing or changed context discards a prepared form but keeps the selected bill": [
+        "75e3075d1ce5",
+        "b0018b574de3",
+        "b69333c7804a"
+      ],
+      "## Story: End a task when it is finished or no longer wanted": [
+        "ff3186c59a7a"
+      ],
+      "Story: End a task when it is finished or no longer wanted / Ending a task discards its preparation, keeps its subject and lets nothing from it come back": [
+        "d510acc530cc",
+        "816e4b530732",
+        "b6df8215ac69"
+      ]
+    },
+    "spec/app/billCues.md": {
+      "@document": [
+        "0e6fc75bc9c1"
+      ],
+      "## Story: See on the page what to look at or tap next": [
+        "80dc568bc9f2"
+      ],
+      "Story: See on the page what to look at or tap next / A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring": [
+        "ccaa5db39d0f",
+        "535e5ba90551",
+        "b02ca4eab5e1"
+      ],
+      "Story: See on the page what to look at or tap next / Green means the payment is done, and nothing else turns green": [
+        "6fc41ffd48b0",
+        "2d5d74794432",
+        "b5888186bcf0"
+      ],
+      "Story: See on the page what to look at or tap next / When Grace names nothing, the cue is the obvious next step of the page": [
+        "7c757c92c009",
+        "eb0e32c49714",
+        "e0bbf875f26e"
+      ],
+      "Story: See on the page what to look at or tap next / Grace's working ring follows only the person's yes to the fill offer": [
+        "9fb0a758b42a",
+        "f4e39ff10620",
+        "75bbab24bd40"
+      ],
+      "## Story: Pay my bill with my own taps while Grace keeps pace": [
+        "82bd316fc6e8"
+      ],
+      "Story: Pay my bill with my own taps while Grace keeps pace / Only the person presses the bill page's buttons": [
+        "6218fba99286",
+        "34c52b6035df",
+        "5a583199dff8"
+      ],
+      "Story: Pay my bill with my own taps while Grace keeps pace / Grace says the next step when the person's tap opens a new page": [
+        "3a5becac6713",
+        "242b9cf414fd"
+      ]
+    },
     "spec/app/surface.md": {
       "@document": [
         "353c588058d9"
@@ -2440,7 +2592,7 @@
     },
     "spec/app/index.md": {
       "@document": [
-        "ecb04313f3ef"
+        "8a163b88c6b2"
       ],
       "## Story: Manage my saved passwords privately": [
         "5e861098e3c0"
@@ -2752,118 +2904,6 @@
         "2913222c2b45",
         "ad753512a786",
         "d07b150b65f1"
-      ]
-    },
-    "spec/app/taskKinds.md": {
-      "@document": [
-        "10c726b94df3"
-      ],
-      "## Story: Ask every kind the same questions": [
-        "b2c8f5095046"
-      ],
-      "Story: Ask every kind the same questions / A website walkthrough keeps observed costs, recurring offers and requested details explicit": [
-        "d848ee91e686",
-        "15e592dd7075",
-        "9a99821cf5ee"
-      ],
-      "Story: Ask every kind the same questions / Facts are nothing read yet or one kind's reading, and fit only a task of that kind when whole": [
-        "e3b0c44298fc",
-        "5182e27bb2fa",
-        "f0812a37d7d5"
-      ],
-      "Story: Ask every kind the same questions / A reading leaves the task actionable, with nothing to do, already under way, or unavailable for a stated reason": [
-        "1527bf06c484",
-        "635f6cb6e2bd",
-        "bc2130db0f9c"
-      ],
-      "Story: Ask every kind the same questions / Terms fit facts only of their own kind, and terms that fit whole facts are valid for the task and leave it actionable": [
-        "cd8357e6bb5e",
-        "17ff41565def",
-        "3125669c264c"
-      ],
-      "Story: Ask every kind the same questions / Grace types only what a choice says, for a bill its amount and day, for a booking its time and the kinds of detail asked, and for a website walkthrough its control and requested details": [
-        "585274fa348b",
-        "692c32749db1",
-        "f35d9cd2a747"
-      ],
-      "Story: Ask every kind the same questions / A suggestion fits the whole facts it was made from, or there is none": [
-        "e4c62203a993",
-        "e802093302da",
-        "c0bce28bf748"
-      ],
-      "Story: Ask every kind the same questions / Every kind's plan confirms the facts, reviews, asks consent and checks the outcome, and records in the calendar only a kind that does": [
-        "67653c93c4c7",
-        "fc51b056146f",
-        "84873bbf97cb"
-      ]
-    },
-    "spec/app/prep.md": {
-      "@document": [
-        "7381ecdd9221"
-      ],
-      "## Story: Understand the bill before deciding how to pay": [
-        "351edbf6c1f0"
-      ],
-      "Story: Understand the bill before deciding how to pay / A bill preparation holds evidence and choices separately": [
-        "a83ab8265d82",
-        "d464a51832e7",
-        "7374329f9937"
-      ],
-      "Story: Understand the bill before deciding how to pay / Opening a selected bill requests private sign-in without assuming account access": [
-        "45da5a5fb225",
-        "97dbf7df83ec",
-        "b9152938561d"
-      ],
-      "Story: Understand the bill before deciding how to pay / Private sign-in never supplies payment consent": [
-        "f3cde1e2e95f",
-        "01a82d1cff0b",
-        "b69333c7804a"
-      ],
-      "Story: Understand the bill before deciding how to pay / Current bill facts distinguish payment choices, no payment due and an existing payment": [
-        "2fa6f31e4cfa",
-        "abce301c87da",
-        "e03b95270e10"
-      ],
-      "Story: Understand the bill before deciding how to pay / The person checks the bill facts before any payment question, and saying they look wrong reads them again": [
-        "3a2333918971",
-        "52fe1bb3dbc9",
-        "2d2871adee48"
-      ],
-      "Story: Understand the bill before deciding how to pay / Choosing an amount, date and funding method is separate from approving submission": [
-        "905e0c81d0e9",
-        "8e4f78b02aa1",
-        "7c09824b85d9"
-      ],
-      "Story: Understand the bill before deciding how to pay / The person's answer to the fill offer decides whether Grace may fill the task's form": [
-        "658aa6df1451",
-        "fefd13de3d21",
-        "b7784859b169"
-      ],
-      "## Story: Correct the website form and review consequences": [
-        "3488398a295d"
-      ],
-      "Story: Correct the website form and review consequences / The final form must match every chosen value before consequential review": [
-        "2cbb34defe07",
-        "3597fd4fc80a",
-        "b69333c7804a"
-      ],
-      "Story: Correct the website form and review consequences / A choice the person makes on the page itself becomes the choice to check": [
-        "dbc171362cf0",
-        "49b320b373a6",
-        "b69333c7804a"
-      ],
-      "Story: Correct the website form and review consequences / Pausing or changed context discards a prepared form but keeps the selected bill": [
-        "75e3075d1ce5",
-        "b0018b574de3",
-        "b69333c7804a"
-      ],
-      "## Story: End a task when it is finished or no longer wanted": [
-        "ff3186c59a7a"
-      ],
-      "Story: End a task when it is finished or no longer wanted / Ending a task discards its preparation, keeps its subject and lets nothing from it come back": [
-        "d510acc530cc",
-        "816e4b530732",
-        "b6df8215ac69"
       ]
     },
     "spec/app/setup.md": {

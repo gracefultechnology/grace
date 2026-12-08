@@ -151,7 +151,7 @@ export type Corners = { topLeft: number; topRight: number; bottomRight: number; 
 
 export type Reply = { id: PageId; key: RequestKey; ask: Ask; answer: Answer; text: string }
 
-export type LinkPointer = Extract<NonNullable<Parameters<SurfacePlugin["controlPage"]>[0]["command"]["guidance"]>, { kind: "show" }>
+export type PagePointer = Extract<NonNullable<Parameters<SurfacePlugin["controlPage"]>[0]["command"]["guidance"]>, { kind: "show" }>
 
 const levelOne = ':is(h1,[role="heading"][aria-level="1"])'
 const outsideForms = ":not([contenteditable]):not(:has(form,input,textarea,select,[contenteditable]))"
@@ -175,7 +175,7 @@ export service NativePage {
   readPrimaryHeading(id: PageId, outsideLink?: boolean): (typeof VisibleTextRead.Type)!PageFailed
   hasNavigationMenu(id: PageId, selector: string, url: string): boolean!!
   visibleMenuChild(id: PageId, parent: string, child: string, url: string): boolean!!
-  pointAt(id: PageId, documentId: string, guidance: LinkPointer): boolean!PageFailed
+  pointAt(id: PageId, documentId: string, guidance: PagePointer): boolean!PageFailed
   clearGuide(id: PageId): void!PageFailed
   claim(): void!PageFailed
   create(id: PageId, url: string, manualSignIn: boolean): void!PageFailed
