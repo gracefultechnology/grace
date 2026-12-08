@@ -33,11 +33,24 @@ export type HouseholdSession =
       readonly kind: "Connected";
       readonly role: CaregiverRole;
       readonly areas: readonly HouseholdArea[];
+      readonly accountId?: string;
       readonly memberId?: string;
       readonly callerId?: string;
       readonly householdId?: string;
       readonly sessionToken?: string;
     };
+
+export interface CompanionAvailabilityState {
+  readonly restricted: boolean;
+  readonly routes: readonly string[];
+  readonly providers: readonly string[];
+}
+
+export const INITIAL_AVAILABILITY_STATE: CompanionAvailabilityState = {
+  restricted: false,
+  routes: [],
+  providers: [],
+};
 
 export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";
 

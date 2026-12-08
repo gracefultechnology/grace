@@ -1,0 +1,300 @@
+// spec/companion/index.md, "Story: Sign Companion in before accepting a household invite and expose only ready pilot features"; spec/companion/index.md, "Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import type { IdentityAuthState } from "../gen/companion.effect.vibe"
+import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
+import { parseCompanionSignInCode, verifyCompanionEmailCodeRequest } from "./identity.egress.vibe"
+
+export error IdentityRequestError {
+  endpoint: string
+  status: number
+  reason: string
+}
+
+export interface IdentityProviders {
+  readonly google: boolean
+  readonly email: boolean
+}
+
+export interface CompanionIdentitySession {
+  readonly auth: IdentityAuthState
+  readonly email?: string
+  readonly providers: IdentityProviders
+  readonly accessToken?: string
+}
+
+export const INITIAL_IDENTITY_SESSION: CompanionIdentitySession = {
+  auth: { tag: "IdentitySignedOut" },
+  providers: { google: false, email: false },
+}
+
+schema IdentityProvidersSchema {
+  google: boolean
+  email: boolean
+}
+
+const IdentityAccountSchema = Schema.Struct({
+  id: Schema.NonEmptyString,
+  email: Schema.NullOr(Schema.String),
+})
+
+const IdentitySessionResponseSchema = Schema.Struct({
+  account: Schema.NullOr(IdentityAccountSchema),
+  accessToken: Schema.optionalKey(Schema.String),
+  token: Schema.optionalKey(Schema.String),
+})
+
+const NativeUserResponseSchema = Schema.Struct({
+  success: Schema.Literal(true),
+  data: Schema.Struct({
+    id: Schema.NonEmptyString,
+    email: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+})
+
+export service CompanionIdentityClient {
+  static readonly key = "@repo/companion/CompanionIdentityClient"
+  fetchProviders(): IdentityProviders!IdentityRequestError
+  fetchSession(bearerToken?: string): CompanionIdentitySession!IdentityRequestError
+  sendEmailCode(email: string): void!IdentityRequestError
+  verifyEmailCode(email: string, code: string): CompanionIdentitySession!IdentityRequestError
+  googleSignInUrl(): string
+  logout(bearerToken?: string): void!IdentityRequestError
+}
+
+function configuredIdentityOrigin(): string {
+  const raw = (import.meta.env as Record<string, unknown>).VITE_GRACE_CLOUD_API_ORIGIN
+  if (typeof raw === "string" && raw.trim() !== "") return raw.trim()
+  const enclaveRaw = import.meta.env.VITE_ENCLAVE_API_ORIGIN
+  return typeof enclaveRaw === "string" ? enclaveRaw.trim() : ""
+}
+
+function parseIdentityOrigin(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === "") return undefined
+  const parsed = URL.parse(trimmed)
+  if (parsed === null) return undefined
+  const isLoopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost"
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
+    return undefined
+  }
+  return parsed.origin
+}
+
+function refusingIdentityShape(reason: string): CompanionIdentityClient.Shape {
+  const reject = (endpoint: string) =>
+    Effect.fail(new IdentityRequestError({ endpoint, status: 0, reason }))
+  return {
+    fetchProviders: () => reject("/api/auth/providers"),
+    fetchSession: () => reject("/api/auth/session"),
+    sendEmailCode: () => reject("/api/auth/email/send"),
+    verifyEmailCode: () => reject("/api/auth/email/verify"),
+    googleSignInUrl: () => "",
+    logout: () => reject("/api/auth/logout"),
+  }
+}
+
+export function companionIdentityClientFromHttp(
+  rawOrigin: string,
+): Layer.Layer<CompanionIdentityClient, never, HttpClient.HttpClient> {
+  const origin = parseIdentityOrigin(rawOrigin)
+  if (origin === undefined) {
+    return Layer.succeed(CompanionIdentityClient, refusingIdentityShape("Sign-in service is not configured."))
+  }
+  return Layer.effect(
+    CompanionIdentityClient,
+    effect {
+      const http = try HttpClient.HttpClient
+
+      effect function execute(endpoint: string, request: HttpClientRequest.HttpClientRequest) {
+        const prepared = HttpClientRequest.setHeader(request, "accept", "application/json")
+        const response = timeout(
+          Effect.provideService(http.execute(prepared), HttpClient.TracerPropagationEnabled, false),
+          "10 seconds",
+        ) catch effect (cause) => {
+          throw new IdentityRequestError({
+            endpoint,
+            status: 0,
+            reason: cause instanceof Error && cause.message.trim() !== ""
+              ? cause.message
+              : "Could not reach the Grace sign-in service.",
+          })
+        }
+        return response
+      }
+
+      effect function readProviders(): IdentityProviders!! {
+        const endpoint = "/api/auth/providers"
+        const response = execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`)) catch effect () => undefined
+        if (response === undefined || response.status < 200 || response.status >= 300) {
+          return { google: false, email: false }
+        }
+        const raw = response.json catch effect () => undefined
+        const parsed = Schema.decodeUnknownOption(IdentityProvidersSchema)(raw)
+        return Option.isSome(parsed) ? parsed.value : { google: false, email: false }
+      }
+
+      return {
+        effect fetchProviders() {
+          const endpoint = "/api/auth/providers"
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          if (response.status < 200 || response.status >= 300) {
+            throw new IdentityRequestError({ endpoint, status: response.status, reason: "Sign-in providers unavailable." })
+          }
+          const raw = response.json catch effect () => {
+            throw new IdentityRequestError({ endpoint, status: response.status, reason: "Invalid providers response." })
+          }
+          const parsed = Schema.decodeUnknownOption(IdentityProvidersSchema)(raw)
+          if (Option.isNone(parsed)) {
+            throw new IdentityRequestError({ endpoint, status: response.status, reason: "Unexpected providers payload." })
+          }
+          return parsed.value
+        },
+        effect fetchSession(bearerToken?: string) {
+          const providers = try readProviders()
+          const parsedBearer = parseEnclaveSessionToken(bearerToken)
+          if (parsedBearer !== undefined) {
+            const endpoint = "/api/v1/user"
+            const req = withEnclaveSessionBearer(HttpClientRequest.get(`${origin}${endpoint}`), parsedBearer)
+            const response = try execute(endpoint, req)
+            if (response.status === 200) {
+              const raw = response.json catch effect () => undefined
+              const decoded = Schema.decodeUnknownOption(NativeUserResponseSchema)(raw)
+              if (Option.isSome(decoded)) {
+                const email = decoded.value.data.email ?? undefined
+                return {
+                  auth: { tag: "IdentitySignedIn", accountId: decoded.value.data.id },
+                  ...(email !== undefined ? { email } : {}),
+                  providers,
+                  ...(bearerToken !== undefined ? { accessToken: bearerToken.trim() } : {}),
+                }
+              }
+            }
+            if (response.status === 401 || response.status === 403) {
+              return { auth: { tag: "IdentitySignedOut" }, providers }
+            }
+            throw new IdentityRequestError({ endpoint, status: response.status, reason: "Could not verify saved sign-in." })
+          }
+          const endpoint = "/api/auth/session"
+          let response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          if (response.status < 200 || response.status >= 300) {
+            throw new IdentityRequestError({ endpoint, status: response.status, reason: "Could not check sign-in status." })
+          }
+          let raw = response.json catch effect () => undefined
+          let parsed = Schema.decodeUnknownOption(IdentitySessionResponseSchema)(raw)
+          if (Option.isSome(parsed) && parsed.value.account === null) {
+            const refreshed = execute("/api/auth/refresh", HttpClientRequest.post(`${origin}/api/auth/refresh`)) catch effect () => undefined
+            if (refreshed !== undefined && refreshed.status >= 200 && refreshed.status < 300) {
+              const refreshedRaw = refreshed.json catch effect () => undefined
+              const refreshedParsed = Schema.decodeUnknownOption(IdentitySessionResponseSchema)(refreshedRaw)
+              if (Option.isSome(refreshedParsed)) {
+                parsed = refreshedParsed
+              }
+            }
+          }
+          if (Option.isNone(parsed)) {
+            throw new IdentityRequestError({ endpoint, status: response.status, reason: "Unexpected session payload." })
+          }
+          const account = parsed.value.account
+          if (account === null) {
+            return { auth: { tag: "IdentitySignedOut" }, providers }
+          }
+          const token = parsed.value.accessToken ?? parsed.value.token
+          return {
+            auth: { tag: "IdentitySignedIn", accountId: account.id },
+            ...(account.email !== null && account.email !== "" ? { email: account.email } : {}),
+            providers,
+            ...(token !== undefined && token.trim() !== "" ? { accessToken: token.trim() } : {}),
+          }
+        },
+        effect sendEmailCode(email: string) {
+          const trimmed = email.trim()
+          if (trimmed === "") {
+            throw new IdentityRequestError({ endpoint: "/api/auth/email/send", status: 400, reason: "Enter your email address." })
+          }
+          const endpoint = "/api/auth/email/send"
+          const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}${endpoint}`), { email: trimmed })
+          const response = try execute(endpoint, request)
+          if (response.status < 200 || response.status >= 300) {
+            throw new IdentityRequestError({
+              endpoint,
+              status: response.status,
+              reason: response.status === 429
+                ? "Too many sign-in codes requested. Try again in a moment."
+                : "Could not send a sign-in code to that email.",
+            })
+          }
+        },
+        effect verifyEmailCode(email: string, rawCode: string) {
+          const trimmedEmail = email.trim()
+          const secretCode = parseCompanionSignInCode(rawCode)
+          if (trimmedEmail === "" || secretCode === undefined) {
+            throw new IdentityRequestError({
+              endpoint: "/api/auth/email/verify",
+              status: 400,
+              reason: "Enter your email address and the 6-digit code.",
+            })
+          }
+          const endpoint = "/api/auth/email/verify"
+          const response = verifyCompanionEmailCodeRequest(http, origin, trimmedEmail, secretCode) catch effect () => {
+            throw new IdentityRequestError({ endpoint, status: 0, reason: "Could not reach the Grace sign-in service." })
+          }
+          if (response.status < 200 || response.status >= 300) {
+            throw new IdentityRequestError({
+              endpoint,
+              status: response.status,
+              reason: response.status === 401 ? "That sign-in code didn't match or expired." : "Could not verify your sign-in code.",
+            })
+          }
+          const raw = response.json catch effect () => undefined
+          const parsed = Schema.decodeUnknownOption(IdentitySessionResponseSchema)(raw)
+          if (Option.isNone(parsed) || parsed.value.account === null) {
+            throw new IdentityRequestError({ endpoint, status: response.status, reason: "Sign-in response was incomplete." })
+          }
+          const providers = try readProviders()
+          const account = parsed.value.account
+          const token = parsed.value.accessToken ?? parsed.value.token
+          return {
+            auth: { tag: "IdentitySignedIn", accountId: account.id },
+            ...(account.email !== null && account.email !== "" ? { email: account.email } : { email: trimmedEmail }),
+            providers,
+            ...(token !== undefined && token.trim() !== "" ? { accessToken: token.trim() } : {}),
+          }
+        },
+        googleSignInUrl() {
+          return `${origin}/api/auth/google/start`
+        },
+        effect logout(bearerToken?: string) {
+          const parsedBearer = parseEnclaveSessionToken(bearerToken)
+          if (parsedBearer !== undefined) {
+            const endpoint = "/api/auth/device/revoke"
+            const req = withEnclaveSessionBearer(HttpClientRequest.post(`${origin}${endpoint}`), parsedBearer)
+            execute(endpoint, req) catch effect () => undefined
+            return
+          }
+          const endpoint = "/api/auth/logout"
+          const response = try execute(endpoint, HttpClientRequest.post(`${origin}${endpoint}`))
+          if (response.status < 200 || response.status >= 300) {
+            throw new IdentityRequestError({ endpoint, status: response.status, reason: "Could not sign out cleanly." })
+          }
+        },
+      }
+    },
+  )
+}
+
+export function companionIdentityClientLive(
+  origin: string = configuredIdentityOrigin(),
+): Layer.Layer<CompanionIdentityClient> {
+  return Layer.provide(
+    companionIdentityClientFromHttp(origin),
+    Layer.provide(
+      FetchHttpClient.layer,
+      Layer.succeed(FetchHttpClient.RequestInit, {
+        credentials: "include",
+        cache: "no-store",
+        redirect: "error",
+      }),
+    ),
+  )
+}

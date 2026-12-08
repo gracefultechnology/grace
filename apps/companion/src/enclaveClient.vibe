@@ -29,6 +29,8 @@ import {
   CompanionSyncResponseSchema,
   EnclaveAuditChainBody,
   EnclaveDocumentsGetSchema,
+  EnclaveErrorBodySchema,
+  EnclaveHealthResponseSchema,
   LegacyInviteLookupSchema,
 } from "./enclaveWireSchemas.ts"
 
@@ -36,6 +38,7 @@ export error EnclaveRequestError {
   endpoint: string
   status: number
   reason: string
+  code?: string
 }
 
 export interface EnclaveAuditAppendInput {
@@ -351,6 +354,30 @@ export interface EnclaveComplianceQuestionnaire {
   readonly items: readonly { readonly id: string; readonly question: string; readonly answer: string }[]
 }
 
+export interface EnclavePairingSnapshot {
+  readonly householdId: string
+  readonly revision: number
+  readonly data: Readonly<Record<string, unknown>>
+}
+
+export interface EnclaveHealthSnapshot {
+  readonly status: string
+  readonly zoneMode: string
+  readonly householdId?: string
+  readonly memberId?: string
+  readonly actorRole?: CaregiverRole
+  readonly availability?: {
+    readonly routes: readonly string[]
+    readonly providers: readonly string[]
+  }
+  readonly raw: Readonly<Record<string, unknown>>
+}
+
+export interface EnclaveCircleActionResult {
+  readonly householdId: string
+  readonly action: string
+}
+
 export service EnclaveClient {
   static readonly key = "@repo/companion/EnclaveClient"
   appendAudit(input: EnclaveAuditAppendInput): void!EnclaveRequestError
@@ -358,8 +385,9 @@ export service EnclaveClient {
   fetchAuditChainDetails(): EnclaveAuditChainSnapshot!EnclaveRequestError
   changeCarePlan(targetPlan: CarePlanMode): void!EnclaveRequestError
   fetchCircle(): EnclaveCircleSnapshot!EnclaveRequestError
-  syncCircleAction(payload: EnclaveCircleActionPayload): void!EnclaveRequestError
+  syncCircleAction(payload: EnclaveCircleActionPayload): EnclaveCircleActionResult!EnclaveRequestError
   lookupInvite(code: string): EnclaveInvitePayload!EnclaveRequestError
+  fetchPairing(): EnclavePairingSnapshot!EnclaveRequestError
   syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
   fetchCalendar(): EnclaveCalendarSnapshot!EnclaveRequestError
@@ -379,6 +407,7 @@ export service EnclaveClient {
   syncBillDecision(payload: EnclaveBillPayActionPayload): void!EnclaveRequestError
   syncMedications(payload: EnclaveMedicationsActionPayload): void!EnclaveRequestError
   fetchEnclaveHealth(): Readonly<Record<string, unknown>>!EnclaveRequestError
+  fetchEnclaveSessionHealth(): EnclaveHealthSnapshot!EnclaveRequestError
   fetchB2bQuestionnaire(): EnclaveComplianceQuestionnaire!EnclaveRequestError
   fetchConciergeVoice(): Readonly<Record<string, unknown>>!EnclaveRequestError
   syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
@@ -394,11 +423,6 @@ export service EnclaveClient {
 function configuredEnclaveOrigin(): string {
   const raw = import.meta.env.VITE_ENCLAVE_API_ORIGIN
   return typeof raw === "string" ? raw.trim() : ""
-}
-
-function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
-  const raw = import.meta.env.VITE_ENCLAVE_SESSION_TOKEN
-  return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
 }
 
 function configuredCarrierWebhookSecret(): string {
@@ -461,6 +485,7 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.privacyShred },
   { method: "GET", path: ROUTE_PATHS.circle },
   { method: "POST", path: ROUTE_PATHS.circle },
+  { method: "GET", path: ROUTE_PATHS.pairing },
   { method: "POST", path: ROUTE_PATHS.pairing },
   { method: "GET", path: ROUTE_PATHS.pairingInvite },
   { method: "POST", path: ROUTE_PATHS.pushToken },
@@ -499,6 +524,7 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     fetchCircle: () => reject(ROUTE_PATHS.circle),
     syncCircleAction: () => reject(ROUTE_PATHS.circle),
     lookupInvite: () => reject(ROUTE_PATHS.pairingInvite),
+    fetchPairing: () => reject(ROUTE_PATHS.pairing),
     syncPairing: () => reject(ROUTE_PATHS.pairing),
     fetchDigest: () => reject(ROUTE_PATHS.digest),
     fetchCalendar: () => reject(ROUTE_PATHS.calendar),
@@ -518,6 +544,7 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncBillDecision: () => reject(ROUTE_PATHS.billPay),
     syncMedications: () => reject(ROUTE_PATHS.medications),
     fetchEnclaveHealth: () => reject(ROUTE_PATHS.health),
+    fetchEnclaveSessionHealth: () => reject(ROUTE_PATHS.health),
     fetchB2bQuestionnaire: () => reject(ROUTE_PATHS.b2bQuestionnaire),
     fetchConciergeVoice: () => reject(ROUTE_PATHS.conciergeVoice),
     syncConciergeVoice: () => reject(ROUTE_PATHS.conciergeVoice),
@@ -615,11 +642,39 @@ function makeSyncBody(
 }
 
 function resolveSessionToken(source: EnclaveSessionTokenSource | undefined): SecretEnclaveSessionToken | undefined {
-  if (source === undefined) return configuredSessionToken()
+  if (source === undefined) return undefined
   if (typeof source === "function") {
-    return parseEnclaveSessionToken(source()) ?? configuredSessionToken()
+    return parseEnclaveSessionToken(source())
   }
   return source
+}
+
+function formatEnclaveRejection(status: number, errorCode?: string, detailReason?: string): string {
+  if (status === 410 || errorCode === "expired" || detailReason === "invite_expired") {
+    return "This invite has expired. Ask for a new invite from her tablet."
+  }
+  if (detailReason === "care_circle_account_already_active") {
+    return "This Grace account is already connected to a household."
+  }
+  if (detailReason === "invalid_invite_token") {
+    return "This invite is expired, already used, or was revoked."
+  }
+  if (detailReason === "care_circle_member_revoked") {
+    return "Your access to this household was removed."
+  }
+  if (errorCode === "care_circle_membership_denied") {
+    return "This Grace account doesn't have access to that household."
+  }
+  if (status === 401 || errorCode === "authentication_required") {
+    return "Sign in to your Grace account first."
+  }
+  if (status === 404 && (errorCode === "invite_not_found" || errorCode === "invalid")) {
+    return "This invite code wasn't found or was already used."
+  }
+  if (status === 404 && errorCode === "pilot_route_unavailable") {
+    return "This feature isn't enabled in the current pilot."
+  }
+  return `Household enclave rejected the request (${status})`
 }
 
 function makeEnclaveTransport(
@@ -659,10 +714,18 @@ function makeEnclaveTransport(
       })
     }
     if (response.status < 200 || response.status >= 300) {
+      const rawError = response.json catch effect () => undefined
+      const decodedError = Schema.decodeUnknownOption(EnclaveErrorBodySchema)(rawError)
+      const errorCode = Option.isSome(decodedError)
+        ? (decodedError.value.error ?? decodedError.value.status)
+        : undefined
+      const detailReason = Option.isSome(decodedError) ? decodedError.value.reason : undefined
+      const code = detailReason ?? errorCode
       throw new EnclaveRequestError({
         endpoint,
         status: response.status,
-        reason: `Household enclave rejected the request (${response.status})`,
+        reason: formatEnclaveRejection(response.status, errorCode, detailReason),
+        ...(code !== undefined ? { code } : {}),
       })
     }
     return response
@@ -726,7 +789,13 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           }
         },
         effect syncCircleAction(payload: EnclaveCircleActionPayload) {
-          try postJson(ROUTE_PATHS.circle, payload)
+          const response = try postJson(ROUTE_PATHS.circle, payload)
+          const raw = response.json catch effect () => ({})
+          const rec = asRecord(raw)
+          return {
+            householdId: typeof rec.householdId === "string" ? rec.householdId : "",
+            action: typeof rec.action === "string" ? rec.action : payload.action,
+          }
         },
         effect lookupInvite(code: string) {
           const endpoint = `${ROUTE_PATHS.pairingInvite}?code=${encodeURIComponent(code)}`
@@ -763,6 +832,19 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
             invitedBy: legacy.invitedBy,
             firstName: legacy.firstName,
             grants: legacy.grants,
+          }
+        },
+        effect fetchPairing() {
+          const endpoint = ROUTE_PATHS.pairing
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "pairing")
+          const envelope = Schema.decodeUnknownEffect(CompanionSyncResponseSchema)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected pairing payload" })
+          }
+          return {
+            householdId: envelope.householdId,
+            revision: envelope.revision,
+            data: envelope.data,
           }
         },
         effect syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload) {
@@ -936,6 +1018,23 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
           return asRecord(try readJson(endpoint, response, "health"))
         },
+        effect fetchEnclaveSessionHealth() {
+          const endpoint = ROUTE_PATHS.health
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = asRecord(try readJson(endpoint, response, "health"))
+          const parsed = Schema.decodeUnknownOption(EnclaveHealthResponseSchema)(raw)
+          const value = Option.isSome(parsed) ? parsed.value : {}
+          const actorRole = parseCaregiverRole(value.actorRole)
+          return {
+            status: value.status ?? "ok",
+            zoneMode: value.zoneMode ?? "two-zone-hipaa",
+            ...(value.householdId !== undefined && value.householdId.trim() !== "" ? { householdId: value.householdId.trim() } : {}),
+            ...(value.memberId !== undefined && value.memberId.trim() !== "" ? { memberId: value.memberId.trim() } : {}),
+            ...(actorRole !== undefined ? { actorRole } : {}),
+            ...(value.availability !== undefined ? { availability: value.availability } : {}),
+            raw,
+          }
+        },
         effect fetchB2bQuestionnaire() {
           const endpoint = `${ROUTE_PATHS.b2bQuestionnaire}?questionnaireId=grace-b2b-baseline&requestedScored=false`
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
@@ -1038,7 +1137,7 @@ export function enclaveClientFromHttp(
 
 export function enclaveClientLive(
   origin: string = configuredEnclaveOrigin(),
-  tokenSource: EnclaveSessionTokenSource | undefined = configuredSessionToken(),
+  tokenSource?: EnclaveSessionTokenSource,
 ): Layer.Layer<EnclaveClient> {
   return Layer.provide(
     enclaveClientFromHttp(origin, tokenSource),

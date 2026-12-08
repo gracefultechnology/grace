@@ -74,6 +74,7 @@ import {
   useCalendarSelector,
   useCareCircleSelector,
   useDeliveriesSelector,
+  useFeatureAvailable,
   usePairingSelector,
   useRidesSelector,
   useSeniorLabel,
@@ -489,6 +490,8 @@ function TodayHeroHeader({
   readonly onSeeScreen: () => void;
   readonly onSend: () => void;
 }) {
+  const callingAvailable = useFeatureAvailable("FeatureCalling");
+  const mediaAvailable = useFeatureAvailable("FeatureMedia");
   return (
     <section aria-label={label || "Home"} className="flex flex-col gap-3">
       <div className="flex items-center gap-3">
@@ -513,16 +516,18 @@ function TodayHeroHeader({
       </div>
       {label ? (
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="prominent"
-            size="sm"
-            disabled={busy || isOffline}
-            className="min-h-11 rounded-full font-bold"
-            onClick={onVideoCall}
-          >
-            <Video aria-hidden size={16} />
-            Video call {label}
-          </Button>
+          {callingAvailable ? (
+            <Button
+              variant="prominent"
+              size="sm"
+              disabled={busy || isOffline}
+              className="min-h-11 rounded-full font-bold"
+              onClick={onVideoCall}
+            >
+              <Video aria-hidden size={16} />
+              Video call {label}
+            </Button>
+          ) : null}
           {isOffline ? (
             <a
               href={telHref}
@@ -531,7 +536,7 @@ function TodayHeroHeader({
               <Phone aria-hidden size={16} />
               Call her phone
             </a>
-          ) : canSeeScreen ? (
+          ) : callingAvailable && canSeeScreen ? (
             <Button
               variant="outline"
               size="sm"
@@ -543,15 +548,17 @@ function TodayHeroHeader({
               See screen
             </Button>
           ) : null}
-          <Button
-            variant="outline"
-            size="sm"
-            className="min-h-11 rounded-full font-bold"
-            onClick={onSend}
-          >
-            <Send aria-hidden size={16} />
-            Send to {label}
-          </Button>
+          {mediaAvailable ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 rounded-full font-bold"
+              onClick={onSend}
+            >
+              <Send aria-hidden size={16} />
+              Send to {label}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </section>

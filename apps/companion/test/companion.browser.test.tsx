@@ -59,7 +59,7 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
     }),
   changeCarePlan: () => Effect.void,
   fetchCircle: () => Effect.succeed({ householdId: "household-1", carePlan: "Independent", members: [] }),
-  syncCircleAction: () => Effect.void,
+  syncCircleAction: (payload) => Effect.succeed({ householdId: "household-1", action: payload.action }),
   lookupInvite: (code) =>
     Effect.succeed({
       code,
@@ -78,6 +78,7 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
         alerts: true,
       }),
     }),
+  fetchPairing: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
   syncPairing: () => Effect.void,
   fetchDigest: () =>
     Effect.succeed({
@@ -118,6 +119,15 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
   syncMedications: () => Effect.void,
   fetchEnclaveHealth: () =>
     Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),
+  fetchEnclaveSessionHealth: () =>
+    Effect.succeed({
+      status: "ok",
+      zoneMode: "two-zone-hipaa",
+      householdId: "household-1",
+      memberId: "primary",
+      actorRole: "PrimaryCaregiver",
+      raw: { status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true },
+    }),
   fetchB2bQuestionnaire: () =>
     Effect.succeed({
       product: "Grace Caregiver Platform",
@@ -346,7 +356,8 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   const pairingState = await runtime.runPromise(Effect.flatMap(PairingMachine, (m) => m.get()));
   expect(pairingState.stage).toBe("Paired");
   expect(pairingState.notificationsOn).toBe(true);
-  expect(localStorage.getItem("grace.companion.session.v1")).toContain("PrimaryCaregiver");
+  expect(localStorage.getItem("grace.companion.session.v2")).toContain("PrimaryCaregiver");
+  expect(localStorage.getItem("grace.companion.session.v1")).toBeNull();
 
   await page.getByRole("button", { name: /^People/ }).click();
   await expect.element(page.getByRole("button", { name: "You — My page" })).toBeVisible();
@@ -655,4 +666,36 @@ it("Concierge operator console mounts only at /concierge with 4 panels", async (
   await page.getByRole("button", { name: "Execute H-DEK Crypto-Shred" }).click();
   await page.getByRole("button", { name: "Confirm Destroy H-DEK" }).click();
   await expect.element(page.getByText("H-DEK Destroyed")).toBeVisible();
+});
+
+// spec/companion/index.md, "Story: Sign Companion in before accepting a household invite and expose only ready pilot features"
+it("Pilot availability gates vault, calendar and unready concierge services in the UI", async () => {
+  const pilotRoutes = [
+    "/api/product/enclave/health",
+    "/api/product/enclave/audit/chain",
+    "/api/product/enclave/circle",
+    "/api/product/enclave/companion/pairing",
+    "/api/product/enclave/companion/pairing/invite",
+    "/api/product/enclave/concierge/rides",
+  ];
+  await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs("PrimaryCaregiver"),
+    availability: {
+      restricted: true,
+      routes: pilotRoutes,
+      providers: ["rides"],
+    },
+    enclaveLayer: acceptingEnclave,
+  });
+
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  await expect.element(page.getByText("Shared calendar is not enabled in this pilot yet.")).toBeVisible();
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  await expect.element(page.getByText("Documents and vault controls are not enabled in this pilot.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Unlock with Face ID" })).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "You — My page" }).click();
+  await expect.element(page.getByText("Not in pilot").first()).toBeVisible();
 });

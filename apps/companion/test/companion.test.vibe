@@ -5,6 +5,7 @@ import { ExperimentalNodeFileSystem } from "vibelang-runtime/experimental/platfo
 import {
   callButtonWords,
   controlPillWords,
+  isCompanionFeatureAvailable,
   resolvedSeniorLabel,
   roleFor,
   sendWords,
@@ -30,6 +31,7 @@ import { Schemas as NotificationSchemas } from "../gen/companion__notifications.
 import { testSender } from "../src/actors.auth.vibe"
 import {
   ActivityLogStore,
+  AvailabilityStore,
   BenefitsMachine,
   BillCoSignStore,
   BillPayMachine,
@@ -38,6 +40,7 @@ import {
   CompanionSession,
   CompanionShell,
   DeliveriesMachine,
+  IdentityStore,
   MediaShareStore,
   NotificationsMachine,
   PairingMachine,
@@ -58,6 +61,7 @@ import {
   enclaveClientFromHttp,
   enclaveClientLive,
 } from "../src/enclaveClient.vibe"
+import { companionIdentityClientFromHttp } from "../src/identityClient.vibe"
 import { createCompanionNativeBridge } from "../src/nativePlugins.ts"
 import { connectedAs, permissiveNativeBridge, secretOperations } from "./nativeBridge.fixture.ts"
 
@@ -1157,7 +1161,7 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 31)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 32)
             assert.strictEqual(declaredRoutes.size, 59)
             assert.deepStrictEqual(missingRoutes, [])
           })
@@ -1493,6 +1497,484 @@ it.effect(
           assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("haltBillPayment")'), true)
           assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("setUpRideVendor")'), true)
           assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("updateScopes")'), true)
+        })
+      }
+    },
+)
+
+it.effect(
+  `Identity bootstrap requires sign-in before invite acceptance, invalidates incompatible persisted sessions, consumes invites on the server with expired/replayed/wrong-account/revoked denials, and derives pilot feature availability (spec/companion/index.md, "Story: Sign Companion in before accepting a household invite and expose only ready pilot features")`,
+  () =>
+    effect {
+      let currentAccount: { readonly id: string; readonly email: string; readonly token: string } | null = null
+      let pendingCode = "654321"
+      const invites = new Map<
+        string,
+        {
+          readonly code: string
+          readonly memberId: string
+          readonly householdId: string
+          readonly role: "PrimaryCaregiver" | "CaregiverEditor"
+          readonly status: "valid" | "expired" | "consumed" | "revoked"
+        }
+      >([
+        ["JOIN-VALID", { code: "JOIN-VALID", memberId: "editor_susan", householdId: "hh-pilot-1", role: "CaregiverEditor", status: "valid" }],
+        ["JOIN-EXPIRED", { code: "JOIN-EXPIRED", memberId: "editor_exp", householdId: "hh-pilot-1", role: "CaregiverEditor", status: "expired" }],
+        ["JOIN-REVOKED", { code: "JOIN-REVOKED", memberId: "editor_rev", householdId: "hh-pilot-1", role: "CaregiverEditor", status: "revoked" }],
+      ])
+      const activeMembers = new Map<string, { readonly householdId: string; readonly memberId: string; readonly role: "PrimaryCaregiver" | "CaregiverEditor" }>([
+        ["acc_already_member", { householdId: "hh-pilot-2", memberId: "primary_2", role: "PrimaryCaregiver" }],
+      ])
+      let tabletAnsweredYes = false
+
+      const readJsonBody = (req: HttpClientRequest.HttpClientRequest): Record<string, unknown> => {
+        if (req.body._tag !== "Uint8Array") return {}
+        const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(
+          new TextDecoder().decode(req.body.body),
+        )
+        return Option.isSome(parsed) ? parsed.value : {}
+      }
+
+      const jsonReply = (req: HttpClientRequest.HttpClientRequest, payload: unknown, status: number) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            req,
+            HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(payload, { status })),
+          ),
+        )
+
+      const identityHttp = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((req) => {
+          const url = new URL(req.url)
+          const body = readJsonBody(req)
+          if (url.pathname === "/api/auth/providers") {
+            return jsonReply(req, { google: true, email: true }, 200)
+          }
+          if (url.pathname === "/api/auth/session") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(
+                  HttpServerResponse.jsonUnsafe(
+                    {
+                      account: currentAccount ? { id: currentAccount.id, email: currentAccount.email } : null,
+                      ...(currentAccount ? { accessToken: currentAccount.token } : {}),
+                    },
+                    { status: 200 },
+                  ),
+                ),
+              ),
+            )
+          }
+          if (url.pathname === "/api/v1/user") {
+            const authHeader = req.headers.authorization
+            if (currentAccount !== null && authHeader === `Bearer ${currentAccount.token}`) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  req,
+                  HttpServerResponse.toWeb(
+                    HttpServerResponse.jsonUnsafe(
+                      { success: true, data: { id: currentAccount.id, email: currentAccount.email } },
+                      { status: 200 },
+                    ),
+                  ),
+                ),
+              )
+            }
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "unauthorized" }, { status: 401 })),
+              ),
+            )
+          }
+          if (url.pathname === "/api/auth/email/send") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 })),
+              ),
+            )
+          }
+          if (url.pathname === "/api/auth/email/verify") {
+            if (body.code !== pendingCode) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  req,
+                  HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "verification_failed" }, { status: 401 })),
+                ),
+              )
+            }
+            const email = typeof body.email === "string" ? body.email : "susan@example.com"
+            currentAccount = email === "other@example.com"
+              ? { id: "acc_already_member", email, token: "eliza_session_other_account" }
+              : email === "outsider@example.com"
+                ? { id: "acc_outsider", email, token: "eliza_session_outsider_account" }
+                : { id: "acc_susan_pilot", email, token: "eliza_session_susan_pilot" }
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(
+                  HttpServerResponse.jsonUnsafe(
+                    { account: { id: currentAccount.id, email: currentAccount.email }, accessToken: currentAccount.token },
+                    { status: 200 },
+                  ),
+                ),
+              ),
+            )
+          }
+          if (url.pathname === "/api/auth/logout" || url.pathname === "/api/auth/device/revoke") {
+            currentAccount = null
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ ok: true }, { status: 200 })),
+              ),
+            )
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              req,
+              HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "not_found" }, { status: 404 })),
+            ),
+          )
+        }),
+      )
+
+      const pilotRoutes = [
+        "/api/product/enclave/health",
+        "/api/product/enclave/audit/chain",
+        "/api/product/enclave/circle",
+        "/api/product/enclave/companion/pairing",
+        "/api/product/enclave/companion/pairing/invite",
+        "/api/product/enclave/companion/services",
+        "/api/product/enclave/concierge/rides",
+        "/api/product/enclave/concierge/grocery",
+        "/api/product/enclave/concierge/bill-pay",
+        "/api/product/enclave/concierge/home-services",
+      ]
+
+      const enclaveHttp = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((req) => {
+          const url = new URL(req.url)
+          const body = readJsonBody(req)
+          if (url.pathname === "/api/product/enclave/companion/pairing/invite") {
+            const code = url.searchParams.get("code") ?? ""
+            const inv = invites.get(code)
+            if (inv === undefined || inv.status === "consumed" || inv.status === "revoked") {
+              return jsonReply(req, { valid: false, status: "invalid" }, 404)
+            }
+            if (inv.status === "expired") {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  req,
+                  HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ valid: false, status: "expired" }, { status: 410 })),
+                ),
+              )
+            }
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(
+                  HttpServerResponse.jsonUnsafe(
+                    {
+                      valid: true,
+                      status: "valid",
+                      code: inv.code,
+                      inviteToken: inv.code,
+                      householdId: inv.householdId,
+                      seniorDisplayName: "Margaret",
+                      invitedBy: "Margaret",
+                      memberId: inv.memberId,
+                      role: inv.role,
+                      expiresAt: "2027-01-01T00:00:00Z",
+                    },
+                    { status: 200 },
+                  ),
+                ),
+              ),
+            )
+          }
+
+          const auth = req.headers.authorization
+          const callerAccount =
+            auth === "Bearer eliza_session_susan_pilot"
+              ? "acc_susan_pilot"
+              : auth === "Bearer eliza_session_other_account"
+                ? "acc_already_member"
+                : auth === "Bearer eliza_session_outsider_account"
+                  ? "acc_outsider"
+                  : undefined
+          if (callerAccount === undefined) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "authentication_required" }, { status: 401 })),
+              ),
+            )
+          }
+          if (!pilotRoutes.includes(url.pathname)) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "pilot_route_unavailable" }, { status: 404 })),
+              ),
+            )
+          }
+          if (url.pathname === "/api/product/enclave/circle" && req.method === "POST" && body.action === "accept") {
+            if (activeMembers.has(callerAccount)) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  req,
+                  HttpServerResponse.toWeb(
+                    HttpServerResponse.jsonUnsafe(
+                      { error: "care_circle_membership_denied", reason: "care_circle_account_already_active" },
+                      { status: 403 },
+                    ),
+                  ),
+                ),
+              )
+            }
+            const token = typeof body.inviteToken === "string" ? body.inviteToken : ""
+            const memberId = typeof body.memberId === "string" ? body.memberId : ""
+            const inv = invites.get(token)
+            if (inv === undefined || inv.status !== "valid" || inv.memberId !== memberId) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  req,
+                  HttpServerResponse.toWeb(
+                    HttpServerResponse.jsonUnsafe(
+                      { error: "care_circle_membership_denied", reason: "invalid_invite_token" },
+                      { status: 403 },
+                    ),
+                  ),
+                ),
+              )
+            }
+            invites.set(token, { ...inv, status: "consumed" })
+            activeMembers.set(callerAccount, { householdId: inv.householdId, memberId: inv.memberId, role: inv.role })
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ householdId: inv.householdId, action: "accept" }, { status: 200 })),
+              ),
+            )
+          }
+
+          const membership = activeMembers.get(callerAccount)
+          if (membership === undefined) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(
+                  HttpServerResponse.jsonUnsafe(
+                    { error: "care_circle_membership_denied", reason: "care_circle_member_revoked" },
+                    { status: 403 },
+                  ),
+                ),
+              ),
+            )
+          }
+
+          if (url.pathname === "/api/product/enclave/health") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(
+                  HttpServerResponse.jsonUnsafe(
+                    {
+                      status: "ok",
+                      zoneMode: "synthetic-pilot",
+                      householdId: membership.householdId,
+                      memberId: membership.memberId,
+                      actorRole: membership.role,
+                      availability: { routes: pilotRoutes, providers: ["rides", "grocery"] },
+                    },
+                    { status: 200 },
+                  ),
+                ),
+              ),
+            )
+          }
+
+          if (url.pathname === "/api/product/enclave/companion/pairing" && req.method === "GET") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(
+                  HttpServerResponse.jsonUnsafe(
+                    {
+                      householdId: membership.householdId,
+                      area: "pairing",
+                      revision: tabletAnsweredYes ? 2 : 1,
+                      data: tabletAnsweredYes
+                        ? { action: "seniorAnswerJoin", memberId: membership.memberId, yes: true }
+                        : {},
+                    },
+                    { status: 200 },
+                  ),
+                ),
+              ),
+            )
+          }
+
+          if (url.pathname === "/api/product/enclave/circle" && req.method === "GET") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                HttpServerResponse.toWeb(
+                  HttpServerResponse.jsonUnsafe(
+                    {
+                      householdId: membership.householdId,
+                      carePlan: "Collaborative",
+                      members: [{ memberId: membership.memberId, role: membership.role, status: "ActiveMember" }],
+                    },
+                    { status: 200 },
+                  ),
+                ),
+              ),
+            )
+          }
+
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              req,
+              HttpServerResponse.toWeb(
+                HttpServerResponse.jsonUnsafe(
+                  { householdId: membership.householdId, area: "pairing", revision: 1, data: {} },
+                  { status: 200 },
+                ),
+              ),
+            ),
+          )
+        }),
+      )
+
+      let secureStoredSession: string | null = JSON.stringify({
+        schemaVersion: 1,
+        kind: "Connected",
+        role: "PrimaryCaregiver",
+        areas: ["today"],
+        householdId: "hh-stale",
+      })
+      const baseBridge = permissiveNativeBridge()
+      const secureBridge = {
+        ...baseBridge,
+        vault: {
+          ...baseBridge.vault,
+          storeSession: ({ sessionJson }: { readonly sessionJson: string }) => {
+            secureStoredSession = sessionJson
+            return Promise.resolve({ stored: true })
+          },
+          loadSession: () => Promise.resolve({ sessionJson: secureStoredSession }),
+          clearSession: () => {
+            secureStoredSession = null
+            return Promise.resolve({ cleared: true })
+          },
+        },
+      }
+
+      const tokenRef = { current: "" }
+      const makePilotLayer = () =>
+        companionApplication({
+          bridge: secureBridge,
+          requireIdentityForInvite: true,
+          identityLayer: Layer.provide(companionIdentityClientFromHttp("https://api-staging.graceforseniors.com"), identityHttp),
+          enclaveLayer: Layer.provide(
+            enclaveClientFromHttp("https://grace-pilot-enclave-pilot.up.railway.app", () => tokenRef.current),
+            enclaveHttp,
+          ),
+        })
+
+      provide makePilotLayer() {
+        const shell = try CompanionShell
+        const sessionSvc = try CompanionSession
+        const identityStore = (try IdentityStore).store
+        const availabilityStore = (try AvailabilityStore).store
+        const pairing = try PairingMachine
+
+        const bootstrappedSignedOut = try shell.bootstrapIdentity()
+        const staleSessionCleared = (try sessionSvc.get()).kind === "NotConnected" && secureStoredSession === null
+
+        const expiredLookup = try refusal(shell.openInvite("JOIN-EXPIRED"))
+        const revokedLookup = try refusal(shell.openInvite("JOIN-REVOKED"))
+
+        try shell.openInvite("JOIN-VALID")
+        const unauthJoinRefused = try refusal(shell.joinCircle())
+
+        try shell.sendSignInEmailCode("other@example.com")
+        const wrongAccountSignedIn = try shell.verifySignInEmailCode("other@example.com", "654321")
+        tokenRef.current = wrongAccountSignedIn.accessToken ?? ""
+        const wrongAccountAcceptRefused = try refusal(shell.joinCircle())
+
+        try shell.signOutAccount()
+        tokenRef.current = ""
+        try shell.sendSignInEmailCode("outsider@example.com")
+        const outsiderSignedIn = try shell.verifySignInEmailCode("outsider@example.com", "654321")
+        tokenRef.current = outsiderSignedIn.accessToken ?? ""
+        const outsiderHealthRefused = try refusal(shell.fetchEnclaveHealth())
+
+        try shell.signOutAccount()
+        tokenRef.current = ""
+        try shell.sendSignInEmailCode("susan@example.com")
+        const susanSignedIn = try shell.verifySignInEmailCode("susan@example.com", "654321")
+        tokenRef.current = susanSignedIn.accessToken ?? ""
+
+        try shell.openInvite("JOIN-VALID")
+        try shell.joinCircle()
+        try shell.skipPairingPhoto()
+        const polledBeforeYes = try shell.pollPairingApproval()
+        tabletAnsweredYes = true
+        const polledAfterYes = try shell.pollPairingApproval()
+        try shell.skipPairingNotifications("Mom")
+
+        const pairedSession = try sessionSvc.get()
+        const pairedAvailability = try sync(() => availabilityStore.get())
+        const pairedIdentity = try sync(() => identityStore.get())
+        const pairedStage = (try pairing.get()).stage
+
+        const replayedLookup = try refusal(shell.openInvite("JOIN-VALID"))
+
+        try Effect.try(() => {
+          assert.strictEqual(bootstrappedSignedOut, false)
+          assert.strictEqual(staleSessionCleared, true)
+          assert.strictEqual(String(expiredLookup).includes("expired"), true)
+          assert.strictEqual(String(revokedLookup).includes("wasn't found"), true)
+          assert.strictEqual(unauthJoinRefused, "Sign in to your Grace account before accepting this invite.")
+          assert.strictEqual(String(wrongAccountAcceptRefused).includes("already connected"), true)
+          assert.strictEqual(outsiderHealthRefused !== "succeeded", true)
+          assert.strictEqual(polledBeforeYes, false)
+          assert.strictEqual(polledAfterYes, true)
+          assert.strictEqual(pairedStage, "Paired")
+          assert.strictEqual(pairedIdentity.auth.tag, "IdentitySignedIn")
+          assert.strictEqual(pairedSession.kind, "Connected")
+          if (pairedSession.kind === "Connected") {
+            assert.strictEqual(pairedSession.householdId, "hh-pilot-1")
+            assert.strictEqual(pairedSession.memberId, "editor_susan")
+            assert.strictEqual(pairedSession.role, "CaregiverEditor")
+            assert.strictEqual(pairedSession.accountId, "acc_susan_pilot")
+          }
+          assert.strictEqual(secureStoredSession !== null && secureStoredSession.includes("hh-pilot-1"), true)
+          assert.strictEqual(pairedAvailability.restricted, true)
+          assert.strictEqual(
+            isCompanionFeatureAvailable("FeatureRides", pairedAvailability.restricted, [...pairedAvailability.routes], [...pairedAvailability.providers]),
+            true,
+          )
+          assert.strictEqual(
+            isCompanionFeatureAvailable("FeatureBillPay", pairedAvailability.restricted, [...pairedAvailability.routes], [...pairedAvailability.providers]),
+            false,
+          )
+          assert.strictEqual(
+            isCompanionFeatureAvailable("FeatureVaultDocuments", pairedAvailability.restricted, [...pairedAvailability.routes], [...pairedAvailability.providers]),
+            false,
+          )
+          assert.strictEqual(
+            isCompanionFeatureAvailable("FeatureMedical", pairedAvailability.restricted, [...pairedAvailability.routes], [...pairedAvailability.providers]),
+            false,
+          )
+          assert.strictEqual(replayedLookup !== "succeeded", true)
         })
       }
     },
