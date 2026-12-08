@@ -809,6 +809,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
 })
 
 describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2 scrubbing, and crypto-shred (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event")`, () => {
+  // spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
   it.effect("keeps pilot journeys on their own database and outside protected routes", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       try setupEnclaveDatabase()
@@ -824,11 +825,39 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try expectDeep(valid({ ...env, DATABASE_URL: pilotDb, TELNYX_BAA_EXECUTED: "true" }), false)
 
       const live = try callEnclave("GET", "/health", undefined, { env, unauthenticated: true })
-      try expectDeep([live.status, live.body.zone], [200, "synthetic-pilot"])
+      try expectDeep([live.status, live.body.zone, live.body.availability], [200, "synthetic-pilot", undefined])
+      const routes = [
+        "/api/product/enclave/health",
+        "/api/product/enclave/audit/chain",
+        "/api/product/enclave/circle",
+        "/api/product/enclave/companion/pairing",
+        "/api/product/enclave/companion/pairing/invite",
+        "/api/product/enclave/companion/services",
+        "/api/product/enclave/concierge/rides",
+        "/api/product/enclave/concierge/grocery",
+        "/api/product/enclave/concierge/bill-pay",
+        "/api/product/enclave/concierge/home-services",
+      ]
       const admitted = try callEnclave("GET", "/api/product/enclave/health", undefined, { env })
       try expectDeep([admitted.status, admitted.body.enclaveHostZone, admitted.body.rlsEnforced], [200, "synthetic-pilot", true])
+      try expectDeep(admitted.body.availability, { routes, providers: [] })
+      const placesEnv = {
+        ...env, GOOGLE_PLACES_API_URL: "https://places.googleapis.com", GOOGLE_PLACES_API_KEY: "places-fixture",
+        GROCERY_API_URL: "https://groceries.example.test", GROCERY_API_KEY: "grocery-fixture",
+      }
+      const placesReady = try callEnclave("GET", "/api/product/enclave/health", undefined, { env: placesEnv })
+      try expectDeep([placesReady.status, placesReady.body.availability], [200, { routes, providers: ["home-services"] }])
+      for (const unconfigured of [
+        { ...placesEnv, GOOGLE_PLACES_API_KEY: " " },
+        { ...placesEnv, GOOGLE_PLACES_API_URL: "http://places.googleapis.com" },
+      ]) {
+        const health = try callEnclave("GET", "/api/product/enclave/health", undefined, { env: unconfigured })
+        try expectDeep([health.status, health.body.availability], [200, { routes, providers: [] }])
+      }
+      const protectedHealth = try callEnclave("GET", "/api/product/enclave/health", undefined, { env: defaultEnclaveEnv })
+      try expectDeep([protectedHealth.status, protectedHealth.body.availability], [200, undefined])
       const unrelated = try callEnclave("GET", "/api/product/enclave/health", undefined, { env, account: "acc_beta" })
-      try expectDeep(unrelated.status, 403)
+      try expectDeep([unrelated.status, unrelated.body.availability], [403, undefined])
       const missingSession = try callEnclave("GET", "/api/product/enclave/concierge/grocery", undefined, { env, unauthenticated: true })
       try expectDeep(missingSession.status, 401)
       for (const path of ["documents", "vault/envelopes", "wellness", "concierge/medications", "privacy/shred", "phi/route", "zone2/dispatch"]) {

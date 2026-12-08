@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 import {
   type BoundaryState,
   type FieldKind,
@@ -26,9 +26,10 @@ import {
   personOf,
   verifyAuditChain,
 } from "@repo/shared"
+import { syntheticPilotPaths, syntheticPilotProviders } from "../gen/cloud__enclave.effect.vibe"
 import { SenderNotAdmitted, admit, auditEnclaveService, circleSender, enclaveSender, enclaveSystem, zoneOneStagingBroker, zoneTwoBroker } from "./callers.auth.vibe"
 import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
-import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
+import { dispatchHouseholdPushBatch, parseAllowedEgressOrigin } from "./enclave/push.egress.vibe"
 import { dispatchZoneTwoProjectedPayload } from "./enclave/zoneTwo.egress.vibe"
 import { generateInviteToken, sha256HexUtf8 } from "./enclaveCrypto.ts"
 import {
@@ -104,6 +105,8 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
   const syntheticPilot = env.ENCLAVE_ZONE_MODE === "synthetic-pilot"
   const allZoneOneVerified = !syntheticPilot && ZONE_ONE_BAA_ENDPOINTS.every((ep) => isEndpointZoneOneBaa(ep))
   const orangeProxyBlocked = !isEndpointZoneOneBaa("CloudflareOrangeProxy")
+  const placesConfigured = (env.GOOGLE_PLACES_API_KEY?.trim() ?? "") !== "" &&
+    parseAllowedEgressOrigin(env.GOOGLE_PLACES_API_URL) !== undefined
   return enclaveJson(200, {
     status: "ok",
     zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
@@ -113,6 +116,9 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
     hdekStatus: result.caller.hdekStatus,
     rlsEnforced: result.activeRls === result.caller.householdId && result.activeRole.length > 0,
     rlsActiveHousehold: result.activeRls,
+    ...(syntheticPilot ? {
+      availability: { routes: [...syntheticPilotPaths], providers: syntheticPilotProviders(placesConfigured) },
+    } : {}),
     baaPosture: {
       twoZoneIsolation: allZoneOneVerified && orangeProxyBlocked,
       zone1BaaEndpoints: syntheticPilot ? [] : ZONE_ONE_BAA_ENDPOINTS,

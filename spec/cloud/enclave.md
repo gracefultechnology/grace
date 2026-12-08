@@ -557,7 +557,7 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
 
-pure def syntheticPilotPath(path: str): bool = Set(
+pure val syntheticPilotPaths: Set[str] = Set(
   "/api/product/enclave/health",
   "/api/product/enclave/audit/chain",
   "/api/product/enclave/circle",
@@ -568,8 +568,18 @@ pure def syntheticPilotPath(path: str): bool = Set(
   "/api/product/enclave/concierge/grocery",
   "/api/product/enclave/concierge/bill-pay",
   "/api/product/enclave/concierge/home-services"
-).contains(path)
+)
+
+pure def syntheticPilotPath(path: str): bool = syntheticPilotPaths.contains(path)
+
+pure def syntheticPilotProviders(placesConfigured: bool): List[str] =
+  if (placesConfigured) List("home-services") else List()
 ```
+
+Authenticated synthetic pilot health reports the same routes the server
+admits and advertises Home Services when its Places lookup has an allowed
+provider URL and an API key. A vendor's observed response establishes a
+quote or accepted job.
 
 ## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks
 
