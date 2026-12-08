@@ -10,6 +10,7 @@ strings behind named secrets and egress modules, and rewrites the registered
 Stripe billing webhook path before forwarding to `@elizaos/cloud-worker`.
 
 - [Zone-1 HIPAA Enclave HTTP surface](./enclave.md)
+- [Private provider adapter service](./providerAdapters.md)
 
 ## Domain
 
