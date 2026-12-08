@@ -625,7 +625,7 @@ pure def syntheticPilotPath(path: str): bool = Set(
   "/api/product/enclave/health",
   "/api/product/enclave/audit/chain",
   "/api/product/enclave/circle",
-  syntheticBenefitsRoute,
+  "/api/product/enclave/benefits",
   "/api/product/enclave/companion/pairing",
   "/api/product/enclave/companion/pairing/invite",
   "/api/product/enclave/companion/services",
@@ -713,7 +713,7 @@ is computed.
 
 ```quint
 pure val verticalValues = Set("rides", "grocery", "bill-pay", "home-services", "medications", "human-desk", "voice")
-pure val pathValues = Set("/health", "/api/product/enclave/health", syntheticBenefitsRoute, "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events", "/api/product/enclave/concierge/grocery/pilot")
+pure val pathValues = Set("/health", "/api/product/enclave/health", "/api/product/enclave/benefits", "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events", "/api/product/enclave/concierge/grocery/pilot")
 
 pure def lawPilotProvidersNeedServedRoute(vertical: str, adapterConfigured: bool): bool =
   providerAvailable(vertical, adapterConfigured, true) implies
