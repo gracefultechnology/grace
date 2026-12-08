@@ -90,7 +90,7 @@ export function NotificationsSection() {
         />
         <SettingsSwitchRow
           title="Ride and delivery updates"
-          subtitle="Send push alerts in addition to Home's Now card"
+          subtitle="Send push alerts for rides and grocery order updates in addition to Home's Now card"
           checked={notifications.rideUpdatesOn}
           onCheckedChange={(checked) => void run((shell) => shell.setRideUpdates(checked))}
         />

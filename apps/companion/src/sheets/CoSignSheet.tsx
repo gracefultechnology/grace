@@ -25,17 +25,28 @@ import {
   type SheetStatus,
 } from "../../gen/companion__servicesHub.ts";
 import type { BillPayPolicy } from "../../gen/concierge__billPayGuardrails.ts";
-import type { Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
+import {
+  canSettleProblem,
+  isMealMeChannel,
+  quoteStillValid,
+  type Deliveries,
+  type OrderProblem,
+  type PendingSubstitution,
+} from "../../gen/concierge__groceryAndErrands.ts";
 import { askOf, priceCeiling, type Services } from "../../gen/concierge__homeServices.ts";
 import type { Rides } from "../../gen/concierge__ridePlanning.ts";
 import { programOf, type Benefits } from "../../gen/shared__benefits.ts";
 import {
   formatCents,
+  formatDropoffPreference,
   formatProName,
   formatServiceCategory,
   formatShortMinute,
+  formatSignedCents,
+  formatStoreName,
   formatVendorChannel,
   type CoSignTarget,
+  type SavedPaymentMethod,
 } from "../companionTypes.ts";
 import {
   selectWhole,
@@ -64,6 +75,10 @@ function sheetStatusText(
       return "Needs your OK";
     case "Sending":
       return "Sending…";
+    case "CheckingStatus":
+      return "Checking order status…";
+    case "SubstitutionWaiting":
+      return "Substitution waiting";
     case "WaitingForHerTap":
       return options.isApplication
         ? `Waiting for ${seniorLabel || "her"} to finish on the agency site`
@@ -88,8 +103,140 @@ function sheetStatusText(
 function statusBadgeTone(status: SheetStatus, declined: boolean): "ok" | "warn" | "info" | "destructive" {
   if (declined || status === "DidntGoThrough") return "destructive";
   if (status === "Booked" || status === "Ordered") return "ok";
-  if (status === "NeedsYourOk") return "warn";
+  if (status === "NeedsYourOk" || status === "CheckingStatus" || status === "SubstitutionWaiting") return "warn";
   return "info";
+}
+
+function orderProblemText(problem: OrderProblem): string {
+  switch (problem) {
+    case "PaymentDeclined":
+      return "Payment was declined";
+    case "StoreRejected":
+      return "Store could not accept the order";
+    case "ItemsMissing":
+      return "Some items were missing";
+    case "NotArrived":
+      return "Order did not arrive";
+    case "NoProblem":
+      return "";
+  }
+}
+
+function formatOrderWindow(order: Deliveries["orders"][number]): string {
+  if (order.windowStartMin > 0 && order.windowEndMin > order.windowStartMin) {
+    return `${formatShortMinute(order.windowStartMin)}–${formatShortMinute(order.windowEndMin)}`;
+  }
+  if (order.windowEnd > 0) {
+    const start = Math.max(0, order.windowEnd - 120);
+    return `${formatShortMinute(start)}–${formatShortMinute(order.windowEnd)}`;
+  }
+  if (order.scheduledSlotId !== "") return order.scheduledSlotId;
+  return "Next available window";
+}
+
+function buildMealMeQuoteItems(
+  order: Deliveries["orders"][number],
+  paymentMethods: readonly SavedPaymentMethod[],
+) {
+  const defaultCard = paymentMethods.find((pm) => pm.isDefault) ?? paymentMethods[0];
+  const cardLabel = defaultCard ? `${defaultCard.brand} •••• ${defaultCard.last4}` : "Card on file";
+  return [
+    { id: "subtotal", label: `Subtotal (${order.itemCount} items)`, amount: formatCents(order.subtotalCents) },
+    ...(order.fulfillmentMode === "Delivery"
+      ? [{ id: "delivery-fee", label: "Delivery fee", amount: formatCents(order.deliveryFeeCents) }]
+      : []),
+    { id: "service-fee", label: "Service fee", amount: formatCents(order.serviceFeeCents) },
+    ...(order.smallOrderFeeCents > 0
+      ? [{ id: "small-order-fee", label: "Small order fee", amount: formatCents(order.smallOrderFeeCents) }]
+      : []),
+    { id: "tax", label: "Estimated tax", amount: formatCents(order.taxCents) },
+    ...(order.fulfillmentMode === "Delivery"
+      ? [{ id: "tip", label: "Driver tip", amount: formatCents(order.tipCents) }]
+      : []),
+    ...(order.promoDiscountCents > 0
+      ? [{ id: "promo", label: "Promo discount", amount: `-${formatCents(order.promoDiscountCents)}` }]
+      : []),
+    ...(order.estWeightBufferCents > 0
+      ? [{ id: "weight-buffer", label: "Estimated weight-hold buffer", amount: `+${formatCents(order.estWeightBufferCents)}` }]
+      : []),
+    { id: "pre-auth", label: "Pre-auth hold total", amount: formatCents(order.preAuthHoldCents) },
+    {
+      id: "fulfillment",
+      label: `${order.fulfillmentMode === "Pickup" ? "Pickup" : formatDropoffPreference(order.dropoffPreference)} · ${formatOrderWindow(order)}`,
+      amount: order.fulfillmentMode,
+    },
+    { id: "payment", label: "Payment method", amount: cardLabel },
+  ];
+}
+
+function OrderSubstitutionPanel({
+  order,
+  sub,
+  clock,
+  deliveryCapCents,
+  ctx,
+}: {
+  readonly order: Deliveries["orders"][number];
+  readonly sub: PendingSubstitution;
+  readonly clock: number;
+  readonly deliveryCapCents: number;
+  readonly ctx: CoSignSharedCtx;
+}) {
+  const remainingMin = Math.max(0, sub.expiresAt - clock);
+  const expired = remainingMin === 0;
+  const overCap = order.totalCents + sub.priceDeltaCents > deliveryCapCents;
+
+  return (
+    <Panel variant="tinted" className="flex flex-col gap-3 rounded-tile p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="m-0 text-control font-bold text-foreground">
+          Shopper substitution at {formatStoreName(order.storeId)}
+        </p>
+        <SignalBadge tone={expired ? "destructive" : "warn"} size="sm">
+          {expired ? "Expired" : `${remainingMin} min left`}
+        </SignalBadge>
+      </div>
+      <div className="flex flex-col gap-1 text-detail text-foreground">
+        <span>Original item: <strong>{sub.originalItem}</strong></span>
+        <span>Suggested replacement: <strong>{sub.replacementItem}</strong></span>
+        <span className="tabular-nums">Price change: <strong>{formatSignedCents(sub.priceDeltaCents)}</strong></span>
+      </div>
+      {overCap ? (
+        <Alert variant="caution">
+          Approving this swap puts the order over your {formatCents(deliveryCapCents)} delivery cap (Face ID required).
+        </Alert>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="prominent"
+          size="md"
+          disabled={ctx.busy || expired}
+          className="min-h-12 flex-1 rounded-full text-control font-bold"
+          onClick={() => ctx.runKeepOpen((shell) => shell.resolveOrderSubstitution(order.id, sub.subId, "SubApproved"))}
+        >
+          Approve swap
+        </Button>
+        <Button
+          variant="outline"
+          size="md"
+          disabled={ctx.busy || expired}
+          className="min-h-12 rounded-full text-control font-bold"
+          onClick={() => ctx.runKeepOpen((shell) => shell.resolveOrderSubstitution(order.id, sub.subId, "SubRefunded"))}
+        >
+          Skip &amp; refund
+        </Button>
+        <Button
+          variant="outline"
+          size="md"
+          disabled={ctx.busy || expired}
+          className="min-h-12 rounded-full border-destructive/35 text-control font-bold text-destructive"
+          onClick={() => ctx.runKeepOpen((shell) => shell.resolveOrderSubstitution(order.id, sub.subId, "SubRefunded"))}
+        >
+          Decline
+        </Button>
+      </div>
+    </Panel>
+  );
 }
 
 function CoSignTerminalPanel({
@@ -194,21 +341,36 @@ function RideCoSignView({
 }
 
 function OrderCoSignView({
+  deliveries,
   order,
   limits,
+  paymentMethods,
   ctx,
 }: {
+  readonly deliveries: Deliveries;
   readonly order: Deliveries["orders"][number];
   readonly limits: ReturnType<typeof spendingLimits>;
+  readonly paymentMethods: readonly SavedPaymentMethod[];
   readonly ctx: CoSignSharedCtx;
 }) {
-  const status = orderSheetOf(order);
+  const rawStatus = orderSheetOf(order);
+  const status: SheetStatus = rawStatus === "NoSheet" && order.phase === "Failed" ? "DidntGoThrough" : rawStatus;
   const overLimit = approveNeedsFaceId("AnOrder", order.totalCents, limits);
-  const vendorName = formatVendorChannel(order.channel);
+  const isMealMe = isMealMeChannel(order.channel);
+  const storeName = formatStoreName(order.storeId);
+  const channelLabel = formatVendorChannel(order.channel);
+  const vendorName = isMealMe ? `${storeName} · ${channelLabel}` : channelLabel;
+  const quoteValid = quoteStillValid(order, deliveries.clock);
+  const pendingSub = deliveries.substitutions.find((s) => s.orderId === order.id && s.status === "SubPending");
   const statusLabel = ctx.failedAction
     ? "Failed"
     : sheetStatusText(status, order.receiptRef, ctx.nameForHer, order.caregiverDeclined, { windowEnd: order.windowEnd });
   const isDecisionPhase = status === "NeedsYourOk" && !order.caregiverDeclined;
+  const problemSummary = orderProblemText(order.problem);
+  const adjustedDetail =
+    order.phase === "Delivered" && order.finalTotalCents > 0 && order.finalTotalCents !== order.totalCents
+      ? ` · Final ${formatCents(order.finalTotalCents)} (quoted ${formatCents(order.totalCents)})`
+      : "";
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) ctx.onClose(); }}>
@@ -218,38 +380,110 @@ function OrderCoSignView({
         <SignalBadge tone={ctx.failedAction ? "destructive" : statusBadgeTone(status, order.caregiverDeclined)} size="sm">
           {statusLabel}
         </SignalBadge>
-        {isDecisionPhase ? (
-          <ApprovalCard
-            category="grocery"
-            title={`${order.kind} order (${order.itemCount} items)`}
-            vendor={vendorName}
-            amount={formatCents(order.totalCents)}
-            anomalyLabel={
-              order.restricted
-                ? "Restricted item"
-                : overLimit
-                  ? `Over ${formatCents(limits.deliveryCents)} cap`
-                  : undefined
-            }
-            items={[
-              { id: "items", label: `${order.itemCount} items`, amount: formatCents(order.totalCents) },
-              { id: "note", label: order.deliveryNote, amount: order.totalKnown ? "Exact" : "Estimate" },
-            ]}
-            privacyNote={`Approving lets ${ctx.nameForHer} tap Check out on her tablet.`}
-            requireInspection={order.restricted}
-            inspected={ctx.inspected}
-            onInspect={ctx.onInspect}
-            approveLabel="Approve"
-            declineLabel="Not now"
-            pending={ctx.busy}
-            onApprove={() => ctx.runKeepOpen((shell) => shell.approveOrder(order.id))}
-            onDecline={() => ctx.runKeepOpen((shell) => shell.declineOrder(order.id))}
+        {status === "SubstitutionWaiting" && pendingSub ? (
+          <OrderSubstitutionPanel
+            order={order}
+            sub={pendingSub}
+            clock={deliveries.clock}
+            deliveryCapCents={limits.deliveryCents}
+            ctx={ctx}
           />
+        ) : isDecisionPhase ? (
+          <>
+            {isMealMe && !quoteValid ? (
+              <Alert variant="caution">
+                This quote expired or changed. Ask {ctx.nameForHer} to refresh the quote before placing the order.
+              </Alert>
+            ) : null}
+            <ApprovalCard
+              category="grocery"
+              title={`${order.kind} order (${order.itemCount} items)`}
+              vendor={vendorName}
+              amount={formatCents(order.totalCents)}
+              anomalyLabel={
+                order.restricted
+                  ? "Restricted item"
+                  : overLimit
+                    ? `Over ${formatCents(limits.deliveryCents)} cap`
+                    : undefined
+              }
+              items={
+                isMealMe
+                  ? buildMealMeQuoteItems(order, paymentMethods)
+                  : [
+                      { id: "items", label: `${order.itemCount} items`, amount: formatCents(order.totalCents) },
+                      { id: "note", label: order.deliveryNote, amount: order.totalKnown ? "Exact" : "Estimate" },
+                    ]
+              }
+              privacyNote={
+                isMealMe
+                  ? overLimit
+                    ? "Face ID is required above your limit. Approving places this exact quoted order directly via MealMe."
+                    : "Approving places this exact quoted order directly via MealMe. Clinical notes stay private."
+                  : `Approving lets ${ctx.nameForHer} tap Check out on her tablet.`
+              }
+              requireInspection={order.restricted}
+              inspected={ctx.inspected}
+              onInspect={ctx.onInspect}
+              approveLabel={isMealMe ? "Approve & place order" : "Approve"}
+              declineLabel="Not now"
+              pending={ctx.busy || (isMealMe && !quoteValid)}
+              onApprove={() => ctx.runKeepOpen((shell) => shell.approveOrder(order.id))}
+              onDecline={() => ctx.runKeepOpen((shell) => shell.declineOrder(order.id))}
+            />
+          </>
+        ) : status === "CheckingStatus" ? (
+          <Panel variant="tinted" className="flex flex-col gap-3 rounded-tile p-4">
+            <p className="m-0 text-control font-bold text-foreground">Checking order status…</p>
+            <p className="m-0 text-detail text-muted-foreground">
+              This {storeName} submission is locked while Grace verifies confirmation with MealMe so it can never be charged twice.
+            </p>
+            <DialogActions>
+              <Button
+                variant="prominent"
+                size="md"
+                disabled={ctx.busy}
+                className="min-h-12 rounded-full text-control font-bold"
+                onClick={() => ctx.runKeepOpen((shell) => shell.reconcileOrderStatus(order.id))}
+              >
+                Check status
+              </Button>
+              <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={ctx.onClose}>
+                Close
+              </Button>
+            </DialogActions>
+          </Panel>
+        ) : order.phase === "Problem" ? (
+          <Panel variant="tinted" className="flex flex-col gap-3 rounded-tile p-4">
+            <p className="m-0 text-control font-bold text-foreground">
+              {problemSummary || "Problem with this order"}
+            </p>
+            <p className="m-0 text-detail text-muted-foreground">
+              {vendorName} · {order.itemCount} items ({formatCents(order.totalCents)})
+              {order.missingItems > 0 ? ` · ${order.missingItems} missing` : ""}
+            </p>
+            <DialogActions>
+              {canSettleProblem(deliveries, order.id, "PrimaryCaregiver") ? (
+                <Button
+                  variant="prominent"
+                  size="md"
+                  disabled={ctx.busy}
+                  className="min-h-12 rounded-full text-control font-bold"
+                  onClick={() => ctx.runKeepOpen((shell) => shell.settleOrderProblem(order.id))}
+                >
+                  Mark settled
+                </Button>
+              ) : null}
+              <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={ctx.onClose}>
+                Close
+              </Button>
+            </DialogActions>
+          </Panel>
         ) : (
           <CoSignTerminalPanel
             headline={statusLabel}
-            detail={`${vendorName} · ${order.itemCount} items (${formatCents(order.totalCents)})`}
-            canRetry={ctx.failedAction}
+            detail={`${vendorName} · ${order.itemCount} items (${formatCents(order.totalCents)})${adjustedDetail}${problemSummary ? ` · ${problemSummary}` : ""}${order.mealmeOrderId ? ` · #${order.mealmeOrderId}` : order.receiptRef ? ` · #${order.receiptRef}` : ""}`}
+            canRetry={ctx.failedAction && !order.uncertainLocked && status !== "DidntGoThrough"}
             onRetry={() => ctx.runKeepOpen((shell) => shell.approveOrder(order.id))}
             onClose={ctx.onClose}
           />
@@ -656,7 +890,15 @@ export function CoSignSheet({
   }
   if (target.kind === "order") {
     const order = deliveries.orders.find((item) => item.id === target.id);
-    return order ? <OrderCoSignView order={order} limits={limits} ctx={ctx} /> : null;
+    return order ? (
+      <OrderCoSignView
+        deliveries={deliveries}
+        order={order}
+        limits={limits}
+        paymentMethods={uiMeta.paymentMethods}
+        ctx={ctx}
+      />
+    ) : null;
   }
   if (target.kind === "hire") {
     return (

@@ -36,7 +36,13 @@ import {
   type TodayDigest,
 } from "../../gen/companion__todayDigest.ts";
 import type { BillPayPolicy } from "../../gen/concierge__billPayGuardrails.ts";
-import { canCancelGroceryOrder, type Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
+import {
+  canCancelGroceryOrder,
+  canSettleProblem,
+  deliveryGlance,
+  type Deliveries,
+  type OrderPhase,
+} from "../../gen/concierge__groceryAndErrands.ts";
 import {
   canCancelService,
   canCompleteService,
@@ -52,6 +58,8 @@ import {
   formatCents,
   formatMinuteOfDay,
   formatProName,
+  formatSignedCents,
+  formatStoreName,
   formatVendorChannel,
   hashPhotoFile,
   resolveMemberId,
@@ -151,6 +159,99 @@ function needText(kind: NeedKind, label: string, today: TodayDigest, circle: Car
   }
 }
 
+function liveDeliveryStatusLine(order: Deliveries["orders"][number]): string {
+  const store = formatStoreName(order.storeId);
+  switch (order.phase) {
+    case "Placed":
+      return `${store} order placed · waiting for store`;
+    case "StoreAccepted":
+      return order.courierEtaMin > 0
+        ? `${store} accepted the order · ~${order.courierEtaMin} min`
+        : `${store} accepted the order`;
+    case "Shopping":
+      return order.courierEtaMin > 0
+        ? `Shopper is shopping at ${store} · ~${order.courierEtaMin} min`
+        : `Shopper is shopping at ${store}`;
+    case "OnTheWay":
+      return order.courierEtaMin > 0
+        ? `Out for delivery from ${store} · ETA ${order.courierEtaMin} min`
+        : `Out for delivery from ${store}`;
+    case "Delivered": {
+      const finalCents = order.finalTotalCents > 0 ? order.finalTotalCents : order.totalCents;
+      return order.finalTotalCents > 0 && order.finalTotalCents !== order.totalCents
+        ? `Delivered from ${store} · Final ${formatCents(finalCents)} (quoted ${formatCents(order.totalCents)})`
+        : `Delivered from ${store} · ${formatCents(finalCents)}`;
+    }
+    case "Submitting":
+      return `Sending order to ${store}…`;
+    case "SubstitutionPending":
+      return `Shopper substitution waiting at ${store}`;
+    case "Uncertain":
+      return `Checking order status with ${store}…`;
+    case "Reviewing":
+    case "Quoted":
+    case "AwaitingCoSign":
+    case "AtCheckout":
+    case "Unobserved":
+    case "Problem":
+    case "Settled":
+    case "Cancelled":
+    case "Failed":
+      return `${order.kind} delivery from ${formatVendorChannel(order.channel)} is arriving`;
+  }
+}
+
+function deliveryPhaseStep(phase: OrderPhase): number {
+  switch (phase) {
+    case "Placed":
+      return 1;
+    case "StoreAccepted":
+      return 2;
+    case "Shopping":
+    case "SubstitutionPending":
+      return 3;
+    case "OnTheWay":
+    case "Unobserved":
+      return 4;
+    case "Delivered":
+    case "Problem":
+    case "Settled":
+      return 5;
+    case "Reviewing":
+    case "Quoted":
+    case "AwaitingCoSign":
+    case "AtCheckout":
+    case "Submitting":
+    case "Uncertain":
+    case "Cancelled":
+    case "Failed":
+      return 0;
+  }
+}
+
+function hasDeliveryAttention(deliveries: Deliveries): boolean {
+  const todayDay = Math.floor(deliveries.clock / 1440);
+  return deliveries.orders.some(
+    (order) =>
+      order.phase === "SubstitutionPending" ||
+      order.phase === "Uncertain" ||
+      order.phase === "Problem" ||
+      (order.phase === "Failed" && Math.floor(order.endedAt / 1440) === todayDay),
+  );
+}
+
+function activeNowDelivery(today: TodayDigest, deliveries: Deliveries): Deliveries["orders"][number] | undefined {
+  if (today.now.nowKind === "DeliveryArriving") {
+    return deliveries.orders.find((item) => item.id === today.now.nowRef);
+  }
+  if (today.now.nowKind !== "NothingNow") return undefined;
+  const glance = deliveryGlance(deliveries);
+  if (glance.kind === "PreparingOrder" || glance.kind === "Arriving" || glance.kind === "CameToday") {
+    return deliveries.orders.find((item) => item.id === glance.orderId);
+  }
+  return undefined;
+}
+
 function nowTitle(
   kind: NowKind,
   refId: string,
@@ -165,7 +266,7 @@ function nowTitle(
     }
     case "DeliveryArriving": {
       const order = deliveries.orders.find((item) => item.id === refId);
-      return order ? `${order.kind} delivery from ${order.channel} is arriving` : "A delivery is arriving";
+      return order ? liveDeliveryStatusLine(order) : "A delivery is arriving";
     }
     case "VisitUnderway": {
       const job = services.jobs.find((item) => item.id === refId);
@@ -204,7 +305,18 @@ function resolveCoSignTarget(
   const trimmed = refId.trim();
   const ride = rides.rides.find((item) => item.id === trimmed) ?? (trimmed === "" ? rides.rides.find((item) => item.phase === "AwaitingCoSign") : undefined);
   if (ride) return { kind: "ride", id: ride.id };
-  const order = deliveries.orders.find((item) => item.id === trimmed) ?? (trimmed === "" ? deliveries.orders.find((item) => item.phase === "AwaitingCoSign") : undefined);
+  const order =
+    deliveries.orders.find((item) => item.id === trimmed) ??
+    (trimmed === ""
+      ? deliveries.orders.find(
+          (item) =>
+            item.phase === "AwaitingCoSign" ||
+            item.phase === "SubstitutionPending" ||
+            item.phase === "Uncertain" ||
+            item.phase === "Problem" ||
+            item.phase === "Failed",
+        )
+      : undefined);
   if (order) return { kind: "order", id: order.id };
   const job = services.jobs.find((item) => item.id === trimmed) ?? (trimmed === "" ? services.jobs.find((item) => item.phase === "AwaitingCoSign") : undefined);
   if (job) return { kind: "hire", jobId: job.id, proId: job.pickedPro };
@@ -325,6 +437,199 @@ function NeedsYouRow({
   );
 }
 
+function DeliveryNeedsCards({
+  deliveries,
+  editor,
+  busy,
+  run,
+  onOpenOrderSheet,
+}: {
+  readonly deliveries: Deliveries;
+  readonly editor: "PrimaryCaregiver" | "CaregiverEditor" | undefined;
+  readonly busy: boolean;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+  readonly onOpenOrderSheet: (orderId: string) => void;
+}) {
+  const todayDay = Math.floor(deliveries.clock / 1440);
+  const needsOrders = deliveries.orders.filter(
+    (order) =>
+      order.phase === "SubstitutionPending" ||
+      order.phase === "Uncertain" ||
+      order.phase === "Problem" ||
+      (order.phase === "Failed" && Math.floor(order.endedAt / 1440) === todayDay),
+  );
+  if (needsOrders.length === 0) return null;
+
+  return (
+    <>
+      {needsOrders.map((order) => {
+        const storeName = formatStoreName(order.storeId);
+        if (order.phase === "SubstitutionPending") {
+          const sub = deliveries.substitutions.find((s) => s.orderId === order.id && s.status === "SubPending");
+          if (!sub) return null;
+          const remainingMin = Math.max(0, sub.expiresAt - deliveries.clock);
+          return (
+            <li
+              key={`delivery-sub-${order.id}`}
+              className="flex flex-col gap-2.5 rounded-row border border-border bg-card px-4 py-3 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-control font-bold text-foreground">
+                  Substitution needed · {storeName}
+                </span>
+                <SignalBadge tone={remainingMin === 0 ? "destructive" : "warn"} size="sm">
+                  {remainingMin === 0 ? "Expired" : `${remainingMin} min left`}
+                </SignalBadge>
+              </div>
+              <p className="m-0 text-detail text-muted-foreground">
+                {sub.originalItem} → <strong className="text-foreground">{sub.replacementItem}</strong> (
+                {formatSignedCents(sub.priceDeltaCents)})
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="prominent"
+                  size="sm"
+                  disabled={busy || remainingMin === 0}
+                  className="min-h-11 rounded-full font-bold"
+                  onClick={() => void run((shell) => shell.resolveOrderSubstitution(order.id, sub.subId, "SubApproved"))}
+                >
+                  Approve swap
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || remainingMin === 0}
+                  className="min-h-11 rounded-full font-bold"
+                  onClick={() => void run((shell) => shell.resolveOrderSubstitution(order.id, sub.subId, "SubRefunded"))}
+                >
+                  Skip &amp; refund
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || remainingMin === 0}
+                  className="min-h-11 rounded-full border-destructive/35 font-bold text-destructive"
+                  onClick={() => void run((shell) => shell.resolveOrderSubstitution(order.id, sub.subId, "SubRefunded"))}
+                >
+                  Decline
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 rounded-full font-bold"
+                  onClick={() => onOpenOrderSheet(order.id)}
+                >
+                  Review sheet
+                </Button>
+              </div>
+            </li>
+          );
+        }
+
+        if (order.phase === "Uncertain") {
+          const overdue15 = order.quoteExpiresAt > 0 ? deliveries.clock >= order.quoteExpiresAt + 15 : deliveries.clock >= 15;
+          return (
+            <li
+              key={`delivery-uncertain-${order.id}`}
+              className="flex flex-col gap-2.5 rounded-row border border-border bg-card px-4 py-3 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-control font-bold text-foreground">
+                  Checking order status · {storeName}
+                </span>
+                <SignalBadge tone="warn" size="sm">
+                  {overdue15 ? "Unconfirmed > 15 min" : "Checking status"}
+                </SignalBadge>
+              </div>
+              <p className="m-0 text-detail text-muted-foreground">
+                Order submission is locked while Grace checks with MealMe so it will never be charged twice.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="prominent"
+                  size="sm"
+                  disabled={busy}
+                  className="min-h-11 rounded-full font-bold"
+                  onClick={() => void run((shell) => shell.reconcileOrderStatus(order.id))}
+                >
+                  Check status
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 rounded-full font-bold"
+                  onClick={() => onOpenOrderSheet(order.id)}
+                >
+                  Order details
+                </Button>
+              </div>
+            </li>
+          );
+        }
+
+        const issueText =
+          order.problem === "PaymentDeclined"
+            ? "Payment declined"
+            : order.problem === "StoreRejected"
+              ? "Store could not accept order"
+              : order.problem === "ItemsMissing"
+                ? `${order.missingItems || 1} missing item${order.missingItems === 1 ? "" : "s"}`
+                : order.problem === "NotArrived"
+                  ? "Order did not arrive"
+                  : "Order didn't go through";
+
+        return (
+          <li
+            key={`delivery-problem-${order.id}`}
+            className="flex flex-col gap-2.5 rounded-row border border-border bg-card px-4 py-3 shadow-sm"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-control font-bold text-foreground">
+                {storeName} · {issueText}
+              </span>
+              <SignalBadge tone="destructive" size="sm">
+                {order.phase === "Failed" ? "Didn't go through" : "Problem"}
+              </SignalBadge>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {editor !== undefined && canSettleProblem(deliveries, order.id, editor) ? (
+                <Button
+                  variant="prominent"
+                  size="sm"
+                  disabled={busy}
+                  className="min-h-11 rounded-full font-bold"
+                  onClick={() => void run((shell) => shell.settleOrderProblem(order.id))}
+                >
+                  Mark settled
+                </Button>
+              ) : null}
+              {editor !== undefined && canCancelGroceryOrder(deliveries, order.id, editor) ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  className="min-h-11 rounded-full border-destructive/35 font-bold text-destructive"
+                  onClick={() => void run((shell) => shell.cancelOrder(order.id))}
+                >
+                  Cancel order
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11 rounded-full font-bold"
+                onClick={() => onOpenOrderSheet(order.id)}
+              >
+                Order details
+              </Button>
+            </div>
+          </li>
+        );
+      })}
+    </>
+  );
+}
+
 function NowDetailDialog({
   open,
   onOpenChange,
@@ -346,18 +651,25 @@ function NowDetailDialog({
 }) {
   const session = useSession();
   const { error, busy, run } = useActionFeedback();
-  if (!open || !showsNowCard(today)) return null;
+  const liveOrder = activeNowDelivery(today, deliveries);
+  if (!open || (!showsNowCard(today) && liveOrder === undefined)) return null;
 
   const editor = roleIn(session, "services", EDITOR_ROLES);
   const nameForHer = seniorLabel || "her";
   const ride = today.now.nowKind === "RideOnItsWay" ? rides.rides.find((item) => item.id === today.now.nowRef) : undefined;
-  const order = today.now.nowKind === "DeliveryArriving" ? deliveries.orders.find((item) => item.id === today.now.nowRef) : undefined;
+  const order = liveOrder;
   const job = today.now.nowKind === "VisitUnderway" ? services.jobs.find((item) => item.id === today.now.nowRef) : undefined;
+  const dialogHeadline = showsNowCard(today)
+    ? nowTitle(today.now.nowKind, today.now.nowRef, rides, deliveries, services)
+    : order
+      ? liveDeliveryStatusLine(order)
+      : "Happening now";
+  const stepNum = order ? deliveryPhaseStep(order.phase) : 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel="Close now details">
-        <DialogTitle>{nowTitle(today.now.nowKind, today.now.nowRef, rides, deliveries, services)}</DialogTitle>
+        <DialogTitle>{dialogHeadline}</DialogTitle>
         {error ? <Alert variant="caution">{error}</Alert> : null}
         {ride ? (
           <div className="flex flex-col gap-1.5 text-detail text-muted-foreground">
@@ -367,12 +679,30 @@ function NowDetailDialog({
           </div>
         ) : null}
         {order ? (
-          <div className="flex flex-col gap-1.5 text-detail text-muted-foreground">
+          <div className="flex flex-col gap-2 text-detail text-muted-foreground">
             <span className="font-bold text-foreground">
-              {formatVendorChannel(order.channel)} · {order.itemCount} items ({formatCents(order.totalCents)})
+              {formatStoreName(order.storeId)} · {formatVendorChannel(order.channel)} · {order.itemCount} items ({formatCents(order.totalCents)})
             </span>
+            {stepNum > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {["Placed", "Store accepted", "Shopping", "On the way", "Delivered"].map((labelStep, idx) => (
+                  <SignalBadge key={labelStep} tone={stepNum >= idx + 1 ? "ok" : "neutral"} size="sm">
+                    {labelStep}
+                  </SignalBadge>
+                ))}
+              </div>
+            ) : null}
+            {order.courierEtaMin > 0 && order.phase !== "Delivered" ? (
+              <span>Courier ETA: {order.courierEtaMin} min</span>
+            ) : null}
+            {order.phase === "Delivered" && order.finalTotalCents > 0 ? (
+              <span className="font-semibold text-foreground tabular-nums">
+                Final total: {formatCents(order.finalTotalCents)}
+                {order.finalTotalCents !== order.totalCents ? ` (quoted ${formatCents(order.totalCents)})` : ""}
+              </span>
+            ) : null}
             {order.deliveryNote ? <span>Delivery note: {order.deliveryNote}</span> : null}
-            {order.receiptRef ? <span>Order #{order.receiptRef}</span> : null}
+            {order.mealmeOrderId ? <span>MealMe Order #{order.mealmeOrderId}</span> : order.receiptRef ? <span>Order #{order.receiptRef}</span> : null}
           </div>
         ) : null}
         {job ? (
@@ -765,6 +1095,15 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   }
 
   const needs = needsShown(today);
+  const hasDeliveryNeeds = hasDeliveryAttention(deliveries);
+  const liveOrderNow = activeNowDelivery(today, deliveries);
+  const showNowSection = showsNowCard(today) || liveOrderNow !== undefined;
+  const nowHeadline = showsNowCard(today)
+    ? nowTitle(today.now.nowKind, today.now.nowRef, rides, deliveries, services)
+    : liveOrderNow
+      ? liveDeliveryStatusLine(liveOrderNow)
+      : "";
+  const servicesEditor = roleIn(session, "services", EDITOR_ROLES);
   const nameForHer = label || "her";
   const dimmed = photoDimmed(today);
   const seniorPhoto = personOf(circle, "senior").photo;
@@ -816,9 +1155,9 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
 
       <section aria-label="Needs you" className="flex flex-col gap-2">
         <h2 className="m-0 text-body font-bold text-foreground">Needs you</h2>
-        {nothingNeedsYou(today) ? (
+        {nothingNeedsYou(today) && !hasDeliveryNeeds ? (
           <p className="m-0 text-detail text-muted-foreground">Nothing needs you</p>
-        ) : needs.length === 0 ? (
+        ) : needs.length === 0 && !hasDeliveryNeeds ? (
           <p className="m-0 text-detail text-muted-foreground">Waiting for her tablet to reconnect.</p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -861,20 +1200,28 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
                 }}
               />
             ))}
+            <DeliveryNeedsCards
+              deliveries={deliveries}
+              editor={servicesEditor}
+              busy={busy}
+              run={run}
+              onOpenOrderSheet={(orderId) => {
+                setCoSignMissingNotice(null);
+                setCoSignTarget({ kind: "order", id: orderId });
+              }}
+            />
           </ul>
         )}
       </section>
 
-      {showsNowCard(today) ? (
+      {showNowSection ? (
         <section aria-label="Now">
           <button
             type="button"
             onClick={() => setNowDialogOpen(true)}
             className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-card border border-border bg-card px-4 py-3 text-left shadow-float"
           >
-            <span className="text-control font-bold text-foreground">
-              {nowTitle(today.now.nowKind, today.now.nowRef, rides, deliveries, services)}
-            </span>
+            <span className="text-control font-bold text-foreground">{nowHeadline}</span>
             <SignalBadge tone="signal" size="sm" dot>
               Now
             </SignalBadge>

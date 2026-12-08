@@ -18,14 +18,21 @@ import {
 } from "../../gen/concierge__billPayGuardrails.effect.vibe"
 import {
   canApproveGroceryCart,
+  canApproveMealMeOrder,
   canCancelGroceryOrder,
   canConfigureGroceryPolicy,
+  canConfigureStandingOrder,
   canDeclineGroceryCart,
+  canResolveSubstitution,
   canSetStaple,
   canSetUpStore,
+  canSettleProblem,
+  isMealMeChannel,
+  quoteStillValid,
   type DeliveryKind,
   type Machine as DeliveriesMachine,
   type SubstitutionPolicy,
+  type SubstitutionResolution,
 } from "../../gen/concierge__groceryAndErrands.effect.vibe"
 import {
   askOf,
@@ -70,8 +77,9 @@ import {
   type CompanionAboutHerState,
   type CompanionBillState,
   type CompanionUiMetaState,
+  type SavedPaymentMethod,
 } from "../companionTypes.ts"
-import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { EnclaveClient, EnclaveGroceryPaymentMethodCreatePayload } from "../enclaveClient.vibe"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import type { ReactiveStore } from "./reactiveStore.ts"
@@ -102,6 +110,17 @@ interface UpdateSpendingLimitsInput {
   readonly askNewPayee?: boolean
 }
 
+function sanitizePaymentMethods(methods: readonly SavedPaymentMethod[]): readonly SavedPaymentMethod[] {
+  return methods.map((pm) => ({
+    id: pm.id,
+    brand: pm.brand,
+    last4: pm.last4.slice(-4),
+    ...(pm.expMonth !== undefined ? { expMonth: pm.expMonth } : {}),
+    ...(pm.expYear !== undefined ? { expYear: pm.expYear } : {}),
+    ...(pm.isDefault !== undefined ? { isDefault: pm.isDefault } : {}),
+  }))
+}
+
 interface BookAppointmentRideInput {
   readonly id?: string
   readonly destination: string
@@ -110,6 +129,24 @@ interface BookAppointmentRideInput {
   readonly travelMin: number
   readonly returnAtMin: number
   readonly driverNote?: string
+}
+
+interface ConfigureStandingOrderInput {
+  readonly planId?: string
+  readonly kind: DeliveryKind
+  readonly storeId: string
+  readonly cadenceDays: number
+  readonly preferredWindowStartMin: number
+  readonly enabled: boolean
+}
+
+interface SaveDeliveryPreferencesInput {
+  readonly deliveryAddress: string
+  readonly dropoffPreference: string
+  readonly deliveryNote?: string
+  readonly accessCode?: string
+  readonly preferredGroceryStoreId?: string
+  readonly preferredMealStoreId?: string
 }
 
 effect function setApplicationStatus(
@@ -345,12 +382,80 @@ function makeCoSignActions(
       if (approveNeedsFaceId("AnOrder", order.totalCents, spendingLimits(rs, ds, ss))) {
         try requireBiometricFaceId(bridge, "Approve order over your spending limit")
       }
+      if (isMealMeChannel(order.channel)) {
+        try ensureAllowed(
+          quoteStillValid(order, ds.clock),
+          "That quote expired or changed. Ask her to refresh the quote first.",
+        )
+        const idempotencyKey = `mealme-cosign-${orderId}-r${order.revision}-${order.quoteHash.slice(0, 16)}`
+        try ensureAllowed(
+          canApproveMealMeOrder(ds, orderId, order.revision, order.quoteHash, idempotencyKey, by),
+          "That MealMe order isn't waiting for your OK.",
+        )
+        try enclave.syncDelivery({
+          action: "approveMealMeOrder",
+          id: orderId,
+          rev: order.revision,
+          expectedQuoteHash: order.quoteHash,
+          idempotencyKey,
+        })
+        try deliveries.send(
+          {
+            type: "approveMealMeOrder",
+            id: orderId,
+            rev: order.revision,
+            expectedQuoteHash: order.quoteHash,
+            idempotencyKey,
+          },
+          by,
+        )
+        return
+      }
       try ensureAllowed(
         canApproveGroceryCart(ds, orderId, order.revision, by),
         "That order isn't waiting for your OK.",
       )
       try enclave.syncDelivery({ action: "approveGroceryCart", id: orderId, rev: order.revision })
       try deliveries.send({ type: "approveGroceryCart", id: orderId, rev: order.revision }, by)
+    },
+    effect resolveOrderSubstitution(
+      orderId: string,
+      subId: string,
+      resolution: Exclude<SubstitutionResolution, "SubPending">,
+    ) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const rs = try rides.get()
+      const ds = try deliveries.get()
+      const ss = try services.get()
+      const order = ds.orders.find((item) => item.id === orderId)
+      const sub = ds.substitutions.find((item) => item.subId === subId && item.orderId === orderId)
+      if (order === undefined || sub === undefined) {
+        throw new ActionRefused({ reason: "That substitution request isn't waiting anymore." })
+      }
+      if (
+        resolution !== "SubRefunded" &&
+        approveNeedsFaceId("AnOrder", order.totalCents + sub.priceDeltaCents, spendingLimits(rs, ds, ss))
+      ) {
+        try requireBiometricFaceId(bridge, "Approve substitution over your spending limit")
+      }
+      try ensureAllowed(
+        canResolveSubstitution(ds, orderId, subId, resolution, by),
+        "That substitution can't be answered right now.",
+      )
+      try enclave.syncDelivery({ action: "resolveSubstitution", orderId, subId, resolution })
+      try deliveries.send({ type: "resolveSubstitution", orderId, subId, resolution }, by)
+    },
+    effect settleOrderProblem(orderId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canSettleProblem(try deliveries.get(), orderId, by), "That order doesn't have an open problem.")
+      try enclave.syncDelivery({ action: "settleProblem", id: orderId })
+      try deliveries.send({ type: "settleProblem", id: orderId }, by)
+    },
+    effect reconcileOrderStatus(orderId: string) {
+      try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const order = (try deliveries.get()).orders.find((item) => item.id === orderId)
+      if (order === undefined) throw new ActionRefused({ reason: "That order isn't available anymore." })
+      return try enclave.fetchDeliveryState()
     },
     effect declineOrder(orderId: string) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
@@ -420,6 +525,156 @@ function makeCoSignActions(
   }
 }
 
+function makeGroceryDeliverySetupActions(
+  sessionSvc: CompanionSession.Shape,
+  deliveries: DeliveriesMachine.Shape,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  aboutHerStore: ReactiveStore<CompanionAboutHerState>,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    effect setupDeliveryStore(kind: DeliveryKind) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canSetUpStore(try deliveries.get(), kind, by), "That store is already connected.")
+      try enclave.syncDelivery({ action: "setUpStore", kind })
+      try deliveries.send({ type: "setUpStore", kind }, by)
+    },
+    effect addGroceryStaple(stapleName: string, everyDays: number) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const trimmed = stapleName.trim()
+      try ensureAllowed(canSetStaple(try deliveries.get(), trimmed, everyDays, by), "Enter a new grocery item and frequency.")
+      try enclave.syncDelivery({ action: "setStaple", stapleName: trimmed, everyDays })
+      try deliveries.send({ type: "setStaple", stapleName: trimmed, everyDays }, by)
+    },
+    effect setDeliverySubstitution(policy: SubstitutionPolicy) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const ds = try deliveries.get()
+      try ensureAllowed(
+        canConfigureGroceryPolicy(ds, ds.spendCapCents, ds.askEveryTime, policy, by),
+        "Couldn't update delivery preference.",
+      )
+      try enclave.syncDelivery({
+        action: "configureGroceryPolicy",
+        spendCapCents: ds.spendCapCents,
+        askEveryTime: ds.askEveryTime,
+        policy,
+      })
+      try deliveries.send(
+        { type: "configureGroceryPolicy", spendCapCents: ds.spendCapCents, askEveryTime: ds.askEveryTime, policy },
+        by,
+      )
+    },
+    effect configureStandingOrder(input: ConfigureStandingOrderInput) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const ds = try deliveries.get()
+      const storeId = input.storeId.trim()
+      const planId = input.planId && input.planId.trim() !== "" ? input.planId.trim() : `plan-${newId()}`
+      try ensureAllowed(
+        canConfigureStandingOrder(
+          ds,
+          planId,
+          input.kind,
+          storeId,
+          input.cadenceDays,
+          input.preferredWindowStartMin,
+          input.enabled,
+          by,
+        ),
+        "Connect that store type and enter a valid schedule first.",
+      )
+      try enclave.syncDelivery({
+        action: "configureStandingOrder",
+        planId,
+        kind: input.kind,
+        storeId,
+        cadenceDays: input.cadenceDays,
+        preferredWindowStartMin: input.preferredWindowStartMin,
+        planEnabled: input.enabled,
+      })
+      try deliveries.send(
+        {
+          type: "configureStandingOrder",
+          planId,
+          kind: input.kind,
+          storeId,
+          cadenceDays: input.cadenceDays,
+          preferredWindowStartMin: input.preferredWindowStartMin,
+          planEnabled: input.enabled,
+        },
+        by,
+      )
+      return planId
+    },
+    effect saveDeliveryPreferences(input: SaveDeliveryPreferencesInput) {
+      try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const deliveryAddress = input.deliveryAddress.trim()
+      const dropoffPreference = input.dropoffPreference.trim() || "LeaveAtDoor"
+      const deliveryNote = input.deliveryNote?.trim() ?? ""
+      const rawAccessCode = input.accessCode?.trim() ?? ""
+      try ensureAllowed(deliveryAddress !== "", "Enter a delivery address.")
+      const preferredGroceryStoreId = input.preferredGroceryStoreId?.trim() || "store-safeway"
+      const preferredMealStoreId = input.preferredMealStoreId?.trim() || "store-bistro"
+      try enclave.syncCompanionServices({
+        action: "saveDeliveryPreferences",
+        data: {
+          deliveryAddress,
+          dropoffPreference,
+          deliveryNote,
+          preferredGroceryStoreId,
+          preferredMealStoreId,
+          ...(rawAccessCode !== "" ? { accessCode: rawAccessCode } : {}),
+        },
+      })
+      try sync(() => {
+        uiMetaStore.update((meta) => ({
+          ...meta,
+          deliveryAddress,
+          dropoffPreference,
+          deliveryNote,
+          accessCodeSaved: meta.accessCodeSaved || rawAccessCode !== "",
+          preferredGroceryStoreId,
+          preferredMealStoreId,
+        }))
+        aboutHerStore.update((prev) => ({
+          ...prev,
+          homeAddress: prev.homeAddress.trim() !== "" ? prev.homeAddress : deliveryAddress,
+        }))
+      })
+    },
+    effect loadGroceryPaymentMethods() {
+      try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const sanitized = sanitizePaymentMethods(try enclave.fetchGroceryPaymentMethods())
+      try sync(() => uiMetaStore.update((meta) => ({ ...meta, paymentMethods: sanitized })))
+      return sanitized
+    },
+    effect saveGroceryPaymentMethod(input: EnclaveGroceryPaymentMethodCreatePayload) {
+      try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const paymentMethodId = input.paymentMethodId.trim()
+      const brand = input.brand.trim()
+      const last4 = input.last4.trim()
+      try ensureAllowed(
+        paymentMethodId !== "" &&
+          brand !== "" &&
+          /^\d{4}$/.test(last4) &&
+          !/\d{12,19}/.test(paymentMethodId),
+        "Use a tokenized payment reference with brand and last 4 digits only.",
+      )
+      const sanitized = sanitizePaymentMethods(
+        try enclave.addGroceryPaymentMethod({
+          paymentMethodId,
+          brand,
+          last4,
+          ...(input.expMonth !== undefined ? { expMonth: input.expMonth } : {}),
+          ...(input.expYear !== undefined ? { expYear: input.expYear } : {}),
+          ...(input.setDefault !== undefined ? { setDefault: input.setDefault } : {}),
+        }),
+      )
+      try sync(() => uiMetaStore.update((meta) => ({ ...meta, paymentMethods: sanitized })))
+      return sanitized
+    },
+  }
+}
+
 function makeServiceSetupActions(
   sessionSvc: CompanionSession.Shape,
   rides: RidesMachine.Shape,
@@ -464,37 +719,7 @@ function makeServiceSetupActions(
         by,
       )
     },
-    effect setupDeliveryStore(kind: DeliveryKind) {
-      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      try ensureAllowed(canSetUpStore(try deliveries.get(), kind, by), "That store is already connected.")
-      try enclave.syncDelivery({ action: "setUpStore", kind })
-      try deliveries.send({ type: "setUpStore", kind }, by)
-    },
-    effect addGroceryStaple(stapleName: string, everyDays: number) {
-      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      const trimmed = stapleName.trim()
-      try ensureAllowed(canSetStaple(try deliveries.get(), trimmed, everyDays, by), "Enter a new grocery item and frequency.")
-      try enclave.syncDelivery({ action: "setStaple", stapleName: trimmed, everyDays })
-      try deliveries.send({ type: "setStaple", stapleName: trimmed, everyDays }, by)
-    },
-    effect setDeliverySubstitution(policy: SubstitutionPolicy) {
-      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      const ds = try deliveries.get()
-      try ensureAllowed(
-        canConfigureGroceryPolicy(ds, ds.spendCapCents, ds.askEveryTime, policy, by),
-        "Couldn't update delivery preference.",
-      )
-      try enclave.syncDelivery({
-        action: "configureGroceryPolicy",
-        spendCapCents: ds.spendCapCents,
-        askEveryTime: ds.askEveryTime,
-        policy,
-      })
-      try deliveries.send(
-        { type: "configureGroceryPolicy", spendCapCents: ds.spendCapCents, askEveryTime: ds.askEveryTime, policy },
-        by,
-      )
-    },
+    ...makeGroceryDeliverySetupActions(sessionSvc, deliveries, uiMetaStore, aboutHerStore, enclave),
     effect setupHomeServices(homeAddress: string) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
       const trimmed = homeAddress.trim()

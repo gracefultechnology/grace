@@ -17,6 +17,7 @@ import {
   applicationSheetOf,
   billSheetOf,
   hireSheetOf,
+  orderSheet,
   orderSheetOf,
   rideSheetOf,
   sheetShowsAddress,
@@ -25,7 +26,10 @@ import {
 import { gettingThereFor } from "../gen/companion__sharedCalendar.effect.vibe"
 import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord } from "../gen/companion__todayDigest.effect.vibe"
 import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
-import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import {
+  deliveryGlance,
+  Schemas as GrocerySchemas,
+} from "../gen/concierge__groceryAndErrands.effect.vibe"
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
 import { testSender } from "../src/actors.auth.vibe"
 import {
@@ -68,23 +72,60 @@ effect function stageReviewableOrder(
   input: {
     readonly id: string
     readonly kind: "Groceries" | "Meals"
-    readonly channel: "KrogerCart" | "MealSite"
+    readonly channel: "KrogerCart" | "MealSite" | "MealMeGrocery" | "MealMeMeals"
     readonly itemCount: number
     readonly totalCents: number
+    readonly storeId?: string
+    readonly quoteHash?: string
+    readonly quoteExpiresAt?: number
   },
 ) {
+  const storeId = input.storeId ?? (input.kind === "Meals" ? "store-bistro" : "store-safeway")
+  const subtotalCents = Math.max(100, input.totalCents - 1000)
+  const deliveryFeeCents = 399
+  const serviceFeeCents = 250
+  const taxCents = 351
+  const tipCents = Math.max(0, input.totalCents - subtotalCents - deliveryFeeCents - serviceFeeCents - taxCents)
+  const quoteHash = input.quoteHash ?? `qh-${input.id}-${input.totalCents}`
+  const quoteExpiresAt = input.quoteExpiresAt ?? 600
   try deliveries.send(
     {
       type: "buildReviewableCart",
       id: input.id,
       kind: input.kind,
       channel: input.channel,
+      storeId,
+      fulfillmentMode: "Delivery",
       itemCount: input.itemCount,
       totalCents: input.totalCents,
       totalKnown: true,
       restricted: false,
       deliveryNote: "Porch",
+      dropoffPreference: "LeaveAtDoor",
       clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)(""),
+      accessCode: Schema.decodeUnknownSync(GrocerySchemas.SecretDeliveryAccessCode)(""),
+    },
+    testSender("GroceryAgent"),
+  )
+  try deliveries.send(
+    {
+      type: "quoteGroceryCart",
+      id: input.id,
+      fulfillmentMode: "Delivery",
+      subtotalCents,
+      deliveryFeeCents,
+      serviceFeeCents,
+      smallOrderFeeCents: 0,
+      taxCents,
+      tipCents,
+      promoDiscountCents: 0,
+      estWeightBufferCents: 300,
+      minimumMet: true,
+      quoteHash,
+      quoteExpiresAt,
+      scheduledSlotId: "slot-2pm-4pm",
+      windowStartMin: 840,
+      windowEndMin: 960,
     },
     testSender("GroceryAgent"),
   )
@@ -171,6 +212,18 @@ function mockEnclavePayload(method: string, url: string): unknown {
       revision: 1,
       data: { id: "media-1", tabletReported: false },
     }
+  }
+  if (url.endsWith("/concierge/grocery/payment-methods")) {
+    return {
+      householdId: "household-1",
+      paymentMethods: [{ id: "pm_visa_4242", brand: "Visa", last4: "4242", expMonth: 12, expYear: 2028, isDefault: true }],
+    }
+  }
+  if (url.endsWith("/concierge/grocery") && method === "GET") {
+    return { householdId: "household-1", state: { orders: [] } }
+  }
+  if (url.endsWith("/companion/services")) {
+    return { householdId: "household-1", area: "services", revision: 1, data: {} }
   }
   return { ok: true }
 }
@@ -859,12 +912,38 @@ it.effect(
             id: "order-1",
             kind: "Groceries",
             channel: "KrogerCart",
+            storeId: "store-safeway",
+            fulfillmentMode: "Delivery",
             itemCount: 8,
             totalCents: 14500,
             totalKnown: true,
             restricted: false,
             deliveryNote: "Leave by porch",
+            dropoffPreference: "LeaveAtDoor",
             clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)("low-sodium"),
+            accessCode: Schema.decodeUnknownSync(GrocerySchemas.SecretDeliveryAccessCode)(""),
+          },
+          testSender("GroceryAgent"),
+        )
+        try deliveries.send(
+          {
+            type: "quoteGroceryCart",
+            id: "order-1",
+            fulfillmentMode: "Delivery",
+            subtotalCents: 13000,
+            deliveryFeeCents: 399,
+            serviceFeeCents: 250,
+            smallOrderFeeCents: 0,
+            taxCents: 351,
+            tipCents: 500,
+            promoDiscountCents: 0,
+            estWeightBufferCents: 300,
+            minimumMet: true,
+            quoteHash: "qh-order-1-14500",
+            quoteExpiresAt: 600,
+            scheduledSlotId: "slot-2pm-4pm",
+            windowStartMin: 840,
+            windowEndMin: 960,
           },
           testSender("GroceryAgent"),
         )
@@ -948,9 +1027,9 @@ it.effect(
           assert.strictEqual(rideSheetOf(bookedRide), "Booked")
           assert.strictEqual(afterBookShown, "RideBooked")
           assert.strictEqual(cancelledRide.phase, "Cancelled")
-          assert.strictEqual(orderAfter.phase, "Reviewing")
+          assert.strictEqual(orderAfter.phase, "Quoted")
           assert.strictEqual(orderSheetOf(orderAfter), "WaitingForHerTap")
-          assert.strictEqual(orderDeclined.phase, "Reviewing")
+          assert.strictEqual(orderDeclined.phase, "Quoted")
           assert.strictEqual(orderDeclined.coSignedBy, "NoTap")
           assert.strictEqual(Exit.isFailure(prematureHire), true)
           assert.strictEqual(sheetShowsAddress(jobBefore.phase, jobBefore.addressReleased), false)
@@ -1157,8 +1236,8 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 31)
-            assert.strictEqual(declaredRoutes.size, 59)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 35)
+            assert.strictEqual(declaredRoutes.size, 64)
             assert.deepStrictEqual(missingRoutes, [])
           })
         }
@@ -1228,12 +1307,39 @@ const ParityGroceryBodySchema = Schema.Union([
     action: Schema.Literal("configureGroceryPolicy"),
     spendCapCents: ParityNonNegativeInt,
     askEveryTime: Schema.Boolean,
-    policy: Schema.Literals(["PickSimilar", "AskCaregiver", "SkipAndRefund"]),
+    policy: Schema.Literals(["PickSimilar", "AskMeFirst", "AskCaregiver", "SkipAndRefund"]),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("setSubstitutionPolicy"),
+    policy: Schema.Literals(["PickSimilar", "AskMeFirst", "AskCaregiver", "SkipAndRefund"]),
   }),
   Schema.Struct({ action: Schema.Literal("setStaple"), stapleName: ParityNonBlankText, everyDays: ParityPositiveInt }),
+  Schema.Struct({
+    action: Schema.Literal("configureStandingOrder"),
+    planId: ParityNonBlankText,
+    kind: Schema.Literals(["Groceries", "Meals"]),
+    storeId: ParityNonBlankText,
+    cadenceDays: ParityPositiveInt,
+    preferredWindowStartMin: ParityNonNegativeInt,
+    planEnabled: Schema.Boolean,
+  }),
   Schema.Struct({ action: Schema.Literal("approveGroceryCart"), id: ParityNonBlankText, rev: ParityPositiveInt }),
+  Schema.Struct({
+    action: Schema.Literal("approveMealMeOrder"),
+    id: ParityNonBlankText,
+    rev: ParityPositiveInt,
+    expectedQuoteHash: ParityNonBlankText,
+    idempotencyKey: ParityNonBlankText,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("resolveSubstitution"),
+    orderId: ParityNonBlankText,
+    subId: ParityNonBlankText,
+    resolution: Schema.Literals(["SubApproved", "SubPickedBackup", "SubRefunded"]),
+  }),
   Schema.Struct({ action: Schema.Literal("declineGroceryCart"), id: ParityNonBlankText }),
   Schema.Struct({ action: Schema.Literal("cancelGroceryOrder"), id: ParityNonBlankText }),
+  Schema.Struct({ action: Schema.Literal("settleProblem"), id: ParityNonBlankText }),
 ])
 
 const ParityHomeServicesBodySchema = Schema.Union([
@@ -1493,6 +1599,271 @@ it.effect(
           assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("haltBillPayment")'), true)
           assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("setUpRideVendor")'), true)
           assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("updateScopes")'), true)
+        })
+      }
+    },
+)
+
+it.effect(
+  `MealMe direct co-sign submits with quoteHash + Face ID above cap, handles Not now, live substitutions, Uncertain lock, Failed recovery, standing reminders, enclave-only gate code, payment methods, and zero-PHI grocery pushes (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"; spec/concierge/groceryAndErrands.md, "Story: Set up stores, spending limits, staples, and standing order plans"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details")`,
+  () =>
+    effect {
+      const fixture = enclaveFixture()
+      let biometricCalls = 0
+      const base = permissiveNativeBridge()
+      const bridge = {
+        ...base,
+        vault: {
+          ...base.vault,
+          authenticateBiometric: (opts: { readonly reason: string }) => {
+            biometricCalls += 1
+            return base.vault.authenticateBiometric(opts)
+          },
+        },
+      }
+      provide connected(fixture, bridge) {
+        const shell = try CompanionShell
+        const deliveries = try DeliveriesMachine
+        const notify = try NotificationsMachine
+        const uiMetaStore = (try UiMetaStore).store
+
+        try shell.setupDeliveryStore("Groceries")
+        try shell.setupDeliveryStore("Meals")
+        try shell.setDeliverySubstitution("AskMeFirst")
+
+        try shell.saveDeliveryPreferences({
+          deliveryAddress: "120 Oak St, Apt 4B",
+          dropoffPreference: "LeaveAtDoor",
+          deliveryNote: "Screened porch",
+          accessCode: "gate-4421",
+          preferredGroceryStoreId: "store-safeway",
+        })
+        const metaAfterPrefs = try sync(() => uiMetaStore.get())
+
+        const loadedCards = try shell.loadGroceryPaymentMethods()
+        const rawPanRefused = try exit(
+          shell.saveGroceryPaymentMethod({
+            paymentMethodId: "4242424242424242",
+            brand: "Visa",
+            last4: "4242",
+          }),
+        )
+        const savedCards = try shell.saveGroceryPaymentMethod({
+          paymentMethodId: "pm_tok_mc_8899",
+          brand: "Mastercard",
+          last4: "8899",
+          expMonth: 11,
+          expYear: 2029,
+          setDefault: true,
+        })
+
+        const planId = try shell.configureStandingOrder({
+          planId: "plan-weekly",
+          kind: "Groceries",
+          storeId: "store-safeway",
+          cadenceDays: 7,
+          preferredWindowStartMin: 840,
+          enabled: true,
+        })
+
+        try stageReviewableOrder(deliveries, {
+          id: "mm-declined",
+          kind: "Meals",
+          channel: "MealMeMeals",
+          storeId: "store-bistro",
+          itemCount: 2,
+          totalCents: 13500,
+          quoteHash: "qh-mm-declined",
+        })
+        try shell.declineOrder("mm-declined")
+        const declinedOrder = (try deliveries.get()).orders.find((o) => o.id === "mm-declined")!
+        try shell.cancelOrder("mm-declined")
+
+        try stageReviewableOrder(deliveries, {
+          id: "mm-order-1",
+          kind: "Groceries",
+          channel: "MealMeGrocery",
+          storeId: "store-safeway",
+          itemCount: 10,
+          totalCents: 15000,
+          quoteHash: "qh-mm-15000",
+          quoteExpiresAt: 600,
+        })
+        const beforeBioCount = biometricCalls
+        try shell.approveOrder("mm-order-1")
+        const afterBioCount = biometricCalls
+        const submittingOrder = (try deliveries.get()).orders.find((o) => o.id === "mm-order-1")!
+        const sheetWhileSending = orderSheetOf(submittingOrder)
+
+        try deliveries.send({ type: "markOrderUncertain", id: "mm-order-1" }, testSender("GroceryAgent"))
+        const uncertainOrder = (try deliveries.get()).orders.find((o) => o.id === "mm-order-1")!
+        const sheetWhileUncertain = orderSheetOf(uncertainOrder)
+        const glanceWhileUncertain = deliveryGlance(try deliveries.get()).kind
+        const duplicateApproveRefused = try exit(shell.approveOrder("mm-order-1"))
+        const lockedCancelRefused = try exit(shell.cancelOrder("mm-order-1"))
+        try shell.reconcileOrderStatus("mm-order-1")
+
+        try deliveries.send(
+          {
+            type: "confirmGroceryOrder",
+            id: "mm-order-1",
+            receiptRef: "mm-rcpt-8821",
+            mealmeOrderId: "mm-ord-8821",
+            trackingUrl: "https://track.mealme.ai/mm-ord-8821",
+            windowEnd: 960,
+          },
+          testSender("MerchantObserver"),
+        )
+        const placedOrder = (try deliveries.get()).orders.find((o) => o.id === "mm-order-1")!
+        const sheetWhenOrdered = orderSheetOf(placedOrder)
+
+        try deliveries.send({ type: "observeStoreAccepted", id: "mm-order-1", courierEtaMin: 35 }, testSender("MerchantObserver"))
+        try deliveries.send({ type: "observeShopping", id: "mm-order-1", courierEtaMin: 25 }, testSender("MerchantObserver"))
+        try deliveries.send(
+          {
+            type: "recordSubstitutionRequest",
+            orderId: "mm-order-1",
+            subId: "sub-1",
+            originalItem: "Organic Bananas",
+            replacementItem: "Conventional Bananas",
+            priceDeltaCents: 150,
+            expiresAt: 500,
+          },
+          testSender("MerchantObserver"),
+        )
+        const subPendingOrder = (try deliveries.get()).orders.find((o) => o.id === "mm-order-1")!
+        const sheetWhileSub = orderSheetOf(subPendingOrder)
+        const glanceWhileSub = deliveryGlance(try deliveries.get()).kind
+
+        try shell.resolveOrderSubstitution("mm-order-1", "sub-1", "SubApproved")
+        const afterSubOrder = (try deliveries.get()).orders.find((o) => o.id === "mm-order-1")!
+        const resolvedSub = (try deliveries.get()).substitutions.find((s) => s.subId === "sub-1")!
+
+        try deliveries.send(
+          { type: "observeOnTheWay", id: "mm-order-1", courierEtaMin: 18, trackingUrl: "https://track.mealme.ai/mm-ord-8821" },
+          testSender("MerchantObserver"),
+        )
+        try deliveries.send(
+          { type: "observeDelivered", id: "mm-order-1", missingItems: 0, finalTotalCents: 15150 },
+          testSender("MerchantObserver"),
+        )
+        const deliveredOrder = (try deliveries.get()).orders.find((o) => o.id === "mm-order-1")!
+
+        try stageReviewableOrder(deliveries, {
+          id: "mm-failed",
+          kind: "Meals",
+          channel: "MealMeMeals",
+          storeId: "store-bistro",
+          itemCount: 2,
+          totalCents: 14000,
+          quoteHash: "qh-mm-failed",
+          quoteExpiresAt: 600,
+        })
+        try shell.approveOrder("mm-failed")
+        try deliveries.send(
+          { type: "failGrocerySubmission", id: "mm-failed", reason: "PaymentDeclined" },
+          testSender("MerchantObserver"),
+        )
+        const failedOrder = (try deliveries.get()).orders.find((o) => o.id === "mm-failed")!
+        const sheetWhenFailed = orderSheetOf(failedOrder)
+        const glanceWhenFailed = deliveryGlance(try deliveries.get()).kind
+
+        try deliveries.send({ type: "advanceDeliveryClock", minutes: 10080 }, testSender("GroceryAgent"))
+        try deliveries.send(
+          {
+            type: "triggerStandingOrder",
+            planId,
+            orderId: "mm-standing-draft",
+            kind: "Groceries",
+            storeId: "store-safeway",
+            channel: "MealMeGrocery",
+            itemCount: 4,
+            estTotalCents: 6500,
+            deliveryNote: "Porch",
+            dropoffPreference: "LeaveAtDoor",
+            clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)(""),
+            accessCode: Schema.decodeUnknownSync(GrocerySchemas.SecretDeliveryAccessCode)(""),
+          },
+          testSender("GroceryAgent"),
+        )
+        const standingDraft = (try deliveries.get()).orders.find((o) => o.id === "mm-standing-draft")!
+
+        try shell.setRideUpdates(true)
+        try notify.send(
+          {
+            type: "sendAlertPush",
+            eventId: "ev-sub-1",
+            source: "GrocerySubstitutionNeeded",
+            atMin: 595,
+            alertNumber: 0,
+            phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("Organic Bananas Insulin"),
+          },
+          testSender("EnclaveNotifier"),
+        )
+        try notify.send(
+          {
+            type: "sendAlertPush",
+            eventId: "ev-groc-1",
+            source: "GroceryOrderUpdate",
+            atMin: 600,
+            alertNumber: 0,
+            phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("Safeway $151.50"),
+          },
+          testSender("EnclaveNotifier"),
+        )
+        const notifyState = try notify.get()
+        const subPush = notifyState.queuedPushes.find((p) => p.eventId === "ev-sub-1")
+        const grocPush = notifyState.queuedPushes.find((p) => p.eventId === "ev-groc-1")
+
+        try Effect.try(() => {
+          assert.strictEqual(metaAfterPrefs.accessCodeSaved, true)
+          assert.strictEqual(JSON.stringify(metaAfterPrefs).includes("gate-4421"), false)
+          assert.strictEqual(loadedCards[0]?.last4, "4242")
+          assert.strictEqual(Exit.isFailure(rawPanRefused), true)
+          assert.strictEqual(savedCards.length > 0, true)
+          assert.strictEqual(declinedOrder.phase, "Quoted")
+          assert.strictEqual(declinedOrder.caregiverDeclined, true)
+          assert.strictEqual(declinedOrder.tappedBy, "NoTap")
+          assert.strictEqual(afterBioCount, beforeBioCount + 1)
+          assert.strictEqual(submittingOrder.phase, "Submitting")
+          assert.strictEqual(submittingOrder.uncertainLocked, true)
+          assert.strictEqual(submittingOrder.approvedQuoteHash, "qh-mm-15000")
+          assert.strictEqual(sheetWhileSending, "Sending")
+          assert.strictEqual(sheetWhileUncertain, "CheckingStatus")
+          assert.strictEqual(glanceWhileUncertain, "CheckingOrderStatus")
+          assert.strictEqual(Exit.isFailure(duplicateApproveRefused), true)
+          assert.strictEqual(Exit.isFailure(lockedCancelRefused), true)
+          assert.strictEqual(sheetWhenOrdered, "Ordered")
+          assert.strictEqual(sheetWhileSub, "SubstitutionWaiting")
+          assert.strictEqual(glanceWhileSub, "SubstitutionAlert")
+          assert.strictEqual(afterSubOrder.phase, "Shopping")
+          assert.strictEqual(resolvedSub.status, "SubApproved")
+          assert.strictEqual(deliveredOrder.finalTotalCents, 15150)
+          assert.strictEqual(failedOrder.phase, "Failed")
+          assert.strictEqual(sheetWhenFailed, "NoSheet")
+          assert.strictEqual(orderSheet("Failed", "", false, true), "DidntGoThrough")
+          assert.strictEqual(glanceWhenFailed, "ProblemWithOrder")
+          assert.strictEqual(standingDraft.phase, "Reviewing")
+          assert.strictEqual(standingDraft.tappedBy, "NoTap")
+          assert.strictEqual(standingDraft.approvedQuoteHash, "")
+          assert.strictEqual(subPush?.category, "grocery_substitution_needed")
+          assert.strictEqual(subPush?.containsPhi, false)
+          assert.strictEqual(grocPush?.category, "grocery_order_update")
+          assert.strictEqual(grocPush?.containsPhi, false)
+          assert.strictEqual(formatLockScreenCopy("grocery_substitution_needed", 595, "Mom"), "Shopper asked about a grocery swap")
+          assert.strictEqual(formatLockScreenCopy("grocery_order_update", 600, "Mom"), "Grocery delivery update")
+          assert.strictEqual(
+            fixture.bodies.some(
+              (b) =>
+                typeof b === "object" &&
+                b !== null &&
+                "action" in b &&
+                b.action === "approveMealMeOrder" &&
+                "expectedQuoteHash" in b &&
+                b.expectedQuoteHash === "qh-mm-15000",
+            ),
+            true,
+          )
         })
       }
     },

@@ -11,7 +11,11 @@ import {
   type ValidGrants,
 } from "../gen/companion.effect.vibe"
 import type { BillCarePlan } from "../gen/concierge__billPayGuardrails.effect.vibe"
-import type { DeliveryKind, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import type {
+  DeliveryKind,
+  SubstitutionPolicy,
+  SubstitutionResolution,
+} from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
 import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
 import {
@@ -20,6 +24,7 @@ import {
   type CompanionAuditRecord,
   type CompanionBenefitsState,
   type LiveKitConnection,
+  type SavedPaymentMethod,
 } from "./companionTypes.ts"
 import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 import {
@@ -29,6 +34,7 @@ import {
   CompanionSyncResponseSchema,
   EnclaveAuditChainBody,
   EnclaveDocumentsGetSchema,
+  GroceryPaymentMethodsResponseSchema,
   LegacyInviteLookupSchema,
 } from "./enclaveWireSchemas.ts"
 
@@ -277,9 +283,45 @@ export type EnclaveGroceryActionPayload =
       readonly askEveryTime: boolean
       readonly policy: SubstitutionPolicy
     }
+  | { readonly action: "setSubstitutionPolicy"; readonly policy: SubstitutionPolicy }
   | { readonly action: "setStaple"; readonly stapleName: string; readonly everyDays: number }
+  | {
+      readonly action: "configureStandingOrder"
+      readonly planId: string
+      readonly kind: DeliveryKind
+      readonly storeId: string
+      readonly cadenceDays: number
+      readonly preferredWindowStartMin: number
+      readonly planEnabled: boolean
+    }
   | { readonly action: "approveGroceryCart"; readonly id: string; readonly rev: number }
-  | { readonly action: "declineGroceryCart" | "cancelGroceryOrder" | "requestCoSign" | "settleProblem"; readonly id: string }
+  | {
+      readonly action: "approveMealMeOrder"
+      readonly id: string
+      readonly rev: number
+      readonly expectedQuoteHash: string
+      readonly idempotencyKey: string
+    }
+  | {
+      readonly action: "resolveSubstitution"
+      readonly orderId: string
+      readonly subId: string
+      readonly resolution: Exclude<SubstitutionResolution, "SubPending">
+    }
+  | { readonly action: "reportOrderIssue"; readonly id: string; readonly missingItems: number }
+  | {
+      readonly action: "declineGroceryCart" | "cancelGroceryOrder" | "requestCoSign" | "settleProblem"
+      readonly id: string
+    }
+
+export interface EnclaveGroceryPaymentMethodCreatePayload {
+  readonly paymentMethodId: string
+  readonly brand: string
+  readonly last4: string
+  readonly expMonth?: number
+  readonly expYear?: number
+  readonly setDefault?: boolean
+}
 
 export type EnclaveHomeServiceActionPayload =
   | { readonly action: "setUpServices"; readonly homeAddress: string }
@@ -374,7 +416,11 @@ export service EnclaveClient {
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
   syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
+  fetchDeliveryState(): Readonly<Record<string, unknown>>!EnclaveRequestError
   syncDelivery(payload: EnclaveGroceryActionPayload): void!EnclaveRequestError
+  fetchGroceryPaymentMethods(): readonly SavedPaymentMethod[]!EnclaveRequestError
+  addGroceryPaymentMethod(payload: EnclaveGroceryPaymentMethodCreatePayload): readonly SavedPaymentMethod[]!EnclaveRequestError
+  syncCompanionServices(payload: EnclaveCompanionSyncPayload): void!EnclaveRequestError
   syncHomeService(payload: EnclaveHomeServiceActionPayload): void!EnclaveRequestError
   syncBillDecision(payload: EnclaveBillPayActionPayload): void!EnclaveRequestError
   syncMedications(payload: EnclaveMedicationsActionPayload): void!EnclaveRequestError
@@ -445,6 +491,8 @@ const ROUTE_PATHS = {
   media: "/api/product/enclave/companion/media",
   rides: "/api/product/enclave/concierge/rides",
   grocery: "/api/product/enclave/concierge/grocery",
+  groceryPaymentMethods: "/api/product/enclave/concierge/grocery/payment-methods",
+  companionServices: "/api/product/enclave/companion/services",
   homeServices: "/api/product/enclave/concierge/home-services",
   billPay: "/api/product/enclave/concierge/bill-pay",
   medications: "/api/product/enclave/concierge/medications",
@@ -476,7 +524,11 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "POST", path: ROUTE_PATHS.rides },
+  { method: "GET", path: ROUTE_PATHS.grocery },
   { method: "POST", path: ROUTE_PATHS.grocery },
+  { method: "GET", path: ROUTE_PATHS.groceryPaymentMethods },
+  { method: "POST", path: ROUTE_PATHS.groceryPaymentMethods },
+  { method: "POST", path: ROUTE_PATHS.companionServices },
   { method: "POST", path: ROUTE_PATHS.homeServices },
   { method: "POST", path: ROUTE_PATHS.billPay },
   { method: "POST", path: ROUTE_PATHS.medications },
@@ -513,7 +565,11 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     registerPushToken: () => reject(ROUTE_PATHS.pushToken),
     syncMedia: () => reject(ROUTE_PATHS.media),
     syncRide: () => reject(ROUTE_PATHS.rides),
+    fetchDeliveryState: () => reject(ROUTE_PATHS.grocery),
     syncDelivery: () => reject(ROUTE_PATHS.grocery),
+    fetchGroceryPaymentMethods: () => reject(ROUTE_PATHS.groceryPaymentMethods),
+    addGroceryPaymentMethod: () => reject(ROUTE_PATHS.groceryPaymentMethods),
+    syncCompanionServices: () => reject(ROUTE_PATHS.companionServices),
     syncHomeService: () => reject(ROUTE_PATHS.homeServices),
     syncBillDecision: () => reject(ROUTE_PATHS.billPay),
     syncMedications: () => reject(ROUTE_PATHS.medications),
@@ -919,8 +975,39 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
         effect syncRide(payload: EnclaveRideActionPayload) {
           try postJson(ROUTE_PATHS.rides, payload)
         },
+        effect fetchDeliveryState() {
+          const endpoint = ROUTE_PATHS.grocery
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          return asRecord(try readJson(endpoint, response, "delivery"))
+        },
         effect syncDelivery(payload: EnclaveGroceryActionPayload) {
           try postJson(ROUTE_PATHS.grocery, payload)
+        },
+        effect fetchGroceryPaymentMethods() {
+          const endpoint = ROUTE_PATHS.groceryPaymentMethods
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "payment methods")
+          const parsed = Schema.decodeUnknownOption(GroceryPaymentMethodsResponseSchema)(raw)
+          return Option.isSome(parsed) ? parsed.value.paymentMethods : []
+        },
+        effect addGroceryPaymentMethod(payload: EnclaveGroceryPaymentMethodCreatePayload) {
+          const endpoint = ROUTE_PATHS.groceryPaymentMethods
+          const response = try postJson(endpoint, payload)
+          const raw = response.json catch effect () => ({ paymentMethods: [] })
+          const parsed = Schema.decodeUnknownOption(GroceryPaymentMethodsResponseSchema)(raw)
+          if (Option.isSome(parsed)) return parsed.value.paymentMethods
+          return [{
+            id: payload.paymentMethodId,
+            brand: payload.brand,
+            last4: payload.last4,
+            ...(payload.expMonth !== undefined ? { expMonth: payload.expMonth } : {}),
+            ...(payload.expYear !== undefined ? { expYear: payload.expYear } : {}),
+            ...(payload.setDefault !== undefined ? { isDefault: payload.setDefault } : {}),
+          }]
+        },
+        effect syncCompanionServices(payload: EnclaveCompanionSyncPayload) {
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
+          try postJson(ROUTE_PATHS.companionServices, body)
         },
         effect syncHomeService(payload: EnclaveHomeServiceActionPayload) {
           try postJson(ROUTE_PATHS.homeServices, payload)

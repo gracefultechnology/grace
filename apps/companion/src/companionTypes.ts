@@ -166,10 +166,26 @@ export interface CompanionCallMediaState {
   readonly lastCoords: { readonly x: number; readonly y: number } | null;
 }
 
+export interface SavedPaymentMethod {
+  readonly id: string;
+  readonly brand: string;
+  readonly last4: string;
+  readonly expMonth?: number;
+  readonly expYear?: number;
+  readonly isDefault?: boolean;
+}
+
 export interface CompanionUiMetaState {
   readonly calendarEventWhenMin: number | undefined;
   readonly entryTitles: Readonly<Record<number, string>>;
   readonly serviceHomeAddress: string;
+  readonly deliveryAddress: string;
+  readonly dropoffPreference: string;
+  readonly deliveryNote: string;
+  readonly accessCodeSaved: boolean;
+  readonly paymentMethods: readonly SavedPaymentMethod[];
+  readonly preferredGroceryStoreId: string;
+  readonly preferredMealStoreId: string;
   readonly benefitsConnected: boolean;
   readonly benefitsActiveCases: number;
   readonly unlockedAlertDetail: string | undefined;
@@ -179,6 +195,13 @@ export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
   entryTitles: {},
   serviceHomeAddress: "",
+  deliveryAddress: "",
+  dropoffPreference: "LeaveAtDoor",
+  deliveryNote: "",
+  accessCodeSaved: false,
+  paymentMethods: [],
+  preferredGroceryStoreId: "store-safeway",
+  preferredMealStoreId: "store-bistro",
   benefitsConnected: false,
   benefitsActiveCases: 0,
   unlockedAlertDetail: undefined,
@@ -325,6 +348,10 @@ export function formatLockScreenCopy(category: string, atMin: number, seniorLabe
       return `${who} may need help on her tablet`;
     case "ride_update":
       return "Ride or delivery update";
+    case "grocery_substitution_needed":
+      return "Shopper asked about a grocery swap";
+    case "grocery_order_update":
+      return "Grocery delivery update";
     case "join_answered":
       return `${who} answered your join request`;
     case "incoming_call":
@@ -355,6 +382,10 @@ export function formatDocumentTitle(docId: string): string {
 /** @throws {never} */
 export function formatVendorChannel(channel: string): string {
   switch (channel) {
+    case "MealMeGrocery":
+      return "MealMe Grocery";
+    case "MealMeMeals":
+      return "MealMe Meals";
     case "KrogerCart":
       return "Kroger";
     case "InstacartList":
@@ -364,6 +395,51 @@ export function formatVendorChannel(channel: string): string {
     default:
       return channel;
   }
+}
+
+/** @throws {never} */
+export function formatStoreName(storeId: string): string {
+  switch (storeId.trim()) {
+    case "store-safeway":
+      return "Safeway";
+    case "store-wholefoods":
+      return "Whole Foods";
+    case "store-hillside":
+      return "Hillside Market";
+    case "store-bistro":
+      return "Local Bistro";
+    case "":
+      return "Store";
+    default:
+      return storeId
+        .trim()
+        .replace(/^store[-_]/i, "")
+        .replace(/[-_]+/g, " ")
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+  }
+}
+
+/** @throws {never} */
+export function formatDropoffPreference(pref: string): string {
+  switch (pref.trim()) {
+    case "LeaveAtDoor":
+      return "Leave at door";
+    case "HandToMe":
+      return "Hand to her";
+    case "MeetOutside":
+      return "Meet outside";
+    case "ScreenedPorch":
+      return "Screened porch";
+    default:
+      return pref.trim() || "Leave at door";
+  }
+}
+
+/** @throws {never} */
+export function formatSignedCents(cents: number): string {
+  if (cents === 0) return "$0.00";
+  const sign = cents > 0 ? "+" : "-";
+  return `${sign}${formatCents(Math.abs(cents))}`;
 }
 
 /** @throws {never} */
@@ -399,6 +475,8 @@ const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "calling.event": "Updated call state",
   "services.approve": "Approved a request",
   "services.decline": "Said not now to a request",
+  "services.resolve_substitution": "Answered a grocery substitution",
+  "services.standing_order": "Updated recurring grocery reminder",
   "privacy.hdek.crypto_shred": "Household encryption key shredded",
 };
 

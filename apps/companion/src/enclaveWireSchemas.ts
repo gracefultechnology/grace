@@ -96,3 +96,17 @@ export const EnclaveDocumentsGetSchema = Schema.Struct({
   householdId: Schema.String,
   documents: Schema.Array(EnclaveDocumentRowSchema),
 });
+
+const SavedPaymentMethodSchema = Schema.Struct({
+  id: Schema.String,
+  brand: Schema.String,
+  last4: Schema.String,
+  expMonth: Schema.optionalKey(Schema.Number),
+  expYear: Schema.optionalKey(Schema.Number),
+  isDefault: Schema.optionalKey(Schema.Boolean),
+});
+
+export const GroceryPaymentMethodsResponseSchema = Schema.Struct({
+  householdId: Schema.optionalKey(Schema.String),
+  paymentMethods: Schema.Array(SavedPaymentMethodSchema),
+});

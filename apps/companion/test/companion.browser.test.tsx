@@ -112,7 +112,22 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
   registerPushToken: () => Effect.void,
   syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
   syncRide: () => Effect.void,
+  fetchDeliveryState: () => Effect.succeed({ householdId: "household-1", state: { orders: [] } }),
   syncDelivery: () => Effect.void,
+  fetchGroceryPaymentMethods: () =>
+    Effect.succeed([{ id: "pm_visa_4242", brand: "Visa", last4: "4242", expMonth: 12, expYear: 2028, isDefault: true }]),
+  addGroceryPaymentMethod: (payload) =>
+    Effect.succeed([
+      {
+        id: payload.paymentMethodId,
+        brand: payload.brand,
+        last4: payload.last4,
+        ...(payload.expMonth !== undefined ? { expMonth: payload.expMonth } : {}),
+        ...(payload.expYear !== undefined ? { expYear: payload.expYear } : {}),
+        isDefault: payload.setDefault ?? true,
+      },
+    ]),
+  syncCompanionServices: () => Effect.void,
   syncHomeService: () => Effect.void,
   syncBillDecision: () => Effect.void,
   syncMedications: () => Effect.void,
@@ -389,12 +404,38 @@ it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async
               id: "order-1",
               kind: "Groceries",
               channel: "KrogerCart",
+              storeId: "store-safeway",
+              fulfillmentMode: "Delivery",
               itemCount: 6,
               totalCents: 14500,
               totalKnown: true,
               restricted: false,
               deliveryNote: "Porch",
+              dropoffPreference: "LeaveAtDoor",
               clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)("low-sodium"),
+              accessCode: Schema.decodeUnknownSync(GrocerySchemas.SecretDeliveryAccessCode)(""),
+            },
+            testSender("GroceryAgent"),
+          ),
+          m.send(
+            {
+              type: "quoteGroceryCart",
+              id: "order-1",
+              fulfillmentMode: "Delivery",
+              subtotalCents: 13000,
+              deliveryFeeCents: 399,
+              serviceFeeCents: 250,
+              smallOrderFeeCents: 0,
+              taxCents: 351,
+              tipCents: 500,
+              promoDiscountCents: 0,
+              estWeightBufferCents: 300,
+              minimumMet: true,
+              quoteHash: "qh-browser-order-1",
+              quoteExpiresAt: 600,
+              scheduledSlotId: "slot-2pm-4pm",
+              windowStartMin: 840,
+              windowEndMin: 960,
             },
             testSender("GroceryAgent"),
           ),
@@ -655,4 +696,199 @@ it("Concierge operator console mounts only at /concierge with 4 panels", async (
   await page.getByRole("button", { name: "Execute H-DEK Crypto-Shred" }).click();
   await page.getByRole("button", { name: "Confirm Destroy H-DEK" }).click();
   await expect.element(page.getByText("H-DEK Destroyed")).toBeVisible();
+});
+
+// spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/groceryAndErrands.md, "Story: Track live fulfillment, shopper substitutions, arrival, and post-delivery refunds"
+it("MealMe itemized co-sign submits directly, locks Uncertain status, resolves live substitutions, and shows live Now delivery progress", async () => {
+  const runtime = await mountAsMargaret();
+
+  await runtime.runPromise(
+    Effect.all([
+      Effect.flatMap(CompanionShell, (shell) => shell.loadGroceryPaymentMethods()),
+      Effect.flatMap(TodayDigestMachine, (m) =>
+        Effect.all([
+          m.send({ type: "updateTabletHealth", batteryPct: 84, lastSeenMin: 580, graceTalkMin: 575, onCall: false, stuckTask: "NoStuckTask" }, testSender("TabletHost")),
+          m.send({ type: "raiseNeed", kind: "CoSignNeed", refId: "mm-browser-1", atMin: 585 }, testSender("CloudRelay")),
+        ]),
+      ),
+      Effect.flatMap(DeliveriesMachine, (m) =>
+        Effect.all([
+          m.send({ type: "setUpStore", kind: "Groceries" }, testSender("PrimaryCaregiver")),
+          m.send(
+            {
+              type: "buildReviewableCart",
+              id: "mm-browser-1",
+              kind: "Groceries",
+              channel: "MealMeGrocery",
+              storeId: "store-safeway",
+              fulfillmentMode: "Delivery",
+              itemCount: 10,
+              totalCents: 15000,
+              totalKnown: true,
+              restricted: false,
+              deliveryNote: "Screened porch",
+              dropoffPreference: "LeaveAtDoor",
+              clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)("Type 2 diabetes"),
+              accessCode: Schema.decodeUnknownSync(GrocerySchemas.SecretDeliveryAccessCode)("gate-4421"),
+            },
+            testSender("GroceryAgent"),
+          ),
+          m.send(
+            {
+              type: "quoteGroceryCart",
+              id: "mm-browser-1",
+              fulfillmentMode: "Delivery",
+              subtotalCents: 13500,
+              deliveryFeeCents: 399,
+              serviceFeeCents: 250,
+              smallOrderFeeCents: 0,
+              taxCents: 351,
+              tipCents: 500,
+              promoDiscountCents: 0,
+              estWeightBufferCents: 300,
+              minimumMet: true,
+              quoteHash: "qh-mm-browser-15000",
+              quoteExpiresAt: 600,
+              scheduledSlotId: "slot-2pm-4pm",
+              windowStartMin: 840,
+              windowEndMin: 960,
+            },
+            testSender("GroceryAgent"),
+          ),
+          m.send({ type: "requestCoSign", id: "mm-browser-1" }, testSender("SeniorOwner")),
+        ]),
+      ),
+    ]),
+  );
+
+  await page.getByRole("button", { name: "Approve or decline" }).click();
+  await expect.element(page.getByText("Safeway · MealMe Grocery")).toBeVisible();
+  await expect.element(page.getByText("Estimated weight-hold buffer")).toBeVisible();
+  await expect.element(page.getByText("Pre-auth hold total")).toBeVisible();
+  await expect.element(page.getByText("Visa •••• 4242")).toBeVisible();
+  await page.getByRole("button", { name: "Approve & place order" }).click();
+  await expect.element(page.getByRole("dialog").getByText("Sending…").first()).toBeVisible();
+
+  await runtime.runPromise(
+    Effect.flatMap(DeliveriesMachine, (m) => m.send({ type: "markOrderUncertain", id: "mm-browser-1" }, testSender("GroceryAgent"))),
+  );
+  await expect.element(page.getByRole("dialog").getByText("Checking order status…").first()).toBeVisible();
+  await expect.element(page.getByRole("dialog").getByRole("button", { name: "Check status" })).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  await expect.element(page.getByText("Checking order status · Safeway")).toBeVisible();
+
+  await runtime.runPromise(
+    Effect.flatMap(DeliveriesMachine, (m) =>
+      Effect.all([
+        m.send(
+          {
+            type: "confirmGroceryOrder",
+            id: "mm-browser-1",
+            receiptRef: "mm-rcpt-1",
+            mealmeOrderId: "mm-ord-1",
+            trackingUrl: "https://track.mealme.ai/mm-ord-1",
+            windowEnd: 960,
+          },
+          testSender("MerchantObserver"),
+        ),
+        m.send({ type: "observeShopping", id: "mm-browser-1", courierEtaMin: 25 }, testSender("MerchantObserver")),
+        m.send(
+          {
+            type: "recordSubstitutionRequest",
+            orderId: "mm-browser-1",
+            subId: "sub-browser-1",
+            originalItem: "Organic Bananas",
+            replacementItem: "Conventional Bananas",
+            priceDeltaCents: 150,
+            expiresAt: 500,
+          },
+          testSender("MerchantObserver"),
+        ),
+      ]),
+    ),
+  );
+
+  await expect.element(page.getByText("Substitution needed · Safeway")).toBeVisible();
+  await expect.element(page.getByText(/Organic Bananas/)).toBeVisible();
+  await expect.element(page.getByText(/Conventional Bananas/)).toBeVisible();
+  await page.getByRole("button", { name: "Approve swap" }).click();
+  await expect.element(page.getByText("Shopper is shopping at Safeway · ~25 min")).toBeVisible();
+
+  await runtime.runPromise(
+    Effect.flatMap(DeliveriesMachine, (m) =>
+      m.send(
+        { type: "observeOnTheWay", id: "mm-browser-1", courierEtaMin: 18, trackingUrl: "https://track.mealme.ai/mm-ord-1" },
+        testSender("MerchantObserver"),
+      ),
+    ),
+  );
+  await expect.element(page.getByText("Out for delivery from Safeway · ETA 18 min")).toBeVisible();
+
+  await runtime.runPromise(
+    Effect.flatMap(DeliveriesMachine, (m) =>
+      m.send({ type: "observeDelivered", id: "mm-browser-1", missingItems: 0, finalTotalCents: 15240 }, testSender("MerchantObserver")),
+    ),
+  );
+  await expect.element(page.getByText("Delivered from Safeway · Final $152.40 (quoted $150.00)")).toBeVisible();
+});
+
+// spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+it("My page saves MealMe delivery preferences with enclave-only gate code, standing reminders, tokenized payment methods, and zero-PHI grocery pushes", async () => {
+  const runtime = await mountAsMargaret();
+
+  await runtime.runPromise(
+    Effect.flatMap(NotificationsMachine, (m) =>
+      Effect.all([
+        m.send({ type: "setRideUpdates", on: true }, testSender("CompanionUser")),
+        m.send(
+          {
+            type: "sendAlertPush",
+            eventId: "ev-sub-browser",
+            source: "GrocerySubstitutionNeeded",
+            atMin: 595,
+            alertNumber: 0,
+            phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("Insulin Organic Bananas"),
+          },
+          testSender("EnclaveNotifier"),
+        ),
+        m.send(
+          {
+            type: "sendAlertPush",
+            eventId: "ev-groc-browser",
+            source: "GroceryOrderUpdate",
+            atMin: 600,
+            alertNumber: 0,
+            phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("Metformin $152.40"),
+          },
+          testSender("EnclaveNotifier"),
+        ),
+      ]),
+    ),
+  );
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  await page.getByRole("button", { name: "You — My page" }).click();
+
+  await expect.element(page.getByText("Shopper asked about a grocery swap")).toBeVisible();
+  await expect.element(page.getByText("Grocery delivery update")).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/Insulin|Metformin|Organic Bananas/);
+
+  await page.getByRole("button", { name: "Connect grocery store" }).click();
+  await page.getByRole("radio", { name: "Ask her first" }).click();
+
+  await userEvent.type(page.getByLabelText("Delivery address"), "120 Oak St, Apt 4B");
+  await userEvent.type(page.getByLabelText("Gate or door access code (enclave-only)"), "GATE-9941");
+  await page.getByRole("button", { name: "Save delivery preferences" }).click();
+  await expect.element(page.getByText("Encrypted in enclave", { exact: true })).toBeVisible();
+  expect(document.body.textContent).not.toContain("GATE-9941");
+
+  await expect.element(page.getByText("Reminds her to review & tap — never auto-charges")).toBeVisible();
+  await page.getByRole("button", { name: "Add recurring reminder" }).click();
+  await expect.element(page.getByText(/Safeway \(Groceries\) · every 7 days/)).toBeVisible();
+
+  await userEvent.type(page.getByLabelText("Payment token"), "pm_tok_visa_4242");
+  await userEvent.type(page.getByLabelText("Last 4 digits"), "4242");
+  await page.getByRole("button", { name: "Link tokenized card" }).click();
+  await expect.element(page.getByText("Visa •••• 4242")).toBeVisible();
 });

@@ -18,11 +18,19 @@ import {
   type HerService,
   type SpendingLimits,
 } from "../../gen/companion__servicesHub.ts";
-import type { Deliveries, SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.ts";
+import type { Deliveries, DeliveryKind, SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.ts";
 import type { Services } from "../../gen/concierge__homeServices.ts";
 import type { Mobility, RideProvider, RiderPhone, Rides } from "../../gen/concierge__ridePlanning.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
-import { EDITOR_ROLES, formatWholeDollars, resolveMemberId, roleIn } from "../companionTypes.ts";
+import {
+  EDITOR_ROLES,
+  formatMinuteOfDay,
+  formatStoreName,
+  formatWholeDollars,
+  resolveMemberId,
+  roleIn,
+  type CompanionUiMetaState,
+} from "../companionTypes.ts";
 import {
   useActionFeedback,
   useBillCoSignState,
@@ -57,9 +65,386 @@ const MOBILITY_OPTIONS: SegmentedOption[] = [
 
 const SUBSTITUTION_OPTIONS: SegmentedOption[] = [
   { value: "PickSimilar", label: "Pick similar" },
+  { value: "AskMeFirst", label: "Ask her first" },
   { value: "AskCaregiver", label: "Ask me" },
   { value: "SkipAndRefund", label: "Skip & refund" },
 ];
+
+const DROPOFF_OPTIONS: SegmentedOption[] = [
+  { value: "LeaveAtDoor", label: "Leave at door" },
+  { value: "HandToMe", label: "Hand to her" },
+  { value: "MeetOutside", label: "Meet outside" },
+];
+
+const STANDING_KIND_OPTIONS: SegmentedOption[] = [
+  { value: "Groceries", label: "Groceries" },
+  { value: "Meals", label: "Meals" },
+];
+
+const MEALME_GROCERY_STORE_OPTIONS: SegmentedOption[] = [
+  { value: "store-safeway", label: "Safeway" },
+  { value: "store-wholefoods", label: "Whole Foods" },
+  { value: "store-hillside", label: "Hillside Market" },
+];
+
+function parseTimeToMinuteOfDay(raw: string): number {
+  const parts = raw.split(":");
+  const hours = Number(parts[0]);
+  const minutes = Number(parts[1]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return 840;
+  return Math.max(0, Math.min(1439, hours * 60 + minutes));
+}
+
+function StandingOrderRemindersSubpanel({
+  deliveries,
+  preferredGroceryStoreId,
+  preferredMealStoreId,
+  busy,
+  run,
+}: {
+  readonly deliveries: Deliveries;
+  readonly preferredGroceryStoreId: string;
+  readonly preferredMealStoreId: string;
+  readonly busy: boolean;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  const [standingKind, setStandingKind] = useState<DeliveryKind>("Groceries");
+  const [standingCadence, setStandingCadence] = useState("7");
+  const [standingTime, setStandingTime] = useState("14:00");
+  const [standingEnabled, setStandingEnabled] = useState(true);
+
+  const parsedCadence = Number(standingCadence.trim());
+  const validCadence = Number.isInteger(parsedCadence) && parsedCadence > 0;
+  const standingStoreId = standingKind === "Meals" ? preferredMealStoreId : preferredGroceryStoreId;
+  const canSaveStanding = deliveries.storesSetUp.includes(standingKind) && validCadence;
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border pt-3">
+      <span className="text-control font-bold text-foreground">Recurring grocery reminders</span>
+      <p className="m-0 text-detail text-muted-foreground">
+        Reminds her to review &amp; tap — never auto-charges
+      </p>
+      <SegmentedControl
+        aria-label="Standing order category"
+        size="sm"
+        value={standingKind}
+        onValueChange={(next) => {
+          if (next === "Groceries" || next === "Meals") setStandingKind(next);
+        }}
+        options={STANDING_KIND_OPTIONS}
+      />
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="standing-cadence">Repeat every (days)</Label>
+          <Input
+            id="standing-cadence"
+            type="number"
+            min={1}
+            value={standingCadence}
+            onChange={(event) => setStandingCadence(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="standing-window">Preferred delivery time</Label>
+          <Input
+            id="standing-window"
+            type="time"
+            value={standingTime}
+            onChange={(event) => setStandingTime(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
+      </div>
+      <SettingsSwitchRow
+        title="Reminder active"
+        subtitle="Creates a draft cart for her to review and tap"
+        checked={standingEnabled}
+        onCheckedChange={setStandingEnabled}
+      />
+      <Button
+        variant="outline"
+        size="md"
+        disabled={busy || !canSaveStanding}
+        className="min-h-12 self-start rounded-full text-control font-bold"
+        onClick={() => {
+          void run((shell) =>
+            shell.configureStandingOrder({
+              kind: standingKind,
+              storeId: standingStoreId,
+              cadenceDays: parsedCadence,
+              preferredWindowStartMin: parseTimeToMinuteOfDay(standingTime),
+              enabled: standingEnabled,
+            }),
+          );
+        }}
+      >
+        Add recurring reminder
+      </Button>
+      {deliveries.standingOrders.length > 0 ? (
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+          {deliveries.standingOrders.map((plan) => (
+            <li
+              key={plan.planId}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3 py-2 text-detail"
+            >
+              <span className="font-semibold text-foreground">
+                {formatStoreName(plan.storeId)} ({plan.kind}) · every {plan.cadenceDays} days ·{" "}
+                {formatMinuteOfDay(plan.preferredWindowStartMin)}
+              </span>
+              <SignalBadge tone={plan.enabled ? "ok" : "neutral"} size="sm">
+                {plan.enabled ? "Reminder on" : "Paused"}
+              </SignalBadge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function SavedPaymentMethodsSubpanel({
+  paymentMethods,
+  busy,
+  run,
+}: {
+  readonly paymentMethods: CompanionUiMetaState["paymentMethods"];
+  readonly busy: boolean;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  const [pmTokenRef, setPmTokenRef] = useState("");
+  const [pmBrand, setPmBrand] = useState("Visa");
+  const [pmLast4, setPmLast4] = useState("");
+  const validCardMeta = pmTokenRef.trim() !== "" && pmBrand.trim() !== "" && /^\d{4}$/.test(pmLast4.trim());
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-control font-bold text-foreground">Saved payment methods</span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full"
+          onClick={() => void run((shell) => shell.loadGroceryPaymentMethods())}
+        >
+          Refresh cards
+        </Button>
+      </div>
+      <p className="m-0 text-detail text-muted-foreground">
+        Shows card brand and last 4 digits only. Raw card numbers are never stored on Grace.
+      </p>
+      {paymentMethods.length > 0 ? (
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+          {paymentMethods.map((pm) => (
+            <li
+              key={pm.id}
+              className="flex items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3 py-2 text-detail"
+            >
+              <span className="font-semibold text-foreground tabular-nums">
+                {pm.brand} •••• {pm.last4}
+                {pm.expMonth && pm.expYear ? ` · ${String(pm.expMonth).padStart(2, "0")}/${pm.expYear}` : ""}
+              </span>
+              {pm.isDefault ? <SignalBadge tone="ok" size="sm">Default</SignalBadge> : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="m-0 text-detail text-muted-foreground">No saved cards loaded yet.</p>
+      )}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="pm-token">Payment token</Label>
+          <Input
+            id="pm-token"
+            placeholder="pm_tok_visa"
+            value={pmTokenRef}
+            onChange={(event) => setPmTokenRef(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="pm-brand">Card brand</Label>
+          <Input
+            id="pm-brand"
+            placeholder="Visa"
+            value={pmBrand}
+            onChange={(event) => setPmBrand(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="pm-last4">Last 4 digits</Label>
+          <Input
+            id="pm-last4"
+            inputMode="numeric"
+            maxLength={4}
+            placeholder="4242"
+            value={pmLast4}
+            onChange={(event) => setPmLast4(event.currentTarget.value.replace(/\D/g, "").slice(0, 4))}
+            className="h-12 text-detail"
+          />
+        </div>
+      </div>
+      <Button
+        variant="outline"
+        size="md"
+        disabled={busy || !validCardMeta}
+        className="min-h-12 self-start rounded-full text-control font-bold"
+        onClick={() => {
+          void run((shell) =>
+            shell.saveGroceryPaymentMethod({
+              paymentMethodId: pmTokenRef,
+              brand: pmBrand,
+              last4: pmLast4,
+              setDefault: true,
+            }),
+          ).then((exit) => {
+            if (Exit.isSuccess(exit)) {
+              setPmTokenRef("");
+              setPmLast4("");
+            }
+          });
+        }}
+      >
+        Link tokenized card
+      </Button>
+    </div>
+  );
+}
+
+function GroceryDeliverySettingsPanel({
+  deliveries,
+  uiMeta,
+  busy,
+  run,
+}: {
+  readonly deliveries: Deliveries;
+  readonly uiMeta: CompanionUiMetaState;
+  readonly busy: boolean;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}) {
+  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const [dropoffDraft, setDropoffDraft] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
+  const [accessCodeDraft, setAccessCodeDraft] = useState("");
+  const [preferredStoreDraft, setPreferredStoreDraft] = useState<string | null>(null);
+
+  const deliveryAddress = addressDraft ?? uiMeta.deliveryAddress;
+  const dropoffPreference = dropoffDraft ?? uiMeta.dropoffPreference;
+  const deliveryNote = noteDraft ?? uiMeta.deliveryNote;
+  const preferredGroceryStoreId = preferredStoreDraft ?? uiMeta.preferredGroceryStoreId;
+
+  return (
+    <div className="flex flex-col gap-3 rounded-tile border border-border bg-card p-4">
+      <span className="text-control font-bold text-foreground">MealMe delivery preferences</span>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-detail font-bold text-foreground">Preferred grocery store (MealMe)</span>
+        <SegmentedControl
+          aria-label="Preferred MealMe grocery store"
+          size="sm"
+          value={preferredGroceryStoreId}
+          onValueChange={(next) => setPreferredStoreDraft(next)}
+          options={MEALME_GROCERY_STORE_OPTIONS}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="delivery-address">Delivery address</Label>
+        <Input
+          id="delivery-address"
+          placeholder="120 Oak St, Apt 4B"
+          value={deliveryAddress}
+          onChange={(event) => setAddressDraft(event.currentTarget.value)}
+          className="h-12 text-detail"
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-detail font-bold text-foreground">Drop-off preference</span>
+        <SegmentedControl
+          aria-label="Drop-off preference"
+          size="sm"
+          value={dropoffPreference}
+          onValueChange={(next) => setDropoffDraft(next)}
+          options={DROPOFF_OPTIONS}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="delivery-dropoff-note">Drop-off instructions</Label>
+        <Input
+          id="delivery-dropoff-note"
+          placeholder="Leave bags inside screened porch"
+          value={deliveryNote}
+          onChange={(event) => setNoteDraft(event.currentTarget.value)}
+          className="h-12 text-detail"
+        />
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Label htmlFor="delivery-access-code">Gate or door access code (enclave-only)</Label>
+          {uiMeta.accessCodeSaved ? (
+            <SignalBadge tone="ok" size="sm">
+              Encrypted in enclave
+            </SignalBadge>
+          ) : null}
+        </div>
+        <Input
+          id="delivery-access-code"
+          type="password"
+          autoComplete="off"
+          placeholder={uiMeta.accessCodeSaved ? "Saved in enclave · enter new code to replace" : "Optional gate or building code"}
+          value={accessCodeDraft}
+          onChange={(event) => setAccessCodeDraft(event.currentTarget.value)}
+          className="h-12 text-detail"
+        />
+        <span className="text-detail text-muted-foreground">
+          Stored encrypted in the household enclave and never shown again once saved.
+        </span>
+      </div>
+
+      <Button
+        variant="outline"
+        size="md"
+        disabled={busy || deliveryAddress.trim() === ""}
+        className="min-h-12 self-start rounded-full text-control font-bold"
+        onClick={() => {
+          void run((shell) =>
+            shell.saveDeliveryPreferences({
+              deliveryAddress,
+              dropoffPreference,
+              deliveryNote,
+              accessCode: accessCodeDraft,
+              preferredGroceryStoreId,
+            }),
+          ).then((exit) => {
+            if (Exit.isSuccess(exit)) {
+              setAccessCodeDraft("");
+              setAddressDraft(null);
+              setDropoffDraft(null);
+              setNoteDraft(null);
+            }
+          });
+        }}
+      >
+        Save delivery preferences
+      </Button>
+
+      <StandingOrderRemindersSubpanel
+        deliveries={deliveries}
+        preferredGroceryStoreId={preferredGroceryStoreId}
+        preferredMealStoreId={uiMeta.preferredMealStoreId}
+        busy={busy}
+        run={run}
+      />
+
+      <SavedPaymentMethodsSubpanel paymentMethods={uiMeta.paymentMethods} busy={busy} run={run} />
+    </div>
+  );
+}
 
 function parseNonNegativeCents(raw: string): number | undefined {
   const trimmed = raw.trim();
@@ -73,12 +458,14 @@ function ServiceSetupControls({
   rides,
   deliveries,
   services,
+  uiMeta,
   busy,
   run,
 }: {
   readonly rides: Rides;
   readonly deliveries: Deliveries;
   readonly services: Services;
+  readonly uiMeta: CompanionUiMetaState;
   readonly busy: boolean;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
@@ -168,7 +555,12 @@ function ServiceSetupControls({
           size="sm"
           value={deliveries.substitution}
           onValueChange={(next) => {
-            if (next === "PickSimilar" || next === "AskCaregiver" || next === "SkipAndRefund") {
+            if (
+              next === "PickSimilar" ||
+              next === "AskMeFirst" ||
+              next === "AskCaregiver" ||
+              next === "SkipAndRefund"
+            ) {
               const policy: SubstitutionPolicy = next;
               void run((shell) => shell.setDeliverySubstitution(policy));
             }
@@ -213,6 +605,18 @@ function ServiceSetupControls({
           Add staple
         </Button>
       </div>
+
+      {deliveries.staples.length > 0 ? (
+        <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+          {deliveries.staples.map((staple) => (
+            <li key={staple.name} className="rounded-full bg-card px-3 py-1 text-detail text-foreground">
+              {staple.name} · every {staple.everyDays}d
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <GroceryDeliverySettingsPanel deliveries={deliveries} uiMeta={uiMeta} busy={busy} run={run} />
 
       {!services.setUp ? (
         <div className="flex flex-wrap items-end gap-2">
@@ -476,7 +880,14 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
         </ul>
 
         {editor !== undefined ? (
-          <ServiceSetupControls rides={rides} deliveries={deliveries} services={services} busy={busy} run={run} />
+          <ServiceSetupControls
+            rides={rides}
+            deliveries={deliveries}
+            services={services}
+            uiMeta={uiMeta}
+            busy={busy}
+            run={run}
+          />
         ) : null}
       </section>
 

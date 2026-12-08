@@ -130,7 +130,7 @@ const coSignNeverShowsRawVendorEnums = extract(({ document }) => {
   const dialogs = Array.from(document.querySelectorAll<HTMLElement>("[role='dialog']"));
   return dialogs.every((dialog) => {
     const text = dialog.textContent ?? "";
-    return !/\b(?:KrogerCart|InstacartList|MealSite|YardWork)\b/.test(text);
+    return !/\b(?:KrogerCart|InstacartList|MealSite|MealMeGrocery|MealMeMeals|YardWork)\b/.test(text);
   });
 });
 
