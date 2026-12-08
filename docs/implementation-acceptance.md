@@ -175,6 +175,9 @@ pending provider operations before re-enabling dispatch after rollback.
   18 synthetic transactions through `/transactions/sync`. The test Item was removed.
   Grace's Plaid Link, persisted synchronization and bill-pay integration are
   pending.
+- Checkbook Sandbox accepted the API key pair on its read-only bank
+  institutions endpoint. The Grace bill-pay adapter, simulated payment, and
+  signed status delivery are pending.
 
 ### Protected and production release work
 
