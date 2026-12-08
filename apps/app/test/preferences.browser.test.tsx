@@ -156,11 +156,9 @@ it('Call Grace from any app or while the screen sleeps (spec/app/wake.md, "Story
   await expect.element(toggle).toBeEnabled();
   await act(() => userEvent.click(toggle));
   await expect.poll(saved).toMatchObject({ wakeEnabled: true });
-  await click("Set up “Hey Grace”");
-  await click("Cancel");
   expect([wake.armed(), wake.permitted()]).toEqual([null, false]);
-  await click("Set up “Hey Grace”");
-  await click("Continue");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await click("Allow microphone");
   await expect.poll(wake.armed).not.toBeNull();
   const earlier = wake.armed();
   if (earlier === null) throw new Error("Wake needs to be armed before it can be disabled");
@@ -198,6 +196,14 @@ it('Call Grace from any app or while the screen sleeps (spec/app/wake.md, "Story
   await wake.detect();
   await expect.element(sleepScreen).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Close Grace" })).toBeVisible();
+});
+
+it('“Hey Grace” works out of the box on a tablet that grants the microphone (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps")', async () => {
+  const wake = wakeBoundary(true);
+  const { start } = tablet({ revision: 0, value: null }, wake.port);
+  await mount(start());
+  await expect.poll(wake.armed).not.toBeNull();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
 
 it('Adjust Grace without losing my choices: follow the tablet\'s volume keys (spec/app/preferences.md, "Story: Adjust Grace without losing my choices")', async () => {

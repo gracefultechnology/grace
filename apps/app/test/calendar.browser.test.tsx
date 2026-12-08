@@ -117,7 +117,7 @@ it('Browse (spec/app/calendars.md, "Story: See every calendar together and know 
   const eyePreview = card.getByRole("button", { name: /Eye check with Dr\. Patel/ });
   const lifecycle = (lifecycle: "SleepDevice" | "WakeDevice") => run(Effect.flatMap(Effect.service(Workspaces), (w) => w.send({ type: "changeLifecycle", lifecycle }, sentBy("Host"))));
 
-  // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
+  // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Nothing planned");
   await expect.element(page.getByText("Ask Grace to add to your calendar.")).toBeVisible();
   await expect.element(eyePreview).not.toBeInTheDocument();
@@ -273,7 +273,8 @@ it('Browse (spec/app/calendars.md, "Story: See every calendar together and know 
   await click("Close Calendar");
   const signInBanner = page.getByRole("status").filter({ hasText: "Gmail needs you to sign in" });
   await expect.element(signInBanner, atCloud).toBeVisible();
-  await expect.element(homeCalendarLauncher()).toHaveAccessibleName(/^Calendar Last updated/);
+  // spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"
+  await expect.element(homeCalendarLauncher()).toHaveAccessibleName(/^Calendar Gmail needs you to sign in/);
   await expect.element(eyePreview).toBeVisible();
   await switchAccountUse(false);
   await expect.element(signInBanner).not.toBeInTheDocument();
@@ -304,7 +305,7 @@ const opensOn = async (title: string, n: number) => {
   await click("Back to Calendar");
 };
 
-it('Ask Grace to add to my calendar from Home (spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned")', async () => {
+it('Ask Grace to add to my calendar from Home (spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned")', async () => {
   const { card, run } = await start({ down: true });
   const offer = card.getByRole("button", { name: "Ask Grace to add to your calendar." });
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Nothing planned");
@@ -662,23 +663,29 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(reminded("Pill pickup")).toBeVisible();
   await addToday("Tea with Joan", "8 am");
   await expireToast("NoOffer");
-  await expect.element(reminded("Pill pickup"), { timeout: 15000 }).toBeVisible();
+  // spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"
+  const both = reminded("2 appointments coming up");
+  await expect.element(both, { timeout: 15000 }).toBeVisible();
   await click("Settings");
-  await expect.element(reminded("Pill pickup")).toBeVisible();
+  await expect.element(both).toBeVisible();
   await click("Home");
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
-  await click("Dismiss");
-  await click("Settings");
-  await expect.element(reminded("Tea with Joan")).toBeVisible();
-  await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
-  await click("Home");
-  // spec/app/notices.md, "One notice says what needs her: a reminder, no internet, a signed-out account, then no email"
   await reach(false);
   await run(TestClock.adjust("3 seconds"));
-  await expect.element(reminded("Tea with Joan")).toBeVisible();
+  await expect.element(both).toBeVisible();
   await expect.element(page.getByText("No internet right now")).not.toBeInTheDocument();
   await reach(true);
-  await click("See details");
+  // spec/app/notices.md, "A reminder leaves when the calendar says it is no longer due, and comes back when it is due again"
+  await click("Close");
+  await expect.element(both).not.toBeInTheDocument();
+  await click("Settings");
+  await expect.element(both).not.toBeInTheDocument();
+  await click("Home");
+  const openTea = async () => {
+    await tapHomeCalendar();
+    await act(() => userEvent.click(row("Tea with Joan", "On this tablet")));
+  };
+  await openTea();
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await expect.element(page.getByText(/^Reminder day before/)).toBeVisible();
   await click("Snooze");
@@ -688,9 +695,7 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
   // spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"
   await run(TestClock.adjust("11 minutes"));
-  await tapHomeCalendar();
-  await click("Close Calendar");
-  await click("See details");
+  await openTea();
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await click("Dismiss");
   await expect.element(page.getByRole("button", { name: "Snooze", exact: true })).not.toBeInTheDocument();
@@ -698,7 +703,7 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await click("Back to Calendar");
   await click("Close Calendar");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
-  // spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
+  // spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"
   await tapHomeCalendar();
   vi.setSystemTime(midnight(today) + 10 * hour);
   await click("Close Calendar");

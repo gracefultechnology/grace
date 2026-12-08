@@ -11,18 +11,18 @@ import { canRunAgain, isSetUp, type Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { allowsSilentInstall, showsOsUpdates } from "../gen/app__updates.ts";
 import { enabled } from "../gen/app__workspace.ts";
+import { useSettingsNeedsYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
-import { SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
+import { SpeechActions } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
 import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
-import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
@@ -304,14 +304,9 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
 }) {
   const runtime = useRuntime();
   const status = useWakeStatus();
-  const [notice, setNotice] = useState<VoiceNotice>();
   const wake: WakeState = !status.available ? "unavailable" : !preferences.wakeEnabled ? "off" :
-    !status.disclosed ? "needsSetup" : !status.permitted ? "noMicrophone" : "on";
-  const setUp = (acknowledged?: VoiceNotice) => {
-    if (acknowledged) setNotice(undefined);
-    runtime.runFork(Effect.flatMap(SpeechActions, (speech) =>
-      Effect.tap(speech.setUpWake(acknowledged), (pending) => Effect.sync(() => setNotice(pending)))));
-  };
+    !status.permitted ? "noMicrophone" : "on";
+  const allowMicrophone = () => runtime.runFork(Effect.flatMap(SpeechActions, (speech) => speech.allowWakeMicrophone()));
   return <>
     <SettingsVoice speeds={speedOptions} speed={preferences.pace}
       onPlaySample={sampleAllowed ? () => void runtime.runPromise(sampleVoice(personName)) : undefined}
@@ -319,9 +314,8 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
         if (pace === "Slower" || pace === "Normal" || pace === "Faster") preview({ ...preferences, pace });
       }}
       speaks={preferences.voiceOutput} onSpeaksChange={(voiceOutput) => preview({ ...preferences, voiceOutput })}
-      wake={wake} onWakeChange={(wakeEnabled) => preview({ ...preferences, wakeEnabled })} onFixWake={() => setUp()} />
+      wake={wake} onWakeChange={(wakeEnabled) => preview({ ...preferences, wakeEnabled })} onFixWake={allowMicrophone} />
     <PageText className="mt-4">{voiceDisclosure}</PageText>
-    <VoiceNoticeDialog notice={notice} continueWith={setUp} cancel={() => setNotice(undefined)} />
   </>;
 }
 
@@ -329,6 +323,7 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
  * @model spec/app/accounts.md
  * @model spec/app/updates.md */
 export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"div">, "inert" | "aria-hidden"> & { hostedAppointment?: HostedAppointment }) {
+  const needsYou = useSettingsNeedsYou();
   const { workspace, can, current, send, guide } = useWorkspace();
   const runtime = useRuntime();
   const { owner, setUp, canRerunSetup } = useSetupSelector(selectSettingsSetup, shallowEqual);
@@ -354,6 +349,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
     page: names[page],
     labels: { account: setUp ? "Account" : "Set up Grace" },
     onPageChange: choose,
+    needsYou: needsYou ? ["email-calendar"] : [],
     guide: guide((target) => navTargets.get(target)),
     onClose: () => { if (can({ type: "returnToApplication" })) void send({ type: "returnToApplication" }); },
     ...props,

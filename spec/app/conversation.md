@@ -580,7 +580,12 @@ pure def declassifyToInferenceHeader(key: SecretInferenceKey): str = key
 ### Talk and the wake phrase open cloud capture only for the current exchange
 
 Talk or an admitted wake phrase opens one cloud speech session for its
-exchange. The session closes when the exchange ends. Her audio is sent only while that exchange is open:
+exchange. The session closes when the exchange ends. The tablet starts
+recording the moment Talk or the wake phrase opens the exchange, so she can
+speak before the session is ready and her first words are not lost. Until the
+session is ready that audio stays on the tablet, at most its last eight
+seconds; it is then sent in the order she said it, and it is dropped if the
+session fails or the exchange ends first. Her audio is sent only while that exchange is open:
 while Grace listens, while Grace speaks with the microphone on so that she can
 be interrupted, and while Grace waits for the answer to a question she asked
 aloud in it. No reply, finished speech, failure or turn the
