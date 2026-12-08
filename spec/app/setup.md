@@ -1047,6 +1047,16 @@ nothing. Medication records and refills, documents, calling, benefits,
 reminders, wellness and vault are not pilot routes, so the pilot tablet
 neither offers nor syncs them. The tablet's passwords stay on the device.
 
+Delivery offers grocery orders on local and protected tablets. While a
+configured household is being checked, Delivery waits for its health answer.
+For a synthetic household, Delivery offers a grocery quote when its signed-in
+account's health answer advertises the quote route. Search uses the fixed New
+York Public Library test address, 476 5th Ave, New York, NY 10018. The person
+chooses a returned store and adds items from its menu to a temporary basket.
+Delivery shows the provider's subtotal, tax, delivery and service fees, tip,
+total and expiry for that basket. Changing the store or basket clears the
+quote. The pilot has no address entry, checkout, or order controls.
+
 ```quint
 type HouseholdFeature = HouseholdCircle | HouseholdCalling | HouseholdBenefits | HouseholdDocuments | HouseholdReminders
   | HouseholdWellness | HouseholdMedia | HouseholdDevice | HouseholdVault | HouseholdMedications | HouseholdRides | HouseholdGrocery
@@ -1090,9 +1100,13 @@ pure def householdRouteServed(reach: HouseholdReach, caller: str, path: str): bo
     | HouseholdProtected => true
     | HouseholdPilot => path == householdHealthRoute or reach.routes.contains(path)
   }
+pure val householdGroceryPilotRoute: str = "/api/product/enclave/concierge/grocery/pilot"
+pure def householdGroceryPilotOffered(reach: HouseholdReach, caller: str): bool =
+  reach.zone == HouseholdPilot and householdRouteServed(reach, caller, householdGroceryPilotRoute)
 pure def householdFeatureOffered(reach: HouseholdReach, caller: str, feature: HouseholdFeature): bool =
   val zone = reach.zone
-  match zone {
+  if (feature == HouseholdGrocery and (zone == HouseholdUnchecked or zone == HouseholdPilot)) false
+  else match zone {
     | HouseholdLocal => true
     | HouseholdDenied => false
     | HouseholdPilot =>
@@ -1100,6 +1114,10 @@ pure def householdFeatureOffered(reach: HouseholdReach, caller: str, feature: Ho
       (householdFeatureProvider(feature) == "" or reach.providers.contains(householdFeatureProvider(feature)))
     | _ => householdRouteServed(reach, caller, householdFeatureRoute(feature))
   }
+pure def lawGroceryPilotShowsOnlyQuotesForTheCurrentHousehold(reach: HouseholdReach, caller: str): bool =
+  householdGroceryPilotOffered(reach, caller) implies
+    (reach.zone == HouseholdPilot and reach.routes.contains(householdGroceryPilotRoute) and
+     householdReplyApplies(caller, reach.caller) and not(householdFeatureOffered(reach, caller, HouseholdGrocery)))
 pure def lawARefusedOrSignedOutTabletOffersNoHouseholdFeature(reach: HouseholdReach, caller: str, feature: HouseholdFeature): bool =
   (reach.zone == HouseholdDenied or (reach.zone != HouseholdLocal and caller == "")) implies not(householdFeatureOffered(reach, caller, feature))
 pure def lawAnotherAccountsAnswerOffersNothing(reach: HouseholdReach, caller: str, feature: HouseholdFeature): bool =
@@ -1124,7 +1142,7 @@ pure val reachValues: Set[HouseholdReach] = Set(
   { caller: "known", zone: HouseholdDenied, routes: Set(), providers: Set() },
   { caller: "known", zone: HouseholdProtected, routes: Set(), providers: Set() },
   { caller: "known", zone: HouseholdPilot, routes: pilotRoutes, providers: Set("rides") },
-  { caller: "other", zone: HouseholdPilot, routes: pilotRoutes, providers: Set("rides", "grocery") }
+  { caller: "other", zone: HouseholdPilot, routes: pilotRoutes.union(Set(householdGroceryPilotRoute)), providers: Set("rides", "grocery") }
 )
 pure val featureValues: Set[HouseholdFeature] = Set(HouseholdCircle, HouseholdCalling, HouseholdDocuments, HouseholdVault, HouseholdMedications, HouseholdRides, HouseholdGrocery, HouseholdBillPay)
 pure val zoneValues: Set[HouseholdZone] = Set(HouseholdUnchecked, HouseholdProtected, HouseholdPilot)

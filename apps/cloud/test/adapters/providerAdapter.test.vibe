@@ -233,6 +233,130 @@ const VENDOR_SECRETS = {
   uberClientSecret: "uber-health-client-secret-test",
 } as const
 
+// spec/cloud/providerAdapters.md, "Story: Preview a synthetic NYC grocery basket through MealMe"
+describe("MealMe synthetic grocery pilot", () => {
+  let adapter: RunningAdapterServer
+  let nonPilot: RunningAdapterServer
+  const calls: Request[] = []
+  const mealMeKey = "mealme-vendor-key-for-tests"
+  const quote = {
+    subtotalCents: 1198,
+    taxCents: 0,
+    deliveryFeeCents: 499,
+    serviceFeeCents: 199,
+    tipCents: 0,
+    totalCents: 1896,
+    currency: "usd",
+    expiresAt: "2027-01-01T00:00:00.000Z",
+  }
+
+  const fetchImpl: typeof fetch = (input, init) => {
+    const request = new Request(input, init)
+    calls.push(request)
+    const { pathname } = new URL(request.url)
+    if (pathname === "/api/v2/restaurants/search") {
+      return Promise.resolve(Response.json({ data: { restaurants: [
+        { id: "473489", name: "Village Farm & Grocery", address: "New York, NY", menuUrl: "https://example.com/menu" },
+      ] } }))
+    }
+    if (pathname === "/api/v2/restaurants/473489/menu") {
+      const unavailable = Array.from({ length: 81 }, (_, id) => ({
+        id: `unavailable-${String(id)}`, name: "Unavailable", priceCents: 150, available: false,
+      }))
+      return Promise.resolve(Response.json({ data: { items: [
+        ...unavailable,
+        { id: "choice-required", name: "Build your own", priceCents: 699, groups: [{ min: 1 }] },
+        { id: "price-unavailable", name: "Price unavailable", priceCents: 0 },
+        { id: "363391899416", name: "Milk", priceCents: 599, available: true, imageUrl: "https://example.com/milk" },
+      ] } }))
+    }
+    if (pathname === "/api/v2/orders/quote") {
+      return Promise.resolve(Response.json({ data: { realOrder: true, quoteId: "hidden-quote", quote } }))
+    }
+    return Promise.resolve(Response.json({ error: mealMeKey }, { status: 404 }))
+  }
+
+  beforeAll(async () => {
+    const env = { GROCERY_API_KEY: INTERNAL_KEYS.grocery, MEALME_API_KEY: mealMeKey }
+    const config = { host: "127.0.0.1", port: 0 }
+    const deps = { fetchImpl, nowMs: () => 1765150000000 }
+    adapter = await runPromise(startProviderAdapterServer({
+      env: { ...env, ENCLAVE_ZONE_MODE: "synthetic-pilot" }, config, deps,
+    }))
+    nonPilot = await runPromise(startProviderAdapterServer({ env, config, deps }))
+  })
+
+  afterAll(async () => {
+    await Promise.all([adapter.close(), nonPilot.close()])
+  })
+
+  it.live("authenticates the pilot and relays only synthetic search, menu, and quote requests", () =>
+    effect {
+      const post = (server: RunningAdapterServer, body: unknown, bearer: string = INTERNAL_KEYS.grocery) =>
+        httpJson(`${server.url}/v1/grocery/pilot`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      const inactive = try tryPromise(() => post(nonPilot, { action: "search" }))
+      const denied = try tryPromise(() => post(adapter, { action: "search" }, INTERNAL_KEYS.uberHealth))
+      const invalid = try tryPromise(() => post(adapter, { action: "menu", storeId: "../orders" }))
+      const extra = try tryPromise(() => post(adapter, {
+        action: "quote", storeId: "473489", items: [{ id: "363391899416", quantity: 2, optionIds: ["unsafe"] }],
+      }))
+      const address = try tryPromise(() => post(adapter, { action: "search", address: "Do not send" }))
+      try Effect.try(() => {
+        assert.strictEqual(inactive.status, 404)
+        assert.deepStrictEqual(inactive.body, { error: "route_not_found" })
+        assert.strictEqual(denied.status, 401)
+        assert.deepStrictEqual(denied.body, { error: "unauthorized" })
+        for (const rejection of [invalid, extra, address]) {
+          assert.strictEqual(rejection.status, 400)
+          assert.deepStrictEqual(rejection.body, { error: "invalid_request" })
+        }
+        assert.strictEqual(calls.length, 0)
+      })
+
+      const search = try tryPromise(() => post(adapter, { action: "search" }))
+      const menu = try tryPromise(() => post(adapter, { action: "menu", storeId: "473489" }))
+      const price = try tryPromise(() => post(adapter, {
+        action: "quote", storeId: "473489", items: [{ id: "363391899416", quantity: 2 }],
+      }))
+      const missing = try tryPromise(() => post(adapter, { action: "menu", storeId: "missing" }))
+      const sentQuote = try tryPromise(() => calls[2]?.json() ?? Promise.resolve(undefined))
+      try Effect.try(() => {
+        assert.strictEqual(search.status, 200)
+        assert.deepStrictEqual(search.body, { stores: [{ id: "473489", name: "Village Farm & Grocery", address: "New York, NY" }] })
+        assert.strictEqual(menu.status, 200)
+        assert.deepStrictEqual(menu.body, { items: [{ id: "363391899416", name: "Milk", priceCents: 599 }] })
+        assert.strictEqual(price.status, 200)
+        assert.deepStrictEqual(price.body, { quote })
+        assert.strictEqual(missing.status, 404)
+        assert.deepStrictEqual(missing.body, { error: "mealme_request_rejected" })
+        assert.deepStrictEqual(calls.map((request) => ({ method: request.method, url: request.url })), [
+          { method: "GET", url: "https://api.mealme.ai/api/v2/restaurants/search?address=476+5th+Ave%2C+New+York%2C+NY+10018&query=groceries&fulfillment=delivery&limit=12" },
+          { method: "GET", url: "https://api.mealme.ai/api/v2/restaurants/473489/menu?latitude=40.753&longitude=-73.98178&zipCode=10018&fulfillment=delivery" },
+          { method: "POST", url: "https://api.mealme.ai/api/v2/orders/quote" },
+          { method: "GET", url: "https://api.mealme.ai/api/v2/restaurants/missing/menu?latitude=40.753&longitude=-73.98178&zipCode=10018&fulfillment=delivery" },
+        ])
+        for (const request of calls) {
+          assert.strictEqual(request.redirect, "error")
+          assert.strictEqual(request.headers.get("authorization"), `Bearer ${mealMeKey}`)
+        }
+        assert.deepStrictEqual(sentQuote, {
+          externalCustomerId: "grace-nyc-grocery-pilot",
+          restaurantId: "473489",
+          fulfillmentType: "delivery",
+          recipient: { name: "Grace Pilot Test", phone: "+12125550100", email: "grace-pilot@example.com" },
+          deliveryAddress: { line1: "476 5th Ave", city: "New York", state: "NY", postalCode: "10018" },
+          tipCents: 0,
+          items: [{ id: "363391899416", quantity: 2 }],
+        })
+      })
+    },
+  )
+})
+
 describe("Grace private provider adapter service (real HTTP against vendor emulators)", () => {
   let emulators: AdapterEmulatorsHandle
   let enclaveReceiver: LoopbackEnclaveReceiver

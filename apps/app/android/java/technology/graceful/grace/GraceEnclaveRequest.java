@@ -13,6 +13,8 @@ import java.util.concurrent.Executors;
 final class GraceEnclaveRequest {
  private static final ExecutorService REQUESTS = Executors.newFixedThreadPool(2);
  private static final int MAX_BODY_BYTES = 524_288;
+ private static final int MAX_GROCERY_MENU_BYTES = 3 * 1024 * 1024;
+ private static final String GROCERY_PILOT_PATH = "/api/product/enclave/concierge/grocery/pilot";
 
  static void run(Context context, PluginCall call) {
   REQUESTS.execute(() -> {
@@ -32,6 +34,9 @@ final class GraceEnclaveRequest {
      body = call.getObject("body");
      if (body == null) throw new IllegalArgumentException("Invalid household request body");
     }
+    boolean groceryPilot = GROCERY_PILOT_PATH.equals(path) && "POST".equals(method);
+    int maxReplyBytes = groceryPilot && body != null && "menu".equals(body.opt("action"))
+        ? MAX_GROCERY_MENU_BYTES : MAX_BODY_BYTES;
     String origin = validatedOrigin();
     long generation = GracePasswordsOwner.generation();
     var owner = GracePasswordsOwner.stableSession(context);
@@ -44,7 +49,7 @@ final class GraceEnclaveRequest {
      connection.setInstanceFollowRedirects(false);
      connection.setUseCaches(false);
      connection.setConnectTimeout(5000);
-     connection.setReadTimeout(10000);
+     connection.setReadTimeout(groceryPilot ? 36_000 : 10_000);
      connection.setRequestMethod(method);
      connection.setRequestProperty("Accept", "application/json");
      connection.setRequestProperty("Authorization", "Bearer " + owner.token());
@@ -58,7 +63,7 @@ final class GraceEnclaveRequest {
      int status = connection.getResponseCode();
      String replyBody;
      try (var stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
-      replyBody = readBody(stream);
+      replyBody = readBody(stream, maxReplyBytes);
      }
      if (GracePasswordsOwner.accountChanging() || generation != GracePasswordsOwner.generation()
          || !owner.equals(GracePasswordsOwner.stableSession(context))) {
@@ -89,9 +94,9 @@ final class GraceEnclaveRequest {
   return configured;
  }
 
- private static String readBody(InputStream stream) throws Exception {
+ private static String readBody(InputStream stream, int maxBytes) throws Exception {
   if (stream == null) return "";
-  byte[] bytes = new byte[MAX_BODY_BYTES];
+  byte[] bytes = new byte[maxBytes];
   int size = 0;
   while (size < bytes.length) {
    int read = stream.read(bytes, size, bytes.length - size);

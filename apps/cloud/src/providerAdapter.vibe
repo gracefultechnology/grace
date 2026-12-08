@@ -1,8 +1,9 @@
-// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"; spec/cloud/providerAdapters.md, "Story: Preview a synthetic NYC grocery basket through MealMe"
 import { fileReceipt, type Receipt, type Sender } from "../gen/_machine.ts"
 import {
   Machine,
   machine as providerAdapterMachine,
+  mealMePilotEnabled,
   type Event,
   type admits,
 } from "../gen/cloud__providerAdapters.effect.vibe"
@@ -30,6 +31,7 @@ import {
 } from "./adapters/http.ts"
 import { createInstacartShoppingListLink, isInstacartConfigured } from "./adapters/instacart.egress.vibe"
 import { sanitizeAuditLogEntry } from "./adapters/logging.ts"
+import { requestMealMePilot } from "./adapters/mealMe.egress.vibe"
 import {
   createPlaidLinkToken,
   exchangePlaidPublicToken,
@@ -40,6 +42,8 @@ import {
   CheckbookCreateRequestSchema,
   InstacartShoppingListRequestSchema,
   MAX_ADAPTER_BODY_BYTES,
+  MEALME_GROCERY_PILOT_PATH,
+  MealMePilotRequestSchema,
   PlaidItemExchangeRequestSchema,
   PlaidLinkTokenRequestSchema,
   PlaidTransactionsSyncRequestSchema,
@@ -63,7 +67,7 @@ import {
 module node {
   import http from "node:http"
   import { pathToFileURL } from "node:url"
-  import { MAX_ADAPTER_BODY_BYTES } from "./adapters/schemas.ts"
+  import { MAX_ADAPTER_BODY_BYTES, MEALME_GROCERY_PILOT_PATH } from "./adapters/schemas.ts"
 
   export interface AdapterServerConfig {
     readonly host: string
@@ -110,12 +114,13 @@ module node {
   ): Promise<RunningAdapterServer> {
     const server = http.createServer((req, res) => {
       void (async () => {
+        const isMealMePilot = req.url?.split("?", 1)[0] === MEALME_GROCERY_PILOT_PATH
         try {
           const raw = await collectNodeBody(req, MAX_ADAPTER_BODY_BYTES)
           if (raw === "too_large") {
             res.statusCode = 413
             res.setHeader("content-type", "application/json; charset=utf-8")
-            res.end(JSON.stringify({ error: "payload_too_large", retryable: false }))
+            res.end(JSON.stringify({ error: "payload_too_large", ...(isMealMePilot ? {} : { retryable: false }) }))
             req.destroy()
             return
           }
@@ -143,7 +148,7 @@ module node {
           if (!res.headersSent) {
             res.statusCode = 500
             res.setHeader("content-type", "application/json; charset=utf-8")
-            res.end(JSON.stringify({ error: "adapter_internal_error", retryable: true }))
+            res.end(JSON.stringify({ error: "adapter_internal_error", ...(isMealMePilot ? {} : { retryable: true }) }))
           }
         }
       })()
@@ -273,6 +278,7 @@ function resultToResponse<T>(result: AdapterResult<T>, correlationId: string): R
 async function readDecodedJson<S extends Schema.Top & { readonly DecodingServices: never }>(
   request: Request,
   schema: S,
+  strict = false,
 ): Promise<
   | { readonly kind: "ok"; readonly value: S["Type"] }
   | { readonly kind: "error"; readonly status: number; readonly error: string }
@@ -282,7 +288,9 @@ async function readDecodedJson<S extends Schema.Top & { readonly DecodingService
   if (raw.kind === "invalid") return { kind: "error", status: 400, error: raw.detail }
   const parsed = parseJsonText(raw.text)
   if (!parsed.ok) return { kind: "error", status: 400, error: "invalid_json" }
-  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(schema)(parsed.value))
+  const decoded = Option.getOrUndefined(
+    Schema.decodeUnknownOption(schema, strict ? { onExcessProperty: "error" } : undefined)(parsed.value),
+  )
   if (decoded === undefined) return { kind: "error", status: 400, error: "invalid_request" }
   return { kind: "ok", value: decoded }
 }
@@ -662,6 +670,33 @@ effect function handleInstacartRoutes(
   return { response: adapterJsonResponse(404, { error: "route_not_found", retryable: false }, ctx.correlationId), receipts }
 }
 
+effect function handleMealMePilotRoute(ctx: RequestContext, bearer: string | undefined): ProviderAdapterOutcome!unknown!Machine {
+  if (ctx.method !== "POST" || !mealMePilotEnabled(ctx.env.ENCLAVE_ZONE_MODE ?? "")) {
+    return { response: adapterJsonResponse(404, { error: "route_not_found" }, ctx.correlationId), receipts: [] }
+  }
+  if (!verifyInternalAdapterBearer(ctx.env.GROCERY_API_KEY, bearer)) {
+    return { response: adapterJsonResponse(401, { error: "unauthorized" }, ctx.correlationId), receipts: [] }
+  }
+  if (ctx.url.search !== "") {
+    return { response: adapterJsonResponse(400, { error: "invalid_request" }, ctx.correlationId), receipts: [] }
+  }
+  const decoded = try promise(() => readDecodedJson(ctx.request, MealMePilotRequestSchema, true))
+  if (decoded.kind === "error") {
+    return { response: adapterJsonResponse(decoded.status, { error: decoded.error }, ctx.correlationId), receipts: [] }
+  }
+  const proof = try sendAdapterEvent({ type: "admitMealMePilot" }, adapterCalledBy("InternalEnclave"))
+  const result = try promise(() => requestMealMePilot({
+    env: ctx.env,
+    request: decoded.value,
+    nowMs: ctx.nowMillis,
+    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
+  }))
+  return {
+    response: adapterJsonResponse(result.status, result.ok ? result.data : { error: result.error }, ctx.correlationId),
+    receipts: [fileReceipt("cloud__providerAdapters", "mealme-pilot-call", proof)],
+  }
+}
+
 effect function handleUberHealthRoutes(
   ctx: RequestContext,
   bearer: string | undefined,
@@ -759,6 +794,9 @@ export effect function handleProviderAdapterRequest(
   }
 
   const bearer = readBearerToken(request)
+  if (ctx.pathname === MEALME_GROCERY_PILOT_PATH) {
+    return try handleMealMePilotRoute(ctx, bearer)
+  }
   if (
     ctx.pathname === "/v3/payment/portal" ||
     ctx.pathname === "/v3/check/digital" ||

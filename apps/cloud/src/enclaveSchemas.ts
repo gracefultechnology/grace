@@ -1,6 +1,8 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import type { BoundaryActor, CloudEndpoint, FieldKind, ZoneTwoProjectedPayload, ZoneTwoVendor } from "@repo/platform"
 import { Schema } from "effect"
+import { mealMePilotMenuLimit, mealMePilotSearchLimit } from "../gen/cloud__providerAdapters.ts"
+import { MealMePilotIdSchema, MealMePilotRequestSchema } from "./adapters/schemas.ts"
 
 export interface EnclaveDbQueryable {
   query(
@@ -166,6 +168,58 @@ const HexCiphertext = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{2})+$/)
 const HexWrappedDek = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{2}){16,}$/))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+const GroceryPilotMoney = NonNegativeInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
+
+export const decodeGroceryPilotBody = Schema.decodeUnknownOption(MealMePilotRequestSchema, { onExcessProperty: "error" })
+
+const GroceryPilotStoreResult = Schema.Struct({
+  stores: Schema.Array(Schema.Struct({
+    id: MealMePilotIdSchema,
+    name: NonBlankText,
+    address: NonBlankText,
+  })).check(Schema.isMaxLength(mealMePilotSearchLimit)),
+})
+
+const GroceryPilotMenuResult = Schema.Struct({
+  items: Schema.Array(Schema.Struct({
+    id: MealMePilotIdSchema,
+    name: NonBlankText,
+    priceCents: GroceryPilotMoney,
+  })).check(Schema.isMaxLength(mealMePilotMenuLimit)),
+})
+
+const GroceryPilotQuoteResult = Schema.Struct({
+  quote: Schema.Struct({
+    subtotalCents: GroceryPilotMoney,
+    taxCents: GroceryPilotMoney,
+    deliveryFeeCents: GroceryPilotMoney,
+    serviceFeeCents: GroceryPilotMoney,
+    tipCents: GroceryPilotMoney,
+    totalCents: GroceryPilotMoney,
+    currency: Schema.Literal("usd"),
+    expiresAt: Schema.String.check(
+      Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/),
+      Schema.makeFilter((expiry) => Number.isFinite(Date.parse(expiry))),
+    ),
+  }),
+})
+
+export const decodeGroceryPilotResult = {
+  search: Schema.decodeUnknownOption(GroceryPilotStoreResult),
+  menu: Schema.decodeUnknownOption(GroceryPilotMenuResult),
+  quote: Schema.decodeUnknownOption(GroceryPilotQuoteResult),
+}
+
+export const decodeGroceryPilotError = Schema.decodeUnknownOption(Schema.Struct({
+  error: Schema.Literals([
+    "mealme_unconfigured",
+    "mealme_request_rejected",
+    "mealme_unavailable",
+    "mealme_invalid_response",
+    "mealme_timeout",
+  ]),
+}))
 
 const AuditCategorySchema = Schema.Literals(["Phi", "Vault", "RemoteControl", "VoiceCall", "Auth"])
 const AuditResultKindSchema = Schema.Literals(["AllowAudit", "DenyAudit", "ErrorAudit"])

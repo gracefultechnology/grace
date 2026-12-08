@@ -1,7 +1,8 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
 import { benefitsGlance, homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { musicGlance } from "../gen/app__music.ts";
+import { householdGroceryPilotOffered } from "../gen/app__setup.ts";
 import { videoGlance } from "../gen/app__videos.ts";
 import { type CarePlatformSnapshot, isHouseholdFeatureAvailable, primaryHelperNameOf } from "./carePlatform.vibe";
 import { reminderTabletStatus } from "./care/reminders.ts";
@@ -341,9 +342,17 @@ export function buildDeliveryCard(
   online: boolean,
   open: OpenCard,
 ): HomeServiceCardProps {
+  const reach = snapshot.householdReach;
+  if (reach.zone === "HouseholdUnchecked") {
+    if (!online) return offlineServiceCard("Delivery", open);
+    return { title: "Delivery", status: snapshot.syncDegraded ? "Access unavailable" : "Checking access…", rows: [], ...open };
+  }
+  if (householdGroceryPilotOffered(reach, reach.caller)) {
+    return online ? { title: "Delivery", status: "Grocery quotes", rows: [], ...open } : offlineServiceCard("Delivery", open);
+  }
   const groceryOffered = isHouseholdFeatureAvailable(snapshot, "HouseholdGrocery");
   const medsOffered = isHouseholdFeatureAvailable(snapshot, "HouseholdMedications");
-  if (!groceryOffered && !medsOffered) {
+  if (reach.zone === "HouseholdPilot" || (!groceryOffered && !medsOffered)) {
     return { title: "Delivery", status: householdUnavailableStatus(snapshot), rows: [], ...open };
   }
   if (!online) return offlineServiceCard("Delivery", open);

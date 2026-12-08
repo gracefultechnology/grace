@@ -45,8 +45,10 @@ export type BoundedJsonResult =
   | { readonly kind: "too_large" }
   | { readonly kind: "invalid"; readonly detail: string }
 
+type HttpBody = Pick<Request, "headers" | "body">
+
 /** @throws {never} */
-export async function readBoundedTextBody(request: Request, maxBytes: number): Promise<BoundedTextResult> {
+export async function readBoundedTextBody(request: HttpBody, maxBytes: number): Promise<BoundedTextResult> {
   const contentLength = request.headers.get("content-length")
   if (contentLength !== null && /^\d+$/.test(contentLength.trim())) {
     if (Number(contentLength.trim()) > maxBytes) {
@@ -84,7 +86,7 @@ export async function readBoundedTextBody(request: Request, maxBytes: number): P
 }
 
 /** @throws {never} */
-export async function readBoundedJsonBody(request: Request, maxBytes: number): Promise<BoundedJsonResult> {
+export async function readBoundedJsonBody(request: HttpBody, maxBytes: number): Promise<BoundedJsonResult> {
   const read = await readBoundedTextBody(request, maxBytes)
   if (read.kind !== "ok") return read
   if (read.text.trim().length === 0) return { kind: "ok", value: {} }

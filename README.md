@@ -246,9 +246,16 @@ credentials and webhook signing secrets separate.
    · [Uber authentication](https://developer.uber.com/docs/health/guides/authentication)
    · [Uber ride sandbox](https://developer.uber.com/docs/health/guides/sandbox)
 
-The four Railway adapter destinations above still need implementation and
-deployment. The existing enclave `*_API_URL` and `*_API_KEY` settings are the
-adapter address and internal credential, not the raw vendor credentials.
+For the NYC MealMe pilot, set `MEALME_API_KEY` on `grace-pilot-adapters` in
+Railway's `pilot` environment. The enclave reaches that adapter with its existing
+`GROCERY_API_URL` and shared `GROCERY_API_KEY`. In the signed-in Grace staging app,
+open Delivery, search for a store, add groceries to a basket, and request a quote.
+The adapter uses the public Midtown New York Public Library address and fictional
+contact details. The pilot exposes store search, menus, and delivery quote review.
+[MealMe API reference](https://platform.mealme.ai/openapi-v2.json)
+
+The existing enclave `*_API_URL` and `*_API_KEY` settings hold the adapter
+address and internal credential. Store each vendor credential on its adapter.
 
 The reference documentation for Vibestack follows.
 

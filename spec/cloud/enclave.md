@@ -1,6 +1,6 @@
 # Zone-1 HIPAA Enclave HTTP surface
 
-The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 62 HTTP routes:
+The enclave server (`apps/cloud`) declares 63 HTTP routes:
 one unauthenticated liveness probe (`GET /health`), one invite-code-scoped
 pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), one
 shared-secret carrier inbound webhook
@@ -8,7 +8,8 @@ shared-secret carrier inbound webhook
 adapter event intake (`POST /api/product/enclave/concierge/provider-events`),
 and 58 session-authenticated household PHI, compliance, care-circle, calling,
 benefits, document, vault, reminders, wellness, device-hardening,
-concierge, provider operation, and companion sync routes. Every route is
+concierge, provider operation, and companion sync routes, plus an authenticated
+synthetic grocery lookup. Every route is
 declared once as an `EnclaveEndpoint` instance checked at generation time for
 Zone-1 BAA posture, distinct `(method, path)`, anonymous-access restriction,
 and sender admission. Every enclave credential stays secret behind a named
@@ -476,6 +477,10 @@ pure val conciergeGroceryPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/concierge/grocery", does: "mutateConciergeGrocery", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
+pure val conciergeGroceryPilotRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/grocery/pilot", does: "appendAudit", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
+}
 pure val conciergeMedicationsGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/concierge/medications", does: "", as: "", machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
@@ -623,6 +628,7 @@ pure def syntheticPilotPath(path: str): bool = Set(
   "/api/product/enclave/companion/services",
   "/api/product/enclave/concierge/rides",
   "/api/product/enclave/concierge/grocery",
+  "/api/product/enclave/concierge/grocery/pilot",
   "/api/product/enclave/concierge/bill-pay",
   "/api/product/enclave/concierge/home-services",
   "/api/product/enclave/concierge/operations",
@@ -642,6 +648,13 @@ pure def verticalRoutePath(vertical: str): str =
 pure def servedToMember(path: str, allowAnonymous: bool, syntheticPilot: bool): bool =
   not(allowAnonymous) and (not(syntheticPilot) or syntheticPilotPath(path))
 
+pure def groceryPilotAvailable(syntheticPilot: bool, adapterConfigured: bool): bool =
+  syntheticPilot and adapterConfigured
+
+pure def pilotRouteAdvertised(path: str, allowAnonymous: bool, groceryPilotEnabledForMember: bool): bool =
+  servedToMember(path, allowAnonymous, true) and
+    (path != "/api/product/enclave/concierge/grocery/pilot" or groceryPilotEnabledForMember)
+
 pure def providerAvailable(vertical: str, adapterConfigured: bool, syntheticPilot: bool): bool =
   adapterConfigured and (not(syntheticPilot) or syntheticPilotPath(verticalRoutePath(vertical)))
 ```
@@ -656,16 +669,18 @@ pure def providerAvailable(vertical: str, adapterConfigured: bool, syntheticPilo
 ### Availability lists member routes and configured provider verticals from the served route set
 
 The authenticated `GET /api/product/enclave/health` answer names the caller's
-household, member and role. On the synthetic pilot it adds `availability`: the
-paths of every non-anonymous route `servedToMember` admits, and each vertical
+household, member and role. On the synthetic pilot it adds `availability` with
+the paths `pilotRouteAdvertised` admits, and each vertical
 among `rides`, `grocery`, `bill-pay`, `home-services`, `medications`,
 `human-desk` and `voice` for which `providerAvailable` holds given whether its
-adapter URL and key are configured. A caller without a household is refused by
-the household check before any availability is computed.
+adapter URL and key are configured. The grocery pilot lookup appears for grocery
+roles only when the synthetic pilot has a valid adapter URL and key. A caller
+without a household is refused by the household check before any availability
+is computed.
 
 ```quint
 pure val verticalValues = Set("rides", "grocery", "bill-pay", "home-services", "medications", "human-desk", "voice")
-pure val pathValues = Set("/health", "/api/product/enclave/health", "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events")
+pure val pathValues = Set("/health", "/api/product/enclave/health", "/api/product/enclave/concierge/rides", "/api/product/enclave/concierge/medications", "/api/product/enclave/concierge/provider-events", "/api/product/enclave/concierge/grocery/pilot")
 
 pure def lawPilotProvidersNeedServedRoute(vertical: str, adapterConfigured: bool): bool =
   providerAvailable(vertical, adapterConfigured, true) implies
@@ -673,6 +688,9 @@ pure def lawPilotProvidersNeedServedRoute(vertical: str, adapterConfigured: bool
 
 pure def lawAnonymousRoutesNeverListed(path: str, allowAnonymous: bool, syntheticPilot: bool): bool =
   allowAnonymous implies not(servedToMember(path, allowAnonymous, syntheticPilot))
+
+pure def lawGroceryPilotRequiresSyntheticAdapter(syntheticPilot: bool, adapterConfigured: bool): bool =
+  groceryPilotAvailable(syntheticPilot, adapterConfigured) implies (syntheticPilot and adapterConfigured)
 ```
 
 ## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks
@@ -734,6 +752,15 @@ type SecretPushAuthToken = str
 
 pure def declassifyPushAuthTokenPresent(token: SecretPushAuthToken): bool = token != ""
 pure def declassifyToPushAuthHeader(token: SecretPushAuthToken): str = token
+```
+
+### Synthetic grocery adapter keys leave only into the fixed pilot request's authorization header
+
+```quint
+type SecretGroceryPilotAdapterKey = str
+
+pure def declassifyGroceryPilotAdapterKeyPresent(key: SecretGroceryPilotAdapterKey): bool = key != ""
+pure def declassifyToGroceryPilotBearerHeader(key: SecretGroceryPilotAdapterKey): str = key
 ```
 
 ### Telnyx BAA voice API keys leave only into Telnyx authorization headers

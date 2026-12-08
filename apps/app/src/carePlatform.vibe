@@ -68,6 +68,7 @@ import {
   answeredZone,
   householdAnswered,
   householdFeatureOffered,
+  householdGroceryPilotOffered,
   householdReachFor,
   householdRefused,
   householdReplyApplies,
@@ -100,6 +101,10 @@ import {
   HouseholdEnclave,
   createEnclaveClient,
   type EnclaveSyncClient,
+  type GroceryPilotBasket,
+  type GroceryPilotItem,
+  type GroceryPilotQuote,
+  type GroceryPilotStore,
 } from "./enclaveClient.vibe"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
@@ -228,6 +233,9 @@ export service CarePlatform {
   cancelRide(id: string): CarePlatformSnapshot!!
   triggerReadyToGoHome(id: string, homeId: string): CarePlatformSnapshot!!
   reportRideHereAck(id: string, status: "comingOut" | "needAMinute"): CarePlatformSnapshot!!
+  searchGroceryPilotStores(): (readonly GroceryPilotStore[] | undefined)!!
+  loadGroceryPilotMenu(storeId: string): (readonly GroceryPilotItem[] | undefined)!!
+  quoteGroceryPilot(storeId: string, items: GroceryPilotBasket): (GroceryPilotQuote | undefined)!!
   buildAndSubmitGroceryOrder(req: {
     readonly id: string
     readonly kind: DeliveryKind
@@ -824,6 +832,9 @@ function bindCarePlatformService(
     cancelRide: (id) => via((m) => m.cancelRide(id)),
     triggerReadyToGoHome: (id, homeId) => via((m) => m.triggerReadyToGoHome(id, homeId)),
     reportRideHereAck: (id, status) => via((m) => m.reportRideHereAck(id, status)),
+    searchGroceryPilotStores: () => via((m) => m.searchGroceryPilotStores()),
+    loadGroceryPilotMenu: (storeId) => via((m) => m.loadGroceryPilotMenu(storeId)),
+    quoteGroceryPilot: (storeId, items) => via((m) => m.quoteGroceryPilot(storeId, items)),
     buildAndSubmitGroceryOrder: (req) => via((m) => m.buildAndSubmitGroceryOrder(req)),
     observeGroceryConfirmed: (id, receiptRef, windowEndMin) => via((m) => m.observeGroceryConfirmed(id, receiptRef, windowEndMin)),
     answerGroceryDidItCome: (id, answer) => via((m) => m.answerGroceryDidItCome(id, answer)),
@@ -972,6 +983,13 @@ export const carePlatform = (
       return householdFeatureOffered(reach, reach.caller, feature)
     }
 
+    effect function withGroceryPilotAccess<A>(request: () => (A | undefined)!unknown): (A | undefined)!! {
+      const reach = try Ref.get(householdReachRef)
+      const caller = enclave.accountBound ? enclave.currentAccountId() : reach.caller
+      if (!householdGroceryPilotOffered(reach, caller)) return undefined
+      return request() catch () => undefined
+    }
+
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
         const ok = Effect.as(action(), true) catch () => false
@@ -989,6 +1007,9 @@ export const carePlatform = (
           ...mediaHandlers(d.music, d.videos, enclave, run, featureOffered),
           ...benefitsAndMemoryHandlers(d.benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run, featureOffered),
           ...conciergeHandlers(d.circle, d.rides, d.grocery, d.medications, d.homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, featureOffered, recordSyncDegraded),
+          searchGroceryPilotStores: () => withGroceryPilotAccess(() => enclave.searchGroceryPilotStores()),
+          loadGroceryPilotMenu: (storeId: string) => withGroceryPilotAccess(() => enclave.loadGroceryPilotMenu(storeId)),
+          quoteGroceryPilot: (storeId: string, items: GroceryPilotBasket) => withGroceryPilotAccess(() => enclave.quoteGroceryPilot(storeId, items)),
           answerCompanionJoin: (memberId: string, yes: boolean) => run(effect () => {
             const pending = try Ref.get(pendingPairingRef)
             const reach = try Ref.get(householdReachRef)

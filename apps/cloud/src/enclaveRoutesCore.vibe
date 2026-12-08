@@ -1,8 +1,9 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 import {
+  groceryPilotAvailable,
   instances as enclaveInstances,
+  pilotRouteAdvertised,
   providerAvailable,
-  servedToMember,
 } from "../gen/cloud__enclave.effect.vibe"
 import { isAllowedProviderUrl } from "@repo/concierge"
 import {
@@ -31,9 +32,11 @@ import {
   minRetentionDays,
   personOf,
   verifyAuditChain,
+  type ActorRole,
 } from "@repo/shared"
 import { SenderNotAdmitted, admit, auditEnclaveService, circleSender, enclaveSender, enclaveSystem, zoneOneStagingBroker, zoneTwoBroker } from "./callers.auth.vibe"
 import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
+import { groceryPilotAdapter } from "./enclave/groceryPilot.egress.vibe"
 import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import { dispatchZoneTwoProjectedPayload } from "./enclave/zoneTwo.egress.vibe"
 import { generateInviteToken, sha256HexUtf8 } from "./enclaveCrypto.ts"
@@ -46,6 +49,7 @@ import {
   enclaveJson,
   isZoneOneBaaConfigured,
   resolveAuditActor,
+  resolveGroceryActor,
 } from "./enclaveRoutesShared.vibe"
 import {
   type EnclaveDbClient,
@@ -135,11 +139,13 @@ function isVerticalAdapterConfigured(vertical: (typeof AVAILABILITY_VERTICALS)[n
   }
 }
 
-function computePilotAvailability(env: EnclaveEnv) {
+function computePilotAvailability(env: EnclaveEnv, actorRole: ActorRole) {
+  const groceryPilotEnabled = resolveGroceryActor(actorRole) !== undefined &&
+    groceryPilotAvailable(true, groceryPilotAdapter(env) !== undefined)
   const routes = Array.from(
     new Set(
       enclaveInstances.EnclaveEndpoint
-        .filter((ep) => servedToMember(ep.path, ep.allowAnonymous, true))
+        .filter((ep) => pilotRouteAdvertised(ep.path, ep.allowAnonymous, groceryPilotEnabled))
         .map((ep) => ep.path),
     ),
   ).sort()
@@ -181,7 +187,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
       legacyUnattestedSmsRemoved: true,
     },
     wormRetentionMinDays: Math.max(minRetentionDays, minWormRetentionDays),
-    ...(syntheticPilot ? { availability: computePilotAvailability(env) } : {}),
+    ...(syntheticPilot ? { availability: computePilotAvailability(env, result.caller.actorRole) } : {}),
   })
 }
 

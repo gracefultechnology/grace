@@ -1,9 +1,11 @@
-// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
+// spec/app/setup.md, "Story: Reach my household through my own account"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Over the limit"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
 import type { Fulfilment, OrderPhase } from "@repo/concierge";
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SegmentedControl, SignalBadge } from "@repo/ui";
 import { Car, Check, Minus, Pill, Plus, ShoppingBag, ShoppingBasket } from "lucide-react";
 import { useState } from "react";
+import { householdGroceryPilotOffered } from "../gen/app__setup.ts";
 import { isHouseholdFeatureAvailable } from "./carePlatform.vibe";
+import { GroceryPilot } from "./GroceryPilot.tsx";
 import { HouseholdUnavailableWindow, OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { type Covered, useCareSurface } from "./useApp.ts";
 
@@ -136,6 +138,7 @@ function MedicineRefillsSection({ online }: { online: boolean }) {
 
 export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void }) {
   const { snapshot, run, online, helperName } = useCareSurface();
+  const reach = snapshot.householdReach;
   const groceryAvailable = isHouseholdFeatureAvailable(snapshot, "HouseholdGrocery");
   const medsAvailable = isHouseholdFeatureAvailable(snapshot, "HouseholdMedications");
   const [tab, setTab] = useState<"groceries" | "refills">("groceries");
@@ -168,7 +171,21 @@ export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void 
     setNewItemName("");
   };
 
-  if (!groceryAvailable && !medsAvailable) {
+  const pilotOffered = householdGroceryPilotOffered(reach, reach.caller);
+  if (pilotOffered || reach.zone === "HouseholdUnchecked") {
+    return (
+      <AppWindow {...cover} title="Delivery" icon={<ShoppingBasket size={26} strokeWidth={2} aria-hidden />} closeLabel="Close Delivery" onClose={onClose}>
+        {pilotOffered ? <GroceryPilot key={reach.caller} online={online} /> : (
+          <>
+            <OfflineSurfaceBanner line="Checking Delivery access needs the internet." />
+            <PageText role="status">{snapshot.syncDegraded ? "Couldn’t check Delivery access." : "Checking Delivery access…"}</PageText>
+          </>
+        )}
+      </AppWindow>
+    );
+  }
+
+  if (reach.zone === "HouseholdPilot" || (!groceryAvailable && !medsAvailable)) {
     return (
       <HouseholdUnavailableWindow
         {...cover}

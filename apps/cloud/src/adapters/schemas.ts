@@ -1,5 +1,10 @@
-// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"; spec/cloud/providerAdapters.md, "Story: Preview a synthetic NYC grocery basket through MealMe"
 import { Schema } from "effect"
+import {
+  mealMePilotMaxCartLines,
+  mealMePilotMaxIdLength,
+  mealMePilotMaxQuantity,
+} from "../../gen/cloud__providerAdapters.ts"
 
 export const MAX_ADAPTER_BODY_BYTES = 128 * 1024
 
@@ -8,6 +13,7 @@ export const CHECKBOOK_SANDBOX_HOST = "https://api.sandbox.checkbook.io"
 export const INSTACART_DEV_HOST = "https://connect.dev.instacart.tools"
 export const UBER_HEALTH_SANDBOX_HOST = "https://sandbox-api.uber.com"
 export const UBER_AUTH_HOST = "https://auth.uber.com"
+export const MEALME_GROCERY_PILOT_PATH = "/v1/grocery/pilot"
 
 const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 const NonNegativeInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
@@ -34,6 +40,8 @@ export const ProviderAdapterEnvSchema = Schema.Struct({
   CHECKBOOK_WEBHOOK_SECRET: Schema.optionalKey(Schema.String),
   INSTACART_API_KEY: Schema.optionalKey(Schema.String),
   INSTACART_BASE_URL: Schema.optionalKey(Schema.String),
+  ENCLAVE_ZONE_MODE: Schema.optionalKey(Schema.String),
+  MEALME_API_KEY: Schema.optionalKey(Schema.String),
   UBER_HEALTH_CLIENT_ID: Schema.optionalKey(Schema.String),
   UBER_HEALTH_CLIENT_SECRET: Schema.optionalKey(Schema.String),
   UBER_HEALTH_BASE_URL: Schema.optionalKey(Schema.String),
@@ -195,6 +203,28 @@ export const InstacartShoppingListRequestSchema = Schema.Struct({
 })
 
 export type InstacartShoppingListRequest = typeof InstacartShoppingListRequestSchema.Type
+
+export const MealMePilotIdSchema = Schema.NonEmptyString.check(
+  Schema.isMaxLength(mealMePilotMaxIdLength),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+)
+
+export const MealMePilotRequestSchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("search") }),
+  Schema.Struct({ action: Schema.Literal("menu"), storeId: MealMePilotIdSchema }),
+  Schema.Struct({
+    action: Schema.Literal("quote"),
+    storeId: MealMePilotIdSchema,
+    items: Schema.Array(
+      Schema.Struct({
+        id: MealMePilotIdSchema,
+        quantity: PositiveInt.check(Schema.isLessThanOrEqualTo(mealMePilotMaxQuantity)),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(mealMePilotMaxCartLines)),
+  }),
+])
+
+export type MealMePilotRequest = typeof MealMePilotRequestSchema.Type
 
 export const InstacartShoppingListResponseSchema = Schema.Struct({
   linkRef: Schema.NonEmptyString,

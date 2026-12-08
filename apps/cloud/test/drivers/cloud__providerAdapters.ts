@@ -1,4 +1,4 @@
-// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"; spec/cloud/providerAdapters.md, "Story: Preview a synthetic NYC grocery basket through MealMe"
 import { createHmac } from "node:crypto"
 import { Effect } from "effect"
 import { effectDriver } from "vibestack/testing"
@@ -38,6 +38,8 @@ const DRIVER_ENV: ProviderAdapterEnv = {
   CHECKBOOK_WEBHOOK_SECRET: "driver-cb-wh-secret",
   INSTACART_API_KEY: "driver-instacart-key",
   INSTACART_BASE_URL: "https://instacart.driver.test",
+  ENCLAVE_ZONE_MODE: "synthetic-pilot",
+  MEALME_API_KEY: "driver-mealme-key",
   UBER_HEALTH_CLIENT_ID: "driver-uber-cid",
   UBER_HEALTH_CLIENT_SECRET: "driver-uber-csec",
   UBER_HEALTH_BASE_URL: "https://uber.driver.test",
@@ -84,6 +86,9 @@ function makeDriverFetch(enclaveStatus: number): typeof fetch {
           { status: 200, headers: { "content-type": "application/json" } },
         ),
       )
+    }
+    if (URL.parse(url)?.origin === "https://api.mealme.ai") {
+      return Promise.resolve(Response.json({ data: { restaurants: [] } }))
     }
     if (url.includes("auth.uber.driver.test")) {
       return Promise.resolve(
@@ -221,6 +226,15 @@ const stepAdapter = (key: string, raw: unknown, by?: unknown) => {
       },
       body: JSON.stringify({ title: "Groceries", items: [{ name: "Milk", quantity: 1 }] }),
     })
+  } else if (eventType === "admitMealMePilot") {
+    request = new Request("https://adapter.driver.test/v1/grocery/pilot", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(by === "InternalEnclave" ? { authorization: `Bearer ${DRIVER_ENV.GROCERY_API_KEY ?? ""}` } : {}),
+      },
+      body: JSON.stringify({ action: "search" }),
+    })
   } else if (eventType === "admitUberHealth") {
     request = new Request("https://adapter.driver.test/v1/quotes", {
       method: "POST",
@@ -270,6 +284,7 @@ export const options: Options = {
     admitCheckbook: ["checkbook-call"],
     admitPlaid: ["plaid-call"],
     admitInstacart: ["instacart-call"],
+    admitMealMePilot: ["mealme-pilot-call"],
     admitUberHealth: ["uber-health-call"],
     acceptCheckbookWebhook: ["checkbook-webhook-verified"],
     acceptUberHealthWebhook: ["uber-health-webhook-verified"],

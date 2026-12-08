@@ -234,10 +234,10 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
 })
 
 describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
-  it.effect("lowers all 62 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+  it.effect("lowers all 63 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.EnclaveEndpoint.length, 62)
-      assert.strictEqual(enclaveMutationRoutes.length, 33)
+      assert.strictEqual(instances.EnclaveEndpoint.length, 63)
+      assert.strictEqual(enclaveMutationRoutes.length, 34)
       assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
 
       const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")
@@ -252,15 +252,18 @@ describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (sp
       assert.deepStrictEqual(carrier.receipts.map((item) => item.effect), ["/api/product/enclave/concierge/voice/carrier"])
       const providerEvt = try admitEnclaveRoute("POST", "/api/product/enclave/concierge/provider-events", "ProviderAdapter")
       assert.deepStrictEqual(providerEvt.receipts.map((item) => item.effect), ["/api/product/enclave/concierge/provider-events"])
+      const groceryPilot = try admitEnclaveRoute("POST", "/api/product/enclave/concierge/grocery/pilot", "SignedInSession")
+      assert.deepStrictEqual(groceryPilot.receipts.map((item) => item.effect), ["/api/product/enclave/concierge/grocery/pilot", "worm-audit-append"])
 
       assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/concierge/voice/carrier", "SignedInSession") catch (err) => err instanceof NotThisSender)
       assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/concierge/provider-events", "SignedInSession") catch (err) => err instanceof NotThisSender)
       assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/phi/route", "CarrierWebhook") catch (err) => err instanceof NotThisSender)
+      assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/concierge/grocery/pilot", "ProviderAdapter") catch (err) => err instanceof NotThisSender)
       assert.isTrue(admitEnclaveRoute("GET", "/api/product/enclave/health", "SignedInSession") catch (err) => err instanceof NoEnclaveRoute)
 
       const finalState = try (try Machine).get()
       assert.deepStrictEqual(finalState, {
-        auditWrites: 1,
+        auditWrites: 2,
         phiAdmissions: 1,
         zoneTwoDispatches: 1,
         shredExecutions: 1,

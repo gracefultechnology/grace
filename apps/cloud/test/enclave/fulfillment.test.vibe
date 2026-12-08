@@ -1,4 +1,4 @@
-// spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"; spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Tell signed-in devices which pilot journeys this deployment serves"
+// spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"; spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Tell signed-in devices which pilot journeys this deployment serves"; spec/concierge/groceryAndErrands.md, "Story: Preview grocery delivery in the New York City pilot"
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { Store, storeLayer } from "@elizaos/cloud-worker"
 import { NodeFileSystem } from "@effect/platform-node"
@@ -376,6 +376,7 @@ module node {
   export function makeEnclaveCallbackFetch(
     enclaveLoopbackOrigin: string,
     getHandler: () => ((req: Request) => Promise<Response>) | undefined,
+    mealMeCalls: Request[],
   ): typeof fetch {
     return (input, init) => {
       const targetUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
@@ -384,6 +385,25 @@ module node {
         if (handler === undefined) return Promise.resolve(new Response("no_handler", { status: 503 }))
         const req = input instanceof Request ? input : new Request(targetUrl, init)
         return handler(req)
+      }
+      if (new URL(targetUrl).origin === "https://api.mealme.ai") {
+        const request = new Request(input, init)
+        mealMeCalls.push(request)
+        const pathname = new URL(targetUrl).pathname
+        if (request.method === "GET" && pathname === "/api/v2/restaurants/search") {
+          return Promise.resolve(Response.json({ data: { restaurants: [{ id: "market-nyc", name: "Market NYC", address: "100 Fifth Avenue" }] } }))
+        }
+        if (request.method === "GET" && pathname === "/api/v2/restaurants/market-nyc/menu") {
+          const catalog = Array.from({ length: 3_200 }, (_, i) => ({ id: `catalog-${String(i)}`, name: `Catalog item ${String(i)}`, priceCents: 300 }))
+          return Promise.resolve(Response.json({ data: { items: [...catalog, { id: "nyc-milk", name: "Milk", priceCents: 399 }] } }))
+        }
+        if (request.method === "POST" && pathname === "/api/v2/orders/quote") {
+          return Promise.resolve(Response.json({ data: { orderId: null, quote: {
+            subtotalCents: 798, taxCents: 60, deliveryFeeCents: 399, serviceFeeCents: 99,
+            tipCents: 0, totalCents: 1356, currency: "usd", expiresAt: "2099-01-01T00:00:00Z",
+          } } }))
+        }
+        return Promise.resolve(Response.json({ error: "unexpected_vendor_route" }, { status: 404 }))
       }
       return globalThis.fetch(input, init)
     }
@@ -402,6 +422,7 @@ const enclaveOrigin = "https://api.graceforseniors.com"
 const webOrigin = "https://app.graceforseniors.com"
 const systemSecret = "fulfillment-test-system-secret-32b"
 const providerEventsPath = "/api/product/enclave/concierge/provider-events"
+const groceryPilotPath = "/api/product/enclave/concierge/grocery/pilot"
 const ridesPath = "/api/product/enclave/concierge/rides"
 const billPayPath = "/api/product/enclave/concierge/bill-pay"
 const operationsPath = "/api/product/enclave/concierge/operations"
@@ -563,6 +584,7 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
       try expectDeep(availability.routes.includes(ridesPath), true)
       try expectDeep(availability.routes.includes(operationsPath), true)
       try expectDeep(availability.routes.includes(providerEventsPath), false)
+      try expectDeep(availability.routes.includes(groceryPilotPath), false)
       try expectDeep(availability.routes.includes("/api/product/enclave/concierge/medications"), false)
       try expectDeep(availability.providers.includes("rides"), true)
       try expectDeep(availability.providers.includes("bill-pay"), true)
@@ -617,6 +639,18 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
       try expectDeep(zone1Health.status, 200)
       try expectDeep(zone1Health.body.memberId, "senior")
       try expectDeep(zone1Health.body.availability, undefined)
+
+      const preview = { method: "POST", path: groceryPilotPath, body: { action: "search" } } as const
+      const configuredPilot = try buildHandler(makeEnv(upstream.origin))
+      try expectDeep((try callHandler(zone1Handler, preview)).status, 404)
+      try expectDeep((try callHandler(pilotHandler, preview)).status, 503)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, unauthenticated: true })).status, 401)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, headers: { origin: "https://foreign.example" } })).status, 403)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, account: "acc_f_family" })).status, 403)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, account: "acc_f_stranger" })).status, 403)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, body: { action: "order" } })).status, 400)
+      try expectDeep((try callHandler(configuredPilot, { ...preview, body: { action: "search", address: "10 Main St" } })).status, 400)
+      try expectDeep(upstream.calls, [])
     }),
   )
 
@@ -824,6 +858,7 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
   it.live("executes full enclave -> providerAdapter -> emulators -> signed webhook -> enclave settlement end to end", () => effect {
     const emus = try tryPromise(() => startE2eEmulators(import.meta.dirname))
     const callbackLoopback = "http://127.0.0.1:19999"
+    const mealMeCalls: Request[] = []
     let activeHandler: ((req: Request) => Promise<Response>) | undefined
     const adapter = try startProviderAdapterServer({
       config: { host: "127.0.0.1", port: 0 },
@@ -831,6 +866,8 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
         PLAID_API_KEY: "plaid-internal-key",
         CHECKBOOK_API_KEY: "checkbook-internal-key",
         GROCERY_API_KEY: "grocery-internal-key",
+        ENCLAVE_ZONE_MODE: "synthetic-pilot",
+        MEALME_API_KEY: "mealme-vendor-e2e-key",
         UBER_HEALTH_API_KEY: "uber-internal-key",
         ENCLAVE_ORIGIN: callbackLoopback,
         ENCLAVE_SYSTEM_SECRET: systemSecret,
@@ -850,7 +887,7 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
         UBER_AUTH_URL: `${emus.uberHealthOrigin}/oauth/v2/token`,
       },
       deps: {
-        fetchImpl: makeEnclaveCallbackFetch(callbackLoopback, () => activeHandler),
+        fetchImpl: makeEnclaveCallbackFetch(callbackLoopback, () => activeHandler, mealMeCalls),
       },
     })
     try Effect.ensuring(
@@ -897,6 +934,41 @@ describe(`Reliable Fulfillment, Signed Provider Callbacks & Pilot Availability (
           })
           try expectDeep(icLink.status, 200)
           try expectDeep((icLink.body.handoff as Record<string, unknown>).stopAtLink, true)
+
+          const pilotHealth = try callHandler(handler, { method: "GET", path: "/api/product/enclave/health" })
+          try expectDeep((pilotHealth.body.availability as { routes: string[] }).routes.includes(groceryPilotPath), true)
+          const pilot = { method: "POST", path: groceryPilotPath } as const
+          const stores = try callHandler(handler, { ...pilot, body: { action: "search" } })
+          try expectDeep(stores.status, 200)
+          try expectDeep(stores.body, { stores: [{ id: "market-nyc", name: "Market NYC", address: "100 Fifth Avenue" }] })
+          const menu = try callHandler(handler, { ...pilot, body: { action: "menu", storeId: "market-nyc" } })
+          try expectDeep(menu.status, 200)
+          const items = menu.body.items as unknown[]
+          try expectDeep(items.length, 3_201)
+          try expectDeep(items.at(-1), { id: "nyc-milk", name: "Milk", priceCents: 399 })
+          const deliveryQuote = try callHandler(handler, { ...pilot, body: { action: "quote", storeId: "market-nyc", items: [{ id: "nyc-milk", quantity: 2 }] } })
+          try expectDeep(deliveryQuote.status, 200)
+          try expectDeep(deliveryQuote.body, { quote: {
+            subtotalCents: 798, taxCents: 60, deliveryFeeCents: 399, serviceFeeCents: 99,
+            tipCents: 0, totalCents: 1356, currency: "usd", expiresAt: "2099-01-01T00:00:00Z",
+          } })
+          try expectDeep(mealMeCalls.map((request) => [request.method, new URL(request.url).pathname]), [
+            ["GET", "/api/v2/restaurants/search"],
+            ["GET", "/api/v2/restaurants/market-nyc/menu"],
+            ["POST", "/api/v2/orders/quote"],
+          ])
+          const quoteRequest = mealMeCalls[2]
+          if (quoteRequest === undefined) return try Effect.die("Missing MealMe quote request")
+          const quoteBody: unknown = try promise(() => quoteRequest.json())
+          try expectDeep(quoteBody, {
+            externalCustomerId: "grace-nyc-grocery-pilot",
+            restaurantId: "market-nyc",
+            fulfillmentType: "delivery",
+            recipient: { name: "Grace Pilot Test", phone: "+12125550100", email: "grace-pilot@example.com" },
+            deliveryAddress: { line1: "476 5th Ave", city: "New York", state: "NY", postalCode: "10018" },
+            tipCents: 0,
+            items: [{ id: "nyc-milk", quantity: 2 }],
+          })
 
           const plaidLink = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "createPlaidLinkToken" } })
           try expectDeep(plaidLink.status, 200)

@@ -1,8 +1,8 @@
 # Private provider adapter service
 
 Grace's private provider adapter service (`apps/cloud`) sits between the Grace
-enclave and external concierge vendor sandboxes (Checkbook, Plaid, Instacart,
-and Uber Health). Enclave calls authenticate with internal Bearer credentials
+enclave and external concierge vendors (Checkbook, Plaid, Instacart, Uber
+Health, and the MealMe quote pilot). Enclave calls authenticate with internal Bearer credentials
 and carry correlation and idempotency headers; vendor credentials stay inside
 per-vendor `*.egress.vibe` modules behind branded spec secrets. Public webhook
 routes verify vendor signatures over the raw body and forward normalized,
@@ -26,6 +26,7 @@ type AdapterState = {
   checkbookCalls: int,
   plaidCalls: int,
   instacartCalls: int,
+  mealMePilotCalls: int,
   uberHealthCalls: int,
   webhooksVerified: int,
   eventsForwarded: int,
@@ -35,6 +36,7 @@ pure val initial: AdapterState = {
   checkbookCalls: 0,
   plaidCalls: 0,
   instacartCalls: 0,
+  mealMePilotCalls: 0,
   uberHealthCalls: 0,
   webhooksVerified: 0,
   eventsForwarded: 0,
@@ -48,6 +50,7 @@ pure def alwaysAdapterCountersNonNegative(s: AdapterState): bool =
   s.checkbookCalls >= 0 and
   s.plaidCalls >= 0 and
   s.instacartCalls >= 0 and
+  s.mealMePilotCalls >= 0 and
   s.uberHealthCalls >= 0 and
   s.webhooksVerified >= 0 and
   s.eventsForwarded >= 0
@@ -128,7 +131,67 @@ pure def sometimesAllProvidersAdmitted(s: AdapterState): bool =
   s.checkbookCalls > 0 and
   s.plaidCalls > 0 and
   s.instacartCalls > 0 and
+  s.mealMePilotCalls > 0 and
   s.uberHealthCalls > 0
+```
+
+## Story: Preview a synthetic NYC grocery basket through MealMe
+
+> As a Grace pilot operator, I want to find nearby stores, browse their menus,
+> and see the price breakdown for a synthetic grocery basket around the New
+> York Public Library, so that I can validate grocery coverage before checkout
+> is available.
+
+### MealMe pilot requests require the internal grocery bearer and synthetic pilot mode
+
+The private `POST /v1/grocery/pilot` route requires `GROCERY_API_KEY` and serves
+only when `ENCLAVE_ZONE_MODE` is `synthetic-pilot`. It accepts `search`, `menu`
+with a store ID, or `quote` with a store ID and 1–30 item IDs and integer
+quantities from 1–20. Store and item IDs are at most 128 ASCII letters,
+digits, underscores, or hyphens. The route rejects extra fields and query parameters.
+
+```quint
+pure def mealMePilotEnabled(zone: str): bool = zone == "synthetic-pilot"
+
+pure def canAdmitMealMePilot(s: AdapterState, by: AdapterCaller): bool =
+  by == InternalEnclave
+
+pure def admitMealMePilot(s: AdapterState, by: AdapterCaller): AdapterState =
+  { ...s, mealMePilotCalls: s.mealMePilotCalls + 1 }
+
+pure val mealMePilotMaxIdLength: int = 128
+pure val mealMePilotMaxCartLines: int = 30
+pure val mealMePilotMaxQuantity: int = 20
+```
+
+### MealMe egress uses a fixed public location, fictional recipient, and quote-only routes
+
+Search requests ask for groceries by delivery to the New York Public Library,
+476 5th Ave, New York, NY 10018. Menu requests use 40.753, -73.98178 and that
+ZIP. Quotes use the same address with Grace Pilot Test, +12125550100, and
+grace-pilot@example.com. The pilot permits no order placement, payment, or
+redirects. Search returns up to 12 store IDs, names, and addresses. Menu
+returns up to 4,000 available items with a positive price and no required
+choices, as IDs, names, and integer cent prices. Quotes return the
+provider's subtotal, tax, delivery fee, service fee, tip, and total in cents,
+currency, and expiration. Errors use fixed codes without vendor payloads.
+
+```quint
+type MealMePilotAction = Search | Menu | Quote
+type MealMePilotMethod = GET | POST
+type MealMePilotTarget = { method: MealMePilotMethod, path: str }
+
+pure def mealMePilotTarget(kind: MealMePilotAction): MealMePilotTarget =
+  if (kind == Search) { method: GET, path: "/api/v2/restaurants/search" }
+  else if (kind == Menu) { method: GET, path: "/api/v2/restaurants/{restaurantId}/menu" }
+  else { method: POST, path: "/api/v2/orders/quote" }
+
+pure def lawMealMePilotPostsOnlyToQuote(kind: MealMePilotAction): bool =
+  (mealMePilotTarget(kind).method == POST) == (mealMePilotTarget(kind).path == "/api/v2/orders/quote") and
+  mealMePilotTarget(kind).path != "/api/v2/orders"
+
+pure val mealMePilotSearchLimit: int = 12
+pure val mealMePilotMenuLimit: int = 4000
 ```
 
 ## Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave
@@ -170,6 +233,7 @@ pure def stepAdapterCountersOnlyAdvanceOnDedicatedRoute(before: AdapterState, vi
   (after.checkbookCalls > before.checkbookCalls implies via == "admitCheckbook") and
   (after.plaidCalls > before.plaidCalls implies via == "admitPlaid") and
   (after.instacartCalls > before.instacartCalls implies via == "admitInstacart") and
+  (after.mealMePilotCalls > before.mealMePilotCalls implies via == "admitMealMePilot") and
   (after.uberHealthCalls > before.uberHealthCalls implies via == "admitUberHealth") and
   (after.webhooksVerified > before.webhooksVerified implies
     (via == "acceptCheckbookWebhook" or via == "acceptUberHealthWebhook")) and
@@ -179,6 +243,7 @@ pure def stepAdapterCountersNeverDecrease(before: AdapterState, after: AdapterSt
   after.checkbookCalls >= before.checkbookCalls and
   after.plaidCalls >= before.plaidCalls and
   after.instacartCalls >= before.instacartCalls and
+  after.mealMePilotCalls >= before.mealMePilotCalls and
   after.uberHealthCalls >= before.uberHealthCalls and
   after.webhooksVerified >= before.webhooksVerified and
   after.eventsForwarded >= before.eventsForwarded
@@ -195,7 +260,7 @@ pure def sometimesWebhookVerifiedAndForwarded(s: AdapterState): bool =
 
 > As Grace Cloud's security engineer, I want every internal adapter bearer key,
 > enclave forwarding secret, Plaid credential and access token sealing key,
-> Checkbook keypair and webhook secret, Instacart API key, and Uber Health OAuth
+> Checkbook keypair and webhook secret, Instacart and MealMe API keys, and Uber Health OAuth
 > credential branded as a spec secret that can leave only through a named
 > `*.egress.vibe` module, so that no credential or raw Plaid access token can
 > ever be logged, echoed, or serialized outside its intended sink.
@@ -264,6 +329,15 @@ type SecretInstacartApiKey = str
 
 pure def declassifyInstacartApiKeyPresent(key: SecretInstacartApiKey): bool = key != ""
 pure def declassifyToInstacartBearerHeader(key: SecretInstacartApiKey): str = key
+```
+
+### MealMe API keys leave only into MealMe authorization headers
+
+```quint
+type SecretMealMeApiKey = str
+
+pure def declassifyMealMeApiKeyPresent(key: SecretMealMeApiKey): bool = key != ""
+pure def declassifyToMealMeBearerHeader(key: SecretMealMeApiKey): str = key
 ```
 
 ### Uber Health OAuth credentials and tokens leave only into Uber OAuth, API bearer headers, and webhook HMAC verification

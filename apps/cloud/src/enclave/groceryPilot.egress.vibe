@@ -1,0 +1,77 @@
+// spec/concierge/groceryAndErrands.md, "Story: Preview grocery delivery in the New York City pilot"
+import {
+  Schemas,
+  declassifyGroceryPilotAdapterKeyPresent,
+  declassifyToGroceryPilotBearerHeader,
+  type SecretGroceryPilotAdapterKey,
+} from "../../gen/cloud__enclave.effect.vibe"
+import { MEALME_GROCERY_PILOT_PATH, type MealMePilotRequest } from "../adapters/schemas.ts"
+import { readBoundedJsonBody } from "../enclaveRequest.ts"
+import {
+  type EnclaveEnv,
+  MAX_ENCLAVE_BODY_BYTES,
+  decodeGroceryPilotError,
+  decodeGroceryPilotResult,
+} from "../enclaveSchemas.ts"
+import { parseAllowedEgressOrigin } from "./push.egress.vibe"
+
+interface GroceryPilotAdapter {
+  readonly url: URL
+  readonly key: SecretGroceryPilotAdapterKey
+}
+
+export function groceryPilotAdapter(env: EnclaveEnv): GroceryPilotAdapter | undefined {
+  const origin = parseAllowedEgressOrigin(env.GROCERY_API_URL)
+  const key = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretGroceryPilotAdapterKey)(env.GROCERY_API_KEY?.trim()))
+  if (origin === undefined || key === undefined || !declassifyGroceryPilotAdapterKeyPresent(key)) return undefined
+  return { url: new URL(MEALME_GROCERY_PILOT_PATH, origin), key }
+}
+
+const GROCERY_PILOT_ADAPTER_TIMEOUT_MS = 35_000
+const GROCERY_PILOT_MENU_RESPONSE_BYTES = 3 * 1024 * 1024
+
+const adapterErrorStatuses = {
+  mealme_unconfigured: 503,
+  mealme_request_rejected: 422,
+  mealme_unavailable: 502,
+  mealme_invalid_response: 502,
+  mealme_timeout: 504,
+} as const
+
+function groceryPilotError(error: keyof typeof adapterErrorStatuses) {
+  return { status: adapterErrorStatuses[error], payload: { error } }
+}
+
+export async function fetchGroceryPilot(
+  adapter: GroceryPilotAdapter,
+  body: MealMePilotRequest,
+  fetchImpl: typeof fetch = globalThis.fetch,
+) {
+  const signal = AbortSignal.timeout(GROCERY_PILOT_ADAPTER_TIMEOUT_MS)
+  try {
+    const response = await fetchImpl(adapter.url, {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        authorization: `Bearer ${declassifyToGroceryPilotBearerHeader(adapter.key)}`,
+      },
+      body: JSON.stringify(body),
+    })
+    const maxBytes = body.action === "menu" && response.ok ? GROCERY_PILOT_MENU_RESPONSE_BYTES : MAX_ENCLAVE_BODY_BYTES
+    const decoded = await readBoundedJsonBody(response, maxBytes)
+    if (signal.aborted) return groceryPilotError("mealme_timeout")
+    if (response.ok) {
+      if (decoded.kind !== "ok") return groceryPilotError("mealme_invalid_response")
+      const payload = decodeGroceryPilotResult[body.action](decoded.value)
+      if (Option.isNone(payload)) return groceryPilotError("mealme_invalid_response")
+      return { status: 200, payload: payload.value }
+    }
+    const error = decoded.kind === "ok" ? Option.getOrUndefined(decodeGroceryPilotError(decoded.value)) : undefined
+    return groceryPilotError(error?.error ?? "mealme_unavailable")
+  } catch {
+    return groceryPilotError(signal.aborted ? "mealme_timeout" : "mealme_unavailable")
+  }
+}

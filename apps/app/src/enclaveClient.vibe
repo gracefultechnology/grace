@@ -5,6 +5,7 @@ import {
   type GraceAccount,
   graceAccountEnclaveRequestCall,
   householdCaller,
+  householdGroceryPilotRoute,
   householdReplyApplies,
   Machine as Setup,
 } from "../gen/app__setup.effect.vibe"
@@ -40,13 +41,42 @@ const DeviceEnclaveResponse = Schema.Struct({
 
 const JsonObjectResponse = Schema.Record(Schema.String, Schema.Unknown)
 
+const GroceryPilotCents = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const GroceryPilotStoreSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  address: Schema.String,
+})
+const GroceryPilotItemSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  priceCents: GroceryPilotCents,
+})
+const GroceryPilotQuoteSchema = Schema.Struct({
+  subtotalCents: GroceryPilotCents,
+  taxCents: GroceryPilotCents,
+  deliveryFeeCents: GroceryPilotCents,
+  serviceFeeCents: GroceryPilotCents,
+  tipCents: GroceryPilotCents,
+  totalCents: GroceryPilotCents,
+  currency: Schema.Literal("usd"),
+  expiresAt: Schema.String,
+})
+
 const decodeHealth = Schema.decodeUnknownEffect(HealthResponse)
 const decodeSyncAck = Schema.decodeUnknownEffect(SyncAckResponse)
 const decodeDeviceResponse = Schema.decodeUnknownEffect(DeviceEnclaveResponse)
 const decodeJsonObject = Schema.decodeUnknownEffect(JsonObjectResponse)
+const decodeGroceryPilotStores = Schema.decodeUnknownEffect(Schema.Struct({ stores: Schema.Array(GroceryPilotStoreSchema) }))
+const decodeGroceryPilotItems = Schema.decodeUnknownEffect(Schema.Struct({ items: Schema.Array(GroceryPilotItemSchema) }))
+const decodeGroceryPilotQuote = Schema.decodeUnknownEffect(Schema.Struct({ quote: GroceryPilotQuoteSchema }))
 
 export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
 export type EnclavePayload = Schema.Schema.Type<typeof JsonObjectResponse>
+export type GroceryPilotStore = Schema.Schema.Type<typeof GroceryPilotStoreSchema>
+export type GroceryPilotItem = Schema.Schema.Type<typeof GroceryPilotItemSchema>
+export type GroceryPilotQuote = Schema.Schema.Type<typeof GroceryPilotQuoteSchema>
+export type GroceryPilotBasket = readonly { readonly id: string; readonly quantity: number }[]
 export type EnclaveConciergeVertical = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk" | "voice"
 export type EnclaveCompanionArea = "digest" | "calendar" | "services" | "notifications" | "pairing" | "media"
 
@@ -100,6 +130,7 @@ export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST" |
     { method: "GET" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
     { method: "POST" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
   ]),
+  { method: "POST", path: householdGroceryPilotRoute },
 ]
 
 export type EnclaveAuditInput = {
@@ -166,6 +197,9 @@ export type EnclaveSyncClient = {
   postCompanionMedia(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getConcierge(vertical: EnclaveConciergeVertical): (EnclavePayload | undefined)!unknown
   postConcierge(vertical: EnclaveConciergeVertical, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
+  searchGroceryPilotStores(): (readonly GroceryPilotStore[] | undefined)!unknown
+  loadGroceryPilotMenu(storeId: string): (readonly GroceryPilotItem[] | undefined)!unknown
+  quoteGroceryPilot(storeId: string, items: GroceryPilotBasket): (GroceryPilotQuote | undefined)!unknown
 }
 
 const STAGING_CLOUD_API_ORIGIN = "https://api-staging.graceforseniors.com"
@@ -199,6 +233,10 @@ const enclaveRequestInit: RequestInit = {
   credentials: "include",
   cache: "no-store",
   redirect: "error",
+}
+
+function enclaveRequestDeadline(path: string): "10 seconds" | "42 seconds" {
+  return path === householdGroceryPilotRoute ? "42 seconds" : "10 seconds"
 }
 
 const enclaveHttpLayer = Layer.mergeAll(
@@ -265,7 +303,7 @@ export function createEnclaveClient(
         method,
         path,
         ...(body !== undefined ? { body } : {}),
-      })), "10 seconds"),
+      })), enclaveRequestDeadline(path)),
     )
     try verifyStillCurrent(path, issuedFor, issuedEpoch)
     const { status, body: replyBody } = try decodeDeviceResponse(rawReply)
@@ -302,7 +340,7 @@ export function createEnclaveClient(
       const withAccept = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
       const withAuth = token !== undefined ? withEnclaveSessionBearer(withAccept, token) : withAccept
       const request = body === undefined ? withAuth : HttpClientRequest.bodyJsonUnsafe(withAuth, body)
-      const response = try timeout(http.execute(request), "10 seconds")
+      const response = try timeout(http.execute(request), enclaveRequestDeadline(path))
       try verifyStillCurrent(path, issuedFor, issuedEpoch)
       if (response.status < 200 || response.status >= 300) {
         throw new EnclaveRequestError({ path, status: response.status })
@@ -375,6 +413,21 @@ export function createEnclaveClient(
     postCompanionMedia: (body) => postObject(APP_ENCLAVE_PATHS.companion("media"), companionBody(body)),
     getConcierge: (vertical) => getObject(APP_ENCLAVE_PATHS.concierge(vertical)),
     postConcierge: (vertical, body) => postObject(APP_ENCLAVE_PATHS.concierge(vertical), body),
+    searchGroceryPilotStores: () => effect {
+      if (!configured) return undefined
+      const reply = try sendJson(householdGroceryPilotRoute, "POST", decodeGroceryPilotStores, { action: "search" })
+      return reply.stores
+    },
+    loadGroceryPilotMenu: (storeId) => effect {
+      if (!configured) return undefined
+      const reply = try sendJson(householdGroceryPilotRoute, "POST", decodeGroceryPilotItems, { action: "menu", storeId })
+      return reply.items
+    },
+    quoteGroceryPilot: (storeId, items) => effect {
+      if (!configured) return undefined
+      const reply = try sendJson(householdGroceryPilotRoute, "POST", decodeGroceryPilotQuote, { action: "quote", storeId, items })
+      return Number.isFinite(Date.parse(reply.quote.expiresAt)) ? reply.quote : undefined
+    },
   }
 }
 

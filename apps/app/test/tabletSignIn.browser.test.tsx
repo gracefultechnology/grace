@@ -786,11 +786,13 @@ it("Pilot tablet gates unavailable flows and denies an unrelated account", async
   let leaseVersion = "pilot-lease-1";
   const sessionListeners = new Set<(status: AccountStatus) => void>();
   const requests: TabletEnclaveRequest[] = [];
+  const quotePath = "/api/product/enclave/concierge/grocery/pilot";
   const pilotRoutes = [
     "/api/product/enclave/health",
     "/api/product/enclave/circle",
     "/api/product/enclave/concierge/rides",
     "/api/product/enclave/concierge/grocery",
+    quotePath,
   ];
   const runtime = await renderPilotTablet({
     native: true,
@@ -835,6 +837,20 @@ it("Pilot tablet gates unavailable flows and denies an unrelated account", async
             }),
           });
         }
+        if (req.path === quotePath && req.method === "POST") {
+          if (req.body?.action === "search") {
+            return Promise.resolve({ status: 200, body: JSON.stringify({ stores: [{ id: "store-1", name: "City Market", address: "12 W 42nd St, New York, NY" }] }) });
+          }
+          if (req.body?.action === "menu") {
+            return Promise.resolve({ status: 200, body: JSON.stringify({ items: [{ id: "apple-1", name: "Apple", priceCents: 450 }, { id: "oats-1", name: "Oats", priceCents: 699 }] }) });
+          }
+          if (req.body?.action === "quote") {
+            return Promise.resolve({ status: 200, body: JSON.stringify({ quote: {
+              subtotalCents: 900, taxCents: 80, deliveryFeeCents: 399, serviceFeeCents: 100, tipCents: 0,
+              totalCents: 1479, currency: "usd", expiresAt: "2030-12-31T21:24:00.000Z",
+            } }) });
+          }
+        }
         return Promise.resolve({ status: 404, body: JSON.stringify({ error: "pilot_route_unavailable" }) });
       },
     },
@@ -847,7 +863,31 @@ it("Pilot tablet gates unavailable flows and denies an unrelated account", async
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Delivery\b/ })));
-  await expect.element(page.getByRole("heading", { name: "On your list", exact: true })).toBeVisible();
+  await expect.element(page.getByText(/476 5th Ave, New York, NY 10018/)).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Search", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "View items at City Market" })));
+  await expect.element(page.getByRole("heading", { name: "City Market groceries" })).toBeVisible();
+  await act(() => userEvent.fill(page.getByRole("searchbox", { name: "Find items" }), "app"));
+  expect(page.getByText("Oats", { exact: true }).query()).toBeNull();
+  const addApple = page.getByRole("button", { name: "Add Apple" });
+  await act(() => userEvent.click(addApple));
+  await act(() => userEvent.click(addApple));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Get delivery quote" })));
+  await expect.element(page.getByRole("heading", { name: "Delivery quote" })).toBeVisible();
+  await expect.element(page.getByText("$14.79", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("$0.80", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("$3.99", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("$1.00", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Dec 31, 2030.*4:24\s+PM ET/)).toBeVisible();
+  expect(page.getByRole("button", { name: "Check out", exact: true }).query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Remove Apple" })));
+  expect(page.getByRole("heading", { name: "Delivery quote" }).query()).toBeNull();
+  expect(requests.filter((req) => req.path === quotePath).map((req) => req.body)).toEqual([
+    { action: "search" },
+    { action: "menu", storeId: "store-1" },
+    { action: "quote", storeId: "store-1", items: [{ id: "apple-1", quantity: 2 }] },
+  ]);
+  expect(requests.some((req) => req.path === "/api/product/enclave/concierge/grocery")).toBe(false);
   expect(page.getByRole("radio", { name: "Medicine refills" }).query()).toBeNull();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery", exact: true })));
 

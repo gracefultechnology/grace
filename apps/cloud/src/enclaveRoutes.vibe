@@ -9,7 +9,7 @@ import {
   companionPairingGetRoute, companionPairingInviteRoute, companionPairingPostRoute, companionPushTokenPostRoute,
   companionServicesGetRoute, companionServicesPostRoute, complianceB2bQuestionnaireGetRoute,
   complianceB2bQuestionnairePostRoute,
-  conciergeBillPayGetRoute, conciergeBillPayPostRoute, conciergeGroceryGetRoute, conciergeGroceryPostRoute,
+  conciergeBillPayGetRoute, conciergeBillPayPostRoute, conciergeGroceryGetRoute, conciergeGroceryPilotRoute, conciergeGroceryPostRoute,
   conciergeHomeServicesGetRoute, conciergeHomeServicesPostRoute, conciergeHumanDeskGetRoute, conciergeHumanDeskPostRoute,
   conciergeMedicationsGetRoute, conciergeMedicationsPostRoute, conciergeOperationsGetRoute,
   conciergeOperationsPostRoute, conciergeRidesGetRoute, conciergeRidesPostRoute,
@@ -85,6 +85,7 @@ import {
   handleConciergeOperationsPost,
   handleProviderEventWebhook,
 } from "./enclaveRoutesFulfillment.vibe"
+import { handleConciergeGroceryPilot } from "./enclaveRoutesGroceryPilot.vibe"
 import {
   handleConciergeBillPayGet,
   handleConciergeBillPayPost,
@@ -151,6 +152,7 @@ export const enclaveMutationRoutes = [
   bindEnclaveMutation(carrierVoiceWebhookRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(conciergeRidesPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(conciergeGroceryPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeGroceryPilotRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(conciergeMedicationsPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(conciergeBillPayPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(conciergeHomeServicesPostRoute, decodeEvent, sendEnclaveEvent),
@@ -235,6 +237,7 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [conciergeRidesPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeRidesPost(request, env, db, account, deps)],
   [conciergeGroceryGetRoute.instance, ({ db, account }) => handleConciergeGroceryGet(db, account)],
   [conciergeGroceryPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeGroceryPost(request, env, db, account, deps)],
+  [conciergeGroceryPilotRoute.instance, ({ request, env, db, account, deps }) => handleConciergeGroceryPilot(request, env, db, account, deps.externalFetch)],
   [conciergeMedicationsGetRoute.instance, ({ db, account }) => handleConciergeMedicationsGet(db, account)],
   [conciergeMedicationsPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeMedicationsPost(request, env, db, account, deps)],
   [conciergeBillPayGetRoute.instance, ({ db, account }) => handleConciergeBillPayGet(db, account)],

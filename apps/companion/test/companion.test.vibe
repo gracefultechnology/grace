@@ -1171,7 +1171,7 @@ it.effect(
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
             assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 32)
-            assert.strictEqual(declaredRoutes.size, 62)
+            assert.strictEqual(declaredRoutes.size, 63)
             assert.deepStrictEqual(missingRoutes, [])
           })
         }

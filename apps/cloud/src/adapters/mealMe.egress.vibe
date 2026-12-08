@@ -1,0 +1,162 @@
+// spec/cloud/providerAdapters.md, "Story: Preview a synthetic NYC grocery basket through MealMe"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"
+import {
+  Schemas,
+  declassifyMealMeApiKeyPresent,
+  declassifyToMealMeBearerHeader,
+  mealMePilotMenuLimit,
+  mealMePilotSearchLimit,
+  mealMePilotTarget,
+  type SecretMealMeApiKey,
+} from "../../gen/cloud__providerAdapters.effect.vibe"
+import { callVendorAndMap, type AdapterResult } from "./http.ts"
+import { MealMePilotIdSchema, type MealMePilotRequest, type ProviderAdapterEnv } from "./schemas.ts"
+
+const MEALME_ORIGIN = "https://api.mealme.ai"
+const MEALME_TIMEOUT_MS = 30_000
+const MEALME_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+const MEALME_PILOT_ACTION = { search: "Search", menu: "Menu", quote: "Quote" } as const
+const PILOT_ADDRESS = { line1: "476 5th Ave", city: "New York", state: "NY", postalCode: "10018" }
+const PILOT_RECIPIENT = { name: "Grace Pilot Test", phone: "+12125550100", email: "grace-pilot@example.com" }
+
+const ProviderLabel = Schema.NonEmptyString.check(Schema.isMaxLength(320), Schema.isPattern(/\S/))
+const ProviderCents = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
+)
+const StoreSchema = Schema.Struct({ id: MealMePilotIdSchema, name: ProviderLabel, address: ProviderLabel })
+const MenuItemSchema = Schema.Struct({
+  id: MealMePilotIdSchema,
+  name: ProviderLabel.check(Schema.isMaxLength(100)),
+  priceCents: ProviderCents,
+  available: Schema.optionalKey(Schema.Boolean),
+  groups: Schema.optionalKey(Schema.Array(Schema.Struct({ min: ProviderCents }))),
+})
+const QuoteSchema = Schema.Struct({
+  subtotalCents: ProviderCents,
+  taxCents: ProviderCents,
+  deliveryFeeCents: ProviderCents,
+  serviceFeeCents: ProviderCents,
+  tipCents: ProviderCents,
+  totalCents: ProviderCents,
+  currency: Schema.Literal("usd"),
+  expiresAt: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/)),
+})
+
+const decodeStore = Schema.decodeUnknownOption(StoreSchema)
+const decodeMenuItem = Schema.decodeUnknownOption(MenuItemSchema)
+const decodeSearchResponse = Schema.decodeUnknownOption(
+  Schema.Struct({ data: Schema.Struct({ restaurants: Schema.Array(Schema.Unknown) }) }),
+)
+const decodeMenuResponse = Schema.decodeUnknownOption(
+  Schema.Struct({ data: Schema.Struct({ items: Schema.Array(Schema.Unknown) }) }),
+)
+const decodeQuoteResponse = Schema.decodeUnknownOption(
+  Schema.Struct({ data: Schema.Struct({
+    expired: Schema.optionalKey(Schema.Boolean),
+    orderId: Schema.optionalKey(Schema.Null),
+    quote: QuoteSchema,
+  }) }),
+)
+
+type MenuItem = Pick<typeof MenuItemSchema.Type, "id" | "name" | "priceCents">
+
+type MealMePilotResponse =
+  | { readonly stores: readonly (typeof StoreSchema.Type)[] }
+  | { readonly items: readonly MenuItem[] }
+  | { readonly quote: typeof QuoteSchema.Type }
+
+function sealMealMeKey(env: ProviderAdapterEnv): SecretMealMeApiKey | undefined {
+  const raw = env.MEALME_API_KEY?.trim() ?? ""
+  const key = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretMealMeApiKey)(raw))
+  return key !== undefined && declassifyMealMeApiKeyPresent(key) ? key : undefined
+}
+
+function normalizeMealMeResponse(
+  body: unknown,
+  action: MealMePilotRequest["action"],
+  nowMs: number,
+): MealMePilotResponse | undefined {
+  if (action === "search") {
+    const decoded = Option.getOrUndefined(decodeSearchResponse(body))
+    if (decoded === undefined) return undefined
+    const stores = decoded.data.restaurants.slice(0, mealMePilotSearchLimit).flatMap((row) => {
+      const store = Option.getOrUndefined(decodeStore(row))
+      return store === undefined ? [] : [store]
+    })
+    return { stores }
+  }
+  if (action === "menu") {
+    const decoded = Option.getOrUndefined(decodeMenuResponse(body))
+    if (decoded === undefined) return undefined
+    const items: MenuItem[] = []
+    for (const row of decoded.data.items) {
+      const item = Option.getOrUndefined(decodeMenuItem(row))
+      if (item === undefined || item.available === false || item.priceCents === 0 || item.groups?.some(({ min }) => min > 0)) continue
+      items.push({ id: item.id, name: item.name, priceCents: item.priceCents })
+      if (items.length === mealMePilotMenuLimit) break
+    }
+    return { items }
+  }
+  const decoded = Option.getOrUndefined(decodeQuoteResponse(body))
+  if (decoded === undefined || decoded.data.expired === true) return undefined
+  const { quote } = decoded.data
+  return Date.parse(quote.expiresAt) > nowMs ? { quote } : undefined
+}
+
+export async function requestMealMePilot(input: {
+  readonly env: ProviderAdapterEnv
+  readonly request: MealMePilotRequest
+  readonly nowMs: number
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<MealMePilotResponse>> {
+  const apiKey = sealMealMeKey(input.env)
+  if (apiKey === undefined) {
+    return { ok: false, status: 503, error: "mealme_unconfigured", retryable: false }
+  }
+  const { request } = input
+  const target = mealMePilotTarget(MEALME_PILOT_ACTION[request.action])
+  const path = request.action === "menu" ? target.path.replace("{restaurantId}", request.storeId) : target.path
+  const url = new URL(path, MEALME_ORIGIN)
+  if (request.action === "search") {
+    const { line1, city, state, postalCode } = PILOT_ADDRESS
+    url.searchParams.set("address", `${line1}, ${city}, ${state} ${postalCode}`)
+    url.searchParams.set("query", "groceries")
+    url.searchParams.set("fulfillment", "delivery")
+    url.searchParams.set("limit", String(mealMePilotSearchLimit))
+  } else if (request.action === "menu") {
+    url.searchParams.set("latitude", "40.753")
+    url.searchParams.set("longitude", "-73.98178")
+    url.searchParams.set("zipCode", PILOT_ADDRESS.postalCode)
+    url.searchParams.set("fulfillment", "delivery")
+  }
+  const payload = request.action === "quote" ? {
+    externalCustomerId: "grace-nyc-grocery-pilot",
+    restaurantId: request.storeId,
+    fulfillmentType: "delivery",
+    recipient: PILOT_RECIPIENT,
+    deliveryAddress: PILOT_ADDRESS,
+    tipCents: 0,
+    items: request.items.map(({ id, quantity }) => ({ id, quantity })),
+  } : undefined
+  const result = await callVendorAndMap({
+    url,
+    method: target.method,
+    headers: {
+      authorization: `Bearer ${declassifyToMealMeBearerHeader(apiKey)}`,
+      accept: "application/json",
+      ...(payload === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    timeoutMs: MEALME_TIMEOUT_MS,
+    maxResponseBytes: MEALME_MAX_RESPONSE_BYTES,
+    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    invalidError: "mealme_invalid_response",
+    mapBody: (body) => normalizeMealMeResponse(body, request.action, input.nowMs),
+  })
+  if (result.ok || (result.status === 502 && result.error === "mealme_invalid_response")) return result
+  if (result.status === 504) return { ...result, error: "mealme_timeout" }
+  if (result.retryable || result.status === 401 || result.status === 403) {
+    return { ok: false, status: 502, error: "mealme_unavailable", retryable: true }
+  }
+  return { ...result, error: "mealme_request_rejected" }
+}

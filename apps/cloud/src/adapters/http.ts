@@ -1,4 +1,4 @@
-// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Preview a synthetic NYC grocery basket through MealMe"
 import { createHash, randomUUID } from "node:crypto"
 import { Option, Schema } from "effect"
 import { isAllowedProviderUrl } from "@repo/concierge"
@@ -58,20 +58,20 @@ export type BoundedRawBodyResult =
 
 /** @throws {never} */
 export async function readBoundedRawBody(
-  request: Request,
+  message: Request | Response,
   maxBytes = MAX_ADAPTER_BODY_BYTES,
 ): Promise<BoundedRawBodyResult> {
-  const lenHeader = request.headers.get("content-length")?.trim()
+  const lenHeader = message.headers.get("content-length")?.trim()
   if (lenHeader !== undefined && /^\d+$/.test(lenHeader) && Number(lenHeader) > maxBytes) {
     return { kind: "too_large" }
   }
-  if (request.body === null) {
+  if (message.body === null) {
     return { kind: "ok", bytes: new Uint8Array(), text: "" }
   }
   const parts: Uint8Array[] = []
   let byteCount = 0
   try {
-    for await (const chunk of request.body as AsyncIterable<Uint8Array>) {
+    for await (const chunk of message.body as AsyncIterable<Uint8Array>) {
       byteCount += chunk.byteLength
       if (byteCount > maxBytes) {
         return { kind: "too_large" }
@@ -156,6 +156,7 @@ async function executeVendorHttp(input: {
   readonly headers: Readonly<Record<string, string>>
   readonly body?: string
   readonly timeoutMs: number
+  readonly maxResponseBytes?: number
   readonly fetchImpl?: typeof fetch
 }): Promise<UpstreamCallResult> {
   const doFetch = input.fetchImpl ?? globalThis.fetch
@@ -178,7 +179,11 @@ async function executeVendorHttp(input: {
   let parsedBody: unknown = null
   if (response.status !== 204) {
     try {
-      const text = await response.text()
+      const raw = input.maxResponseBytes === undefined ? undefined : await readBoundedRawBody(response, input.maxResponseBytes)
+      if (raw !== undefined && raw.kind !== "ok") {
+        return { kind: "uncertain", status: 502, error: "upstream_unreadable_response" }
+      }
+      const text = raw?.text ?? await response.text()
       if (text.trim().length > 0) {
         try {
           parsedBody = JSON.parse(text) as unknown
@@ -231,6 +236,7 @@ export async function callVendorAndMap<T>(input: {
   readonly headers: Readonly<Record<string, string>>
   readonly body?: string
   readonly timeoutMs: number
+  readonly maxResponseBytes?: number
   readonly fetchImpl?: typeof fetch
   readonly invalidError: string
   readonly mapBody: (body: unknown) => T | undefined
