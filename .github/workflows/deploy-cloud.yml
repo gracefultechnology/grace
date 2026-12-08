@@ -1,4 +1,4 @@
-name: Verify Grace staging Google binding
+name: Bind Grace staging YouTube key
 
 on:
   workflow_dispatch:
@@ -19,18 +19,19 @@ permissions:
 jobs:
   verify-binding:
     if: inputs.stage == 'staging'
-    environment: turbo-cache-read
+    environment: grace-staging-youtube
     runs-on: ubuntu-24.04
     steps:
-      - name: Keep or provision the staging Google token key
+      - name: Verify or import the staging YouTube API key
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: |
           python3 - <<'PY'
           import json
           import os
-          import secrets
+          import re
           import urllib.error
           import urllib.request
 
@@ -40,7 +41,7 @@ jobs:
               raise SystemExit('Grace staging Cloudflare authorization is missing')
 
           worker = 'grace-cloud-staging'
-          name = 'GOOGLE_CONNECT_TOKEN_KEY'
+          name = 'YOUTUBE_API_KEY'
           url = f'https://api.cloudflare.com/client/v4/accounts/{account}/workers/scripts/{worker}/secrets'
 
           def request(method, body=None):
@@ -57,12 +58,20 @@ jobs:
               return payload['result']
 
           def configured():
-              return any(item.get('name') == name for item in request('GET'))
+              for item in request('GET'):
+                  if item.get('name') == name:
+                      if item.get('type') != 'secret_text':
+                          raise SystemExit(f'{name} exists with an unexpected binding type')
+                      return True
+              return False
 
           if configured():
               print(f'{worker} already has {name}. Preserved the existing binding.')
           else:
-              request('PUT', {'name': name, 'text': secrets.token_hex(32), 'type': 'secret_text'})
+              key = os.environ['YOUTUBE_API_KEY']
+              if not re.fullmatch(r'AIza[A-Za-z0-9_-]{35}', key):
+                  raise SystemExit('Expected the restricted Google API key')
+              request('PUT', {'name': name, 'text': key, 'type': 'secret_text'})
               if not configured():
                   raise SystemExit('Cloudflare did not report the new secret binding')
               print(f'Created and verified {name} for {worker}.')
