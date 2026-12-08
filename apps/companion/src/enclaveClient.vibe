@@ -309,6 +309,7 @@ export type EnclaveGroceryActionPayload =
       readonly resolution: Exclude<SubstitutionResolution, "SubPending">
     }
   | { readonly action: "reportOrderIssue"; readonly id: string; readonly missingItems: number }
+  | { readonly action: "reconcileUncertainOrder"; readonly id: string; readonly mealmeOrderId?: string }
   | {
       readonly action: "declineGroceryCart" | "cancelGroceryOrder" | "requestCoSign" | "settleProblem"
       readonly id: string
@@ -417,6 +418,7 @@ export service EnclaveClient {
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
   syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
   fetchDeliveryState(): Readonly<Record<string, unknown>>!EnclaveRequestError
+  reconcileDeliveryOrder(id: string, mealmeOrderId?: string): Readonly<Record<string, unknown>>!EnclaveRequestError
   syncDelivery(payload: EnclaveGroceryActionPayload): void!EnclaveRequestError
   fetchGroceryPaymentMethods(): readonly SavedPaymentMethod[]!EnclaveRequestError
   addGroceryPaymentMethod(payload: EnclaveGroceryPaymentMethodCreatePayload): readonly SavedPaymentMethod[]!EnclaveRequestError
@@ -566,6 +568,7 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncMedia: () => reject(ROUTE_PATHS.media),
     syncRide: () => reject(ROUTE_PATHS.rides),
     fetchDeliveryState: () => reject(ROUTE_PATHS.grocery),
+    reconcileDeliveryOrder: () => reject(ROUTE_PATHS.grocery),
     syncDelivery: () => reject(ROUTE_PATHS.grocery),
     fetchGroceryPaymentMethods: () => reject(ROUTE_PATHS.groceryPaymentMethods),
     addGroceryPaymentMethod: () => reject(ROUTE_PATHS.groceryPaymentMethods),
@@ -979,6 +982,16 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const endpoint = ROUTE_PATHS.grocery
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
           return asRecord(try readJson(endpoint, response, "delivery"))
+        },
+        effect reconcileDeliveryOrder(id: string, mealmeOrderId?: string) {
+          const endpoint = ROUTE_PATHS.grocery
+          const payload: EnclaveGroceryActionPayload = {
+            action: "reconcileUncertainOrder",
+            id,
+            ...(mealmeOrderId !== undefined && mealmeOrderId !== "" ? { mealmeOrderId } : {}),
+          }
+          const response = try postJson(endpoint, payload)
+          return asRecord(try readJson(endpoint, response, "delivery reconcile"))
         },
         effect syncDelivery(payload: EnclaveGroceryActionPayload) {
           try postJson(ROUTE_PATHS.grocery, payload)

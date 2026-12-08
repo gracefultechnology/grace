@@ -1,29 +1,21 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
-import { Effect, ManagedRuntime } from "effect";
+import { Effect } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
-import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
+import {
+  addSampleGroceryCartAndReview,
+  mountOnline,
+  openHomeApp,
+  placeQuotedGroceryOrder,
+} from "./careBrowserHelpers.ts";
+import { seededCareBoundary } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
-import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
+import { actOnScreen, signInToGrace } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
-
-async function mountOnline(options?: Parameters<typeof application>[2]) {
-  const runtime = ManagedRuntime.make(application(undefined, undefined, options));
-  await mount(runtime);
-  await setTabletOnline(runtime, true);
-  return runtime;
-}
-
-async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: string) {
-  await act(() => userEvent.click(page.getByRole("button", { name: `Page ${pageNumber}`, exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: cardPattern })));
-  await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
-}
 
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
 it("Video calling uses real media elements without Answer preview, sends Bearer auth to enclave, and updates People who help", async () => {
@@ -236,16 +228,10 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides" })));
 
   await openHomeApp(5, /^Delivery\b/, "Delivery");
-  await expect.element(page.getByRole("button", { name: "Add 2% Reduced Fat Milk" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Reduced Fat Milk" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add Oven-Roasted Turkey Breast" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add Artisan Sourdough Bread" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /Review & quote/ })));
+  await addSampleGroceryCartAndReview();
   await expect.element(page.getByRole("button", { name: /^Place order · \$/ })).toBeVisible();
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery/quote" && r.method === "POST")).toBe(true);
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Place order · \$/ })));
-  await expect.element(page.getByText("Your orders")).toBeVisible();
-  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitMealMeOrder"'))).toBe(true);
+  await placeQuotedGroceryOrder(enclave);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
 
   await openHomeApp(5, /^Services\b/, "Services");

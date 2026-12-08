@@ -44,7 +44,7 @@ import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
 import { groceryDomainHandlers } from "./groceryHandlers.vibe"
 import type { GroceryWorkspace } from "./groceryTypes.ts"
-import { primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
+import { primaryHelperNameOf, type RideBookingDraft, type RunCareEffect, type RunCareOutcome } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 import { maxReminderSnoozes, type NewReminderInput, type TabletReminder } from "./reminders.ts"
 
@@ -545,11 +545,12 @@ export function conciergeHandlers(
   enclave: EnclaveSyncClient,
   dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
+  runOutcome: RunCareOutcome,
   recordSyncDegraded?: (area: string | null) => void!!,
 ) {
   return {
     ...rideHandlers({ rides, rideDraftRef, enclave, dispatchContext, run, recordSyncDegraded }),
-    ...groceryDomainHandlers({ grocery, groceryUiRef, enclave, run, recordSyncDegraded }),
+    ...groceryDomainHandlers({ grocery, groceryUiRef, enclave, run, runOutcome, recordSyncDegraded }),
     ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run),
   }
 }

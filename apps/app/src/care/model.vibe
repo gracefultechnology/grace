@@ -56,8 +56,23 @@ export type CarePlatformSnapshot = {
   readonly syncError: string | null
 }
 
+export type GrocerySubmitOutcome = {
+  readonly ok: boolean
+  readonly drifted: boolean
+  readonly outcome: "placed" | "uncertain" | "drifted" | "failed"
+}
+
+export type GrocerySubmitResult = GrocerySubmitOutcome & {
+  readonly snapshot: CarePlatformSnapshot
+}
+
 export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!
 export type RunCareEffect = (action: () => void!unknown, refusalNotice?: string) => CarePlatformSnapshot!!
+export type RunCareOutcome = <A extends Record<string, unknown>>(
+  action: () => { readonly result: A; readonly notice?: string | null }!unknown,
+  fallback: A,
+  refusalNotice?: string,
+) => (A & { readonly snapshot: CarePlatformSnapshot })!!
 
 export function primaryHelperNameOf(circle: CareCircle): string {
   const primaryId = circle.knownIds.find(

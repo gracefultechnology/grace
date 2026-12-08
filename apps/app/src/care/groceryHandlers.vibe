@@ -10,7 +10,7 @@ import {
   type SubstitutionPolicy,
   quoteTotalCents,
 } from "@repo/concierge"
-import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
+import { EnclaveRequestError, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import {
   type DropoffPreference,
   type GroceryBusyWindow,
@@ -19,6 +19,8 @@ import {
   type GroceryCatalogProduct,
   type GroceryLiveQuote,
   type GroceryWorkspace,
+  type ObserveGroceryStageInput,
+  type RecommendGroceryStoresInput,
   type TipPreset,
   applyCartDiff,
   cartItemCount,
@@ -34,7 +36,7 @@ import {
   parseStoreSummaries,
   productToCartItem,
 } from "./groceryTypes.ts"
-import type { RunCareEffect } from "./model.vibe"
+import type { GrocerySubmitOutcome, RunCareEffect, RunCareOutcome } from "./model.vibe"
 import { numberField as readNumber, stringField as readString } from "./providers.vibe"
 
 type GroceryHandlerDeps = {
@@ -42,6 +44,7 @@ type GroceryHandlerDeps = {
   readonly groceryUiRef: Ref.Ref<GroceryWorkspace>
   readonly enclave: EnclaveSyncClient
   readonly run: RunCareEffect
+  readonly runOutcome: RunCareOutcome
   readonly recordSyncDegraded?: (area: string | null) => void!!
 }
 
@@ -142,10 +145,11 @@ effect function loadInventoryForStore(
   pickup: boolean,
 ) {
   if (!enclave.configured || storeId === "") return
+  const cleanMenuId = menuId.trim()
   const invRes = enclave.postGrocerySearch({
     op: "inventory",
     storeId,
-    menuId,
+    ...(cleanMenuId !== "" ? { menuId: cleanMenuId } : {}),
     pickup,
     includeQuote: true,
   }) catch () => undefined
@@ -162,6 +166,27 @@ effect function loadInventoryForStore(
   })
 }
 
+function extractCloudOrder(payload: Record<string, unknown> | undefined, id: string): Record<string, unknown> | undefined {
+  if (!payload) return undefined
+  const stateObj = isObject(payload.state) ? payload.state : undefined
+  if (stateObj !== undefined && Array.isArray(stateObj.orders)) {
+    for (const entry of stateObj.orders) {
+      if (isObject(entry) && entry.id === id) return entry
+    }
+  }
+  return isObject(payload.order) ? payload.order : undefined
+}
+
+function extractCloudSubstitutions(payload: Record<string, unknown>, orderObj: Record<string, unknown>, id: string): readonly Record<string, unknown>[] {
+  const stateObj = isObject(payload.state) ? payload.state : undefined
+  const rawList = Array.isArray(stateObj?.substitutions)
+    ? stateObj.substitutions
+    : Array.isArray(orderObj.pendingSubstitutions)
+      ? orderObj.pendingSubstitutions
+      : []
+  return rawList.filter((item): item is Record<string, unknown> => isObject(item) && (item.orderId === undefined || item.orderId === id))
+}
+
 effect function applyEnclaveOrderSync(
   grocery: GroceryService.Shape,
   groceryUiRef: Ref.Ref<GroceryWorkspace>,
@@ -169,15 +194,21 @@ effect function applyEnclaveOrderSync(
   response: EnclavePayload | undefined,
 ) {
   if (!response) return
-  const orderObj = isObject(response.order) ? response.order : response
-  const receiptRef = readString(orderObj, "receiptRef") ?? readString(orderObj, "orderRef")
-  const mealmeOrderId = readString(orderObj, "mealmeOrderId") ?? ""
-  const trackingUrl = readString(orderObj, "trackingUrl") ?? ""
-  const windowEnd = readNumber(orderObj, "windowEnd") ?? 180
+  const orderObj = extractCloudOrder(response, id) ?? response
+  const mealmeObj = isObject(response.mealmeOrder) ? response.mealmeOrder : undefined
+  const receiptRef = readString(orderObj, "receiptRef") ?? readString(orderObj, "orderRef") ?? readString(response, "receiptRef")
+  const mealmeOrderId = readString(orderObj, "mealmeOrderId") ?? readString(response, "mealmeOrderId") ?? ""
+  const trackingUrl = readString(orderObj, "trackingUrl") ?? readString(response, "trackingUrl") ?? ""
+  const windowEnd = readNumber(orderObj, "windowEnd") ?? readNumber(orderObj, "windowEndMin") ?? readNumber(response, "windowEnd") ?? 180
   const phase = readString(orderObj, "phase") ?? readString(response, "phase")
-  const courierEtaMin = readNumber(orderObj, "courierEtaMin") ?? 25
-  const courierName = readString(orderObj, "courierName")
-  const courierVehicle = readString(orderObj, "courierVehicle")
+  const resolution = readString(response, "resolution")
+  const courierEtaMin = readNumber(orderObj, "courierEtaMin") ?? readNumber(response, "courierEtaMin") ?? 25
+  const courierName = readString(orderObj, "courierName") ?? readString(mealmeObj, "courier_name")
+  const courierVehicle = readString(orderObj, "courierVehicle") ?? readString(mealmeObj, "courier_vehicle")
+  const finalTotalCents = readNumber(orderObj, "finalTotalCents") ?? 0
+  const refundedCents = readNumber(orderObj, "refundedCents") ?? 0
+  const missingItems = readNumber(orderObj, "missingItems") ?? 0
+  const problem = readString(orderObj, "problem")
   if (courierName !== undefined || courierVehicle !== undefined) {
     const ws = try Ref.get(groceryUiRef)
     const prevMeta = ws.orderMetaById[id]
@@ -195,23 +226,54 @@ effect function applyEnclaveOrderSync(
       })
     }
   }
-  if (receiptRef !== undefined) {
-    grocery.confirmGroceryOrder(id, receiptRef, windowEnd, mealmeOrderId, trackingUrl) catch () => undefined
+  if (resolution === "cancelled" || phase === "Cancelled") {
+    grocery.observeOrderCancelled(id) catch () => undefined
+    return
+  }
+  if (resolution === "failed" || phase === "Failed") {
+    grocery.failGrocerySubmission(id, problem === "PaymentDeclined" ? "PaymentDeclined" : "StoreRejected") catch () => undefined
+    return
+  }
+  const currentState = try grocery.state()
+  const localOrder = currentState.orders.find((o) => o.id === id)
+  if (receiptRef !== undefined && receiptRef !== "") {
+    const safeWindowEnd = windowEnd > currentState.clock ? windowEnd : currentState.clock + 60
+    const resolvedMealMeId = mealmeOrderId || localOrder?.mealmeOrderId || `mm-${id}`
+    grocery.confirmGroceryOrder(id, receiptRef, safeWindowEnd, resolvedMealMeId, trackingUrl) catch () => undefined
   }
   if (phase === "StoreAccepted") {
     grocery.observeStoreAccepted(id, courierEtaMin) catch () => undefined
   } else if (phase === "Shopping") {
     grocery.observeShopping(id, courierEtaMin) catch () => undefined
+  } else if (phase === "SubstitutionPending") {
+    grocery.observeShopping(id, courierEtaMin) catch () => undefined
   } else if (phase === "OnTheWay") {
     grocery.observeOnTheWay(id, courierEtaMin, trackingUrl) catch () => undefined
-  } else if (phase === "Delivered") {
-    const finalTotal = readNumber(orderObj, "finalTotalCents") ?? 0
-    const missing = readNumber(orderObj, "missingItems") ?? 0
-    grocery.observeDelivered(id, missing, finalTotal) catch () => undefined
-  } else if (phase === "Cancelled") {
-    grocery.observeOrderCancelled(id) catch () => undefined
-  } else if (phase === "Failed") {
-    grocery.failGrocerySubmission(id, "StoreRejected") catch () => undefined
+  } else if (phase === "Delivered" || phase === "Settled") {
+    grocery.observeDelivered(id, missingItems, finalTotalCents) catch () => undefined
+  }
+  const subs = extractCloudSubstitutions(response, orderObj, id)
+  for (const sub of subs) {
+    const status = readString(sub, "status")
+    if (status !== undefined && status !== "SubPending") continue
+    const subId = readString(sub, "subId")
+    const originalItem = readString(sub, "originalItem")
+    const replacementItem = readString(sub, "replacementItem")
+    if (subId && originalItem && replacementItem) {
+      const priceDeltaCents = readNumber(sub, "priceDeltaCents") ?? 0
+      const expiresAt = readNumber(sub, "expiresAt") ?? currentState.clock + 60
+      grocery.recordSubstitutionRequest({
+        orderId: id,
+        subId,
+        originalItem,
+        replacementItem,
+        priceDeltaCents,
+        expiresAt: expiresAt > currentState.clock ? expiresAt : currentState.clock + 60,
+      }) catch () => undefined
+    }
+  }
+  if (refundedCents > 0) {
+    grocery.recordOrderRefund(id, refundedCents) catch () => undefined
   }
 }
 
@@ -323,15 +385,7 @@ function groceryDiscoveryHandlers({ groceryUiRef, enclave, run }: GroceryHandler
       try Ref.set(groceryUiRef, { ...ws, favoriteStoreIds: nextFavs })
     }),
 
-    recommendGroceryStores: (req: {
-      readonly items: Readonly<Record<string, number>>
-      readonly requestedStoreName?: string
-      readonly storeType?: "grocery" | "restaurant"
-      readonly pickup?: boolean
-      readonly priority?: StorePriority
-      readonly dietaryTags?: readonly string[]
-      readonly autoSelect?: boolean
-    }) => run(effect () => {
+    recommendGroceryStores: (req: RecommendGroceryStoresInput) => run(effect () => {
       const ws = try Ref.get(groceryUiRef)
       const priority: StorePriority = req.priority ?? "BestOverall"
       if (!enclave.configured) return
@@ -676,7 +730,59 @@ function groceryCartAndPlanHandlers({ grocery, groceryUiRef, enclave, run }: Gro
   }
 }
 
-function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSyncDegraded }: GroceryHandlerDeps) {
+effect function handleSubmissionFailureOrDrift(
+  grocery: GroceryService.Shape,
+  groceryUiRef: Ref.Ref<GroceryWorkspace>,
+  ws: GroceryWorkspace,
+  order: DeliveryOrder,
+  clock: number,
+  payload: Record<string, unknown> | undefined,
+  status: number,
+): { readonly result: GrocerySubmitOutcome; readonly notice: string }!! {
+  const errCode = readString(payload, "error")
+  const isDrift =
+    (status === 409 && (errCode === "QuoteDrifted" || payload?.quoteDrifted === true || payload?.refreshedQuote !== undefined)) ||
+    errCode === "QuoteDrifted" ||
+    payload?.quoteDrifted === true
+  const problem = status === 402 || readString(payload, "problem") === "PaymentDeclined"
+    ? ("PaymentDeclined" as const)
+    : ("StoreRejected" as const)
+  grocery.failGrocerySubmission(order.id, isDrift ? "StoreRejected" : problem) catch () => undefined
+  if (isDrift) {
+    const cloudOrder = extractCloudOrder(payload, order.id)
+    const cloudRev = readNumber(payload, "rev") ?? readNumber(cloudOrder, "revision")
+    const quoteSource = payload?.refreshedQuote ?? payload?.quote ?? payload
+    const refreshed = parseLiveQuote(quoteSource, order.storeId, ws.selectedStoreName, {
+      orderId: order.id,
+      mealmeOrderId: readString(payload, "mealmeOrderId") ?? ws.activeQuote?.mealmeOrderId ?? order.mealmeOrderId,
+      quoteHash: readString(payload, "quoteHash") ?? readString(cloudOrder, "quoteHash") ?? `qh-drifted-${order.id}-${String(clock)}`,
+      quoteExpiresAt: readNumber(payload, "quoteExpiresAt") ?? clock + 15,
+      ...(cloudRev !== undefined ? { rev: cloudRev } : {}),
+    })
+    const previousTotalCents = readNumber(payload, "previousTotalCents") ?? order.totalCents
+    const nextQuote = refreshed !== null
+      ? { ...refreshed, quoteDrifted: true, previousTotalCents }
+      : ws.activeQuote !== null
+        ? { ...ws.activeQuote, quoteDrifted: true, previousTotalCents, ...(cloudRev !== undefined ? { rev: cloudRev } : {}) }
+        : null
+    if (nextQuote !== null) {
+      try Ref.set(groceryUiRef, { ...ws, activeQuote: nextQuote })
+    }
+    return {
+      result: { ok: false, drifted: true, outcome: "drifted" },
+      notice: "Prices changed since your last quote — please review the updated total and tap again.",
+    }
+  }
+  const notice = problem === "PaymentDeclined"
+    ? "Your payment method was declined. Please choose another card or ask your family."
+    : "The store couldn’t accept that order right now. Please review your cart and try again."
+  return {
+    result: { ok: false, drifted: false, outcome: "failed" },
+    notice,
+  }
+}
+
+function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, runOutcome, recordSyncDegraded }: GroceryHandlerDeps) {
   return {
     fetchGroceryQuote: () => run(effect () => {
       const ws = try Ref.get(groceryUiRef)
@@ -696,6 +802,7 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
       }
 
       const existing = findEditableOrder(state.orders, ws.activeKind, ws.activeOrderId)
+        ?? (ws.activeOrderId !== null ? state.orders.find((o) => o.id === ws.activeOrderId && o.phase === "Failed") : undefined)
       const orderId = existing?.id ?? `order-${String(state.orders.length + 1)}`
       if (existing === undefined) {
         try grocery.buildReviewableCart({
@@ -713,23 +820,7 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
           clinicalNote: "",
           by: conciergeSentBy("SeniorOwner"),
         })
-        if (enclave.configured) {
-          enclave.postConcierge("grocery", {
-            action: "buildReviewableCart",
-            id: orderId,
-            kind: ws.activeKind,
-            channel,
-            storeId,
-            fulfillmentMode: ws.fulfillmentMode,
-            itemCount: count,
-            totalCents: subtotalEst,
-            totalKnown: false,
-            restricted,
-            deliveryNote,
-            dropoffPreference,
-          }) catch () => undefined
-        }
-      } else {
+      } else if (existing.itemCount !== count || existing.restricted !== restricted || existing.phase === "Failed") {
         try grocery.changeCart({
           id: orderId,
           itemCount: count,
@@ -737,15 +828,6 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
           restricted,
           by: conciergeSentBy("SeniorOwner"),
         })
-        if (enclave.configured) {
-          enclave.postConcierge("grocery", {
-            action: "changeCart",
-            id: orderId,
-            itemCount: count,
-            totalCents: subtotalEst,
-            restricted,
-          }) catch () => undefined
-        }
       }
 
       const selectedSlot = ws.scheduledSlots.find((s) => s.scheduledId === ws.scheduledSlotId)
@@ -754,6 +836,7 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
         : computeTipCentsForPreset(subtotalEst, ws.tipPreset, ws.tipCents)
 
       let liveQuote: GroceryLiveQuote | null = null
+      let cloudRev: number | undefined
       if (enclave.configured) {
         const quoteRes = try enclave.postGroceryQuote({
           orderId,
@@ -784,7 +867,12 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
           dropoffNotes: deliveryNote,
           ...(ws.selectedPaymentMethodId !== "" ? { paymentMethodId: ws.selectedPaymentMethodId } : {}),
         })
-        liveQuote = parseLiveQuote(quoteRes, storeId, storeName)
+        const cloudOrder = extractCloudOrder(quoteRes, orderId)
+        cloudRev = readNumber(quoteRes, "rev") ?? readNumber(cloudOrder, "revision")
+        liveQuote = parseLiveQuote(quoteRes, storeId, storeName, {
+          orderId,
+          ...(cloudRev !== undefined ? { rev: cloudRev } : {}),
+        })
       }
       const afterDraft = try grocery.state()
       const finalQuote = liveQuote ?? localFallbackQuote(orderId, ws, afterDraft.clock)
@@ -798,7 +886,7 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
         ? (selectedSlot.endTimeSec <= 1440 ? selectedSlot.endTimeSec : windowStartMin + 60)
         : afterDraft.clock + Math.max(finalQuote.deliveryTimeMax, finalQuote.deliveryTimeMin + 15)
 
-      try grocery.quoteGroceryCart({
+      const quoteArgs = {
         id: orderId,
         fulfillmentMode: ws.fulfillmentMode,
         subtotalCents: finalQuote.subtotalCents,
@@ -816,7 +904,19 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
         windowStartMin,
         windowEndMin,
         by: conciergeSentBy("GroceryAgent"),
-      })
+      }
+      try grocery.quoteGroceryCart(quoteArgs)
+      if (cloudRev !== undefined) {
+        let attempts = 0
+        while (attempts < 20) {
+          const synced = (try grocery.state()).orders.find((o) => o.id === orderId)
+          if (synced === undefined || synced.revision >= cloudRev) break
+          try grocery.quoteGroceryCart(quoteArgs)
+          attempts += 1
+        }
+      }
+      const syncedOrder = (try grocery.state()).orders.find((o) => o.id === orderId)
+      const authoritativeRev = cloudRev ?? syncedOrder?.revision
 
       const pm = ws.paymentMethods.find((m) => m.id === ws.selectedPaymentMethodId) ?? ws.paymentMethods[0]
       try Ref.set(groceryUiRef, {
@@ -824,7 +924,7 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
         selectedStoreId: storeId,
         selectedStoreName: storeName,
         activeOrderId: orderId,
-        activeQuote: { ...finalQuote, quoteExpiresAt },
+        activeQuote: { ...finalQuote, quoteExpiresAt, ...(authoritativeRev !== undefined ? { rev: authoritativeRev } : {}) },
         ...(finalQuote.scheduledSlots.length > 0 ? { scheduledSlots: finalQuote.scheduledSlots } : {}),
         orderMetaById: {
           ...ws.orderMetaById,
@@ -850,15 +950,21 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
       try Ref.set(groceryUiRef, { ...ws, activeOrderId: null, activeQuote: null, cartItems: [] })
     }, "Couldn’t ask your caregiver to OK that order"),
 
-    submitMealMeOrder: (orderId?: string) => run(effect () => {
+    submitMealMeOrder: (orderId?: string) => runOutcome<GrocerySubmitOutcome>(effect () => {
       const ws = try Ref.get(groceryUiRef)
       const id = orderId ?? ws.activeOrderId ?? ""
-      if (id === "") return
+      if (id === "") return { result: { ok: false, drifted: false, outcome: "failed" }, notice: "No active order to place." }
       const state = try grocery.state()
       const order = state.orders.find((o) => o.id === id)
-      if (order === undefined || order.uncertainLocked) return
+      if (order === undefined || order.uncertainLocked) {
+        return { result: { ok: false, drifted: false, outcome: "failed" }, notice: "That order can’t be submitted right now." }
+      }
       const expectedQuoteHash = order.quoteHash
-      const idempotencyKey = `idem-${id}-r${String(order.revision)}-${expectedQuoteHash.slice(0, 12)}`
+      const authoritativeRev = ws.activeQuote?.orderId === id && ws.activeQuote.rev !== undefined
+        ? ws.activeQuote.rev
+        : order.revision
+      const idempotencyKey = `idem-${id}-r${String(authoritativeRev)}-${expectedQuoteHash.slice(0, 12)}`
+      const activeMealMeOrderId = ws.activeQuote?.mealmeOrderId || order.mealmeOrderId
       try grocery.submitMealMeOrder({
         id,
         expectedRevision: order.revision,
@@ -867,50 +973,55 @@ function groceryCheckoutHandlers({ grocery, groceryUiRef, enclave, run, recordSy
         by: conciergeSentBy("SeniorOwner"),
       })
       if (!enclave.configured) {
-        const mealmeId = ws.activeQuote?.mealmeOrderId || `mm-${id}`
+        const mealmeId = activeMealMeOrderId || `mm-${id}`
         try grocery.confirmGroceryOrder(id, `mm-rcpt-${mealmeId}`, state.clock + 60, mealmeId, "")
         try Ref.set(groceryUiRef, { ...ws, activeOrderId: null, activeQuote: null, cartItems: [] })
-        return
+        return { result: { ok: true, drifted: false, outcome: "placed" }, notice: null }
       }
       const submitResult = (effect {
         const res = try enclave.postConcierge("grocery", {
           action: "submitMealMeOrder",
           id,
-          rev: order.revision,
+          rev: authoritativeRev,
           expectedQuoteHash,
           idempotencyKey,
+          ...(activeMealMeOrderId !== "" ? { mealmeOrderId: activeMealMeOrderId } : {}),
         })
         return { ok: true as const, res }
-      }) catch () => ({ ok: false as const, res: undefined })
-      if (!submitResult.ok || submitResult.res === undefined) {
+      }) catch (err) => ({ ok: false as const, error: err })
+      if (!submitResult.ok) {
+        const err = submitResult.error
+        if (err instanceof EnclaveRequestError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+          const errBody = isObject(err.body) ? err.body : undefined
+          return try handleSubmissionFailureOrDrift(grocery, groceryUiRef, ws, order, state.clock, errBody, err.status)
+        }
         grocery.markOrderUncertain(id) catch () => undefined
         if (recordSyncDegraded !== undefined) try recordSyncDegraded("grocery")
-        return
+        return { result: { ok: true, drifted: false, outcome: "uncertain" }, notice: null }
+      }
+      if (submitResult.res === undefined) {
+        grocery.markOrderUncertain(id) catch () => undefined
+        if (recordSyncDegraded !== undefined) try recordSyncDegraded("grocery")
+        return { result: { ok: true, drifted: false, outcome: "uncertain" }, notice: null }
       }
       const res = submitResult.res
       const outcome = readString(res, "outcome")
       if (outcome === "uncertain") {
         grocery.markOrderUncertain(id) catch () => undefined
-        return
+        return { result: { ok: true, drifted: false, outcome: "uncertain" }, notice: null }
       }
-      if (outcome === "failed" || res.quoteDrifted === true) {
-        const refreshed = parseLiveQuote(res.refreshedQuote ?? res, order.storeId, ws.selectedStoreName)
-        grocery.failGrocerySubmission(id, "StoreRejected") catch () => undefined
-        if (refreshed !== null) {
-          try Ref.set(groceryUiRef, {
-            ...ws,
-            activeQuote: { ...refreshed, quoteDrifted: true, previousTotalCents: order.totalCents },
-          })
-        }
-        return
+      if (outcome === "failed" || res.quoteDrifted === true || readString(res, "error") === "QuoteDrifted") {
+        return try handleSubmissionFailureOrDrift(grocery, groceryUiRef, ws, order, state.clock, res, 200)
       }
-      const receiptRef = readString(res, "receiptRef") ?? readString(res, "orderRef") ?? `mm-rcpt-${id}`
-      const mealmeOrderId = readString(res, "mealmeOrderId") ?? ws.activeQuote?.mealmeOrderId ?? `mm-${id}`
-      const trackingUrl = readString(res, "trackingUrl") ?? ""
-      const windowEnd = readNumber(res, "windowEnd") ?? Math.max(order.windowEndMin, state.clock + 60)
-      try grocery.confirmGroceryOrder(id, receiptRef, windowEnd, mealmeOrderId, trackingUrl)
+      const cloudOrder = extractCloudOrder(res, id)
+      const receiptRef = readString(res, "receiptRef") ?? readString(cloudOrder, "receiptRef") ?? readString(res, "orderRef") ?? `mm-rcpt-${id}`
+      const mealmeOrderId = (readString(res, "mealmeOrderId") ?? readString(cloudOrder, "mealmeOrderId") ?? activeMealMeOrderId) || `mm-${id}`
+      const trackingUrl = readString(res, "trackingUrl") ?? readString(cloudOrder, "trackingUrl") ?? ""
+      const windowEnd = readNumber(res, "windowEnd") ?? readNumber(cloudOrder, "windowEnd") ?? Math.max(order.windowEndMin, state.clock + 60)
+      try grocery.confirmGroceryOrder(id, receiptRef, windowEnd > state.clock ? windowEnd : state.clock + 60, mealmeOrderId, trackingUrl)
       try Ref.set(groceryUiRef, { ...ws, activeOrderId: null, activeQuote: null, cartItems: [] })
-    }, "Couldn’t place that delivery order"),
+      return { result: { ok: true, drifted: false, outcome: "placed" }, notice: null }
+    }, { ok: false, drifted: false, outcome: "failed" }, "Couldn’t place that delivery order"),
   }
 }
 
@@ -973,16 +1084,7 @@ function groceryTrackingHandlers({ grocery, groceryUiRef, enclave, run }: Grocer
       try grocery.confirmGroceryOrder(id, receiptRef, windowEndMin, mealmeOrderId, trackingUrl)
     }, "Couldn’t confirm delivery order"),
 
-    observeGroceryStage: (req: {
-      readonly id: string
-      readonly stage: "StoreAccepted" | "Shopping" | "OnTheWay" | "Delivered"
-      readonly courierEtaMin?: number
-      readonly trackingUrl?: string
-      readonly courierName?: string
-      readonly courierVehicle?: string
-      readonly missingItems?: number
-      readonly finalTotalCents?: number
-    }) => run(effect () => {
+    observeGroceryStage: (req: ObserveGroceryStageInput) => run(effect () => {
       if (req.courierName !== undefined || req.courierVehicle !== undefined) {
         const ws = try Ref.get(groceryUiRef)
         const existing = ws.orderMetaById[req.id] ?? { storeId: ws.selectedStoreId, storeName: ws.selectedStoreName, items: [] }

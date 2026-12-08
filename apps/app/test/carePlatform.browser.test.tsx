@@ -11,6 +11,7 @@ import { sentBy } from "../src/actors.auth.vibe";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { CareAction } from "../src/reply.schema.ts";
 import { careStep, ReplyControls } from "../src/replyControls.vibe";
+import { offerCareReplyControls, sendGraceDraftAndRespond } from "./careBrowserHelpers.ts";
 import type { PrivateViewKind, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteKillTrigger } from "../src/surfacePlugin.ts";
 import type { Runtime } from "../src/useApp.ts";
 import { liveCallWithAnna } from "./liveCall.ts";
@@ -292,29 +293,15 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
         observation: current.device.observationAllowed,
       },
     }, sentBy("Host"));
-    yield* machine.send({ type: "openGrace" }, sentBy("Person"));
-    yield* machine.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"));
-    yield* machine.send({ type: "interact", input: { tag: "EditDraft", text: "Allow drop-in for family 1 and approve screen help" } }, sentBy("Person"));
-    const drafted = yield* machine.get();
-    yield* machine.send({ type: "interact", input: { tag: "SendDraft", revision: drafted.assistant.conversation.draftRevision } }, sentBy("Person"));
-    const thinking = yield* machine.get();
-    yield* machine.send({
-      type: "interact",
-      input: { tag: "Respond", token: thinking.assistant.conversation.generation, text: "Tap a button below.", isQuestion: false, answers: [], audible: false },
-    }, sentBy("Host"));
   })));
 
-  const offerAndGet = (actions: readonly CareAction[]) =>
-    act(() => runtime.runPromise(
-      Effect.gen(function* () {
-        const controls = yield* ReplyControls;
-        const machine = yield* Workspaces;
-        const scene = yield* controls.capture();
-        const response = yield* machine.get();
-        yield* controls.offer(scene, response, actions);
-        return yield* controls.get();
-      }),
-    ));
+  await sendGraceDraftAndRespond(
+    runtime,
+    "Allow drop-in for family 1 and approve screen help",
+    "Tap a button below.",
+  );
+
+  const offerAndGet = (actions: readonly CareAction[]) => offerCareReplyControls(runtime, actions);
 
   const offeredApprove = await offerAndGet([{ kind: "approveRemoteHelp" }]);
   expect(offeredApprove?.labels).toEqual(["Approve screen sharing"]);

@@ -39,7 +39,7 @@ export type CartCheckoutReviewProps = {
   readonly onRequestCoSign: (orderId: string) => void;
 };
 
-const dropoffOptions: readonly DropoffPreference[] = ["LeaveAtDoor", "HandToMe", "RingBell", "CallOnArrival"];
+const dropoffOptions: readonly DropoffPreference[] = ["LeaveAtDoor", "HandToMe", "RingBell", "CallOnArrival", "MeetOutside"];
 const tipPresets: readonly { readonly id: TipPreset; readonly label: string }[] = [
   { id: "0", label: "0%" },
   { id: "10", label: "10%" },
@@ -326,13 +326,7 @@ function QuoteBreakdownPanel({
               <RefreshCw size={20} aria-hidden />
               Refresh quote
             </Button>
-            {quote !== null && !quote.minimumMet ? (
-        <Alert variant="caution">
-          Add {formatMoneyCents(Math.max(0, quote.minimumOrderCents - quote.subtotalCents))} more to meet this store’s {formatMoneyCents(quote.minimumOrderCents)} delivery minimum, or switch to Store pickup.
-        </Alert>
-      ) : null}
-
-      {coSignRequired ? (
+            {coSignRequired ? (
               <Button variant="prominent" size="pill" disabled={!online} onClick={() => onRequestCoSign(quotedOrder.id)}>
                 <ShieldCheck size={22} aria-hidden />
                 Ask {helperName} to OK it

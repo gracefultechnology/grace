@@ -279,8 +279,9 @@ function GroceryShoppingBody({
             }
             onFetchQuote={() => void run((care) => care.fetchGroceryQuote())}
             onPlaceOrder={(orderId) => {
-              void run((care) => care.submitMealMeOrder(orderId));
-              onChangeView("shop");
+              void run((care) => care.submitMealMeOrder(orderId)).then((result) => {
+                if (result.ok) onChangeView("shop");
+              });
             }}
             onRequestCoSign={(orderId) => {
               void run((care) => care.requestGroceryCoSign(orderId));

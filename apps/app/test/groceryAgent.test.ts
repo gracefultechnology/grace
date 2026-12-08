@@ -7,7 +7,13 @@ import { initial as accountsInitial } from "../gen/app__accounts.ts";
 import { initial as mailChoicesInitial } from "../gen/app__mailboxes.ts";
 import { initial as proposalInitial } from "../gen/app__proposal.ts";
 import { initial as workspaceInitial } from "../gen/app__workspace.ts";
-import { initialGroceryWorkspace } from "../src/care/groceryTypes.ts";
+import {
+  formatDropoffPreference,
+  initialGroceryWorkspace,
+  normalizeDropoffPreference,
+  parseDeliveryPreferences,
+  parseLiveQuote,
+} from "../src/care/groceryTypes.ts";
 import type { CarePlatformSnapshot } from "../src/carePlatform.vibe";
 import { render, type Scene } from "../src/context.vibe";
 import { buildDeliveryCard } from "../src/homeCards.ts";
@@ -278,5 +284,82 @@ describe("Grace grocery prompt context and reply schema guardrails", () => {
     expect(parsed.actions[1]?.kind).toBe("updateGroceryCart");
     expect(parsed.actions[2]?.kind).toBe("fetchGroceryQuote");
     expect(parsed.actions[3]?.kind).toBe("placeGroceryOrder");
+  });
+
+  // spec/concierge/groceryAndErrands.md, "Story: Build, diff, quote, and trigger draft carts without ever silently charging"
+  it("preserves MeetOutside drop-off preference and parses both Cloud quote envelopes and snake_case refreshed quotes", () => {
+    expect(normalizeDropoffPreference("MeetOutside")).toBe("MeetOutside");
+    expect(formatDropoffPreference("MeetOutside")).toBe("Meet outside");
+    const prefs = parseDeliveryPreferences({
+      deliveryAddress: "412 Oakridge Ln",
+      dropoffPreference: "MeetOutside",
+      deliveryNote: "Wait by bench",
+      preferredGroceryStoreId: "store-safeway-1",
+      preferredMealStoreId: "store-homestead-1",
+      hasAccessCode: true,
+    });
+    expect(prefs?.dropoffPreference).toBe("MeetOutside");
+
+    const fromCloud = parseLiveQuote(
+      {
+        orderId: "order-7",
+        mealmeOrderId: "mm-ord-7",
+        quoteHash: "qh-7",
+        quoteExpiresAt: 615,
+        state: { orders: [{ id: "order-7", revision: 4 }] },
+        quote: {
+          subtotalCents: 2000,
+          deliveryFeeCents: 399,
+          serviceFeeCents: 150,
+          smallOrderFeeCents: 0,
+          taxCents: 130,
+          tipCents: 200,
+          promoDiscountCents: 0,
+          estWeightBufferCents: 100,
+          totalCents: 2879,
+          preAuthHoldCents: 2979,
+          minimumOrderCents: 1500,
+          minimumMet: true,
+          deliveryTimeMin: 30,
+          deliveryTimeMax: 45,
+          scheduledSlots: [],
+        },
+      },
+      "store-safeway-1",
+      "Safeway",
+    );
+    expect(fromCloud?.rev).toBe(4);
+    expect(fromCloud?.totalCents).toBe(2879);
+
+    const fromSnakeCaseDrift = parseLiveQuote(
+      {
+        store: "Safeway",
+        store_id: "store-safeway-1",
+        quote_id: "qh-drifted-7",
+        tip: 210,
+        total_with_tip: 2996,
+        est_weight_buffer_cents: 250,
+        quote_expires_at: 625,
+        misc_fees: [{ name: "Promo", amount_cents: -100 }],
+        quote: {
+          subtotal: 2200,
+          delivery_fee_cents: 399,
+          service_fee_cents: 150,
+          small_order_fee_cents: 0,
+          sales_tax_cents: 137,
+          delivery_time_min: 35,
+          delivery_time_max: 50,
+          total_without_tips: 2786,
+        },
+      },
+      "store-safeway-1",
+      "Safeway",
+      { orderId: "order-7", rev: 5 },
+    );
+    expect(fromSnakeCaseDrift?.orderId).toBe("order-7");
+    expect(fromSnakeCaseDrift?.quoteHash).toBe("qh-drifted-7");
+    expect(fromSnakeCaseDrift?.totalCents).toBe(2996);
+    expect(fromSnakeCaseDrift?.promoDiscountCents).toBe(100);
+    expect(fromSnakeCaseDrift?.rev).toBe(5);
   });
 });

@@ -92,9 +92,10 @@ export type EnclaveAuditInput = {
   readonly sealBatch?: boolean
 }
 
-error EnclaveRequestError {
+export error EnclaveRequestError {
   readonly path: string
   readonly status: number
+  readonly body?: unknown
 }
 
 export type EnclaveFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
@@ -202,7 +203,8 @@ export function createEnclaveClient(
       const request = body === undefined ? withAuth : HttpClientRequest.bodyJsonUnsafe(withAuth, body)
       const response = try timeout(http.execute(request), "10 seconds")
       if (response.status < 200 || response.status >= 300) {
-        throw new EnclaveRequestError({ path, status: response.status })
+        const errBody: unknown = response.json catch () => undefined
+        throw new EnclaveRequestError({ path, status: response.status, body: errBody })
       }
       const raw: unknown = try response.json
       return try decoder(raw)
