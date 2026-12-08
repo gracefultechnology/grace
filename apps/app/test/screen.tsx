@@ -136,16 +136,9 @@ export function fixtureListener(listeners: Map<string, (value: unknown) => void>
   };
 }
 
-export function wakeBoundary() {
-  const key = "grace/voice-disclosure/wake";
-  const previous = localStorage.getItem(key);
-  localStorage.removeItem(key);
-  onTestFinished(() => {
-    if (previous === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, previous);
-  });
+export function wakeBoundary(granted = false) {
   const listeners = new Map<string, (value: unknown) => void>();
-  let permitted = false;
+  let permitted = granted;
   let generation: number | null = null;
   let chimes = 0;
   const status = () => Promise.resolve({ available: true, permitted });

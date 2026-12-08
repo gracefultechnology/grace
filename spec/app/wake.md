@@ -1,7 +1,8 @@
 # Wake Grace by voice
 
-The Android tablet recognizes “Hey Grace” locally after the person sets it up
-in Voice Settings and grants microphone access. [Preferences](./preferences.md)
+The Android tablet recognizes “Hey Grace” locally. It is on out of the box,
+with no setup step, once the tablet grants microphone access; a managed tablet
+grants it, and Voice Settings asks for it otherwise. [Preferences](./preferences.md)
 owns the durable on/off choice. This module owns one wake interaction and its
 timers. [Workspace](./workspace.md) joins it to the device and conversation.
 
@@ -10,8 +11,8 @@ sleep screen. It stops when Android locks the tablet or Grace leaves the
 foreground. Pre-trigger audio stays in the detector's memory and never goes to
 Grace Cloud. The host suspends the detector during Grace and device playback,
 active conversation capture and private views, checks microphone access and
-binds detections to the current interaction. The setup disclosure explains
-that speech after a wake enters Grace's cloud speech service. Turning the
+binds detections to the current interaction. Speech after a wake enters
+Grace's cloud speech service, as Talk does. Turning the
 setting off stops the detector while preference persistence is pending.
 
 ## Story: Call Grace from any app or while the screen sleeps
@@ -102,8 +103,7 @@ pure def sometimesWakeFinished(w: Wake): bool = w.phase == Dormant and w.generat
 ### Settings and the sleep screen say when wake detection is unavailable
 
 The saved choice turns detection on or off. Settings shows unavailable when
-the tablet has no detector and offers setup or microphone permission when
-needed. The sleep screen offers the wake phrase when the detector is armed.
+the tablet has no detector and offers microphone permission when needed. The sleep screen offers the wake phrase when the detector is armed.
 Otherwise it says to touch the screen.
 
 ```quint

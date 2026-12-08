@@ -239,7 +239,8 @@
       ],
       "capabilities": [
         "inference",
-        "speech"
+        "speech",
+        "billing"
       ],
       "documents": {
         "terms": {
@@ -319,6 +320,18 @@
             "defaultMaxTokens": 2048
           }
         ]
+      },
+      "billing": {
+        "apiUrl": "https://api.stripe.com",
+        "secretKeyEnv": "STRIPE_SECRET_KEY",
+        "webhookSecretEnv": "STRIPE_WEBHOOK_SECRET",
+        "publishableKey": "pk_test_51Ud0OWQpXMuXaXSnHEssSsvzVuLnHtapybYcxaAePhVGUHnN49mlYgyaSwddimhJfUdyCp1ccQVS6ezn42RsgPB100uOb02fWa",
+        "plans": {
+          "plus_monthly": {
+            "priceId": "price_1Ud0bGQpXMuXaXSnJVGq4Q4a",
+            "productId": "prod_VeJDz4NRhINmuH"
+          }
+        }
       },
       "speech": {
         "provider": "cartesia",

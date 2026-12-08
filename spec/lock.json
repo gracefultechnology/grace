@@ -189,7 +189,7 @@
         "7e28c65c3955"
       ],
       "Story: Reach everyday tasks from Home / Settings and rail popovers preserve the surface underneath": [
-        "4314fd28310d",
+        "f6542ddb16e3",
         "f6a0a73efbd2",
         "656dbb880fba"
       ],
@@ -511,7 +511,7 @@
         "b70d423f251b"
       ],
       "Story: Talk with Grace through her cloud voice / Talk and the wake phrase open cloud capture only for the current exchange": [
-        "ff4d2fe105c9",
+        "50a595dd263c",
         "55fbe57d656b",
         "2768c1bb0974"
       ],
@@ -908,7 +908,7 @@
     },
     "spec/app/preferences.md": {
       "@document": [
-        "7cfc37a57a2f"
+        "68948446081a"
       ],
       "## Story: Adjust Grace without losing my choices": [
         "debdf7e8d9c5"
@@ -961,7 +961,7 @@
     },
     "spec/app/wake.md": {
       "@document": [
-        "68e488fb7de7"
+        "7233268f9f65"
       ],
       "## Story: Call Grace from any app or while the screen sleeps": [
         "5c1516f7cfb6"
@@ -976,7 +976,7 @@
         "26ed2490a683"
       ],
       "Story: Call Grace from any app or while the screen sleeps / Settings and the sleep screen say when wake detection is unavailable": [
-        "49a060cf3a6a",
+        "eabb8a043edc",
         "a89aa36c503e",
         "26ed2490a683"
       ],
@@ -1981,15 +1981,15 @@
         "aa88997d7d48",
         "d38860243435"
       ],
-      "Story: See all my email in one place / The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new": [
-        "622e17b79b4b",
-        "8da5137e0ae4",
+      "Story: See all my email in one place / The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new": [
+        "7f7a03d82619",
+        "d055bc4a7ed1",
         "06fde2b61242"
       ],
       "Story: See all my email in one place / A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new": [
         "c58244cb6305",
         "6f0c63cf6ca9",
-        "87a482c8cbfc"
+        "affde915e97c"
       ],
       "Story: See all my email in one place / All inboxes is the union of the shown accounts’ inboxes": [
         "c214f2e6a49f",
@@ -2125,15 +2125,15 @@
         "806c28624dcb",
         "2a51b09f4dfb"
       ],
-      "Story: See every calendar together and know where each appointment lives / Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned": [
-        "04b8db2b4b5b",
-        "6f778b296c42",
+      "Story: See every calendar together and know where each appointment lives / Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned": [
+        "f364cef1c247",
+        "37b299c91f90",
         "229457ca69a9"
       ],
       "Story: See every calendar together and know where each appointment lives / A signed-in tablet’s Home calendar card says what is planned from its Google calendar": [
         "af8e6dd64662",
-        "19dae5b7acc4",
-        "0c5bef8e3b90"
+        "bcbbef078b95",
+        "eb59db889dc2"
       ],
       "Story: See every calendar together and know where each appointment lives / A switched-off account’s appointments and reminders show nowhere, to her or to Grace": [
         "d6ad73a498f5",
@@ -2641,7 +2641,7 @@
         "f93171b6f7b0"
       ],
       "Story: Join the network I choose / Only the current OS result can complete or challenge the join": [
-        "006a558c1fa5",
+        "ca940363ea95",
         "6fc301b069d4",
         "f93171b6f7b0"
       ],
@@ -2676,29 +2676,30 @@
     },
     "spec/app/notices.md": {
       "@document": [
-        "a2cb0331c3a2"
+        "441b16aa356f"
       ],
       "## Story: See one message at a time, in the order things happened": [
         "0b8a668d3722"
       ],
       "Story: See one message at a time, in the order things happened / One toast shows at a time and the others wait their turn in order": [
-        "ef7f436e183a",
-        "5eb4e49e54c8"
+        "f18324467ca9",
+        "99e712dc32a4",
+        "06cdf8c90db3"
       ],
       "Story: See one message at a time, in the order things happened / Each notice has its own number, below the next one to be given": [
         "3b460b45ea0f",
         "181ba8512148",
-        "ec7f6a86254f"
+        "d07b150b65f1"
       ],
-      "Story: See one message at a time, in the order things happened / A toast stays its whole lifetime unless the person closes it or acts": [
-        "de79b9e81453",
-        "ca76ec919c97",
-        "ec7f6a86254f"
+      "Story: See one message at a time, in the order things happened / A toast leaves after 10 seconds, sooner when she closes it or acts, or when the next waits": [
+        "5e848d77ffac",
+        "bb0b1a7cda5d",
+        "d07b150b65f1"
       ],
       "Story: See one message at a time, in the order things happened / A source takes back a notice that no longer applies": [
         "376abe1f83ca",
         "f00e5993b02a",
-        "ec7f6a86254f"
+        "d07b150b65f1"
       ],
       "## Story: Never have a decision covered": [
         "1b3158e10a07"
@@ -2706,38 +2707,43 @@
       "Story: Never have a decision covered / No notice shows over a commitment review or a website's question": [
         "c3e2216efbe3",
         "d02c1f053ced",
-        "60f2d3c3699a"
+        "d07b150b65f1"
       ],
       "## Story: See what needs me, wherever I am": [
-        "5d335ed6391b"
+        "85259a2f8c95"
       ],
-      "Story: See what needs me, wherever I am / One notice says what needs her: a reminder, no internet, a signed-out account, then no email": [
-        "264c5bf4b31e",
-        "0e558ac272a1",
-        "ec7f6a86254f"
+      "Story: See what needs me, wherever I am / One notice says what needs her, a reminder first, and leaves after 10 seconds": [
+        "4467468656a3",
+        "c6e790508c16",
+        "3055b52b5c6f"
       ],
-      "Story: See what needs me, wherever I am / Coming back online is told once, in a toast": [
-        "68d0f3623f11",
-        "780bb20d57aa",
-        "ec7f6a86254f"
+      "Story: See what needs me, wherever I am / The notice that shows is the one that ranks first": [
+        "eb6b806d9e7b",
+        "f75ad563759c",
+        "d07b150b65f1"
+      ],
+      "Story: See what needs me, wherever I am / Coming back online is told once, if nothing else is showing": [
+        "6b35d721f6f4",
+        "2637e92580aa",
+        "d07b150b65f1"
       ],
       "## Story: Hear about a reminder wherever I am": [
-        "8f29c8602e15"
+        "a4d0a5dee8d6"
       ],
       "Story: Hear about a reminder wherever I am / A due reminder is a notice on every screen and an Android notification in the background": [
-        "852ccb698ebe",
-        "a7215bd13563",
-        "ec7f6a86254f"
+        "ef63dc5ee443",
+        "f083311171a3",
+        "d07b150b65f1"
       ],
-      "Story: Hear about a reminder wherever I am / Only the calendar dismisses a reminder, and then it is gone everywhere": [
-        "48dd72378e8b",
-        "16f74112e461",
-        "fd4a018f74b9"
+      "Story: Hear about a reminder wherever I am / A reminder leaves when the calendar says it is no longer due, and comes back when it is due again": [
+        "cc131b198c83",
+        "2d54fa648027",
+        "ce5c0ab397b1"
       ],
       "Story: Hear about a reminder wherever I am / Only reminders reach Android, and a new one only while Grace is in the background": [
         "14839dd188e8",
         "83f1d64648af",
-        "ec7f6a86254f"
+        "d07b150b65f1"
       ],
       "## Story: Hear a notice when I ask": [
         "b43852b1174c"
@@ -2745,7 +2751,7 @@
       "Story: Hear a notice when I ask / Grace reads a notice aloud only when the person asks": [
         "2913222c2b45",
         "ad753512a786",
-        "60f2d3c3699a"
+        "d07b150b65f1"
       ]
     },
     "spec/app/taskKinds.md": {
@@ -3172,7 +3178,7 @@
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "a2903df8d789",
+        "c9c13f446cab",
         "d6980b018e3e"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
@@ -3214,7 +3220,7 @@
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Read-only routes serve health, asset links, callbacks, approval pages, auth metadata, user profile, billing, file scopes, speech WebSockets, Google reads, and provider reads": [
         "e3b0c44298fc",
-        "44e40ff1494f",
+        "c982dc35a895",
         "e5a159acca1d"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Hosted browser mutation routes require a signed-in browser sender": [

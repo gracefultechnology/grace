@@ -47,6 +47,8 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   let heldWorklet: { requested: Latch.Latch; release: Latch.Latch } | undefined;
   const phrases: string[] = [];
   const microphones: AudioContext[] = [];
+  const recordingSince: number[] = [];
+  const capturedAt: number[] = [];
   vi.stubGlobal("AudioContext", class extends AudioContext {
     constructor(options?: AudioContextOptions) {
       const silentOutput = { ...options, sinkId: { type: "none" } };
@@ -67,11 +69,14 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   const audio = vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(async () => {
     const microphone = new AudioContext({ sampleRate: 16_000 });
     microphones.push(microphone);
-    const source = microphone.createOscillator();
+    const source = microphone.createConstantSource();
+    source.offset.setValueAtTime(-1, 0);
+    source.offset.linearRampToValueAtTime(1, 60);
     const input = microphone.createMediaStreamDestination();
     source.connect(input);
     source.start();
     await microphone.resume();
+    recordingSince.push(performance.now() - microphone.currentTime * 1000);
     captures.push(...input.stream.getAudioTracks());
     return input.stream;
   });
@@ -137,6 +142,8 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     send(value: string | ArrayBuffer) {
       if (value instanceof ArrayBuffer) {
         recordedFrames++;
+        const level = new Int16Array(value, 0, 1)[0];
+        if (level !== 0) capturedAt.push((recordingSince.at(-1) ?? 0) + (level / 32768 + 1) * 30_000);
         expect(value.byteLength % 2).toBe(0);
         if (partial) {
           this.receive({ t: "stt", event: { type: "start-of-turn", transcript: "" } });
@@ -224,8 +231,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       const button = (name: string) => page.getByRole("button", { name, exact: true });
       await press(button("Settings"));
       await press(button("Grace’s voice"));
-      await press(button("Set up “Hey Grace”"));
-      await press(button("Continue"));
+      await press(button("Allow microphone"));
       await expect.poll(wake.armed).not.toBeNull();
       await act(() => runtime.runPromise(TestClock.adjust("3 seconds")));
       const hearWake = async () => {
@@ -348,8 +354,21 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
       await expect.element(notice).toBeVisible();
       expect(audio).not.toHaveBeenCalled();
       expect(calls).toEqual([]);
+      // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+      relayReady = Latch.makeUnsafe();
+      const tappedAt = performance.now();
       await press(continueTalk);
+      await expect.poll(() => microphones.at(-1)?.currentTime ?? 0, { timeout: 5000 }).toBeGreaterThan(1);
+      expect(recordedFrames).toBe(0);
+      const readyAt = performance.now();
+      relayReady.openUnsafe();
+      relayReady = undefined;
       await expect.poll(() => sentTurn(requests[0]?.body).said, { timeout: 30000 }).toBe(voiceInput);
+      expect({
+        heardBeforeReady: (capturedAt[0] ?? readyAt) < readyAt - 500,
+        startedAtTap: (capturedAt[0] ?? readyAt) - tappedAt < 500,
+        inOrder: capturedAt.every((at, index) => index === 0 || at >= capturedAt[index - 1]),
+      }).toEqual({ heardBeforeReady: true, startedAtTap: true, inOrder: true });
       await act(async () => {
         await expect.poll(() => recordedFrames).toBeGreaterThan(0);
         await expect.poll(() => workspace().assistant.conversation.messages.map((turn) => turn.text)).toEqual([greeting, voiceInput, voiceOutput]);
@@ -362,7 +381,19 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
         replies.push(JSON.stringify({ text: "Review the plan.", isQuestion: false, answers: [], actions: [{ kind: "proposeReadPlan", steps: ["ReadBrowser"] }] }));
         nextTranscript = "Check the website I have open.";
         partial = "Check the website";
+        capturedAt.splice(0);
+        const framesBeforeWait = recordedFrames;
+        relayReady = Latch.makeUnsafe();
         await press(talkControl);
+        await expect.poll(() => microphones.length).toBe(2);
+        await expect.poll(() => microphones.at(-1)?.currentTime ?? 0, { timeout: 15_000 }).toBeGreaterThan(10);
+        expect(recordedFrames).toBe(framesBeforeWait);
+        const lateReadyAt = performance.now();
+        relayReady.openUnsafe();
+        relayReady = undefined;
+        await expect.poll(() => capturedAt.length).toBeGreaterThan(100);
+        expect(lateReadyAt - capturedAt[0]).toBeGreaterThan(7_000);
+        expect(lateReadyAt - capturedAt[0]).toBeLessThan(8_500);
         await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("Check the website");
         holdTurn = false;
         await expect.poll(() => [workspace().review.request.steps, workspace().assistant.conversation.messages.at(-1)?.text])

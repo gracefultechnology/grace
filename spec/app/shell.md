@@ -122,6 +122,10 @@ separate Close command clears its tabs. No connectivity check gates opening Sett
 Offline Email may show retained mail with an unavailable-refresh notice;
 the prototype's disabled launch is not permission to discard retained content.
 Wi-Fi and Volume popovers close on a second tap, outside tap or Close.
+Whenever there is no email or an account needs her to sign in again
+([Notices](./notices.md) `settingsNeedsYou`), a red dot sits on the rail's
+Settings button and on Settings' Email & calendar row: the need's home,
+which stays after its notice leaves, until she adds an email or signs in.
 
 ```quint
 pure def isNativeSurface(destination: Surface): bool =

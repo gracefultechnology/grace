@@ -60,6 +60,8 @@ export type SettingsAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "
   pageTitle?: string;
   /** The side list's words, by page. */
   labels?: Partial<Record<SettingsPage, string>>;
+  /** Pages whose row carries a red dot because something there needs her, such as Email & calendar with no email or an account to sign in to again. */
+  needsYou?: SettingsPage[];
   /** Grace pointing at a page in the side list (prototype `nav-<page>`). */
   guide?: Guide<SettingsPage>;
   /** The open page: `SettingsTextSize`, `SettingsBrightness`, `SettingsVoice`, `WifiNetworkList` or `WifiJoinForm`, `EmailAccountList`, `EmailAccountPage`, `OtherEmailForm` or `MailServersForm`, `AccountOverview`, `SettingsPrivacy`, `SettingsAbout`. */
@@ -83,6 +85,7 @@ export function SettingsApp({
   title = "Settings",
   pageTitle,
   labels,
+  needsYou = [],
   guide,
   className,
   children,
@@ -103,7 +106,7 @@ export function SettingsApp({
               {guided(
                 guide,
                 item,
-                <SideNavItem icon={icons[item]} selected={item === page} onClick={() => onPageChange?.(item)}
+                <SideNavItem icon={icons[item]} selected={item === page} dot={needsYou.includes(item)} onClick={() => onPageChange?.(item)}
                   className="max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:px-2 max-sm:text-control max-sm:leading-tight">
                   {words[item]}
                 </SideNavItem>,

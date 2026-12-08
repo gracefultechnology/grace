@@ -1045,9 +1045,10 @@ describe("Grace story-driven QA coverage", () => {
     }
     provide application(undefined, undefined, { native: false, vault, backup }) {
       const desk = try Workspace.Machine
+      const view = try PasswordViews.Machine
       const pw = try Passwords
       try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
-      try Effect.sleep("20 millis")
+      if (!(try view.get()).backupReady) try Stream.runHead(Stream.filter(view.changes, (s) => s.backupReady))
       try pw.act({ kind: "Backup" })
       try Effect.try(() => {
         assert.equal(missingOrg.kind, "unavailable")
