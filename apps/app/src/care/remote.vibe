@@ -1,5 +1,6 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import { type CallingService, type KillTrigger, type ScreenKind, type SharePhase, maxKillTeardownMs, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import type { HouseholdFeature } from "../../gen/app__setup.effect.vibe"
 import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
 import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
@@ -167,7 +168,7 @@ export effect function applyRemoteCallingPayload(
 }
 
 export effect function wireWorkspaceAndKillListeners(
-  remote: CallingService.Shape,
+  currentRemote: () => CallingService.Shape!!,
   livekitRef: Ref.Ref<LiveKitConnection | null>,
   gate: Semaphore.Semaphore,
   scope: Scope.Scope,
@@ -176,6 +177,7 @@ export effect function wireWorkspaceAndKillListeners(
   refresh: RefreshCare,
   inbound: Stream.Stream<RemoteHelpRequest>,
   pollIntervalMs: number,
+  canPollCalling: () => boolean!!,
   recordSyncDegraded?: (area: string | null) => void!!,
 ) {
   const workspace = try Workspaces
@@ -184,6 +186,7 @@ export effect function wireWorkspaceAndKillListeners(
     const nextScreen = screenKindOf(state)
     if (nextScreen !== mirroredScreen) {
       mirroredScreen = nextScreen
+      const remote = try currentRemote()
       const updated = remote.send({ type: "showScreen", kind: nextScreen }, sharedSentBy("Tablet")) catch () => undefined
       if (updated !== undefined) {
         try applyRemoteRedaction(privacy, updated.state.videoRedacted)
@@ -194,30 +197,38 @@ export effect function wireWorkspaceAndKillListeners(
     }
   })
   try fork.scoped Stream.runForEach(inbound, (request) => gate.withPermits(1)(effect {
+    const remote = try currentRemote()
     remote.receive({ type: "askScreen", who: request.who }, sharedSentBy("Phone")) catch effect (error) => try logWarning("Remote help request refused", error)
     try refresh(null)
   }))
   if (enclave.configured && pollIntervalMs > 0) {
-    try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => gate.withPermits(1)(effect {
+    try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => effect {
+      if (!(try canPollCalling())) return
+      const pollEpoch = enclave.currentEpoch()
       const polled = Effect.map(enclave.getCalling(), (payload) => ({ ok: true as const, payload })) catch () => ({
         ok: false as const,
         payload: undefined,
       })
-      if (!polled.ok) {
+      if (enclave.currentEpoch() !== pollEpoch) return
+      try gate.withPermits(1)(effect {
+        if (enclave.currentEpoch() !== pollEpoch) return
+        if (!polled.ok) {
+          if (recordSyncDegraded !== undefined) {
+            try recordSyncDegraded("calling")
+            try refresh()
+          }
+          return
+        }
+        const remote = try currentRemote()
+        const changed = try applyRemoteCallingPayload(remote, livekitRef, polled.payload)
         if (recordSyncDegraded !== undefined) {
-          try recordSyncDegraded("calling")
+          try recordSyncDegraded(null)
+          try refresh()
+        } else if (changed) {
           try refresh()
         }
-        return
-      }
-      const changed = try applyRemoteCallingPayload(remote, livekitRef, polled.payload)
-      if (recordSyncDegraded !== undefined) {
-        try recordSyncDegraded(null)
-        try refresh()
-      } else if (changed) {
-        try refresh()
-      }
-    }))
+      })
+    })
   }
   const listen = privacy?.addListener?.bind(privacy)
   if (listen !== undefined) {
@@ -226,10 +237,12 @@ export effect function wireWorkspaceAndKillListeners(
         tryPromise(() => listen("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
         (handle) => Effect.ignore(tryPromise(() => handle.remove())),
       ).pipe(Effect.ignore)),
-      (event) => Effect.asVoid(executeKillSwitch(remote, gate, scope, privacy, enclave, event.trigger, refresh, event.teardownMs)),
+      (event) => Effect.flatMap(currentRemote(), (remote) => Effect.asVoid(executeKillSwitch(remote, gate, scope, privacy, enclave, event.trigger, refresh, event.teardownMs))),
     )
   }
 }
+
+error CallingFeatureUnavailable {}
 
 export function remoteHandlers(
   remote: CallingService.Shape,
@@ -242,6 +255,7 @@ export function remoteHandlers(
   enclave: EnclaveSyncClient,
   refresh: RefreshCare,
   run: RunCareEffect,
+  featureOffered: (feature: HouseholdFeature) => boolean!!,
 ) {
   const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, gate, scope, privacy, enclave, trigger, refresh)
 
@@ -254,7 +268,7 @@ export function remoteHandlers(
   }
 
   effect function postCallingEnclave(event: Record<string, unknown>) {
-    if (!enclave.configured) return undefined
+    if (!enclave.configured || !(try featureOffered("HouseholdCalling"))) return undefined
     const response = try enclave.postCalling({ event })
     const lk = extractLiveKit(response)
     if (lk !== null) try Ref.set(livekitRef, lk)
@@ -270,6 +284,7 @@ export function remoteHandlers(
       return true
     },
     placeCall: (callee: string, wantsScreen = false) => run(effect () => {
+      if (!(try featureOffered("HouseholdCalling"))) throw new CallingFeatureUnavailable()
       try remote.send({ type: "placeCall", callee, wantsScreen, privateContext: sealCallContext("") }, sharedSentBy("Tablet"))
       try syncMediaCallState(false, true)
       const response = try postCallingEnclave({ type: "placeCall", callee, wantsScreen, privateContext: "" })

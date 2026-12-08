@@ -8,7 +8,8 @@ import { machine as setup } from "../gen/app__setup.effect.vibe"
 import { machine as updatesMachine } from "../gen/app__updates.effect.vibe"
 import { applyDeviceChoices, persistPreferences, preferenceWorkspace } from "./preferences.vibe"
 import { guidedTaskRecords, preferenceDevice, preferenceRecords, type GuidedTaskRecords, type PreferenceDevice, type PreferenceRecords } from "./preferencesPlugin.ts"
-import { graceAccount } from "./graceAccount.vibe"
+import { graceAccount, resolveApiOrigin } from "./graceAccount.vibe"
+import { householdEnclave, resolveTabletEnclaveOrigin } from "./enclaveClient.vibe"
 import { fileLibrary } from "./fileLibrary.vibe"
 import { type FilesPort, filesPlugin } from "./filesPlugin.ts"
 import { managedReads } from "./managedReads.vibe"
@@ -131,7 +132,7 @@ const services = (cloud: CloudLink | undefined) => cloud === undefined
   ? Layer.mergeAll(signIns, calendars(false))
   : Layer.provide(Layer.mergeAll(reading(() => webView.hidden()), signIns, mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
 
-type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
+type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; enclaveOrigin?: string; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
 
 export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin, host: (TabletPlatform | CloudLink) & { guideDecision?: GuideDecision; guidedTasks?: GuidedTaskRecords } = { native: false }, vault?: PasswordVault, backup?: PasswordBackupPlugin) {
   const platform = "native" in host ? host : { native: false }
@@ -146,11 +147,26 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const walked = Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), recoverable)
   const guidance = Layer.provideMerge(agent, services(cloud))
   const activeReminders = platform.native ? platform.reminders ?? reminderPlugin : undefined
-  const cared = Layer.provideMerge(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders), walked)
+  const activeAccount = platform.account ?? activeAccountPlugin()
+  const enclaveOrigin = resolveTabletEnclaveOrigin(
+    platform.native,
+    cloud?.url ?? resolveApiOrigin(),
+    platform.enclaveOrigin,
+  )
+  const enclaved = Layer.provideMerge(
+    householdEnclave({
+      native: platform.native,
+      origin: enclaveOrigin,
+      account: activeAccount,
+      override: platform.care?.enclave,
+    }),
+    walked,
+  )
+  const cared = Layer.provideMerge(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders), enclaved)
   const noticed = Layer.provideMerge(notices(wifi, activeReminders), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
-  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? activeAccountPlugin())), shell)
+  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount)), shell)
   const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, managed)))
   return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), controlled)
 }

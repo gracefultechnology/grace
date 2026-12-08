@@ -3823,6 +3823,19 @@
         "452361232973",
         "d31db331a334"
       ],
+      "## Story: Reach my household through my own account": [
+        "41c549fccf8a"
+      ],
+      "Story: Reach my household through my own account / Household requests belong to the account signed in when they were asked": [
+        "e1275a94ca2d",
+        "25b6fc358518",
+        "cc9a1eecb68e"
+      ],
+      "Story: Reach my household through my own account / Only what the household service offers now is offered on the tablet": [
+        "59fc2962e087",
+        "6218f470acdc",
+        "08fd0b992b42"
+      ],
       "## Story: Read the Google mail and calendar I connected": [
         "6cadbae68f72"
       ],
@@ -3892,7 +3905,7 @@
       ],
       "Story: Back up and recover my saved passwords / Account and password native bridge calls use only registered plugins and admitted steps": [
         "e3b0c44298fc",
-        "e2e51ae8ee04",
+        "282bed212c56",
         "4fb541dee923"
       ]
     },
@@ -4162,13 +4175,13 @@
     },
     "spec/cloud/index.md": {
       "@document": [
-        "1710d7254b76"
+        "425cec7cc8c0"
       ],
       "## Domain": [
         "e3b0c44298fc"
       ],
       "Domain / Gateway actors and counters": [
-        "6b6c1e05440a",
+        "c9c13f446cab",
         "d6980b018e3e"
       ],
       "Domain / Gateway counters never go negative and active speech always follows consent": [
@@ -4227,6 +4240,13 @@
         "e3b0c44298fc",
         "97ea97b3eaee",
         "9bb504a61029"
+      ],
+      "## Story: Reach the synthetic pilot enclave through the cloud gateway": [
+        "a541bd5e2c1f"
+      ],
+      "Story: Reach the synthetic pilot enclave through the cloud gateway / The gateway forwards only signed-in pilot enclave requests from a trusted web origin": [
+        "2322890a1b96",
+        "2a4e37420edf"
       ],
       "## Story: Keep browser session tokens secret at the cloud gateway": [
         "01a2af704111"

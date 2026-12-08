@@ -4,7 +4,8 @@ import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogT
 import { AlarmClock, Bell, Check, Pencil, Pill, Plus, Trash2 } from "lucide-react";
 import { type ComponentProps, useState } from "react";
 import type { ReminderCategory } from "../gen/app__calendar.ts";
-import { primaryHelperNameOf } from "./carePlatform.vibe";
+import { isHouseholdFeatureAvailable, primaryHelperNameOf } from "./carePlatform.vibe";
+import { HouseholdUnavailableWindow } from "./NoInternet.tsx";
 import {
   reminderCanSnooze,
   reminderCategoryLabel,
@@ -371,7 +372,21 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
   const [adding, setAdding] = useState(false);
   const [deletedReminder, setDeletedReminder] = useState<TabletReminder | null>(null);
 
-  const medicines = snapshot.medicines.meds;
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdReminders")) {
+    return (
+      <HouseholdUnavailableWindow
+        {...cover}
+        snapshot={snapshot}
+        title="Reminders"
+        featureLabel="Reminders"
+        icon={<Bell size={26} strokeWidth={2} aria-hidden />}
+        onClose={onClose}
+      />
+    );
+  }
+
+  const medsAvailable = isHouseholdFeatureAvailable(snapshot, "HouseholdMedications");
+  const medicines = medsAvailable ? snapshot.medicines.meds : [];
 
   if (adding) {
     return (
@@ -460,53 +475,55 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
             )}
           </section>
 
-          <section aria-label="Medicines" className="flex flex-col gap-3">
-            <PageHeading level="title">Medicines</PageHeading>
-            {medicines.length === 0 ? (
-              <EmptyState title="No medicines listed" />
-            ) : (
-              <div className="flex flex-col gap-2.5">
-                {medicines.map((med) => {
-                  const low = med.daysSupplyRemaining <= 7;
-                  const ready = med.refillStatus === "RefillReady";
-                  const requested = med.refillStatus === "RefillRequested" || med.refillStatus === "RefillHumanEscalated";
-                  return (
-                    <ListRow
-                      key={med.medId}
-                      leading={<Pill size={24} strokeWidth={2} className="text-primary" aria-hidden />}
-                      title={med.name}
-                      subtitle={`${med.daysSupplyRemaining} days left · ${med.refillsRemaining} refills remaining`}
-                      trailing={
-                        <div className="flex items-center gap-2">
-                          {ready ? (
-                            <Button variant="tinted" size="pill" onClick={() => void run((care) => care.completeMedicationRefill(med.medId))}>
-                              It came
-                            </Button>
-                          ) : requested ? (
-                            <SignalBadge tone="info" size="sm">Refill requested</SignalBadge>
-                          ) : (
-                            <>
-                              {low ? <SignalBadge tone="warn" size="sm">Low supply</SignalBadge> : null}
-                              <Button
-                                variant="tinted"
-                                size="pill"
-                                onClick={() => void run((care) => care.requestMedicationRefill(
-                                  med.medId,
-                                  snapshot.medicines.pharmacyDelivers && !med.isControlledSubstance ? "Delivery" : "Pickup",
-                                ))}
-                              >
-                                Refill
+          {medsAvailable ? (
+            <section aria-label="Medicines" className="flex flex-col gap-3">
+              <PageHeading level="title">Medicines</PageHeading>
+              {medicines.length === 0 ? (
+                <EmptyState title="No medicines listed" />
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {medicines.map((med) => {
+                    const low = med.daysSupplyRemaining <= 7;
+                    const ready = med.refillStatus === "RefillReady";
+                    const requested = med.refillStatus === "RefillRequested" || med.refillStatus === "RefillHumanEscalated";
+                    return (
+                      <ListRow
+                        key={med.medId}
+                        leading={<Pill size={24} strokeWidth={2} className="text-primary" aria-hidden />}
+                        title={med.name}
+                        subtitle={`${med.daysSupplyRemaining} days left · ${med.refillsRemaining} refills remaining`}
+                        trailing={
+                          <div className="flex items-center gap-2">
+                            {ready ? (
+                              <Button variant="tinted" size="pill" onClick={() => void run((care) => care.completeMedicationRefill(med.medId))}>
+                                It came
                               </Button>
-                            </>
-                          )}
-                        </div>
-                      }
-                    />
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                            ) : requested ? (
+                              <SignalBadge tone="info" size="sm">Refill requested</SignalBadge>
+                            ) : (
+                              <>
+                                {low ? <SignalBadge tone="warn" size="sm">Low supply</SignalBadge> : null}
+                                <Button
+                                  variant="tinted"
+                                  size="pill"
+                                  onClick={() => void run((care) => care.requestMedicationRefill(
+                                    med.medId,
+                                    snapshot.medicines.pharmacyDelivers && !med.isControlledSubstance ? "Delivery" : "Pickup",
+                                  ))}
+                                >
+                                  Refill
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ) : null}
 
           <section aria-label="Morning check-in" className="flex flex-col gap-3">
             <PageHeading level="title">Morning check-in</PageHeading>

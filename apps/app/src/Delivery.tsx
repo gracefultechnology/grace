@@ -3,7 +3,8 @@ import type { Fulfilment, OrderPhase } from "@repo/concierge";
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SegmentedControl, SignalBadge } from "@repo/ui";
 import { Car, Check, Minus, Pill, Plus, ShoppingBag, ShoppingBasket } from "lucide-react";
 import { useState } from "react";
-import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { isHouseholdFeatureAvailable } from "./carePlatform.vibe";
+import { HouseholdUnavailableWindow, OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { type Covered, useCareSurface } from "./useApp.ts";
 
 type GroceryItem = {
@@ -135,6 +136,8 @@ function MedicineRefillsSection({ online }: { online: boolean }) {
 
 export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void }) {
   const { snapshot, run, online, helperName } = useCareSurface();
+  const groceryAvailable = isHouseholdFeatureAvailable(snapshot, "HouseholdGrocery");
+  const medsAvailable = isHouseholdFeatureAvailable(snapshot, "HouseholdMedications");
   const [tab, setTab] = useState<"groceries" | "refills">("groceries");
   const [customItems, setCustomItems] = useState<readonly GroceryItem[]>([]);
   const [newItemName, setNewItemName] = useState("");
@@ -165,6 +168,21 @@ export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void 
     setNewItemName("");
   };
 
+  if (!groceryAvailable && !medsAvailable) {
+    return (
+      <HouseholdUnavailableWindow
+        {...cover}
+        snapshot={snapshot}
+        title="Delivery"
+        featureLabel="Delivery"
+        icon={<ShoppingBasket size={26} strokeWidth={2} aria-hidden />}
+        onClose={onClose}
+      />
+    );
+  }
+
+  const activeTab = tab === "refills" && !medsAvailable ? "groceries" : tab;
+
   return (
     <AppWindow
       {...cover}
@@ -178,20 +196,22 @@ export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void 
 
         {snapshot.lastNotice ? <Alert variant="caution">{snapshot.lastNotice}</Alert> : null}
 
-        <SegmentedControl
-          aria-label="Delivery sections"
-          className="w-full max-w-[480px]"
-          options={[
-            { value: "groceries", label: "Groceries" },
-            { value: "refills", label: "Medicine refills" },
-          ]}
-          value={tab}
-          onValueChange={(next) => {
-            if (next === "groceries" || next === "refills") setTab(next);
-          }}
-        />
+        {medsAvailable ? (
+          <SegmentedControl
+            aria-label="Delivery sections"
+            className="w-full max-w-[480px]"
+            options={[
+              { value: "groceries", label: "Groceries" },
+              { value: "refills", label: "Medicine refills" },
+            ]}
+            value={activeTab}
+            onValueChange={(next) => {
+              if (next === "groceries" || next === "refills") setTab(next);
+            }}
+          />
+        ) : null}
 
-        {tab === "groceries" ? (
+        {activeTab === "groceries" ? (
           <>
             <section aria-label="On your list" className="flex flex-col gap-3">
               <PageHeading level="title">On your list</PageHeading>

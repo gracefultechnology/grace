@@ -3,7 +3,8 @@ import type { ReturnMode, Ride, RidePhase, TripPurpose, WhenMode } from "@repo/c
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Car, Check, MapPin, X } from "lucide-react";
 import { useState } from "react";
-import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { isHouseholdFeatureAvailable } from "./carePlatform.vibe";
+import { HouseholdUnavailableWindow, OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { type Covered, useCareSurface } from "./useApp.ts";
 
 const savedPlaces = [
@@ -128,6 +129,19 @@ export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) 
       }),
     );
   };
+
+  if (!isHouseholdFeatureAvailable(snapshot, "HouseholdRides")) {
+    return (
+      <HouseholdUnavailableWindow
+        {...cover}
+        snapshot={snapshot}
+        title="Rides"
+        featureLabel="Rides"
+        icon={<Car size={26} strokeWidth={2} aria-hidden />}
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <AppWindow

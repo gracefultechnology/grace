@@ -1,12 +1,30 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"
 import type { AuditCategory, AuditResultKind } from "@repo/shared"
 import type { SecretEnclaveSessionToken } from "../gen/app__savedDetails.effect.vibe"
+import {
+  type GraceAccount,
+  graceAccountEnclaveRequestCall,
+  householdCaller,
+  householdReplyApplies,
+  Machine as Setup,
+} from "../gen/app__setup.effect.vibe"
+import type { AccountBridge } from "./accountPlugin.ts"
 import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
+import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
+
+schema HealthAvailability {
+  routes: string[]
+  providers: string[]
+}
 
 const HealthResponse = Schema.Struct({
   status: Schema.Literal("ok"),
   zoneMode: Schema.String,
   enclaveHostZone: Schema.String,
+  householdId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  memberId: Schema.optionalKey(Schema.String),
+  actorRole: Schema.optionalKey(Schema.String),
+  availability: Schema.optionalKey(HealthAvailability),
 })
 
 const SyncAckResponse = Schema.Struct({
@@ -15,10 +33,16 @@ const SyncAckResponse = Schema.Struct({
   auditSeq: Schema.optionalKey(Schema.Number),
 })
 
+const DeviceEnclaveResponse = Schema.Struct({
+  status: Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 599 })),
+  body: Schema.String,
+})
+
 const JsonObjectResponse = Schema.Record(Schema.String, Schema.Unknown)
 
 const decodeHealth = Schema.decodeUnknownEffect(HealthResponse)
 const decodeSyncAck = Schema.decodeUnknownEffect(SyncAckResponse)
+const decodeDeviceResponse = Schema.decodeUnknownEffect(DeviceEnclaveResponse)
 const decodeJsonObject = Schema.decodeUnknownEffect(JsonObjectResponse)
 
 export type EnclaveHealth = Schema.Schema.Type<typeof HealthResponse>
@@ -85,16 +109,37 @@ export type EnclaveAuditInput = {
   readonly sealBatch?: boolean
 }
 
-error EnclaveRequestError {
+export error EnclaveRequestError {
   readonly path: string
   readonly status: number
 }
 
+export error EnclaveAccountChangedError {
+  readonly path: string
+  readonly issuedFor: string
+  readonly current: string
+}
+
 export type EnclaveFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+export type EnclaveSessionState = {
+  readonly caller: string
+  readonly epoch: number
+}
+
+type EnclaveSessionBinding = {
+  readonly accountId: () => string
+  readonly epoch: () => number
+  readonly native?: boolean
+  readonly nativeBridge?: AccountBridge
+}
 
 export type EnclaveSyncClient = {
   readonly configured: boolean
   readonly origin: string
+  readonly accountBound: boolean
+  currentAccountId(): string
+  currentEpoch(): number
   setSessionToken(token: string | undefined): void
   checkHealth(): (EnclaveHealth | undefined)!unknown
   appendAudit(body: EnclaveAuditInput): boolean!unknown
@@ -123,6 +168,8 @@ export type EnclaveSyncClient = {
   postConcierge(vertical: EnclaveConciergeVertical, body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
 }
 
+const STAGING_CLOUD_API_ORIGIN = "https://api-staging.graceforseniors.com"
+
 function normalizeEnclaveOrigin(raw: string | undefined): string {
   const trimmed = (raw ?? "").trim().replace(/\/+$/, "")
   if (trimmed === "") return ""
@@ -134,9 +181,18 @@ function normalizeEnclaveOrigin(raw: string | undefined): string {
 }
 
 const configuredEnclaveOrigin = normalizeEnclaveOrigin(import.meta.env.VITE_ENCLAVE_API_ORIGIN)
-function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
-  const raw = import.meta.env.VITE_ENCLAVE_SESSION_TOKEN
-  return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
+
+export function resolveTabletEnclaveOrigin(
+  native: boolean,
+  cloudApiOrigin?: string,
+  originOverride?: string,
+): string {
+  if (originOverride !== undefined) return normalizeEnclaveOrigin(originOverride)
+  if (configuredEnclaveOrigin !== "") return configuredEnclaveOrigin
+  if (!native && normalizeEnclaveOrigin(cloudApiOrigin) === STAGING_CLOUD_API_ORIGIN) {
+    return STAGING_CLOUD_API_ORIGIN
+  }
+  return ""
 }
 
 const enclaveRequestInit: RequestInit = {
@@ -155,12 +211,14 @@ export function createEnclaveClient(
   originOverride?: string,
   fetcher?: EnclaveFetcher,
   initialToken?: string | (() => string | undefined),
+  binding?: EnclaveSessionBinding,
 ): EnclaveSyncClient {
   const origin = originOverride === undefined ? configuredEnclaveOrigin : normalizeEnclaveOrigin(originOverride)
   const configured = origin !== ""
+  const accountBound = binding !== undefined
   let dynamicToken: SecretEnclaveSessionToken | undefined = typeof initialToken === "string"
     ? parseEnclaveSessionToken(initialToken)
-    : configuredSessionToken()
+    : undefined
   const tokenReader = typeof initialToken === "function" ? initialToken : undefined
 
   function currentSessionToken(): SecretEnclaveSessionToken | undefined {
@@ -177,23 +235,80 @@ export function createEnclaveClient(
         Layer.succeed(HttpClient.TracerPropagationEnabled, false),
       )
 
+  effect function verifyStillCurrent(path: string, issuedFor: string, issuedEpoch: number): void!EnclaveAccountChangedError {
+    if (binding === undefined) return
+    const current = binding.accountId()
+    const currentEpoch = binding.epoch()
+    if (!householdReplyApplies(issuedFor, current) || currentEpoch !== issuedEpoch) {
+      throw new EnclaveAccountChangedError({ path, issuedFor, current })
+    }
+  }
+
+  effect function sendNative<A>(
+    bridge: AccountBridge,
+    issuedFor: string,
+    issuedEpoch: number,
+    path: string,
+    method: "GET" | "POST" | "DELETE",
+    decoder: (input: unknown) => A!unknown,
+    body?: Record<string, unknown>,
+  ): A!unknown {
+    const send = bridge.enclaveRequest?.bind(bridge)
+    if (send === undefined) {
+      throw new EnclaveRequestError({ path, status: 503 })
+    }
+    const rawReply = try runNativeCall(
+      graceAccountEnclaveRequestCall.instance,
+      nativePlatformFor(graceAccountEnclaveRequestCall.instance),
+      () => timeout(tryPromise(() => send({
+        accountId: issuedFor,
+        method,
+        path,
+        ...(body !== undefined ? { body } : {}),
+      })), "10 seconds"),
+    )
+    try verifyStillCurrent(path, issuedFor, issuedEpoch)
+    const { status, body: replyBody } = try decodeDeviceResponse(rawReply)
+    if (status < 200 || status >= 300) {
+      throw new EnclaveRequestError({ path, status })
+    }
+    const parsed: unknown = try Effect.try(() => (replyBody.trim() === "" ? {} : JSON.parse(replyBody)))
+    try verifyStillCurrent(path, issuedFor, issuedEpoch)
+    return try decoder(parsed)
+  }
+
   effect function sendJson<A>(
     path: string,
     method: "GET" | "POST" | "DELETE",
     decoder: (input: unknown) => A!unknown,
     body?: Record<string, unknown>,
   ): A!unknown {
+    const issuedFor = binding !== undefined ? binding.accountId() : ""
+    const issuedEpoch = binding !== undefined ? binding.epoch() : 0
+    if (binding !== undefined) {
+      if (issuedFor === "") {
+        throw new EnclaveAccountChangedError({ path, issuedFor: "", current: "" })
+      }
+      if (binding.native === true || binding.nativeBridge?.enclaveRequest !== undefined) {
+        if (binding.nativeBridge === undefined) {
+          throw new EnclaveRequestError({ path, status: 503 })
+        }
+        return try sendNative(binding.nativeBridge, issuedFor, issuedEpoch, path, method, decoder, body)
+      }
+    }
     provide transportLayer {
       const http = try HttpClient.HttpClient
-      const token = path === APP_ENCLAVE_PATHS.health ? undefined : currentSessionToken()
+      const token = binding !== undefined ? undefined : currentSessionToken()
       const withAccept = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
       const withAuth = token !== undefined ? withEnclaveSessionBearer(withAccept, token) : withAccept
       const request = body === undefined ? withAuth : HttpClientRequest.bodyJsonUnsafe(withAuth, body)
       const response = try timeout(http.execute(request), "10 seconds")
+      try verifyStillCurrent(path, issuedFor, issuedEpoch)
       if (response.status < 200 || response.status >= 300) {
         throw new EnclaveRequestError({ path, status: response.status })
       }
       const raw: unknown = try response.json
+      try verifyStillCurrent(path, issuedFor, issuedEpoch)
       return try decoder(raw)
     }
   }
@@ -222,6 +337,9 @@ export function createEnclaveClient(
   return {
     configured,
     origin,
+    accountBound,
+    currentAccountId: () => (binding !== undefined ? binding.accountId() : ""),
+    currentEpoch: () => (binding !== undefined ? binding.epoch() : 0),
     setSessionToken: (token) => {
       dynamicToken = parseEnclaveSessionToken(token)
     },
@@ -259,3 +377,57 @@ export function createEnclaveClient(
     postConcierge: (vertical, body) => postObject(APP_ENCLAVE_PATHS.concierge(vertical), body),
   }
 }
+
+function accountSessionFingerprint(account: GraceAccount): string {
+  const caller = householdCaller(account)
+  if (caller === "") return ""
+  if (account.tag === "GraceDeviceSignedIn") {
+    const lease = account.mailLeaseUpgrade
+    const leasePart = lease.tag === "LeaseMailReady" ? `:${lease.leaseVersion}` : `:${lease.tag}`
+    return `device:${caller}${leasePart}`
+  }
+  return `web:${caller}`
+}
+
+export service HouseholdEnclave {
+  readonly client: EnclaveSyncClient
+  readonly changes: Stream.Stream<EnclaveSessionState>
+  current(): EnclaveSessionState!!
+}
+
+export const householdEnclave = (options: {
+  readonly native: boolean
+  readonly origin: string
+  readonly account?: AccountBridge
+  readonly override?: EnclaveSyncClient
+}) => Layer.effect(HouseholdEnclave, effect {
+  const setupOption = try Effect.serviceOption(Setup)
+  const initialAccount = Option.isSome(setupOption) ? (try setupOption.value.get()).graceAccount : undefined
+  let fingerprint = initialAccount !== undefined ? accountSessionFingerprint(initialAccount) : ""
+  let sessionState: EnclaveSessionState = {
+    caller: initialAccount !== undefined ? householdCaller(initialAccount) : "",
+    epoch: 0,
+  }
+  const stateRef = try SubscriptionRef.make<EnclaveSessionState>(sessionState)
+  if (Option.isSome(setupOption)) {
+    try fork.scoped Stream.runForEach(setupOption.value.changes, (nextSetup) => effect {
+      const nextFingerprint = accountSessionFingerprint(nextSetup.graceAccount)
+      const nextCaller = householdCaller(nextSetup.graceAccount)
+      if (nextFingerprint === fingerprint && nextCaller === sessionState.caller) return
+      fingerprint = nextFingerprint
+      sessionState = { caller: nextCaller, epoch: sessionState.epoch + 1 }
+      try SubscriptionRef.set(stateRef, sessionState)
+    })
+  }
+  const client = options.override ?? createEnclaveClient(options.origin, undefined, undefined, {
+    accountId: () => sessionState.caller,
+    epoch: () => sessionState.epoch,
+    native: options.native,
+    nativeBridge: options.account,
+  })
+  return {
+    client,
+    changes: SubscriptionRef.changes(stateRef),
+    current: () => SubscriptionRef.get(stateRef),
+  }
+})
