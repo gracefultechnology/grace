@@ -1,4 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"
+import type { Room as SdkRoom } from "livekit-client"
 
 export interface LiveKitConnectionConfig {
   readonly url: string
@@ -190,7 +191,7 @@ function connectLiveKitSdkRoom(options: LiveKitClientOptions): LiveKitRoomSessio
   let audioStream: MediaStream | null = null
   let state: LiveKitSessionState = "connecting"
   let disposed = false
-  let room: import("livekit-client").Room | undefined
+  let room: SdkRoom | undefined
   let mediaEnabled = false
   let microphone = options.microphoneEnabled ?? false
   let camera = options.cameraEnabled ?? false
