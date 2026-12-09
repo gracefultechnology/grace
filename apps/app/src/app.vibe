@@ -44,6 +44,7 @@ import { updates } from "./updates.vibe"
 import { notices } from "./notices.vibe"
 import { savedDetails } from "./savedDetails.vibe"
 import { setupOnboarding, SetupOnboarding } from "./setupOnboarding.vibe"
+import { setupSpeech } from "./setupSpeech.vibe"
 import { handoffs } from "./handoffs.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
 import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
@@ -149,5 +150,5 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost(platform.openPrivateVerificationApp), started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(platform.account ?? activeAccountPlugin())), shell)
   const controlled = Layer.provideMerge(Layer.mergeAll(replyControls, conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser"))), managed)
-  return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), controlled)
+  return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), setupSpeech(platform.native), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), controlled)
 }

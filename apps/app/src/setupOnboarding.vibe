@@ -1,4 +1,4 @@
-// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Connectivity, the accounts, her name and speech are facts reported to set-up"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Connectivity, the accounts, her name and speech are facts reported to set-up"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
 import {
@@ -11,6 +11,8 @@ import {
   canConnectivityChanged,
   canEndSaveFailed,
   canEndSaved,
+  canHearAnswer,
+  canHearNotNow,
   canLeave,
   canNameChanged,
   canResume,
@@ -29,6 +31,8 @@ export service SetupOnboarding {
   start(): boolean!!
   answer(stage: SetupStage): boolean!!
   skip(stage: SetupStage): boolean!!
+  hear(stage: SetupStage): boolean!!
+  hearNotNow(stage: SetupStage): boolean!!
   leave(): boolean!!
   resume(): boolean!!
   retryEnd(): boolean!!
@@ -68,7 +72,7 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
     const connected = a.accounts.some((item) => item.use.mail || item.use.calendar) || current.googleLink.tag === "GoogleLinkConnected"
     const usable = cloudReady(current) || w.device.reasoningAvailable
     const named = (try details.greetingName()) !== ""
-    const available = w.device.microphoneAllowed && w.device.reasoningAvailable && online
+    const available = w.device.reasoningAvailable && online
     if (current.facts.online !== online && canConnectivityChanged(current, online)) {
       setup.send({ type: "connectivityChanged", online }) catch () => undefined
     }
@@ -129,6 +133,22 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
       const current = try setup.get()
       if (!canSkip(current, st)) return false
       const next = setup.send({ type: "skip", st }) catch () => undefined
+      if (next === undefined) return false
+      if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
+      return true
+    },
+    hear: effect (st) => {
+      const current = try setup.get()
+      if (!canHearAnswer(current, st)) return false
+      const next = setup.send({ type: "hearAnswer", st }) catch () => undefined
+      if (next === undefined) return false
+      if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
+      return true
+    },
+    hearNotNow: effect (st) => {
+      const current = try setup.get()
+      if (!canHearNotNow(current, st)) return false
+      const next = setup.send({ type: "hearNotNow", st }) catch () => undefined
       if (next === undefined) return false
       if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
       return true

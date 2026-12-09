@@ -35,6 +35,8 @@ import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
+import { shownLine, stepCopy, voiceLine } from "../src/setupLines.ts"
+import { setupReply } from "../src/setupSpeech.vibe"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
@@ -948,8 +950,8 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  // spec/app/setup.md, "Story: Set up my tablet"
-  it.effect("SetupOnboarding drives new-tablet onboarding through answer, skip, leave, resume, and runAgain", () => effect {
+  // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"
+  it.effect("SetupOnboarding drives new-tablet onboarding through answer, spoken replies, skip, leave, resume, and runAgain", () => effect {
     const layer = Layer.provideMerge(
       Layer.provide(setupOnboarding, KeyValueStore.layerMemory),
       Layer.mergeAll(Setup.machine(), Workspace.machine(), Accounts.machine(), Layer.provide(savedDetails, KeyValueStore.layerMemory)),
@@ -960,30 +962,71 @@ describe("Grace story-driven QA coverage", () => {
       try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
       const onboarding = try SetupOnboarding
       const setup = try Setup.Machine
+      const details = try SavedDetailsService
       const started = try onboarding.start()
       const afterStart = try setup.get()
       const met = try onboarding.answer("MeetStep")
       const comfortable = try onboarding.answer("ComfortStep")
       const afterComfort = try setup.get()
-      const skippedEmail = try onboarding.skip("EmailStep")
+      const firstLine = try Effect.orDie(Effect.try(() => shownLine(afterComfort, {})))
+      const heardBeforeTold = try onboarding.hearNotNow("EmailStep")
+      try setup.send({ type: "toldWhereVoiceGoes" })
+      const told = try setup.get()
+      const toldLine = try Effect.orDie(Effect.try(() => shownLine(told, { toldOn: "EmailStep" })))
+      const chose = try Effect.orDie(Effect.try(() => setupReply("EmailStep", toldLine, "Google, please")))
+      const putOff = try Effect.orDie(Effect.try(() => setupReply("EmailStep", toldLine, "Not now")))
+      const heardNotNow = try onboarding.hearNotNow("EmailStep")
       const afterSkip = try setup.get()
+      const nameLine = try Effect.orDie(Effect.try(() => shownLine(afterSkip, {})))
+      const name = try Effect.orDie(Effect.try(() => setupReply("NameStep", nameLine, "My name is margaret.")))
+      const confirm = try Effect.orDie(Effect.try(() => setupReply("NameStep", shownLine(afterSkip, { nameHeard: "Margaret" }), "Yes")))
       const left = try onboarding.leave()
       const afterLeave = try setup.get()
       const resumed = try onboarding.resume()
       const afterResume = try setup.get()
+      const saved = try details.saveName("Margaret")
+      const named = try Stream.runHead(Stream.filter(setup.changes, (state) => state.progress.step !== "NameStep"))
+      const afterName = Option.getOrElse(named, () => afterResume)
+      const tappedTogether = try onboarding.answer("TogetherStep")
+      const together = try Effect.orDie(Effect.try(() => setupReply("TogetherStep", shownLine(afterName, {}), "Hey Grace")))
+      const heardTogether = try onboarding.hear("TogetherStep")
+      const afterTogether = try setup.get()
+      const skippedFirstTry = try onboarding.skip("FirstTryStep")
+      const afterFirstTry = try setup.get()
       try Effect.try(() => {
         assert.isTrue(started)
         assert.equal(afterStart.progress.step, "MeetStep")
+        assert.isFalse(Setup.readsAloud(afterStart))
         assert.isTrue(met)
         assert.isTrue(comfortable)
         assert.equal(afterComfort.progress.step, "EmailStep")
-        assert.isTrue(skippedEmail)
+        assert.isTrue(Setup.readsAloud(afterComfort))
+        assert.isFalse(Setup.listens(afterComfort))
+        assert.equal(firstLine.text, `${voiceLine} ${stepCopy.EmailStep.line}`)
+        assert.isFalse(heardBeforeTold)
+        assert.isTrue(told.voiceTold)
+        assert.equal(toldLine.text, firstLine.text)
+        assert.deepEqual(chose, { kind: "Choose", provider: "Google" })
+        assert.deepEqual(putOff, { kind: "NotNow" })
+        assert.isTrue(heardNotNow)
         assert.equal(afterSkip.progress.step, "NameStep")
+        assert.equal(nameLine.text, stepCopy.NameStep.line)
+        assert.deepEqual(name, { kind: "Name", name: "Margaret" })
+        assert.deepEqual(confirm, { kind: "Confirm", right: true })
         assert.isTrue(left)
         assert.equal(afterLeave.phase, "Away")
         assert.isTrue(resumed)
         assert.equal(afterResume.phase, "Answering")
         assert.equal(afterResume.progress.step, "NameStep")
+        assert.isTrue(saved)
+        assert.equal(afterName.progress.step, "TogetherStep")
+        assert.isFalse(tappedTogether)
+        assert.deepEqual(together, { kind: "Answer" })
+        assert.isTrue(heardTogether)
+        assert.equal(afterTogether.progress.step, "FirstTryStep")
+        assert.isTrue(skippedFirstTry)
+        assert.equal(afterFirstTry.progress.step, "HandOverStep")
+        assert.equal(shownLine({ ...afterFirstTry, phase: "Ending" }, {}).text, stepCopy.HandOverStep.line)
       })
     }
   })

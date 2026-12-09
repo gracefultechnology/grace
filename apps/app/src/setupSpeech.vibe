@@ -1,0 +1,276 @@
+// spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+import { echoTailMs } from "../gen/app__conversation.effect.vibe"
+import { Machine as Setup, type Setup as SetupState, type SetupStage, canToldWhereVoiceGoes, listens, readsAloud } from "../gen/app__setup.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { Conversation } from "./conversation.vibe"
+import { Complete, Input, Ready, SpeechEnded, UnavailableEvent, busy, heldAudioBytes, outputVolume, pageVisible, phrases, relayFailure, speechConnection, speechEvents, wire } from "./graceSpeech.vibe"
+import { gracePlayback, openMicrophone, speechFrame, type Microphone } from "./graceSpeechPlatform.ts"
+import { echoes, spokenAnswer } from "./heard.ts"
+import { SavedDetailsService } from "./savedDetails.vibe"
+import { SetupOnboarding } from "./setupOnboarding.vibe"
+import { type Provider, type SetupLine, type SetupVoice, firstQuestion, heardName, notNow, shownLine } from "./setupLines.ts"
+import { webView } from "./surfacePlugin.ts"
+import { sentBy } from "./actors.auth.vibe"
+
+export service SetupSpeech {
+  readonly voice: SubscriptionRef.SubscriptionRef<SetupVoice>
+  choose(provider: Provider | undefined): void!!
+  confirmName(right: boolean): boolean!!
+  askFirstQuestion(spoken: boolean): boolean!!
+}
+
+type Frame = { kind: "open" } | { kind: "closed" } | { kind: "received"; payload: unknown } | { kind: "drained"; id: number } |
+  { kind: "setup"; setup: SetupState } | { kind: "voice"; voice: SetupVoice } | { kind: "volume"; volume: number }
+
+type Reply = { kind: "Choose"; provider: Provider } | { kind: "Name"; name: string } | { kind: "Confirm"; right: boolean } |
+  { kind: "Answer" } | { kind: "NotNow" } | { kind: "Ask" } | { kind: "Again" } | { kind: "Nothing" }
+
+export function setupReply(step: SetupStage, line: SetupLine, words: string): Reply {
+  const said = words.trim()
+  if (said === "") return { kind: "Nothing" }
+  if (line.freeAnswer) {
+    const putOff = line.answers.includes(notNow) && spokenAnswer(said, line.text, [notNow, firstQuestion]).index === 0
+    if (putOff) return { kind: "NotNow" }
+    if (step === "TogetherStep") return { kind: "Answer" }
+    const name = heardName(said)
+    return name === "" ? { kind: "Again" } : { kind: "Name", name }
+  }
+  if (line.answers.length === 0) return { kind: "Nothing" }
+  const reply = spokenAnswer(said, line.text, [...line.answers])
+  const chosen = reply.kind === "Answer" ? line.answers[reply.index] : undefined
+  if (chosen === notNow) return { kind: "NotNow" }
+  if (chosen === "Google" || chosen === "Apple") return { kind: "Choose", provider: chosen }
+  if (chosen === "Yes" || chosen === "No") return { kind: "Confirm", right: chosen === "Yes" }
+  if (chosen === firstQuestion) return { kind: "Ask" }
+  return { kind: "Again" }
+}
+
+effect function runSession(native: boolean, setup: Setup.Shape, workspace: Workspaces.Shape, voice: SubscriptionRef.SubscriptionRef<SetupVoice>, act: (step: SetupStage, reply: Reply) => void!!) {
+  let latest = try setup.get()
+  if (!readsAloud(latest) || !(try pageVisible())) return
+  const { socket } = try speechConnection(native)
+  const speaker = try acquireRelease(Effect.try(gracePlayback), (player) => Effect.ignore(tryPromise(() => player.close())))
+  const microphone: Microphone | null = acquireRelease(tryPromise((signal) => openMicrophone(signal, heldAudioBytes)), (opened) => Effect.ignore(tryPromise(() => opened.close()))) catch () => null
+  const notifications = try Queue.unbounded<Frame>()
+  const frames = Stream.mergeAll([
+    Stream.map(speechEvents(socket), (frame): Frame => frame.kind === "received" ? { kind: "received", payload: frame.payload } : frame.kind === "open" ? { kind: "open" } : { kind: "closed" }),
+    Stream.fromQueue(notifications),
+    Stream.map(setup.changes, (state): Frame => ({ kind: "setup", setup: state })),
+    Stream.map(SubscriptionRef.changes(voice), (state): Frame => ({ kind: "voice", voice: state })),
+    Stream.map(Stream.changes(Stream.map(workspace.changes, (state) => outputVolume(state.preferences.session))), (volume): Frame => ({ kind: "volume", volume })),
+    Stream.filterMap(Stream.fromEventListener(webView.document, "visibilitychange"), () =>
+      webView.hidden() ? Result.succeed({ kind: "closed" } as const) : Result.failVoid),
+  ], { concurrency: "unbounded" })
+  let ready = false
+  let latestVoice = try SubscriptionRef.get(voice)
+  let volume = outputVolume((try workspace.get()).preferences.session)
+  let speaking: { id: number; text: string; told: boolean; receivedAudio: boolean } | null = null
+  let justSaid: { text: string; until: number } | null = null
+  let sayingKey: string | undefined
+  let repeated: string | undefined
+  let nextId = 0
+  if (microphone) try Effect.try(() => microphone.attach((pcm) => {
+    if (ready && speaking === null && listens(latest) && !webView.hidden() && socket.readyState === 1 && socket.bufferedAmount < heldAudioBytes + 128_000) socket.send(pcm)
+  }))
+
+  effect function stopPlayback() {
+    const current = speaking
+    if (current === null) return
+    wire(socket, { t: "cancel", id: String(current.id) }) catch () => undefined
+    justSaid = { text: current.text, until: (try Clock.currentTimeMillis) + echoTailMs }
+    speaking = null
+    try Effect.try(() => speaker.cancel())
+  }
+
+  effect function finish(id: number) {
+    const done = speaking
+    if (done === null || done.id !== id) return
+    speaking = null
+    justSaid = { text: done.text, until: (try Clock.currentTimeMillis) + echoTailMs }
+    const now = try setup.get()
+    if (done.told && canToldWhereVoiceGoes(now)) {
+      const told = setup.send({ type: "toldWhereVoiceGoes" }) catch () => undefined
+      if (told !== undefined) try SubscriptionRef.update(voice, (v) => ({ ...v, toldOn: now.progress.step }))
+    }
+  }
+
+  effect function say(text: string, told: boolean) {
+    try stopPlayback()
+    const id = ++nextId
+    speaking = { id, text, told, receivedAudio: false }
+    if (volume === 0) {
+      try finish(id)
+      return
+    }
+    try Effect.try(() => speaker.volume(volume))
+    try wire(socket, { t: "prepare", id: String(id) })
+    for (const phrase of phrases(text)) try wire(socket, { t: "tts", id: String(id), text: phrase, flush: true })
+    try wire(socket, { t: "finish", id: String(id) })
+  }
+
+  effect function sync() {
+    if (!ready) return
+    if (!readsAloud(latest)) {
+      if (speaking === null || latest.phase !== "Ended") throw new SpeechEnded()
+      return
+    }
+    const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
+    if (line.key === sayingKey) return
+    sayingKey = line.key
+    repeated = undefined
+    try say(line.text, line.key.startsWith("told:"))
+  }
+
+  effect function heard(words: string) {
+    if (!listens(latest) || speaking !== null) return
+    const now = try Clock.currentTimeMillis
+    if (justSaid !== null && now <= justSaid.until && (try Effect.orDie(Effect.try(() => echoes(words, justSaid?.text ?? ""))))) return
+    const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
+    const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, words)))
+    if (reply.kind === "Nothing") return
+    if (reply.kind === "Again") {
+      if (repeated === line.key) return
+      repeated = line.key
+      try say(line.text, false)
+      return
+    }
+    try act(latest.progress.step, reply)
+  }
+
+  try Stream.runForEach(frames, effect (frame) => {
+    if (frame.kind === "setup") {
+      latest = frame.setup
+      try sync()
+      return
+    }
+    if (frame.kind === "voice") {
+      latestVoice = frame.voice
+      try sync()
+      return
+    }
+    if (frame.kind === "volume") {
+      volume = frame.volume
+      try Effect.try(() => speaker.volume(volume))
+      if (volume === 0 && speaking !== null) {
+        const id = speaking.id
+        try stopPlayback()
+        speaking = { id, text: "", told: false, receivedAudio: false }
+        try finish(id)
+      }
+      return
+    }
+    if (frame.kind === "drained") {
+      try finish(frame.id)
+      try sync()
+      return
+    }
+    if (frame.kind === "open") return
+    if (frame.kind === "closed") throw ready ? new SpeechEnded() : busy()
+    const received = frame.payload
+    if (received instanceof ArrayBuffer) {
+      const sample = try Effect.try(() => speechFrame(received))
+      if (speaking !== null && sample?.context === String(speaking.id) && volume > 0) {
+        try Effect.try(() => speaker.play(sample.pcm, volume, 1))
+        speaking.receivedAudio = true
+      }
+      return
+    }
+    if (typeof received !== "string" || received.length > 64_000) throw busy()
+    const payload: unknown = try Effect.try(() => JSON.parse(received))
+    const refused = Schema.decodeUnknownOption(UnavailableEvent)(payload)
+    if (Option.isSome(refused)) throw relayFailure(refused.value)
+    if (!ready) {
+      if (Option.isNone(Schema.decodeUnknownOption(Ready)(payload))) throw busy()
+      ready = true
+      latest = try setup.get()
+      latestVoice = try SubscriptionRef.get(voice)
+      try sync()
+      return
+    }
+    const completed = Schema.decodeUnknownOption(Complete)(payload)
+    if (Option.isSome(completed)) {
+      const current = speaking
+      if (current !== null && completed.value.id === String(current.id)) {
+        const id = current.id
+        if (!current.receivedAudio) try finish(id)
+        else try Effect.try(() => speaker.whenDrained(() => { Queue.offerUnsafe(notifications, { kind: "drained", id }) }))
+        try sync()
+      }
+      return
+    }
+    const recognized = Schema.decodeUnknownOption(Input)(payload)
+    if (Option.isNone(recognized) || recognized.value.event.type !== "end-of-turn") return
+    try heard(recognized.value.event.transcript?.trim() ?? "")
+  })
+}
+
+export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect {
+  const setup = try Setup
+  const workspace = try Workspaces
+  const onboarding = try SetupOnboarding
+  const details = try SavedDetailsService
+  const replies = try Conversation
+  const voice = try SubscriptionRef.make<SetupVoice>({})
+
+  effect function choose(provider: Provider | undefined) {
+    try SubscriptionRef.update(voice, (v) => ({ ...v, provider }))
+  }
+
+  effect function confirmName(right: boolean) {
+    const { nameHeard } = try SubscriptionRef.get(voice)
+    try SubscriptionRef.update(voice, (v) => ({ ...v, nameHeard: undefined }))
+    if (!right || nameHeard === undefined) return false
+    return try details.saveName(nameHeard)
+  }
+
+  effect function askFirstQuestion(spoken: boolean) {
+    const answered = try (spoken ? onboarding.hear("FirstTryStep") : onboarding.answer("FirstTryStep"))
+    if (!answered) return false
+    workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
+    workspace.send({ type: "interact", input: { tag: "EditDraft", text: firstQuestion } }, sentBy("Person")) catch () => undefined
+    const { draftRevision } = (try workspace.get()).assistant.conversation
+    return try replies.say({ tag: "SendDraft", revision: draftRevision })
+  }
+
+  effect function act(step: SetupStage, reply: Reply) {
+    if (reply.kind === "Choose") try choose(reply.provider)
+    else if (reply.kind === "Name") try SubscriptionRef.update(voice, (v) => ({ ...v, nameHeard: reply.name }))
+    else if (reply.kind === "Confirm") try confirmName(reply.right)
+    else if (reply.kind === "Answer") try onboarding.hear(step)
+    else if (reply.kind === "NotNow") {
+      try choose(undefined)
+      try onboarding.hearNotNow(step)
+    } else if (reply.kind === "Ask") try askFirstQuestion(true)
+  }
+
+  try fork.scoped Stream.runForEach(Stream.changes(Stream.map(setup.changes, (s) => s.progress.step)), () =>
+    SubscriptionRef.update(voice, (v) => ({ ...v, provider: undefined, nameHeard: undefined })))
+
+  let on = false
+  let active = false
+  let epoch = 0
+  const sessions = Stream.changes(Stream.map(setup.changes, (s) => {
+    on = readsAloud(s) || (on && s.phase === "Ended")
+    if (!on) {
+      active = false
+      return 0
+    }
+    if (!active) {
+      epoch += 1
+      active = true
+    }
+    return epoch
+  }))
+  try fork.scoped Stream.runDrain(Stream.switchMap(sessions, (session) => session > 0
+    ? Stream.fromEffect(ensuring(Effect.ignore(scoped(runSession(native, setup, workspace, voice, (step, reply) => Effect.ignore(act(step, reply))))), sync(() => {
+      if (epoch === session) active = false
+    })))
+    : Stream.empty))
+
+  return {
+    voice,
+    choose: (provider) => choose(provider),
+    confirmName: (right) => confirmName(right),
+    askFirstQuestion: (spoken) => askFirstQuestion(spoken),
+  }
+})

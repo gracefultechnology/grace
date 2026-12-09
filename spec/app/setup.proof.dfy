@@ -15,7 +15,9 @@ lemma skip_ensures(s: Setup, st: SetupStage)
   ensures (inv(s) ==> canSkip(s, st) ==> stepNeverGoesBack(s, skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepAccountIsPassedOnlyWithAnAccount(s, skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepSetUpEndsOnlyWhileGraceCanThink(s, skip(s, st)))
+  ensures (inv(s) ==> canSkip(s, st) ==> stepSetUpHearsOnlyAfterSayingWhereHerVoiceGoes(s, "skip", skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepTalkIsTriedOnlyWhileGraceSpeaks(s, "skip", skip(s, st)))
+  ensures (inv(s) ==> canSkip(s, st) ==> stepVoiceToldIsKept(s, skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepEachRunEndsOnce(s, skip(s, st), []))
   ensures (inv(s) ==> canSkip(s, st) ==> stepOnlyTheAcknowledgementEnds(s, "skip", skip(s, st)))
   ensures (inv(s) ==> canSkip(s, st) ==> stepOnlyThePersonConfirmsATabletSignIn(s, "skip", skip(s, st)))
@@ -103,4 +105,34 @@ lemma SetupApplyOneFact(s: Setup, stage: SetupStage)
       }
     }
   }
+}
+
+lemma hearNotNow_ensures(s: Setup, st: SetupStage)
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysTheCurrentStepIsNotAlreadyTrue(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysTheCountFitsTheStepsShown(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysPutOffAccountIsStillMissing(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysTheEndIsSavedOnlyWhileGraceCanThink(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysEarlierStepsAreSettled(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysAwayMeansSetUpWentAway(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysEndingIsAtTheHandOver(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysTheHandOverIsNotAQuestion(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysEndTokensCount(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysATabletSignInIsConfirmedForTheSignedInAccount(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> alwaysOnlyAnAuthorizedAccountCarriesAGoogleConnection(hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepRestartKeepsTheStep(s, "hearNotNow", hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepOnlyItsAnswerASkipOrItsOutcomeAdvances(s, "hearNotNow", hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepNeverGoesBack(s, hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepAccountIsPassedOnlyWithAnAccount(s, hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepSetUpEndsOnlyWhileGraceCanThink(s, hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepSetUpHearsOnlyAfterSayingWhereHerVoiceGoes(s, "hearNotNow", hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepTalkIsTriedOnlyWhileGraceSpeaks(s, "hearNotNow", hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepVoiceToldIsKept(s, hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepEachRunEndsOnce(s, hearNotNow(s, st), []))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepOnlyTheAcknowledgementEnds(s, "hearNotNow", hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepOnlyThePersonConfirmsATabletSignIn(s, "hearNotNow", hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepTheAccountComesOnlyFromItsOwnSource(s, "hearNotNow", hearNotNow(s, st)))
+  ensures (inv(s) ==> canHearNotNow(s, st) ==> stepTheGoogleLinkChangesOnlyByReport(s, "hearNotNow", hearNotNow(s, st)))
+{
+  skip_ensures(s, st);
+  assert hearNotNow(s, st) == skip(s, st);
 }

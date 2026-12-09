@@ -1,16 +1,13 @@
-// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Working together rings Talk while Grace speaks"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Working together rings Talk while Grace speaks"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"
 import { AnswerChip, AnswerChips, Button, GraceDock, Input, PageText, SetupStep, type SetupRing, type SetupStepProps } from "@repo/ui";
 import { Effect } from "effect";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { useMachine } from "../gen/app__network.react.ts";
 import type { TextSize } from "../gen/app__preferences.ts";
-import { enabled } from "../gen/app__workspace.ts";
 import {
   type RingTarget,
   type Setup,
   type SetupStage,
-  type SkipCost,
-  type WifiLine,
   canAnswer,
   canLeave,
   canRetryEnd,
@@ -26,44 +23,14 @@ import {
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import { useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
+import { firstQuestion, shownLine, skipCostCopy, stepCopy, wifiLines } from "./setupLines.ts";
+import { SetupSpeech } from "./setupSpeech.vibe";
+import { useRuntime, useSetupSelector, useSetupVoice, useWorkspace } from "./useApp.ts";
 import { Wifi, type WifiShell } from "./Wifi.tsx";
 import { ssidOf } from "./wifi.vibe";
 import { deviceWifiStore, type WifiRuntime } from "./wifiStore.ts";
 
 const stepNames = ["Meet Grace", "Get comfortable", "Get connected", "Email and calendar", "About you", "Working together", "First try"] as const;
-
-const firstQuestion = "What’s on my calendar today?";
-
-const stepCopy: Record<SetupStage, { readonly line: string; readonly actionLabel?: string }> = {
-  MeetStep: { line: "Hello. I’m Grace. I’m going to help you set up your tablet. I help with everyday things: your email, your appointments, your bills, and your family.", actionLabel: "Let’s start" },
-  ComfortStep: { line: "Is the writing easy to read?", actionLabel: "Yes, it’s easy to read" },
-  WifiStep: { line: "Next, let’s get you online. Which one is your Wi‑Fi?" },
-  AccountStep: { line: "Now, your Grace account. Sign in with your mobile number or email, and I’ll send you a code." },
-  EmailStep: { line: "Next, your email and calendar. Do you use Google or Apple for them? I can bring them in, so I can read your email to you and keep track of your appointments." },
-  NameStep: { line: "Now, a little about you. What should I call you?" },
-  TogetherStep: { line: "Next, how to ask me for help, any time. Just say, Hey Grace. Try it now. While the microphone is on, your voice goes to Grace’s cloud to be understood, and my replies come back to be spoken." },
-  FirstTryStep: { line: `Let’s practice a task together. Ask me, “${firstQuestion}”` },
-  HandOverStep: { line: "You’re all set. I’m here whenever you need a hand." },
-};
-
-const wifiLines: Record<WifiLine, (network: string) => string> = {
-  WifiAsk: () => stepCopy.WifiStep.line,
-  WifiPassword: (network) => `What’s the password for ${network}? It’s often on a sticker on your internet box.`,
-  WifiJoining: (network) => `Connecting to ${network}…`,
-  WifiWrong: (network) => `That password didn’t work for ${network}. It’s often on a sticker on your internet box. Shall we try again?`,
-  WifiFar: (network) => `I couldn’t reach ${network}. It may be too far from the tablet. Shall we try another network?`,
-};
-
-const skipCostCopy: Record<SkipCost, string> = {
-  NeedsInternet: "We’ll get you online later.",
-  GraceCannotHelp: "I can’t help with email and tasks until your Grace account is set up.",
-  NoEmailYet: "You can add your email and calendar any time in Settings.",
-  GreetsWithoutName: "I’ll greet you without a name. You can add it later in Settings.",
-  KeepsCurrentSetting: "Your current setting stays. You can change it later in Settings.",
-  LearnsLater: "You can try this later in my window.",
-  NotSkippable: "",
-};
 
 const ringFor = (target: RingTarget): SetupRing | undefined => (target === "RingOnTalk" ? "talk" : undefined);
 
@@ -93,14 +60,18 @@ const selectSetup = (setup: Setup | undefined) => setup;
 export function SetupOverlay() {
   const runtime = useRuntime();
   const setup = useSetupSelector(selectSetup);
-  const { workspace, can, send, current, say } = useWorkspace();
+  const { workspace, can, send } = useWorkspace();
+  const voice = useSetupVoice();
   const [nameInput, setNameInput] = useState("");
   const [practiceDraft, setPracticeDraft] = useState("");
-  const [provider, setProvider] = useState<"Google" | "Apple">();
   if (!setup || !showsSetUp(setup)) return null;
 
   const step = setup.progress.step;
   const copy = stepCopy[step];
+  const line = shownLine(setup, voice);
+  const { provider, nameHeard } = voice;
+  const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
+  const setProvider = (chosen: "Google" | "Apple" | undefined) => speech((s) => s.choose(chosen));
   const shown = shownStepOf(step);
   const progress = step === "HandOverStep" ? undefined : { title: stepNames[shown - 1] ?? "", step: shown, total: shownStepCount };
   const ring = ringFor(ringOn(setup));
@@ -114,16 +85,7 @@ export function SetupOverlay() {
     const event = { type: "chooseSettingsPage", page } as const;
     void runOnboarding((s) => s.leave()).then(() => { if (can(event)) void send(event); });
   };
-  const askFirstQuestion = () => {
-    void runOnboarding((s) => s.answer("FirstTryStep")).then(async (answered) => {
-      if (!answered) return;
-      const open = { type: "openGrace" } as const;
-      const edit = { type: "interact", input: { tag: "EditDraft", text: firstQuestion } } as const;
-      if (enabled(current(), open, "Person")) await send(open);
-      if (enabled(current(), edit, "Person")) await send(edit);
-      await say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision });
-    });
-  };
+  const askFirstQuestion = () => speech((s) => s.askFirstQuestion(false));
 
   let content: ReactNode;
   if (step === "ComfortStep" && preferences) {
@@ -155,9 +117,15 @@ export function SetupOverlay() {
       <GoogleConnection onSetUp={() => openSetting("AccountSettings")} />
     ) : (
       <div className="flex flex-col items-start gap-3">
-        <PageText role="status">Apple sign-in isn’t here yet. Someone can add your Apple email in Settings later.</PageText>
         <Button variant="tinted" size="pill" onClick={() => setProvider(undefined)}>Back</Button>
       </div>
+    );
+  } else if (step === "NameStep" && nameHeard !== undefined) {
+    content = (
+      <AnswerChips>
+        <AnswerChip onClick={() => speech((s) => s.confirmName(true))}>Yes</AnswerChip>
+        <AnswerChip onClick={() => speech((s) => s.confirmName(false))}>No</AnswerChip>
+      </AnswerChips>
     );
   } else if (step === "NameStep") {
     content = (
@@ -198,14 +166,13 @@ export function SetupOverlay() {
     <GraceDock
       value={practiceDraft}
       onValueChange={setPracticeDraft}
-      onMicChange={(on) => { if (on && canAnswer(setup, "TogetherStep")) answer("TogetherStep"); }}
       onSend={() => setPracticeDraft("")}
     />
   ) : undefined;
 
   const onClose = canLeave(setup) ? () => void runOnboarding((s) => s.leave()) : undefined;
 
-  const card: SetupStepProps = { progress, line: copy.line, speaking: readsAloud(setup), content, action, notNow, ring, dock, onClose };
+  const card: SetupStepProps = { progress, line: line.text, speaking: readsAloud(setup), content, action, notNow, ring, dock, onClose };
   return (
     <div className="fixed inset-0 z-25 flex items-center justify-center p-4">
       {step === "WifiStep" ? <WifiStepPage card={card} /> : <SetupStep {...card} />}

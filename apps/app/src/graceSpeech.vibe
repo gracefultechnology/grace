@@ -22,15 +22,15 @@ const leaseToken = /^(?:[A-Za-z0-9_-]{43}|[a-f0-9]{64})$/
 schema RawLease { version: 1; sessionId: string; token: string; expiresAt: string; wsUrl: string }
 type Lease = { readonly version: 1; readonly sessionId: string; readonly token: SecretSpeechToken; readonly expiresAt: string; readonly wsUrl: string }
 schema Transcript { type: string; transcript?: string }
-schema Ready { t: "ready"; version: 1; sampleRate: 16000; channels: 1 }
-schema Input { t: "stt"; event: Transcript }
-schema Complete { t: "complete"; id: string }
-schema UnavailableEvent { t: "error"; code: string; reason?: string }
+export schema Ready { t: "ready"; version: 1; sampleRate: 16000; channels: 1 }
+export schema Input { t: "stt"; event: Transcript }
+export schema Complete { t: "complete"; id: string }
+export schema UnavailableEvent { t: "error"; code: string; reason?: string }
 schema NativeWakeStatus { available: boolean; permitted: boolean }
 schema NativeWakeDetection { generation: Schema.Int }
 
 error SpeechUnavailable { failure: SpeechFailure }
-error SpeechEnded
+export error SpeechEnded
 type PasswordViewState = Effect.Success<ReturnType<PasswordViews.Shape["get"]>>
 type InputFrame = { kind: "setup"; setup: SetupState } | { kind: "view"; view: PasswordViewState } | { kind: "state"; workspace: Workspace } | { kind: "open" } | { kind: "closed" } |
   { kind: "received"; payload: unknown } | { kind: "drained"; token: number; played: boolean }
@@ -50,16 +50,16 @@ export type Heard = { token: number; words: string } | undefined
 export type Spoken = { token: number; fraction: number } | undefined
 
 const charsPerSecond = 14
-const heldAudioBytes = firstWordLimitMs * speechBytesPerMs
+export const heldAudioBytes = firstWordLimitMs * speechBytesPerMs
 const readyCheck = "5 seconds"
 const readyAfterTouchMs = 2 * 60_000
-const busy = () => new SpeechUnavailable({ failure: "ServiceBusy" })
+export const busy = () => new SpeechUnavailable({ failure: "ServiceBusy" })
 
 function refusal(status: number): SpeechFailure {
   return status === 401 ? "SignedOut" : status === 402 ? "NoAllowance" : "ServiceBusy"
 }
 
-function relayFailure(event: typeof UnavailableEvent.Type) {
+export function relayFailure(event: typeof UnavailableEvent.Type) {
   if (event.code === "closed") return new SpeechEnded()
   if (event.code === "unauthorized") return new SpeechUnavailable({ failure: "SignedOut" })
   return new SpeechUnavailable({ failure: event.reason === "allowance_exhausted" || event.reason === "insufficient_credits" ? "NoAllowance" : "ServiceBusy" })
@@ -82,7 +82,7 @@ export function mayOfferTalk(state: Workspace) {
   return !privateSurfaceActive(state) && state.device.reasoningAvailable && state.device.connectivity === "Online"
 }
 
-function outputVolume(prefs: Workspace["preferences"]["session"]) {
+export function outputVolume(prefs: Workspace["preferences"]["session"]) {
   return prefs.voiceOutput && !prefs.muted ? prefs.volume / 100 : 0
 }
 
@@ -163,12 +163,12 @@ function speechWanted(workspace: Workspace) {
     (assistant.conversation.voice || assistant.conversation.turn === "Speaking" || assistant.conversation.turn === "Paused")
 }
 
-effect function wire(socket: WebSocket, payload: object) {
+export effect function wire(socket: WebSocket, payload: object) {
   if (socket.readyState !== 1) throw busy()
   try Effect.try(() => socket.send(JSON.stringify(payload)))
 }
 
-function phrases(text: string) {
+export function phrases(text: string) {
   const rest = text.trim().slice(0, 4096)
   const chunks: string[] = []
   let at = 0
@@ -183,7 +183,7 @@ function phrases(text: string) {
   return chunks
 }
 
-function speechEvents(socket: WebSocket) {
+export function speechEvents(socket: WebSocket) {
   return Stream.callback<InputFrame>((queue) => acquireRelease(Effect.orDie(Effect.try(() => {
     const open = () => { Queue.offerUnsafe(queue, { kind: "open" }) }
     const end = () => { Queue.offerUnsafe(queue, { kind: "closed" }) }
@@ -203,7 +203,7 @@ function speechEvents(socket: WebSocket) {
   })), (remove) => Effect.ignore(Effect.try(remove))))
 }
 
-effect function speechConnection(native: boolean) {
+export effect function speechConnection(native: boolean) {
   const lease = try acquireRelease(checkedLease(native), (leased) => revoke(native, leased))
   const speechProof = applyConversation(initialConversation, { type: "talk" }, sentBy("ConversationUser")) catch () => undefined
   if (speechProof === undefined) throw new SpeechEnded()
@@ -638,7 +638,7 @@ effect function keepSpeechReady(workspace: Workspaces.Shape) {
   })
 }
 
-effect function pageVisible() {
+export effect function pageVisible() {
   return !(Effect.try(() => webView.hidden()) catch () => true)
 }
 
