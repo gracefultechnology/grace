@@ -1,31 +1,31 @@
 # Set up a new tablet
 
-A new tablet walks its owner through a short set-up before Home. The steps,
-in order: Wi-Fi, connecting an email account (with Not now), her preferred
-name, speaking pace and text size with a live preview, a short explanation
-of what Grace does, trying Talk, trying Type, closing Grace, bringing her
-back with Ask Grace, then Grace's own question, "What would you like to
-do?". Set-up uses English and one voice. It offers no language or wake-word picker.
+A new tablet walks its owner through a short, voice-first set-up before
+Home, in seven steps: Meet Grace; Get comfortable (is the writing easy to
+read); Get connected (her Wi-Fi, then her Grace account); Email and calendar
+(Google or Apple); About you (what to call her); Working together ("Hey
+Grace"); and First try ("What's on my calendar today?"). Set-up uses English
+and one voice. It offers no language or wake-word picker.
 
-This follows PRD ONB-01 to ONB-03 (`prototype/prd.md:923–927`), with three
-changes. Wi-Fi comes first, because thinking and
-speech run in the cloud. The account step comes before anything spoken,
-because Grace can think only once an email account is connected and the
-cloud account behind speech and reasoning is usable, so Not now there
-leaves Grace unable to answer. ONB-01 lets only the sign-in be skipped;
-here every step but the explanation can be put off, each at a stated cost.
+This follows the voice onboarding design (owner decision, December 9;
+`packages/ui/src/flows/VoiceOnboarding.tsx`), which replaces PRD ONB-01 to
+ONB-03's ten-step order. Getting connected comes early because thinking and
+speech run in the cloud. Every step but Meet Grace can be put off, each at a
+stated cost; putting off Wi-Fi or the Grace account no longer stops set-up,
+which carries on to Email and calendar and waits only at the hand-over.
 
-Set-up is its own record, not a conversation. Until Grace can think, every
-step is fixed written text answered by a tap or by typing, and no step
-needs Grace to reason. Speech is Cartesia through the cloud, used only
-where it reports it is available: Grace reads the lines aloud, and the
-Talk step can be tried. The
+Set-up is its own record, not a conversation. Every step is a fixed line
+with a few big answers, and no step needs Grace to reason. Until her voice is
+available the lines stay written and are answered by a tap or by typing.
+Speech is Cartesia through the cloud, used only where it reports it is
+available: Grace reads the lines aloud, and Hey Grace can be tried. The
 record survives a restart, unlike the conversation. Which email accounts
 exist, and how one is connected, is the accounts model's; whether the cloud
 account is signed in and usable is the cloud connection's; her name is the
-memory model's Name fact. Set-up only hears each of them. Pace and text size
-stay the preferences model's: a set-up answer there is the same preview and
-acknowledged save that Settings uses.
+memory model's Name fact. Set-up only hears each of them, and shows the
+Wi-Fi page and the Grace account sign-in inside its own steps rather than
+building its own. Text size stays the preferences model's: a set-up answer
+there is the same preview and acknowledged save that Settings uses.
 
 ## Story: Set up my tablet
 
@@ -40,12 +40,14 @@ is signed in and usable (signed in, and not needing attention), whether she
 has a saved name, and whether cloud speech is available. Grace can think
 only while an email account is connected, the cloud account is usable and
 the tablet is online. The hand-over is the place after the last step, where
-set-up is ending.
+set-up is ending. Each step belongs to one of the seven steps she sees;
+Get connected holds two, Wi-Fi and then the Grace account.
 
 ```quint
 import preferences as P from "./preferences"
 import shell as S from "./shell"
-type SetupStage = WifiStep | AccountStep | NameStep | PaceStep | TextSizeStep | ExplainStep | TalkStep | TypeStep | CloseStep | ReopenStep | HandOverStep
+import network as N from "./network"
+type SetupStage = MeetStep | ComfortStep | WifiStep | AccountStep | EmailStep | NameStep | TogetherStep | FirstTryStep | HandOverStep
 type SetupPhase = Unstarted | Answering | Away | Ending | EndFailed | Ended
 type SetupFacts = { online: bool, accountConnected: bool, cloudUsable: bool, named: bool, speechAvailable: bool }
 type StepOutcome = Pending | Done | PutOff
@@ -53,15 +55,17 @@ type SetupProgress = { step: SetupStage, outcomes: int -> StepOutcome }
 type Setup = { phase: SetupPhase, progress: SetupProgress, facts: SetupFacts, wentAway: bool, endToken: int, graceAccount: GraceAccount, tabletSignIn: TabletSignIn, googleLink: GoogleLink }
 type SetupEffect = | AskWhatToDo
 type SetupResult = { state: Setup, out: List[SetupEffect] }
-pure val allSetupSteps: List[SetupStage] = List(WifiStep, AccountStep, NameStep, PaceStep, TextSizeStep, ExplainStep, TalkStep, TypeStep, CloseStep, ReopenStep, HandOverStep)
+pure val allSetupSteps: List[SetupStage] = List(MeetStep, ComfortStep, WifiStep, AccountStep, EmailStep, NameStep, TogetherStep, FirstTryStep, HandOverStep)
 pure def orderOf(st: SetupStage): int =
-  if (st == WifiStep) 0 else if (st == AccountStep) 1 else if (st == NameStep) 2 else if (st == PaceStep) 3
-  else if (st == TextSizeStep) 4 else if (st == ExplainStep) 5 else if (st == TalkStep) 6 else if (st == TypeStep) 7
-  else if (st == CloseStep) 8 else if (st == ReopenStep) 9 else 10
+  if (st == MeetStep) 0 else if (st == ComfortStep) 1 else if (st == WifiStep) 2 else if (st == AccountStep) 3
+  else if (st == EmailStep) 4 else if (st == NameStep) 5 else if (st == TogetherStep) 6 else if (st == FirstTryStep) 7 else 8
 pure def nextStep(st: SetupStage): SetupStage =
-  if (st == WifiStep) AccountStep else if (st == AccountStep) NameStep else if (st == NameStep) PaceStep
-  else if (st == PaceStep) TextSizeStep else if (st == TextSizeStep) ExplainStep else if (st == ExplainStep) TalkStep
-  else if (st == TalkStep) TypeStep else if (st == TypeStep) CloseStep else if (st == CloseStep) ReopenStep else HandOverStep
+  if (st == MeetStep) ComfortStep else if (st == ComfortStep) WifiStep else if (st == WifiStep) AccountStep
+  else if (st == AccountStep) EmailStep else if (st == EmailStep) NameStep else if (st == NameStep) TogetherStep
+  else if (st == TogetherStep) FirstTryStep else HandOverStep
+pure def shownStepOf(st: SetupStage): int =
+  if (st == MeetStep) 1 else if (st == ComfortStep) 2 else if (st == WifiStep or st == AccountStep) 3
+  else if (st == EmailStep) 4 else if (st == NameStep) 5 else if (st == TogetherStep) 6 else if (st == FirstTryStep) 7 else 8
 pure val noFacts: SetupFacts = { online: false, accountConnected: false, cloudUsable: false, named: false, speechAvailable: false }
 pure def graceThinks(f: SetupFacts): bool = f.accountConnected and f.cloudUsable and f.online
 pure def outcomeOf(p: SetupProgress, st: SetupStage): StepOutcome = p.outcomes.getOr(orderOf(st), Pending)
@@ -73,11 +77,11 @@ pure def outcomeFor(answered: bool): StepOutcome = if (answered) Done else PutOf
 
 Nothing is answered yet and set-up has not ended. The first screen is the
 start screen, waiting for the host to report its facts; set-up's own pages
-show from that report on.
+show from that report on, beginning with Meet Grace.
 
 ```quint
 pure val initial: Setup = {
-  phase: Unstarted, progress: { step: WifiStep, outcomes: Map() },
+  phase: Unstarted, progress: { step: MeetStep, outcomes: Map() },
   facts: noFacts, wentAway: false, endToken: 0, graceAccount: CheckingAccount, tabletSignIn: NoTabletSignIn, googleLink: GoogleLinkUnknown
 }
 pure def showsSetUp(s: Setup): bool = s.phase == Answering or s.phase == Ending or s.phase == EndFailed
@@ -85,16 +89,19 @@ pure def showsSetUp(s: Setup): bool = s.phase == Answering or s.phase == Ending 
 
 ### A step whose outcome is already true is passed
 
-Wi-Fi is passed when the tablet is online. The account step is passed when an email account is
-connected, and the name step when she has a saved name. A step put off with
-Not now is cleared the moment its outcome comes true: coming online clears a
-put-off Wi-Fi step. Passing never goes beyond the name step, and never
-repeats a finished step.
+Wi-Fi is passed when the tablet is online, the Grace account when the cloud
+account is usable, Email and calendar when an email account is connected,
+and About you when she has a saved name. A step put off with Not now is
+cleared the moment its outcome comes true: coming online clears a put-off
+Wi-Fi step. Passing never goes beyond About you, and never repeats a
+finished step. Her name is asked rather than taken from the email account,
+because the cloud reports only the account's address.
 
 ```quint
 pure def passes(st: SetupStage, f: SetupFacts): bool =
   if (st == WifiStep) f.online
-  else if (st == AccountStep) f.accountConnected
+  else if (st == AccountStep) f.cloudUsable
+  else if (st == EmailStep) f.accountConnected
   else if (st == NameStep) f.named
   else false
 pure def passOne(p: SetupProgress, st: SetupStage, f: SetupFacts): SetupProgress =
@@ -102,7 +109,7 @@ pure def passOne(p: SetupProgress, st: SetupStage, f: SetupFacts): SetupProgress
     { step: if (p.step == st) nextStep(st) else p.step, outcomes: withOutcome(p, st, true) }
   else p
 pure def settledProgress(p: SetupProgress, f: SetupFacts): SetupProgress =
-  passOne(passOne(passOne(p, WifiStep, f), AccountStep, f), NameStep, f)
+  passOne(passOne(passOne(passOne(p, WifiStep, f), AccountStep, f), EmailStep, f), NameStep, f)
 ```
 
 ### Once started, the current step is never one already true
@@ -118,14 +125,15 @@ pure def alwaysTheCurrentStepIsNotAlreadyTrue(s: Setup): bool =
 
 ### The progress count fits the steps of this build
 
-Set-up shows "Step n of 10", where 10 counts every step but the
-hand-over. A step passed because it was already true still counts, so the
-number only goes up within a run: a tablet already online opens on
-"Step 2 of 10".
+Set-up shows the name of the step she is on and "Step n of 7", where 7
+counts the steps she sees; Wi-Fi and the Grace account share Get connected,
+step 3. A step passed because it was already true still counts, so the
+number only goes up within a run: a tablet already online and signed in
+goes from Get comfortable straight to Email and calendar, step 4.
 
 ```quint
-pure val shownStepCount: int = 10
-pure def progressNumber(s: Setup): int = orderOf(s.progress.step) + 1
+pure val shownStepCount: int = 7
+pure def progressNumber(s: Setup): int = shownStepOf(s.progress.step)
 pure def alwaysTheCountFitsTheStepsShown(s: Setup): bool =
   (s.phase == Answering) implies (1 <= progressNumber(s) and progressNumber(s) <= shownStepCount)
 ```
@@ -154,11 +162,36 @@ pure def stepRestartKeepsTheStep(before: Setup, via: str, after: Setup): bool =
     (after.progress.step == before.progress.step or passes(before.progress.step, after.facts))
 ```
 
+### Get connected says what went wrong with the Wi-Fi in Grace's words
+
+The Wi-Fi page's own outcome decides Grace's line. While it waits for her to
+choose, she asks which one is her Wi-Fi; a password the network refused
+brings back the password box with "That password didn't work", and a
+network Android could not reach says Grace couldn't reach it and offers
+another. Joining shows that she is connecting. The line is read from the
+Wi-Fi page and changes nothing in it.
+
+```quint
+type WifiLine = WifiAsk | WifiPassword | WifiJoining | WifiWrong | WifiFar
+pure def wifiLine(join: N::NetworkJoin): WifiLine =
+  if (join.phase == N::PrivateEntry) (if (join.errors > 0 and join.explanation != "") WifiWrong else WifiPassword)
+  else if (join.phase == N::Joining) WifiJoining
+  else if (join.phase == N::JoinFailed) WifiFar
+  else WifiAsk
+pure def lawARefusedPasswordIsWrongAndAnUnreachableNetworkIsFar(join: N::NetworkJoin): bool =
+  (wifiLine(join) == WifiWrong implies join.phase == N::PrivateEntry) and
+  (wifiLine(join) == WifiFar implies join.phase == N::JoinFailed)
+pure val joinValues: Set[N::NetworkJoin] = Set(N::initial, { ...N::initial, phase: N::PrivateEntry },
+  { ...N::initial, phase: N::PrivateEntry, errors: 1, explanation: "That password didn't work." },
+  { ...N::initial, phase: N::Joining }, { ...N::initial, phase: N::JoinFailed, explanation: "Network unavailable" })
+```
+
 ### Connectivity, the accounts, her name and speech are facts reported to set-up
 
 Set-up does not connect anything itself. The Wi-Fi page, the accounts
 model, the cloud connection, the memory model and cloud speech do; set-up
-hears that the tablet came online or went offline, that an email account
+shows the Wi-Fi page and the Grace account sign-in inside Get connected,
+and hears that the tablet came online or went offline, that an email account
 was connected or removed, that the cloud account became usable or stopped
 being usable, that her name was saved or deleted, and that speech became
 available or stopped. It hears nothing before the host's first report,
@@ -181,17 +214,19 @@ pure def speechChanged(s: Setup, available: bool): Setup = { ...s, facts: { ...s
 
 ### Within a run, a step advances only on its own answer, a skip, or its outcome coming true
 
-Pace, text size, the explanation of what Grace does and the four practice
-steps are answered by their own control: the shell sends the pace and text
-size answers only once the preferences store acknowledges the choice (a
-choice equal to the current setting needs no save and is answered at once),
-Talk when she has spoken once, Type when she has sent a typed line, Close
-when she has closed Grace's window, and Reopen when she has brought it back
-with Ask Grace. The explanation says in one sentence what Grace does, and
-that while the microphone is on her voice goes to the cloud to be
-understood and Grace's replies come back from it to be spoken. In the Close
-step, closing Grace's window is her answer; it does not leave set-up. A tap anywhere else, or an
-answer meant for another step, is refused. The name step is answered by the
+Meet Grace, Get comfortable, Working together and First try are answered by
+their own control. Meet Grace says who Grace is and is answered by Next. Get
+comfortable asks whether the writing is easy to read: Bigger and Smaller
+change the text size, which the shell sends as a preview and saves only
+once the preferences store acknowledges it, and Yes answers the step.
+Working together asks her to say "Hey Grace", and says in one sentence that
+while the microphone is on her voice goes to Grace's cloud to be understood
+and her replies come back from it to be spoken; it is answered when she has
+spoken once. First try asks her to ask "What's on my calendar today?" and is
+answered by asking it, while Grace can think; the question is then Grace's
+first in the ordinary conversation. A tap anywhere else, or an answer meant
+for another step, is refused. Wi-Fi, the Grace account and Email and
+calendar are answered by their outcome coming true, and About you by the
 memory model saving her name. Answering the last step reaches the hand-over
 and, while Grace can think, asks the store to keep that set-up has ended;
 otherwise she goes to Home, where set-up waits. Within a run the step never
@@ -199,7 +234,7 @@ goes back; only Run set-up again starts over.
 
 ```quint
 pure def answerable(st: SetupStage): bool =
-  st == PaceStep or st == TextSizeStep or st == ExplainStep or st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep
+  st == MeetStep or st == ComfortStep or st == TogetherStep or st == FirstTryStep
 pure def reachHandOver(q: SetupProgress, s: Setup): Setup =
   if (graceThinks(s.facts)) { ...s, progress: q, phase: Ending, endToken: s.endToken + 1 }
   else { ...s, progress: q, phase: Away, wentAway: true }
@@ -208,7 +243,8 @@ pure def moveOn(st: SetupStage, s: Setup, answered: bool): Setup =
   val q = settledProgress(onward, s.facts)
   if (q.step == HandOverStep) reachHandOver(q, s) else { ...s, progress: q }
 pure def canAnswer(s: Setup, st: SetupStage): bool =
-  s.phase == Answering and st == s.progress.step and answerable(st) and (st != TalkStep or readsAloud(s))
+  s.phase == Answering and st == s.progress.step and answerable(st) and
+    (st != TogetherStep or readsAloud(s)) and (st != FirstTryStep or graceThinks(s.facts))
 pure def answer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def stepOnlyItsAnswerASkipOrItsOutcomeAdvances(before: Setup, via: str, after: Setup): bool =
   after.progress.step != before.progress.step implies
@@ -217,78 +253,71 @@ pure def stepNeverGoesBack(before: Setup, after: Setup): bool =
   before.phase != Ended implies orderOf(after.progress.step) >= orderOf(before.progress.step)
 ```
 
-### Each practice step rings at most one control
+### Working together rings Talk while Grace speaks
 
-The practice steps point at the control they teach with a ring: Talk at
-the dock's Talk button while Grace speaks, Type at the Type button, Close at
-the window's Close button and Reopen at Ask Grace in the rail. No other
-step, and no step while set-up is not being answered, rings anything. While
-speech is unavailable the Talk step rings nothing and says why.
+Working together points at the dock's Talk button with a ring while Grace
+speaks. No other step, and no step while set-up is not being answered,
+rings anything. While speech is unavailable Working together rings nothing
+and says why.
 
 ```quint
-type RingTarget = NoRing | RingOnTalk | RingOnType | RingOnClose | RingOnAskGrace
+type RingTarget = NoRing | RingOnTalk
 pure def ringOn(s: Setup): RingTarget =
   if (s.phase != Answering) NoRing
-  else if (s.progress.step == TalkStep) (if (readsAloud(s)) RingOnTalk else NoRing)
-  else if (s.progress.step == TypeStep) RingOnType
-  else if (s.progress.step == CloseStep) RingOnClose
-  else if (s.progress.step == ReopenStep) RingOnAskGrace
+  else if (s.progress.step == TogetherStep) (if (readsAloud(s)) RingOnTalk else NoRing)
   else NoRing
 ```
 
-### Every step but the explanation can be put off, at a stated cost, and is offered again in one place
+### Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place
 
-Not now on Wi-Fi moves on, and the account step then waits for the
-internet, so offline set-up stops there: her name, pace and text size come
-after it. The account step offers Wi-Fi again, as the one thing it needs.
-Not now on the account takes her to Home, where the browser, Settings and
-the Wi-Fi page work by hand and Grace's window says she needs an account to
-help; Email and Calendar stay empty. Set-up stays on Home until she taps
-Carry on setting up, its one way back; once an account is connected the
-account step is settled, and carrying on starts at the step after it. Not
-now on the name means Grace greets her without one, and her name can be
-given later in Settings. On pace or text size, the live preview is undone,
-the current setting stays, and Settings has the same choice. On a practice
-step, she learns it later in Grace's own window, where the control still
-works. Not now on Talk is always allowed; while speech is unavailable it is
-the only way on. Not now on the last practice step reaches the hand-over as
-answering it does. The explanation of what Grace does has only Next.
+Not now on Wi-Fi moves on to the Grace account, which needs the internet,
+and offers Wi-Fi again. Not now on the Grace account moves on to Email and
+calendar: Grace cannot help until the account is set up, and set-up waits
+on Home at the end, where Carry on setting up finishes it once she can.
+Not now on Email and calendar means Grace cannot read her email or
+appointments yet; Settings offers it again. Not now on About you means
+Grace greets her without a name, which can be given later in Settings. On
+Get comfortable, the live preview is undone, the current setting stays, and
+Settings has the same choice. On Working together and First try, she
+learns it later in Grace's own window, where it still works; while speech
+is unavailable Not now is the only way on from Working together, and while
+Grace cannot think the only way on from First try. Not now on First try
+reaches the hand-over as answering it does. Meet Grace has only Next.
 
 ```quint
-type SkipCost = NeedsInternet | GraceCannotHelp | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
+type SkipCost = NeedsInternet | GraceCannotHelp | NoEmailYet | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
 type OfferedAgain = OnTheAccountStep | CarryOnSettingUp | InSettings | InGracesWindow | NotOffered
 pure def skipCost(st: SetupStage): SkipCost =
   if (st == WifiStep) NeedsInternet else if (st == AccountStep) GraceCannotHelp
-  else if (st == NameStep) GreetsWithoutName else if (st == PaceStep or st == TextSizeStep) KeepsCurrentSetting
-  else if (st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep) LearnsLater else NotSkippable
+  else if (st == EmailStep) NoEmailYet else if (st == NameStep) GreetsWithoutName
+  else if (st == ComfortStep) KeepsCurrentSetting
+  else if (st == TogetherStep or st == FirstTryStep) LearnsLater else NotSkippable
 pure def offeredAgain(st: SetupStage): OfferedAgain =
   if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) CarryOnSettingUp
-  else if (st == NameStep or st == PaceStep or st == TextSizeStep) InSettings
-  else if (st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep) InGracesWindow else NotOffered
+  else if (st == EmailStep or st == NameStep or st == ComfortStep) InSettings
+  else if (st == TogetherStep or st == FirstTryStep) InGracesWindow else NotOffered
 pure def canSkip(s: Setup, st: SetupStage): bool = s.phase == Answering and st == s.progress.step and skipCost(st) != NotSkippable
-pure def skip(s: Setup, st: SetupStage): Setup =
-  if (st == AccountStep)
-    { ...s, phase: Away, wentAway: true, progress: { ...s.progress, outcomes: withOutcome(s.progress, st, false) } }
-  else moveOn(st, s, false)
+pure def skip(s: Setup, st: SetupStage): Setup = moveOn(st, s, false)
 pure def accountPutOff(s: Setup): bool = outcomeOf(s.progress, AccountStep) == PutOff
 pure def lawEveryPutOffStepIsOfferedAgain(st: SetupStage): bool =
   (skipCost(st) == NotSkippable) == (offeredAgain(st) == NotOffered)
 ```
 
-### Set-up never passes the account step without an account
+### Set-up passes the Grace account only with an account or her Not now
 
 Nothing claims Grace can help before she can think and speak. The account
-step says plainly what connecting lets Grace do: read her email and
-calendar to help her, and send an email, move one to Trash or change an
-event only when she says so. An account put off is still missing, and
-set-up is still at its step; while the account step is current it is never
-yet done.
+step says plainly what the Grace account lets Grace do, and Email and
+calendar says what connecting lets her do: read her email and calendar to
+help her, and send an email, move one to Trash or change an event only when
+she says so. An account put off is still missing: it stays put off only
+while the cloud account is not usable, and is done the moment it is.
 
 ```quint
 pure def stepAccountIsPassedOnlyWithAnAccount(before: Setup, after: Setup): bool =
-  (before.progress.step == AccountStep and after.progress.step != AccountStep) implies after.facts.accountConnected
+  (before.progress.step == AccountStep and after.progress.step != AccountStep) implies
+    (after.facts.cloudUsable or accountPutOff(after))
 pure def alwaysPutOffAccountIsStillMissing(s: Setup): bool =
-  accountPutOff(s) implies (not(s.facts.accountConnected) and s.progress.step == AccountStep)
+  accountPutOff(s) implies not(s.facts.cloudUsable)
 ```
 
 ### Set-up ends only while Grace can think
@@ -309,19 +338,20 @@ pure def stepSetUpEndsOnlyWhileGraceCanThink(before: Setup, after: Setup): bool 
 
 ### Set-up is written, and spoken only while cloud speech is available
 
-Every step up to the account is silent text. From the name step on, while
-set-up shows, Grace reads each line aloud and Talk is the dock's main
-button only while Grace can think and cloud speech reports it is available; otherwise the line
-stays written and Type is the main button. The Talk step is answered only
-while Grace speaks, and only once she has been heard, which also needs
-microphone permission: Grace holds it as the tablet's device owner, and on a
-tablet she does not manage the system asks for it; otherwise Not now is the way on.
+Every step up to the Grace account is silent text. From Email and calendar
+on, while set-up shows, Grace reads each line aloud and Talk is the dock's
+main button only while Grace can think and cloud speech reports it is
+available; otherwise the line stays written and Type is the main button.
+Working together is answered only while Grace speaks, and only once she
+has been heard, which also needs microphone permission: Grace holds it as
+the tablet's device owner, and on a tablet she does not manage the system
+asks for it; otherwise Not now is the way on.
 
 ```quint
 pure def readsAloud(s: Setup): bool =
   showsSetUp(s) and graceThinks(s.facts) and s.facts.speechAvailable and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def stepTalkIsTriedOnlyWhileGraceSpeaks(before: Setup, via: str, after: Setup): bool =
-  (via == "answer" and before.progress.step == TalkStep and after.progress.step != TalkStep) implies readsAloud(before)
+  (via == "answer" and before.progress.step == TogetherStep and after.progress.step != TogetherStep) implies readsAloud(before)
 ```
 
 ### Every step before the current one is answered, put off or already true
@@ -332,15 +362,13 @@ Resuming never repeats a finished step, and no step ahead is settled early.
 pure def alwaysEarlierStepsAreSettled(s: Setup): bool =
   allSetupSteps.every(st =>
     if (orderOf(st) < orderOf(s.progress.step)) outcomeOf(s.progress, st) != Pending
-    else if (st == s.progress.step and st == AccountStep) outcomeOf(s.progress, st) != Done
     else outcomeOf(s.progress, st) == Pending)
 ```
 
 ### Leaving mid-way resumes at the same step
 
 While set-up shows, it fills the screen: the rail, Home's cards and
-Settings are out of reach, except Ask Grace in the rail while the Reopen
-step asks for it, Grace's window opens only for the practice steps,
+Settings are out of reach, Grace's window opens only for Working together,
 and only the system's volume keys work beside set-up's own page. Set-up's
 own Close, Back or launcher Home take her to Home, where Carry on setting up brings her
 back to the step she left. The screen sleeping and waking tells set-up
@@ -380,13 +408,13 @@ pure def leadsToSetUpEnds(s: Setup, later: Setup): bool =
 
 The end is kept only when the store acknowledges the current request. Then,
 and only then, set-up hands over: Grace's window opens on the ordinary
-conversation with "What would you like to do?", and her answer there starts
-a task. A failed save says so and offers Retry; an acknowledgement for an
+conversation, where her First try question, or "What would you like to
+do?", starts a task. A failed save says so and offers Retry; an acknowledgement for an
 earlier request is refused. Each request carries its own token, and tokens
 only count up. Saving, a failed save and the end all stand at the
 hand-over, which is never a question. Once ended, set-up stays ended until
-she chooses Run set-up again in Settings, which starts a new run from the
-first step not already true, keeping the host's facts. A run started again
+she chooses Run set-up again in Settings, which starts a new run at Meet
+Grace, keeping the host's facts. A run started again
 ends only by walking it to the hand-over; leaving it waits on Home like any
 other.
 
@@ -399,10 +427,10 @@ pure def canRetryEnd(s: Setup): bool = s.phase == EndFailed
 pure def retryEnd(s: Setup): Setup = { ...s, phase: Ending, endToken: s.endToken + 1 }
 pure def canRunAgain(s: Setup): bool = s.phase == Ended
 pure def runAgain(s: Setup): Setup =
-  { ...s, phase: Answering, wentAway: false, progress: settledProgress({ step: WifiStep, outcomes: Map() }, s.facts) }
+  { ...s, phase: Answering, wentAway: false, progress: settledProgress({ step: MeetStep, outcomes: Map() }, s.facts) }
 pure def stepEachRunEndsOnce(before: Setup, after: Setup, out: List[SetupEffect]): bool =
   ((before.phase == Ended and after.phase != Ended) implies
-    (after.phase == Answering and orderOf(after.progress.step) <= orderOf(PaceStep))) and
+    (after.phase == Answering and orderOf(after.progress.step) <= orderOf(ComfortStep))) and
   ((out.length() > 0) iff (before.phase != Ended and after.phase == Ended))
 pure def stepOnlyTheAcknowledgementEnds(before: Setup, via: str, after: Setup): bool =
   ((before.phase != Ended and after.phase == Ended) implies via == "endSaved") and after.endToken >= before.endToken
@@ -433,7 +461,7 @@ pure def lawSetUpChoicesArePreferencePreviews(settings: P::DisplayPreferences, p
 ### Every way through set-up is reachable
 
 A finished set-up, a failed save, a put-off account, a put-off Wi-Fi step,
-a resumed set-up, Talk tried aloud, and
+a resumed set-up, Hey Grace tried aloud, and
 set-up waiting on Home at the hand-over for Grace to be able to think are
 all reachable.
 
@@ -449,10 +477,10 @@ pure val weight_retryEnd = 16
 pure val weight_runAgain = 16
 pure def sometimesFinished(s: Setup): bool = s.phase == Ended
 pure def sometimesSaveFailed(s: Setup): bool = s.phase == EndFailed
-pure def sometimesAccountPutOff(s: Setup): bool = s.phase == Away and accountPutOff(s)
+pure def sometimesAccountPutOff(s: Setup): bool = accountPutOff(s) and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def sometimesWifiPutOff(s: Setup): bool = outcomeOf(s.progress, WifiStep) == PutOff
 pure def sometimesResumed(s: Setup): bool = s.phase == Answering and s.wentAway and orderOf(s.progress.step) > orderOf(AccountStep)
-pure def sometimesTalkTriedAloud(s: Setup): bool = outcomeOf(s.progress, TalkStep) == Done
+pure def sometimesTalkTriedAloud(s: Setup): bool = outcomeOf(s.progress, TogetherStep) == Done
 pure def sometimesWaitsForGraceAtTheHandOver(s: Setup): bool = s.phase == Away and s.progress.step == HandOverStep and not(graceThinks(s.facts))
 ```
 

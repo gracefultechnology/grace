@@ -1,6 +1,7 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
 import type { JoinableWiFiSecurity, WiFiNetwork, WiFiPlugin } from "@elizaos/os-bridges";
 import { Deferred, Effect, ManagedRuntime } from "effect";
+import { SettingsApp } from "@repo/ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -93,7 +94,7 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
       host.remove();
     });
     const state = () => runtime.runPromise(Effect.flatMap(Effect.service(Machine), (m) => m.get()));
-    const draw = (online: boolean) => act(() => Promise.resolve(root.render(<WifiNetworks runtime={runtime} online={online} frame={{ page: "wifi" }} onSignIn={() => { tablet.signIns += 1; }} />)));
+    const draw = (online: boolean) => act(() => Promise.resolve(root.render(<WifiNetworks runtime={runtime} online={online} shell={(shown) => <SettingsApp page="wifi" {...shown} />} onSignIn={() => { tablet.signIns += 1; }} />)));
     const joinedTo = async (name: string) => {
       await expect.element(page.getByRole("button", { name, exact: true })).not.toBeInTheDocument();
       await expect.element(page.getByRole("region", { name: "Wi-Fi" }).getByText(name, { exact: true })).toBeVisible();

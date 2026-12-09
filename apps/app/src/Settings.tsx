@@ -23,7 +23,7 @@ import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
 import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
-import { Wifi, WifiHelp } from "./Wifi.tsx";
+import { Wifi, WifiHelp, type WifiShell } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
   TextSizeSettings: "text-size", BrightnessSettings: "brightness", VoiceSettings: "voice", NetworkSettings: "wifi", NetworkHelpSettings: "wifi", AccountSettings: "account", EmailCalendarSettings: "email-calendar", AboutSettings: "about",
@@ -38,6 +38,8 @@ const textSizeOptions = Object.values(textSizes);
 const paceOptions: readonly Pace[] = ["Slower", "Normal", "Faster"];
 const sleepDevice = { type: "changeLifecycle", lifecycle: "SleepDevice" } as const;
 const speedOptions = paceOptions.map((pace) => ({ value: pace, label: pace }));
+
+const wifiShell = (frame: Omit<SettingsAppProps, "children">): WifiShell => (shown) => <SettingsApp {...frame} {...shown} />;
 
 const selectSettingsSetup = (setup: Setup | undefined) => ({
   owner: surfaceOwner(setup, window.location.hash),
@@ -357,7 +359,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
   if (page === "EmailCalendarSettings") {
     return <EmailCalendarSettingsPage frame={frame} choose={choose} />;
   }
-  if (page === "NetworkSettings") return <Wifi frame={frame} />;
+  if (page === "NetworkSettings") return <Wifi shell={wifiShell(frame)} />;
   if (page === "NetworkHelpSettings") return <WifiHelp frame={frame} onBack={() => { choose("wifi"); }} />;
 
   return (
