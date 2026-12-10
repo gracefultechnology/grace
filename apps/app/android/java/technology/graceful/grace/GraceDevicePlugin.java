@@ -68,6 +68,11 @@ public class GraceDevicePlugin extends Plugin {
  @PluginMethod public void listen(PluginCall call) { voice.listen(call); }
  @PluginMethod public void stopListening(PluginCall call) { voice.stopListening(call); }
  @PluginMethod public void readBackSpelled(PluginCall call) { voice.readBackSpelled(call); }
+ @PluginMethod public void noteTap(PluginCall call) {
+  String label = call.getString("label", "");
+  android.util.Log.i("GraceVoice", "tap \"" + (label.length() > 60 ? label.substring(0, 60) : label) + "\"");
+  call.resolve();
+ }
  @PluginMethod public void clearSpelled(PluginCall call) { voice.clearSpelled(call); }
 
  @Override protected void handleOnDestroy() {

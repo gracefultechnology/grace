@@ -1788,6 +1788,7 @@ pure val graceDeviceStopSpeakingCall: NativeCall = { plugin: "GraceDevice", meth
 pure val graceDeviceListenCall: NativeCall = { plugin: "GraceDevice", method: "listen", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDeviceStopListeningCall: NativeCall = { plugin: "GraceDevice", method: "stopListening", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDeviceReadBackSpelledCall: NativeCall = { plugin: "GraceDevice", method: "readBackSpelled", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceNoteTapCall: NativeCall = { plugin: "GraceDevice", method: "noteTap", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDeviceClearSpelledCall: NativeCall = { plugin: "GraceDevice", method: "clearSpelled", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val passwordsUnlockCall: NativeCall = { plugin: "ElizaPasswords", method: "unlock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }

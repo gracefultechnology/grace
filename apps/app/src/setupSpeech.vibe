@@ -1,9 +1,9 @@
 // spec/app/conversation.md, "Help during Google's sign-in stays out of her transcript"; spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
 import { echoTailMs } from "../gen/app__conversation.effect.vibe"
-import { Machine as Setup, type Setup as SetupState, type SetupStage, canOpenGoogle, canToldWhereVoiceGoes, hearsOnDevice, wifiLine, listens, readsAloud, skipCost, speaksNow, speaksOnDevice } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, type Setup as SetupState, type SetupStage, canOpenGoogle, canToldWhereVoiceGoes, hearsOnDevice, showsSetUp, wifiLine, listens, readsAloud, skipCost, speaksNow, speaksOnDevice } from "../gen/app__setup.effect.vibe"
 import { speechRatePercent, textScalePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { Pace, TextSize } from "../gen/app__preferences.ts"
-import { type DeviceVoice, deviceVoice } from "./deviceVoice.ts"
+import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
 import { deviceWifiStore } from "./wifiStore.ts"
 import type { SpelledKind } from "./deviceVoice.ts"
 import type { NetworkJoin } from "../gen/app__network.ts"
@@ -717,6 +717,10 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
   }
 
   const device = deviceVoice
+  if (device !== undefined) try fork.scoped Stream.runForEach(Stream.fromEventListener(webView.document, "click"), effect (event) => {
+    const label = try Effect.orDie(Effect.try(() => tapLabel(event)))
+    if (label !== undefined && showsSetUp(try setup.get())) tryPromise(() => device.noteTap(label)) catch () => undefined
+  })
   if (device !== undefined) try fork.scoped Stream.runDrain(Stream.switchMap(Stream.changes(Stream.map(setup.changes, (s) => speaksOnDevice(s))), (on) => on
     ? Stream.fromEffect(Effect.ignore(scoped(runDeviceSession(device, setup, workspace, voice, (step, reply) => Effect.ignore(act(step, reply))))))
     : Stream.empty))

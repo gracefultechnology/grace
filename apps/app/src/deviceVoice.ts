@@ -21,7 +21,15 @@ export interface DeviceVoice {
   listen(hearing: Hearing, spell: boolean): Promise<() => Promise<void>>;
   readBackSpelled(rate: number, volume: number): Promise<boolean>;
   clearSpelled(): Promise<void>;
+  noteTap(label: string): Promise<void>;
 }
+
+export const tapLabel = (event: unknown): string | undefined => {
+  const button = event instanceof Event && event.target instanceof Element ? event.target.closest("button") : null;
+  if (button === null) return undefined;
+  if (button.closest("[role=listitem]") !== null) return "network row";
+  return button.innerText.trim().replace(/\s+/gu, " ") || (button.getAttribute("aria-label") ?? "unlabelled button");
+};
 
 const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
   status: async () => Schema.decodeUnknownSync(Status)(await port.voiceStatus()),
@@ -39,6 +47,7 @@ const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
   stop: () => port.stopSpeaking(),
   readBackSpelled: async (rate, volume) => Schema.decodeUnknownSync(Spoken)(await port.readBackSpelled({ rate, volume })).done,
   clearSpelled: () => port.clearSpelled(),
+  noteTap: (label) => port.noteTap({ label }),
   listen: async (hearing, spell) => {
     const words = await port.addListener("heard", (event) => {
       const heard = Schema.decodeUnknownOption(Heard)(event);
