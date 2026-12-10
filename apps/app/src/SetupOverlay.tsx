@@ -251,7 +251,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const device = useSyncExternalStore(deviceWifiStore.subscribe, deviceWifiStore.get, deviceWifiStore.get);
   const preferences: DisplayPreferences | undefined = workspace?.preferences.session;
   const step = setup.progress.step;
-  const line = shownLine(setup, voice);
+  const line = shownLine(setup, { ...voice, soundOff: preferences?.voiceOutput === false });
   const zoom = preferences ? textScalePercent(preferences) / 100 : 1;
   const pace = preferences ? pacePercent[preferences.pace] : 100;
   const spoken = voice.saying !== undefined || voice.said !== undefined;

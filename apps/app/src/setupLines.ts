@@ -11,7 +11,7 @@ export type SetupVoice = {
   readonly provider?: Provider; readonly nameHeard?: string; readonly toldOn?: SetupStage; readonly google?: { readonly end: GoogleEnd; readonly on?: SetupStage };
   readonly saying?: string; readonly said?: string; readonly tune?: { readonly on: SetupStage; readonly question: string; readonly note?: string; readonly answers: readonly string[] };
   readonly more?: boolean; readonly wifiHelp?: boolean; readonly spell?: string; readonly account?: { readonly screen: AccountScreen; readonly phone?: string };
-  readonly before?: Said; readonly after?: Said; readonly listening?: boolean; readonly sentence?: { readonly key: string; readonly index: number }; readonly spelled?: { readonly count: number; readonly checking: boolean };
+  readonly before?: Said; readonly after?: Said; readonly listening?: boolean; readonly sentence?: { readonly key: string; readonly index: number }; readonly spelled?: { readonly count: number; readonly checking: boolean }; readonly soundOff?: boolean;
 };
 export type SetupLine = { readonly key: string; readonly text: string; readonly show: string; readonly value?: string; readonly answers: readonly string[]; readonly freeAnswer: boolean };
 
@@ -168,6 +168,7 @@ function stepLine(setup: Setup, voice: SetupVoice): Stated {
   const { line, show } = stepCopy[step];
   const plain = (key: string, text: string, shown: string, offered: readonly string[], freeAnswer = false): Stated => ({ key, text, show: shown, offered, freeAnswer });
   if (voice.tune?.on === step) return plain(`${step}:tune:${voice.tune.question}:${voice.tune.note ?? ""}`, [voice.tune.note, voice.tune.question].filter(Boolean).join(" "), voice.tune.question, voice.tune.answers);
+  if (step === "MeetStep" && voice.soundOff === true && !voice.more) return plain("MeetStep:soundOff", soundOffLine.text, soundOffLine.show, [soundOffLine.on, soundOffLine.off]);
   if (step === "MeetStep") return voice.more ? plain("MeetStep:more", meetMore, show, ["Yes", "Louder", "Softer"]) : plain(step, line, show, ["Yes", "Louder", "Softer"]);
   if (step === "ComfortStep") return plain(step, line, show, ["Yes", "Make it bigger"]);
   if (step === "WifiStep" && voice.wifiHelp) return plain("WifiStep:help", wifiHelpLine.text, wifiHelpLine.show, [dontKnowWifi]);
@@ -287,10 +288,24 @@ const comfortWords: Readonly<Record<string, RegExp>> = {
   "Still hard to hear": /\b(still|hard to hear|can'?t hear|no)\b/u,
   "Make it bigger": /\b(bigger|larger|can'?t read|hard to read|too small|more)\b/u,
   "Bigger": /\b(bigger|larger|can'?t read|hard to read|too small|more)\b/u,
+  "Turn sound on": /turn (it|sound|the sound)? ?on|sound on|yes|ok|okay|sure|talk to me/u,
+  "Keep it off for now": /keep it off|off|not now|no|later|rather not/u,
   "Smaller": /\b(smaller|too big|less|littler)\b/u,
   "Still hard to read": /\b(still|hard to read|can'?t read|no)\b/u,
 };
 export const whoAreYou = "Who are you?";
+export const soundOffLine = { text: "My sound is off. Let’s turn it on, so we can find a volume that’s comfortable for you.", show: "Let’s turn my sound on", on: "Turn sound on", off: "Keep it off for now", kept: "All right. I’ll show my words on the screen." };
+export const commandReplies = { repeat: "Of course.", slower: "I’ll slow down.", faster: "All right, a little quicker.", slowest: "This is already my slowest.", fastest: "This is already my quickest.", back: "I’m back.", stuck: "That’s all right, take your time. You can also tap an answer on the screen." };
+export type SpokenCommand = "repeat" | "slower" | "faster" | "hush" | "unhush" | "stuck";
+const commandWords: readonly (readonly [SpokenCommand, RegExp])[] = [
+  ["repeat", /\b(say that again|repeat|what did you say|come again|pardon|didn'?t catch|one more time)\b/u],
+  ["faster", /\b(faster|speed up|too slow)\b/u],
+  ["slower", /\b(slower|slow down|too fast)\b/u],
+  ["hush", /\b(stop talking|be quiet|stop speaking|mute|no sound|sound off|turn (your|the) voice off)\b/u],
+  ["unhush", /\b(talk to me|speak again|unmute|sound on|turn (your|the) voice on|i can'?t hear you)\b/u],
+  ["stuck", /\b(i'?m stuck|help|don'?t understand|confused|what do i do)\b/u],
+];
+export const spokenCommand = (said: string): SpokenCommand | undefined => commandWords.find(([, words]) => words.test(said.toLowerCase().replace(/’/gu, "'")))?.[0];
 export const comfortAnswer = (said: string, answers: readonly string[], meet: boolean): string | undefined => {
   const heard = said.toLowerCase();
   return answers.find((label) => comfortWords[label]?.test(heard) === true) ?? (meet && /who are you|what can you|what do you do|what are you/u.test(heard) ? whoAreYou : undefined);
