@@ -703,7 +703,7 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
     if (outcome === "wrong") return { to: "wifiWrong", patch: { spoken: 0 } };
     return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, brief: true } : { to: "wifiFar" };
   }
-  if (act.kind === "sendCode") return outcome === "failed" ? { to: "connected", patch: { phone: "" }, say: "I couldn’t send a text to that number. Let’s try again." } : step;
+  if (act.kind === "sendCode") return outcome === "failed" ? { to: "connected", patch: { phone: "" }, say: "I couldn’t send a text to that number. Let’s try again.", brief: true } : step;
   if (act.kind === "verify") return outcome === "failed" ? { to: "code", patch: { code: "", codeFailed: true }, act: { kind: "sendCode", phone: ctx.phone } } : { ...step, patch: { ...step.patch, codeFailed: false } };
   if (act.kind === "redeem") return outcome === "failed" ? { to: "plan", patch: { plan: "" }, say: "That code didn’t work. Let’s try again." } : step;
   if (act.kind === "google") {

@@ -60,11 +60,15 @@ function NetworkList({ children }: { children: ReactNode }) {
 }
 
 const selectSetup = (setup: Setup | undefined) => setup;
-const onResize = (change: () => void) => {
+const onKeyboard = (change: () => void) => {
   window.addEventListener("resize", change);
-  return () => window.removeEventListener("resize", change);
+  window.addEventListener("graceime", change);
+  return () => {
+    window.removeEventListener("resize", change);
+    window.removeEventListener("graceime", change);
+  };
 };
-const viewHeight = () => window.innerHeight;
+const keyboardTop = () => window.innerHeight - (Number(document.documentElement.dataset.ime) || 0);
 
 export function SetupOverlay() {
   const setup = useSetupSelector(selectSetup);
@@ -82,7 +86,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const chipsRef = useRef<HTMLDivElement>(null);
   const [keyboard, setKeyboard] = useState(false);
   const [lift, setLift] = useState(0);
-  const height = useSyncExternalStore(onResize, viewHeight, viewHeight);
+  const above = useSyncExternalStore(onKeyboard, keyboardTop, keyboardTop);
   const bubbleRef = useCallback((to: HTMLDivElement | null) => {
     if (!to) return;
     const label = to.dataset.chip;
@@ -141,7 +145,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
     const column = form?.parentElement;
     if (!form || !column) return;
     const moved = new DOMMatrixReadOnly(getComputedStyle(column).transform).m42;
-    const want = showKeyboard ? Math.max(0, Math.ceil(form.getBoundingClientRect().bottom - moved - (height - 32))) : 0;
+    const want = showKeyboard ? Math.max(0, Math.ceil(form.getBoundingClientRect().bottom - moved - (above - 32))) : 0;
     if (want !== lift) setLift(want);
   };
   const pick = (label: string, skip: boolean) => speech((s) => (skip ? s.skip() : s.answer(label, true)));
