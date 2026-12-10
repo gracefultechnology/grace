@@ -234,11 +234,11 @@ effect function listen(d: TurnDeps) {
     try d.apply(step)
     return
   }
+  if (last.id === "emailSignIn") try fork.in(d.scope) Effect.ignore(d.openGoogle())
   if (node.home || !t.live.voice) {
     try d.update((now) => ({ ...now, status: "idle" }))
     return
   }
-  if (last.id === "emailSignIn") try fork.in(d.scope) Effect.ignore(d.openGoogle())
   const device = d.io
   if (device !== undefined && d.status.hears) {
     const spell = last.id === "password" && (try calc(() => spellsAloud(node, last.id)))
@@ -417,7 +417,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
 
   try fork.scoped Stream.runForEach(Stream.fromQueue(events), effect (event) => {
     if (event.kind === "caption") try update((t) => ({ ...t, line: event.line }))
-    else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && m.hearingStop !== undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
+    else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && t.status !== "talking" && t.reply === undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
     else if (event.kind === "spelled") try spelledEvent(event.count, event.what)
     else try answer(event.words.trim(), false)
   })

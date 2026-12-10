@@ -54,7 +54,7 @@ type SetupPhase = Unstarted | Answering | Away | Ending | EndFailed | Ended
 type SetupFacts = { online: bool, accountConnected: bool, cloudUsable: bool, named: bool, speechAvailable: bool }
 type StepOutcome = Pending | Done | PutOff
 type SetupProgress = { step: SetupStage, outcomes: int -> StepOutcome }
-type Setup = { phase: SetupPhase, progress: SetupProgress, facts: SetupFacts, wentAway: bool, voiceTold: bool, googleOpen: bool, endToken: int, graceAccount: GraceAccount, tabletSignIn: TabletSignIn, googleLink: GoogleLink }
+type Setup = { phase: SetupPhase, progress: SetupProgress, facts: SetupFacts, wentAway: bool, voiceTold: bool, googleOpen: bool, endToken: int, backs: int, graceAccount: GraceAccount, tabletSignIn: TabletSignIn, googleLink: GoogleLink }
 type SetupEffect = | AskWhatToDo
 type SetupResult = { state: Setup, out: List[SetupEffect] }
 pure val allSetupSteps: List[SetupStage] = List(MeetStep, ComfortStep, WifiStep, AccountStep, EmailStep, NameStep, TogetherStep, FirstTryStep, HandOverStep)
@@ -84,7 +84,7 @@ show from that report on, beginning with Meet Grace.
 ```quint
 pure val initial: Setup = {
   phase: Unstarted, progress: { step: MeetStep, outcomes: Map() },
-  facts: noFacts, wentAway: false, voiceTold: false, googleOpen: false, endToken: 0, graceAccount: CheckingAccount, tabletSignIn: NoTabletSignIn, googleLink: GoogleLinkUnknown
+  facts: noFacts, wentAway: false, voiceTold: false, googleOpen: false, endToken: 0, backs: 0, graceAccount: CheckingAccount, tabletSignIn: NoTabletSignIn, googleLink: GoogleLinkUnknown
 }
 pure def showsSetUp(s: Setup): bool = s.phase == Answering or s.phase == Ending or s.phase == EndFailed
 ```
@@ -283,7 +283,7 @@ pure def canBack(s: Setup): bool =
   s.phase == Answering and not(s.googleOpen) and s.progress.step != MeetStep
 pure def back(s: Setup): Setup =
   val t = backTo(s.progress.step, s.facts)
-  { ...s, progress: { step: t, outcomes: pendingFrom(s.progress.outcomes, orderOf(t)) } }
+  { ...s, backs: s.backs + 1, progress: { step: t, outcomes: pendingFrom(s.progress.outcomes, orderOf(t)) } }
 pure def stepNeverGoesBack(before: Setup, after: Setup): bool =
   before.phase != Ended implies
     (orderOf(after.progress.step) >= orderOf(before.progress.step) or
@@ -583,9 +583,10 @@ pure def alwaysAwayMeansSetUpWentAway(s: Setup): bool = s.phase == Away implies 
 ### Set-up ends while Grace can think and she keeps going
 
 From any started state where Grace can think, set-up ends, as long as she
-answers, puts off, carries on or retries a failed save whenever she can
-and the store acknowledges a request it is given, unless Grace stops being able to think
-on the way. Nothing promises the internet, the account or the cloud, so
+answers, puts off, carries on or retries a failed save whenever she can,
+goes Back only so many times, and the store acknowledges a request it is
+given, unless Grace stops being able to think on the way. Set-up counts
+each Back, so a run that goes Back for ever is not one she keeps going on. Nothing promises the internet, the account or the cloud, so
 this is the only end set-up can promise.
 
 ```quint
