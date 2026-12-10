@@ -11,7 +11,7 @@ export type SetupVoice = {
   readonly provider?: Provider; readonly nameHeard?: string; readonly toldOn?: SetupStage; readonly google?: { readonly end: GoogleEnd; readonly on?: SetupStage };
   readonly saying?: string; readonly said?: string; readonly tune?: { readonly on: SetupStage; readonly question: string; readonly note?: string; readonly answers: readonly string[] };
   readonly more?: boolean; readonly wifiHelp?: boolean; readonly spell?: string; readonly account?: { readonly screen: AccountScreen; readonly phone?: string };
-  readonly before?: Said; readonly after?: Said; readonly listening?: boolean; readonly sentence?: { readonly key: string; readonly index: number };
+  readonly before?: Said; readonly after?: Said; readonly listening?: boolean; readonly sentence?: { readonly key: string; readonly index: number }; readonly spelled?: { readonly count: number; readonly checking: boolean };
 };
 export type SetupLine = { readonly key: string; readonly text: string; readonly show: string; readonly value?: string; readonly answers: readonly string[]; readonly freeAnswer: boolean };
 
@@ -101,13 +101,19 @@ export function lesson(voiceOn: boolean, volume: number, textPercent: number): s
 
 export const wifiLines: Record<WifiLine, (network: string) => string> = {
   WifiAsk: () => stepCopy.WifiStep.line,
-  WifiPassword: (network) => `What’s the password for ${network}? It’s often on a sticker on your internet box.`,
+  WifiTurningOn: () => "Your Wi‑Fi was switched off, so I’m turning it on.",
+  WifiLooking: () => "Let me look for your Wi‑Fi.",
+  WifiNone: () => "I can’t find any Wi‑Fi nearby. Is your internet box switched on? Its lights should be on.",
+  WifiPassword: () => "What’s the password? It’s on the sticker too. Read it to me one letter at a time. Say done at the end.",
   WifiJoining: (network) => `Connecting to ${network}…`,
   WifiWrong: (network) => `That password didn’t work for ${network}. It’s often on a sticker on your internet box. Shall we try again?`,
   WifiFar: (network) => `I couldn’t reach ${network}. It may be too far from the tablet. Shall we try another network?`,
 };
 export const wifiShows: Record<WifiLine, (network: string) => string> = {
   WifiAsk: () => stepCopy.WifiStep.show,
+  WifiTurningOn: () => "Turning on Wi‑Fi",
+  WifiLooking: () => "Looking for Wi‑Fi",
+  WifiNone: () => "I can’t find any Wi‑Fi",
   WifiPassword: (network) => `The password for ${network}`,
   WifiJoining: (network) => `Connecting to ${network}…`,
   WifiWrong: () => "That password didn’t work",
@@ -115,13 +121,19 @@ export const wifiShows: Record<WifiLine, (network: string) => string> = {
 };
 export const wifiHelpLine = { text: "That’s all right. Look for a sticker on your internet box. Is one of these names on it?", show: "Is it one of these?" };
 export const wifiRetry = { again: "Try again", another: "Choose another network" };
+export const spokenPassword = { check: "Is that right?", show: "Is this right?", yes: "Yes", again: "No, start again", takenOff: "Taken off.", startOver: "Let’s start again. Go ahead.", nothingYet: "I haven’t got any letters yet. Go ahead." };
+export const wifiNoneAnswers = { look: "Look again", none: "I don’t have Wi‑Fi", skipped: "That’s all right. We’ll get you online later." };
 
 export function wifiStepLine(base: SetupLine, voice: SetupVoice, n: NetworkJoin): SetupLine {
   const which = wifiLine(n);
   const name = ssidOf(n);
+  if ((which === "WifiPassword" || which === "WifiWrong") && voice.spelled?.checking === true) {
+    return { ...base, key: `WifiStep:passwordCheck:${String(n.version)}`, text: spokenPassword.check, show: spokenPassword.show, answers: [spokenPassword.yes, spokenPassword.again], freeAnswer: false };
+  }
   if (which === "WifiAsk") return voice.wifiHelp ? { ...base, key: "WifiStep:help", text: wifiHelpLine.text, show: wifiHelpLine.show } : base;
-  const answers = which === "WifiWrong" ? [wifiRetry.again, wifiRetry.another] : which === "WifiFar" ? [wifiRetry.another, wifiRetry.again] : [];
-  return { ...base, key: `WifiStep:${which}:${name}:${String(n.version)}`, text: wifiLines[which](name), show: wifiShows[which](name), answers, freeAnswer: false };
+  const answers = which === "WifiWrong" ? [wifiRetry.again, wifiRetry.another] : which === "WifiFar" ? [wifiRetry.another, wifiRetry.again] : which === "WifiNone" ? [wifiNoneAnswers.look, wifiNoneAnswers.none] : [];
+  const keyed = which === "WifiTurningOn" || which === "WifiLooking" || which === "WifiNone" ? `WifiStep:${which}` : `WifiStep:${which}:${name}:${String(n.version)}`;
+  return { ...base, key: keyed, text: wifiLines[which](name), show: wifiShows[which](name), answers, freeAnswer: false };
 }
 
 export const grouped = (number: string) => (number.length === 10 ? `(${number.slice(0, 3)}) ${number.slice(3, 6)}-${number.slice(6)}` : number.split("").join(" "));
@@ -268,7 +280,7 @@ export function spellName(said: string, sofar: string): Spelled {
 }
 
 const comfortWords: Readonly<Record<string, RegExp>> = {
-  "Yes": /\b(yes|yeah|yep|yup|sure|ok|okay|correct|right|good|great|fine|perfect|that'?s it|i can|uh huh)\b/u,
+  "Yes": /\b(yes|yeah|yep|yup|sure|ok|okay|correct|right|good|great|fine|perfect|that'?s it|i can(?!'?t| ?not)|uh huh)\b/u,
   "That’s good": /good|better|fine|perfect|yes|right|great|ok/u,
   "Louder": /\b(louder|loud|can'?t hear|cannot hear|too quiet|speak up|turn it up)\b/u,
   "Softer": /\b(softer|quieter|too loud|turn it down|lower)\b/u,

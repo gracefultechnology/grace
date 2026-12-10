@@ -7,15 +7,20 @@ const Spoken = Schema.Struct({ done: Schema.Boolean });
 const Heard = Schema.Struct({ text: Schema.String });
 const Sentence = Schema.Struct({ index: Schema.Number });
 const Capturing = Schema.Struct({ on: Schema.Boolean });
+const Spelled = Schema.Struct({ count: Schema.Number, kind: Schema.Literals(["ADDED", "TAKEN_OFF", "STARTED_OVER", "DONE", "NOTHING_YET"]) });
+
+export type SpelledKind = typeof Spelled.Type["kind"];
 
 export type DeviceVoiceStatus = typeof Status.Type;
-export type Hearing = { readonly heard: (words: string) => void; readonly capturing: (on: boolean) => void };
+export type Hearing = { readonly heard: (words: string) => void; readonly capturing: (on: boolean) => void; readonly spelled: (count: number, kind: SpelledKind) => void };
 
 export interface DeviceVoice {
   status(): Promise<DeviceVoiceStatus>;
   say(sentences: readonly string[], rate: number, volume: number, started: (index: number) => void): Promise<boolean>;
   stop(): Promise<void>;
-  listen(hearing: Hearing): Promise<() => Promise<void>>;
+  listen(hearing: Hearing, spell: boolean): Promise<() => Promise<void>>;
+  readBackSpelled(rate: number, volume: number): Promise<boolean>;
+  clearSpelled(): Promise<void>;
 }
 
 const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
@@ -32,7 +37,9 @@ const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
     }
   },
   stop: () => port.stopSpeaking(),
-  listen: async (hearing) => {
+  readBackSpelled: async (rate, volume) => Schema.decodeUnknownSync(Spoken)(await port.readBackSpelled({ rate, volume })).done,
+  clearSpelled: () => port.clearSpelled(),
+  listen: async (hearing, spell) => {
     const words = await port.addListener("heard", (event) => {
       const heard = Schema.decodeUnknownOption(Heard)(event);
       if (heard._tag === "Some") hearing.heard(heard.value.text);
@@ -41,11 +48,16 @@ const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
       const state = Schema.decodeUnknownOption(Capturing)(event);
       if (state._tag === "Some") hearing.capturing(state.value.on);
     });
-    await port.listen();
+    const letters = await port.addListener("spelled", (event) => {
+      const spelled = Schema.decodeUnknownOption(Spelled)(event);
+      if (spelled._tag === "Some") hearing.spelled(spelled.value.count, spelled.value.kind);
+    });
+    await port.listen({ spell });
     return async () => {
       await port.stopListening();
       await words.remove();
       await capture.remove();
+      await letters.remove();
       hearing.capturing(false);
     };
   },

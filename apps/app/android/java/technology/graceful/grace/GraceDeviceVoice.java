@@ -25,6 +25,7 @@ final class GraceDeviceVoice {
   void heard(String words);
   void sentence(int index);
   void capturing(boolean on);
+  void spelled(int count, String kind);
  }
 
  private static final String TAG = "GraceVoice";
@@ -45,6 +46,8 @@ final class GraceDeviceVoice {
  private boolean listening;
  private boolean recognizing;
  private boolean capturing;
+ private boolean spelling;
+ private final GraceSpelledPassword spelled = new GraceSpelledPassword();
 
  GraceDeviceVoice(Context context, Events events) {
   this.context = context;
@@ -136,31 +139,51 @@ final class GraceDeviceVoice {
   }
   float rate = call.getFloat("rate", 1f);
   float volume = call.getFloat("volume", 1f);
+  main.post(() -> say(parts, rate, volume, call));
+ }
+
+ void readBackSpelled(PluginCall call) {
+  float rate = call.getFloat("rate", 1f);
+  float volume = call.getFloat("volume", 1f);
+  main.post(() -> say(spelled.length() == 0 ? List.of() : List.of(spelled.readBack()), rate, volume, call));
+ }
+
+ void clearSpelled(PluginCall call) {
   main.post(() -> {
-   halt();
-   settle(false);
-   if (!ttsReady || parts.isEmpty()) {
-    var result = new JSObject();
-    result.put("done", false);
-    call.resolve(result);
+   spelled.clear();
+   events.spelled(0, "STARTED_OVER");
+   call.resolve();
+  });
+ }
+
+ String takeSpelled() {
+  return spelled.take();
+ }
+
+ private void say(List<String> parts, float rate, float volume, PluginCall call) {
+  halt();
+  settle(false);
+  if (!ttsReady || parts.isEmpty()) {
+   var result = new JSObject();
+   result.put("done", false);
+   call.resolve(result);
+   return;
+  }
+  speakingId = "line-" + (++nextId);
+  speaking = call;
+  lastSentence = parts.size() - 1;
+  var params = new Bundle();
+  params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, Math.max(0f, Math.min(1f, volume)));
+  tts.setSpeechRate(rate);
+  for (int i = 0; i < parts.size(); i++) {
+   if (i > 0) tts.playSilentUtterance(SENTENCE_GAP_MS, TextToSpeech.QUEUE_ADD, speakingId + ":gap" + i);
+   int queued = tts.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, speakingId + ":" + i);
+   if (queued != TextToSpeech.SUCCESS) {
+    Log.w(TAG, "tts refused sentence " + i);
+    settle(false);
     return;
    }
-   speakingId = "line-" + (++nextId);
-   speaking = call;
-   lastSentence = parts.size() - 1;
-   var params = new Bundle();
-   params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, Math.max(0f, Math.min(1f, volume)));
-   tts.setSpeechRate(rate);
-   for (int i = 0; i < parts.size(); i++) {
-    if (i > 0) tts.playSilentUtterance(SENTENCE_GAP_MS, TextToSpeech.QUEUE_ADD, speakingId + ":gap" + i);
-    int queued = tts.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, speakingId + ":" + i);
-    if (queued != TextToSpeech.SUCCESS) {
-     Log.w(TAG, "tts refused sentence " + i);
-     settle(false);
-     return;
-    }
-   }
-  });
+  }
  }
 
  void stop(PluginCall call) {
@@ -172,8 +195,11 @@ final class GraceDeviceVoice {
  }
 
  void listen(PluginCall call) {
+  boolean spell = Boolean.TRUE.equals(call.getBoolean("spell", false));
   main.post(() -> {
    listening = true;
+   spelling = spell;
+   if (!spell) spelled.clear();
    if (!recognizing) recognize();
    call.resolve();
   });
@@ -203,6 +229,13 @@ final class GraceDeviceVoice {
  private void deliver(String how, Bundle results) {
   var words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
   String said = words == null || words.isEmpty() ? "" : words.get(0);
+  if (spelling) {
+   Log.i(TAG, how + " while spelling, " + said.length() + " characters heard");
+   if (!listening || said.isBlank()) return;
+   var kind = spelled.hear(said);
+   if (kind != GraceSpelledPassword.Kind.UNCHANGED) events.spelled(spelled.length(), kind.name());
+   return;
+  }
   Log.i(TAG, how + " \"" + said + "\" listening=" + listening);
   if (listening && !said.isBlank()) events.heard(said);
  }
@@ -226,7 +259,7 @@ final class GraceDeviceVoice {
     @Override public void onEndOfSpeech() { Log.i(TAG, "speech ended"); }
     @Override public void onPartialResults(Bundle partial) {
      var words = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-     Log.i(TAG, "partial " + words);
+     if (!spelling) Log.i(TAG, "partial " + words);
     }
     @Override public void onEvent(int type, Bundle params) {}
     @Override public void onResults(Bundle results) {
@@ -274,6 +307,7 @@ final class GraceDeviceVoice {
 
  void destroy() {
   main.removeCallbacksAndMessages(null);
+  spelled.clear();
   if (recognizer != null) recognizer.destroy();
   if (tts != null) tts.shutdown();
  }

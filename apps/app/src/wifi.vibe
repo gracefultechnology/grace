@@ -11,7 +11,7 @@ import type { GraceWifi } from "./preferencesPlugin.ts"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { recordNetworkReceipt } from "./receipts.vibe"
-import { joinWifiWithPassword } from "./wifi.egress.vibe"
+import { joinWifiWithPassword, joinWifiWithSpokenPassword } from "./wifi.egress.vibe"
 
 type BarePersonNetworkAction = Bare<SentBy<NetworkEvent, typeof networkAdmits, "Person">>
 type OsNetworkEvent = SentBy<NetworkEvent, typeof networkAdmits, "OperatingSystem">
@@ -26,6 +26,7 @@ export service WifiPage {
   readonly offers: Offers
   choose(offer: Offer): void!!
   join(password: SecretWifiPassword): void!!
+  joinSpoken(): void!!
   retry(): void!!
   openPanel(): void!!
   turnOn(): void!!
@@ -175,7 +176,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     if (result !== "Joined" && (next?.phase === "JoinUnconfirmed" || next?.phase === "JoinFailed")) try look
   }
 
-  effect function attempt(n: JoinNetworkProof | undefined, password: SecretWifiPassword | undefined) {
+  effect function attempt(n: JoinNetworkProof | undefined, password: SecretWifiPassword | undefined, spoken: boolean) {
     if (!n) return
     const offer = offerOf(n)
     requested = offer ? { version: n.version, offer } : undefined
@@ -183,7 +184,7 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
     try recordNetworkReceipt("join-wifi", n)
     if (offer === undefined) return try answer(n, "Unavailable", "The tablet can’t see this network now.")
     if (offer.network.remembered) return try answer(n, "Joined", "")
-    const joined = (runNativeCall(graceDeviceJoinWifiCall.instance, nativePlatformFor(graceDeviceJoinWifiCall.instance), () => ask(Schema.decodeUnknownEffect(Join), () => joinWifiWithPassword(device, { ssid: offer.name, security: offer.security }, password), "30 seconds")) catch (refused) => refused.code) ?? "UNAVAILABLE"
+    const joined = (runNativeCall(graceDeviceJoinWifiCall.instance, nativePlatformFor(graceDeviceJoinWifiCall.instance), () => ask(Schema.decodeUnknownEffect(Join), () => spoken ? joinWifiWithSpokenPassword(device, { ssid: offer.name, security: offer.security }) : joinWifiWithPassword(device, { ssid: offer.name, security: offer.security }, password), "30 seconds")) catch (refused) => refused.code) ?? "UNAVAILABLE"
     if (typeof joined === "string") {
       if (joined === "INVALID_ARGUMENT" && n.selected.authentication === "SharedPassword") return try answer(n, "RejectedCredentials", "Android won’t take that password. Wi-Fi passwords have 8 to 63 characters.")
       return try answer(n, "Unavailable", refusals[joined] ?? "The tablet couldn’t join " + offer.name + ".")
@@ -208,13 +209,19 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
       current: () => shown,
     },
     effect choose(offer: Offer) {
-      try attempt(networks.send({ type: "choose", network: offer.network }, sentBy("Person")) catch () => undefined, undefined)
+      try attempt(networks.send({ type: "choose", network: offer.network }, sentBy("Person")) catch () => undefined, undefined, false)
     },
     effect join(password: SecretWifiPassword) {
-      try attempt(networks.send({ type: "join" }, sentBy("Person")) catch () => undefined, password)
+      try attempt(networks.send({ type: "join" }, sentBy("Person")) catch () => undefined, password, false)
+    },
+    effect joinSpoken() {
+      const n = try networks.get()
+      if (n.phase !== "PrivateEntry") return
+      if (!n.entryReady) networks.send({ type: "reportEntry", version: n.version, ready: true }, sentBy("Person")) catch () => undefined
+      try attempt(networks.send({ type: "join" }, sentBy("Person")) catch () => undefined, undefined, true)
     },
     effect retry() {
-      try attempt(networks.send({ type: "retry" }, sentBy("Person")) catch () => undefined, undefined)
+      try attempt(networks.send({ type: "retry" }, sentBy("Person")) catch () => undefined, undefined, false)
     },
     effect openPanel() {
       const opened = try sendPersonBare("openPanel")

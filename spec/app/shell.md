@@ -214,7 +214,8 @@ offer, so it has no sparkle and says only how photos arrive. Email’s and Calen
 are [Email across accounts](./mailboxes.md)’s and
 [Calendars across accounts](./calendars.md)’s; one banner at a time, first
 no Wi-Fi, then a signed-out email, then no email added, is
-[Notices](./notices.md)’. The shell composes every sentence; the rules choose
+[Notices](./notices.md)’; while set-up is on the screen there is no no‑Wi‑Fi
+banner and no Back online, since set-up is the way online. The shell composes every sentence; the rules choose
 what each card says.
 
 ### Files says No photos yet, and how photos arrive while it holds nothing

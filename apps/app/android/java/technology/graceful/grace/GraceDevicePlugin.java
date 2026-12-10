@@ -58,6 +58,7 @@ public class GraceDevicePlugin extends Plugin {
    @Override public void heard(String words) { notifyListeners("heard", new JSObject().put("text", words)); }
    @Override public void sentence(int index) { notifyListeners("sentence", new JSObject().put("index", index)); }
    @Override public void capturing(boolean on) { notifyListeners("capturing", new JSObject().put("on", on)); }
+   @Override public void spelled(int count, String kind) { notifyListeners("spelled", new JSObject().put("count", count).put("kind", kind)); }
   });
  }
 
@@ -66,6 +67,8 @@ public class GraceDevicePlugin extends Plugin {
  @PluginMethod public void stopSpeaking(PluginCall call) { voice.stop(call); }
  @PluginMethod public void listen(PluginCall call) { voice.listen(call); }
  @PluginMethod public void stopListening(PluginCall call) { voice.stopListening(call); }
+ @PluginMethod public void readBackSpelled(PluginCall call) { voice.readBackSpelled(call); }
+ @PluginMethod public void clearSpelled(PluginCall call) { voice.clearSpelled(call); }
 
  @Override protected void handleOnDestroy() {
   getContext().unregisterReceiver(reports);
@@ -138,7 +141,7 @@ public class GraceDevicePlugin extends Plugin {
  @PluginMethod public void joinWifi(PluginCall call) {
   String ssid = call.getString("ssid");
   GraceWifiJoin.Security security = GraceWifiJoin.security(call.getString("security"));
-  String password = call.getString("password");
+  String password = Boolean.TRUE.equals(call.getBoolean("spoken", false)) ? voice.takeSpelled() : call.getString("password");
   call.getData().remove("password");
   if (!GraceDeviceOwner.manages(getContext())) {
    call.reject("Grace does not manage this tablet", "NOT_MANAGED");

@@ -14,7 +14,7 @@ import { sentBy } from "./actors.auth.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import {
   type SetupLine, type SetupVoice, accountReplies, boxLabels, dontKnowWifi, googleOpensDirectly, heardName, noCard, noMobile, noText, notNow,
-  sentences, shownLine, spellLine, wifiRetry, wifiStepLine,
+  sentences, shownLine, spellLine, spokenPassword, wifiNoneAnswers, wifiRetry, wifiStepLine,
 } from "./setupLines.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupVoice, useWorkspace } from "./useApp.ts";
@@ -135,7 +135,7 @@ function NetworkList({ children }: { children: ReactNode }) {
 type Frame = { line: SetupLine; body: (delay: number) => ReactNode; box?: (delay: number) => ReactNode; top?: boolean; back?: () => void };
 type Screen = (frame: Frame) => ReactNode;
 
-function SetupWifi({ runtime, base, voice, screen, onDontKnow }: { runtime: WifiRuntime; base: SetupLine; voice: SetupVoice; screen: Screen; onDontKnow: () => void }) {
+function SetupWifi({ runtime, base, voice, screen, onDontKnow, onLookAgain, onNoWifi, onJoinSpoken, onSpellAgain }: { runtime: WifiRuntime; base: SetupLine; voice: SetupVoice; screen: Screen; onDontKnow: () => void; onLookAgain: () => void; onNoWifi: () => void; onJoinSpoken: () => void; onSpellAgain: () => void }) {
   const { state: n, can, send } = useMachine(runtime);
   const store = wifiPageStoreFor(runtime);
   const page = useSyncExternalStore(store.subscribe, store.getPage, store.getPage);
@@ -153,6 +153,19 @@ function SetupWifi({ runtime, base, voice, screen, onDontKnow }: { runtime: Wifi
   if (which === "WifiWrong" && retrying !== n.version) {
     return screen({ line, back: another, body: (delay) => <Chips labels={[wifiRetry.again, wifiRetry.another]} delay={delay} onChoose={(label) => (label === wifiRetry.again ? setRetrying(n.version) : another())} /> });
   }
+  const spoken = voice.spelled?.count ?? 0;
+  const dots = spoken > 0 && <div aria-label={`${String(spoken)} characters`} className="text-center text-display leading-none tracking-[0.3em] text-foreground">{"•".repeat(spoken)}</div>;
+  if (n.phase === "PrivateEntry" && voice.spelled?.checking === true) {
+    return screen({ line, back: another, body: (delay) => (
+      <>
+        {dots}
+        <Chips labels={[spokenPassword.yes, spokenPassword.again]} delay={delay} onChoose={(label) => (label === spokenPassword.yes ? onJoinSpoken() : onSpellAgain())} />
+      </>
+    ) });
+  }
+  if (n.phase === "PrivateEntry" && spoken > 0) {
+    return screen({ line, back: another, body: () => dots });
+  }
   if (n.phase === "PrivateEntry") {
     return screen({ line, back: another, body: () => null, box: (delay) => (
       <AnswerBox key={n.version} label={boxLabels.password} secret delay={delay} zoom={1}
@@ -165,6 +178,9 @@ function SetupWifi({ runtime, base, voice, screen, onDontKnow }: { runtime: Wifi
   }
   if (which === "WifiFar") {
     return screen({ line, back: another, body: (delay) => <Chips labels={[wifiRetry.another, wifiRetry.again]} delay={delay} onChoose={(label) => (label === wifiRetry.again ? run(page.retry()) : another())} /> });
+  }
+  if (which === "WifiNone") {
+    return screen({ line, body: (delay) => <Chips labels={[wifiNoneAnswers.look, wifiNoneAnswers.none]} delay={delay} onChoose={(label) => (label === wifiNoneAnswers.look ? onLookAgain() : onNoWifi())} /> });
   }
   if (!ask) return screen({ line, body: () => null });
   const found = n.discovery.tag === "NetworksFound" ? n.discovery.networks : [];
@@ -313,7 +329,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   if (setup.phase === "EndFailed") return screen({ line: { ...line, key: "EndFailed", text: "Your set-up couldn’t be saved yet.", show: "Your set-up couldn’t be saved yet." }, body: chips(canRetryEnd(setup) ? ["Try again"] : [], () => void runOnboarding((s) => s.retryEnd())) });
   if (step === "MeetStep" || step === "ComfortStep") return screen({ line, body: chips(offered, chooseComfort) });
   if (step === "WifiStep") {
-    return device ? <SetupWifi runtime={device} base={line} voice={voice} screen={screen} onDontKnow={() => speech((s) => s.note({ wifiHelp: true }))} /> : screen({ line, body: () => null });
+    return device ? <SetupWifi runtime={device} base={line} voice={voice} screen={screen} onDontKnow={() => speech((s) => s.note({ wifiHelp: true }))} onLookAgain={() => speech((s) => s.lookAgain())} onNoWifi={() => speech((s) => s.noWifi())} onJoinSpoken={() => speech((s) => s.joinSpoken())} onSpellAgain={() => speech((s) => s.spellAgain())} /> : screen({ line, body: () => null });
   }
   if (step === "AccountStep") {
     const skipAccount = (before: string) => void runOnboarding((s) => s.skip("AccountStep")).then((skipped) => { if (skipped) land({ before }); });

@@ -295,7 +295,7 @@ lemma observeConnection_ensures(n: Notices, online: bool, by_: NoticeActor)
       var back := n.(online := true, told := ProofLib.Filter((b: Banner) => forgetOffline(b), n.told),
         toldToday := ProofLib.Filter((b: Banner) => forgetOffline(b), n.toldToday));
       NumbersKeptSame(n, back);
-      if |queued(back)| == 0 && bannerOf(back).kind == NoBanner && !back.place.Background? {
+      if |queued(back)| == 0 && bannerOf(back).kind == NoBanner && !back.place.SetUp? && !back.place.Background? {
         var q := withoutNews(back.shown, back);
         NewsDropped(back);
         NumbersKeptFilter(back, q, (x: Notice) => !(isBackOnline(x)));

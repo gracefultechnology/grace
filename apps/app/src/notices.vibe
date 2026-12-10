@@ -4,7 +4,7 @@ import { sentBy } from "./actors.auth.vibe"
 import { type admits as noticeAdmits, type BannerKind, type Event, type Notice, type Place, Machine as Notices, type Rejected, initial, lifetimeMs, machine, noticeClosesItselfMs, onScreen, queued, shownAtLeastMs } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
 import { Machine as WebsiteRequests, presented } from "../gen/app__websiteRequests.effect.vibe"
-import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, showsSetUp } from "../gen/app__setup.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
@@ -85,7 +85,8 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   effect function follow() {
     const { device, assistant, commitment } = try workspace.get()
     const n = try notices.get()
-    const place: Place = (try sync(webView.hidden)) || device.readiness === "Sleeping" ? "Background" : device.surface === "Home" && assistant.presentation === "Closed" ? "Home" : "OtherScreen"
+    const settingUp = showsSetUp(try setups.get())
+    const place: Place = (try sync(webView.hidden)) || device.readiness === "Sleeping" ? "Background" : settingUp ? "SetUp" : device.surface === "Home" && assistant.presentation === "Closed" ? "Home" : "OtherScreen"
     const says = assistant.presentation !== "Closed" || saysItself({ device, assistant })
     const cause = device.connectivity === "Online" ? "" : device.connectivity === "WifiOnly" ? "inet" : "wifi"
     const question = try proposals.get()
@@ -175,6 +176,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   }))
   const scene = Stream.mergeAll([
     Stream.as(workspaceView, undefined),
+    Stream.as(Stream.changes(Stream.map(setups.changes, showsSetUp)), undefined),
     Stream.as(requestBlocked, undefined),
     Stream.as(proposalBlocked, undefined),
     Stream.as(Stream.changes(mailReviewStreams), undefined),

@@ -66,7 +66,7 @@ shows as soon as nothing stops it.
 type NoticeActor = Person | App | Host
 type Source = Calendar | Email | Files | Connectivity | Settings
 type Offer = NoOffer | Undo
-type Place = Home | OtherScreen | Background
+type Place = Home | OtherScreen | SetUp | Background
 type Notice = { id: int, source: Source, offer: Offer, subject: str }
 type BannerKind = NoBanner | OfflineBanner | SignInBanner | AddEmailBanner | ReminderBanner
 type Banner = { kind: BannerKind, subject: str }
@@ -241,7 +241,9 @@ One shows at a time, the first of:
   email.
 
 The cause hides its effects: offline, there is no sign-in or Add your email
-notice, since she could not do either. Every one leaves after 10 seconds, or
+notice, since she could not do either. While set-up is on the screen there is
+no no-internet notice: before Wi‑Fi, being offline is expected, and set-up is
+itself the way online. Every one leaves after 10 seconds, or
 sooner with ✕ or its button, except a reminder, which stays until she taps
 See details or ✕, because a missed appointment is the costly failure. Its ✕
 closes this showing only: the reminder comes again at the appointment's next
@@ -276,7 +278,7 @@ pure def bannerOf(n: Notices): Banner =
   val open = openReminders(n)
   if (n.place == Background or n.blocked) { kind: NoBanner, subject: "" }
   else if (open.length() > 0) { kind: ReminderBanner, subject: open.head() }
-  else if (not(n.online) and not(n.screenSaysOffline) and fresh(OfflineBanner, n.offlineCause, n)) { kind: OfflineBanner, subject: n.offlineCause }
+  else if (not(n.online) and not(n.screenSaysOffline) and n.place != SetUp and fresh(OfflineBanner, n.offlineCause, n)) { kind: OfflineBanner, subject: n.offlineCause }
   else if (n.online and n.signIn != "" and fresh(SignInBanner, n.signIn, n)) { kind: SignInBanner, subject: n.signIn }
   else if (n.online and n.noEmail and n.place == Home and n.emailDays < setUpDays and fresh(AddEmailBanner, "", n)) { kind: AddEmailBanner, subject: "" }
   else { kind: NoBanner, subject: "" }
@@ -305,7 +307,7 @@ pure def settingsNeedsYou(n: Notices): bool = n.signIn != "" or n.noEmail
 pure def alwaysTheNoticeShownIsTrue(n: Notices): bool =
   val shown = bannerOf(n)
   val open = openReminders(n)
-  (shown.kind == OfflineBanner implies (not(n.online) and not(n.screenSaysOffline) and open.length() == 0)) and
+  (shown.kind == OfflineBanner implies (not(n.online) and not(n.screenSaysOffline) and n.place != SetUp and open.length() == 0)) and
   (shown.kind == SignInBanner implies (n.online and shown.subject == n.signIn and open.length() == 0)) and
   (shown.kind == AddEmailBanner implies (n.online and n.noEmail and n.place == Home and n.emailDays < setUpDays and open.length() == 0)) and
   (shown.kind == ReminderBanner implies (n.reminders.includes(shown.subject) and not(isTold(ReminderBanner, shown.subject, n))))
@@ -352,8 +354,8 @@ pure def sometimesNewsGaveWay(n: Notices): bool =
 ### Coming back online is told once, if nothing else is showing
 
 When the connection returns, the no-internet notice goes at once, and "Back
-online", "Grace can talk again.", says so if nothing else is showing then;
-otherwise it is dropped. Nothing else raises "Back online". The no-internet
+online", "Grace can talk again.", says so if nothing else is showing then and
+set-up is not on the screen; otherwise it is dropped. Nothing else raises "Back online". The no-internet
 notice appears 2 seconds after the connection is lost, or as soon as Wi‑Fi
 without internet is certain, so a short drop is never told, either way. A new
 drop takes "Back online" away at once and is a new notice, even if she closed
@@ -364,7 +366,7 @@ pure def canObserveConnection(n: Notices, online: bool, by: NoticeActor): bool =
 pure def droppedLine(x: Notice, online: bool): bool = online or not(isBackOnline(x))
 pure def forgetOffline(b: Banner): bool = b.kind != OfflineBanner
 pure def sayBackOnline(subject: str, back: Notices): Notices =
-  if (queued(back).length() == 0 and bannerOf(back).kind == NoBanner) withNotice(Connectivity, NoOffer, subject, back) else back
+  if (queued(back).length() == 0 and bannerOf(back).kind == NoBanner and back.place != SetUp) withNotice(Connectivity, NoOffer, subject, back) else back
 pure def observeConnection(n: Notices, online: bool, by: NoticeActor): Notices =
   if (online == n.online) n
   else if (online) sayBackOnline("online", { ...n, online: true, told: n.told.select(b => forgetOffline(b)), toldToday: n.toldToday.select(b => forgetOffline(b)) })

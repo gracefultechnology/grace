@@ -166,7 +166,12 @@ pure def stepRestartKeepsTheStep(before: Setup, via: str, after: Setup): bool =
 
 ### Get connected says what went wrong with the Wi-Fi in Grace's words
 
-The Wi-Fi page's own outcome decides Grace's line. While it waits for her to
+The Wi-Fi page's own outcome decides Grace's line. With Wi‑Fi switched off,
+she says she is turning it on, and set-up turns it on at once, as Turn on
+would; while the tablet looks for networks she says she is looking, and the
+list replaces that line by itself as soon as the scan reports; when none is
+nearby she asks whether the internet box is on and offers Look again, or
+"I don't have Wi‑Fi", which skips the step. While it waits for her to
 choose, she asks which one is her Wi-Fi; a password the network refused
 brings back the password box with "That password didn't work", and a
 network Android could not reach says Grace couldn't reach it and offers
@@ -174,16 +179,23 @@ another. Joining shows that she is connecting. The line is read from the
 Wi-Fi page and changes nothing in it.
 
 ```quint
-type WifiLine = WifiAsk | WifiPassword | WifiJoining | WifiWrong | WifiFar
+type WifiLine = WifiAsk | WifiTurningOn | WifiLooking | WifiNone | WifiPassword | WifiJoining | WifiWrong | WifiFar
 pure def wifiLine(join: N::NetworkJoin): WifiLine =
   if (join.phase == N::PrivateEntry) (if (join.errors > 0 and join.explanation != "") WifiWrong else WifiPassword)
   else if (join.phase == N::Joining) WifiJoining
   else if (join.phase == N::JoinFailed) WifiFar
+  else if (join.discovery == N::WifiOff) WifiTurningOn
+  else if (join.discovery == N::Scanning) WifiLooking
+  else if (join.discovery == N::NoNetworks) WifiNone
   else WifiAsk
 pure def lawARefusedPasswordIsWrongAndAnUnreachableNetworkIsFar(join: N::NetworkJoin): bool =
   (wifiLine(join) == WifiWrong implies join.phase == N::PrivateEntry) and
   (wifiLine(join) == WifiFar implies join.phase == N::JoinFailed)
-pure val joinValues: Set[N::NetworkJoin] = Set(N::initial, { ...N::initial, phase: N::PrivateEntry },
+pure def lawTheWifiLineFollowsTheScan(join: N::NetworkJoin): bool =
+  (wifiLine(join) == WifiTurningOn implies join.discovery == N::WifiOff) and
+  (wifiLine(join) == WifiLooking implies join.discovery == N::Scanning) and
+  (wifiLine(join) == WifiNone implies join.discovery == N::NoNetworks)
+pure val joinValues: Set[N::NetworkJoin] = Set(N::initial, { ...N::initial, discovery: N::WifiOff }, { ...N::initial, discovery: N::NoNetworks }, { ...N::initial, phase: N::PrivateEntry },
   { ...N::initial, phase: N::PrivateEntry, errors: 1, explanation: "That password didn't work." },
   { ...N::initial, phase: N::Joining }, { ...N::initial, phase: N::JoinFailed, explanation: "Network unavailable" })
 ```
@@ -1775,6 +1787,8 @@ pure val graceDeviceSpeakCall: NativeCall = { plugin: "GraceDevice", method: "sp
 pure val graceDeviceStopSpeakingCall: NativeCall = { plugin: "GraceDevice", method: "stopSpeaking", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDeviceListenCall: NativeCall = { plugin: "GraceDevice", method: "listen", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDeviceStopListeningCall: NativeCall = { plugin: "GraceDevice", method: "stopListening", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceReadBackSpelledCall: NativeCall = { plugin: "GraceDevice", method: "readBackSpelled", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceClearSpelledCall: NativeCall = { plugin: "GraceDevice", method: "clearSpelled", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val passwordsUnlockCall: NativeCall = { plugin: "ElizaPasswords", method: "unlock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
 pure val passwordsLockCall: NativeCall = { plugin: "ElizaPasswords", method: "lock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }

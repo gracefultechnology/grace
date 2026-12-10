@@ -30,7 +30,7 @@ export interface PreferenceDevice {
 
 export interface GraceWifi {
   getWifiSignIn(): Promise<unknown>;
-  joinWifi(input: { ssid: string; security: JoinableWiFiSecurity; password?: string }): Promise<unknown>;
+  joinWifi(input: { ssid: string; security: JoinableWiFiSecurity; password?: string; spoken?: boolean }): Promise<unknown>;
   turnOnWifi(): Promise<void>;
   forgetWifi(input: { ssid: string }): Promise<void>;
 }
@@ -39,9 +39,11 @@ export interface DeviceVoicePort {
   voiceStatus(): Promise<unknown>;
   speak(input: { sentences: readonly string[]; rate: number; volume: number }): Promise<unknown>;
   stopSpeaking(): Promise<void>;
-  listen(): Promise<void>;
+  listen(input: { spell: boolean }): Promise<void>;
   stopListening(): Promise<void>;
-  addListener(event: "heard" | "sentence" | "capturing", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  readBackSpelled(input: { rate: number; volume: number }): Promise<unknown>;
+  clearSpelled(): Promise<void>;
+  addListener(event: "heard" | "sentence" | "capturing" | "spelled", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;
 }
 
 const device = Capacitor.isPluginAvailable("GraceDevice")

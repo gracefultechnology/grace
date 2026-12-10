@@ -41,6 +41,22 @@ export const deviceWifiStore = (() => {
       watchers.add(watcher);
       return () => { watchers.delete(watcher); };
     },
+    turnOn: async () => {
+      const runtime = active;
+      if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.turnOn()));
+    },
+    reportSpoken: async (ready: boolean) => {
+      const runtime = active;
+      if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(Machine), (machine) => Effect.flatMap(machine.get(), (n) => n.phase === "PrivateEntry" && n.entryReady !== ready ? Effect.ignore(machine.send({ type: "reportEntry", version: n.version, ready }, sentBy("Person"))) : Effect.void)));
+    },
+    joinSpoken: async () => {
+      const runtime = active;
+      if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.joinSpoken()));
+    },
+    lookAgain: async () => {
+      const runtime = active;
+      if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(Machine), (machine) => Effect.ignore(machine.send({ type: "rescan" }, sentBy("Person")))));
+    },
     chooseSaid: async (said: string) => {
       const runtime = active;
       if (!runtime) return false;
