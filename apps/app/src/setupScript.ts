@@ -2,7 +2,7 @@
 import { type DisplayPreferences, type Pace, textScalePercent } from "../gen/app__preferences.ts";
 import type { NetworkJoin } from "../gen/app__network.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { type SetupNode, choiceAfter, quietestVolume, volumeAfter } from "../gen/app__setup.ts";
+import { type SetupNode, backTo, choiceAfter, quietestVolume, stageOfNode, volumeAfter } from "../gen/app__setup.ts";
 
 export type Network = { readonly name: string; readonly locked: boolean; readonly signal: number };
 export type WifiNow = "off" | "looking" | "none" | "list";
@@ -702,9 +702,14 @@ export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, h
   });
 }
 
-export function wentBack(talk: Talk): Talk {
+export const canGoBack = (talk: Talk) => talk.trail.length > 1 || stageOfNode(nodeOf[lastOf(talk).id]) !== "MeetStep";
+export function wentBack(talk: Talk, setup: Setup): Talk {
   const now = talk.trail[talk.trail.length - 1];
   const before = talk.trail[talk.trail.length - 2];
+  if (now && !before && canGoBack(talk)) {
+    const to = entryOf(backTo(stageOfNode(nodeOf[now.id]), setup.facts), ctxOf(talk));
+    return freshTurn(talk, { trail: [{ id: to, ctx: now.ctx }], returning: true, lead: undefined, after: undefined, brief: false, nudge: 0 });
+  }
   if (!now || !before) return talk;
   const key = answerKey(nodes[before.id]);
   const kept: Entry = { ...before, ctx: { ...before.ctx, ...(key ? { [key]: now.ctx[key] } : {}) } };

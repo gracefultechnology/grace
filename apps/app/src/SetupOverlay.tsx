@@ -8,7 +8,7 @@ import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { GoogleConnection } from "./GraceAccountSettings.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { googleOpensDirectly } from "./setupLines.ts";
-import { boxed, chipsOf, ctxOf, lastOf, nodeNow, progressAt, steps } from "./setupScript.ts";
+import { boxed, canGoBack, chipsOf, ctxOf, lastOf, nodeNow, progressAt, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
 import { wifiPageStoreFor } from "./wifiPageStore.ts";
@@ -142,7 +142,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
       <div className="absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10 transition-[padding] duration-300">
         <div className="flex w-full flex-none items-center gap-6">
           <div className="flex min-w-max flex-1 basis-0">
-            {talk.trail.length > 1 && (
+            {canGoBack(talk) && (
               <button type="button" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton)}>
                 <ChevronLeft aria-hidden className="size-8" strokeWidth={2.4} /> Back
               </button>

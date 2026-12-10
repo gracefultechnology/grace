@@ -36,7 +36,7 @@ import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { googleReplies, notNow, shownLine, skippedWaiting, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
-import { ctxOf, decide, nodes, startTalk } from "../src/setupScript.ts"
+import { canGoBack, ctxOf, decide, lastOf, nodes, startTalk, wentBack } from "../src/setupScript.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
@@ -968,6 +968,8 @@ describe("Grace story-driven QA coverage", () => {
       const met = try onboarding.answer("MeetStep")
       const comfortable = try onboarding.answer("ComfortStep")
       const afterComfort = try setup.get()
+      const resumedAtName = try Effect.orDie(Effect.try(() => startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: true, account: true, wifi: "list", networks: [] }, "name")))
+      const backFromName = try Effect.orDie(Effect.try(() => wentBack(resumedAtName, { ...afterComfort, facts: { ...afterComfort.facts, online: true, cloudUsable: true } })))
       const firstLine = try Effect.orDie(Effect.try(() => shownLine(afterComfort, {})))
       const heardBeforeTold = try onboarding.hearNotNow("EmailStep")
       try setup.send({ type: "toldWhereVoiceGoes" })
@@ -1031,6 +1033,10 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(afterSkip.progress.step, "NameStep")
         assert.equal(nameLine.text, stepCopy.NameStep.line)
         assert.deepEqual(name?.step, { to: "nameCheck", patch: { name: "Margaret" } })
+        assert.isTrue(canGoBack(resumedAtName))
+        assert.equal(lastOf(backFromName).id, "email")
+        assert.isTrue(backFromName.returning)
+        assert.isFalse(canGoBack(startTalk(resumedAtName.live)))
         assert.deepEqual(confirm?.step, { to: "together", say: "Nice to meet you, Margaret.", act: { kind: "name", name: "Margaret" } })
         assert.isTrue(left)
         assert.equal(afterLeave.phase, "Away")

@@ -11,7 +11,7 @@ import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
 import { googleOpensDirectly } from "./setupLines.ts"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, ctxOf, decide, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, canGoBack, ctxOf, decide, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -304,7 +304,8 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const before = try SubscriptionRef.get(talk)
     const from = (try calc(() => lastOf(before))).id
     const voiceOn = before.live.voice
-    const after = try calc(() => step === "back" ? wentBack(before) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false)))
+    const state = try setup.get()
+    const after = try calc(() => step === "back" ? wentBack(before, state) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false)))
     try SubscriptionRef.set(talk, { ...after, reply: undefined })
     if (step !== "back") {
       const patch = step.patch ?? {}
@@ -477,7 +478,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
 
   effect function back() {
     const t = try SubscriptionRef.get(talk)
-    if (t.trail.length > 1) try go("back", "Back", undefined, true)
+    if (try calc(() => canGoBack(t))) try go("back", "Back", undefined, true)
   }
 
   effect function toggleVoice() {
