@@ -12,7 +12,7 @@ type Clip = { id: string; file: string; text: string; sha256: string; durationMs
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "37669ab5b17b3a45f26d9540eb4d699dbfb7e85d49ba3ff99fb5c15558badde0" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "f0e333fa9b4fbc2c5530e15468e577537a24f0f8a965a0453d0d1ea31312d0ff" };
 const options = parseArgs({ options: { force: { type: "boolean", default: false }, prototype: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -52,15 +52,15 @@ const fallbacks: { key: string; prototype: string; offline: string }[] = [
   { key: "wifiFar.show", prototype: "I couldn’t reach {network}", offline: "wifiFar.show.offline" },
   { key: "wifiFar.reply.stillFar", prototype: "I still can’t reach {network}. Moving the tablet closer to your internet box can help.", offline: "wifiFar.reply.stillFar.offline" },
   { key: "passwordCheck.aloud", prototype: "I have {each character, with capital before a capital}.", offline: "passwordCheck.aloud.lead" },
+  { key: "nameCheck.aloud", prototype: "{her name}. Did I get that right?", offline: "nameCheck.say.offline" },
+  { key: "nameCheck.reply.yes", prototype: "Nice to meet you, {first name}.", offline: "nameCheck.reply.yes.offline" },
+  { key: "firstAddCheck.aloud", prototype: "{what she asked to add}. Shall I add that?", offline: "firstAddCheck.say.offline" },
+  { key: "done.say.withName", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace.", offline: "done.say" },
+  { key: "done.say.withName.skipped", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings.", offline: "done.say.skipped" },
 ];
 
-const awaitingCopy = [
-  { key: "nameCheck.aloud", prototype: "{her name}." },
-  { key: "nameCheck.reply.yes", prototype: "Nice to meet you, {first name}." },
-  { key: "signedIn.withName", prototype: "Your email and calendar are here. Nice to meet you, {first name}." },
-  { key: "done.say.withName", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace.{ What we skipped is waiting in Settings.}" },
-  { key: "firstAddCheck.aloud", prototype: "{what she asked to add}." },
-];
+const notOffline = [{ key: "signedIn.withName", prototype: "Your email and calendar are here. Nice to meet you, {first name}.", why: "comes only after a sign-in, which needs the internet" }];
+
 
 const groups: Record<Group, Line[]> = {
   beforeWifi: [
@@ -184,6 +184,8 @@ const groups: Record<Group, Line[]> = {
     { key: "name.say", text: "What should I call you?" },
     { key: "name.again", text: "What’s your name?" },
     { key: "nameCheck.say", text: "Did I get that right?" },
+    { key: "nameCheck.say.offline", text: "Here’s what I have. Is that right?" },
+    { key: "nameCheck.reply.yes.offline", text: "Nice to meet you." },
     { key: "nameSpell.say", text: "Sorry. Could you spell it for me? One letter at a time. Say done at the end." },
     { key: "nameSpell.show", text: "Spell your name, one letter at a time" },
     { key: "together.intro", text: "Next, how to ask me for help, any time." },
@@ -202,6 +204,7 @@ const groups: Record<Group, Line[]> = {
     { key: "firstAdd.say", text: "What should I add? You could say, doctor on Tuesday at ten." },
     { key: "firstAdd.show", text: "What should I add?" },
     { key: "firstAddCheck.say", text: "Shall I add that?" },
+    { key: "firstAddCheck.say.offline", text: "Here’s what I have. Is that right?" },
     { key: "firstAddCheck.show", text: "Shall I add this?" },
     { key: "firstAddCheck.reply.yes", text: "Done. It’s on your calendar." },
     { key: "done.say", kind: "composed", text: "This is your Home. Whenever you want me, just say Hey Grace." },
@@ -365,7 +368,7 @@ const linesOut = Object.fromEntries(
 );
 writeFileSync(
   manifestPath,
-  `${JSON.stringify({ version: 1, voice, format: "Ogg Opus, mono, 48 kHz, 32 kbit/s", sentenceGapMs: 650, copiedFrom, fallbacks, awaitingCopy, lines: linesOut, clips: ordered }, null, 2)}\n`,
+  `${JSON.stringify({ version: 1, voice, format: "Ogg Opus, mono, 48 kHz, 32 kbit/s", sentenceGapMs: 650, copiedFrom, fallbacks, notOffline, lines: linesOut, clips: ordered }, null, 2)}\n`,
 );
 
 const all = Object.values(ordered);

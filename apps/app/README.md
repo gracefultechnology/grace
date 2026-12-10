@@ -567,8 +567,8 @@ Then:
 
 The key is sent only to Cartesia and is never written to the manifest, a clip or the output.
 
-Some lines name a network, which can't be recorded whole. With no internet Grace says the design's
-offline line instead, while the screen still shows the name (`offlineSay` in the prototype, `fallbacks`
+Some lines name a network or carry her name or words, which can't be recorded. With no internet Grace
+says the design's offline line instead, while the screen still shows them (`offlineSay` in the prototype, `fallbacks`
 in the script):
 
 | Line | Said offline |
@@ -579,10 +579,13 @@ in the script):
 | "I couldn't reach {network}. …" | "I couldn't reach that network. It may be too far from the tablet. Shall we try another network?" |
 | "I still can't reach {network}. …" | "I still can't reach it. Moving the tablet closer to your internet box can help." |
 | "I have capital S, M, …" and a phone number read back | "I have" and one clip per character |
+| Her name read back: "{name}. Did I get that right?" | "Here's what I have. Is that right?" |
+| "Nice to meet you, {name}." | "Nice to meet you." |
+| The event she asked to add, read back: "{event}. Shall I add that?" | "Here's what I have. Is that right?" |
+| "This is your Home, {name}. …" | "This is your Home. …", the version with no name |
 
-Lines with her own words have no offline copy yet and are not recorded (`awaitingCopy`): her name read
-back, "Nice to meet you, {name}.", "Your email and calendar are here. Nice to meet you, {name}.", "This is
-your Home, {name}. …", and the event she asked to add, read back.
+"Your email and calendar are here. Nice to meet you, {name}." is not recorded (`notOffline`): it comes
+only after signing in to Google or Apple, which needs the internet.
 
 ### Why the host is as it is
 
