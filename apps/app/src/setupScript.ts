@@ -306,7 +306,7 @@ export const nodes: Record<NodeId, Node> = {
   },
   reading: {
     step: 1,
-    say: () => "Here’s how writing looks on your tablet. Is it easy to read?",
+    say: () => "Here’s how writing looks on your tablet. Is this easy to read?",
     show: () => "Is this easy to read?",
     options: (ctx) => sizeOptions(ctx, true),
     skip: (ctx) => ({ ...toName(ctx), skips: true }),
@@ -403,10 +403,12 @@ export const nodes: Record<NodeId, Node> = {
   password: {
     step: 2,
     mode: "password",
-    say: () => "What’s the password? It’s on the sticker too. Read it to me one letter at a time. Say done at the end.",
+    say: () => "What’s the Wi‑Fi password?",
+    again: () => "Say it one letter at a time, then say done.",
     show: (ctx) => `The password for ${ctx.network ?? "your Wi‑Fi"}`,
     back: (ctx) => `What’s the password for ${ctx.network ?? "your Wi‑Fi"}?`,
     label: () => "Type the password",
+    options: () => [{ label: "I don’t know it", match: /don'?t know|no idea|where is it|can'?t find/u, go: () => ({ to: "password", say: "That’s all right. It’s often on a sticker on your internet box.", brief: true }) }],
     help: () => "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished.",
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
   },
@@ -499,7 +501,7 @@ export const nodes: Record<NodeId, Node> = {
     field: "plan",
     free: (said, ctx) => spellStep(said, ctx.plan, "plan", "plan", "planCheck", (plan) => plan.replace(/\s/gu, "").toUpperCase()),
     options: () => [{ label: "I can’t find the card", match: /can'?t find|no card|lost/u, go: (ctx) => ({ ...afterAccount({ ...ctx, skipped: [...ctx.skipped, "plan"] }, "That’s all right. We can add the code later."), patch: { skipped: [...ctx.skipped, "plan"] } }) }],
-    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "plan"] }, after: "We can add the code later." }),
+    skip: (ctx) => skipConnected(ctx, ["plan"], "We can add the code later."),
   },
   planCheck: {
     step: 2,
@@ -511,7 +513,7 @@ export const nodes: Record<NodeId, Node> = {
       { label: "Yes", match: yes, go: (ctx) => ({ ...afterAccount(ctx, "Your Grace account is ready."), act: { kind: "redeem", plan: ctx.plan } }) },
       { label: "No, start again", match: no, go: () => ({ to: "plan", patch: { plan: "" } }) },
     ],
-    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "plan"] }, after: "We can add the code later." }),
+    skip: (ctx) => skipConnected(ctx, ["plan"], "We can add the code later."),
   },
   email: {
     step: 3,

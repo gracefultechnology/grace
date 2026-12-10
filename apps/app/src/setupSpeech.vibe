@@ -239,6 +239,7 @@ effect function listen(d: TurnDeps) {
     try d.update((now) => ({ ...now, status: "idle" }))
     return
   }
+  try d.update((now) => ({ ...now, status: "idle" }))
   const device = d.io
   if (device !== undefined && d.status.hears) {
     const spell = last.id === "password" && (try calc(() => spellsAloud(node, last.id)))

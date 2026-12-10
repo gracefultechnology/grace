@@ -67,11 +67,11 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
   const [typed, setTyped] = useState("");
   const [typedFor, setTypedFor] = useState(talk.epoch);
-  const chips = useRef<HTMLDivElement>(null);
+  const chipsRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useCallback((to: HTMLDivElement | null) => {
     if (!to) return;
     const label = to.dataset.chip;
-    const from = label ? chips.current?.querySelector<HTMLElement>(`[data-label="${CSS.escape(label)}"]`) : undefined;
+    const from = label ? chipsRef.current?.querySelector<HTMLElement>(`[data-label="${CSS.escape(label)}"]`) : undefined;
     if (!from) {
       to.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], { duration: 500, easing: "cubic-bezier(.22,1,.36,1)" });
       return;
@@ -115,6 +115,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const value = node.value?.(ctx);
   const { networks: found, chips: chipList } = chipsOf(node, ctx);
   const talkingView = status === "talking" || Boolean(reply?.held);
+  const sample = last.id === "reading" || last.id === "readingAgain";
   const zoom = ctx.scale / 100;
   const secret = last.id === "password";
   const typing = boxed(node);
@@ -155,15 +156,27 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </button>
           </div>
         </div>
-        <div style={{ paddingTop: found.length > 0 ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120 }} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center">
+        <div style={{ paddingTop: found.length > 0 || sample ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120 }} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           <span className="relative inline-flex">
             <GraceOrb glow={talkingView ? "welcome" : "rest"} size={88} animated={status !== "idle"} />
             {status === "listening" && <span aria-hidden className="pointer-events-none absolute -inset-5 rounded-full border-[3px] border-primary/30 motion-safe:animate-pulse" />}
           </span>
-          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && "min-h-[2.3em]")}>
+          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
             {talkingView && line !== undefined ? line : node.show(ctx)}
           </h1>
+          {sample && (last.id === "readingAgain" || !talkingView || line === node.show(ctx)) && (
+            <div aria-label="Sample writing" className="w-full max-w-[600px] divide-y divide-border rounded-window bg-card px-8 text-left text-foreground shadow-sm motion-safe:[animation:grace-line_450ms_ease-out]">
+              <div className="py-5">
+                <p style={{ fontSize: 22 * zoom }} className="m-0 leading-snug font-semibold">Lunch with Sarah</p>
+                <p style={{ fontSize: 20 * zoom }} className="m-0 leading-snug text-muted-foreground">Today at 12:30, Rosie’s Café</p>
+              </div>
+              <div className="py-5">
+                <p style={{ fontSize: 22 * zoom }} className="m-0 leading-snug font-semibold">Tom</p>
+                <p style={{ fontSize: 20 * zoom }} className="m-0 leading-snug text-muted-foreground">Looking forward to Sunday. I’ll bring the photos!</p>
+              </div>
+            </div>
+          )}
           {typing && !reply?.held && (!talkingView || brief || returning) && !(secret && ctx.spoken > 0) && (
             <form onSubmit={submit} className="flex w-full max-w-[860px] items-center gap-4 motion-safe:[animation:grace-line_450ms_ease-out]">
               <Input
@@ -227,7 +240,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </div>
           )}
           {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && (
-            <div ref={chips} className="motion-safe:[animation:grace-line_450ms_ease-out]">
+            <div ref={chipsRef} className="motion-safe:[animation:grace-line_450ms_ease-out]">
               <AnswerChips className="justify-center">
                 {chipList.map((option) => {
                   const mine = reply?.chip === option.label;
