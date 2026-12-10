@@ -7,6 +7,7 @@ import {
   type SetupStage,
   canAccountChanged,
   canAnswer,
+  canBack,
   canCloudChanged,
   canConnectivityChanged,
   canEndSaveFailed,
@@ -31,6 +32,7 @@ export service SetupOnboarding {
   start(): boolean!!
   answer(stage: SetupStage): boolean!!
   skip(stage: SetupStage): boolean!!
+  back(): boolean!!
   hear(stage: SetupStage): boolean!!
   hearNotNow(stage: SetupStage): boolean!!
   leave(): boolean!!
@@ -136,6 +138,11 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
       if (next === undefined) return false
       if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
       return true
+    },
+    back: effect () => {
+      if (!canBack(try setup.get())) return false
+      const next = setup.send({ type: "back" }) catch () => undefined
+      return next !== undefined
     },
     hear: effect (st) => {
       const current = try setup.get()

@@ -1,13 +1,13 @@
 // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Working together rings Talk while Grace speaks"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"
 import { AnswerChip, AnswerChips, Button, GraceDock, GraceOrb, Input, PageText, Progress, VoiceBars, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect, Schema } from "effect";
-import { ChevronDown, ChevronUp, Volume2, VolumeX } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useState, useSyncExternalStore } from "react";
 import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { Schemas as NetworkSchemas } from "../gen/app__network.effect.vibe";
 import { useMachine } from "../gen/app__network.react.ts";
 import { type DisplayPreferences, type TextSize, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
-import { type Setup, type SetupStage, canAnswer, canRetryEnd, canSkip, listens, ringOn, shownStepCount, shownStepOf, showsSetUp, skipCost, wifiLine } from "../gen/app__setup.ts";
+import { type Setup, type SetupStage, canAnswer, canBack, canRetryEnd, canSkip, listens, readsAloud, ringOn, shownStepCount, shownStepOf, showsSetUp, skipCost, wifiLine } from "../gen/app__setup.ts";
 import { useAccountOperations } from "./accountOperations.ts";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { sentBy } from "./actors.auth.vibe";
@@ -127,7 +127,7 @@ function NetworkList({ children }: { children: ReactNode }) {
   );
 }
 
-type Frame = { line: SetupLine; body: (delay: number) => ReactNode; box?: (delay: number) => ReactNode; top?: boolean };
+type Frame = { line: SetupLine; body: (delay: number) => ReactNode; box?: (delay: number) => ReactNode; top?: boolean; back?: () => void };
 type Screen = (frame: Frame) => ReactNode;
 
 function SetupWifi({ runtime, base, voice, screen, onDontKnow }: { runtime: WifiRuntime; base: SetupLine; voice: SetupVoice; screen: Screen; onDontKnow: () => void }) {
@@ -148,10 +148,10 @@ function SetupWifi({ runtime, base, voice, screen, onDontKnow }: { runtime: Wifi
     if (can({ type: "cancel" }, "Person")) void send({ type: "cancel" }, sentBy("Person"));
   };
   if (which === "WifiWrong" && retrying !== n.version) {
-    return screen({ line, body: (delay) => <Chips labels={[wifiRetry.again, wifiRetry.another]} delay={delay} onChoose={(label) => (label === wifiRetry.again ? setRetrying(n.version) : another())} /> });
+    return screen({ line, back: another, body: (delay) => <Chips labels={[wifiRetry.again, wifiRetry.another]} delay={delay} onChoose={(label) => (label === wifiRetry.again ? setRetrying(n.version) : another())} /> });
   }
   if (n.phase === "PrivateEntry") {
-    return screen({ line, body: () => null, box: (delay) => (
+    return screen({ line, back: another, body: () => null, box: (delay) => (
       <AnswerBox key={n.version} label={boxLabels.password} secret delay={delay} zoom={1}
         onTyped={(typed) => {
           const report = { type: "reportEntry", version: n.version, ready: typed !== "" } as const;
@@ -161,7 +161,7 @@ function SetupWifi({ runtime, base, voice, screen, onDontKnow }: { runtime: Wifi
     ) });
   }
   if (which === "WifiFar") {
-    return screen({ line, body: (delay) => <Chips labels={[wifiRetry.another, wifiRetry.again]} delay={delay} onChoose={(label) => (label === wifiRetry.again ? run(page.retry()) : another())} /> });
+    return screen({ line, back: another, body: (delay) => <Chips labels={[wifiRetry.another, wifiRetry.again]} delay={delay} onChoose={(label) => (label === wifiRetry.again ? run(page.retry()) : another())} /> });
   }
   if (!ask) return screen({ line, body: () => null });
   const found = n.discovery.tag === "NetworksFound" ? n.discovery.networks : [];
@@ -275,16 +275,25 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const skip = canSkip(setup, step) && skipCost(step) !== "NotSkippable" ? () => speech((s) => s.skip(step)) : undefined;
   const toggleVoice = () => { if (preferences) setPreferences({ ...preferences, voiceOutput: !preferences.voiceOutput }); };
 
-  const screen: Screen = ({ line: shown, body, box, top }) => {
+  const inner = voice.tune !== undefined || voice.more === true || voice.wifiHelp === true || voice.nameHeard !== undefined || voice.spell !== undefined || voice.provider !== undefined ||
+    (voice.account !== undefined && voice.account.screen !== "phone" && voice.account.screen !== "plan");
+  const screen: Screen = ({ line: shown, body, box, top, back }) => {
+    const goBack = back ?? (canBack(setup) || inner ? () => speech((s) => s.back()) : undefined);
     const said = speakingOf(shown, voice, spoken);
     const delay = timing(shown.text, said, pace).total;
-    const listening = listens(setup) && said !== "talking" && !setup.googleOpen;
+    const listening = (readsAloud(setup) ? listens(setup) : voice.listening === true) && said !== "talking" && !setup.googleOpen;
     return (
       <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
         <style>{keyframes}</style>
         <div className="absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10">
           <div className="flex w-full flex-none items-center gap-6">
-            <div className="flex min-w-max flex-1 basis-0" />
+            <div className="flex min-w-max flex-1 basis-0">
+              {goBack && (
+                <button type="button" onClick={goBack} className={roundButton}>
+                  <ChevronLeft aria-hidden className="size-8" strokeWidth={2.4} /> Back
+                </button>
+              )}
+            </div>
             <Progress value={Math.min(shownStep, shownStepCount)} max={shownStepCount} aria-label="Set-up progress" className="h-3 min-w-24 flex-[0_1_440px] bg-primary/20" />
             <div className="flex min-w-max flex-1 basis-0 justify-end gap-3">
               {preferences && (

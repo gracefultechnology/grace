@@ -9,7 +9,7 @@ export type SetupVoice = {
   readonly provider?: Provider; readonly nameHeard?: string; readonly toldOn?: SetupStage; readonly google?: { readonly end: GoogleEnd; readonly on?: SetupStage };
   readonly saying?: string; readonly said?: string; readonly tune?: { readonly on: SetupStage; readonly question: string; readonly note?: string; readonly answers: readonly string[] };
   readonly more?: boolean; readonly wifiHelp?: boolean; readonly spell?: string; readonly account?: { readonly screen: AccountScreen; readonly phone?: string };
-  readonly before?: Said; readonly after?: Said;
+  readonly before?: Said; readonly after?: Said; readonly listening?: boolean;
 };
 export type SetupLine = { readonly key: string; readonly text: string; readonly show: string; readonly value?: string; readonly answers: readonly string[]; readonly freeAnswer: boolean };
 

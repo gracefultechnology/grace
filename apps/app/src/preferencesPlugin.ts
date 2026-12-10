@@ -35,8 +35,18 @@ export interface GraceWifi {
   forgetWifi(input: { ssid: string }): Promise<void>;
 }
 
+export interface DeviceVoicePort {
+  voiceStatus(): Promise<unknown>;
+  speak(input: { text: string; rate: number; volume: number }): Promise<unknown>;
+  stopSpeaking(): Promise<void>;
+  listen(): Promise<void>;
+  stopListening(): Promise<void>;
+  addListener(event: "heard", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;
+}
+
 const device = Capacitor.isPluginAvailable("GraceDevice")
-  ? registerPlugin<PreferenceDevice & GraceWifi>("GraceDevice") : undefined;
+  ? registerPlugin<PreferenceDevice & GraceWifi & DeviceVoicePort>("GraceDevice") : undefined;
 
 export const preferenceDevice: PreferenceDevice | undefined = device;
 export const graceWifi: GraceWifi | undefined = device;
+export const deviceVoicePort: DeviceVoicePort | undefined = device;

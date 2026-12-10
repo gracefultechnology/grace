@@ -30,6 +30,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "GraceDevice")
 public class GraceDevicePlugin extends Plugin {
  private static final int MEDIA = AudioManager.STREAM_MUSIC;
+ private GraceDeviceVoice voice;
  private static final String VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
  private static final String MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION";
  private static final String STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
@@ -53,10 +54,18 @@ public class GraceDevicePlugin extends Plugin {
   changes.addAction(MUTE_CHANGED);
   changes.addAction(GraceDeviceOwner.LOCK_TASK_CHANGED);
   ContextCompat.registerReceiver(getContext(), reports, changes, ContextCompat.RECEIVER_NOT_EXPORTED);
+  voice = new GraceDeviceVoice(getContext(), words -> notifyListeners("heard", new JSObject().put("text", words)));
  }
+
+ @PluginMethod public void voiceStatus(PluginCall call) { voice.status(call); }
+ @PluginMethod public void speak(PluginCall call) { voice.speak(call); }
+ @PluginMethod public void stopSpeaking(PluginCall call) { voice.stop(call); }
+ @PluginMethod public void listen(PluginCall call) { voice.listen(call); }
+ @PluginMethod public void stopListening(PluginCall call) { voice.stopListening(call); }
 
  @Override protected void handleOnDestroy() {
   getContext().unregisterReceiver(reports);
+  voice.destroy();
   super.handleOnDestroy();
  }
 

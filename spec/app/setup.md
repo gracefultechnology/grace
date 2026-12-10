@@ -229,8 +229,11 @@ for another step, is refused. Wi-Fi, the Grace account and Email and
 calendar are answered by their outcome coming true, and About you by the
 memory model saving her name. Answering the last step reaches the hand-over
 and, while Grace can think, asks the store to keep that set-up has ended;
-otherwise she goes to Home, where set-up waits. Within a run the step never
-goes back; only Run set-up again starts over.
+otherwise she goes to Home, where set-up waits. Within a run the step goes
+back only when she taps Back, on every step after Meet Grace while set-up
+asks: Back returns to the nearest earlier step that is not already true,
+and that step and every one after it are asked again. Only Run set-up again
+starts over.
 
 ```quint
 pure def answerable(st: SetupStage): bool =
@@ -249,9 +252,30 @@ pure def answer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def stepOnlyItsAnswerASkipOrItsOutcomeAdvances(before: Setup, via: str, after: Setup): bool =
   after.progress.step != before.progress.step implies
     (via == "answer" or via == "skip" or via == "hearAnswer" or via == "hearNotNow" or via == "googleLeft" or via == "runAgain" or
-      passes(before.progress.step, after.facts))
+      via == "back" or passes(before.progress.step, after.facts))
+pure def previousStep(st: SetupStage): SetupStage =
+  if (st == HandOverStep) FirstTryStep else if (st == FirstTryStep) TogetherStep else if (st == TogetherStep) NameStep
+  else if (st == NameStep) EmailStep else if (st == EmailStep) AccountStep else if (st == AccountStep) WifiStep
+  else if (st == WifiStep) ComfortStep else MeetStep
+pure def backTo(st: SetupStage, f: SetupFacts): SetupStage =
+  val a = previousStep(st)
+  val b = previousStep(a)
+  val c = previousStep(b)
+  val d = previousStep(c)
+  if (not(passes(a, f))) a else if (not(passes(b, f))) b else if (not(passes(c, f))) c
+  else if (not(passes(d, f))) d else previousStep(d)
+pure def pendingAt(o: int -> StepOutcome, k: int, n: int): int -> StepOutcome = if (k >= n) o.put(k, Pending) else o
+pure def pendingFrom(o: int -> StepOutcome, n: int): int -> StepOutcome =
+  pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(o, 0, n), 1, n), 2, n), 3, n), 4, n), 5, n), 6, n), 7, n), 8, n)
+pure def canBack(s: Setup): bool =
+  s.phase == Answering and not(s.googleOpen) and s.progress.step != MeetStep
+pure def back(s: Setup): Setup =
+  val t = backTo(s.progress.step, s.facts)
+  { ...s, progress: { step: t, outcomes: pendingFrom(s.progress.outcomes, orderOf(t)) } }
 pure def stepNeverGoesBack(before: Setup, after: Setup): bool =
-  before.phase != Ended implies orderOf(after.progress.step) >= orderOf(before.progress.step)
+  before.phase != Ended implies
+    (orderOf(after.progress.step) >= orderOf(before.progress.step) or
+      (before.phase == Answering and after.progress.step == backTo(before.progress.step, before.facts)))
 ```
 
 ### Working together rings Talk while Grace speaks
@@ -340,27 +364,35 @@ pure def stepSetUpEndsOnlyWhileGraceCanThink(before: Setup, after: Setup): bool 
 
 ### Set-up is written, and spoken once she is connected and cloud speech is available
 
-Wi-Fi and the steps before it, and the Grace account, are silent text
-answered by tapping. From Email and calendar on, while set-up shows, the
+Wi-Fi and the steps before it, and the Grace account, are not spoken by
+her cloud voice. From Email and calendar on, while set-up shows, the
 tablet is online, her Grace account is usable and cloud speech reports it
 is available, Grace speaks each line exactly as it is written, and Talk is
-the dock's main button; otherwise the line stays written and Type is the
-main button. An email account is not needed for her to speak. The
-hand-over's line is spoken the same way.
+the dock's main button; otherwise Type is the main button. An email
+account is not needed for her to speak. The hand-over's line is spoken the
+same way. Whenever her cloud voice does not speak a line, from the very
+first screen, the tablet's own voice says it in the same words, at her
+volume and pace; a tablet without one leaves the line written. Every line
+can still be answered by tapping.
 
 ```quint
 pure def speaks(f: SetupFacts): bool = f.online and f.cloudUsable and f.speechAvailable
 pure def readsAloud(s: Setup): bool =
   showsSetUp(s) and speaks(s.facts) and orderOf(s.progress.step) > orderOf(AccountStep)
+pure def speaksOnDevice(s: Setup): bool = showsSetUp(s) and not(readsAloud(s)) and not(s.googleOpen)
 ```
 
 ### Set-up listens only after saying where her voice goes
 
-The first line Grace speaks starts with one sentence saying that while the
-microphone is on her voice goes to Grace's cloud to be understood. Once
-that line has been spoken, set-up keeps that it was said, for this and
-every later run, and listens on every step it reads aloud; before that it
-does not listen. A heard reply acts exactly as tapping the answer it names:
+The first line Grace speaks with her cloud voice starts with one sentence
+saying that while the microphone is on her voice goes to Grace's cloud to
+be understood. Once that line has been spoken, set-up keeps that it was
+said, for this and every later run, and listens on every step it reads
+aloud; before that it does not send her voice to the cloud. While the
+tablet's own voice speaks set-up, before Working together, set-up listens
+with the tablet's own speech recognition, which keeps her voice on the
+tablet, so it needs no such sentence; a tablet without on-device
+recognition does not listen then. A heard reply acts exactly as tapping the answer it names:
 the words of an offered answer answer the step, and "Not now" puts it off
 at the same stated cost. Working together is answered by her first heard
 words, which also needs microphone permission: Grace holds it as the
@@ -369,7 +401,8 @@ for it; otherwise Not now is the way on. Words that name no answer change
 nothing: Grace says the line once more and then waits for a tap.
 
 ```quint
-pure def listens(s: Setup): bool = readsAloud(s) and s.voiceTold
+pure def hearsOnDevice(s: Setup): bool = speaksOnDevice(s) and orderOf(s.progress.step) < orderOf(TogetherStep)
+pure def listens(s: Setup): bool = (readsAloud(s) and s.voiceTold) or hearsOnDevice(s)
 pure def canToldWhereVoiceGoes(s: Setup): bool = readsAloud(s) and not(s.voiceTold)
 pure def toldWhereVoiceGoes(s: Setup): Setup = { ...s, voiceTold: true }
 pure def canHearAnswer(s: Setup, st: SetupStage): bool =
@@ -379,7 +412,7 @@ pure def hearAnswer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def canHearNotNow(s: Setup, st: SetupStage): bool = listens(s) and canSkip(s, st)
 pure def hearNotNow(s: Setup, st: SetupStage): Setup = skip(s, st)
 pure def stepSetUpHearsOnlyAfterSayingWhereHerVoiceGoes(before: Setup, via: str, after: Setup): bool =
-  (via == "hearAnswer" or via == "hearNotNow") implies (before.voiceTold and readsAloud(before))
+  (via == "hearAnswer" or via == "hearNotNow") implies ((before.voiceTold and readsAloud(before)) or hearsOnDevice(before))
 pure def stepTalkIsTriedOnlyWhileGraceSpeaks(before: Setup, via: str, after: Setup): bool =
   (before.progress.step == TogetherStep and after.progress.step == FirstTryStep and outcomeOf(after.progress, TogetherStep) == Done) implies
     (via == "hearAnswer" and readsAloud(before))
@@ -547,6 +580,7 @@ pure val weight_endSaved = 32
 pure val weight_endSaveFailed = 32
 pure val weight_retryEnd = 16
 pure val weight_runAgain = 16
+pure val weight_back = 16
 pure val weight_toldWhereVoiceGoes = 16
 pure val weight_hearAnswer = 64
 pure val weight_hearNotNow = 32
@@ -1742,6 +1776,11 @@ pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount"
 pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", method: "readGoogle", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStopSpeechCall: NativeCall = { plugin: "GraceAccount", method: "stopSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceDeviceVoiceStatusCall: NativeCall = { plugin: "GraceDevice", method: "voiceStatus", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceSpeakCall: NativeCall = { plugin: "GraceDevice", method: "speak", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceStopSpeakingCall: NativeCall = { plugin: "GraceDevice", method: "stopSpeaking", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceListenCall: NativeCall = { plugin: "GraceDevice", method: "listen", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceStopListeningCall: NativeCall = { plugin: "GraceDevice", method: "stopListening", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val passwordsUnlockCall: NativeCall = { plugin: "ElizaPasswords", method: "unlock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
 pure val passwordsLockCall: NativeCall = { plugin: "ElizaPasswords", method: "lock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
