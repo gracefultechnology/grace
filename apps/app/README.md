@@ -523,6 +523,53 @@ signed-in GraceAccount bridge and streams conversation audio to Grace Cloud.
 Speech plays with the assistant usage, which AOSP maps to the media volume. Mapping the percent the
 Settings show to a device step is the page's work.
 
+### Recording the offline onboarding voice
+
+Before the tablet is online and signed in to a Grace account, Grace can't use her cloud voice. So the
+set-up lines she says until then are recorded in that same voice (Cartesia `sonic-3.6`, Julia – Gentle
+Guide, 16 kHz, no speed or emotion, as the cloud's realtime speech). That covers Meet Grace, Get
+comfortable, Wi‑Fi, the Grace account up to sign-in, the replies she can give at any time, and single
+characters for reading back.
+
+`scripts/onboarding-voice.ts` holds the lines. They are copied word for word from the design prototype,
+`packages/ui/src/flows/VoiceOnboarding.tsx`, and the script stops if one has drifted while that file is
+on the branch. It writes `public/onboarding-voice/`:
+
+- `clips/<sentence>.ogg`: one Ogg Opus clip per distinct sentence, as Grace speaks a sentence at a time,
+  650 ms apart.
+- `manifest.json`:
+  - `lines[key]`: `text`, its `sha256`, and the `clips` and `files` that say it, in order.
+  - `clips[id]`: `text`, `sha256`, `durationMs`, and `heard`, the clip transcribed back, with `match`.
+
+A changed text no longer matches its `sha256`, so its clip is stale. The tablet sets pace and volume as
+it does online, so one set of clips covers every pace. Unchanged clips are kept; `--force` records all again.
+
+Only the owner of Grace's Cartesia account records. On your own machine, with Node 26, `ffmpeg` (with
+libopus) and `ffprobe`:
+
+1. `git fetch origin && git switch grace/onboarding-voice && pnpm install`
+2. `read -rs CARTESIA_API_KEY && export CARTESIA_API_KEY`, then paste the key and press Return. It is
+   read from that shell only: never paste it into a chat, an issue, a file or a command line, where it
+   would be kept.
+3. `pnpm --filter @repo/app onboarding-voice`
+4. The run ends by listing each clip whose transcript differs from its text. Single characters are
+   marked `[listen]`: play those rather than trust their transcript.
+5. `git add apps/app/public/onboarding-voice && git commit -m "Record Grace's offline onboarding voice" && git push`
+
+The key is sent only to Cartesia and is never written to the manifest, a clip or the output.
+
+Some lines carry a network name, which can't be recorded whole.
+
+| Line | What plays offline |
+|---|---|
+| "Is it Smith family? Sunrise Community Center? Or Riverside Library?" | The design's generic nudge: "Take your time." "Which one is your Wi‑Fi?" |
+| "What's the password for {network}?" and "The password for {network}" | "What's the password?" |
+| "That password didn't work for {network}. …" | "That password didn't work." and the rest of the line |
+| "I couldn't reach {network}." and "I still can't reach {network}." | Only the sentences after the name: the design has no wording without it yet |
+| "I have capital S, M, …" and a phone number read back | "I have" and one clip per character |
+
+Lines after a skipped Wi‑Fi step (email, name, working together, first try, Home) are not recorded yet.
+
 ### Why the host is as it is
 
 - The web UI is Capacitor's bridge WebView drawn over the website, which ElizaSurfaceManager keeps
