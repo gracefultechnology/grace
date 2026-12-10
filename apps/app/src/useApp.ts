@@ -56,7 +56,7 @@ import type { NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
-import type { SetupVoice } from "./setupLines.ts";
+import type { Talk } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import type { Handoffs } from "./handoffs.vibe";
 import type { EntryDetails } from "../gen/app__calendar.ts";
@@ -274,7 +274,7 @@ const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => Su
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
-const setupVoiceChanges = Stream.unwrap(Effect.map(SetupSpeech, (speech) => SubscriptionRef.changes(speech.voice)));
+const setupVoiceChanges = Stream.unwrap(Effect.map(SetupSpeech, (speech) => SubscriptionRef.changes(speech.talk)));
 const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
@@ -297,7 +297,7 @@ const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
-const setupVoiceStores = new WeakMap<Runtime, ValueStore<SetupVoice>>();
+const setupVoiceStores = new WeakMap<Runtime, ValueStore<Talk>>();
 const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
@@ -332,7 +332,7 @@ function spokenStoreFor(runtime: Runtime) {
 }
 
 function setupVoiceStoreFor(runtime: Runtime) {
-  return createReadStreamStore(setupVoiceStores, runtime, () => runtime.runSync(Effect.flatMap(SetupSpeech, (speech) => SubscriptionRef.get(speech.voice))), setupVoiceChanges);
+  return createReadStreamStore(setupVoiceStores, runtime, () => runtime.runSync(Effect.flatMap(SetupSpeech, (speech) => SubscriptionRef.get(speech.talk))), setupVoiceChanges);
 }
 
 function savedDetailsStoreFor(runtime: Runtime) {
@@ -880,7 +880,7 @@ export function useHeard(): Heard {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
-export function useSetupVoice(): SetupVoice {
+export function useSetupTalk(): Talk {
   const store = setupVoiceStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }

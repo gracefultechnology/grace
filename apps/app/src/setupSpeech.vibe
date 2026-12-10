@@ -1,485 +1,272 @@
-// spec/app/conversation.md, "Help during Google's sign-in stays out of her transcript"; spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
-import { echoTailMs } from "../gen/app__conversation.effect.vibe"
-import { Machine as Setup, type Setup as SetupState, type SetupStage, canOpenGoogle, canToldWhereVoiceGoes, hearsOnDevice, showsSetUp, wifiLine, listens, readsAloud, skipCost, speaksNow, speaksOnDevice } from "../gen/app__setup.effect.vibe"
-import { speechRatePercent, textScalePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
-import type { Pace, TextSize } from "../gen/app__preferences.ts"
+// spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "Story: Join the network I choose"
+import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, canOpenGoogle, checksVolumeFirst, digitsDoneMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
+import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
-import { deviceWifiStore } from "./wifiStore.ts"
 import type { SpelledKind } from "./deviceVoice.ts"
-import type { NetworkJoin } from "../gen/app__network.ts"
+import { browserVoice } from "./browserVoice.ts"
+import { deviceWifiStore } from "./wifiStore.ts"
 import { AccountActions } from "./graceAccount.vibe"
-import type { EmbeddedAgent } from "./agentPlugin.ts"
-import { helpRoom, signInHelp } from "./graceTurns.vibe"
-import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Conversation } from "./conversation.vibe"
-import { Complete, Input, Ready, SpeechEnded, UnavailableEvent, busy, heldAudioBytes, outputVolume, pageVisible, phrases, relayFailure, speechConnection, speechEvents, wire } from "./graceSpeech.vibe"
-import { gracePlayback, openMicrophone, speechFrame, type Microphone } from "./graceSpeechPlatform.ts"
-import { echoes, spokenAnswer } from "./heard.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
-import { type GoogleEnd, type Provider, type SetupLine, type SetupVoice, type Spelled, comfortAnswer, whoAreYou, soundOffLine, commandReplies, spokenCommand, type SpokenCommand, wifiNoneAnswers, spokenPassword, dontKnowWifi, emailReplies, niceToMeet, wifiStepLine, sentences, good, hearAnswers, hearQuestion, lesson, readAnswers, readQuestion, sizeNote, stillHard, volumeNote, promise, skipCostCopy, somethingElse, spellName, firstQuestion, googleOpensDirectly, googleHelpContext, heardName, leavingGoogle, notNow, openGoogleLabel, shownLine, tryAgain } from "./setupLines.ts"
+import { googleOpensDirectly } from "./setupLines.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, ctxOf, decide, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
 export service SetupSpeech {
-  readonly voice: SubscriptionRef.SubscriptionRef<SetupVoice>
-  choose(provider: Provider | undefined): void!!
-  confirmName(right: boolean): boolean!!
-  askFirstQuestion(spoken: boolean): boolean!!
-  openGoogle(): boolean!!
-  note(patch: Partial<SetupVoice>): void!!
-  land(said: { before?: string; after?: string }): void!!
-  skip(step: SetupStage): boolean!!
-  back(): boolean!!
-  comfort(label: string): void!!
-  noWifi(): boolean!!
-  joinSpoken(): void!!
-  spellAgain(): void!!
-  lookAgain(): void!!
-  tap(label: string): void!!
+  readonly talk: SubscriptionRef.SubscriptionRef<Talk>
+  answer(words: string, fromTap: boolean): void!!
+  skip(): void!!
+  back(): void!!
+  toggleVoice(): void!!
+  submit(typed: string): void!!
+  typing(): void!!
+  joinedTyped(): void!!
 }
 
-type Frame = { kind: "open" } | { kind: "closed" } | { kind: "received"; payload: unknown } | { kind: "drained"; id: number } |
-  { kind: "setup"; setup: SetupState } | { kind: "voice"; voice: SetupVoice } | { kind: "volume"; volume: number }
+type Resume = { parts: readonly Piece[]; index: number; late: boolean }
+type Job = { kind: "turn"; from?: Resume } | { kind: "go"; step: Step | "back"; chip?: string; quiet: boolean } | { kind: "quiet" } | { kind: "outcome"; step: Step }
+type Heard = { kind: "heard"; words: string } | { kind: "capturing"; on: boolean } | { kind: "spelled"; count: number; what: SpelledKind } | { kind: "caption"; line: string | undefined }
 
-type Reply = { kind: "Choose"; provider: Provider } | { kind: "Name"; name: string } | { kind: "Confirm"; right: boolean } |
-  { kind: "Answer" } | { kind: "NotNow" } | { kind: "Ask" } | { kind: "Open" } | { kind: "Again" } | { kind: "Nothing" } |
-  { kind: "Elsewhere" } | { kind: "Spell"; spelled: Spelled } | { kind: "Back" } | { kind: "Comfort"; label: string } | { kind: "NoWifi" } | { kind: "LookAgain" } | { kind: "JoinSpoken" } | { kind: "SpellAgain" }
+const calc = <A>(f: () => A) => Effect.orDie(Effect.try(f))
 
-const goBack = /\b(go back|back up|previous|undo that)\b/iu
-
-export function setupReply(step: SetupStage, line: SetupLine, words: string, spelling?: string): Reply {
-  const said = words.trim()
-  if (said === "") return { kind: "Nothing" }
-  if (goBack.test(said) && step !== "MeetStep") return { kind: "Back" }
-  if (line.freeAnswer) {
-    const putOff = line.answers.includes(notNow) && spokenAnswer(said, line.text, [notNow, firstQuestion]).index === 0
-    if (putOff) return { kind: "NotNow" }
-    if (step === "TogetherStep") return { kind: "Answer" }
-    if (spelling !== undefined) return { kind: "Spell", spelled: spellName(said, spelling) }
-    const name = heardName(said)
-    return name === "" ? { kind: "Again" } : { kind: "Name", name }
-  }
-  if (line.answers.length === 0) return { kind: "Nothing" }
-  if (step === "MeetStep" || step === "ComfortStep") {
-    const label = comfortAnswer(said, line.answers, step === "MeetStep")
-    if (label !== undefined) return { kind: "Comfort", label }
-  }
-  const reply = spokenAnswer(said, line.text, [...line.answers])
-  const chosen = reply.kind === "Answer" ? line.answers[reply.index] : undefined
-  if (chosen !== undefined && (step === "MeetStep" || step === "ComfortStep")) return { kind: "Comfort", label: chosen }
-  if (chosen === notNow) return { kind: "NotNow" }
-  if (chosen === "Google" || chosen === "Apple") return { kind: "Choose", provider: chosen }
-  if (chosen === "Yes" || chosen === "No") return { kind: "Confirm", right: chosen === "Yes" }
-  if (chosen === firstQuestion) return { kind: "Ask" }
-  if (chosen === openGoogleLabel || chosen === tryAgain) return { kind: "Open" }
-  if (chosen === somethingElse) return { kind: "Elsewhere" }
-  return { kind: "Again" }
+type Services = {
+  setup: Setup.Shape
+  workspace: Workspaces.Shape
+  onboarding: SetupOnboarding["Service"]
+  details: SavedDetailsService["Service"]
+  replies: Conversation["Service"]
+  accounts: AccountActions["Service"]
 }
 
-effect function runSession(native: boolean, setup: Setup.Shape, workspace: Workspaces.Shape, voice: SubscriptionRef.SubscriptionRef<SetupVoice>, act: (step: SetupStage, reply: Reply) => void!!, help: ((words: string) => string!unknown) | undefined) {
-  let latest = try setup.get()
-  if (!readsAloud(latest) || !(try pageVisible())) return
-  const { socket } = try speechConnection(native)
-  const speaker = try acquireRelease(Effect.try(gracePlayback), (player) => Effect.ignore(tryPromise(() => player.close())))
-  const microphone: Microphone | null = acquireRelease(tryPromise((signal) => openMicrophone(signal, heldAudioBytes)), (opened) => Effect.ignore(tryPromise(() => opened.close()))) catch () => null
-  const notifications = try Queue.unbounded<Frame>()
-  const frames = Stream.mergeAll([
-    Stream.map(speechEvents(socket), (frame): Frame => frame.kind === "received" ? { kind: "received", payload: frame.payload } : frame.kind === "open" ? { kind: "open" } : { kind: "closed" }),
-    Stream.fromQueue(notifications),
-    Stream.map(setup.changes, (state): Frame => ({ kind: "setup", setup: state })),
-    Stream.map(SubscriptionRef.changes(voice), (state): Frame => ({ kind: "voice", voice: state })),
-    Stream.map(Stream.changes(Stream.map(workspace.changes, (state) => outputVolume(state.preferences.session))), (volume): Frame => ({ kind: "volume", volume })),
-    Stream.filterMap(Stream.fromEventListener(webView.document, "visibilitychange"), () =>
-      webView.hidden() && !latest.googleOpen ? Result.succeed({ kind: "closed" } as const) : Result.failVoid),
-  ], { concurrency: "unbounded" })
-  let ready = false
-  let latestVoice = try SubscriptionRef.get(voice)
-  let volume = outputVolume((try workspace.get()).preferences.session)
-  let speaking: { id: number; key: string; text: string; told: boolean; receivedAudio: boolean } | null = null
-  let justSaid: { text: string; until: number } | null = null
-  let sayingKey: string | undefined
-  let repeated: string | undefined
-  let nextId = 0
-  if (microphone) try Effect.try(() => microphone.attach((pcm) => {
-    if (ready && speaking === null && listens(latest) && (!webView.hidden() || latest.googleOpen) && socket.readyState === 1 && socket.bufferedAmount < heldAudioBytes + 128_000) socket.send(pcm)
-  }))
-
-  effect function stopPlayback() {
-    const current = speaking
-    if (current === null) return
-    wire(socket, { t: "cancel", id: String(current.id) }) catch () => undefined
-    justSaid = { text: current.text, until: (try Clock.currentTimeMillis) + echoTailMs }
-    speaking = null
-    try Effect.try(() => speaker.cancel())
-    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: undefined }))
-  }
-
-  effect function finish(id: number) {
-    const done = speaking
-    if (done === null || done.id !== id) return
-    speaking = null
-    justSaid = { text: done.text, until: (try Clock.currentTimeMillis) + echoTailMs }
-    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: undefined, said: done.key }))
-    const now = try setup.get()
-    if (done.told && canToldWhereVoiceGoes(now)) {
-      const told = setup.send({ type: "toldWhereVoiceGoes" }) catch () => undefined
-      if (told !== undefined) try SubscriptionRef.update(voice, (v) => ({ ...v, toldOn: now.progress.step }))
-    }
-    if (done.key.endsWith("EmailStep:Google") && canOpenGoogle(try setup.get())) try act("EmailStep", { kind: "Open" })
-  }
-
-  effect function say(key: string, text: string, told: boolean) {
-    try stopPlayback()
-    const id = ++nextId
-    speaking = { id, key, text, told, receivedAudio: false }
-    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: key }))
-    if (volume === 0) {
-      try finish(id)
-      return
-    }
-    try Effect.try(() => speaker.volume(volume))
-    try wire(socket, { t: "prepare", id: String(id) })
-    for (const phrase of phrases(text)) try wire(socket, { t: "tts", id: String(id), text: phrase, flush: true })
-    try wire(socket, { t: "finish", id: String(id) })
-  }
-
-  effect function sync() {
-    if (!ready) return
-    if (!readsAloud(latest)) {
-      if (speaking === null || latest.phase !== "Ended") throw new SpeechEnded()
-      return
-    }
-    if (!speaksNow(latest)) return
-    const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
-    if (line.key === sayingKey) return
-    sayingKey = line.key
-    repeated = undefined
-    try say(line.key, line.text, line.key.startsWith("told:"))
-  }
-
-  effect function heard(words: string) {
-    if (!listens(latest) || speaking !== null) return
-    const now = try Clock.currentTimeMillis
-    if (justSaid !== null && now <= justSaid.until && (try Effect.orDie(Effect.try(() => echoes(words, justSaid?.text ?? ""))))) return
-    if (latest.googleOpen) {
-      const leaving = try Effect.orDie(Effect.try(() => spokenAnswer(words, "", leavingGoogle).kind === "Answer"))
-      if (leaving) {
-        try act(latest.progress.step, { kind: "NotNow" })
-        return
-      }
-      if (help === undefined) return
-      const answer = help(words) catch () => undefined
-      if (answer !== undefined && answer.trim() !== "" && (try setup.get()).googleOpen) try say("help", answer, false)
-      return
-    }
-    const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
-    const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, words, latestVoice.nameHeard === undefined ? latestVoice.spell : undefined)))
-    if (reply.kind === "Nothing") return
-    if (reply.kind === "Again") {
-      if (repeated === line.key) return
-      repeated = line.key
-      try say(line.key, line.text, false)
-      return
-    }
-    try act(latest.progress.step, reply)
-  }
-
-  try Stream.runForEach(frames, effect (frame) => {
-    if (frame.kind === "setup") {
-      latest = frame.setup
-      try sync()
-      return
-    }
-    if (frame.kind === "voice") {
-      latestVoice = frame.voice
-      try sync()
-      return
-    }
-    if (frame.kind === "volume") {
-      volume = frame.volume
-      try Effect.try(() => speaker.volume(volume))
-      if (volume === 0 && speaking !== null) {
-        const id = speaking.id
-        try stopPlayback()
-        speaking = { id, key: "", text: "", told: false, receivedAudio: false }
-        try finish(id)
-      }
-      return
-    }
-    if (frame.kind === "drained") {
-      try finish(frame.id)
-      try sync()
-      return
-    }
-    if (frame.kind === "open") return
-    if (frame.kind === "closed") throw ready ? new SpeechEnded() : busy()
-    const received = frame.payload
-    if (received instanceof ArrayBuffer) {
-      const sample = try Effect.try(() => speechFrame(received))
-      if (speaking !== null && sample?.context === String(speaking.id) && volume > 0) {
-        try Effect.try(() => speaker.play(sample.pcm, volume, 1))
-        speaking.receivedAudio = true
-      }
-      return
-    }
-    if (typeof received !== "string" || received.length > 64_000) throw busy()
-    const payload: unknown = try Effect.try(() => JSON.parse(received))
-    const refused = Schema.decodeUnknownOption(UnavailableEvent)(payload)
-    if (Option.isSome(refused)) throw relayFailure(refused.value)
-    if (!ready) {
-      if (Option.isNone(Schema.decodeUnknownOption(Ready)(payload))) throw busy()
-      ready = true
-      latest = try setup.get()
-      latestVoice = try SubscriptionRef.get(voice)
-      try sync()
-      return
-    }
-    const completed = Schema.decodeUnknownOption(Complete)(payload)
-    if (Option.isSome(completed)) {
-      const current = speaking
-      if (current !== null && completed.value.id === String(current.id)) {
-        const id = current.id
-        if (!current.receivedAudio) try finish(id)
-        else try Effect.try(() => speaker.whenDrained(() => { Queue.offerUnsafe(notifications, { kind: "drained", id }) }))
-        try sync()
-      }
-      return
-    }
-    const recognized = Schema.decodeUnknownOption(Input)(payload)
-    if (Option.isNone(recognized) || recognized.value.event.type !== "end-of-turn") return
-    try heard(recognized.value.event.transcript?.trim() ?? "")
-  })
+effect function waitForJoin() {
+  const changes = Stream.callback<Outcome | undefined>((queue) => acquireRelease(
+    Effect.sync(() => deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, joinOutcome(deviceWifiStore.network())) })),
+    (unwatch) => Effect.sync(() => unwatch()),
+  ))
+  const first = try Effect.timeoutOrElse(Stream.runHead(Stream.filter(changes, (o) => o !== undefined)), { duration: 45_000, orElse: () => Effect.succeed(Option.none()) })
+  const outcome: Outcome = Option.getOrElse(first, () => "far" as Outcome) ?? "far"
+  return outcome
 }
 
-type DeviceFrame = { kind: "setup"; setup: SetupState } | { kind: "voice"; voice: SetupVoice } | { kind: "tone"; volume: number; rate: number; voiceOn: boolean } |
-  { kind: "done"; id: number } | { kind: "heard"; words: string } | { kind: "network" } | { kind: "sentence"; id: number; index: number } | { kind: "capturing"; on: boolean } |
-  { kind: "spelled"; count: number; what: SpelledKind } | { kind: "readBack" }
-
-effect function runDeviceSession(device: DeviceVoice, setup: Setup.Shape, workspace: Workspaces.Shape, voice: SubscriptionRef.SubscriptionRef<SetupVoice>, act: (step: SetupStage, reply: Reply) => void!!) {
-  const status = tryPromise(() => device.status()) catch () => ({ speaks: false, hears: false })
-  const notifications = try Queue.unbounded<DeviceFrame>()
-  let stopHearing: (() => Promise<void>) | undefined
-  try acquireRelease(Effect.sync(() => deviceWifiStore.watch(() => { Queue.offerUnsafe(notifications, { kind: "network" }) })), (unwatch) => Effect.sync(() => unwatch()))
-  try acquireRelease(Effect.void, () => Effect.ignore(effect {
-    try tryPromise(() => device.stop())
-    const stop = stopHearing
-    stopHearing = undefined
-    if (stop !== undefined) try tryPromise(() => stop())
-    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: undefined, listening: undefined }))
-  }))
-  const tone = (prefs: Workspace["preferences"]["session"]) => ({ volume: status.speaks ? outputVolume(prefs) : 0, rate: speechRatePercent(prefs) / 100, voiceOn: prefs.voiceOutput })
-  const frames = Stream.mergeAll([
-    Stream.fromQueue(notifications),
-    Stream.map(setup.changes, (state): DeviceFrame => ({ kind: "setup", setup: state })),
-    Stream.map(SubscriptionRef.changes(voice), (state): DeviceFrame => ({ kind: "voice", voice: state })),
-    Stream.map(Stream.changesWith(Stream.map(workspace.changes, (state) => tone(state.preferences.session)), (a, b) => a.volume === b.volume && a.rate === b.rate && a.voiceOn === b.voiceOn), (t): DeviceFrame => ({ kind: "tone", ...t })),
-  ], { concurrency: "unbounded" })
-  let latest = try setup.get()
-  let latestVoice = try SubscriptionRef.get(voice)
-  let { volume, rate, voiceOn } = tone((try workspace.get()).preferences.session)
-  let speaking: { id: number; key: string; text: string } | null = null
-  let justSaid: { text: string; until: number } | null = null
-  let sayingKey: string | undefined
-  let repeated: string | undefined
-  let nextId = 0
-  let readingBack = false
-  let hearingSpelled = false
-
-  const spellingNow = () => {
-    const network = deviceWifiStore.network()
-    if (latest.progress.step !== "WifiStep" || network === undefined || latestVoice.spelled?.checking === true) return false
-    const which = wifiLine(network)
-    return which === "WifiPassword" || which === "WifiWrong"
+effect function perform(s: Services, act: Act, step: Step, phone: string) {
+  if (act.kind === "turnOn") {
+    tryPromise(() => deviceWifiStore.turnOn()) catch () => undefined
+    return "done" as Outcome
   }
+  if (act.kind === "lookAgain") {
+    tryPromise(() => deviceWifiStore.lookAgain()) catch () => undefined
+    return "done" as Outcome
+  }
+  if (act.kind === "choose") {
+    const chosen = tryPromise(() => deviceWifiStore.chooseSaid(act.network)) catch () => false
+    if (!chosen) return "far" as Outcome
+    if (step.to === "password") return "done" as Outcome
+    return try waitForJoin()
+  }
+  if (act.kind === "join") {
+    tryPromise(() => deviceWifiStore.joinSpoken()) catch () => undefined
+    return try waitForJoin()
+  }
+  if (act.kind === "wait") return try waitForJoin()
+  if (act.kind === "sendCode") {
+    const sent = s.accounts.run({ kind: "sendCode", provider: "sms", address: `+1${act.phone}` }) catch () => false
+    return (sent ? "done" : "failed") as Outcome
+  }
+  if (act.kind === "verify") {
+    const code = try calc(() => Schema.decodeUnknownSync(SetupSchemas.SecretSignInCode)(act.code))
+    const verified = s.accounts.run({ kind: "verifyCode", provider: "sms", address: `+1${phone}`, code }) catch () => false
+    return (verified ? "done" : "failed") as Outcome
+  }
+  if (act.kind === "redeem") {
+    const account = (try s.setup.get()).graceAccount
+    if (account.tag !== "GraceSignedIn") return "failed" as Outcome
+    const code = try calc(() => Schema.decodeUnknownSync(SetupSchemas.SecretRedemptionCode)(act.plan))
+    const redeemed = s.accounts.run({ kind: "redeemMembershipCode", code, expectedAccountId: account.accountId }) catch () => false
+    return (redeemed ? "done" : "failed") as Outcome
+  }
+  if (act.kind === "name") {
+    const saved = s.details.saveName(act.name) catch () => false
+    return (saved ? "done" : "failed") as Outcome
+  }
+  if (act.kind === "ask") {
+    const answered = try s.onboarding.answer("FirstTryStep")
+    if (answered) {
+      s.workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
+      s.workspace.send({ type: "interact", input: { tag: "EditDraft", text: "What’s on my calendar today?" } }, sentBy("Person")) catch () => undefined
+      const { draftRevision } = (try s.workspace.get()).assistant.conversation
+      s.replies.say({ tag: "SendDraft", revision: draftRevision }) catch () => false
+    }
+    return "done" as Outcome
+  }
+  return "done" as Outcome
+}
 
-  effect function hearing(on: boolean) {
-    const wanted = on && status.hears && speaking === null && !readingBack && hearsOnDevice(latest)
-    const spell = try Effect.orDie(Effect.try(spellingNow))
-    if (wanted && stopHearing !== undefined && spell !== hearingSpelled) try hearing(false)
-    if (wanted === (stopHearing !== undefined)) return
-    if (wanted) {
-      hearingSpelled = spell
-      stopHearing = try tryPromise(() => device.listen({
-        heard: (words) => { Queue.offerUnsafe(notifications, { kind: "heard", words }) },
-        capturing: (on) => { Queue.offerUnsafe(notifications, { kind: "capturing", on }) },
-        spelled: (count, what) => { Queue.offerUnsafe(notifications, { kind: "spelled", count, what }) },
-      }, spell))
+effect function syncStage(s: Services, from: NodeId, to: NodeId, skips: boolean, skipped: readonly string[]) {
+  if (from === "hearLater" || to === "hearLater") return
+  const fromStage = stageOfNode(nodeOf[from])
+  const toStage = stageOfNode(nodeOf[to])
+  for (let guard = 0; guard < 9; guard++) {
+    const state = try s.setup.get()
+    const at = state.progress.step
+    if (orderOf(at) > orderOf(toStage) && orderOf(toStage) < orderOf(fromStage)) {
+      const backed = try s.onboarding.back()
+      if (!backed) return
+      continue
+    }
+    if (orderOf(at) >= orderOf(toStage)) return
+    const putOff = skips || skipped.includes(at === "WifiStep" ? "wifi" : at === "AccountStep" ? "account" : at === "EmailStep" ? "email" : "")
+    const passed = putOff ? (try s.onboarding.skip(at)) : ((try s.onboarding.answer(at)) || (try s.onboarding.skip(at)))
+    if (!passed) return
+  }
+}
+
+effect function setPrefs(workspace: Services["workspace"], patch: { volume?: number; scale?: number; pace?: Talk["live"]["pace"]; voice?: boolean }) {
+  const prefs = (try workspace.get()).preferences.session
+  let settings = prefs
+  if (patch.volume !== undefined && patch.volume !== prefs.volume) settings = volumeChoice(settings, patch.volume)
+  const scale = patch.scale
+  if (scale !== undefined) settings = { ...settings, textSize: try calc(() => textSizeOf(scale)) }
+  if (patch.pace !== undefined) settings = { ...settings, pace: patch.pace }
+  if (patch.voice !== undefined) settings = { ...settings, voiceOutput: patch.voice }
+  if (settings !== prefs) workspace.send({ type: "changePreferences", settings }, sentBy("Person")) catch () => undefined
+}
+
+type Mutable = { resume: Resume | undefined; asking: boolean; typingNow: boolean; hearingStop: (() => Promise<void>) | undefined }
+type TurnDeps = {
+  talk: SubscriptionRef.SubscriptionRef<Talk>
+  jobs: Queue.Queue<Job>
+  events: Queue.Queue<Heard>
+  io: DeviceVoice | undefined
+  status: { speaks: boolean; hears: boolean }
+  workspace: Workspaces.Shape
+  scope: Scope.Scope
+  m: Mutable
+  update: (f: (t: Talk) => Talk) => void!!
+  apply: (step: Step | "back") => void!!
+  answer: (words: string, fromTap: boolean) => void!!
+  openGoogle: () => void!!
+}
+
+effect function hush(d: TurnDeps) {
+  const device = d.io
+  if (device !== undefined) tryPromise(() => device.stop()) catch () => undefined
+  const stop = d.m.hearingStop
+  d.m.hearingStop = undefined
+  if (stop !== undefined) tryPromise(() => stop()) catch () => undefined
+}
+
+effect function speakOne(d: TurnDeps, text: string, shown: boolean) {
+  const device = d.io
+  const prefs = (try d.workspace.get()).preferences.session
+  if (device === undefined || !d.status.speaks) {
+    if (shown) try d.update((t) => ({ ...t, line: text }))
+    try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
+    return
+  }
+  const said = try calc(() => spokenText(text))
+  tryPromise(() => device.say([said], speechRatePercent(prefs) / 100, prefs.volume / 100, () => { Queue.offerUnsafe(d.events, { kind: "caption", line: shown ? text : undefined }) })) catch () => false
+}
+
+effect function runTurn(d: TurnDeps, from: Resume | undefined) {
+  const t = try SubscriptionRef.get(d.talk)
+  if (!t.started) return
+  try acquireRelease(Effect.void, () => Effect.ignore(hush(d)))
+  let parts: readonly Piece[] = from?.parts ?? (try calc(() => expand(piecesOf(t))))
+  let late = from?.late ?? (try calc(() => asksLate(t)))
+  let index = from?.index ?? 0
+  let readBack = from === undefined && late && (try calc(() => nodeNow(t))).readBack === true
+  try d.update((now) => ({ ...now, status: "talking" }))
+  while (true) {
+    if (index >= parts.length && late) {
+      const latest = try SubscriptionRef.get(d.talk)
+      const device = d.io
+      if (readBack && latest.live.voice && device !== undefined) {
+        readBack = false
+        const prefs = (try d.workspace.get()).preferences.session
+        tryPromise(() => device.readBackSpelled(speechRatePercent(prefs) / 100, prefs.volume / 100)) catch () => false
+        try Effect.sleep(sentenceGapMs)
+      }
+      parts = [...parts, ...(try calc(() => questionOf(latest)))]
+      late = false
+    }
+    const piece = parts[index]
+    if (piece === undefined) break
+    d.m.asking = piece.question
+    const voiceOn = (try SubscriptionRef.get(d.talk)).live.voice
+    if (!piece.shown && !voiceOn) {
+      index += 1
+      continue
+    }
+    d.m.resume = { parts, index, late }
+    if (!voiceOn) {
+      const prefs = (try d.workspace.get()).preferences.session
+      try d.update((now) => ({ ...now, line: piece.shown ? piece.text : undefined }))
+      try Effect.sleep(try calc(() => readingMs(wordCount(piece.text), pacePercentOf[prefs.pace])))
     } else {
-      const stop = stopHearing
-      stopHearing = undefined
-      if (stop !== undefined) tryPromise(() => stop()) catch () => undefined
-      try SubscriptionRef.update(voice, (v) => ({ ...v, listening: undefined }))
+      if (index === 0 && piece.shown) try d.update((now) => ({ ...now, line: "" }))
+      try speakOne(d, piece.text, piece.shown)
     }
+    try Effect.sleep(index + 1 < parts.length || late ? sentenceGapMs : beforeListeningMs)
+    index += 1
   }
-
-  effect function finish(id: number) {
-    const done = speaking
-    if (done === null || done.id !== id) return
-    speaking = null
-    justSaid = { text: done.text, until: (try Clock.currentTimeMillis) + echoTailMs }
-    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: undefined, said: done.key, sentence: undefined }))
-    try hearing(true)
-  }
-
-  effect function say(key: string, text: string) {
-    try hearing(false)
-    if (speaking !== null) {
-      justSaid = { text: speaking.text, until: (try Clock.currentTimeMillis) + echoTailMs }
-      tryPromise(() => device.stop()) catch () => undefined
-    }
-    const id = ++nextId
-    speaking = { id, key, text }
-    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: key, sentence: volume === 0 ? undefined : { key, index: -1 } }))
-    if (volume === 0) {
-      try finish(id)
-      return
-    }
-    const parts = try Effect.orDie(Effect.try(() => sentences(text)))
-    try fork.scoped Effect.ignore(effect {
-      tryPromise(() => device.say(parts, rate, volume, (index) => { Queue.offerUnsafe(notifications, { kind: "sentence", id, index }) })) catch () => false
-      Queue.offerUnsafe(notifications, { kind: "done", id })
-    })
-  }
-
-  const lineNow = () => {
-    const base = shownLine(latest, { ...latestVoice, soundOff: !voiceOn })
-    const network = deviceWifiStore.network()
-    return latest.progress.step === "WifiStep" && network !== undefined ? wifiStepLine(base, latestVoice, network) : base
-  }
-
-  const paces: readonly Pace[] = ["Slower", "Normal", "Faster"]
-
-  effect function obey(command: SpokenCommand, line: SetupLine) {
-    const prefs = (try workspace.get()).preferences.session
-    const change = effect (settings: typeof prefs) => {
-      workspace.send({ type: "changePreferences", settings }, sentBy("Person")) catch () => undefined
-    }
-    if (command === "repeat") return try say(line.key + ":repeat", `${commandReplies.repeat} ${line.text}`)
-    if (command === "stuck") return try say(line.key + ":stuck", commandReplies.stuck)
-    if (command === "hush") {
-      try change({ ...prefs, voiceOutput: false })
-      return
-    }
-    if (command === "unhush") {
-      if (prefs.voiceOutput) return
-      try change({ ...prefs, voiceOutput: true })
-      return try say(line.key + ":unhush", commandReplies.back)
-    }
-    const at = paces.indexOf(prefs.pace)
-    const next = Math.min(paces.length - 1, Math.max(0, at + (command === "slower" ? -1 : 1)))
-    const pace = paces[next] ?? prefs.pace
-    if (next === at) return try say(line.key + ":pace", command === "slower" ? commandReplies.slowest : commandReplies.fastest)
-    try change({ ...prefs, pace })
-    rate = speechRatePercent({ ...prefs, pace }) / 100
-    try say(line.key + ":pace", command === "slower" ? commandReplies.slower : commandReplies.faster)
-  }
-
-  effect function spelledFrame(count: number, what: SpelledKind) {
-    try SubscriptionRef.update(voice, (v) => ({ ...v, spelled: { count, checking: false } }))
-    tryPromise(() => deviceWifiStore.reportSpoken(count > 0)) catch () => undefined
-    const line = try Effect.orDie(Effect.try(lineNow))
-    if (what === "TAKEN_OFF") return try say(line.key + ":takenOff", spokenPassword.takenOff)
-    if (what === "STARTED_OVER") return try say(line.key + ":startOver", spokenPassword.startOver)
-    if (what === "NOTHING_YET") return try say(line.key + ":nothingYet", spokenPassword.nothingYet)
-    if (what !== "DONE") return
-    readingBack = true
-    try hearing(false)
-    try fork.scoped Effect.ignore(effect {
-      tryPromise(() => device.readBackSpelled(rate, volume)) catch () => false
-      Queue.offerUnsafe(notifications, { kind: "readBack" })
-    })
-  }
-
-  effect function sync() {
-    if (!speaksOnDevice(latest) || readingBack) return
-    const line = try Effect.orDie(Effect.try(lineNow))
-    if (line.key === sayingKey) {
-      try hearing(true)
-      return
-    }
-    sayingKey = line.key
-    repeated = undefined
-    try say(line.key, line.text)
-  }
-
-  effect function heard(words: string) {
-    if (!hearsOnDevice(latest) || speaking !== null) return
-    const now = try Clock.currentTimeMillis
-    if (justSaid !== null && now <= justSaid.until && (try Effect.orDie(Effect.try(() => echoes(words, justSaid?.text ?? ""))))) return
-    const line = try Effect.orDie(Effect.try(lineNow))
-    if (latest.progress.step === "WifiStep") {
-      if (line.key.startsWith("WifiStep:passwordCheck")) {
-        const reply = try Effect.orDie(Effect.try(() => spokenAnswer(words, line.text, [...line.answers])))
-        if (reply.kind === "Answer") try act("WifiStep", line.answers[reply.index] === spokenPassword.yes ? { kind: "JoinSpoken" } : { kind: "SpellAgain" })
-        return
-      }
-      if (line.key === "WifiStep:WifiNone") {
-        const reply = try Effect.orDie(Effect.try(() => spokenAnswer(words, line.text, [...line.answers])))
-        const look = reply.kind === "Answer" ? line.answers[reply.index] === wifiNoneAnswers.look : /look again|again|try again|yes|ok|okay|sure|it'?s on/iu.test(words)
-        const none = reply.kind === "Answer" ? line.answers[reply.index] === wifiNoneAnswers.none : /don'?t have|no wi-?fi|no internet|haven'?t got/iu.test(words)
-        if (none) try act("WifiStep", { kind: "NoWifi" })
-        else if (look) try act("WifiStep", { kind: "LookAgain" })
-        return
-      }
-      if (!line.key.startsWith("WifiStep:Wifi")) {
-        const chosen = tryPromise(() => deviceWifiStore.chooseSaid(words)) catch () => false
-        if (chosen) return
-        const helped = try Effect.orDie(Effect.try(() => spokenAnswer(words, line.text, [dontKnowWifi]).kind === "Answer"))
-        if (helped) {
-          try SubscriptionRef.update(voice, (v) => ({ ...v, wifiHelp: true }))
-          return
-        }
-      }
-      return
-    }
-    const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, words, latestVoice.nameHeard === undefined ? latestVoice.spell : undefined)))
-    const command = reply.kind === "Again" || reply.kind === "Nothing" || line.freeAnswer ? try Effect.orDie(Effect.try(() => spokenCommand(words))) : undefined
-    if (command !== undefined) return try obey(command, line)
-    if (reply.kind === "Nothing") return
-    if (reply.kind === "Again") {
-      if (repeated === line.key) return
-      repeated = line.key
-      try say(line.key, line.text)
-      return
-    }
-    try act(latest.progress.step, reply)
-  }
-
-  if (!status.speaks && !status.hears) return
-  try sync()
-  try Stream.runForEach(frames, effect (frame) => {
-    if (frame.kind === "setup") latest = frame.setup
-    else if (frame.kind === "voice") latestVoice = frame.voice
-    else if (frame.kind === "done") try finish(frame.id)
-    else if (frame.kind === "heard") try heard(frame.words.trim())
-    else if (frame.kind === "spelled") try spelledFrame(frame.count, frame.what)
-    else if (frame.kind === "readBack") {
-      readingBack = false
-      try SubscriptionRef.update(voice, (v) => ({ ...v, spelled: { count: v.spelled?.count ?? 0, checking: true } }))
-      latestVoice = try SubscriptionRef.get(voice)
-    }
-    else if (frame.kind === "sentence") {
-      const current = speaking
-      if (current !== null && current.id === frame.id) try SubscriptionRef.update(voice, (v) => ({ ...v, sentence: { key: current.key, index: frame.index } }))
-    } else if (frame.kind === "capturing") {
-      const on = frame.on && stopHearing !== undefined
-      try SubscriptionRef.update(voice, (v) => ({ ...v, listening: on || undefined }))
-    } else if (frame.kind !== "network") {
-      volume = frame.volume
-      rate = frame.rate
-      voiceOn = frame.voiceOn
-      if (volume === 0 && speaking !== null) {
-        const id = speaking.id
-        tryPromise(() => device.stop()) catch () => undefined
-        try finish(id)
-      }
-    }
-    try sync()
-  })
+  d.m.resume = undefined
+  d.m.asking = false
+  try listen(d)
 }
 
-export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) => Layer.effect(SetupSpeech, effect {
+effect function listen(d: TurnDeps) {
+  const t = try SubscriptionRef.get(d.talk)
+  const node = try calc(() => nodeNow(t))
+  const last = try calc(() => lastOf(t))
+  const auto = node.auto
+  if (auto !== undefined) {
+    try d.update((now) => ({ ...now, status: "idle" }))
+    try Effect.sleep(waitingScreenMs)
+    if (last.id === "wifiLooking") {
+      const settled = Stream.filter(Stream.map(SubscriptionRef.changes(d.talk), (now) => now.live.wifi), (wifi) => wifi !== "looking" && wifi !== "off")
+      try Effect.timeoutOrElse(Stream.runHead(settled), { duration: 20_000, orElse: () => Effect.succeed(Option.none()) })
+    }
+    const now = try SubscriptionRef.get(d.talk)
+    const step = try calc(() => auto(ctxOf(now)))
+    try d.apply(step)
+    return
+  }
+  if (node.home || !t.live.voice) {
+    try d.update((now) => ({ ...now, status: "idle" }))
+    return
+  }
+  if (last.id === "emailSignIn") try fork.in(d.scope) Effect.ignore(d.openGoogle())
+  const device = d.io
+  if (device !== undefined && d.status.hears) {
+    const spell = last.id === "password" && (try calc(() => spellsAloud(node, last.id)))
+    d.m.hearingStop = tryPromise(() => device.listen({
+      heard: (words) => { Queue.offerUnsafe(d.events, { kind: "heard", words }) },
+      capturing: (on) => { Queue.offerUnsafe(d.events, { kind: "capturing", on }) },
+      spelled: (count, what) => { Queue.offerUnsafe(d.events, { kind: "spelled", count, what }) },
+    }, spell)) catch () => undefined
+  }
+  const ctx = try calc(() => ctxOf(t))
+  if (node.mode === "digits" && last.id === "connected" && ctx.phone !== "" && !d.m.typingNow) {
+    try Effect.sleep(digitsDoneMs)
+    if (!d.m.typingNow) try d.answer("done", false)
+    return
+  }
+  if (t.nudge < nudgeLimit) {
+    try Effect.sleep(nudgeAfterMs)
+    if (!d.m.typingNow) {
+      try hush(d)
+      try d.update((now) => nudged(now))
+      try Queue.offer(d.jobs, { kind: "turn" })
+      return
+    }
+  }
+  try Effect.never
+}
+
+export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect {
   const setup = try Setup
   const workspace = try Workspaces
   const onboarding = try SetupOnboarding
@@ -487,259 +274,239 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
   const replies = try Conversation
   const accounts = try AccountActions
   const scope = try Scope.Scope
-  const voice = try SubscriptionRef.make<SetupVoice>({})
-  const room = try helpRoom()
-  const help = agent === undefined ? undefined : (words: string) => signInHelp(agent, room, googleHelpContext, words)
+  const services: Services = { setup, workspace, onboarding, details, replies, accounts }
+  const io: DeviceVoice | undefined = deviceVoice ?? (native ? undefined : (try calc(() => browserVoice())))
+  const status = io === undefined ? { speaks: false, hears: false } : (tryPromise(() => io.status()) catch () => ({ speaks: false, hears: false }))
+  const talk = try SubscriptionRef.make<Talk>(try calc(() => startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "none", networks: [] })))
+  const jobs = try Queue.unbounded<Job>()
+  const events = try Queue.unbounded<Heard>()
+  const m: Mutable = { resume: undefined, asking: false, typingNow: false, hearingStop: undefined }
+  let voiceByStep = false
+  let handled = (try workspace.get()).preferences.session.voiceOutput
 
-  effect function choose(provider: Provider | undefined) {
-    try SubscriptionRef.update(voice, (v) => ({ ...v, provider }))
+  effect function liveNow() {
+    const prefs = (try workspace.get()).preferences.session
+    const state = try setup.get()
+    return try calc(() => liveOf(prefs, state, deviceWifiStore.network(), deviceWifiStore.networks()))
   }
 
-  effect function note(patch: Partial<SetupVoice>) {
-    try SubscriptionRef.update(voice, (v) => ({ ...v, ...patch }))
+  effect function update(f: (t: Talk) => Talk) {
+    try SubscriptionRef.update(talk, f)
   }
 
-  effect function landed(said: { before?: string; after?: string }) {
-    const step = (try setup.get()).progress.step
-    try SubscriptionRef.update(voice, (v) => ({
-      ...v,
-      before: said.before === undefined ? v.before : { on: step, text: said.before },
-      after: said.after === undefined ? v.after : { on: step, text: said.after },
-    }))
+  effect function refreshLive() {
+    const live = try liveNow()
+    try update((t) => ({ ...t, live }))
   }
 
-  effect function costOf(step: SetupStage) {
-    return try Effect.orDie(Effect.try(() => skipCostCopy[skipCost(step)]))
-  }
-
-  effect function skip(step: SetupStage) {
-    try choose(undefined)
-    const skipped = try onboarding.skip(step)
-    if (skipped) try landed({ after: try costOf(step) })
-    return skipped
-  }
-
-  effect function confirmName(right: boolean) {
-    const { nameHeard } = try SubscriptionRef.get(voice)
-    try SubscriptionRef.update(voice, (v) => ({ ...v, nameHeard: undefined, spell: right ? undefined : "" }))
-    if (!right || nameHeard === undefined) return false
-    const saved = try details.saveName(nameHeard)
-    const greeting = try Effect.orDie(Effect.try(() => niceToMeet(nameHeard)))
-    if (saved) try landed({ before: greeting })
-    return saved
-  }
-
-  effect function askFirstQuestion(spoken: boolean) {
-    const answered = try (spoken ? onboarding.hear("FirstTryStep") : onboarding.answer("FirstTryStep"))
-    if (!answered) return false
-    workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
-    workspace.send({ type: "interact", input: { tag: "EditDraft", text: firstQuestion } }, sentBy("Person")) catch () => undefined
-    const { draftRevision } = (try workspace.get()).assistant.conversation
-    return try replies.say({ tag: "SendDraft", revision: draftRevision })
+  effect function apply(step: Step | "back") {
+    const before = try SubscriptionRef.get(talk)
+    const from = (try calc(() => lastOf(before))).id
+    const voiceOn = before.live.voice
+    const after = try calc(() => step === "back" ? wentBack(before) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false)))
+    try SubscriptionRef.set(talk, { ...after, reply: undefined })
+    if (step !== "back") {
+      const patch = step.patch ?? {}
+      if (step.voice !== undefined && step.voice !== voiceOn) voiceByStep = true
+      try setPrefs(workspace, { volume: patch.volume, scale: patch.scale, pace: patch.pace, voice: step.voice })
+    }
+    const landed = try calc(() => lastOf(after))
+    try syncStage(services, from, landed.id, step !== "back" && step.skips === true, landed.ctx.skipped)
+    try refreshLive()
+    const now = try SubscriptionRef.get(talk)
+    if (now.live.voice !== handled) try toggle(now.live.voice)
+    else try Queue.offer(jobs, { kind: "turn" })
   }
 
   effect function openGoogle() {
     const before = try setup.get()
-    if (!canOpenGoogle(before) || !(try Effect.orDie(Effect.try(() => googleOpensDirectly(before))))) return false
+    const direct = try calc(() => googleOpensDirectly(before))
+    if (!canOpenGoogle(before) || !direct) return
     const opened = setup.send({ type: "openGoogle" }) catch () => undefined
-    if (opened === undefined) return false
-    try Ref.set(room, undefined)
-    try SubscriptionRef.update(voice, (v) => ({ ...v, google: undefined }))
-    const finished = try accounts.run({ kind: "connectGoogle", expectedEmail: "" })
+    if (opened === undefined) return
+    const finished = accounts.run({ kind: "connectGoogle", expectedEmail: "" }) catch () => false
     const after = try setup.get()
     const signedIn = finished && after.googleLink.tag === "GoogleLinkConnected"
-    const end: GoogleEnd = signedIn ? "SignedIn" : finished ? "Left" : after.facts.online ? "Failed" : "Offline"
-    const closed = setup.send(end === "Left" ? { type: "googleLeft" } : { type: "googleReturned" }) catch () => undefined
-    const step = (closed?.state ?? after).progress.step
-    const stays = end === "Failed" || end === "Offline"
-    const on: SetupStage | undefined = stays ? "EmailStep" : step === "EmailStep" ? undefined : step
-    const provider: Provider | undefined = stays ? "Google" : undefined
-    try SubscriptionRef.update(voice, (v) => ({ ...v, provider, google: { end, on } }))
-    return signedIn
+    const outcome: Outcome = signedIn ? "signedIn" : finished ? "left" : after.facts.online ? "failed" : "offline"
+    setup.send(outcome === "left" ? { type: "googleLeft" } : { type: "googleReturned" }) catch () => undefined
+    const t = try SubscriptionRef.get(talk)
+    if ((try calc(() => lastOf(t))).id !== "emailSignIn") return
+    const step = try calc(() => afterOutcome({ to: "emailSignIn", act: { kind: "google" } }, outcome, ctxOf(t), "emailSignIn"))
+    try Queue.offer(jobs, { kind: "outcome", step })
   }
 
-  const textSizes: readonly TextSize[] = ["Smaller", "StandardText", "Larger", "Largest"]
-
-  effect function settleComfort(step: SetupStage, before: string, spoken: boolean) {
-    const answered = try (spoken ? onboarding.hear(step) : onboarding.answer(step))
-    if (answered) try landed({ before })
+  effect function spelledEvent(count: number, what: SpelledKind) {
+    tryPromise(() => deviceWifiStore.reportSpoken(count > 0)) catch () => undefined
+    const t = try SubscriptionRef.get(talk)
+    if ((try calc(() => lastOf(t))).id !== "password") return
+    try update((now) => withSpoken(now, count))
+    if (what === "TAKEN_OFF") try go({ to: "password", patch: { spoken: count }, say: "Taken off.", brief: true }, "", undefined, true)
+    else if (what === "STARTED_OVER") try go({ to: "password", patch: { spoken: 0 }, say: "Let’s start again. Go ahead.", brief: true }, "", undefined, true)
+    else if (what === "NOTHING_YET") try go({ to: "password", say: "I haven’t got any letters yet. Go ahead.", brief: true }, "", undefined, true)
+    else if (what === "DONE") try go({ to: "passwordCheck", patch: { spoken: count } }, "", undefined, true)
   }
 
-  effect function comfort(label: string, spoken: boolean) {
-    const state = try setup.get()
-    const step = state.progress.step
-    if (step !== "MeetStep" && step !== "ComfortStep") return
-    const prefs = (try workspace.get()).preferences.session
-    const startedAt = (try SubscriptionRef.get(voice)).startedAt
-    const lessonNow = try Effect.orDie(Effect.try(() => lesson(prefs.voiceOutput, prefs.volume, textScalePercent(prefs), startedAt)))
-    if (startedAt === undefined && (label === "Louder" || label === "Softer" || label === "Make it bigger" || label === "Bigger" || label === "Smaller")) {
-      const before = { volume: prefs.volume, textPercent: textScalePercent(prefs) }
-      try SubscriptionRef.update(voice, (v) => ({ ...v, startedAt: v.startedAt ?? before }))
+  effect function go(step: Step | "back", words: string, chip: string | undefined, quiet: boolean) {
+    const t = try SubscriptionRef.get(talk)
+    if (t.reply !== undefined) return
+    const held = t.status === "talking"
+    try update((now) => ({ ...now, status: "idle", reply: quiet ? { words, phase: "leave", quiet: true, held } : { words, chip, phase: chip !== undefined ? "fill" : "fly" } }))
+    try Queue.offer(jobs, { kind: "go", step, chip, quiet })
+  }
+
+  effect function runGo(step: Step | "back", chip: string | undefined, quiet: boolean) {
+    try hush(deps)
+    const current = try SubscriptionRef.get(talk)
+    const here = (try calc(() => lastOf(current))).id
+    const phone = (try calc(() => ctxOf(current))).phone
+    const act = step === "back" ? undefined : step.act
+    const acting = act === undefined || step === "back" ? undefined : (try fork.in(scope) perform(services, act, step, phone))
+    if (quiet) try Effect.sleep(quietMoveMs)
+    else {
+      const filled = chip !== undefined
+      if (filled) {
+        try Effect.sleep(answerFillMs)
+        try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "fly" } }))
+      }
+      try Effect.sleep(answerLeavesMs(filled) - (filled ? answerFillMs : 0))
+      try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "leave" } }))
+      try Effect.sleep(answerMovesMs(filled) - answerLeavesMs(filled))
     }
-    if (label === soundOffLine.on) {
-      workspace.send({ type: "changePreferences", settings: { ...prefs, voiceOutput: true } }, sentBy("Person")) catch () => undefined
+    if (acting === undefined || step === "back") return try apply(step)
+    const outcome = try Fiber.join(acting)
+    const latest = try SubscriptionRef.get(talk)
+    const ctx = try calc(() => ctxOf(latest))
+    try apply(try calc(() => afterOutcome(step, outcome, ctx, here)))
+  }
+
+  effect function toggle(speaks: boolean) {
+    const t = try SubscriptionRef.get(talk)
+    if (t.reply !== undefined || speaks === handled) return
+    handled = speaks
+    if (voiceByStep) {
+      voiceByStep = false
+      try Queue.offer(jobs, { kind: "turn" })
       return
     }
-    if (label === soundOffLine.off) return try settleComfort(step, soundOffLine.kept, spoken)
-    if (label === whoAreYou) {
-      try note({ more: true })
-      return
-    }
-    if (label === "Yes" || label === "That’s good") return try settleComfort(step, step === "MeetStep" ? good : lessonNow, spoken)
-    if (label === "Still hard to hear") return try settleComfort(step, stillHard.hear, spoken)
-    if (label === "Still hard to read") return try settleComfort(step, `${stillHard.read} ${lessonNow}`, spoken)
-    if (step === "MeetStep") {
-      const by = label === "Louder" ? 20 : -20
-      const volume = Math.min(100, Math.max(20, prefs.volume + by))
-      if (volume !== prefs.volume) workspace.send({ type: "changePreferences", settings: volumeChoice(prefs, volume) }, sentBy("Person")) catch () => undefined
-      const tune = try Effect.orDie(Effect.try(() => ({ on: step, question: hearQuestion(volume), note: volumeNote(volume, by, volume !== prefs.volume), answers: hearAnswers(volume, false) })))
-      try note({ tune })
-      return
-    }
-    const at = textSizes.indexOf(prefs.textSize)
-    const by = label === "Smaller" ? -1 : 1
-    const next = Math.min(textSizes.length - 1, Math.max(0, at + by))
-    const textSize = textSizes[next] ?? prefs.textSize
-    if (next !== at) workspace.send({ type: "changePreferences", settings: { ...prefs, textSize } }, sentBy("Person")) catch () => undefined
-    const tune = try Effect.orDie(Effect.try(() => ({ on: step, question: readQuestion(next), note: sizeNote(next, by, next !== at), answers: readAnswers(next, false) })))
-    try note({ tune })
+    const r = try calc(() => toggled(t, speaks, m.resume !== undefined, m.asking))
+    try SubscriptionRef.set(talk, r.talk)
+    const from = m.resume
+    if (r.then === "resume" && from !== undefined) try Queue.offer(jobs, { kind: "turn", from })
+    else if (r.then === "turn") try Queue.offer(jobs, { kind: "turn" })
+    else if (!speaks) try Queue.offer(jobs, { kind: "quiet" })
   }
 
-  effect function back() {
-    const v = try SubscriptionRef.get(voice)
-    const account = v.account
-    if (v.tune !== undefined || v.more === true || v.wifiHelp === true) try note({ tune: undefined, more: undefined, wifiHelp: undefined })
-    else if (v.nameHeard !== undefined) try note({ nameHeard: undefined })
-    else if (v.spell !== undefined) try note({ spell: undefined })
-    else if (account !== undefined && account.screen !== "phone" && account.screen !== "plan") try note({ account: { screen: account.screen === "codeFailed" ? "code" : "phone", phone: account.phone } })
-    else if (v.provider !== undefined) try choose(undefined)
-    else return try onboarding.back()
-    return true
+  effect function answer(words: string, fromTap: boolean) {
+    const t = try SubscriptionRef.get(talk)
+    if (t.reply !== undefined || !t.started) return
+    const decision = try calc(() => decide(nodeNow(t), lastOf(t).id, ctxOf(t), words, fromTap, t.trail.length > 1))
+    if (decision !== undefined) try go(decision.step, words, decision.chip, decision.quiet)
   }
 
-  effect function act(step: SetupStage, reply: Reply) {
-    if ((try setup.get()).googleOpen) {
-      if (reply.kind === "NotNow") try accounts.closeGoogle()
-      return
-    }
-    if (reply.kind === "Open") {
-      try fork.in(scope) Effect.ignore(openGoogle())
-      return
-    }
-    if (reply.kind === "Choose") try choose(reply.provider)
-    else if (reply.kind === "Name") try SubscriptionRef.update(voice, (v) => ({ ...v, nameHeard: reply.name }))
-    else if (reply.kind === "Confirm") try confirmName(reply.right)
-    else if (reply.kind === "Answer") {
-      const heard = try onboarding.hear(step)
-      if (heard && step === "TogetherStep") try landed({ before: promise })
-    } else if (reply.kind === "NotNow" || reply.kind === "Elsewhere") {
-      try choose(undefined)
-      const putOff = try onboarding.hearNotNow(step)
-      const cost = try costOf(step)
-      if (putOff) try landed(step === "EmailStep" ? { before: reply.kind === "Elsewhere" ? emailReplies.elsewhere : emailReplies.notNow } : { after: cost })
-    } else if (reply.kind === "Spell") {
-      const spelled = reply.spelled
-      if (spelled.kind === "Done") try SubscriptionRef.update(voice, (v) => ({ ...v, spell: undefined, nameHeard: spelled.name }))
-      else try SubscriptionRef.update(voice, (v) => ({ ...v, spell: spelled.letters }))
-    } else if (reply.kind === "Ask") try askFirstQuestion(true)
-    else if (reply.kind === "Back") try back()
-    else if (reply.kind === "Comfort") try comfort(reply.label, true)
-    else if (reply.kind === "NoWifi") try noWifi()
-    else if (reply.kind === "JoinSpoken") try joinSpoken()
-    else if (reply.kind === "SpellAgain") try spellAgain()
-    else if (reply.kind === "LookAgain") try lookAgain()
+  const deps: TurnDeps = { talk, jobs, events, io, status, workspace, scope, m, update, apply, answer, openGoogle }
+
+  effect function run(job: Job) {
+    if (job.kind === "turn") return try runTurn(deps, job.from)
+    if (job.kind === "go") return try runGo(job.step, job.chip, job.quiet)
+    if (job.kind === "outcome") return try apply(job.step)
+    try hush(deps)
+    try update((now) => ({ ...now, status: "idle" }))
   }
 
-  effect function tap(label: string) {
-    const latest = try setup.get()
-    const now = try SubscriptionRef.get(voice)
-    const line = try Effect.orDie(Effect.try(() => shownLine(latest, now)))
-    const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, label)))
-    try act(latest.progress.step, reply)
-  }
+  try fork.scoped Stream.runDrain(Stream.switchMap(Stream.fromQueue(jobs), (job) => Stream.fromEffect(Effect.ignore(scoped(run(job))))))
 
-  try fork.scoped Stream.runForEach(Stream.changes(Stream.map(setup.changes, (s) => s.progress.step)), (step) =>
-    SubscriptionRef.update(voice, (v) => ({
-      ...v, provider: undefined, nameHeard: undefined, tune: undefined, more: undefined, wifiHelp: undefined, spell: undefined, account: undefined,
-      before: v.before?.on === step ? v.before : undefined, after: v.after?.on === step ? v.after : undefined,
-      google: v.google === undefined || v.google.on === undefined ? (v.google === undefined ? undefined : { ...v.google, on: step }) : v.google.on === step ? v.google : undefined,
-    })))
-
-  let on = false
-  let active = false
-  let epoch = 0
-  const sessions = Stream.changes(Stream.map(setup.changes, (s) => {
-    on = readsAloud(s) || (on && s.phase === "Ended")
-    if (!on) {
-      active = false
-      return 0
-    }
-    if (!active) {
-      epoch += 1
-      active = true
-    }
-    return epoch
-  }))
-  try fork.scoped Stream.runDrain(Stream.switchMap(sessions, (session) => session > 0
-    ? Stream.fromEffect(ensuring(Effect.ignore(scoped(runSession(native, setup, workspace, voice, (step, reply) => Effect.ignore(act(step, reply)), help))), sync(() => {
-      if (epoch === session) active = false
-    })))
-    : Stream.empty))
-
-  const wifiChanges = Stream.callback<NetworkJoin | undefined>((queue) => acquireRelease(
-    Effect.sync(() => deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, deviceWifiStore.network()) })),
-    (unwatch) => Effect.sync(() => unwatch()),
-  ))
-  try fork.scoped Stream.runForEach(Stream.filter(wifiChanges, (n) => n !== undefined && n.discovery.tag === "WifiOff"), effect () => {
-    if ((try setup.get()).progress.step === "WifiStep") tryPromise(() => deviceWifiStore.turnOn()) catch () => undefined
+  try fork.scoped Stream.runForEach(Stream.fromQueue(events), effect (event) => {
+    if (event.kind === "caption") try update((t) => ({ ...t, line: event.line }))
+    else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && m.hearingStop !== undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
+    else if (event.kind === "spelled") try spelledEvent(event.count, event.what)
+    else try answer(event.words.trim(), false)
   })
 
-  effect function noWifi() {
-    try choose(undefined)
-    const skipped = try onboarding.skip("WifiStep")
-    if (skipped) try landed({ after: wifiNoneAnswers.skipped })
-    return skipped
-  }
-
-  effect function joinSpoken() {
-    try SubscriptionRef.update(voice, (v) => ({ ...v, spelled: undefined }))
-    tryPromise(() => deviceWifiStore.joinSpoken()) catch () => undefined
-  }
-
-  effect function spellAgain() {
-    const device = deviceVoice
-    if (device !== undefined) tryPromise(() => device.clearSpelled()) catch () => undefined
-    try SubscriptionRef.update(voice, (v) => ({ ...v, spelled: undefined }))
-  }
-
-  effect function lookAgain() {
-    tryPromise(() => deviceWifiStore.lookAgain()) catch () => undefined
-  }
+  const wifiChanges = Stream.callback<number>((queue) => acquireRelease(
+    Effect.sync(() => {
+      const leave = deviceWifiStore.subscribe(() => { Queue.offerUnsafe(queue, 0) })
+      const unwatch = deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, 0) })
+      return () => {
+        unwatch()
+        leave()
+      }
+    }),
+    (release) => Effect.sync(() => release()),
+  ))
+  try fork.scoped Stream.runForEach(Stream.mergeAll([
+    Stream.as(wifiChanges, 0),
+    Stream.as(Stream.changes(Stream.map(workspace.changes, (w) => `${w.preferences.session.voiceOutput}|${w.preferences.session.volume}|${w.preferences.session.textSize}|${w.preferences.session.pace}`)), 0),
+    Stream.as(setup.changes, 0),
+  ], { concurrency: "unbounded" }), effect () => {
+    try refreshLive()
+    const state = try setup.get()
+    const t = try SubscriptionRef.get(talk)
+    const shown = showsSetUp(state) && state.phase === "Answering"
+    if (shown && !t.started) {
+      const live = try liveNow()
+      const at = try calc(() => entryOf(state.progress.step, { ...lastOf(t).ctx, ...live }))
+      try SubscriptionRef.set(talk, { ...(try calc(() => startTalk(live, at))), started: true })
+      handled = live.voice
+      try Queue.offer(jobs, { kind: "turn" })
+      return
+    }
+    if (!t.started || t.reply !== undefined) return
+    if (t.live.voice !== handled) return try toggle(t.live.voice)
+    const last = try calc(() => lastOf(t))
+    const stage = stageOfNode(nodeOf[last.id])
+    if (shown && nodes[last.id].detour !== true && orderOf(state.progress.step) > orderOf(stage)) {
+      const to = try calc(() => entryOf(state.progress.step, ctxOf(t)))
+      if (to !== last.id) try apply({ to })
+    }
+  })
 
   const device = deviceVoice
   if (device !== undefined) try fork.scoped Stream.runForEach(Stream.fromEventListener(webView.document, "click"), effect (event) => {
-    const label = try Effect.orDie(Effect.try(() => tapLabel(event)))
+    const label = try calc(() => tapLabel(event))
     if (label !== undefined && showsSetUp(try setup.get())) tryPromise(() => device.noteTap(label)) catch () => undefined
   })
-  if (device !== undefined) try fork.scoped Stream.runDrain(Stream.switchMap(Stream.changes(Stream.map(setup.changes, (s) => speaksOnDevice(s))), (on) => on
-    ? Stream.fromEffect(Effect.ignore(scoped(runDeviceSession(device, setup, workspace, voice, (step, reply) => Effect.ignore(act(step, reply))))))
-    : Stream.empty))
+
+  effect function skip() {
+    const t = try SubscriptionRef.get(talk)
+    const putOff = (try calc(() => nodeNow(t))).skip
+    if (putOff === undefined || t.reply !== undefined) return
+    const step = try calc(() => putOff(ctxOf(t)))
+    try go(step, "Skip", "Skip", false)
+  }
+
+  effect function back() {
+    const t = try SubscriptionRef.get(talk)
+    if (t.trail.length > 1) try go("back", "Back", undefined, true)
+  }
+
+  effect function toggleVoice() {
+    const prefs = (try workspace.get()).preferences.session
+    try setPrefs(workspace, { voice: !prefs.voiceOutput })
+  }
+
+  effect function submit(typed: string) {
+    m.typingNow = false
+    const t = try SubscriptionRef.get(talk)
+    const words = typed.trim()
+    if (words === "" || t.reply !== undefined) return
+    const step = try calc(() => submitted(nodeNow(t), ctxOf(t), words))
+    if (step !== undefined) try go(step, words, undefined, true)
+    else try answer(words, false)
+  }
+
+  effect function joinedTyped() {
+    m.typingNow = false
+    try go({ to: "connected", act: { kind: "wait" } }, "", undefined, true)
+  }
 
   return {
-    voice,
-    choose: (provider) => choose(provider),
-    confirmName: (right) => confirmName(right),
-    askFirstQuestion: (spoken) => askFirstQuestion(spoken),
-    openGoogle: () => openGoogle(),
-    note: (patch) => note(patch),
-    land: (said) => landed(said),
-    skip: (step) => skip(step),
+    talk,
+    answer: (words, fromTap) => answer(words, fromTap),
+    skip: () => skip(),
     back: () => back(),
-    comfort: (label) => comfort(label, false),
-    noWifi: () => noWifi(),
-    joinSpoken: () => joinSpoken(),
-    spellAgain: () => spellAgain(),
-    lookAgain: () => lookAgain(),
-    tap: (label) => tap(label),
+    toggleVoice: () => toggleVoice(),
+    submit: (typed) => submit(typed),
+    typing: () => Effect.sync(() => { m.typingNow = true }),
+    joinedTyped: () => joinedTyped(),
   }
 })

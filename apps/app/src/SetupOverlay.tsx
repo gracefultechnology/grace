@@ -1,117 +1,37 @@
-// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"
-import { AnswerChip, AnswerChips, Button, GraceOrb, Input, PageText, Progress, VoiceBars, WifiNetworkRow, cn } from "@repo/ui";
+// spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
+import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect, Schema } from "effect";
 import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
-import { type CSSProperties, type FormEvent, type ReactNode, useState, useSyncExternalStore } from "react";
-import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
+import { type FormEvent, type ReactNode, useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { Schemas as NetworkSchemas } from "../gen/app__network.effect.vibe";
-import { useMachine } from "../gen/app__network.react.ts";
-import { type DisplayPreferences, textScalePercent } from "../gen/app__preferences.ts";
-import { type Setup, canAnswer, canBack, canRetryEnd, canSkip, listens, readsAloud, shownStepCount, shownStepOf, showsSetUp, skipCost, wifiLine } from "../gen/app__setup.ts";
-import { useAccountOperations } from "./accountOperations.ts";
-import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
-import { sentBy } from "./actors.auth.vibe";
+import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
+import { GoogleConnection } from "./GraceAccountSettings.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import {
-  type SetupLine, type SetupVoice, accountReplies, boxLabels, dontKnowWifi, googleOpensDirectly, heardName, noCard, noMobile, noText, notNow,
-  sentences, shownLine, spellLine, spokenPassword, wifiNoneAnswers, wifiRetry, wifiStepLine,
-} from "./setupLines.ts";
+import { googleOpensDirectly } from "./setupLines.ts";
+import { boxed, chipsOf, ctxOf, lastOf, nodeNow, progressAt, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
-import { useRuntime, useSetupSelector, useSetupVoice, useWorkspace } from "./useApp.ts";
-import { row, wifiPageStoreFor } from "./wifiPageStore.ts";
-import { deviceWifiStore, type WifiRuntime } from "./wifiStore.ts";
+import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
+import { wifiPageStoreFor } from "./wifiPageStore.ts";
+import { deviceWifiStore } from "./wifiStore.ts";
 
-const pacePercent = { Slower: 80, Normal: 100, Faster: 115 } as const;
-const roundButton = "inline-flex h-14 shrink-0 cursor-pointer whitespace-nowrap items-center gap-2 rounded-full bg-card pr-7 pl-4 text-lead font-semibold text-foreground shadow-sm transition-transform active:scale-97 outline-none focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring";
-const keyframes = "@keyframes grace-line{from{opacity:0;transform:translateY(10px);visibility:hidden}to{opacity:1;transform:none;visibility:visible}}@keyframes grace-gone{to{opacity:0;visibility:hidden}}";
-
-const readingTime = (part: string, pace: number) => 500 + (part.split(/\s+/u).length * 400 * 100) / pace;
-const gap = 650;
-const appear = (delay: number): CSSProperties => ({ animation: `grace-line 450ms ease-out ${delay}ms both` });
-const shownFor = (from: number, until: number | undefined): CSSProperties => ({
-  position: "absolute", insetInline: 0, top: 0, animation: until === undefined ? `grace-line 450ms ease-out ${from}ms both` : `grace-line 450ms ease-out ${from}ms both, grace-gone 1ms linear ${until}ms forwards`,
-});
-
-type Speaking = "talking" | "asked" | "reading";
-
-function speakingOf(line: SetupLine, voice: SetupVoice, spoken: boolean): Speaking {
-  if (spoken && voice.saying === line.key) return "talking";
-  if (spoken && voice.said === line.key) return "asked";
-  return "reading";
-}
-
-function timing(text: string, speaking: Speaking, pace: number) {
-  const parts = speaking === "asked" ? [] : sentences(text);
-  const starts: number[] = [];
-  let at = 0;
-  for (const part of parts) {
-    starts.push(at);
-    at += readingTime(part, pace) + gap;
-  }
-  return { parts, starts, total: parts.length === 0 ? 0 : at - gap };
-}
-
-function Heading({ line, speaking, sentence, pace, zoom, top }: { line: SetupLine; speaking: Speaking; sentence: number | undefined; pace: number; zoom: number; top: boolean }) {
-  if (speaking === "talking" && sentence !== undefined) {
-    const part = sentences(line.text)[sentence];
-    return (
-      <h1 style={{ fontSize: 46 * zoom }} className={cn("relative m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground", !top && "min-h-[2.3em]")}>
-        {part !== undefined && <span key={`${line.key}:${String(sentence)}`} style={appear(0)}>{part}</span>}
-      </h1>
-    );
-  }
-  const { parts, starts, total } = timing(line.text, speaking, pace);
-  return (
-    <h1 key={`${line.key}:${speaking}`} style={{ fontSize: 46 * zoom }} className={cn("relative m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground", !top && "min-h-[2.3em]")}>
-      {parts.map((part, index) => (
-        <span key={`${String(starts[index])}:${part}`} style={shownFor(starts[index] ?? 0, speaking === "talking" && index === parts.length - 1 ? undefined : (starts[index + 1] ?? total))}>{part}</span>
-      ))}
-      <span style={speaking === "talking" ? { visibility: "hidden" } : appear(total)}>{line.show}</span>
-    </h1>
-  );
-}
-
-function AnswerBox({ label, numeric, secret, delay, zoom, onDone, onTyped }: { label: string; numeric?: boolean; secret?: boolean; delay: number; zoom: number; onDone: (typed: string) => void; onTyped?: (typed: string) => void }) {
-  const [typed, setTyped] = useState("");
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!typed.trim()) return;
-    const value = typed;
-    setTyped("");
-    onDone(value);
-  };
-  return (
-    <form onSubmit={submit} style={appear(delay)} className="flex w-full max-w-[860px] items-center gap-4">
-      <Input value={typed} onChange={(event) => { setTyped(event.target.value); onTyped?.(event.target.value); }} type={secret ? "password" : "text"}
-        inputMode={numeric ? "numeric" : "text"} autoComplete="off" placeholder={label} aria-label={label}
-        style={{ fontSize: 34 * zoom, height: 76 * zoom }} className="flex-1 px-7 font-semibold tracking-wide" />
-      <Button type="submit" variant="main" size="pill" disabled={!typed.trim()} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
-        style={{ fontSize: 26 * zoom, height: 76 * zoom }} className="px-10">Done</Button>
-    </form>
-  );
-}
-
-function Chips({ labels, delay, onChoose }: { labels: readonly string[]; delay: number; onChoose: (label: string) => void }) {
-  if (labels.length === 0) return null;
-  return (
-    <div style={appear(delay)}>
-      <AnswerChips className="justify-center">
-        {labels.map((label) => <AnswerChip key={label} onClick={() => onChoose(label)}>{label}</AnswerChip>)}
-      </AnswerChips>
-    </div>
-  );
-}
+const focusRing = "outline-none focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring";
+const backButton = "inline-flex h-14 shrink-0 cursor-pointer whitespace-nowrap items-center gap-2 rounded-full bg-card pr-7 pl-4 text-lead font-semibold text-foreground shadow-sm transition-transform active:scale-97";
 
 function NetworkList({ children }: { children: ReactNode }) {
   const [edges, setEdges] = useState({ up: false, down: false });
   const [list, setList] = useState<HTMLDivElement | null>(null);
   const measure = (element: HTMLDivElement | null) => {
     if (!element) return;
-    const up = element.scrollTop > 4;
-    const down = element.scrollTop + element.clientHeight < element.scrollHeight - 4;
+    const up = element.scrollTop > 2;
+    const down = element.scrollTop + element.clientHeight < element.scrollHeight - 2;
     if (up !== edges.up || down !== edges.down) setEdges({ up, down });
   };
-  const page = (by: number) => list?.scrollBy({ top: by * list.clientHeight * 0.8, behavior: "smooth" });
+  const page = (by: number) => {
+    if (!list) return;
+    const end = list.scrollHeight - list.clientHeight;
+    const top = list.scrollTop + by * (list.clientHeight - 48);
+    list.scrollTo({ top: top < 80 ? 0 : top > end - 80 ? end : top, behavior: "smooth" });
+  };
   return (
     <div className="relative flex min-h-0 w-full shrink flex-col">
       <div ref={(element) => { if (element !== list) setList(element); measure(element); }} onScroll={(event) => measure(event.currentTarget)} role="list" aria-label="Wi‑Fi networks nearby"
@@ -132,110 +52,6 @@ function NetworkList({ children }: { children: ReactNode }) {
   );
 }
 
-type Frame = { line: SetupLine; body: (delay: number) => ReactNode; box?: (delay: number) => ReactNode; top?: boolean; back?: () => void };
-type Screen = (frame: Frame) => ReactNode;
-
-function SetupWifi({ runtime, base, voice, screen, onDontKnow, onLookAgain, onNoWifi, onJoinSpoken, onSpellAgain }: { runtime: WifiRuntime; base: SetupLine; voice: SetupVoice; screen: Screen; onDontKnow: () => void; onLookAgain: () => void; onNoWifi: () => void; onJoinSpoken: () => void; onSpellAgain: () => void }) {
-  const { state: n, can, send } = useMachine(runtime);
-  const store = wifiPageStoreFor(runtime);
-  const page = useSyncExternalStore(store.subscribe, store.getPage, store.getPage);
-  const { nearby } = useSyncExternalStore(store.subscribe, store.getOffers, store.getOffers);
-  const [retrying, setRetrying] = useState<number>();
-  if (!n || !page) return screen({ line: base, body: () => null });
-  const run = (effect: Effect.Effect<void>) => void runtime.runPromise(effect);
-  const which = wifiLine(n);
-  const ask = which === "WifiAsk";
-  const line: SetupLine = wifiStepLine(base, voice, n);
-  const another = () => {
-    setRetrying(undefined);
-    if (can({ type: "cancel" }, "Person")) void send({ type: "cancel" }, sentBy("Person"));
-  };
-  if (which === "WifiWrong" && retrying !== n.version) {
-    return screen({ line, back: another, body: (delay) => <Chips labels={[wifiRetry.again, wifiRetry.another]} delay={delay} onChoose={(label) => (label === wifiRetry.again ? setRetrying(n.version) : another())} /> });
-  }
-  const spoken = voice.spelled?.count ?? 0;
-  const dots = spoken > 0 && <div aria-label={`${String(spoken)} characters`} className="text-center text-display leading-none tracking-[0.3em] text-foreground">{"•".repeat(spoken)}</div>;
-  if (n.phase === "PrivateEntry" && voice.spelled?.checking === true) {
-    return screen({ line, back: another, body: (delay) => (
-      <>
-        {dots}
-        <Chips labels={[spokenPassword.yes, spokenPassword.again]} delay={delay} onChoose={(label) => (label === spokenPassword.yes ? onJoinSpoken() : onSpellAgain())} />
-      </>
-    ) });
-  }
-  if (n.phase === "PrivateEntry" && spoken > 0) {
-    return screen({ line, back: another, body: () => dots });
-  }
-  if (n.phase === "PrivateEntry") {
-    return screen({ line, back: another, body: () => null, box: (delay) => (
-      <AnswerBox key={n.version} label={boxLabels.password} secret delay={delay} zoom={1}
-        onTyped={(typed) => {
-          const report = { type: "reportEntry", version: n.version, ready: typed !== "" } as const;
-          if ((typed !== "") !== n.entryReady && can(report, "Person")) void send(report, sentBy("Person"));
-        }}
-        onDone={(typed) => run(page.join(Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(typed)))} />
-    ) });
-  }
-  if (which === "WifiFar") {
-    return screen({ line, back: another, body: (delay) => <Chips labels={[wifiRetry.another, wifiRetry.again]} delay={delay} onChoose={(label) => (label === wifiRetry.again ? run(page.retry()) : another())} /> });
-  }
-  if (which === "WifiNone") {
-    return screen({ line, body: (delay) => <Chips labels={[wifiNoneAnswers.look, wifiNoneAnswers.none]} delay={delay} onChoose={(label) => (label === wifiNoneAnswers.look ? onLookAgain() : onNoWifi())} /> });
-  }
-  if (!ask) return screen({ line, body: () => null });
-  const found = n.discovery.tag === "NetworksFound" ? n.discovery.networks : [];
-  const offers = nearby.filter((offer) => found.some((network) => network.id === offer.network.id));
-  return screen({ line, top: offers.length > 0, body: (delay) => (
-    <>
-      {offers.length > 0 && (
-        <div style={appear(delay)} className="flex min-h-0 w-full max-w-[868px] shrink flex-col items-center gap-3">
-          <NetworkList>
-            {offers.map((offer) => {
-              const shown = row(offer);
-              return (
-                <div role="listitem" key={offer.network.id}>
-                  <WifiNetworkRow name={shown.name} signal={shown.signal} locked={shown.locked} className="bg-card shadow-sm"
-                    onClick={() => { if (can({ type: "choose", network: offer.network }, "Person")) run(page.choose(offer)); }} />
-                </div>
-              );
-            })}
-          </NetworkList>
-        </div>
-      )}
-      <Chips labels={[dontKnowWifi]} delay={delay} onChoose={onDontKnow} />
-    </>
-  ) });
-}
-
-function SetupAccount({ line, voice, screen, note, skipAccount }: { line: SetupLine; voice: SetupVoice; screen: Screen; note: (account: NonNullable<SetupVoice["account"]>) => void; skipAccount: (before: string) => void }) {
-  const { setup, pending, run } = useAccountOperations();
-  const snapshot = setup?.graceAccount;
-  const at = voice.account?.screen ?? "phone";
-  const phone = voice.account?.phone ?? "";
-  const address = `+1${phone}`;
-  const sendCode = (then: "code" | "codeFailed") => run({ kind: "sendCode", provider: "sms", address }, () => note({ screen: then, phone }));
-  if (snapshot?.tag === "GraceSignedOut" && snapshot.smsCode) {
-    if (at === "phoneCheck") return screen({ line, body: (delay) => (
-      <Chips labels={["Yes", "No"]} delay={delay} onChoose={(label) => (label === "Yes" ? sendCode("code") : note({ screen: "phone" }))} />
-    ) });
-    if (at === "code" || at === "codeFailed") return screen({ line,
-      box: (delay) => <AnswerBox key={at} label={boxLabels.code} numeric delay={delay} zoom={1}
-        onDone={(typed) => run({ kind: "verifyCode", provider: "sms", address, code: Schema.decodeUnknownSync(SetupSchemas.SecretSignInCode)(typed.replace(/\D/gu, "")) }, () => note({ screen: "plan", phone }))} />,
-      body: (delay) => <Chips labels={[noText]} delay={delay} onChoose={() => sendCode(at)} /> });
-    return screen({ line,
-      box: (delay) => <AnswerBox label={boxLabels.phone} numeric delay={delay} zoom={1} onDone={(typed) => {
-        const digits = typed.replace(/\D/gu, "").slice(-10);
-        if (digits.length === 10) note({ screen: "phoneCheck", phone: digits });
-      }} />,
-      body: (delay) => <Chips labels={[noMobile]} delay={delay} onChoose={() => skipAccount(accountReplies.noMobile)} /> });
-  }
-  const member = snapshot?.tag === "GraceSignedIn" ? snapshot : undefined;
-  if (member && at === "plan") return screen({ line,
-    box: (delay) => <AnswerBox label={boxLabels.plan} delay={delay} zoom={1} onDone={(typed) => run({ kind: "redeemMembershipCode", code: Schema.decodeUnknownSync(SetupSchemas.SecretRedemptionCode)(typed.replace(/\s/gu, "").toUpperCase()), expectedAccountId: member.accountId })} />,
-    body: (delay) => <Chips labels={[noCard]} delay={delay} onChoose={() => skipAccount(accountReplies.noCard)} /> });
-  return screen({ line, body: (delay) => <div style={appear(delay)} aria-busy={pending || undefined}><GraceAccountSettings /></div> });
-}
-
 const selectSetup = (setup: Setup | undefined) => setup;
 
 export function SetupOverlay() {
@@ -246,111 +62,202 @@ export function SetupOverlay() {
 
 function SetupScreen({ setup }: { setup: Setup }) {
   const runtime = useRuntime();
-  const { workspace, can, send } = useWorkspace();
-  const voice = useSetupVoice();
+  const talk = useSetupTalk();
   const device = useSyncExternalStore(deviceWifiStore.subscribe, deviceWifiStore.get, deviceWifiStore.get);
-  const preferences: DisplayPreferences | undefined = workspace?.preferences.session;
-  const step = setup.progress.step;
-  const line = shownLine(setup, { ...voice, soundOff: preferences?.voiceOutput === false });
-  const zoom = preferences ? textScalePercent(preferences) / 100 : 1;
-  const pace = preferences ? pacePercent[preferences.pace] : 100;
-  const spoken = voice.saying !== undefined || voice.said !== undefined;
   const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
-  const runOnboarding = (fn: (onboarding: SetupOnboarding["Service"]) => Effect.Effect<boolean>) => runtime.runPromise(Effect.flatMap(SetupOnboarding, fn));
-  const tap = (label: string) => speech((s) => s.tap(label));
-  const land = (said: { before?: string; after?: string }) => speech((s) => s.land(said));
-  const setPreferences = (settings: DisplayPreferences) => {
-    const event = { type: "changePreferences", settings } as const;
-    if (can(event)) void send(event);
-  };
+  const [typed, setTyped] = useState("");
+  const [typedFor, setTypedFor] = useState(talk.epoch);
+  const chips = useRef<HTMLDivElement>(null);
+  const bubbleRef = useCallback((to: HTMLDivElement | null) => {
+    if (!to) return;
+    const label = to.dataset.chip;
+    const from = label ? chips.current?.querySelector<HTMLElement>(`[data-label="${CSS.escape(label)}"]`) : undefined;
+    if (!from) {
+      to.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], { duration: 500, easing: "cubic-bezier(.22,1,.36,1)" });
+      return;
+    }
+    const a = from.getBoundingClientRect();
+    const b = to.getBoundingClientRect();
+    const zoom = b.width / (to.offsetWidth || b.width) || 1;
+    to.animate(
+      [
+        { transform: `translate(${String((a.left + a.width / 2 - (b.left + b.width / 2)) / zoom)}px, ${String((a.top + a.height / 2 - (b.top + b.height / 2)) / zoom)}px) scale(${String(a.width / b.width)}, ${String(a.height / b.height)})` },
+        { transform: "none" },
+      ],
+      { duration: 700, easing: "cubic-bezier(.22,1,.36,1)" },
+    );
+  }, []);
+  const last = lastOf(talk);
+  const node = nodeNow(talk);
+  const ctx = ctxOf(talk);
+  const { reply, status, line, brief, returning } = talk;
+  const field = node.field;
+  if (typedFor !== talk.epoch) {
+    setTypedFor(talk.epoch);
+    setTyped(field ? String(ctx[field] ?? "") : "");
+  }
 
-  const chooseComfort = (label: string) => speech((s) => s.comfort(label));
-
-  const shownStep = shownStepOf(step);
-  const skip = canSkip(setup, step) && skipCost(step) !== "NotSkippable" ? () => speech((s) => s.skip(step)) : undefined;
-  const toggleVoice = () => { if (preferences) setPreferences({ ...preferences, voiceOutput: !preferences.voiceOutput }); };
-
-  const inner = voice.tune !== undefined || voice.more === true || voice.wifiHelp === true || voice.nameHeard !== undefined || voice.spell !== undefined || voice.provider !== undefined ||
-    (voice.account !== undefined && voice.account.screen !== "phone" && voice.account.screen !== "plan");
-  const screen: Screen = ({ line: shown, body, box, top, back }) => {
-    const goBack = back ?? (canBack(setup) || inner ? () => speech((s) => s.back()) : undefined);
-    const said = speakingOf(shown, voice, spoken);
-    const delay = timing(shown.text, said, pace).total;
-    const listening = (readsAloud(setup) ? listens(setup) : voice.listening === true) && said !== "talking" && !setup.googleOpen;
+  if (setup.phase === "Ending" || setup.phase === "EndFailed") {
+    const failed = setup.phase === "EndFailed";
     return (
-      <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
-        <style>{keyframes}</style>
-        <div className="absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10">
-          <div className="flex w-full flex-none items-center gap-6">
-            <div className="flex min-w-max flex-1 basis-0">
-              {goBack && (
-                <button type="button" onClick={goBack} className={roundButton}>
-                  <ChevronLeft aria-hidden className="size-8" strokeWidth={2.4} /> Back
-                </button>
-              )}
-            </div>
-            <Progress value={Math.min(shownStep, shownStepCount)} max={shownStepCount} aria-label="Set-up progress" className="h-3 min-w-24 flex-[0_1_440px] bg-primary/20" />
-            <div className="flex min-w-max flex-1 basis-0 justify-end gap-3">
-              {preferences && (
-                <button type="button" aria-pressed={!preferences.voiceOutput} onClick={toggleVoice} className={cn(roundButton, "pr-6 pl-5")}>
-                  {preferences.voiceOutput ? <Volume2 aria-hidden className="size-7" strokeWidth={2.2} /> : <VolumeX aria-hidden className="size-7" strokeWidth={2.2} />}
-                  {preferences.voiceOutput ? "Sound on" : "Sound off"}
-                </button>
-              )}
-              {skip && <button type="button" onClick={skip} className={cn(roundButton, "px-7")}>Skip</button>}
-            </div>
-          </div>
-          <div style={{ paddingTop: top ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120 }} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center">
-            <GraceOrb glow={said === "talking" ? "welcome" : "rest"} size={88} animated={said === "talking" || listening} />
-            <Heading line={shown} speaking={said} sentence={voice.sentence?.key === shown.key ? voice.sentence.index : undefined} pace={pace} zoom={zoom} top={top === true} />
-            {said !== "talking" && box?.(delay)}
-            {shown.value !== undefined && said !== "talking" && (
-              <div style={{ fontSize: 40 * zoom, ...appear(delay) }} className="max-w-[860px] rounded-window bg-card px-10 py-5 leading-tight font-semibold tracking-wide text-balance text-foreground shadow-sm" aria-live="polite">
-                {shown.value}
-              </div>
-            )}
-            {top !== true && <div className="min-h-[60px] w-full max-w-[860px]" />}
-            {said !== "talking" && body(delay)}
-          </div>
-          <div className="mt-4 flex w-full max-w-[920px] flex-none flex-col items-center gap-3">
-            <span style={{ fontSize: 20 * zoom, minHeight: 32 * zoom }} className="flex items-center justify-center gap-3 text-center font-semibold text-foreground" aria-live="polite">
-              {listening && <><VoiceBars /> I’m listening</>}
-            </span>
-          </div>
-        </div>
+      <div className="fixed inset-0 z-25 flex flex-col items-center justify-center gap-9 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
+        <GraceOrb glow="rest" size={88} />
+        <h1 className="m-0 text-display font-semibold text-foreground">{failed ? "Your set-up couldn’t be saved yet." : "Saving…"}</h1>
+        {failed && canRetryEnd(setup) && (
+          <AnswerChips className="justify-center">
+            <AnswerChip onClick={() => void runtime.runPromise(Effect.flatMap(SetupOnboarding, (s) => s.retryEnd()))}>Try again</AnswerChip>
+          </AnswerChips>
+        )}
       </div>
     );
-  };
-
-  const chips = (labels: readonly string[], onChoose: (label: string) => void) => (delay: number) => <Chips labels={labels} delay={delay} onChoose={onChoose} />;
-  const offered = line.answers.filter((label) => label !== notNow || step === "EmailStep");
-
-  if (setup.phase === "Ending") return screen({ line: { ...line, key: "Ending", text: "Saving…", show: "Saving…" }, body: () => null });
-  if (setup.phase === "EndFailed") return screen({ line: { ...line, key: "EndFailed", text: "Your set-up couldn’t be saved yet.", show: "Your set-up couldn’t be saved yet." }, body: chips(canRetryEnd(setup) ? ["Try again"] : [], () => void runOnboarding((s) => s.retryEnd())) });
-  if (step === "MeetStep" || step === "ComfortStep") return screen({ line, body: chips(offered, chooseComfort) });
-  if (step === "WifiStep") {
-    return device ? <SetupWifi runtime={device} base={line} voice={voice} screen={screen} onDontKnow={() => speech((s) => s.note({ wifiHelp: true }))} onLookAgain={() => speech((s) => s.lookAgain())} onNoWifi={() => speech((s) => s.noWifi())} onJoinSpoken={() => speech((s) => s.joinSpoken())} onSpellAgain={() => speech((s) => s.spellAgain())} /> : screen({ line, body: () => null });
   }
-  if (step === "AccountStep") {
-    const skipAccount = (before: string) => void runOnboarding((s) => s.skip("AccountStep")).then((skipped) => { if (skipped) land({ before }); });
-    return setup.facts.online
-      ? <SetupAccount line={line} voice={voice} screen={screen} note={(account) => speech((s) => s.note({ account }))} skipAccount={skipAccount} />
-      : screen({ line, body: () => null });
-  }
-  if (step === "EmailStep") {
-    if (voice.provider === "Google" && !googleOpensDirectly(setup) && voice.google?.on !== "EmailStep") {
-      return screen({ line, body: (delay) => <div style={appear(delay)}><GoogleConnection onSetUp={() => undefined} /></div> });
+
+  const value = node.value?.(ctx);
+  const { networks: found, chips: chipList } = chipsOf(node, ctx);
+  const talkingView = status === "talking" || Boolean(reply?.held);
+  const zoom = ctx.scale / 100;
+  const secret = last.id === "password";
+  const typing = boxed(node);
+  const numbers = node.mode === "digits";
+  const pick = (label: string, skip: boolean) => speech((s) => (skip ? s.skip() : s.answer(label, true)));
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    const words = typed.trim();
+    if (!words || reply) return;
+    if (secret) {
+      const page = device ? wifiPageStoreFor(device).getPage() : undefined;
+      if (!page || !device) return;
+      void device.runPromise(page.join(Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(typed))).then(() => speech((s) => s.joinedTyped()));
+      setTyped("");
+      return;
     }
-    return screen({ line, body: chips(offered, tap) });
-  }
-  if (step === "NameStep") {
-    if (voice.nameHeard !== undefined) return screen({ line, body: chips(["Yes", "No"], tap) });
-    const spelling = voice.spell !== undefined;
-    return screen({ line, body: () => null, box: (delay) => (
-      <AnswerBox key={spelling ? "spell" : "name"} label={spelling ? spellLine.label : boxLabels.name} delay={delay} zoom={zoom}
-        onDone={(typed) => speech((s) => s.note({ spell: undefined, nameHeard: spelling ? typed.trim() : heardName(typed) }))} />
-    ) });
-  }
-  if (step === "FirstTryStep" && !canAnswer(setup, "FirstTryStep")) return screen({ line, body: () => <PageText role="status">I need the internet and your accounts before I can answer.</PageText> });
-  return screen({ line, body: () => null });
+    speech((s) => s.submit(words));
+  };
+  const googleHere = last.id === "emailSignIn" && !googleOpensDirectly(setup);
+  const at = progressAt(talk);
+
+  return (
+    <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
+      <div className="absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10 transition-[padding] duration-300">
+        <div className="flex w-full flex-none items-center gap-6">
+          <div className="flex min-w-max flex-1 basis-0">
+            {talk.trail.length > 1 && (
+              <button type="button" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton)}>
+                <ChevronLeft aria-hidden className="size-8" strokeWidth={2.4} /> Back
+              </button>
+            )}
+          </div>
+          <Progress value={at + 1} max={steps.length} aria-label="Set-up progress" aria-valuetext={`${steps[at] ?? ""}, step ${String(at + 1)} of ${String(steps.length)}`} className="h-3 min-w-24 flex-[0_1_440px] bg-primary/20" />
+          <div className="flex min-w-max flex-1 basis-0 justify-end gap-3">
+            <button type="button" aria-pressed={!ctx.voice} onClick={() => speech((s) => s.toggleVoice())} className={cn(focusRing, backButton, "pr-6 pl-5")}>
+              {ctx.voice ? <Volume2 aria-hidden className="size-7" strokeWidth={2.2} /> : <VolumeX aria-hidden className="size-7" strokeWidth={2.2} />}
+              {ctx.voice ? "Voice on" : "Voice off"}
+            </button>
+          </div>
+        </div>
+        <div style={{ paddingTop: found.length > 0 ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120 }} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center">
+          <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
+          <span className="relative inline-flex">
+            <GraceOrb glow={talkingView ? "welcome" : "rest"} size={88} animated={status !== "idle"} />
+            {status === "listening" && <span aria-hidden className="pointer-events-none absolute -inset-5 rounded-full border-[3px] border-primary/30 motion-safe:animate-pulse" />}
+          </span>
+          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && "min-h-[2.3em]")}>
+            {talkingView && line !== undefined ? line : node.show(ctx)}
+          </h1>
+          {typing && !reply?.held && (!talkingView || brief || returning) && !(secret && ctx.spoken > 0) && (
+            <form onSubmit={submit} className="flex w-full max-w-[860px] items-center gap-4 motion-safe:[animation:grace-line_450ms_ease-out]">
+              <Input
+                value={typed}
+                type={secret ? "password" : "text"}
+                onChange={(event) => {
+                  speech((s) => s.typing());
+                  setTyped(event.target.value);
+                }}
+                onFocus={() => speech((s) => s.typing())}
+                inputMode={numbers ? "numeric" : "text"}
+                autoComplete="off"
+                placeholder={node.label?.(ctx) ?? "Type your answer"}
+                aria-label={node.label?.(ctx) ?? "Your answer"}
+                style={{ fontSize: 34 * zoom, height: 76 * zoom }}
+                className="flex-1 px-7 font-semibold tracking-wide"
+              />
+              <Button
+                type="submit"
+                variant="main"
+                size="pill"
+                disabled={!typed.trim()}
+                onPointerDown={(event) => event.preventDefault()}
+                onMouseDown={(event) => event.preventDefault()}
+                style={{ fontSize: 26 * zoom, height: 76 * zoom }}
+                className="px-10"
+              >
+                Done
+              </Button>
+            </form>
+          )}
+          {secret && ctx.spoken > 0 && (
+            <div style={{ fontSize: 40 * zoom }} aria-label={`${String(ctx.spoken)} characters`} className="max-w-[860px] rounded-window bg-card px-10 py-5 leading-tight font-semibold tracking-[0.3em] text-foreground shadow-sm">
+              {"•".repeat(ctx.spoken)}
+            </div>
+          )}
+          {value !== undefined && (
+            <div style={{ fontSize: 40 * zoom }} className="max-w-[860px] rounded-window bg-card px-10 py-5 leading-tight font-semibold tracking-wide text-balance text-foreground shadow-sm" aria-live="polite">
+              {value}
+            </div>
+          )}
+          {googleHere && !talkingView && <GoogleConnection onSetUp={() => undefined} />}
+          {(found.length === 0 || reply) && (
+            <div className="flex min-h-[60px] w-full max-w-[860px] justify-end">
+              {reply && !reply.quiet && reply.phase !== "fill" && (
+                <div ref={bubbleRef} data-chip={reply.chip} className={cn("origin-center transition-[opacity,transform] duration-300 ease-out", reply.phase === "leave" && "-translate-y-1.5 opacity-0")}>
+                  <UserBubble>{reply.chip ?? reply.words}</UserBubble>
+                </div>
+              )}
+            </div>
+          )}
+          {found.length > 0 && !reply?.held && (status !== "talking" || reply) && (
+            <div className={cn("flex min-h-0 w-full max-w-[868px] shrink flex-col items-center gap-3 transition-opacity duration-300 ease-out motion-safe:[animation:grace-line_450ms_ease-out]", reply && "pointer-events-none opacity-0")}>
+              <NetworkList>
+                {found.map((network) => (
+                  <div role="listitem" key={network.name}>
+                    <WifiNetworkRow name={network.name} signal={network.signal} locked={network.locked} onClick={() => pick(network.name, false)} className="bg-card shadow-sm" />
+                  </div>
+                ))}
+              </NetworkList>
+            </div>
+          )}
+          {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && (
+            <div ref={chips} className="motion-safe:[animation:grace-line_450ms_ease-out]">
+              <AnswerChips className="justify-center">
+                {chipList.map((option) => {
+                  const mine = reply?.chip === option.label;
+                  return (
+                    <AnswerChip
+                      key={option.label}
+                      data-label={option.label}
+                      onClick={() => !reply && pick(option.label, option.skip)}
+                      className={cn(
+                        "transition-[opacity,transform] duration-[400ms] ease-out [&_path]:transition-[fill,stroke] [&_path]:duration-200 [&_span]:transition-colors [&_span]:duration-200",
+                        !option.skip && "[&_path]:fill-card",
+                        mine && "[&_path]:fill-user-ink [&_path]:stroke-user-ink [&_path]:[stroke-dasharray:none] [&_span]:text-primary-foreground",
+                        mine && reply && reply.phase !== "fill" && "opacity-0 duration-0",
+                        reply && !mine && "pointer-events-none scale-95 opacity-0",
+                      )}
+                    >
+                      {option.label}
+                    </AnswerChip>
+                  );
+                })}
+              </AnswerChips>
+            </div>
+          )}
+        </div>
+        <div className="mt-4 flex w-full max-w-[920px] flex-none flex-col items-center gap-3">
+          <span style={{ fontSize: 20 * zoom, minHeight: 32 * zoom }} className="flex items-center justify-center gap-3 text-center font-semibold text-foreground" aria-live="polite">
+            {status === "listening" && <span className="sr-only">I’m listening</span>}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }

@@ -293,9 +293,92 @@ pure def stepNeverGoesBack(before: Setup, after: Setup): bool =
 ### Working together is answered by voice alone, with no dock
 
 Working together shows only Grace's line and that she is listening, as
-every other step does: no dock, no Talk button and no ring. She answers it
+every other step does: no dock and no Talk button; the only ring is the
+soft one round her orb while the microphone is capturing. She answers it
 by saying anything while Grace speaks; while speech is unavailable it says
 why, and Not now is the way on.
+
+### Inside a step, Grace follows the voice onboarding script
+
+Each step is a short conversation, one screen at a time, as the voice
+onboarding prototype (`packages/ui/src/flows/VoiceOnboarding.tsx`) has it.
+Grace says a screen's line a sentence at a time, each shown as her voice
+starts it, with a breath of 650 ms between sentences and 200 ms before she
+listens. The answers appear once she has finished. A tapped or spoken answer
+fills its chip, which glides up under the question as her reply bubble,
+rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
+moved on at 1.7 s (1 s and 1.35 s with no chip). Moving with no answer to
+show (Back, a typed box) waits 250 ms. Twenty seconds of quiet brings a
+shorter question, twice at most. A waiting screen (turning Wi‑Fi on,
+looking for networks) moves on by itself 1.8 s after her line.
+
+The top right says only Voice on or Voice off. Voice off is a text
+conversation: Grace neither speaks nor listens, each sentence stays up for
+about as long as she would take to say it, and the answers are tapped.
+Switching it mid-sentence keeps her on the same screen and sentence. A
+question about hearing her becomes the question about turning her voice on,
+and when her voice comes on for the first time after Get comfortable, the
+next answer that moves to a new question first checks the volume once, then
+goes where it was going. The volume moves 20 at a time between 20 and 100,
+and the text size and pace a size at a time within Settings' own choices.
+
+Skip is the last answer chip, unfilled, on every screen that can be put
+off, except where an answer already puts it off. The listening ring round
+her orb shows only while the microphone is capturing.
+
+```quint
+type SetupNode = AtMeet | AtMeetMore | AtHear | AtHearAgain | AtSoundOff | AtHearLater | AtReading | AtReadingAgain |
+  AtWifi | AtWifiOff | AtWifiLooking | AtWifiNone | AtWifiHelp | AtPassword | AtPasswordCheck | AtWifiWrong | AtWifiFar |
+  AtPhone | AtPhoneCheck | AtCode | AtPlan | AtPlanCheck | AtEmail | AtEmailSignIn | AtName | AtNameCheck | AtNameSpell |
+  AtTogether | AtFirstTry | AtFirstAnswer | AtFirstAdd | AtFirstAddCheck | AtHome
+pure def stageOfNode(n: SetupNode): SetupStage =
+  if (n == AtMeet or n == AtMeetMore) MeetStep
+  else if (Set(AtHear, AtHearAgain, AtSoundOff, AtHearLater, AtReading, AtReadingAgain).contains(n)) ComfortStep
+  else if (Set(AtWifi, AtWifiOff, AtWifiLooking, AtWifiNone, AtWifiHelp, AtPassword, AtPasswordCheck, AtWifiWrong, AtWifiFar).contains(n)) WifiStep
+  else if (Set(AtPhone, AtPhoneCheck, AtCode, AtPlan, AtPlanCheck).contains(n)) AccountStep
+  else if (n == AtEmail or n == AtEmailSignIn) EmailStep
+  else if (Set(AtName, AtNameCheck, AtNameSpell).contains(n)) NameStep
+  else if (n == AtTogether) TogetherStep
+  else if (n == AtHome) HandOverStep
+  else FirstTryStep
+pure def asksAboutHearing(n: SetupNode): bool = Set(AtMeet, AtMeetMore, AtHear, AtHearAgain).contains(n)
+pure def sideTrip(n: SetupNode): bool = n == AtHearLater
+pure def movesOnByItself(n: SetupNode): bool = n == AtWifiOff or n == AtWifiLooking
+pure def nodeShown(n: SetupNode, voiceOn: bool): SetupNode = if (not(voiceOn) and asksAboutHearing(n)) AtSoundOff else n
+pure def checksVolumeFirst(target: SetupNode, here: SetupNode, voiceOn: bool, heard: bool, setsVoice: bool): bool =
+  voiceOn and not(setsVoice) and not(heard) and not(asksAboutHearing(target)) and target != AtHome and
+    not(sideTrip(target)) and target != AtSoundOff and target != here
+pure def listensOn(n: SetupNode, voiceOn: bool): bool = voiceOn and n != AtHome and not(movesOnByItself(n))
+pure def skipChipShown(canPutOff: bool, anAnswerPutsOff: bool): bool = canPutOff and not(anAnswerPutsOff)
+pure val quietestVolume: int = 20
+pure val loudestVolume: int = 100
+pure def volumeAfter(volume: int, by: int): int =
+  if (volume + by > loudestVolume) loudestVolume else if (volume + by < quietestVolume) quietestVolume else volume + by
+pure def choiceAfter(at: int, by: int, count: int): int = if (at + by >= count) count - 1 else if (at + by < 0) 0 else at + by
+pure val sentenceGapMs: int = 650
+pure val beforeListeningMs: int = 200
+pure val answerFillMs: int = 250
+pure def answerLeavesMs(chip: bool): int = if (chip) 1350 else 1000
+pure def answerMovesMs(chip: bool): int = if (chip) 1700 else 1350
+pure val quietMoveMs: int = 250
+pure val nudgeAfterMs: int = 20000
+pure val nudgeLimit: int = 2
+pure val waitingScreenMs: int = 1800
+pure val digitsDoneMs: int = 4000
+pure def readingMs(words: int, pacePercent: int): int = 500 + words * 40000 / (if (pacePercent > 0) pacePercent else 100)
+pure val volumeValues: Set[int] = Set(0, 20, 40, 60, 80, 100, 120)
+pure val byValues: Set[int] = Set(-20, 20, -1, 1)
+pure def lawTheVolumeStaysAudible(volume: int, by: int): bool =
+  (volume >= quietestVolume and volume <= loudestVolume) implies
+    (volumeAfter(volume, by) >= quietestVolume and volumeAfter(volume, by) <= loudestVolume)
+pure def lawVoiceOffNeverAsksWhetherSheHearsOrListens(n: SetupNode): bool =
+  not(asksAboutHearing(nodeShown(n, false))) and not(listensOn(n, false))
+pure def lawTheVolumeCheckLeadsOnwardOnly(target: SetupNode, here: SetupNode, heard: bool, setsVoice: bool): bool =
+  checksVolumeFirst(target, here, true, heard, setsVoice) implies
+    (not(asksAboutHearing(target)) and not(sideTrip(target)) and target != here and not(heard))
+pure def lawSkipIsNeverOfferedTwice(canPutOff: bool, anAnswerPutsOff: bool): bool =
+  skipChipShown(canPutOff, anAnswerPutsOff) implies not(anAnswerPutsOff)
+```
 
 ### Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place
 

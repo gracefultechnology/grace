@@ -57,6 +57,10 @@ export const deviceWifiStore = (() => {
       const runtime = active;
       if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(Machine), (machine) => Effect.ignore(machine.send({ type: "rescan" }, sentBy("Person")))));
     },
+    networks: () => {
+      const runtime = active;
+      return runtime ? runtime.runSync(Effect.map(Effect.service(WifiPage), (page) => page.offers.current().nearby.filter((offer) => offer.name.trim() !== "").map((offer) => ({ name: offer.name, signal: offer.signal, locked: offer.network.authentication !== "OpenNetwork" })))) : [];
+    },
     chooseSaid: async (said: string) => {
       const runtime = active;
       if (!runtime) return false;

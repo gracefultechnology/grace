@@ -1,0 +1,775 @@
+// spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"
+import { type DisplayPreferences, type Pace, textScalePercent } from "../gen/app__preferences.ts";
+import type { NetworkJoin } from "../gen/app__network.ts";
+import type { Setup } from "../gen/app__setup.ts";
+import { type SetupNode, choiceAfter, quietestVolume, volumeAfter } from "../gen/app__setup.ts";
+
+export type Network = { readonly name: string; readonly locked: boolean; readonly signal: number };
+export type WifiNow = "off" | "looking" | "none" | "list";
+export type Act =
+  | { readonly kind: "choose"; readonly network: string } | { readonly kind: "join" } | { readonly kind: "turnOn" } | { readonly kind: "lookAgain" }
+  | { readonly kind: "sendCode"; readonly phone: string } | { readonly kind: "verify"; readonly code: string } | { readonly kind: "redeem"; readonly plan: string }
+  | { readonly kind: "google" } | { readonly kind: "name"; readonly name: string } | { readonly kind: "wait" } | { readonly kind: "ask" };
+export type Outcome = "done" | "joined" | "wrong" | "far" | "failed" | "signedIn" | "left" | "offline";
+
+export type Ctx = {
+  scale: number;
+  pace: Pace;
+  volume: number;
+  voice: boolean;
+  start: { readonly volume: number; readonly scale: number };
+  spoken: number;
+  phone: string;
+  code: string;
+  plan: string;
+  name?: string;
+  network?: string;
+  provider?: string;
+  codeFailed?: boolean;
+  online: boolean;
+  account: boolean;
+  skipped: string[];
+  heard: boolean;
+  resumeAt?: NodeId;
+  resumeSay?: string;
+  event?: string;
+  lookedAgain?: boolean;
+  wifi: WifiNow;
+  networks: readonly Network[];
+};
+
+export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "nameCheck" | "nameSpell" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "passwordCheck" | "connected" | "phoneCheck" | "code" | "plan" | "planCheck" | "email" | "emailSignIn" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "firstTry" | "firstAnswer" | "firstAdd" | "firstAddCheck" | "done";
+export type Step = { to: NodeId; patch?: Partial<Ctx>; say?: string; after?: string; voice?: boolean; brief?: boolean; act?: Act; skips?: boolean };
+export type Option = { label: string; match: RegExp; go: (ctx: Ctx) => Step; hidden?: boolean };
+type Mode = "choice" | "name" | "spell" | "digits" | "password" | "code" | "wake";
+
+export type Node = {
+  step: number;
+  say: (ctx: Ctx) => string;
+  show: (ctx: Ctx) => string;
+  value?: (ctx: Ctx) => string | undefined;
+  back?: (ctx: Ctx) => string;
+  intro?: (ctx: Ctx) => string;
+  aloud?: (ctx: Ctx) => string;
+  label?: (ctx: Ctx) => string;
+  field?: "name" | "phone" | "code" | "plan";
+  options?: (ctx: Ctx) => Option[];
+  mode?: Mode;
+  free?: (said: string, ctx: Ctx) => Step | undefined;
+  skip?: (ctx: Ctx) => Step;
+  again?: (ctx: Ctx) => string;
+  help?: (ctx: Ctx) => string;
+  home?: boolean;
+  hearing?: boolean;
+  detour?: boolean;
+  auto?: (ctx: Ctx) => Step;
+  readBack?: boolean;
+};
+
+export const steps = ["Meet Grace", "Get comfortable", "Get connected", "Email and calendar", "About you", "Working together", "First try"];
+
+export const nodeOf: Record<NodeId, SetupNode> = {
+  meet: "AtMeet", meetMore: "AtMeetMore", hear: "AtHear", hearAgain: "AtHearAgain", soundOff: "AtSoundOff", hearLater: "AtHearLater", reading: "AtReading", readingAgain: "AtReadingAgain",
+  wifi: "AtWifi", wifiOff: "AtWifiOff", wifiLooking: "AtWifiLooking", wifiNone: "AtWifiNone", wifiHelp: "AtWifiHelp", password: "AtPassword", passwordCheck: "AtPasswordCheck", wifiWrong: "AtWifiWrong", wifiFar: "AtWifiFar",
+  connected: "AtPhone", phoneCheck: "AtPhoneCheck", code: "AtCode", plan: "AtPlan", planCheck: "AtPlanCheck", email: "AtEmail", emailSignIn: "AtEmailSignIn",
+  name: "AtName", nameCheck: "AtNameCheck", nameSpell: "AtNameSpell", together: "AtTogether", firstTry: "AtFirstTry", firstAnswer: "AtFirstAnswer", firstAdd: "AtFirstAdd", firstAddCheck: "AtFirstAddCheck", done: "AtHome",
+};
+
+const yes = /\b(yes|yeah|yep|yup|sure|ok|okay|correct|right|good|great|fine|perfect|that'?s it|i can(?!'?t| ?not)|uh huh)\b/u;
+const no = /\b(no|nope|wrong|not right|that'?s not)\b/u;
+
+const digitWords: Record<string, string> = { zero: "0", oh: "0", o: "0", one: "1", won: "1", two: "2", to: "2", too: "2", three: "3", four: "4", for: "4", five: "5", six: "6", seven: "7", eight: "8", ate: "8", nine: "9" };
+const digits = (said: string) => {
+  const words = said.toLowerCase().replace(/[-,.]/gu, " ").split(/\s+/u).filter(Boolean);
+  let out = "";
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] ?? "";
+    const times = word === "double" ? 2 : word === "triple" ? 3 : 0;
+    if (times) {
+      const next = words[i + 1] ?? "";
+      const d = /^\d$/u.test(next) ? next : digitWords[next];
+      if (d) {
+        out += d.repeat(times);
+        i++;
+        continue;
+      }
+    }
+    if (/^\d+$/u.test(word)) out += word;
+    else if (digitWords[word]) out += digitWords[word];
+  }
+  return out;
+};
+
+export const finished = /\b(done|finished|that'?s it|that'?s all)\b/iu;
+export const startOver = /\b(start (over|again)|clear( it)?|erase( it| all)?)\b/iu;
+export const takeOff = /\b(that'?s wrong|wrong|delete|oops|remove|undo|backspace|take (that|it) off|not that)\b/iu;
+export const lettersIn = (said: string) => spelled(said.replace(/\b(i'?m|i am|i'?ve|i have|we'?re|ok(ay)?|all)?\s*\b(done|finished|that'?s it|that'?s all)\b.*$/iu, ""), true);
+const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "plan", check: NodeId, tidy: (value: string) => string): Step | undefined => {
+  if (startOver.test(said)) return { to: here, patch: { [field]: "" }, say: "Let’s start again. Go ahead.", brief: true };
+  if (takeOff.test(said)) return { to: here, patch: { [field]: sofar.slice(0, -1) }, say: "Taken off.", brief: true };
+  const value = tidy(sofar + lettersIn(said));
+  if (finished.test(said)) return value ? { to: check, patch: { [field]: value } } : { to: here, say: "I haven’t got any letters yet. Go ahead.", brief: true };
+  return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
+};
+const letterWords: Record<string, string> = { cee: "c", si: "c", aye: "a", ay: "a", be: "b", bee: "b", see: "c", sea: "c", dee: "d", gee: "g", eye: "i", jay: "j", kay: "k", el: "l", ell: "l", em: "m", en: "n", pee: "p", queue: "q", cue: "q", are: "r", ess: "s", tea: "t", tee: "t", you: "u", vee: "v", ex: "x", why: "y", zed: "z", zee: "z", dash: "-", hyphen: "-", underscore: "_", at: "@", dot: ".", period: ".", space: " ", exclamation: "!", hash: "#", star: "*" };
+const spelled = (said: string, strict = false) => {
+  const words = said.replace(/[,.]/gu, " ").split(/\s+/u).filter(Boolean);
+  let out = "";
+  let upper = false;
+  for (let i = 0; i < words.length; i++) {
+    const raw = words[i] ?? "";
+    const word = raw.toLowerCase();
+    if (/^(capital|big|uppercase|upper)$/u.test(word)) {
+      upper = true;
+      continue;
+    }
+    if (word === "double" && words[i + 1] === "you") {
+      out += upper ? "W" : "w";
+      upper = false;
+      i++;
+      continue;
+    }
+    let piece = /^\d+$/u.test(word) ? word : digitWords[word] && word.length > 2 ? digitWords[word] : (letterWords[word] ?? (/^[a-z]$/iu.test(raw) ? raw.toLowerCase() : strict ? "" : word));
+    if (upper) piece = piece.charAt(0).toUpperCase() + piece.slice(1);
+    upper = false;
+    out += piece;
+  }
+  return out;
+};
+
+const nameFrom = (said: string) =>
+  said
+    .replace(/^(you can |please )?(call me|my name is|my name's|i'm|i am|it's|it is|just)\s+/iu, "")
+    .replace(/[.!?]/gu, "")
+    .trim()
+    .split(/\s+/u)
+    .slice(0, 2)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+
+const grouped = (number: string) => (number.length === 10 ? `(${number.slice(0, 3)}) ${number.slice(3, 6)}-${number.slice(6)}` : number.split("").join(" "));
+const spokenDigits = (number: string) => (number.length === 10 ? [number.slice(0, 3), number.slice(3, 6), number.slice(6)] : [number]).map((group) => group.split("").join(" ")).join(", ");
+const symbolNames: Record<string, string> = { " ": "space", ".": "dot", ",": "comma", "!": "exclamation mark", "?": "question mark", "@": "at", "-": "dash", "_": "underscore", "#": "hash", "*": "star", "&": "and", $: "dollar", "%": "percent", "/": "slash", "+": "plus", "=": "equals", "'": "apostrophe" };
+const spokenChars = (text: string, caseMatters = true) =>
+  text
+    .split("")
+    .map((c) => (/[a-z]/iu.test(c) ? `${caseMatters && /[A-Z]/u.test(c) ? "capital " : ""}${c.toUpperCase()}` : (symbolNames[c] ?? c)))
+    .join(", ");
+
+export const textSizes = [
+  { name: "Smaller", percent: 90 },
+  { name: "Normal", percent: 100 },
+  { name: "Larger", percent: 115 },
+  { name: "Largest", percent: 130 },
+] as const;
+export const sizeAt = (ctx: Ctx) => Math.max(0, textSizes.findIndex((size) => size.percent === ctx.scale));
+export const paces: readonly Pace[] = ["Slower", "Normal", "Faster"];
+export const pacePercentOf: Record<Pace, number> = { Slower: 80, Normal: 100, Faster: 115 };
+
+const louder = /\b(louder|loud|can'?t hear|cannot hear|too quiet|speak up|turn it up)\b/u;
+const softer = /\b(softer|quieter|too loud|turn it down|lower)\b/u;
+const good = /good|better|fine|perfect|yes|right|great|ok/u;
+const volumeStep = (ctx: Ctx, by: number, to: NodeId = "hearAgain"): Step => {
+  const volume = volumeAfter(ctx.volume, by);
+  if (volume === ctx.volume) return { to, say: by > 0 ? "I’m already as loud as I can go. My words will always be on the screen too." : "I’m already as quiet as I go." };
+  return { to, patch: { volume }, say: volume === 100 ? "This is as loud as I can go. My words will always be on the screen too." : volume === quietestVolume ? "This is as quiet as I go." : undefined };
+};
+const hearQuestion = (ctx: Ctx) => (ctx.volume >= 100 ? "Can you hear me all right now?" : ctx.volume <= quietestVolume ? "Is this comfortable?" : "How’s this?");
+const readQuestion = (ctx: Ctx) => (sizeAt(ctx) >= textSizes.length - 1 ? "Is this easier to read?" : sizeAt(ctx) <= 0 ? "Is this comfortable to read?" : "How’s this?");
+
+const hearOptions = (ctx: Ctx, first: boolean, next: (ctx: Ctx, say?: string) => Step = (_, say) => ({ to: "reading", say: say ?? "Good.", patch: { heard: true } }), again: NodeId = "hearAgain"): Option[] => [
+  first || ctx.volume >= 100 || ctx.volume <= quietestVolume ? { label: "Yes", match: yes, go: (now) => next(now) } : { label: "That’s good", match: good, go: (now) => next(now) },
+  { label: "Louder", match: louder, hidden: ctx.volume >= 100, go: (now) => volumeStep(now, 20, again) },
+  { label: "Softer", match: softer, hidden: ctx.volume <= quietestVolume, go: (now) => volumeStep(now, -20, again) },
+  ...(!first && ctx.volume >= 100 ? [{ label: "Still hard to hear", match: /still|hard to hear|can'?t hear|no\b/u, go: (now: Ctx): Step => next(now, "That’s all right. My words will always be on the screen, so you can read along.") }] : []),
+];
+
+export const lesson = (ctx: Ctx) => {
+  if (!ctx.voice) return "Whenever you’d like to talk, tap Voice off at the top. To make the writing bigger, go to Settings.";
+  const voice = ctx.volume > ctx.start.volume ? "louder" : ctx.volume < ctx.start.volume ? "softer" : undefined;
+  const text = ctx.scale > ctx.start.scale ? "bigger" : ctx.scale < ctx.start.scale ? "smaller" : undefined;
+  const did = voice && text ? `made me ${voice} and the writing ${text}` : voice ? `made me ${voice}` : text ? `made the writing ${text}` : undefined;
+  return did
+    ? `You just ${did}. Any time, just tell me to speak louder or slower, or to make the writing bigger.`
+    : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
+};
+const connectFrom = (ctx: Ctx): NodeId => (ctx.account ? "email" : ctx.online ? "connected" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
+const toName = (ctx: Ctx, say?: string): Step => ({ to: connectFrom(ctx), say: [say, lesson(ctx)].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
+
+const bigger = /\b(bigger|larger|can'?t read|hard to read|too small|more)\b/u;
+const smaller = /\b(smaller|too big|less|littler)\b/u;
+const sizeStep = (ctx: Ctx, by: number): Step => {
+  const index = choiceAfter(sizeAt(ctx), by, textSizes.length);
+  const size = textSizes[index] ?? textSizes[1];
+  if (index === sizeAt(ctx)) return { to: "readingAgain", say: by > 0 ? "This is already the largest size." : "This is already the smallest size." };
+  return { to: "readingAgain", patch: { scale: size.percent }, say: index === textSizes.length - 1 ? "This is the largest size." : index === 0 ? "This is the smallest size." : undefined };
+};
+const sizeOptions = (ctx: Ctx, first: boolean): Option[] => [
+  first || sizeAt(ctx) >= textSizes.length - 1 || sizeAt(ctx) <= 0 ? { label: "Yes", match: yes, go: (now) => toName(now) } : { label: "That’s good", match: good, go: (now) => toName(now) },
+  { label: first ? "Make it bigger" : "Bigger", match: bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => sizeStep(now, 1) },
+  { label: "Smaller", match: smaller, hidden: first || sizeAt(ctx) <= 0, go: (now) => sizeStep(now, -1) },
+  ...(!first && sizeAt(ctx) >= textSizes.length - 1 ? [{ label: "Still hard to read", match: /still|hard to read|can'?t read|no\b/u, go: (now: Ctx): Step => toName(now, "That’s all right. I can always read things out loud for you.") }] : []),
+];
+
+export const paceStep = (ctx: Ctx, by: number, here: NodeId): Step => {
+  const pace = paces[choiceAfter(paces.indexOf(ctx.pace), by, paces.length)] ?? "Normal";
+  if (pace === ctx.pace) return { to: here, say: by < 0 ? "This is already my slowest." : "This is already my quickest." };
+  return { to: here, patch: { pace }, say: by < 0 ? "I’ll slow down." : "All right, a little quicker." };
+};
+
+const escaped = (text: string) => text.toLowerCase().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const wifiOptions = (ctx: Ctx): Option[] => [
+  ...ctx.networks.map((network) => ({ label: network.name, match: new RegExp(`\\b${escaped(network.name)}\\b`, "u"), go: (): Step => (network.locked ? { to: "password", patch: { network: network.name, spoken: 0 }, act: { kind: "choose", network: network.name } } : { to: "connected", patch: { network: network.name }, act: { kind: "choose", network: network.name } }) })),
+  { label: "I don’t know", match: /don'?t know|not sure|no idea|which/u, go: () => ({ to: "wifiHelp" }) },
+];
+const offlineSkip = (ctx: Ctx, after: string): Step => skipConnected(ctx, ["wifi", "account"], after);
+
+const afterAccount = (_ctx: Ctx, say?: string): Step => ({ to: "email", say });
+const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "All right. We can do this later, or someone can help you." });
+const hasCalendar = (ctx: Ctx) => Boolean(ctx.provider) && !ctx.skipped.includes("email");
+const skipAboutYou = (): Step => ({ to: "together", skips: true });
+const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
+const promise = (): Step => ({ to: "firstTry", say: "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes." });
+const skipTogether = (): Step => ({ to: "firstTry", after: "I’ll always ask before I do anything, and nothing happens unless you say yes.", skips: true });
+
+const asEntry = (said: string) =>
+  said
+    .trim()
+    .replace(/^(please\s+)?((can|could|would) you\s+)?(add|put|set( up)?|make|create|draw|schedule)(\s+me)?(\s+(a|an|the))?\s+/iu, "")
+    .replace(/^remind me (to|about)\s+/iu, "Reminder to ")
+    .replace(/\s+(to|on|in) (my|the) calendar\b/iu, "")
+    .replace(/\b([ap])\.m\.?/giu, "$1m")
+    .replace(/[.!?]+$/u, "")
+    .replace(/^./u, (c) => c.toUpperCase());
+
+export const answerKey = (node: Node): Node["field"] => node.field ?? (node === nodes.name ? "name" : undefined);
+const firstNames = (ctx: Ctx) => ctx.networks.slice(0, 3).map((network) => network.name);
+
+export const nodes: Record<NodeId, Node> = {
+  meet: {
+    step: 0,
+    intro: () => "Hello. I’m Grace. I’m going to help you set up your tablet.",
+    say: () => "First, can you hear me all right?",
+    show: () => "Can you hear me all right?",
+    options: (ctx) => [...hearOptions(ctx, true), { label: "Who are you?", hidden: true, match: /who are you|what can you|what do you do|what are you/u, go: () => ({ to: "meetMore" }) }],
+    again: () => "Can you hear me? Just say yes.",
+    skip: () => ({ to: "reading", patch: { heard: true }, skips: true }),
+    hearing: true,
+  },
+  meetMore: {
+    step: 0,
+    intro: () => "I help with everyday things. Your email, your appointments, your bills, and your family.",
+    say: () => "Can you hear me all right?",
+    show: () => "Can you hear me all right?",
+    options: (ctx) => hearOptions(ctx, true),
+    skip: () => ({ to: "reading", patch: { heard: true }, skips: true }),
+    hearing: true,
+  },
+  hear: {
+    step: 1,
+    say: () => "Can you hear me all right?",
+    show: () => "Can you hear me all right?",
+    options: (ctx) => hearOptions(ctx, true),
+    again: () => "Can you hear me? Just say yes.",
+    skip: (ctx) => ({ ...toName(ctx), patch: { heard: true }, skips: true }),
+    hearing: true,
+  },
+  hearAgain: {
+    step: 1,
+    say: (ctx) => hearQuestion(ctx),
+    show: (ctx) => hearQuestion(ctx),
+    options: (ctx) => hearOptions(ctx, false),
+    skip: (ctx) => ({ ...toName(ctx), patch: { heard: true }, skips: true }),
+    hearing: true,
+  },
+  soundOff: {
+    step: 1,
+    say: () => "My voice is off. Let’s turn it on, so we can find a volume that’s comfortable for you.",
+    show: () => "Let’s turn my voice on",
+    options: () => [
+      { label: "Turn voice on", match: /turn (it|sound|the sound|voice|your voice)? ?on|sound on|voice on|yes|ok|okay|sure|talk to me/u, go: () => ({ to: "hear", voice: true }) },
+      { label: "Keep it off for now", match: /keep it off|off|not now|no|later|rather not/u, go: () => ({ to: "reading", say: "All right. I’ll show my words on the screen." }) },
+    ],
+    again: () => "Shall I turn my voice on?",
+    skip: (ctx) => ({ ...toName(ctx), skips: true }),
+  },
+  hearLater: {
+    step: 1,
+    detour: true,
+    say: (ctx) => (ctx.volume === ctx.start.volume ? "Can you hear me all right?" : hearQuestion(ctx)),
+    show: (ctx) => (ctx.volume === ctx.start.volume ? "Can you hear me all right?" : hearQuestion(ctx)),
+    options: (ctx) => {
+      const back = (now: Ctx, say?: string): Step => ({ to: now.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined }, say: [say ?? "Good.", now.resumeSay].filter(Boolean).join(" ") });
+      return hearOptions(ctx, ctx.volume === ctx.start.volume, back, "hearLater");
+    },
+    skip: (ctx) => ({ to: ctx.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined }, say: ctx.resumeSay }),
+  },
+  reading: {
+    step: 1,
+    say: () => "Here’s how writing looks on your tablet. Is it easy to read?",
+    show: () => "Is this easy to read?",
+    options: (ctx) => sizeOptions(ctx, true),
+    skip: (ctx) => ({ ...toName(ctx), skips: true }),
+  },
+  readingAgain: {
+    step: 1,
+    say: (ctx) => readQuestion(ctx),
+    show: (ctx) => readQuestion(ctx),
+    options: (ctx) => sizeOptions(ctx, false),
+    skip: (ctx) => ({ ...toName(ctx), skips: true }),
+  },
+  name: {
+    step: 4,
+    mode: "name",
+    intro: () => "Now, a little about you.",
+    say: () => "What should I call you?",
+    show: () => "What should I call you?",
+    free: (said) => {
+      const name = nameFrom(said);
+      return name ? { to: "nameCheck", patch: { name } } : undefined;
+    },
+    skip: skipAboutYou,
+    again: () => "What’s your name?",
+    label: () => "Type your name",
+  },
+  nameCheck: {
+    step: 4,
+    aloud: (ctx) => `${ctx.name ?? ""}.`,
+    say: () => "Did I get that right?",
+    show: () => "Did I get that right?",
+    value: (ctx) => ctx.name,
+    options: () => [
+      { label: "Yes", match: yes, go: (ctx) => ({ to: "together", say: `Nice to meet you, ${(ctx.name ?? "").split(" ")[0] ?? ""}.`, act: { kind: "name", name: ctx.name ?? "" } }) },
+      { label: "No", match: no, go: () => ({ to: "nameSpell", patch: { name: "" } }) },
+    ],
+    skip: skipAboutYou,
+  },
+  nameSpell: {
+    step: 4,
+    mode: "spell",
+    say: () => "Sorry. Could you spell it for me? One letter at a time. Say done at the end.",
+    show: () => "Spell your name, one letter at a time",
+    label: () => "Spell your name",
+    field: "name",
+    free: (said, ctx) => spellStep(said, ctx.name ?? "", "nameSpell", "name", "nameCheck", (name) => name.replace(/^./u, (c) => c.toUpperCase())),
+    skip: skipAboutYou,
+  },
+  wifi: {
+    step: 2,
+    intro: () => "Next, let’s get you online.",
+    say: () => "Which one is your Wi‑Fi?",
+    show: () => "Which one is your Wi‑Fi?",
+    options: (ctx) => wifiOptions(ctx),
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    again: (ctx) => {
+      const names = firstNames(ctx);
+      return names.length > 1 ? `Is it ${names.slice(0, -1).join("? ")}? Or ${names.at(-1) ?? ""}?` : `Is it ${names[0] ?? "one of these"}?`;
+    },
+  },
+  wifiOff: {
+    step: 2,
+    intro: () => "Next, let’s get you online.",
+    say: () => "Your Wi‑Fi was switched off, so I’m turning it on.",
+    show: () => "Turning on Wi‑Fi",
+    auto: () => ({ to: "wifiLooking", say: "Let me look for your Wi‑Fi.", brief: true }),
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+  },
+  wifiLooking: {
+    step: 2,
+    intro: () => "Next, let’s get you online.",
+    say: () => "Let me look for your Wi‑Fi.",
+    show: () => "Looking for Wi‑Fi",
+    auto: (ctx) => (ctx.wifi === "none" ? { to: "wifiNone" } : { to: "wifi", say: "Which one is your Wi‑Fi?", brief: true }),
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+  },
+  wifiNone: {
+    step: 2,
+    say: () => "I can’t find any Wi‑Fi nearby. Is your internet box switched on? Its lights should be on.",
+    show: () => "I can’t find any Wi‑Fi",
+    back: () => "Shall I look again?",
+    options: (ctx) => [
+      { label: "Look again", match: /look again|again|try again|yes|ok|okay|sure|it'?s on/u, go: () => ({ to: "wifiLooking", patch: { lookedAgain: true }, say: "Let me look again.", brief: true, act: { kind: "lookAgain" } }) },
+      { label: "I don’t have Wi‑Fi", match: /don'?t have|no wi-?fi|no internet|haven'?t got/u, go: () => offlineSkip(ctx, "That’s all right. We’ll get you online later.") },
+    ],
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+  },
+  wifiHelp: {
+    step: 2,
+    say: () => "That’s all right. Look for a sticker on your internet box. Is one of these names on it?",
+    show: () => "Is it one of these?",
+    options: (ctx) => wifiOptions(ctx),
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+  },
+  password: {
+    step: 2,
+    mode: "password",
+    say: () => "What’s the password? It’s on the sticker too. Read it to me one letter at a time. Say done at the end.",
+    show: (ctx) => `The password for ${ctx.network ?? "your Wi‑Fi"}`,
+    back: (ctx) => `What’s the password for ${ctx.network ?? "your Wi‑Fi"}?`,
+    label: () => "Type the password",
+    help: () => "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished.",
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+  },
+  wifiWrong: {
+    step: 2,
+    say: (ctx) => `That password didn’t work for ${ctx.network ?? "your Wi‑Fi"}. It’s often on a sticker on your internet box. Shall we try again?`,
+    show: () => "That password didn’t work",
+    back: () => "That password didn’t work. Shall we try again?",
+    options: () => [
+      { label: "Try again", match: /try again|again|yes|ok|okay|sure/u, go: () => ({ to: "password", patch: { spoken: 0 }, say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true }) },
+      { label: "Choose another network", match: /another|different|other|wrong network|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, spoken: 0 }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
+    ],
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+  },
+  wifiFar: {
+    step: 2,
+    say: (ctx) => `I couldn’t reach ${ctx.network ?? "that network"}. It may be too far from the tablet. Shall we try another network?`,
+    show: (ctx) => `I couldn’t reach ${ctx.network ?? "that network"}`,
+    back: () => "Shall we try another network?",
+    options: () => [
+      { label: "Choose another network", match: /another|different|other|yes|ok|okay|sure|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, spoken: 0 }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
+      { label: "Try again", match: /try again|again/u, go: (ctx) => ({ to: "connected", act: { kind: "choose", network: ctx.network ?? "" } }) },
+    ],
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+  },
+  passwordCheck: {
+    step: 2,
+    readBack: true,
+    say: () => "Is that right?",
+    show: () => "Is this right?",
+    value: (ctx) => "•".repeat(ctx.spoken),
+    options: () => [
+      { label: "Yes", match: yes, go: () => ({ to: "connected", say: "You’re connected!", act: { kind: "join" } }) },
+      { label: "No, start again", match: no, go: () => ({ to: "password", patch: { spoken: 0 } }) },
+    ],
+    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+  },
+  connected: {
+    step: 2,
+    mode: "digits",
+    say: () => "Now, your Grace account. What’s your mobile number?",
+    show: () => "What’s your mobile phone number?",
+    label: () => "Type your mobile number",
+    field: "phone",
+    options: () => [{ label: "I don’t have a mobile", match: /don'?t have|no mobile|no cell|landline/u, go: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, say: "That’s all right. Someone can help with that later.", skips: true }) }],
+    free: (said, ctx) => {
+      const phone = (ctx.phone + digits(said)).slice(0, 10);
+      if (finished.test(said)) return phone ? { to: "phoneCheck", patch: { phone } } : { to: "connected", say: "I haven’t got any numbers yet. Go ahead.", brief: true };
+      if (phone.length === ctx.phone.length) return undefined;
+      return phone.length === 10 ? { to: "phoneCheck", patch: { phone } } : { to: "connected", patch: { phone }, brief: true };
+    },
+    again: () => "What’s your mobile number?",
+    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
+  },
+  phoneCheck: {
+    step: 2,
+    aloud: (ctx) => `${spokenDigits(ctx.phone)}.`,
+    say: () => "Is that right?",
+    show: () => "Is this your number?",
+    value: (ctx) => grouped(ctx.phone),
+    options: () => [
+      { label: "Yes", match: yes, go: (ctx) => ({ to: "code", patch: { code: "" }, act: { kind: "sendCode", phone: ctx.phone } }) },
+      { label: "No", match: no, go: () => ({ to: "connected", patch: { phone: "" }, say: "Let’s try again." }) },
+    ],
+    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
+  },
+  code: {
+    step: 2,
+    mode: "digits",
+    say: (ctx) => (ctx.codeFailed ? "That code didn’t work. Codes run out after a few minutes, so I’ve sent you a new one. What are the six numbers in it?" : "I’ve sent you a text. What are the six numbers in it?"),
+    show: (ctx) => (ctx.codeFailed ? "What are the 6 numbers in the new text?" : "What are the 6 numbers in the text?"),
+    label: () => "Type the 6 numbers",
+    field: "code",
+    options: () => [{ label: "I didn’t get a text", match: /didn'?t get|no text|nothing came|haven'?t got/u, go: (ctx) => ({ to: "code", patch: { code: "" }, say: "I’ve sent it again. It can take a minute.", act: { kind: "sendCode", phone: ctx.phone } }) }],
+    free: (said, ctx) => {
+      const code = (ctx.code + digits(said)).slice(0, 6);
+      if (finished.test(said) && code.length < 6) return { to: "code", patch: { code }, say: code ? `I have ${String(code.length)} so far. The code has 6 numbers.` : "I haven’t got any numbers yet. Go ahead.", brief: true };
+      if (code.length === ctx.code.length) return undefined;
+      if (code.length === 6) return { to: "plan", patch: { code }, act: { kind: "verify", code } };
+      return { to: "code", patch: { code }, brief: true };
+    },
+    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
+  },
+  plan: {
+    step: 2,
+    mode: "code",
+    say: () => "You’re signed in. There’s a card in your Grace box with a code on it. Can you read it to me? Say done at the end.",
+    show: () => "Read me the code on the card",
+    label: () => "Type the code",
+    field: "plan",
+    free: (said, ctx) => spellStep(said, ctx.plan, "plan", "plan", "planCheck", (plan) => plan.replace(/\s/gu, "").toUpperCase()),
+    options: () => [{ label: "I can’t find the card", match: /can'?t find|no card|lost/u, go: (ctx) => ({ ...afterAccount({ ...ctx, skipped: [...ctx.skipped, "plan"] }, "That’s all right. We can add the code later."), patch: { skipped: [...ctx.skipped, "plan"] } }) }],
+    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "plan"] }, after: "We can add the code later." }),
+  },
+  planCheck: {
+    step: 2,
+    aloud: (ctx) => `I have ${spokenChars(ctx.plan, false)}.`,
+    say: () => "Is that right?",
+    show: () => "Is this the code?",
+    value: (ctx) => ctx.plan,
+    options: () => [
+      { label: "Yes", match: yes, go: (ctx) => ({ ...afterAccount(ctx, "Your Grace account is ready."), act: { kind: "redeem", plan: ctx.plan } }) },
+      { label: "No, start again", match: no, go: () => ({ to: "plan", patch: { plan: "" } }) },
+    ],
+    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "plan"] }, after: "We can add the code later." }),
+  },
+  email: {
+    step: 3,
+    intro: () => "Next, your email and calendar.",
+    say: () => "Do you use Google or Apple for them? I can bring both in, so I can read your email to you and keep track of your appointments.",
+    show: () => "Do you use Google or Apple?",
+    options: () => [
+      { label: "Google", match: /google|gmail|android/u, go: (): Step => ({ to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } }) },
+      { label: "Apple", match: /apple|icloud|iphone|mac/u, go: (ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "Apple sign-in isn’t here yet. Someone can add your Apple email in Settings later.", skips: true }) },
+      { label: "Something else", match: /something else|other|yahoo|outlook|hotmail|aol|comcast|neither/u, go: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "That’s all right. Someone can help you add that later.", skips: true }) },
+      { label: "Not now", match: /not now|no\b|later|skip/u, go: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "That’s fine. You can add it any time in Settings.", skips: true }) },
+    ],
+    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
+  },
+  emailSignIn: {
+    step: 3,
+    say: () => "I’ll open Google’s sign-in now. Follow the steps on the screen, and tell me if you get stuck, or if you’d like to do it later.",
+    show: () => "Sign in to Google",
+    options: () => [{ label: "Do this later", match: /later|not now|skip/u, go: (ctx) => ({ ...signLater(ctx), skips: true }) }],
+    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
+  },
+  together: {
+    step: 5,
+    mode: "wake",
+    intro: () => "Next, how to ask me for help, any time.",
+    say: () => "Just say, Hey Grace. Try it now.",
+    show: () => "Say “Hey Grace”",
+    free: (said) => (/\b(hey|hay|hi|a|okay|ok)?\s*grace\b/iu.test(said) ? promise() : undefined),
+    options: () => [{ label: "Hey Grace", hidden: true, match: /^hey grace$/u, go: promise }],
+    again: () => "Say, Hey Grace.",
+    skip: skipTogether,
+  },
+  firstTry: {
+    step: 6,
+    intro: () => "Let’s practice a task together.",
+    say: () => "Ask me, what’s on my calendar today?",
+    show: () => "Ask me “What’s on my calendar today?”",
+    options: () => [{ label: "What’s on my calendar today?", hidden: true, match: /what'?s on|today|plans|schedule|calendar|doing/u, go: () => ({ to: "done", act: { kind: "ask" } }) }],
+    again: () => "Try saying, what’s on my calendar today?",
+    skip: () => ({ to: "done", skips: true }),
+  },
+  firstAnswer: {
+    step: 6,
+    say: (ctx) => (hasCalendar(ctx) ? "Nothing is planned today. Shall we add something?" : "Nothing is planned today. Shall we add something?"),
+    show: () => "Nothing planned today",
+    back: () => "Shall we add something to your calendar?",
+    options: () => [
+      { label: "Yes", match: /^(yes|yeah|sure|ok|okay|please)\b/u, go: () => ({ to: "firstAdd" }) },
+      { label: "Not now", match: /not now|no|later|that'?s all/u, go: () => ({ to: "done" }) },
+    ],
+    free: (said) => (said.trim().split(/\s+/u).length > 2 ? { to: "firstAddCheck", patch: { event: said.trim() } } : undefined),
+    skip: () => ({ to: "done", skips: true }),
+  },
+  firstAdd: {
+    step: 6,
+    mode: "name",
+    say: () => "What should I add? You could say, doctor on Tuesday at ten.",
+    show: () => "What should I add?",
+    free: (said) => ({ to: "firstAddCheck", patch: { event: asEntry(said) } }),
+    skip: () => ({ to: "done", skips: true }),
+  },
+  firstAddCheck: {
+    step: 6,
+    aloud: (ctx) => `${ctx.event ?? ""}.`,
+    say: () => "Shall I add that?",
+    show: () => "Shall I add this?",
+    value: (ctx) => ctx.event,
+    options: () => [
+      { label: "Yes", match: yes, go: () => ({ to: "done", say: "Done. It’s on your calendar." }) },
+      { label: "No", match: no, go: () => ({ to: "firstAdd", patch: { event: undefined } }) },
+    ],
+    skip: () => ({ to: "done", skips: true }),
+  },
+  done: {
+    step: 7,
+    home: true,
+    say: (ctx) => `This is your Home${ctx.name ? `, ${ctx.name.split(" ")[0] ?? ""}` : ""}. Whenever you want me, just say Hey Grace.${ctx.skipped.length ? " What we skipped is waiting in Settings." : ""}`,
+    show: () => "Welcome to your Home",
+  },
+};
+
+const repeat = /\b(say that again|repeat|what did you say|come again|pardon|didn'?t catch|one more time)\b/u;
+const slower = /\b(slower|slow down|too fast)\b/u;
+const faster = /\b(faster|speed up|too slow)\b/u;
+const back = /\b(go back|back up|previous|undo that)\b/u;
+const notNow = /\b(not now|skip|later|rather not|don'?t want to)\b/u;
+const hushed = /\b(stop talking|be quiet|stop speaking|mute|no sound|sound off|turn (your|the) voice off)\b/u;
+const unhushed = /\b(talk to me|speak again|unmute|sound on|turn (your|the) voice on|i can'?t hear you)\b/u;
+const stuck = /\b(i'?m stuck|help|don'?t understand|confused|what do i do)\b/u;
+
+export const shownNode = (id: NodeId, voiceOn: boolean): Node => {
+  const base = nodes[id];
+  return !voiceOn && base.hearing ? { ...nodes.soundOff, step: base.step, intro: base.intro, skip: base.skip } : base;
+};
+export const boxed = (node: Node) => Boolean(node.mode && node.mode !== "choice" && node.mode !== "wake");
+
+export type Decision = { readonly step: Step | "back"; readonly chip?: string; readonly quiet: boolean } | undefined;
+
+export function decide(node: Node, here: NodeId, ctx: Ctx, words: string, fromTap: boolean, canGoBack: boolean): Decision {
+  const text = words.toLowerCase().replace(/[’]/gu, "'").trim();
+  if (!text) return undefined;
+  const options = node.options?.(ctx) ?? [];
+  const picked = fromTap ? options.find((option) => option.label === words) : (options.find((option) => !option.hidden && option.match.test(text)) ?? options.find((option) => option.match.test(text)));
+  const shown = picked && !picked.hidden ? picked.label : undefined;
+  const say = (step: Step | "back", quiet = !shown && boxed(node)): Decision => ({ step, chip: shown, quiet });
+  if (picked) return say(picked.go(ctx));
+  if (!fromTap) {
+    if (repeat.test(text)) return say({ to: here, say: "Of course." });
+    if (faster.test(text)) return say(paceStep(ctx, 1, here));
+    if (slower.test(text)) return say(paceStep(ctx, -1, here));
+    if (back.test(text) && canGoBack) return say("back", true);
+    if (notNow.test(text) && node.skip) return say(node.skip(ctx), true);
+    if (hushed.test(text)) return say({ to: here, voice: false, say: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again." });
+    if (unhushed.test(text) && !ctx.voice) return say({ to: here, voice: true, say: "I’m back." });
+    if (stuck.test(text)) return say({ to: here, say: node.help?.(ctx) ?? "That’s all right, take your time. You can also tap an answer on the screen." });
+  }
+  const free = node.free?.(words, ctx);
+  if (free) return say(free);
+  return say({ to: here, say: `Sorry, I didn’t catch that. ${(node.again ?? node.back ?? node.show)(ctx)}`, brief: true });
+}
+
+export function submitted(node: Node, ctx: Ctx, typed: string): Step | undefined {
+  const field = node.field;
+  return field
+    ? node.mode === "digits"
+      ? node.free?.(typed, { ...ctx, [field]: "" })
+      : node.free?.("done", { ...ctx, [field]: typed })
+    : node.free?.(typed, ctx);
+}
+
+export type Chip = { readonly label: string; readonly skip: boolean };
+export function chipsOf(node: Node, ctx: Ctx): { readonly networks: readonly Network[]; readonly chips: readonly Chip[] } {
+  const offered = (node.options?.(ctx) ?? []).filter((option) => !option.hidden);
+  const found = offered.flatMap((option) => ctx.networks.filter((network) => network.name === option.label));
+  const visible = offered.filter((option) => !ctx.networks.some((network) => network.name === option.label));
+  const skipChip = Boolean(node.skip) && !offered.some((option) => option.match.test("skip"));
+  return { networks: found, chips: [...visible.map((option) => ({ label: option.label, skip: false })), ...(skipChip ? [{ label: "Skip", skip: true }] : [])] };
+}
+
+export const sentences = (text: string): readonly string[] => text.match(/[^.!?]+[.!?]*/gu)?.map((part) => part.trim()).filter(Boolean) ?? [text];
+export const spokenText = (text: string) => text.replace(/[’]/gu, "'").replace(/“|”/gu, "");
+export const wordCount = (text: string) => text.split(/\s+/u).length;
+export const nudgeLine = (node: Node, ctx: Ctx, nudge: number) => (nudge === 0 ? (node.again?.(ctx) ?? `Take your time. ${node.show(ctx)}`) : `You can also tap an answer. ${node.show(ctx)}`);
+export const spellsAloud = (node: Node, id: NodeId) => node.mode === "spell" || node.mode === "password" || id === "plan";
+
+export type Entry = { readonly id: NodeId; readonly ctx: Ctx };
+export type Live = Pick<Ctx, "scale" | "pace" | "volume" | "voice" | "online" | "account" | "wifi" | "networks">;
+export type Reply = { readonly words: string; readonly chip?: string; readonly phase: "fill" | "fly" | "leave"; readonly quiet?: boolean; readonly held?: boolean };
+export type Status = "idle" | "talking" | "listening";
+export type Talk = {
+  readonly started: boolean;
+  readonly trail: readonly Entry[];
+  readonly live: Live;
+  readonly status: Status;
+  readonly line?: string;
+  readonly reply?: Reply;
+  readonly nudge: number;
+  readonly lead?: string;
+  readonly after?: string;
+  readonly brief: boolean;
+  readonly returning: boolean;
+  readonly epoch: number;
+};
+
+const blank = { spoken: 0, phone: "", code: "", plan: "", skipped: [], heard: false };
+export const startTalk = (live: Live, at: NodeId = "meet"): Talk => ({
+  started: false,
+  trail: [{ id: at, ctx: { ...live, ...blank, start: { volume: live.volume, scale: live.scale } } }],
+  live, status: "idle", nudge: 0, brief: false, returning: false, epoch: 0,
+});
+export const lastOf = (talk: Talk): Entry => talk.trail[talk.trail.length - 1] ?? { id: "meet", ctx: { ...talk.live, ...blank, start: { volume: talk.live.volume, scale: talk.live.scale } } };
+export const ctxOf = (talk: Talk): Ctx => ({ ...lastOf(talk).ctx, ...talk.live });
+export const nodeNow = (talk: Talk): Node => shownNode(lastOf(talk).id, talk.live.voice);
+export const progressAt = (talk: Talk) => nodes[[...talk.trail].reverse().find((entry) => !nodes[entry.id].detour)?.id ?? "meet"].step;
+export const freshTurn = (talk: Talk, patch: Partial<Talk>): Talk => ({ ...talk, ...patch, epoch: talk.epoch + 1 });
+
+export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, here: NodeId, heard: boolean) => boolean): Talk {
+  const here = lastOf(talk);
+  const next = { ...here.ctx, ...talk.live, ...chosen.patch };
+  const step: Step = chosen.voice === undefined && checksVolume(chosen.to, here.id, next.heard)
+    ? { ...chosen, to: "hearLater", patch: { ...chosen.patch, resumeAt: chosen.to, resumeSay: chosen.say }, say: undefined, after: undefined, brief: undefined }
+    : chosen;
+  return freshTurn(talk, {
+    trail: [...talk.trail, { id: step.to, ctx: { ...here.ctx, ...step.patch } }],
+    lead: step.say, after: step.after, returning: false, brief: Boolean(step.brief), nudge: 0,
+  });
+}
+
+export function wentBack(talk: Talk): Talk {
+  const now = talk.trail[talk.trail.length - 1];
+  const before = talk.trail[talk.trail.length - 2];
+  if (!now || !before) return talk;
+  const key = answerKey(nodes[before.id]);
+  const kept: Entry = { ...before, ctx: { ...before.ctx, ...(key ? { [key]: now.ctx[key] } : {}) } };
+  return freshTurn(talk, { trail: [...talk.trail.slice(0, -2), kept], returning: true, lead: undefined, after: undefined, brief: false, nudge: 0 });
+}
+
+export type Toggled = { readonly talk: Talk; readonly then: "resume" | "turn" | "hush" | "nothing" };
+export function toggled(talk: Talk, speaks: boolean, resumable: boolean, asking: boolean): Toggled {
+  const last = lastOf(talk);
+  const base = nodes[last.id];
+  if (base.home) return { talk, then: "nothing" };
+  const again = (returning: boolean): Partial<Talk> => ({ returning, lead: undefined, after: undefined, brief: false, nudge: 0 });
+  if (base.hearing) {
+    if (resumable && !asking) return { talk, then: "resume" };
+    if (speaks) return { talk: freshTurn(talk, again(true)), then: "turn" };
+    return { talk: freshTurn(talk, { lead: nodes.soundOff.say(ctxOf(talk)), returning: false, brief: true, nudge: 0 }), then: "turn" };
+  }
+  if (last.id === "hearLater" && !speaks) return { talk: freshTurn(talk, { ...again(true), trail: talk.trail.slice(0, -1) }), then: "turn" };
+  if (resumable) return { talk, then: "resume" };
+  if (!speaks) return { talk, then: "hush" };
+  return { talk: freshTurn(talk, again(true)), then: "turn" };
+}
+
+export type Piece = { readonly text: string; readonly shown: boolean; readonly question: boolean };
+export function piecesOf(talk: Talk): readonly { readonly text?: string; readonly shown: boolean; readonly question?: boolean }[] {
+  const node = nodeNow(talk);
+  const ctx = ctxOf(talk);
+  if (talk.returning) return [{ text: (node.back ?? node.show)(ctx), shown: true, question: true }];
+  if (talk.brief) return talk.lead ? [{ text: talk.lead, shown: true, question: true }] : [];
+  return [{ text: talk.lead, shown: true }, { text: node.intro?.(ctx), shown: true }, { text: talk.after, shown: true }, { text: node.aloud?.(ctx), shown: false }];
+}
+export const questionOf = (talk: Talk): Piece[] => sentences(nodeNow(talk).say(ctxOf(talk))).map((text) => ({ text, shown: true, question: true }));
+export const expand = (pieces: ReturnType<typeof piecesOf>): Piece[] => pieces.flatMap((piece) => (piece.text ? sentences(piece.text).map((text) => ({ text, shown: piece.shown, question: Boolean(piece.question) })) : []));
+export const asksLate = (talk: Talk) => !talk.returning && !talk.brief;
+export const nudged = (talk: Talk): Talk => freshTurn(talk, { nudge: talk.nudge + 1, lead: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge), returning: false, brief: true });
+export const withSpoken = (talk: Talk, spoken: number): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, spoken } }] });
+export const entryOf = (stage: string, ctx: Ctx): NodeId =>
+  stage === "MeetStep" ? "meet" : stage === "ComfortStep" ? "reading" : stage === "WifiStep" || stage === "AccountStep" ? connectFrom(ctx)
+  : stage === "EmailStep" ? "email" : stage === "NameStep" ? "name" : stage === "TogetherStep" ? "together" : stage === "FirstTryStep" ? "firstTry" : "done";
+
+export const wifiNowOf = (network: NetworkJoin | undefined): WifiNow =>
+  network === undefined ? "none" : network.discovery.tag === "WifiOff" ? "off" : network.discovery.tag === "Scanning" ? "looking" : network.discovery.tag === "NoNetworks" ? "none" : "list";
+export const liveOf = (prefs: DisplayPreferences, setup: Setup, network: NetworkJoin | undefined, networks: readonly Network[]): Live => ({
+  scale: textScalePercent(prefs), pace: prefs.pace, volume: prefs.volume, voice: prefs.voiceOutput,
+  online: setup.facts.online, account: setup.facts.cloudUsable, wifi: wifiNowOf(network), networks: [...networks].sort((a, b) => b.signal - a.signal),
+});
+export const joinOutcome = (network: NetworkJoin | undefined): Outcome | undefined =>
+  network === undefined ? "failed" : network.phase === "JoinComplete" || network.phase === "JoinUnconfirmed" || network.phase === "PortalEntry" ? "joined"
+  : network.phase === "JoinFailed" ? "far" : network.phase === "PrivateEntry" && network.errors > 0 ? "wrong" : undefined;
+export const textSizeOf = (scale: number): DisplayPreferences["textSize"] => (scale <= 90 ? "Smaller" : scale <= 100 ? "StandardText" : scale <= 115 ? "Larger" : "Largest");
+
+export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeId): Step {
+  const act = step.act;
+  if (act === undefined || outcome === "done") return step;
+  if (act.kind === "choose" || act.kind === "join" || act.kind === "wait") {
+    if (outcome === "joined") return { to: "connected", say: "You’re connected!" };
+    if (outcome === "wrong") return { to: "wifiWrong", patch: { spoken: 0 } };
+    return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, brief: true } : { to: "wifiFar" };
+  }
+  if (act.kind === "sendCode") return outcome === "failed" ? { to: "connected", patch: { phone: "" }, say: "I couldn’t send a text to that number. Let’s try again." } : step;
+  if (act.kind === "verify") return outcome === "failed" ? { to: "code", patch: { code: "", codeFailed: true }, act: { kind: "sendCode", phone: ctx.phone } } : { ...step, patch: { ...step.patch, codeFailed: false } };
+  if (act.kind === "redeem") return outcome === "failed" ? { to: "plan", patch: { plan: "" }, say: "That code didn’t work. Let’s try again." } : step;
+  if (act.kind === "google") {
+    if (outcome === "signedIn") return { to: "name", say: "Your email and calendar are here." };
+    if (outcome === "offline") return { to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "Google needs the internet, and the tablet isn’t online right now. We can do this later.", skips: true };
+    if (outcome === "failed") return { to: "email", say: "Something went wrong with Google’s sign-in, and nothing was connected.", brief: false };
+    return { ...signLater(ctx), skips: true };
+  }
+  return step;
+}
