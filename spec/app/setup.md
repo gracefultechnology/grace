@@ -322,22 +322,29 @@ next answer that moves to a new question first checks the volume once, then
 goes where it was going. The volume moves 20 at a time between 20 and 100,
 and the text size and pace a size at a time within Settings' own choices.
 
+There is no read-back. A name, a mobile number, the card's code or a
+spoken Wi‑Fi password goes on the moment it is finished: her name to
+Working together, the number straight to a text, the code to her account,
+the password straight to joining. A mistake is put right on the screen that
+follows: a second "I didn't get a text" goes back to the number, still filled
+in, to check it.
+
 Skip is the last answer chip, unfilled, on every screen that can be put
 off, except where an answer already puts it off. The listening ring round
 her orb shows only while the microphone is capturing.
 
 ```quint
 type SetupNode = AtMeet | AtMeetMore | AtHear | AtHearAgain | AtSoundOff | AtHearLater | AtReading | AtReadingAgain |
-  AtWifi | AtWifiOff | AtWifiLooking | AtWifiNone | AtWifiHelp | AtPassword | AtPasswordCheck | AtWifiWrong | AtWifiFar |
-  AtPhone | AtPhoneCheck | AtCode | AtPlan | AtPlanCheck | AtEmail | AtEmailSignIn | AtName | AtNameCheck | AtNameSpell |
+  AtWifi | AtWifiOff | AtWifiLooking | AtWifiNone | AtWifiHelp | AtPassword | AtWifiWrong | AtWifiFar |
+  AtPhone | AtCode | AtPlan | AtEmail | AtEmailSignIn | AtName |
   AtTogether | AtFirstTry | AtFirstAnswer | AtFirstAdd | AtFirstAddCheck | AtHome
 pure def stageOfNode(n: SetupNode): SetupStage =
   if (n == AtMeet or n == AtMeetMore) MeetStep
   else if (Set(AtHear, AtHearAgain, AtSoundOff, AtHearLater, AtReading, AtReadingAgain).contains(n)) ComfortStep
-  else if (Set(AtWifi, AtWifiOff, AtWifiLooking, AtWifiNone, AtWifiHelp, AtPassword, AtPasswordCheck, AtWifiWrong, AtWifiFar).contains(n)) WifiStep
-  else if (Set(AtPhone, AtPhoneCheck, AtCode, AtPlan, AtPlanCheck).contains(n)) AccountStep
+  else if (Set(AtWifi, AtWifiOff, AtWifiLooking, AtWifiNone, AtWifiHelp, AtPassword, AtWifiWrong, AtWifiFar).contains(n)) WifiStep
+  else if (Set(AtPhone, AtCode, AtPlan).contains(n)) AccountStep
   else if (n == AtEmail or n == AtEmailSignIn) EmailStep
-  else if (Set(AtName, AtNameCheck, AtNameSpell).contains(n)) NameStep
+  else if (n == AtName) NameStep
   else if (n == AtTogether) TogetherStep
   else if (n == AtHome) HandOverStep
   else FirstTryStep

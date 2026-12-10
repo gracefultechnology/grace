@@ -26,6 +26,7 @@ export type Ctx = {
   network?: string;
   provider?: string;
   codeFailed?: boolean;
+  codeResent?: boolean;
   online: boolean;
   account: boolean;
   skipped: string[];
@@ -38,7 +39,7 @@ export type Ctx = {
   networks: readonly Network[];
 };
 
-export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "nameCheck" | "nameSpell" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "passwordCheck" | "connected" | "phoneCheck" | "code" | "plan" | "planCheck" | "email" | "emailSignIn" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "firstTry" | "firstAnswer" | "firstAdd" | "firstAddCheck" | "done";
+export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "firstTry" | "firstAnswer" | "firstAdd" | "firstAddCheck" | "done";
 export type Step = { to: NodeId; patch?: Partial<Ctx>; say?: string; after?: string; voice?: boolean; brief?: boolean; act?: Act; skips?: boolean };
 export type Option = { label: string; match: RegExp; go: (ctx: Ctx) => Step; hidden?: boolean };
 type Mode = "choice" | "name" | "spell" | "digits" | "password" | "code" | "wake";
@@ -63,16 +64,15 @@ export type Node = {
   hearing?: boolean;
   detour?: boolean;
   auto?: (ctx: Ctx) => Step;
-  readBack?: boolean;
 };
 
 export const steps = ["Meet Grace", "Get comfortable", "Get connected", "Email and calendar", "About you", "Working together", "First try"];
 
 export const nodeOf: Record<NodeId, SetupNode> = {
   meet: "AtMeet", meetMore: "AtMeetMore", hear: "AtHear", hearAgain: "AtHearAgain", soundOff: "AtSoundOff", hearLater: "AtHearLater", reading: "AtReading", readingAgain: "AtReadingAgain",
-  wifi: "AtWifi", wifiOff: "AtWifiOff", wifiLooking: "AtWifiLooking", wifiNone: "AtWifiNone", wifiHelp: "AtWifiHelp", password: "AtPassword", passwordCheck: "AtPasswordCheck", wifiWrong: "AtWifiWrong", wifiFar: "AtWifiFar",
-  connected: "AtPhone", phoneCheck: "AtPhoneCheck", code: "AtCode", plan: "AtPlan", planCheck: "AtPlanCheck", email: "AtEmail", emailSignIn: "AtEmailSignIn",
-  name: "AtName", nameCheck: "AtNameCheck", nameSpell: "AtNameSpell", together: "AtTogether", firstTry: "AtFirstTry", firstAnswer: "AtFirstAnswer", firstAdd: "AtFirstAdd", firstAddCheck: "AtFirstAddCheck", done: "AtHome",
+  wifi: "AtWifi", wifiOff: "AtWifiOff", wifiLooking: "AtWifiLooking", wifiNone: "AtWifiNone", wifiHelp: "AtWifiHelp", password: "AtPassword", wifiWrong: "AtWifiWrong", wifiFar: "AtWifiFar",
+  connected: "AtPhone", code: "AtCode", plan: "AtPlan", email: "AtEmail", emailSignIn: "AtEmailSignIn",
+  name: "AtName", together: "AtTogether", firstTry: "AtFirstTry", firstAnswer: "AtFirstAnswer", firstAdd: "AtFirstAdd", firstAddCheck: "AtFirstAddCheck", done: "AtHome",
 };
 
 const yes = /\b(yes|yeah|yep|yup|sure|ok|okay|correct|right|good|great|fine|perfect|that'?s it|i can(?!'?t| ?not)|uh huh)\b/u;
@@ -104,11 +104,11 @@ export const finished = /\b(done|finished|that'?s it|that'?s all)\b/iu;
 export const startOver = /\b(start (over|again)|clear( it)?|erase( it| all)?)\b/iu;
 export const takeOff = /\b(that'?s wrong|wrong|delete|oops|remove|undo|backspace|take (that|it) off|not that)\b/iu;
 export const lettersIn = (said: string) => spelled(said.replace(/\b(i'?m|i am|i'?ve|i have|we'?re|ok(ay)?|all)?\s*\b(done|finished|that'?s it|that'?s all)\b.*$/iu, ""), true);
-const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "plan", check: NodeId, tidy: (value: string) => string): Step | undefined => {
+const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "plan", finish: (value: string) => Step, tidy: (value: string) => string): Step | undefined => {
   if (startOver.test(said)) return { to: here, patch: { [field]: "" }, say: "Let’s start again. Go ahead.", brief: true };
   if (takeOff.test(said)) return { to: here, patch: { [field]: sofar.slice(0, -1) }, say: "Taken off.", brief: true };
   const value = tidy(sofar + lettersIn(said));
-  if (finished.test(said)) return value ? { to: check, patch: { [field]: value } } : { to: here, say: "I haven’t got any letters yet. Go ahead.", brief: true };
+  if (finished.test(said)) return value ? finish(value) : { to: here, say: "I haven’t got any letters yet. Go ahead.", brief: true };
   return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
 };
 const letterWords: Record<string, string> = { cee: "c", si: "c", aye: "a", ay: "a", be: "b", bee: "b", see: "c", sea: "c", dee: "d", gee: "g", eye: "i", jay: "j", kay: "k", el: "l", ell: "l", em: "m", en: "n", pee: "p", queue: "q", cue: "q", are: "r", ess: "s", tea: "t", tee: "t", you: "u", vee: "v", ex: "x", why: "y", zed: "z", zee: "z", dash: "-", hyphen: "-", underscore: "_", at: "@", dot: ".", period: ".", space: " ", exclamation: "!", hash: "#", star: "*" };
@@ -146,15 +146,6 @@ const nameFrom = (said: string) =>
     .slice(0, 2)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(" ");
-
-const grouped = (number: string) => (number.length === 10 ? `(${number.slice(0, 3)}) ${number.slice(3, 6)}-${number.slice(6)}` : number.split("").join(" "));
-const spokenDigits = (number: string) => (number.length === 10 ? [number.slice(0, 3), number.slice(3, 6), number.slice(6)] : [number]).map((group) => group.split("").join(" ")).join(", ");
-const symbolNames: Record<string, string> = { " ": "space", ".": "dot", ",": "comma", "!": "exclamation mark", "?": "question mark", "@": "at", "-": "dash", "_": "underscore", "#": "hash", "*": "star", "&": "and", $: "dollar", "%": "percent", "/": "slash", "+": "plus", "=": "equals", "'": "apostrophe" };
-const spokenChars = (text: string, caseMatters = true) =>
-  text
-    .split("")
-    .map((c) => (/[a-z]/iu.test(c) ? `${caseMatters && /[A-Z]/u.test(c) ? "capital " : ""}${c.toUpperCase()}` : (symbolNames[c] ?? c)))
-    .join(", ");
 
 export const textSizes = [
   { name: "Smaller", percent: 90 },
@@ -326,33 +317,11 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "What should I call you?",
     free: (said) => {
       const name = nameFrom(said);
-      return name ? { to: "nameCheck", patch: { name } } : undefined;
+      return name ? { to: "together", patch: { name }, say: `Nice to meet you, ${name.split(" ")[0] ?? ""}.`, act: { kind: "name", name } } : undefined;
     },
     skip: skipAboutYou,
     again: () => "What’s your name?",
     label: () => "Type your name",
-  },
-  nameCheck: {
-    step: 4,
-    aloud: (ctx) => `${ctx.name ?? ""}.`,
-    say: () => "Did I get that right?",
-    show: () => "Did I get that right?",
-    value: (ctx) => ctx.name,
-    options: () => [
-      { label: "Yes", match: yes, go: (ctx) => ({ to: "together", say: `Nice to meet you, ${(ctx.name ?? "").split(" ")[0] ?? ""}.`, act: { kind: "name", name: ctx.name ?? "" } }) },
-      { label: "No", match: no, go: () => ({ to: "nameSpell", patch: { name: "" } }) },
-    ],
-    skip: skipAboutYou,
-  },
-  nameSpell: {
-    step: 4,
-    mode: "spell",
-    say: () => "Sorry. Could you spell it for me? One letter at a time. Say done at the end.",
-    show: () => "Spell your name, one letter at a time",
-    label: () => "Spell your name",
-    field: "name",
-    free: (said, ctx) => spellStep(said, ctx.name ?? "", "nameSpell", "name", "nameCheck", (name) => name.replace(/^./u, (c) => c.toUpperCase())),
-    skip: skipAboutYou,
   },
   wifi: {
     step: 2,
@@ -434,18 +403,6 @@ export const nodes: Record<NodeId, Node> = {
     ],
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
   },
-  passwordCheck: {
-    step: 2,
-    readBack: true,
-    say: () => "Is that right?",
-    show: () => "Is this right?",
-    value: (ctx) => "•".repeat(ctx.spoken),
-    options: () => [
-      { label: "Yes", match: yes, go: () => ({ to: "connected", say: "You’re connected!", act: { kind: "join" } }) },
-      { label: "No, start again", match: no, go: () => ({ to: "password", patch: { spoken: 0 } }) },
-    ],
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
-  },
   connected: {
     step: 2,
     mode: "digits",
@@ -456,23 +413,11 @@ export const nodes: Record<NodeId, Node> = {
     options: () => [{ label: "I don’t have a mobile", match: /don'?t have|no mobile|no cell|landline/u, go: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, say: "That’s all right. Someone can help with that later.", skips: true }) }],
     free: (said, ctx) => {
       const phone = (ctx.phone + digits(said)).slice(0, 10);
-      if (finished.test(said)) return phone ? { to: "phoneCheck", patch: { phone } } : { to: "connected", say: "I haven’t got any numbers yet. Go ahead.", brief: true };
+      if (finished.test(said)) return phone ? { to: "code", patch: { phone, code: "", codeResent: false }, act: { kind: "sendCode", phone } } : { to: "connected", say: "I haven’t got any numbers yet. Go ahead.", brief: true };
       if (phone.length === ctx.phone.length) return undefined;
-      return phone.length === 10 ? { to: "phoneCheck", patch: { phone } } : { to: "connected", patch: { phone }, brief: true };
+      return phone.length === 10 ? { to: "code", patch: { phone, code: "", codeResent: false }, act: { kind: "sendCode", phone } } : { to: "connected", patch: { phone }, brief: true };
     },
     again: () => "What’s your mobile number?",
-    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
-  },
-  phoneCheck: {
-    step: 2,
-    aloud: (ctx) => `${spokenDigits(ctx.phone)}.`,
-    say: () => "Is that right?",
-    show: () => "Is this your number?",
-    value: (ctx) => grouped(ctx.phone),
-    options: () => [
-      { label: "Yes", match: yes, go: (ctx) => ({ to: "code", patch: { code: "" }, act: { kind: "sendCode", phone: ctx.phone } }) },
-      { label: "No", match: no, go: () => ({ to: "connected", patch: { phone: "" }, say: "Let’s try again." }) },
-    ],
     skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
   },
   code: {
@@ -482,7 +427,7 @@ export const nodes: Record<NodeId, Node> = {
     show: (ctx) => (ctx.codeFailed ? "What are the 6 numbers in the new text?" : "What are the 6 numbers in the text?"),
     label: () => "Type the 6 numbers",
     field: "code",
-    options: () => [{ label: "I didn’t get a text", match: /didn'?t get|no text|nothing came|haven'?t got/u, go: (ctx) => ({ to: "code", patch: { code: "" }, say: "I’ve sent it again. It can take a minute.", act: { kind: "sendCode", phone: ctx.phone } }) }],
+    options: () => [{ label: "I didn’t get a text", match: /didn'?t get|no text|nothing came|haven'?t got/u, go: (ctx) => (ctx.codeResent ? { to: "connected", patch: { code: "" }, say: "Let’s check your number.", brief: true } : { to: "code", patch: { code: "", codeResent: true }, say: "I’ve sent it again. It can take a minute.", brief: true, act: { kind: "sendCode", phone: ctx.phone } }) }],
     free: (said, ctx) => {
       const code = (ctx.code + digits(said)).slice(0, 6);
       if (finished.test(said) && code.length < 6) return { to: "code", patch: { code }, say: code ? `I have ${String(code.length)} so far. The code has 6 numbers.` : "I haven’t got any numbers yet. Go ahead.", brief: true };
@@ -495,24 +440,13 @@ export const nodes: Record<NodeId, Node> = {
   plan: {
     step: 2,
     mode: "code",
-    say: () => "You’re signed in. There’s a card in your Grace box with a code on it. Can you read it to me? Say done at the end.",
+    say: () => "You’re signed in. There’s a card in your Grace box with a code on it. Can you read it to me?",
+    again: () => "Read it one letter or number at a time, then say done.",
     show: () => "Read me the code on the card",
     label: () => "Type the code",
     field: "plan",
-    free: (said, ctx) => spellStep(said, ctx.plan, "plan", "plan", "planCheck", (plan) => plan.replace(/\s/gu, "").toUpperCase()),
+    free: (said, ctx) => spellStep(said, ctx.plan, "plan", "plan", (plan) => ({ ...afterAccount({ ...ctx, plan }, "Your Grace account is ready."), patch: { plan }, act: { kind: "redeem", plan } }), (plan) => plan.replace(/\s/gu, "").toUpperCase()),
     options: () => [{ label: "I can’t find the card", match: /can'?t find|no card|lost/u, go: (ctx) => ({ ...afterAccount({ ...ctx, skipped: [...ctx.skipped, "plan"] }, "That’s all right. We can add the code later."), patch: { skipped: [...ctx.skipped, "plan"] } }) }],
-    skip: (ctx) => skipConnected(ctx, ["plan"], "We can add the code later."),
-  },
-  planCheck: {
-    step: 2,
-    aloud: (ctx) => `I have ${spokenChars(ctx.plan, false)}.`,
-    say: () => "Is that right?",
-    show: () => "Is this the code?",
-    value: (ctx) => ctx.plan,
-    options: () => [
-      { label: "Yes", match: yes, go: (ctx) => ({ ...afterAccount(ctx, "Your Grace account is ready."), act: { kind: "redeem", plan: ctx.plan } }) },
-      { label: "No, start again", match: no, go: () => ({ to: "plan", patch: { plan: "" } }) },
-    ],
     skip: (ctx) => skipConnected(ctx, ["plan"], "We can add the code later."),
   },
   email: {

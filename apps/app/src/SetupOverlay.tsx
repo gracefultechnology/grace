@@ -20,8 +20,15 @@ const backButton = "inline-flex h-14 shrink-0 cursor-pointer whitespace-nowrap i
 function NetworkList({ children }: { children: ReactNode }) {
   const [edges, setEdges] = useState({ up: false, down: false });
   const [list, setList] = useState<HTMLDivElement | null>(null);
+  const [most, setMost] = useState<number>();
   const measure = (element: HTMLDivElement | null) => {
     if (!element) return;
+    const row = element.firstElementChild as HTMLElement | null;
+    if (row && element.children.length > 3) {
+      const style = getComputedStyle(element);
+      const max = Math.ceil(row.offsetHeight * 3 + (parseFloat(style.rowGap) || 0) * 2 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
+      if (max !== most) setMost(max);
+    }
     const up = element.scrollTop > 2;
     const down = element.scrollTop + element.clientHeight < element.scrollHeight - 2;
     if (up !== edges.up || down !== edges.down) setEdges({ up, down });
@@ -34,7 +41,7 @@ function NetworkList({ children }: { children: ReactNode }) {
   };
   return (
     <div className="relative flex min-h-0 w-full shrink flex-col">
-      <div ref={(element) => { if (element !== list) setList(element); measure(element); }} onScroll={(event) => measure(event.currentTarget)} role="list" aria-label="Wi‑Fi networks nearby"
+      <div ref={(element) => { if (element !== list) setList(element); measure(element); }} onScroll={(event) => measure(event.currentTarget)} style={{ maxHeight: most }} role="list" aria-label="Wi‑Fi networks nearby"
         className="-m-1 flex min-h-0 w-full shrink flex-col gap-2.5 overflow-y-auto p-1 text-left [scrollbar-width:none]">
         {children}
       </div>
@@ -53,6 +60,11 @@ function NetworkList({ children }: { children: ReactNode }) {
 }
 
 const selectSetup = (setup: Setup | undefined) => setup;
+const onResize = (change: () => void) => {
+  window.addEventListener("resize", change);
+  return () => window.removeEventListener("resize", change);
+};
+const viewHeight = () => window.innerHeight;
 
 export function SetupOverlay() {
   const setup = useSetupSelector(selectSetup);
@@ -68,6 +80,9 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const [typed, setTyped] = useState("");
   const [typedFor, setTypedFor] = useState(talk.epoch);
   const chipsRef = useRef<HTMLDivElement>(null);
+  const [keyboard, setKeyboard] = useState(false);
+  const [lift, setLift] = useState(0);
+  const height = useSyncExternalStore(onResize, viewHeight, viewHeight);
   const bubbleRef = useCallback((to: HTMLDivElement | null) => {
     if (!to) return;
     const label = to.dataset.chip;
@@ -120,6 +135,15 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const secret = last.id === "password";
   const typing = boxed(node);
   const numbers = node.mode === "digits";
+  const showKeyboard = keyboard && typing;
+  const shift = showKeyboard ? lift : 0;
+  const boxRef = (form: HTMLFormElement | null) => {
+    const column = form?.parentElement;
+    if (!form || !column) return;
+    const moved = new DOMMatrixReadOnly(getComputedStyle(column).transform).m42;
+    const want = showKeyboard ? Math.max(0, Math.ceil(form.getBoundingClientRect().bottom - moved - (height - 32))) : 0;
+    if (want !== lift) setLift(want);
+  };
   const pick = (label: string, skip: boolean) => speech((s) => (skip ? s.skip() : s.answer(label, true)));
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -156,16 +180,18 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </button>
           </div>
         </div>
-        <div style={{ paddingTop: found.length > 0 || sample ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120 }} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center">
+        <div style={{ paddingTop: (showKeyboard && zoom > 1) || found.length > 0 || sample ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
-          <span className="relative inline-flex">
-            <GraceOrb glow={talkingView ? "welcome" : "rest"} size={88} animated={status !== "idle"} />
-            {status === "listening" && <span aria-hidden className="pointer-events-none absolute -inset-5 rounded-full border-[3px] border-primary/30 motion-safe:animate-pulse" />}
-          </span>
-          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
+          {(!showKeyboard || zoom <= 1) && (
+            <span className="relative inline-flex">
+              <GraceOrb glow={talkingView ? "welcome" : "rest"} size={88} animated={status !== "idle"} />
+              {status === "listening" && <span aria-hidden className="pointer-events-none absolute -inset-5 rounded-full border-[3px] border-primary/30 motion-safe:animate-pulse" />}
+            </span>
+          )}
+          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && !(showKeyboard && zoom > 1) && "min-h-[2.3em]")}>
             {talkingView && line !== undefined ? line : node.show(ctx)}
           </h1>
-          {sample && (last.id === "readingAgain" || !talkingView || line === node.show(ctx)) && (
+          {sample && !showKeyboard && (last.id === "readingAgain" || !talkingView || line === node.show(ctx)) && (
             <div aria-label="Sample writing" className="w-full max-w-[600px] divide-y divide-border rounded-window bg-card px-8 text-left text-foreground shadow-sm motion-safe:[animation:grace-line_450ms_ease-out]">
               <div className="py-5">
                 <p style={{ fontSize: 22 * zoom }} className="m-0 leading-snug font-semibold">Lunch with Sarah</p>
@@ -178,7 +204,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </div>
           )}
           {typing && !reply?.held && (!talkingView || brief || returning) && !(secret && ctx.spoken > 0) && (
-            <form onSubmit={submit} className="flex w-full max-w-[860px] items-center gap-4 motion-safe:[animation:grace-line_450ms_ease-out]">
+            <form ref={boxRef} onSubmit={submit} className="flex w-full max-w-[860px] items-center gap-4 motion-safe:[animation:grace-line_450ms_ease-out]">
               <Input
                 value={typed}
                 type={secret ? "password" : "text"}
@@ -186,7 +212,12 @@ function SetupScreen({ setup }: { setup: Setup }) {
                   speech((s) => s.typing());
                   setTyped(event.target.value);
                 }}
-                onFocus={() => speech((s) => s.typing())}
+                onFocus={() => {
+                  speech((s) => s.typing());
+                  setKeyboard(true);
+                }}
+                onClick={() => setKeyboard(true)}
+                onBlur={() => setKeyboard(false)}
                 inputMode={numbers ? "numeric" : "text"}
                 autoComplete="off"
                 placeholder={node.label?.(ctx) ?? "Type your answer"}
@@ -219,7 +250,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </div>
           )}
           {googleHere && !talkingView && <GoogleConnection onSetUp={() => undefined} />}
-          {(found.length === 0 || reply) && (
+          {((found.length === 0 && !(showKeyboard && zoom > 1)) || reply) && (
             <div className="flex min-h-[60px] w-full max-w-[860px] justify-end">
               {reply && !reply.quiet && reply.phase !== "fill" && (
                 <div ref={bubbleRef} data-chip={reply.chip} className={cn("origin-center transition-[opacity,transform] duration-300 ease-out", reply.phase === "leave" && "-translate-y-1.5 opacity-0")}>
@@ -240,7 +271,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </div>
           )}
           {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && (
-            <div ref={chipsRef} className="motion-safe:[animation:grace-line_450ms_ease-out]">
+            <div ref={chipsRef} className={cn("motion-safe:[animation:grace-line_450ms_ease-out]", found.length > 0 && "mt-4")}>
               <AnswerChips className="justify-center">
                 {chipList.map((option) => {
                   const mine = reply?.chip === option.label;
@@ -265,11 +296,11 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </div>
           )}
         </div>
-        <div className="mt-4 flex w-full max-w-[920px] flex-none flex-col items-center gap-3">
+        {!showKeyboard && <div className="mt-4 flex w-full max-w-[920px] flex-none flex-col items-center gap-3">
           <span style={{ fontSize: 20 * zoom, minHeight: 32 * zoom }} className="flex items-center justify-center gap-3 text-center font-semibold text-foreground" aria-live="polite">
             {status === "listening" && <span className="sr-only">I’m listening</span>}
           </span>
-        </div>
+        </div>}
       </div>
     </div>
   );

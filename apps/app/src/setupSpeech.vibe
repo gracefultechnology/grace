@@ -177,18 +177,10 @@ effect function runTurn(d: TurnDeps, from: Resume | undefined) {
   let parts: readonly Piece[] = from?.parts ?? (try calc(() => expand(piecesOf(t))))
   let late = from?.late ?? (try calc(() => asksLate(t)))
   let index = from?.index ?? 0
-  let readBack = from === undefined && late && (try calc(() => nodeNow(t))).readBack === true
   try d.update((now) => ({ ...now, status: "talking" }))
   while (true) {
     if (index >= parts.length && late) {
       const latest = try SubscriptionRef.get(d.talk)
-      const device = d.io
-      if (readBack && latest.live.voice && device !== undefined) {
-        readBack = false
-        const prefs = (try d.workspace.get()).preferences.session
-        tryPromise(() => device.readBackSpelled(speechRatePercent(prefs) / 100, prefs.volume / 100)) catch () => false
-        try Effect.sleep(sentenceGapMs)
-      }
       parts = [...parts, ...(try calc(() => questionOf(latest)))]
       late = false
     }
@@ -345,7 +337,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     if (what === "TAKEN_OFF") try go({ to: "password", patch: { spoken: count }, say: "Taken off.", brief: true }, "", undefined, true)
     else if (what === "STARTED_OVER") try go({ to: "password", patch: { spoken: 0 }, say: "Let’s start again. Go ahead.", brief: true }, "", undefined, true)
     else if (what === "NOTHING_YET") try go({ to: "password", say: "I haven’t got any letters yet. Go ahead.", brief: true }, "", undefined, true)
-    else if (what === "DONE") try go({ to: "passwordCheck", patch: { spoken: count } }, "", undefined, true)
+    else if (what === "DONE") try go({ to: "connected", patch: { spoken: count }, say: "You’re connected!", act: { kind: "join" } }, "", undefined, true)
   }
 
   effect function go(step: Step | "back", words: string, chip: string | undefined, quiet: boolean) {

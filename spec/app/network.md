@@ -91,8 +91,8 @@ The person types a network's password in Grace's own field, or, in set-up,
 reads it aloud one character at a time to the tablet's own recognizer. Typed,
 it goes from that field to Grace's join call, which hands it to Android.
 Spoken, the tablet's native voice takes the characters down, keeps them in
-its own memory, reads them back aloud with the tablet's voice, and hands them
-to the same join call when she says it is right; the interface learns only
+its own memory, and hands them to the same join call when she says done,
+which takes them, so nothing is kept after the join; the interface learns only
 how many characters it holds, and shows one dot for each. Either way it goes
 nowhere else: never into this model, the interface's code, a log, storage or
 what Grace the assistant can read or say. The only report here is whether
