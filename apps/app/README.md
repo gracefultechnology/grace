@@ -528,7 +528,8 @@ Settings show to a device step is the page's work.
 Before the tablet is online and signed in to a Grace account, Grace can't use her cloud voice. So the
 set-up lines she says until then are recorded in that same voice (Cartesia `sonic-3.6`, Julia – Gentle
 Guide, 16 kHz, no speed or emotion, as the cloud's realtime speech). That covers Meet Grace, Get
-comfortable, Wi‑Fi, the Grace account up to sign-in, the replies she can give at any time, and single
+comfortable, Wi‑Fi, the Grace account up to sign-in, everything after a skipped Wi‑Fi step (email and
+calendar, About you, Working together, First try, Home), the replies she can give at any time, and single
 characters for reading back.
 
 `scripts/onboarding-voice.ts` is the whole source: each line's key and exact text, its sentence split,
@@ -566,18 +567,22 @@ Then:
 
 The key is sent only to Cartesia and is never written to the manifest, a clip or the output.
 
-Some lines carry a network name, which can't be recorded whole. The script's `fallbacks` say what
-plays instead:
+Some lines name a network, which can't be recorded whole. With no internet Grace says the design's
+offline line instead, while the screen still shows the name (`offlineSay` in the prototype, `fallbacks`
+in the script):
 
-| Line | What plays offline |
+| Line | Said offline |
 |---|---|
-| "Is it Smith family? Sunrise Community Center? Or Riverside Library?" | The design's generic nudge: "Take your time." "Which one is your Wi‑Fi?" |
-| "What's the password for {network}?" and "The password for {network}" | "What's the password?" |
-| "That password didn't work for {network}. …" | "That password didn't work." and the rest of the line |
-| "I couldn't reach {network}." and "I still can't reach {network}." | Only the sentences after the name: the design has no wording without it yet |
+| "Is it Smith family? Sunrise Community Center? Or Riverside Library?" | "Your Wi‑Fi networks are on the screen. Which one is yours?" |
+| "What's the password for {network}?" and "The password for {network}" | "What's the Wi‑Fi password?" |
+| "That password didn't work for {network}. …" | "That password didn't work. It's often on a sticker on your internet box. Shall we try again?" |
+| "I couldn't reach {network}. …" | "I couldn't reach that network. It may be too far from the tablet. Shall we try another network?" |
+| "I still can't reach {network}. …" | "I still can't reach it. Moving the tablet closer to your internet box can help." |
 | "I have capital S, M, …" and a phone number read back | "I have" and one clip per character |
 
-Lines after a skipped Wi‑Fi step (email, name, working together, first try, Home) are not recorded yet.
+Lines with her own words have no offline copy yet and are not recorded (`awaitingCopy`): her name read
+back, "Nice to meet you, {name}.", "Your email and calendar are here. Nice to meet you, {name}.", "This is
+your Home, {name}. …", and the event she asked to add, read back.
 
 ### Why the host is as it is
 

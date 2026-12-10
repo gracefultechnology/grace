@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-type Group = "beforeWifi" | "wifi" | "anyTime" | "account" | "characters";
+type Group = "beforeWifi" | "wifi" | "anyTime" | "account" | "afterWifiSkip" | "characters";
 type Kind = "literal" | "split" | "composed" | "spelled";
 type Line = { key: string; text: string; kind?: Kind };
 type Clip = { id: string; file: string; text: string; sha256: string; durationMs: number; heard: string; match: boolean; check: "transcript" | "listen" };
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "8467976fe69ef5b14c10ed84e0fd092c956ceb615d4b3dc625d0b1644678cf09" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "37669ab5b17b3a45f26d9540eb4d699dbfb7e85d49ba3ff99fb5c15558badde0" };
 const options = parseArgs({ options: { force: { type: "boolean", default: false }, prototype: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -43,16 +43,23 @@ const lessons = (): Line[] => {
 
 const symbolNames: Record<string, string> = { " ": "space", ".": "dot", ",": "comma", "!": "exclamation mark", "?": "question mark", "@": "at", "-": "dash", "_": "underscore", "#": "hash", "*": "star", "&": "and", $: "dollar", "%": "percent", "/": "slash", "+": "plus", "=": "equals", "'": "apostrophe" };
 
-const fallbacks: { prototype: string; key: string; offline: string[]; status: string }[] = [
-  { prototype: "Is it Smith family? Sunrise Community Center? Or Riverside Library?", key: "wifi.again", offline: ["Take your time.", "Which one is your Wi‑Fi?"], status: "the design's generic nudge; needs the designer's yes" },
-  { prototype: "What’s the password for {network}?", key: "password.back", offline: ["What’s the password?"], status: "needs the designer's yes" },
-  { prototype: "The password for {network}", key: "password.show", offline: ["What’s the password?"], status: "needs the designer's yes" },
-  { prototype: "That password didn’t work for {network}. It’s often on a sticker on your internet box. Shall we try again?", key: "wifiWrong.say", offline: ["That password didn’t work.", "It’s often on a sticker on your internet box.", "Shall we try again?"], status: "drops the name; needs the designer's yes" },
-  { prototype: "I couldn’t reach {network}. It may be too far from the tablet. Shall we try another network?", key: "wifiFar.say", offline: ["It may be too far from the tablet.", "Shall we try another network?"], status: "no wording without the name yet" },
-  { prototype: "I couldn’t reach {network}", key: "wifiFar.show", offline: [], status: "no wording without the name yet" },
-  { prototype: "I still can’t reach {network}. Moving the tablet closer to your internet box can help.", key: "wifiFar.reply.stillFar", offline: ["Moving the tablet closer to your internet box can help."], status: "no wording without the name yet" },
-  { prototype: "I have {each character, with capital before a capital}.", key: "passwordCheck.aloud", offline: ["I have"], status: "then one characters clip each" },
-  { prototype: "{the phone number, a digit at a time, grouped 3, 3, 4}.", key: "phoneCheck.aloud", offline: [], status: "one characters clip per digit" },
+const fallbacks: { key: string; prototype: string; offline: string }[] = [
+  { key: "wifi.again", prototype: "Is it Smith family? Sunrise Community Center? Or Riverside Library?", offline: "wifi.again.offline" },
+  { key: "password.back", prototype: "What’s the password for {network}?", offline: "password.offline" },
+  { key: "password.show", prototype: "The password for {network}", offline: "password.offline" },
+  { key: "wifiWrong.say", prototype: "That password didn’t work for {network}. It’s often on a sticker on your internet box. Shall we try again?", offline: "wifiWrong.say.offline" },
+  { key: "wifiFar.say", prototype: "I couldn’t reach {network}. It may be too far from the tablet. Shall we try another network?", offline: "wifiFar.say.offline" },
+  { key: "wifiFar.show", prototype: "I couldn’t reach {network}", offline: "wifiFar.show.offline" },
+  { key: "wifiFar.reply.stillFar", prototype: "I still can’t reach {network}. Moving the tablet closer to your internet box can help.", offline: "wifiFar.reply.stillFar.offline" },
+  { key: "passwordCheck.aloud", prototype: "I have {each character, with capital before a capital}.", offline: "passwordCheck.aloud.lead" },
+];
+
+const awaitingCopy = [
+  { key: "nameCheck.aloud", prototype: "{her name}." },
+  { key: "nameCheck.reply.yes", prototype: "Nice to meet you, {first name}." },
+  { key: "signedIn.withName", prototype: "Your email and calendar are here. Nice to meet you, {first name}." },
+  { key: "done.say.withName", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace.{ What we skipped is waiting in Settings.}" },
+  { key: "firstAddCheck.aloud", prototype: "{what she asked to add}." },
 ];
 
 const groups: Record<Group, Line[]> = {
@@ -99,13 +106,16 @@ const groups: Record<Group, Line[]> = {
     { key: "passwordCheck.say", text: "Is that right?" },
     { key: "passwordCheck.show", text: "Is this right?" },
     { key: "wifiWrong.back", text: "That password didn’t work. Shall we try again?" },
-    { key: "wifiWrong.say.tail", kind: "split", text: "It’s often on a sticker on your internet box. Shall we try again?" },
+    { key: "wifiWrong.say.offline", text: "That password didn’t work. It’s often on a sticker on your internet box. Shall we try again?" },
     { key: "wifiWrong.show", text: "That password didn’t work" },
     { key: "wifiWrong.reply.tryAgain", text: "Go ahead. Say delete to take a letter off, or done when it’s right." },
     { key: "wifi.reply.chooseAnother", text: "All right. Which one is your Wi‑Fi?" },
-    { key: "wifiFar.say.tail", kind: "split", text: "It may be too far from the tablet. Shall we try another network?" },
+    { key: "wifiFar.say.offline", text: "I couldn’t reach that network. It may be too far from the tablet. Shall we try another network?" },
+    { key: "wifiFar.show.offline", text: "I couldn’t reach that network." },
     { key: "wifiFar.back", text: "Shall we try another network?" },
-    { key: "wifiFar.reply.stillFar.tail", kind: "split", text: "Moving the tablet closer to your internet box can help." },
+    { key: "wifiFar.reply.stillFar.offline", text: "I still can’t reach it. Moving the tablet closer to your internet box can help." },
+    { key: "wifi.again.offline", text: "Your Wi‑Fi networks are on the screen. Which one is yours?" },
+    { key: "password.offline", text: "What’s the Wi‑Fi password?" },
     { key: "wifi.reply.connected", text: "You’re connected!" },
     { key: "wifi.skip.after", text: "We’ll get you online later." },
   ],
@@ -137,6 +147,66 @@ const groups: Record<Group, Line[]> = {
     { key: "code.reply.resent", text: "I’ve sent it again. It can take a minute." },
     ...[1, 2, 3, 4, 5].map((n): Line => ({ key: `code.reply.soFar${n}`, kind: "composed", text: `I have ${n} so far. The code has 6 numbers.` })),
     { key: "account.skip.after", text: "We can make your account later." },
+  ],
+  afterWifiSkip: [
+    { key: "email.intro", text: "Next, your email and calendar." },
+    { key: "email.say", text: "Do you use Google or Apple for them? I can bring both in, so I can read your email to you and keep track of your appointments." },
+    { key: "email.show", text: "Do you use Google or Apple?" },
+    { key: "email.reply.somethingElse", text: "That’s all right. Someone can help you add that later." },
+    { key: "email.reply.notNow", text: "That’s fine. You can add it any time in Settings." },
+    { key: "email.skip.after", text: "You can add your email and calendar any time in Settings." },
+    ...(["Google", "Apple"] as const).flatMap((provider): Line[] => [
+      { key: `emailPhone.say.${provider}`, kind: "composed", text: `I’ve opened the ${provider} sign-in. I’ll show you where to tap. First, type your email address in the box.` },
+      { key: `signForgot.say.${provider}`, kind: "composed", text: `That’s all right. ${provider} can help you make a new one. Tap Forgot password.` },
+      { key: `signCode.say.${provider}`, kind: "composed", text: `${provider} sent a text to your phone. Type the six numbers from it, then tap Next.` },
+    ]),
+    { key: "emailPhone.show", text: "Type your email, then tap Next" },
+    { key: "emailPhone.back", text: "Type your email, then tap Next." },
+    { key: "emailPhone.help", text: "Tap the box, type your email address, then tap Next." },
+    { key: "emailPhone.again", text: "Take your time. Type your email, then tap Next." },
+    { key: "emailPhone.reply.noEmail", text: "That’s all right. Someone can help you find it later." },
+    { key: "sign.reply.later", text: "All right. We can do this later, or someone can help you." },
+    { key: "signPassword.say", text: "Now your password. Type it in the box, then tap Next." },
+    { key: "signPassword.show", text: "Type your password, then tap Next" },
+    { key: "signPassword.help", text: "Tap the box and type your password. When it’s in, tap Next." },
+    { key: "signPassword.again", text: "Take your time. Type your password, then tap Next." },
+    { key: "signWrong.say", text: "That password didn’t work. Try typing it again, or tell me if you’ve forgotten it." },
+    { key: "signWrong.show", text: "That password didn’t work" },
+    { key: "signForgot.show", text: "Tap “Forgot password?”" },
+    { key: "signCode.show", text: "Type the code from the text, then tap Next" },
+    { key: "signCode.reply.noText", text: "It can take a minute. If nothing comes, tap Resend." },
+    { key: "signNew.say", text: "Now make a new password. Type it in the box, then tap Save." },
+    { key: "signNew.show", text: "Type a new password, then tap Save" },
+    { key: "signedIn.say", text: "Your email and calendar are here." },
+    { key: "signNew.reply.saved", kind: "split", text: "Your new password is saved." },
+    { key: "sign.reply.closed", text: "All right. You can sign in later." },
+    { key: "name.intro", text: "Now, a little about you." },
+    { key: "name.say", text: "What should I call you?" },
+    { key: "name.again", text: "What’s your name?" },
+    { key: "nameCheck.say", text: "Did I get that right?" },
+    { key: "nameSpell.say", text: "Sorry. Could you spell it for me? One letter at a time. Say done at the end." },
+    { key: "nameSpell.show", text: "Spell your name, one letter at a time" },
+    { key: "together.intro", text: "Next, how to ask me for help, any time." },
+    { key: "together.say", text: "Just say, Hey Grace. Try it now." },
+    { key: "together.show", text: "Say “Hey Grace”" },
+    { key: "together.again", text: "Say, Hey Grace." },
+    { key: "together.reply.heard", text: "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes." },
+    { key: "together.skip.after", text: "I’ll always ask before I do anything, and nothing happens unless you say yes." },
+    { key: "firstTry.intro", text: "Let’s practice a task together." },
+    { key: "firstTry.say", text: "Ask me, what’s on my calendar today?" },
+    { key: "firstTry.show", text: "Ask me “What’s on my calendar today?”" },
+    { key: "firstTry.again", text: "Try saying, what’s on my calendar today?" },
+    { key: "firstAnswer.say", text: "Nothing is planned today. Shall we add something?" },
+    { key: "firstAnswer.show", text: "Nothing planned today" },
+    { key: "firstAnswer.back", text: "Shall we add something to your calendar?" },
+    { key: "firstAdd.say", text: "What should I add? You could say, doctor on Tuesday at ten." },
+    { key: "firstAdd.show", text: "What should I add?" },
+    { key: "firstAddCheck.say", text: "Shall I add that?" },
+    { key: "firstAddCheck.show", text: "Shall I add this?" },
+    { key: "firstAddCheck.reply.yes", text: "Done. It’s on your calendar." },
+    { key: "done.say", kind: "composed", text: "This is your Home. Whenever you want me, just say Hey Grace." },
+    { key: "done.say.skipped", kind: "composed", text: "This is your Home. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings." },
+    { key: "done.show", text: "Welcome to your Home" },
   ],
   characters: [
     { key: "char.capital", text: "capital" },
@@ -201,9 +271,9 @@ const lineEntries = Object.fromEntries(
   }),
 );
 
-const unrecorded = fallbacks.flatMap((fallback) => fallback.offline).filter((text) => !byText.has(text));
+const unrecorded = fallbacks.filter((fallback) => !(fallback.offline in lineEntries));
 if (unrecorded.length) {
-  process.stderr.write(`A fallback names a sentence that is not recorded: ${unrecorded.join(" | ")}\n`);
+  process.stderr.write(`A fallback names a line that is not recorded: ${unrecorded.map((fallback) => fallback.offline).join(", ")}\n`);
   process.exit(1);
 }
 
@@ -295,7 +365,7 @@ const linesOut = Object.fromEntries(
 );
 writeFileSync(
   manifestPath,
-  `${JSON.stringify({ version: 1, voice, format: "Ogg Opus, mono, 48 kHz, 32 kbit/s", sentenceGapMs: 650, copiedFrom, fallbacks, lines: linesOut, clips: ordered }, null, 2)}\n`,
+  `${JSON.stringify({ version: 1, voice, format: "Ogg Opus, mono, 48 kHz, 32 kbit/s", sentenceGapMs: 650, copiedFrom, fallbacks, awaitingCopy, lines: linesOut, clips: ordered }, null, 2)}\n`,
 );
 
 const all = Object.values(ordered);
