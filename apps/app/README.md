@@ -531,21 +531,29 @@ Guide, 16 kHz, no speed or emotion, as the cloud's realtime speech). That covers
 comfortable, Wi‑Fi, the Grace account up to sign-in, the replies she can give at any time, and single
 characters for reading back.
 
-`scripts/onboarding-voice.ts` holds the lines. They are copied word for word from the design prototype,
-`packages/ui/src/flows/VoiceOnboarding.tsx`, and the script stops if one has drifted while that file is
-on the branch. It writes `public/onboarding-voice/`:
+`scripts/onboarding-voice.ts` is the whole source: each line's key and exact text, its sentence split,
+and the fallbacks for lines with a network name. A run needs nothing but this branch. The lines are
+copied word for word from the design prototype, whose sha256 they record (`copiedFrom`). Where that file
+exists locally, `--prototype <path>` checks every line against it and reports if it has changed since.
+The script writes `public/onboarding-voice/`:
 
 - `clips/<sentence>.ogg`: one Ogg Opus clip per distinct sentence, as Grace speaks a sentence at a time,
   650 ms apart.
 - `manifest.json`:
+  - `copiedFrom` and `fallbacks`, as in the script.
   - `lines[key]`: `text`, its `sha256`, and the `clips` and `files` that say it, in order.
   - `clips[id]`: `text`, `sha256`, `durationMs`, and `heard`, the clip transcribed back, with `match`.
 
 A changed text no longer matches its `sha256`, so its clip is stale. The tablet sets pace and volume as
 it does online, so one set of clips covers every pace. Unchanged clips are kept; `--force` records all again.
 
-Only the owner of Grace's Cartesia account records. On your own machine, with Node 26, `ffmpeg` (with
-libopus) and `ffprobe`:
+Only the owner of Grace's Cartesia account records, on their own machine. It needs:
+
+- Node 26 and pnpm 10, as for the rest of the repository.
+- `ffmpeg` with Opus, and `ffprobe` (macOS: `brew install ffmpeg`; Debian or Ubuntu:
+  `sudo apt install ffmpeg`). The script checks for both before it does anything else.
+
+Then:
 
 1. `git fetch origin && git switch grace/onboarding-voice && pnpm install`
 2. `read -rs CARTESIA_API_KEY && export CARTESIA_API_KEY`, then paste the key and press Return. It is
@@ -558,7 +566,8 @@ libopus) and `ffprobe`:
 
 The key is sent only to Cartesia and is never written to the manifest, a clip or the output.
 
-Some lines carry a network name, which can't be recorded whole.
+Some lines carry a network name, which can't be recorded whole. The script's `fallbacks` say what
+plays instead:
 
 | Line | What plays offline |
 |---|---|

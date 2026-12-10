@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { parseArgs } from "node:util";
 
 type Group = "beforeWifi" | "wifi" | "anyTime" | "account" | "characters";
 type Kind = "literal" | "split" | "composed" | "spelled";
@@ -11,7 +12,8 @@ type Clip = { id: string; file: string; text: string; sha256: string; durationMs
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const prototype = path.resolve(appRoot, "../../packages/ui/src/flows/VoiceOnboarding.tsx");
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "8467976fe69ef5b14c10ed84e0fd092c956ceb615d4b3dc625d0b1644678cf09" };
+const options = parseArgs({ options: { force: { type: "boolean", default: false }, prototype: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
   name: "Julia – Gentle Guide",
@@ -40,6 +42,18 @@ const lessons = (): Line[] => {
 };
 
 const symbolNames: Record<string, string> = { " ": "space", ".": "dot", ",": "comma", "!": "exclamation mark", "?": "question mark", "@": "at", "-": "dash", "_": "underscore", "#": "hash", "*": "star", "&": "and", $: "dollar", "%": "percent", "/": "slash", "+": "plus", "=": "equals", "'": "apostrophe" };
+
+const fallbacks: { prototype: string; key: string; offline: string[]; status: string }[] = [
+  { prototype: "Is it Smith family? Sunrise Community Center? Or Riverside Library?", key: "wifi.again", offline: ["Take your time.", "Which one is your Wi‑Fi?"], status: "the design's generic nudge; needs the designer's yes" },
+  { prototype: "What’s the password for {network}?", key: "password.back", offline: ["What’s the password?"], status: "needs the designer's yes" },
+  { prototype: "The password for {network}", key: "password.show", offline: ["What’s the password?"], status: "needs the designer's yes" },
+  { prototype: "That password didn’t work for {network}. It’s often on a sticker on your internet box. Shall we try again?", key: "wifiWrong.say", offline: ["That password didn’t work.", "It’s often on a sticker on your internet box.", "Shall we try again?"], status: "drops the name; needs the designer's yes" },
+  { prototype: "I couldn’t reach {network}. It may be too far from the tablet. Shall we try another network?", key: "wifiFar.say", offline: ["It may be too far from the tablet.", "Shall we try another network?"], status: "no wording without the name yet" },
+  { prototype: "I couldn’t reach {network}", key: "wifiFar.show", offline: [], status: "no wording without the name yet" },
+  { prototype: "I still can’t reach {network}. Moving the tablet closer to your internet box can help.", key: "wifiFar.reply.stillFar", offline: ["Moving the tablet closer to your internet box can help."], status: "no wording without the name yet" },
+  { prototype: "I have {each character, with capital before a capital}.", key: "passwordCheck.aloud", offline: ["I have"], status: "then one characters clip each" },
+  { prototype: "{the phone number, a digit at a time, grouped 3, 3, 4}.", key: "phoneCheck.aloud", offline: [], status: "one characters clip per digit" },
+];
 
 const groups: Record<Group, Line[]> = {
   beforeWifi: [
@@ -137,6 +151,20 @@ const spoken = (text: string) => text.replace(/[’]/g, "'").replace(/“|”/g,
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const slug = (text: string) => spoken(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "clip";
 
+const missingTool = ["ffmpeg", "ffprobe"].find((tool) => {
+  try {
+    execFileSync(tool, ["-hide_banner", "-version"], { stdio: "ignore" });
+    return false;
+  } catch {
+    return true;
+  }
+});
+const encoders = missingTool ? "" : execFileSync("ffmpeg", ["-hide_banner", "-encoders"]).toString();
+if (missingTool || !encoders.includes("libopus")) {
+  process.stderr.write(`${missingTool ? `${missingTool} is not installed` : "ffmpeg has no libopus encoder"}. Install ffmpeg with Opus (macOS: brew install ffmpeg; Debian or Ubuntu: sudo apt install ffmpeg), then run again.\n`);
+  process.exit(3);
+}
+
 const key = process.env.CARTESIA_API_KEY?.trim();
 if (!key) {
   process.stderr.write("CARTESIA_API_KEY is not set in this shell. See apps/app/README.md, “Recording the offline onboarding voice”.\n");
@@ -145,14 +173,16 @@ if (!key) {
 const redact = (text: string) => text.split(key).join("[redacted]");
 const baseUrl = process.env.CARTESIA_BASE_URL ?? "https://api.cartesia.ai";
 
-if (existsSync(prototype)) {
-  const source = readFileSync(prototype, "utf8");
+if (options.prototype) {
+  const source = readFileSync(options.prototype, "utf8");
+  if (sha(source) !== copiedFrom.sha256) process.stdout.write(`The prototype has changed since these lines were copied (sha256 ${sha(source)}, copied from ${copiedFrom.sha256}).\n`);
   const drifted = lines.filter((line) => (line.kind === "literal" || line.kind === "split") && !source.includes(line.text));
   if (drifted.length) {
-    process.stderr.write(`These lines no longer appear word for word in ${path.relative(appRoot, prototype)}:\n${drifted.map((line) => `  ${line.key}: ${line.text}`).join("\n")}\n`);
+    process.stderr.write(`These lines no longer appear word for word in the prototype:\n${drifted.map((line) => `  ${line.key}: ${line.text}`).join("\n")}\n`);
     process.exit(1);
   }
-} else process.stdout.write(`The prototype is not on this branch (${path.relative(appRoot, prototype)}): wording check skipped.\n`);
+  process.stdout.write("Every line appears word for word in the prototype.\n");
+}
 
 const clips = new Map<string, { id: string; text: string; spelled: boolean }>();
 const byText = new Map<string, string>();
@@ -171,9 +201,14 @@ const lineEntries = Object.fromEntries(
   }),
 );
 
+const unrecorded = fallbacks.flatMap((fallback) => fallback.offline).filter((text) => !byText.has(text));
+if (unrecorded.length) {
+  process.stderr.write(`A fallback names a sentence that is not recorded: ${unrecorded.join(" | ")}\n`);
+  process.exit(1);
+}
+
 const manifestPath = path.join(out, "manifest.json");
 const previous: Record<string, Clip> = existsSync(manifestPath) ? (JSON.parse(readFileSync(manifestPath, "utf8")) as { clips: Record<string, Clip> }).clips : {};
-const force = process.argv.includes("--force");
 mkdirSync(path.join(out, "clips"), { recursive: true });
 const work = mkdtempSync(path.join(tmpdir(), "grace-voice-"));
 
@@ -219,7 +254,7 @@ const record = async (clip: { id: string; text: string; spelled: boolean }): Pro
   const target = path.join(out, file);
   const hash = sha(clip.text);
   const kept = previous[clip.id];
-  if (!force && kept?.sha256 === hash && existsSync(target)) return kept;
+  if (!options.force && kept?.sha256 === hash && existsSync(target)) return kept;
   const wav = path.join(work, `${clip.id}.wav`);
   writeFileSync(wav, await synthesize(clip.text));
   execFileSync("ffmpeg", ["-v", "error", "-y", "-i", wav, "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", target]);
@@ -253,7 +288,7 @@ const linesOut = Object.fromEntries(
 );
 writeFileSync(
   manifestPath,
-  `${JSON.stringify({ version: 1, voice, format: "Ogg Opus, mono, 48 kHz, 32 kbit/s", sentenceGapMs: 650, prototype: existsSync(prototype) ? sha(readFileSync(prototype, "utf8")) : null, lines: linesOut, clips: ordered }, null, 2)}\n`,
+  `${JSON.stringify({ version: 1, voice, format: "Ogg Opus, mono, 48 kHz, 32 kbit/s", sentenceGapMs: 650, copiedFrom, fallbacks, lines: linesOut, clips: ordered }, null, 2)}\n`,
 );
 
 const all = Object.values(ordered);
