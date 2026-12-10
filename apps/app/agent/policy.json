@@ -2,6 +2,7 @@
   "model": "qwen-3.8-27b",
   "plugins": {
     "load": {},
+    "product": "@repo/app/agent-plugin",
     "refuse": {
       "@elizaos/plugin-agent-orchestrator": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-anthropic": "The model is reached only through her Eliza Cloud account.",
@@ -95,6 +96,10 @@
           "proposeFromMessage",
           "proposeChange",
           "proposeDeletion",
+          "deleteAppointment",
+          "confirmAppointment",
+          "cancelAppointment",
+          "dismissReminder",
           "confirmProposal",
           "cancelProposal"
         ],
@@ -106,6 +111,7 @@
           "openMessage",
           "showInbox",
           "chooseFolder",
+          "draftMessage",
           "newEmail",
           "addressEmail",
           "draftReply",
@@ -131,10 +137,21 @@
           "walkthroughStep",
           "fill",
           "dismissBlocker",
+          "stageCommitment",
           "approveCommitment",
           "declineCommitment"
         ],
         "becomes": "spec/app/workspace.md begin, observe, prepare, dispatch, verify and commitment transitions through spec/app/execution.md, spec/app/prep.md, spec/app/taskKinds.md (BillPay, AppointmentBooking, WebWalkthrough), spec/app/taskBridge.md, spec/app/actuation.md and spec/app/commitment.md"
+      },
+      "GRACE_READ_PLAN": {
+        "returns": [
+          "proposeReadPlan",
+          "ReachNamedPage",
+          "SortPublicListing",
+          "SearchPublicSite",
+          "ReadLatestRecord"
+        ],
+        "becomes": "spec/app/workspace.md offerReadReview and guided read-only checks across Email, Calendar, and Browser"
       },
       "GRACE_REMOTE_HELP": {
         "returns": [
@@ -148,6 +165,19 @@
           "morningCheckIn"
         ],
         "becomes": "spec/platform/wellnessAndEnrichment.md and spec/platform/nonSamdGuardrails.md Non-SaMD morning check-ins kept on the tablet"
+      },
+      "GRACE_CARE": {
+        "returns": [
+          "playMusic",
+          "pauseMusic",
+          "placeCall",
+          "callFamily",
+          "reportHomeHazard",
+          "askSusanForHelp",
+          "askFamilyForHelp",
+          "addReminder"
+        ],
+        "becomes": "spec/app/workspace.md replyControls care actions (music, reminders, and tap-only family call and hazard controls)"
       }
     },
     "upstream": {
@@ -157,7 +187,10 @@
         "NONE": "Ends a turn that needs no action. It changes nothing."
       },
       "plannerTools": {
-        "DISCOVER_ACTIONS": "The planner's own tool, built on each turn and never registered, so it can be neither allowed nor refused; it lists and loads only the actions allowed here, and does nothing itself."
+        "DISCOVER_ACTIONS": "The planner's own tool, built on each turn and never registered, so it can be neither allowed nor refused; it lists and loads only the actions allowed here, and does nothing itself.",
+        "tool_search": "Path E deferred tool and app-guide search meta-tool, built by the planner to retrieve Grace's procedure sections and deferred tool metadata without executing side effects.",
+        "run_action": "Path E deferred action executor meta-tool, enforcing the launch allowlist and caller role checks.",
+        "get_live_context": "Path E on-demand live context reader meta-tool, enforcing role and owner-exclusive boundaries."
       },
       "refuse": {
         "ASSERT_MEETING_MOCK_LEDGER": "Registered only by @elizaos/plugin-meetings, which this file refuses.",

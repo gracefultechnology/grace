@@ -24,7 +24,8 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useDraft, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useDraft, useHeard, useKeyboardHeight, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
 
@@ -140,10 +141,11 @@ function spokenSplit(text: string, fraction: number) {
   return { said: text.slice(0, cut), rest: text.slice(cut).trim() };
 }
 
-const Transcript = memo(function Transcript({ messages, speaking, thinking, inserted }: {
+const Transcript = memo(function Transcript({ messages, speaking, thinking, streaming, inserted }: {
   messages: Workspace["assistant"]["conversation"]["messages"];
   speaking: number | undefined;
   thinking: boolean;
+  streaming?: StreamingReply;
   inserted?: { readonly afterIndex: number; readonly node: ReactNode };
 }) {
   return (
@@ -165,7 +167,9 @@ const Transcript = memo(function Transcript({ messages, speaking, thinking, inse
           </Fragment>
         );
       })}
-      {thinking && <GraceBubble activity="thinking" activityLabel="Grace is thinking" />}
+      {thinking && (streaming?.text
+        ? <GraceBubble activity="working" activityLabel={streaming.activity || "Grace is answering"}>{streaming.text}</GraceBubble>
+        : <GraceBubble activity="thinking" activityLabel={streaming?.activity || "Grace is thinking"} />)}
     </>
   );
 });
@@ -626,6 +630,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const keyboard = useKeyboardHeight();
   const heard = useHeard();
   const spoken = useSpoken();
+  const streaming = useStreaming();
   const connectWifi = useCallback(() => {
     if (enabled(current(), closeGrace, "Person")) void send(closeGrace);
     const step = networkStepEvent(current().device.connectivity);
@@ -800,6 +805,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           <Transcript messages={conversation.messages}
             speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
             thinking={conversation.turn === "Thinking"}
+            streaming={conversation.turn === "Thinking" && streaming?.token === conversation.generation ? streaming : undefined}
             inserted={resolvedInserted} />
           {offered && offeredControls.length > 0 && (
             <AnswerChips>{offeredControls.map(({ label, index }) =>

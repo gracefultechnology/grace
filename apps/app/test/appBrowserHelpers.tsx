@@ -128,6 +128,8 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
   const listeners = new Map<string, (input: unknown) => void>();
   const requests: Parameters<EmbeddedAgent["requestStream"]>[0][] = [];
   const stopped: string[] = [];
+  const warmed: string[] = [];
+  const heardReports: { path: string; body: unknown }[] = [];
   const created: { id: string; roomId: string }[] = [];
   const refused: string[] = [];
   const rooms = new Map<string, Said[]>();
@@ -135,6 +137,14 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
   const agent: EmbeddedAgent = {
     getStatus: () => Promise.resolve({ state: "running" }),
     request: ({ path, body }) => {
+      if (path === "/api/turns/warm") {
+        warmed.push(path);
+        return Promise.resolve({ status: 202, data: { started: true } });
+      }
+      if (path.endsWith("/heard")) {
+        heardReports.push({ path, body });
+        return Promise.resolve({ status: 200, data: { ok: true } });
+      }
       if (path.startsWith("/api/turns/")) {
         stopped.push(path);
         return Promise.resolve({ status: 200, data: {} });
@@ -156,7 +166,7 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
         const history = rooms.get(room.id) ?? [];
         void model(history.slice(-23), said.value.text).then((fullText) => {
           history.push({ role: "user", content: said.value.text }, { role: "assistant", content: fullText });
-          listeners.get("streamData")?.({ id: input.id, data: JSON.stringify({ type: "done", fullText }) });
+          listeners.get("streamData")?.({ id: input.id, data: JSON.stringify({ type: "done", fullText, messageId: `msg-${requests.length}` }) });
           end(input.id, 200);
         }, () => end(input.id, 502));
       }
@@ -165,13 +175,13 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
     abort: () => Promise.resolve({ aborted: true }),
     addListener: fixtureListener(listeners),
   };
-  const answer = (index: number, reply: object) => act(() => {
+  const answer = (index: number, reply: object, messageId?: string) => act(() => {
     const { id } = requests[index];
-    listeners.get("streamData")?.({ id, data: JSON.stringify({ type: "done", fullText: JSON.stringify(reply) }) });
+    listeners.get("streamData")?.({ id, data: JSON.stringify({ type: "done", fullText: JSON.stringify(reply), ...(messageId === undefined ? {} : { messageId }) }) });
     end(id, 200);
     return Promise.resolve();
   });
-  return { agent, requests, answer, listeners, stopped, created, refused };
+  return { agent, requests, answer, listeners, stopped, warmed, heardReports, created, refused };
 };
 
 export const askForPasswords = async () => {

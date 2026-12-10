@@ -43,6 +43,7 @@ import { Keyboard } from "./app.vibe";
 import { BrowserGuide, type BrowserGuidance } from "./browserGuide.vibe";
 import { CalendarNews, dayOf, horizon, laterCommand, longDate, midnight, type Opening, openingPlan, relative, settled, timeLabel } from "./calendar.vibe";
 import { Conversation, type PersonTurn } from "./conversation.vibe";
+import type { StreamingReply } from "./streamText.ts";
 import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
@@ -272,6 +273,7 @@ const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => car
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
+const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
 const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
@@ -295,6 +297,7 @@ const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
+const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
 const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
@@ -327,6 +330,10 @@ function heardStoreFor(runtime: Runtime) {
 
 function spokenStoreFor(runtime: Runtime) {
   return createReadStreamStore(spokenStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.spoken))), spokenChanges);
+}
+
+function streamingStoreFor(runtime: Runtime) {
+  return createReadStreamStore(streamingStores, runtime, () => runtime.runSync(Effect.flatMap(Conversation, (conversation) => SubscriptionRef.get(conversation.streaming))), streamingChanges);
 }
 
 function savedDetailsStoreFor(runtime: Runtime) {
@@ -885,6 +892,11 @@ export function useHeard(): Heard {
 
 export function useSpoken(): Spoken {
   const store = spokenStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useStreaming(): StreamingReply {
+  const store = streamingStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

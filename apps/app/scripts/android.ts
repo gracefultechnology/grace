@@ -63,7 +63,7 @@ const GracePolicyAction = Schema.Struct({
 });
 const Policy = Schema.Struct({
   model: Schema.NonEmptyString,
-  plugins: Schema.Struct({ load: Reasons, refuse: Reasons }),
+  plugins: Schema.Struct({ load: Reasons, product: Schema.optional(Schema.NonEmptyString), refuse: Reasons }),
   actions: Schema.Struct({
     grace: Schema.Record(Schema.String, GracePolicyAction),
     upstream: Schema.Struct({ allow: Reasons, refuse: Reasons, plannerTools: Reasons, refusedSubactionsOf: Schema.Array(Schema.String) }),
@@ -71,8 +71,11 @@ const Policy = Schema.Struct({
 });
 const policy = Schema.decodeUnknownSync(Policy)(readJson(path.join(app, "agent/policy.json")));
 const pluginLoad = Object.keys(policy.plugins.load);
+const productPlugin = policy.plugins.product;
 if (pluginLoad.some((name) => Object.hasOwn(policy.plugins.refuse, name)))
   throw new Error("Grace's device policy cannot load a plugin it refuses");
+if (productPlugin !== undefined && (pluginLoad.includes(productPlugin) || Object.hasOwn(policy.plugins.refuse, productPlugin)))
+  throw new Error("Grace's device policy cannot list its product plugin in load or refuse");
 if (Object.keys(policy.actions.grace).some((name) => Object.hasOwn(policy.actions.upstream.refuse, name)))
   throw new Error("Grace's device policy cannot allow a Grace action it refuses");
 const Abi = Schema.Literals(["arm64-v8a", "x86_64"]);
@@ -396,12 +399,13 @@ function bundleAgent(commit: string, bundle: string) {
   execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/core-node", "run", "build"], { stdio: "inherit" });
   execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/agent-host", "exec", "vibelang", "-p", "tsconfig.device.json"], { stdio: "inherit" });
   const build = path.join(upstream, "packages/agent-host/dist/src/bundle/build.js");
+  const sourceRoot = path.resolve(app, "../..");
   execFileSync(process.execPath, ["--input-type=module", "--eval", [
     'import { pathToFileURL } from "node:url";',
-    'const [file, outDir, sourceCommit, plugins] = process.argv.slice(1);',
+    'const [file, outDir, sourceCommit, sourceRoot, plugins, product, entry] = process.argv.slice(1);',
     'const { buildAgentBundle } = await import(pathToFileURL(file).href);',
-    'await buildAgentBundle({ outDir, sourceCommit, plugins: JSON.parse(plugins) });',
-  ].join("\n"), build, bundle, commit, JSON.stringify(pluginLoad)], { cwd: upstream, stdio: "inherit" });
+    'await buildAgentBundle({ outDir, sourceCommit, sourceRoot, plugins: JSON.parse(plugins), ...(product ? { productPlugin: product, entry } : {}) });',
+  ].join("\n"), build, bundle, commit, sourceRoot, JSON.stringify(pluginLoad), productPlugin ?? "", "apps/app/agent/entry.vibe"], { cwd: upstream, stdio: "inherit" });
 }
 
 function agentRuntime(abi: Abi) {
@@ -443,7 +447,7 @@ function writeAgentData(directory: string, agentOrigin: string) {
   writeJson(path.join(directory, "policy.json"), {
     schema: 1,
     actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse, grace: policy.actions.grace },
-    plugins: { load: pluginLoad },
+    plugins: { load: pluginLoad, ...(productPlugin === undefined ? {} : { product: productPlugin }) },
   });
 }
 

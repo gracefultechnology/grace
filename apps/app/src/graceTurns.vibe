@@ -16,8 +16,9 @@ import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
 import { ReplyControls } from "./replyControls.vibe"
-import { Reply } from "./reply.schema.ts"
+import { Reply, unreadable } from "./reply.schema.ts"
 import { opensWebsite, resolveWorkspaceOpeningActions } from "./openOffer.ts"
+import { extractStreamingReplyText, screenStreamingText } from "./streamText.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -26,18 +27,59 @@ const Creation = Schema.Struct({ status: Schema.Int, data: Schema.Struct({ conve
 schema Status { state: "unavailable" | "stopped" | "starting" | "running" | "failed" }
 schema StreamData { id: string; data: string }
 const StreamEnd = Schema.Struct({ id: Schema.String, status: Schema.optionalKey(Schema.Int), aborted: Schema.optionalKey(Schema.Boolean), error: Schema.optionalKey(Schema.String) })
+schema ShownStepFrame { name: string; label: string; status: string }
 const ResponseEvent = Schema.fromJsonString(Schema.Struct({
   type: Schema.String,
+  text: Schema.optionalKey(Schema.String),
   fullText: Schema.optionalKey(Schema.String),
+  provisional: Schema.optionalKey(Schema.Boolean),
+  activity: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String),
+  label: Schema.optionalKey(Schema.String),
+  steps: Schema.optionalKey(Schema.Array(ShownStepFrame)),
+  messageId: Schema.optionalKey(Schema.String),
+  failureKind: Schema.optionalKey(Schema.String),
+  cloudCode: Schema.optionalKey(Schema.String),
+  planAction: Schema.optionalKey(Schema.Literals(["sign-in", "funding", "retry"])),
+  retryAfterMs: Schema.optionalKey(Schema.Number),
+  cutOffEffect: Schema.optionalKey(Schema.Literal("applied")),
+  code: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
 }))
 type BridgeEvent = { kind: "data" | "end"; payload: unknown }
 type DecodedEvent = { kind: "data"; value: typeof StreamData.Type } | { kind: "end"; value: typeof StreamEnd.Type }
+type StreamUpdate = { readonly raw?: string; readonly activity?: string }
+type DoneReply = {
+  readonly fullText: string
+  readonly messageId?: string
+  readonly failureKind?: string
+  readonly cloudCode?: string
+  readonly planAction?: "sign-in" | "funding" | "retry"
+  readonly retryAfterMs?: number
+  readonly cutOffEffect?: "applied"
+}
+type StreamFold = { readonly raw: string; readonly activity?: string; readonly done?: DoneReply }
+type TrackedReply = { readonly conversationId: string; readonly messageId: string; readonly messageIndex: number; readonly text: string }
 
 error TurnUnavailable
 
 type HostWorkspaceEvent = SentBy<Event, typeof workspaceAdmits, "Host">
 
 const turnTimeout = "60 seconds"
+const warmThrottleMs = 60_000
+
+function statusActivityLabel(activity: string): string {
+  switch (activity) {
+    case "thinking": return "Grace is thinking"
+    case "streaming":
+    case "speaking": return "Grace is answering"
+    case "waking": return "Grace is getting ready"
+    case "evaluating": return "Grace is checking"
+    case "running_action":
+    case "running_tool": return "Grace is working on it"
+    default: return "Grace is working on it"
+  }
+}
 
 function sameContext(a: ReplyControlContext, b: ReplyControlContext) {
   return a.generation === b.generation && a.device === b.device && a.browser === b.browser && a.preferences === b.preferences
@@ -50,7 +92,12 @@ effect function createConversation(plugin: EmbeddedAgent) {
   return created.data.conversation
 }
 
-effect function finalReply(plugin: EmbeddedAgent, conversation: typeof Creation.Type.data.conversation, text: string) {
+effect function finalReply(
+  plugin: EmbeddedAgent,
+  conversation: typeof Creation.Type.data.conversation,
+  text: string,
+  onStream: (update: StreamUpdate) => void!!,
+) {
   const id = try Effect.try(() => webView.window.crypto.randomUUID())
   const input = Stream.callback<BridgeEvent, unknown>((queue) => effect {
     try acquireRelease(
@@ -79,25 +126,81 @@ effect function finalReply(plugin: EmbeddedAgent, conversation: typeof Creation.
     return Result.failVoid
   })
   const finished = Stream.takeUntil(relevant, (event) => event.kind === "end")
-  const collect = Stream.runFoldEffect(finished, () => "", effect (said, event) => {
+  const collect = Stream.runFoldEffect(finished, (): StreamFold => ({ raw: "" }), effect (acc, event) => {
     if (event.kind === "end") {
       if (event.value.aborted || event.value.error || event.value.status === undefined || event.value.status < 200 || event.value.status >= 300) throw new TurnUnavailable()
-      return said
+      return acc
     }
     const payload = Schema.decodeUnknownEffect(ResponseEvent)(event.value.data) catch () => undefined
-    if (payload?.type === "error") throw new TurnUnavailable()
-    if (payload?.type !== "done") return said
+    if (payload === undefined) return acc
+    if (payload.type === "error") throw new TurnUnavailable()
+    if (payload.type === "token") {
+      if (payload.provisional === true) return acc
+      const nextRaw = payload.fullText !== undefined ? payload.fullText : (payload.text !== undefined ? acc.raw + payload.text : acc.raw)
+      if (nextRaw !== acc.raw) try onStream({ raw: nextRaw, activity: acc.activity })
+      return { ...acc, raw: nextRaw }
+    }
+    if (payload.type === "acknowledgment") {
+      const cue = payload.text?.trim()
+      if (cue) {
+        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity: cue })
+        return { ...acc, activity: cue }
+      }
+      return acc
+    }
+    if (payload.type === "status") {
+      const activity = payload.activity ? statusActivityLabel(payload.activity) : undefined
+      if (activity) {
+        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity })
+        return { ...acc, activity }
+      }
+      return acc
+    }
+    if (payload.type === "tool") {
+      const label = payload.label?.trim()
+      if (label) {
+        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity: label })
+        return { ...acc, activity: label }
+      }
+      return acc
+    }
+    if (payload.type === "steps") {
+      const running = payload.steps?.find((step) => step.status === "running")?.label.trim()
+      if (running) {
+        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity: running })
+        return { ...acc, activity: running }
+      }
+      return acc
+    }
+    if (payload.type === "reply_ready") {
+      if (payload.fullText !== undefined && payload.fullText !== acc.raw) {
+        try onStream({ raw: payload.fullText, activity: acc.activity })
+        return { ...acc, raw: payload.fullText }
+      }
+      return acc
+    }
+    if (payload.type !== "done") return acc
     if (payload.fullText === undefined || payload.fullText.trim() === "" || payload.fullText.length > agentTextLimit) throw new TurnUnavailable()
-    return payload.fullText
+    const done: DoneReply = {
+      fullText: payload.fullText,
+      ...(payload.messageId === undefined ? {} : { messageId: payload.messageId }),
+      ...(payload.failureKind === undefined ? {} : { failureKind: payload.failureKind }),
+      ...(payload.cloudCode === undefined ? {} : { cloudCode: payload.cloudCode }),
+      ...(payload.planAction === undefined ? {} : { planAction: payload.planAction }),
+      ...(payload.retryAfterMs === undefined ? {} : { retryAfterMs: payload.retryAfterMs }),
+      ...(payload.cutOffEffect === undefined ? {} : { cutOffEffect: payload.cutOffEffect }),
+    }
+    return { ...acc, raw: payload.fullText, done }
   })
   const cancelTurn = () => Effect.ignore(timeout(runNativeCall(embeddedAgentRequestCall.instance, nativePlatformFor(embeddedAgentRequestCall.instance), () => tryPromise(() => plugin.request({ method: "POST", path: `/api/turns/${conversation.roomId}/abort` }))), "2 seconds"))
   const final = try timeout(onInterrupt(collect, cancelTurn), turnTimeout)
-  if (final === "") throw new TurnUnavailable()
-  return final
+  if (final.done === undefined) throw new TurnUnavailable()
+  return final.done
 }
 
 export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDiscard(effect {
   if (plugin === undefined) return
+  const embedded = plugin
   const workspace = try Workspaces
   const controls = try ReplyControls
   const turns = try Conversation
@@ -107,21 +210,41 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const managed = try ManagedReads
   const look = try looker()
   const opened = try Ref.make<{ conversation: typeof Creation.Type.data.conversation; messages: number } | undefined>(undefined)
+  const lastReply = try Ref.make<TrackedReply | undefined>(undefined)
+  const lastWarmed = try Ref.make(0)
+  const reportedInterruptions = try Ref.make(0)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup)
 
   effect function sendHostEvent(event: HostWorkspaceEvent) {
     workspace.send(event, sentBy("Host")) catch () => undefined
   }
 
+  effect function warmIfReady() {
+    const state = try workspace.get()
+    if (!state.device.reasoningAvailable || state.device.connectivity !== "Online" || privateSurfaceActive(state) || state.assistant.presentation === "Closed") return
+    const now = try Clock.currentTimeMillis
+    const previous = try Ref.get(lastWarmed)
+    if (previous !== 0 && now - previous < warmThrottleMs) return
+    try Ref.set(lastWarmed, now)
+    try fork.scoped Effect.ignore(timeout(
+      runNativeCall(embeddedAgentRequestCall.instance, nativePlatformFor(embeddedAgentRequestCall.instance), () => tryPromise(() => embedded.request({ method: "POST", path: "/api/turns/warm", body: {} }))),
+      "5 seconds",
+    ))
+  }
+
   effect function setReady(raw: unknown) {
     const status = Schema.decodeUnknownEffect(Status)(raw) catch () => undefined
     const ready = status?.state === "running"
-    if (!ready) try Ref.set(opened, undefined)
+    if (!ready) {
+      try Ref.set(opened, undefined)
+      try Ref.set(lastReply, undefined)
+    }
     const { device } = try workspace.get()
     if (device.reasoningAvailable !== ready) {
       const availability = { connection: device.connectivity, reasoning: ready, microphone: device.microphoneAllowed, observation: device.observationAllowed }
       try sendHostEvent({ type: "setAvailability", availability })
     }
+    if (ready) try warmIfReady()
   }
 
   const statuses = Stream.callback<unknown>((queue) => effect {
@@ -133,6 +256,39 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     Queue.offerUnsafe(queue, initial)
   })
   try fork.scoped Stream.runForEach(statuses, setReady)
+
+  const warmable = Stream.changes(Stream.map(workspace.changes, (state) =>
+    state.device.reasoningAvailable && state.device.connectivity === "Online" && !privateSurfaceActive(state) && state.assistant.presentation !== "Closed",
+  ))
+  try fork.scoped Stream.runForEach(warmable, effect (ready) => {
+    if (ready) try warmIfReady()
+  })
+
+  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
+    const entries = state.assistant.conversation.interrupted
+    const previous = try Ref.get(reportedInterruptions)
+    if (entries.length < previous) {
+      try Ref.set(reportedInterruptions, entries.length)
+      return
+    }
+    if (entries.length === previous) return
+    try Ref.set(reportedInterruptions, entries.length)
+    const tracked = try Ref.get(lastReply)
+    if (tracked === undefined) return
+    for (const entry of entries.slice(previous)) {
+      if (entry.message !== tracked.messageIndex) continue
+      const spokenText = entry.spoken > 0 ? tracked.text.slice(0, entry.spoken).trim() : ""
+      const body = spokenText === "" ? { nothingHeard: true } : { heardText: spokenText }
+      try fork.scoped Effect.ignore(timeout(
+        runNativeCall(embeddedAgentRequestCall.instance, nativePlatformFor(embeddedAgentRequestCall.instance), () => tryPromise(() => embedded.request({
+          method: "POST",
+          path: `/api/conversations/${tracked.conversationId}/messages/${tracked.messageId}/heard`,
+          body,
+        }))),
+        "5 seconds",
+      ))
+    }
+  })
 
   const thinking = Stream.changes(Stream.map(workspace.changes, (state) => {
     const conversation = state.assistant.conversation
@@ -163,20 +319,50 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     }
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try openingOffers.answer(words, token, source.origin, authority)) return
-    const shown = render(try look(), try Clock.currentTimeMillis, { notDone: [], unread: [] }, [], try managed.guidedSelection())
+    const notes = try turns.contextNotes()
+    const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection())
     const safeWords = words === undefined ? undefined : (try Effect.orDie(Effect.try(() => withhold({ text: words, passwords: [] }))))
     const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...earlier, safeWords].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
     const { text } = try Effect.orDie(Effect.try(() => turnText([tabletShows, healthBoundary, ...shown.text.split("\n")], prompt, agentTextLimit)))
     effect {
       const current = try Ref.get(opened)
       const conversation = current !== undefined && current.messages < messages.length ? current.conversation : (try timeout(createConversation(plugin), turnTimeout))
-      const raw = try finalReply(plugin, conversation, text.trim())
+      const done = try Effect.ensuring(
+        finalReply(embedded, conversation, text.trim(), effect (update) => {
+          const { activity, raw } = update
+          const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => screenStreamingText(activity))))
+          if (raw !== undefined) {
+            const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
+            if (extracted !== undefined) {
+              const safeText = try Effect.orDie(Effect.try(() => screenStreamingText(extracted)))
+              if (safeText === undefined) {
+                try turns.setStreaming(undefined)
+                return
+              }
+              try turns.setStreaming({ token, text: safeText, ...(safeActivity === undefined ? {} : { activity: safeActivity }) })
+              return
+            }
+          }
+          if (safeActivity !== undefined) {
+            try turns.setStreaming({ token, text: "", activity: safeActivity })
+          }
+        }),
+        turns.setStreaming(undefined),
+      )
+      const raw = done.fullText
       try Ref.set(opened, { conversation, messages: messages.length })
       const reply = try Schema.decodeUnknownEffect(Reply)(raw)
       if (try health.replacesReply(token, reply)) return
+      const unread = try Effect.orDie(Effect.try(() => unreadable(raw)))
       const safe = try Effect.orDie(Effect.try(() => withhold({ text: reply.text, passwords: [] })))
       const choicesSafe = try Effect.orDie(Effect.try(() => reply.answers.every((answer) => withhold({ text: answer, passwords: [] }) === answer)))
       const shouldSpeak = audible((try workspace.get()).preferences.session)
+      const replyMeta = {
+        ...(done.failureKind === undefined ? {} : { failureKind: done.failureKind }),
+        ...(done.cloudCode === undefined ? {} : { cloudCode: done.cloudCode }),
+        ...(done.planAction === undefined ? {} : { planAction: done.planAction }),
+        ...(done.cutOffEffect === undefined ? {} : { cutOffEffect: done.cutOffEffect }),
+      }
       try Effect.uninterruptible(effect {
         const before = try workspace.get()
         if (privateSurfaceActive(before) || before.assistant.conversation.generation !== token ||
@@ -203,14 +389,21 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
           const planReply = offered ? "Review the selected-item checks before starting." : "I can’t prepare that read plan on this tablet."
           const planned = workspace.send({ type: "interact", input: { tag: "Respond", token, text: planReply,
             isQuestion: false, answers: [], audible: false } }, sentBy("Host")) catch () => undefined
-          if (planned !== undefined) try health.settled(token, words, planned.state)
+          if (planned !== undefined) {
+            try health.settled(token, words, planned.state)
+            try turns.acknowledgeContext(notes.seen, { notDone: applied.filter((item) => item.outcome !== "Applied"), unread })
+            if (done.messageId !== undefined && done.messageId !== "") {
+              try Ref.set(lastReply, { conversationId: conversation.id, messageId: done.messageId, messageIndex: planned.state.assistant.conversation.messages.length - 1, text: planReply })
+            }
+          }
           return
         }
         const resolvedActions = resolveWorkspaceOpeningActions(reply.actions, before)
         const opening = resolvedActions.filter(opensWebsite)
         if (words !== undefined && fromPerson(source.origin) && opening.length > 0 && safe === reply.text) {
-          try logInfo("Grace's reply", { actions: ["beginTask with site"], herWords: true, from: source.origin })
+          try logInfo("Grace's reply", { ...replyMeta, actions: ["beginTask with site"], herWords: true, from: source.origin })
           try openingOffers.offer(opening[0], token, source.origin, authority, shouldSpeak)
+          try turns.acknowledgeContext(notes.seen, { notDone: [], unread })
           return
         }
         const response: HostWorkspaceEvent = { type: "interact", input: { tag: "Respond", token, text: safe,
@@ -219,11 +412,16 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             sameContext(replyControlContext(before), request.context)
         const answered = try workspace.send(response, sentBy("Host"))
         const settled = try health.settled(token, words, answered.state)
+        try turns.acknowledgeContext(notes.seen, { notDone: [], unread })
+        if (done.messageId !== undefined && done.messageId !== "") {
+          try Ref.set(lastReply, { conversationId: conversation.id, messageId: done.messageId, messageIndex: answered.state.assistant.conversation.messages.length - 1, text: safe })
+        }
         if (offerable) try controls.offer(request, settled, resolvedActions.filter((action) => !opensWebsite(action)))
-        try logInfo("Grace's reply", { actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
+        try logInfo("Grace's reply", { ...replyMeta, actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
       })
     } catch effect () => {
       try Ref.set(opened, undefined)
+      try Ref.set(lastReply, undefined)
       const now = try workspace.get()
       const text = now.device.connectivity === "Online" ? "Grace couldn’t answer just now. Please try again." : noInternetText(now)
       try sendHostEvent({ type: "interact", input: { tag: "ServiceFailure", token, text } })

@@ -3,6 +3,7 @@ import { WebsiteTask } from "./websiteTask.vibe"
 import { Schemas as ConversationSchemas, offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
+import { GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
 import { Digest } from "effect/crypto"
 // spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
@@ -35,6 +36,8 @@ import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { withInferenceBearer } from "./inference.egress.vibe"
 import { sentBy } from "./actors.auth.vibe"
+import { tabletShows } from "./agentTurn.ts"
+import { extractStreamingReplyText, screenStreamingText, type StreamingReply } from "./streamText.ts"
 
 export type CloudLink = { readonly url: string; readonly key: string; readonly model?: string }
 type ChatAccess = CloudLink | { readonly accountId: string }
@@ -45,6 +48,10 @@ export type SpokenTurn = Extract<Interaction, { tag: "Hear" }>
 type TurnSource = { readonly origin: Exclude<Origin, "AskedForHelp" | "FromPage"> } | { readonly origin: "AskedForHelp" | "FromPage"; readonly context: string }
 
 export service Conversation {
+  readonly streaming: SubscriptionRef.SubscriptionRef<StreamingReply>
+  setStreaming(next: StreamingReply): void!!
+  contextNotes(): { readonly last: Last; readonly news: readonly string[]; readonly seen: number }!!
+  acknowledgeContext(seen: number, nextLast: Last): void!!
   say(input: PersonTurn): boolean!!
   hear(input: SpokenTurn): boolean!!
   turnSource(generation: number): TurnSource!!
@@ -84,9 +91,41 @@ function conversationResponse(
   return { text, isQuestion, answers: [...answers] }
 }
 
-schema Delta { content?: string }
-schema Choice { delta: Delta }
-schema Chunk { choices: Choice[] }
+const PromptTokensDetails = Schema.Struct({
+  cached_tokens: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+})
+const ChunkUsage = Schema.Struct({
+  prompt_tokens: Schema.optionalKey(Schema.Number),
+  completion_tokens: Schema.optionalKey(Schema.Number),
+  prompt_tokens_details: Schema.optionalKey(Schema.NullOr(PromptTokensDetails)),
+})
+const Chunk = Schema.Struct({
+  choices: Schema.optionalKey(Schema.Array(Schema.Struct({
+    delta: Schema.Struct({
+      content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+  }))),
+  usage: Schema.optionalKey(Schema.NullOr(ChunkUsage)),
+})
+
+type ReplyTelemetry = {
+  readonly promptTokens?: number
+  readonly cachedTokens?: number
+  readonly completionTokens?: number
+  readonly ttftMs?: number
+  readonly totalMs: number
+}
+
+type StreamAccumulator = {
+  readonly said: string
+  readonly firstTokenAt?: number
+  readonly usage?: typeof ChunkUsage.Type
+}
+
+const staticSystem = {
+  role: "system",
+  content: `${character.system}\n\n${GRACE_DOMAIN_GUIDE_TEXT}\n\n${healthBoundary}\n\n${noControls}\n\n${vocabulary}`,
+} as const
 
 error Unanswered { status: number }
 
@@ -120,11 +159,23 @@ function screened(text: string, answers: readonly string[], actions: readonly Gr
   }
 }
 
-effect function ask(access: ChatAccess, messages: readonly { role: string; content: string }[]) {
+effect function ask(
+  access: ChatAccess,
+  messages: readonly { readonly role: string; readonly content: string }[],
+  cacheKey: string,
+  onPartial: (raw: string) => void!!,
+) {
+  const startedAt = try Clock.currentTimeMillis
   const hosted = "accountId" in access
   const origin = hosted ? resolveApiOrigin() || webView.window.location.origin : access.url
   const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}/api/v1/chat/completions`), {
-    model: hosted ? policy.model : access.model ?? policy.model, messages, reasoning_effort: "none", stream: true, response_format: { type: "json_object" }
+    model: hosted ? policy.model : access.model ?? policy.model,
+    messages,
+    reasoning_effort: "none",
+    stream: true,
+    stream_options: { include_usage: true },
+    prompt_cache_key: cacheKey,
+    response_format: { type: "json_object" },
   })
   const id = try Effect.try(() => webView.window.crypto.randomUUID())
   const authenticated = hosted
@@ -142,7 +193,29 @@ effect function ask(access: ChatAccess, messages: readonly { role: string; conte
   if (response.status !== 200) throw new Unanswered({ status: response.status })
   const lines = Stream.filter(Stream.splitLines(Stream.decodeText(response.stream)), (line) => line.startsWith("data: ") && line !== "data: [DONE]")
   const chunks = Stream.mapEffect(lines, (line) => Schema.decodeUnknownEffect(Schema.fromJsonString(Chunk))(line.slice("data: ".length)))
-  return try Stream.runFold(chunks, () => "", (said, chunk) => said + chunk.choices.map((c) => c.delta.content ?? "").join(""))
+  const state = try Stream.runFoldEffect(
+    chunks,
+    (): StreamAccumulator => ({ said: "" }),
+    effect (acc, chunk) => {
+      const piece = (chunk.choices ?? []).map((c) => c.delta.content ?? "").join("")
+      const nextUsage = chunk.usage ?? acc.usage
+      if (piece === "") return { ...acc, usage: nextUsage }
+      const firstTokenAt = acc.firstTokenAt ?? (try Clock.currentTimeMillis)
+      const said = acc.said + piece
+      try onPartial(said)
+      return { said, firstTokenAt, usage: nextUsage }
+    },
+  )
+  const finishedAt = try Clock.currentTimeMillis
+  const cached = state.usage?.prompt_tokens_details?.cached_tokens
+  const telemetry: ReplyTelemetry = {
+    ...(state.usage?.prompt_tokens === undefined ? {} : { promptTokens: state.usage.prompt_tokens }),
+    ...(typeof cached === "number" ? { cachedTokens: cached } : {}),
+    ...(state.usage?.completion_tokens === undefined ? {} : { completionTokens: state.usage.completion_tokens }),
+    ...(state.firstTokenAt === undefined ? {} : { ttftMs: Math.max(0, state.firstTokenAt - startedAt) }),
+    totalMs: Math.max(0, finishedAt - startedAt),
+  }
+  return { text: state.said, telemetry }
 }
 
 type GuidedReadSource =
@@ -718,20 +791,18 @@ effect function resumeReadPlanFor(
   return (workspace.send({ type: "resumePublicTab", tabRecovery }, sentBy("Person")) catch () => undefined) !== undefined
 }
 
-function withLiveBrowserScreen(
+function withTurnContext(
   messages: readonly { readonly role: string; readonly content: string }[],
-  scene: Scene,
   rendered: string,
+  help: string,
 ): readonly { readonly role: string; readonly content: string }[] {
-  if (scene.workspace.device.surface !== "Browser" || scene.pageSummary === undefined || messages.length < 3) {
-    return messages
-  }
+  const contextTurn = { role: "user", content: `${tabletShows}\n${rendered}${help}` }
+  if (messages.length === 0) return [contextTurn]
   const lastTurn = messages[messages.length - 1]
-  if (lastTurn.role !== "user") return messages
   return [
     ...messages.slice(0, -1),
-    { role: "user", content: `Live browser screen right now (ignore outdated pages or controls from earlier messages and act only on what is shown below):\n${rendered}` },
-    { role: "assistant", content: "Understood, I will act only on the current live browser screen above." },
+    contextTurn,
+    { role: "assistant", content: "Understood." },
     lastTurn,
   ]
 }
@@ -742,6 +813,174 @@ effect function privately(workspace: Workspaces.Shape, input: PersonTurn | Spoke
     case "Hear": return { words: input.text, privateTurn: { tag: "WithheldSpeech", token: input.token } }
     default: return undefined
   }
+}
+
+effect function makeStreamingState(workspace: Workspaces.Shape) {
+  const streaming = try SubscriptionRef.make<StreamingReply>(undefined)
+  effect function setStreaming(next: StreamingReply) {
+    if (next === undefined) {
+      try SubscriptionRef.set(streaming, undefined)
+      return
+    }
+    const current = try workspace.get()
+    if (privateSurfaceActive(current) || current.assistant.conversation.generation !== next.token || current.assistant.conversation.turn !== "Thinking") return
+    try SubscriptionRef.set(streaming, next)
+  }
+  effect function clearStreaming(token: number) {
+    try SubscriptionRef.update(streaming, (curr) => curr?.token === token ? undefined : curr)
+  }
+  try fork.scoped Stream.runForEach(workspace.changes, effect (w) => {
+    const live = try SubscriptionRef.get(streaming)
+    if (live === undefined) return
+    if (privateSurfaceActive(w) || w.assistant.conversation.turn !== "Thinking" || w.assistant.conversation.generation !== live.token) {
+      try SubscriptionRef.set(streaming, undefined)
+    }
+  })
+  return { streaming, setStreaming, clearStreaming }
+}
+
+effect function makeContextNotes(
+  link: CloudLink | "browser" | undefined,
+  scope: Scope.Scope,
+  registry: Accounts.Shape,
+  shelf: Instances.Shape,
+  news: CalendarNews.Shape,
+  look: (reconcile?: boolean) => Scene!!,
+) {
+  const last = try Ref.make<Last>({ notDone: [], unread: [] })
+  const told = try Ref.make<{ readonly next: number; readonly items: readonly { readonly seq: number; readonly text: string }[] }>({ next: 0, items: [] })
+  effect function tell(words: string) {
+    if (words !== "") try Ref.update(told, ({ next, items }) => {
+      const seq = next + 1
+      return { next: seq, items: [...items, { seq, text: words }].slice(-newsLimit) }
+    })
+  }
+  if (link !== "browser") try watchNews(scope, registry, shelf, news, look, tell)
+  return {
+    last,
+    told,
+    contextNotes: effect () => {
+      const snapshot = try Ref.get(told)
+      return { last: try Ref.get(last), news: snapshot.items.map((item) => item.text), seen: snapshot.next }
+    },
+    acknowledgeContext: effect (seen: number, nextLast: Last) => {
+      try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
+      try Ref.set(last, nextLast)
+    },
+  }
+}
+
+effect function checkGuidedReadFor(deps: {
+  readonly website: WebsiteTask.Shape
+  readonly workspace: Workspaces.Shape
+  readonly native: NativePage.Shape
+  readonly guide: BrowserGuide.Shape
+  readonly managed: ManagedReads.Shape
+  readonly news: CalendarNews.Shape
+  readonly digestHex: (bytes: Uint8Array) => string!!
+  readonly setup: Setup.Shape
+  readonly recovery: GuidedRecovery.Shape
+  readonly look: (reconcile?: boolean) => Scene!!
+}): GuidedCheck!! {
+  const { website, workspace, native, guide, managed, news, digestHex, setup, recovery, look } = deps
+  if (!(try website.clear)) return "Refused"
+  const scene = try look(false)
+  const current = scene.workspace
+  const pending = nextOutcome(current.plan)
+  const rebind = pending.tag === "SaveMailAppointment" && current.plan.mail.ref === "" &&
+    current.device.surface === "Email" && priorGuidedMail(current.plan).digest !== ""
+  const step: GuidedStep = rebind ? { tag: "ReadMail" } : pending
+  const surface = guidedDetails(step).surface
+  if (!hasNext(current.plan) || !(try recovery.canAccess(current)) || surface !== current.device.surface || (surface === "Browser" && !current.device.observationAllowed) ||
+      current.assistant.conversation.turn !== "Ready" ||
+      (current.assistant.activity !== "ReadyForStep" && current.assistant.activity !== "Rechecking")) return "Refused"
+  const read = step.tag
+  const browserScope = surface === "Browser" ? browserReadScope(current) : undefined
+  const account = browserScope === undefined ? undefined : try browserReadAccount(setup)
+  if (browserScope !== undefined && account === undefined) return "Refused"
+  const context = replyControlContext(current)
+  effect function currentBrowserWorkspace() {
+    const w = try workspace.get()
+    return (try website.clear) && replyControlsCurrent(w, context) && !privateSurfaceActive(w) &&
+      w.device.surface === "Browser" && w.device.observationAllowed && activeTab(w.browser).load === "Loaded" &&
+      w.assistant.activity === current.assistant.activity && w.assistant.conversation.turn === "Ready" &&
+      !w.assistant.conversation.question && w.assistant.replacementId === "" &&
+      w.execution.phase === "Idle" && w.commitmentTask === "" &&
+      browserReadScope(w) === browserScope
+  }
+  effect function ownsBrowserRead() {
+    return (try browserReadAccount(setup)) === account && (try currentBrowserWorkspace())
+  }
+  if (browserScope !== undefined && !(try currentBrowserWorkspace())) return "Refused"
+  if (read === "ReadLatestRecord") return try guide.checkLatestRecord()
+  const found = try guidedReceipt(scene, step, native, managed)
+  if (found === undefined) return "NotFound"
+  if (found === "PrivateForm") return (try ownsBrowserRead()) ? found : "Refused"
+  if (typeof found === "string") return found
+  let detailsDigest = ""
+  if (read === "SaveMailAppointment") {
+    if (found.source.tag !== "CurrentAppointment") return "NotFound"
+    const { key, occurrence } = found.source
+    const view = sourceAt(scene.calendars, key).view
+    detailsDigest = try news.verifySaved(key, view, occurrence, entryAt(view, occurrence).committed)
+    if (detailsDigest === "" || (current.plan.saveRecovery.tag === "GuidedSaveUntouched" &&
+        detailsDigest !== current.plan.calendarApproval.detailsDigest)) return "NotFound"
+  }
+  const keyBytes = new TextEncoder().encode(JSON.stringify([found.source.tag, ...found.identity]))
+  const sourceKey = try digestHex(keyBytes)
+  if (sourceKey === "" || !(try recovery.canAccess(current))) return "Refused"
+  if (!rebind && usedSource(current.plan, sourceKey)) return "Used"
+  const confirmed = try look(false)
+  if (browserScope !== undefined && !(try ownsBrowserRead())) return "Refused"
+  const rechecked = try guidedReceipt(confirmed, step, native, managed,
+    found.source.tag === "NamedDocument" || found.source.tag === "SearchDocument" || found.source.tag === "PublicSortDocument" ? found.source.documentId : undefined)
+  if (rechecked === "PrivateForm") return (try ownsBrowserRead()) ? rechecked : "Refused"
+  const sameRecord = try Effect.orDie(Effect.try(() => JSON.stringify(found) === JSON.stringify(rechecked)))
+  if (!sameRecord) return typeof rechecked === "string" ? rechecked : "Changed"
+  if (browserScope !== undefined && !(try ownsBrowserRead())) return "Refused"
+  const correction = observedSortName(current, step, found.source)
+  if (correction !== undefined) {
+    const offered = workspace.send({ type: "offerGuidedNameCorrection", correction }, sentBy("Host")) catch () => undefined
+    return offered === undefined ? "Refused" : "CategoryOffered"
+  }
+  const evidence = try Effect.orDie(Effect.try(() => withhold({ text: found.text, passwords: [] })))
+  const report = {
+    owner: current.plan.owner,
+    task: current.assistant.taskId,
+    version: current.assistant.workVersion,
+    deviceVersion: current.device.contextVersion,
+    browserRevision: current.browser.revision,
+    step,
+    sourceKey,
+    evidence
+  }
+  const confirmation = distinctReadConfirmation(found.source, report, rebind)
+  if (confirmation !== undefined) {
+    const accepted = workspace.send(confirmation, sentBy("Host")) catch () => undefined
+    if (accepted !== undefined) try recovery.keepProgress()
+    return accepted === undefined ? "Refused" : "Confirmed"
+  }
+  const savedCheckpoint = current.plan.saveRecovery
+  if (read === "SaveMailAppointment" && savedCheckpoint.tag === "GuidedSaveReconcile") {
+    const { occurrence, owner, calendar, mailDigest } = savedCheckpoint
+    if (detailsDigest !== savedCheckpoint.detailsDigest) return "NotFound"
+    const accepted = workspace.send({ type: "reconcileGuidedSave", recoveryCheck: {
+      report, saved: { occurrence, owner, calendar, mailDigest, detailsDigest }
+    } }, sentBy("Host")) catch () => undefined
+    if (accepted !== undefined) try recovery.keepProgress()
+    return accepted === undefined ? "Refused" : "Confirmed"
+  }
+  if (read === "SaveMailAppointment" && current.plan.savedEvidence === "") {
+    const now = confirmed.workspace
+    if (now.assistant.taskId !== report.task || now.assistant.workVersion !== report.version ||
+        now.device.contextVersion !== report.deviceVersion || now.browser.revision !== report.browserRevision ||
+        now.plan.savedOccurrence !== current.plan.savedOccurrence) return "Refused"
+    const saved = { approval: current.plan.calendarApproval, occurrence: current.plan.savedOccurrence, evidence }
+    workspace.send({ type: "observeGuidedCalendar", saved }, sentBy("Host")) catch () => undefined
+  }
+  const accepted = workspace.send({ type: "confirmGuided", report }, sentBy("Host")) catch () => undefined
+  if (accepted !== undefined) try recovery.keepProgress()
+  return accepted === undefined ? "Refused" : "Confirmed"
 }
 
 export const conversation = (link: CloudLink | "browser" | undefined) => Layer.effect(Conversation, effect {
@@ -755,8 +994,6 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const accepting = try Semaphore.make(1)
   const helping = try Ref.make(false)
   const asked = try Ref.make<{ generation: number; source: TurnSource } | undefined>(undefined)
-  const last = try Ref.make<Last>({ notDone: [], unread: [] })
-  const told = try Ref.make<{ readonly next: number; readonly items: readonly { readonly seq: number; readonly text: string }[] }>({ next: 0, items: [] })
   const look = try looker()
   const registry = try Accounts
   const shelf = try Instances
@@ -767,15 +1004,8 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const recovery = try GuidedRecovery
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup)
-
-  effect function tell(words: string) {
-    if (words !== "" && link !== undefined) try Ref.update(told, ({ next, items }) => {
-      const seq = next + 1
-      return { next: seq, items: [...items, { seq, text: words }].slice(-newsLimit) }
-    })
-  }
-
-  if (link !== undefined && link !== "browser") try watchNews(scope, registry, shelf, news, look, tell)
+  const { streaming, setStreaming, clearStreaming } = try makeStreamingState(workspace)
+  const { last, told, contextNotes, acknowledgeContext } = try makeContextNotes(link, scope, registry, shelf, news, look)
 
   effect function turnSource(generation: number): TurnSource!! {
     const turn = try accepting.withPermit(Ref.get(asked))
@@ -811,23 +1041,36 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const news = snapshot.items.map((item) => item.text)
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""
     const rendered = render(scene, try Clock.currentTimeMillis, try Ref.get(last), news, try managed.guidedSelection()).text
-    const system = { role: "system", content: `${character.system}\n\n${healthBoundary}\n\n${noControls}\n\n${vocabulary}\n\n${rendered}${help}` }
     const { origin } = w.assistant.conversation
     const started = origin === "HerRequest" ? [] : [{ role: "user", content: origin === "AskedForHelp" ? helpAsked : hostStarted }]
     const words = lastWords?.author === "HumanMessage" ? lastWords.text : ""
-    const messagesToSend = withLiveBrowserScreen([...outgoing, ...started], scene, rendered)
+    const messagesToSend = withTurnContext([...outgoing, ...started], rendered, help)
     if (privateSurfaceActive(try workspace.get())) return
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
-    const said = Effect.timeout(ask(access, [system, ...messagesToSend]), "60 seconds") catch () => undefined
+    const cacheSeed = "accountId" in access ? access.accountId : (access.url || "direct")
+    const cacheHex = try Effect.catchDefect(digest.digestHex(Digest.sha256, new TextEncoder().encode(cacheSeed)), () => Effect.succeed("direct"))
+    const cacheKey = `grace-chat-v1:${cacheHex}`
+    const result = try Effect.ensuring(
+      effect {
+        return Effect.timeout(ask(access, [staticSystem, ...messagesToSend], cacheKey, effect (raw) => {
+          const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
+          if (extracted === undefined) return
+          const safeText = try Effect.orDie(Effect.try(() => screenStreamingText(extracted)))
+          try setStreaming(safeText === undefined ? undefined : { token, text: safeText })
+        }), "60 seconds") catch () => undefined
+      },
+      clearStreaming(token),
+    )
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
+    const said = result?.text
     const reply = try decoded(said)
-    if (said === undefined || reply === undefined) return try fail(token, w.assistant.workVersion)
+    if (said === undefined || reply === undefined || result === undefined) return try fail(token, w.assistant.workVersion)
     if (try health.replacesReply(token, reply)) return
     const unread = try Effect.orDie(Effect.try(() => unreadable(said)))
-    try Effect.uninterruptible(respond(token, w.assistant.workVersion, origin === "AskedForHelp" ? undefined : words, reply, unread, snapshot.next, authority))
+    try Effect.uninterruptible(respond(token, w.assistant.workVersion, origin === "AskedForHelp" ? undefined : words, reply, unread, snapshot.next, authority, result.telemetry))
   }
 
-  effect function respond(token: number, workVersion: number, words: string | undefined, reply: typeof Reply.Type, unread: readonly string[], seen: number, authority: GuidedAuthority) {
+  effect function respond(token: number, workVersion: number, words: string | undefined, reply: typeof Reply.Type, unread: readonly string[], seen: number, authority: GuidedAuthority, telemetry: ReplyTelemetry) {
     const { text, answers, actions } = try Effect.orDie(Effect.try(() => screened(reply.text, reply.answers, reply.actions)))
     const { isQuestion } = reply
     const before = try workspace.get()
@@ -837,6 +1080,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const resolvedActions = resolveWorkspaceOpeningActions(actions, before)
     const opening = resolvedActions.filter(opensWebsite)
     if (opening.length > 0 && fromPerson(requested.origin)) {
+      try logInfo("Grace's reply", { ...telemetry, actions: ["beginTask with site"], herWords: words !== undefined, from: requested.origin })
       try openingOffers.offer(opening[0], token, requested.origin, authority, audible(before.preferences.session))
       try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
       return try Ref.set(last, { notDone: [], unread })
@@ -857,6 +1101,12 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (responded === undefined) return
     try health.settled(token, words, responded.state)
     try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
+    try logInfo("Grace's reply", {
+      ...telemetry,
+      actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind),
+      herWords: words !== undefined,
+      from: requested.origin,
+    })
     if (unavailableSave) return
     const applied = planned ?? (try agent.apply(resolvedActions, requested))
     if (Option.isSome(walkthrough) && hasWalkthrough && (try workspace.get()).execution.phase === "NeedObservation") try walkthrough.value.observe()
@@ -883,6 +1133,10 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   try followOpenedWebsites(walkthrough, workspace, (context) => take(pageLoaded, { origin: "FromPage", context }, "Host"))
 
   return {
+    streaming,
+    setStreaming,
+    contextNotes,
+    acknowledgeContext,
     turnSource,
     startReadReview: recovery.begin,
     resumeReadPlan: () => resumeReadPlanFor(workspace, recovery, website, setup, native),
@@ -894,106 +1148,10 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       if (accepted !== undefined) try recovery.keepProgress()
       return accepted !== undefined
     },
-    checkGuidedRead: effect () => {
-      if (!(try website.clear)) return "Refused"
-      const scene = try look(false)
-      const current = scene.workspace
-      const pending = nextOutcome(current.plan)
-      const rebind = pending.tag === "SaveMailAppointment" && current.plan.mail.ref === "" &&
-        current.device.surface === "Email" && priorGuidedMail(current.plan).digest !== ""
-      const step: GuidedStep = rebind ? { tag: "ReadMail" } : pending
-      const surface = guidedDetails(step).surface
-      if (!hasNext(current.plan) || !(try recovery.canAccess(current)) || surface !== current.device.surface || (surface === "Browser" && !current.device.observationAllowed) ||
-          current.assistant.conversation.turn !== "Ready" ||
-          (current.assistant.activity !== "ReadyForStep" && current.assistant.activity !== "Rechecking")) return "Refused"
-      const read = step.tag
-      const browserScope = surface === "Browser" ? browserReadScope(current) : undefined
-      const account = browserScope === undefined ? undefined : try browserReadAccount(setup)
-      if (browserScope !== undefined && account === undefined) return "Refused"
-      const context = replyControlContext(current)
-      effect function currentBrowserWorkspace() {
-        const w = try workspace.get()
-        return (try website.clear) && replyControlsCurrent(w, context) && !privateSurfaceActive(w) &&
-          w.device.surface === "Browser" && w.device.observationAllowed && activeTab(w.browser).load === "Loaded" &&
-          w.assistant.activity === current.assistant.activity && w.assistant.conversation.turn === "Ready" &&
-          !w.assistant.conversation.question && w.assistant.replacementId === "" &&
-          w.execution.phase === "Idle" && w.commitmentTask === "" &&
-          browserReadScope(w) === browserScope
-      }
-      effect function ownsBrowserRead() {
-        return (try browserReadAccount(setup)) === account && (try currentBrowserWorkspace())
-      }
-      if (browserScope !== undefined && !(try currentBrowserWorkspace())) return "Refused"
-      if (read === "ReadLatestRecord") return try guide.checkLatestRecord()
-      const found = try guidedReceipt(scene, step, native, managed)
-      if (found === undefined) return "NotFound"
-      if (found === "PrivateForm") return (try ownsBrowserRead()) ? found : "Refused"
-      if (typeof found === "string") return found
-      let detailsDigest = ""
-      if (read === "SaveMailAppointment") {
-        if (found.source.tag !== "CurrentAppointment") return "NotFound"
-        const { key, occurrence } = found.source
-        const view = sourceAt(scene.calendars, key).view
-        detailsDigest = try news.verifySaved(key, view, occurrence, entryAt(view, occurrence).committed)
-        if (detailsDigest === "" || (current.plan.saveRecovery.tag === "GuidedSaveUntouched" &&
-            detailsDigest !== current.plan.calendarApproval.detailsDigest)) return "NotFound"
-      }
-      const keyBytes = new TextEncoder().encode(JSON.stringify([found.source.tag, ...found.identity]))
-      const sourceKey = try Effect.catchDefect(digest.digestHex(Digest.sha256, keyBytes), () => Effect.succeed(""))
-      if (sourceKey === "" || !(try recovery.canAccess(current))) return "Refused"
-      if (!rebind && usedSource(current.plan, sourceKey)) return "Used"
-      const confirmed = try look(false)
-      if (browserScope !== undefined && !(try ownsBrowserRead())) return "Refused"
-      const rechecked = try guidedReceipt(confirmed, step, native, managed,
-        found.source.tag === "NamedDocument" || found.source.tag === "SearchDocument" || found.source.tag === "PublicSortDocument" ? found.source.documentId : undefined)
-      if (rechecked === "PrivateForm") return (try ownsBrowserRead()) ? rechecked : "Refused"
-      const sameRecord = try Effect.orDie(Effect.try(() => JSON.stringify(found) === JSON.stringify(rechecked)))
-      if (!sameRecord) return typeof rechecked === "string" ? rechecked : "Changed"
-      if (browserScope !== undefined && !(try ownsBrowserRead())) return "Refused"
-      const correction = observedSortName(current, step, found.source)
-      if (correction !== undefined) {
-        const offered = workspace.send({ type: "offerGuidedNameCorrection", correction }, sentBy("Host")) catch () => undefined
-        return offered === undefined ? "Refused" : "CategoryOffered"
-      }
-      const evidence = try Effect.orDie(Effect.try(() => withhold({ text: found.text, passwords: [] })))
-      const report = {
-        owner: current.plan.owner,
-        task: current.assistant.taskId,
-        version: current.assistant.workVersion,
-        deviceVersion: current.device.contextVersion,
-        browserRevision: current.browser.revision,
-        step,
-        sourceKey,
-        evidence
-      }
-      const confirmation = distinctReadConfirmation(found.source, report, rebind)
-      if (confirmation !== undefined) {
-        const accepted = workspace.send(confirmation, sentBy("Host")) catch () => undefined
-        if (accepted !== undefined) try recovery.keepProgress()
-        return accepted === undefined ? "Refused" : "Confirmed"
-      }
-      const savedCheckpoint = current.plan.saveRecovery
-      if (read === "SaveMailAppointment" && savedCheckpoint.tag === "GuidedSaveReconcile") {
-        const { occurrence, owner, calendar, mailDigest } = savedCheckpoint
-        if (detailsDigest !== savedCheckpoint.detailsDigest) return "NotFound"
-        const accepted = workspace.send({ type: "reconcileGuidedSave", recoveryCheck: {
-          report, saved: { occurrence, owner, calendar, mailDigest, detailsDigest }
-        } }, sentBy("Host")) catch () => undefined
-        if (accepted !== undefined) try recovery.keepProgress()
-        return accepted === undefined ? "Refused" : "Confirmed"
-      }
-      if (read === "SaveMailAppointment" && current.plan.savedEvidence === "") {
-        const now = confirmed.workspace
-        if (now.assistant.taskId !== report.task || now.assistant.workVersion !== report.version ||
-            now.device.contextVersion !== report.deviceVersion || now.browser.revision !== report.browserRevision ||
-            now.plan.savedOccurrence !== current.plan.savedOccurrence) return "Refused"
-        const saved = { approval: current.plan.calendarApproval, occurrence: current.plan.savedOccurrence, evidence }
-        workspace.send({ type: "observeGuidedCalendar", saved }, sentBy("Host")) catch () => undefined
-      }
-      const accepted = workspace.send({ type: "confirmGuided", report }, sentBy("Host")) catch () => undefined
-      if (accepted !== undefined) try recovery.keepProgress()
-      return accepted === undefined ? "Refused" : "Confirmed"
-    },
+    checkGuidedRead: () => checkGuidedReadFor({
+      website, workspace, native, guide, managed, news, setup, recovery, look,
+      digestHex: (bytes) => Effect.catchDefect(digest.digestHex(Digest.sha256, bytes), () => Effect.succeed("")),
+    }),
     say: (input) => sayOnline(workspace, input, take(input, { origin: origins[input.tag] })),
     hear: (input) => take(input, { origin: "Spoken" }, "Host"),
     help: (need) => openForHelp(workspace, helping, need, registry.get(), (context) => take(askedForHelp, { origin: "AskedForHelp", context })),

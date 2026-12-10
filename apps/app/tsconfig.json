@@ -33,6 +33,7 @@
     }
   },
   "include": [
+    "agent",
     "src",
     "test",
     "scripts",
