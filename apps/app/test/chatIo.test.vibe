@@ -3,6 +3,7 @@
 import { it } from "@effect/vitest"
 import { expect } from "vitest"
 import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
+import { parseEmbeddedAgentData } from "../../../vendor/eliza/packages/os/android/embedded-agent-config.mjs"
 import { GRACE_APP_GUIDE_SECTIONS, GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
 import character from "../agent/character.json" with { type: "json" }
 import { applyGracePlannerProfile, GRACE_CORE_TOOLS, GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin } from "../agent/graceProductPlugin.vibe"
@@ -109,8 +110,24 @@ it.live("character.json, policy.json, and android/agent.json stay compact, recon
     expect(GRACE_DOMAIN_GUIDE_TEXT.length).toBeGreaterThan(500)
     expect(character.system).not.toMatch(/sk-[A-Za-z0-9]|AIza|AKIA|-----BEGIN/)
 
-    expect(policy.plugins.product).toBe(GRACE_PRODUCT_PLUGIN_NAME)
+    expect(GRACE_PRODUCT_PLUGIN_NAME).toBe("@repo/app")
+    expect(Object.keys(policy.plugins.load)).toEqual([GRACE_PRODUCT_PLUGIN_NAME])
     expect(Object.keys(policy.actions.upstream.plannerTools)).toEqual(expect.arrayContaining(["tool_search", "run_action", "get_live_context"]))
+
+    const parsedAgent = parseEmbeddedAgentData({
+      host: { ...agentConfig, cloud: { baseUrl: "https://api.grace.test", smallModel: policy.model, largeModel: policy.model } },
+      character,
+      policy: {
+        schema: 1,
+        actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse, grace: policy.actions.grace },
+        plugins: { load: Object.keys(policy.plugins.load) },
+      },
+    })
+    const routes = Schema.decodeUnknownSync(Schema.Struct({
+      routes: Schema.Array(Schema.Struct({ method: Schema.String, path: Schema.instanceOf(RegExp) })),
+    }))(parsedAgent).routes
+    expect(routes.some((route) => route.method === "POST" && route.path.test("/api/turns/warm"))).toBe(true)
+    expect(routes.some((route) => route.method === "POST" && route.path.test("/api/conversations/c1/messages/m1/heard"))).toBe(true)
 
     const policyGraceKinds = new Set(Object.values(policy.actions.grace).flatMap((group) => group.returns))
     const schemaActionKinds = Action.members.map((member) => {

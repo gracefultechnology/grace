@@ -6,5 +6,4 @@ runAgentCli({
   bundled: [
     { packageName: GRACE_PRODUCT_PLUGIN_NAME, plugin: graceProductPlugin },
   ],
-  productPlugin: GRACE_PRODUCT_PLUGIN_NAME,
 })

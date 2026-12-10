@@ -3,7 +3,7 @@ import { configurePlannerProfile } from "../../../vendor/eliza/packages/agent-ho
 import type { AgentPlugin } from "../../../vendor/eliza/packages/agent-host/src/host/module.vibe"
 import { GRACE_APP_GUIDE_SECTIONS } from "./appGuide.ts"
 
-export const GRACE_PRODUCT_PLUGIN_NAME = "@repo/app/agent-plugin"
+export const GRACE_PRODUCT_PLUGIN_NAME = "@repo/app"
 export const GRACE_CORE_TOOLS = ["IGNORE", "NONE", "REPLY"] as const
 
 type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]

@@ -1,8 +1,9 @@
 {
   "model": "qwen-3.8-27b",
   "plugins": {
-    "load": {},
-    "product": "@repo/app/agent-plugin",
+    "load": {
+      "@repo/app": "Grace Path E planner profile and searchable tablet procedure guide."
+    },
     "refuse": {
       "@elizaos/plugin-agent-orchestrator": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-anthropic": "The model is reached only through her Eliza Cloud account.",
