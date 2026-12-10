@@ -439,6 +439,20 @@ function bundleMatches(manifestFile: string, commit: string) {
   return pin.sourceCommit === commit && isDeepStrictEqual(pin.plugins, pluginLoad);
 }
 
+function readStamp(file: string) {
+  try {
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return undefined;
+  }
+}
+
+function writeStamp(file: string, digest: string) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(temp, `${digest}\n`);
+  renameSync(temp, file);
+}
+
 function agentRuntime(abi: Abi) {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   const commit = Schema.decodeUnknownSync(Commit)(git(app, "rev-parse", "HEAD:vendor/eliza"));
@@ -456,13 +470,13 @@ function agentRuntime(abi: Abi) {
     if (!existsSync(nodeLockFile)) throw new Error(`Pinned Eliza runtime ${commit} lacks the reviewed Android Node lock`);
     const nodeLock = Schema.decodeUnknownSync(NodeLock)(readJson(nodeLockFile));
     const androidNode = resolveNodeRuntime(runtime, nodeLock, abi);
-    const freshStamp = existsSync(bundleStamp) && readFileSync(bundleStamp, "utf8").trim() === inputDigest;
+    const freshStamp = readStamp(bundleStamp) === inputDigest;
     if (!existsSync(bundleFile) || !existsSync(bundleManifest) || !freshStamp || !bundleMatches(bundleManifest, commit)) {
       const sourceEdits = git(upstream, "status", "--porcelain", "--", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
         "packages/core", "packages/core-node", "packages/cloud", "packages/agent", "packages/agent-host", "packages/os", "spec", "vibestack");
       if (sourceEdits) throw new Error("The Eliza device source has uncommitted changes");
       bundleAgent(commit, bundle);
-      writeFileSync(bundleStamp, `${inputDigest}\n`);
+      writeStamp(bundleStamp, inputDigest);
     }
     stageRuntimePayload({
       runtime: androidNode, nodeLock,
