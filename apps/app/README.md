@@ -529,8 +529,8 @@ Before the tablet is online and signed in to a Grace account, Grace can't use he
 set-up lines she says until then are recorded in that same voice (Cartesia `sonic-3.6`, Julia – Gentle
 Guide, 16 kHz, no speed or emotion, as the cloud's realtime speech). That covers Meet Grace, Get
 comfortable, Wi‑Fi, the Grace account up to sign-in, everything after a skipped Wi‑Fi step (email and
-calendar, About you, Working together, First try, Home), the replies she can give at any time, and single
-characters for reading back.
+calendar, About you, Working together, First try, Home) and the replies she can give at any time. Nothing she
+takes down is read back, so there are no single-character clips.
 
 `scripts/onboarding-voice.ts` is the whole source: each line's key and exact text, its sentence split,
 and the fallbacks for lines with a network name. A run needs nothing but this branch. The lines are
@@ -561,8 +561,7 @@ Then:
    read from that shell only: never paste it into a chat, an issue, a file or a command line, where it
    would be kept.
 3. `pnpm --filter @repo/app onboarding-voice`
-4. The run ends by listing each clip whose transcript differs from its text. Single characters are
-   marked `[listen]`: play those rather than trust their transcript.
+4. The run ends by listing each clip whose transcript differs from its text: play those to check them.
 5. `git add apps/app/public/onboarding-voice && git commit -m "Record Grace's offline onboarding voice" && git push`
 
 The key is sent only to Cartesia and is never written to the manifest, a clip or the output.
@@ -578,8 +577,6 @@ in the script):
 | "That password didn't work for {network}. …" | "That password didn't work. It's often on a sticker on your internet box. Shall we try again?" |
 | "I couldn't reach {network}. …" | "I couldn't reach that network. It may be too far from the tablet. Shall we try another network?" |
 | "I still can't reach {network}. …" | "I still can't reach it. Moving the tablet closer to your internet box can help." |
-| "I have capital S, M, …" and a phone number read back | "I have" and one clip per character |
-| Her name read back: "{name}. Did I get that right?" | "Here's what I have. Is that right?" |
 | "Nice to meet you, {name}." | "Nice to meet you." |
 | The event she asked to add, read back: "{event}. Shall I add that?" | "Here's what I have. Is that right?" |
 | "This is your Home, {name}. …" | "This is your Home. …", the version with no name |

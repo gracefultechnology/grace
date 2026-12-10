@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-type Group = "beforeWifi" | "wifi" | "anyTime" | "account" | "afterWifiSkip" | "characters";
+type Group = "beforeWifi" | "wifi" | "anyTime" | "account" | "afterWifiSkip";
 type Kind = "literal" | "split" | "composed" | "spelled";
 type Line = { key: string; text: string; kind?: Kind };
 type Clip = { id: string; file: string; text: string; sha256: string; durationMs: number; heard: string; match: boolean; check: "transcript" | "listen" };
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "f0e333fa9b4fbc2c5530e15468e577537a24f0f8a965a0453d0d1ea31312d0ff" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "00c581962cc93a1874383dd2012071d1b70573381c3556dbfc889cf169c502f1" };
 const options = parseArgs({ options: { force: { type: "boolean", default: false }, prototype: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -31,17 +31,16 @@ const lessons = (): Line[] => {
   const variants = (["louder", "softer", undefined] as const).flatMap((sound) =>
     (["bigger", "smaller", undefined] as const).flatMap((writing): Line[] => {
       const did = sound && writing ? `made me ${sound} and the writing ${writing}` : sound ? `made me ${sound}` : writing ? `made the writing ${writing}` : undefined;
-      return did ? [{ key: `lesson.${sound ?? "same"}-${writing ?? "same"}`, kind: "composed", text: `You just ${did}. You can do that any time. If anything is too quiet, too small or too fast, just tell me, and I’ll change it.` }] : [];
+      return did ? [{ key: `lesson.${sound ?? "same"}-${writing ?? "same"}`, kind: "composed", text: `You just ${did}. Any time, just tell me to speak louder or slower, or to make the writing bigger.` }] : [];
     }),
   );
   return [
-    { key: "lesson.soundOff", text: "Whenever you’d like to hear me, just say “talk to me”. And if anything is too small or too fast, just tell me." },
+    { key: "lesson.soundOff", text: "Whenever you’d like to talk, tap Voice off at the top. To make the writing bigger, go to Settings." },
     ...variants,
-    { key: "lesson.unchanged", text: "If anything is ever too quiet, too small or too fast, just tell me, and I’ll change it." },
+    { key: "lesson.unchanged", text: "Any time, just tell me to speak louder or slower, or to make the writing bigger." },
   ];
 };
 
-const symbolNames: Record<string, string> = { " ": "space", ".": "dot", ",": "comma", "!": "exclamation mark", "?": "question mark", "@": "at", "-": "dash", "_": "underscore", "#": "hash", "*": "star", "&": "and", $: "dollar", "%": "percent", "/": "slash", "+": "plus", "=": "equals", "'": "apostrophe" };
 
 const fallbacks: { key: string; prototype: string; offline: string }[] = [
   { key: "wifi.again", prototype: "Is it Smith family? Sunrise Community Center? Or Riverside Library?", offline: "wifi.again.offline" },
@@ -51,9 +50,7 @@ const fallbacks: { key: string; prototype: string; offline: string }[] = [
   { key: "wifiFar.say", prototype: "I couldn’t reach {network}. It may be too far from the tablet. Shall we try another network?", offline: "wifiFar.say.offline" },
   { key: "wifiFar.show", prototype: "I couldn’t reach {network}", offline: "wifiFar.show.offline" },
   { key: "wifiFar.reply.stillFar", prototype: "I still can’t reach {network}. Moving the tablet closer to your internet box can help.", offline: "wifiFar.reply.stillFar.offline" },
-  { key: "passwordCheck.aloud", prototype: "I have {each character, with capital before a capital}.", offline: "passwordCheck.aloud.lead" },
-  { key: "nameCheck.aloud", prototype: "{her name}. Did I get that right?", offline: "nameCheck.say.offline" },
-  { key: "nameCheck.reply.yes", prototype: "Nice to meet you, {first name}.", offline: "nameCheck.reply.yes.offline" },
+  { key: "name.reply", prototype: "Nice to meet you, {first name}.", offline: "name.reply.offline" },
   { key: "firstAddCheck.aloud", prototype: "{what she asked to add}. Shall I add that?", offline: "firstAddCheck.say.offline" },
   { key: "done.say.withName", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace.", offline: "done.say" },
   { key: "done.say.withName.skipped", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings.", offline: "done.say.skipped" },
@@ -78,11 +75,12 @@ const groups: Record<Group, Line[]> = {
     { key: "hear.reply.nowLoudest", text: "This is as loud as I can go. My words will always be on the screen too." },
     { key: "hear.reply.nowQuietest", text: "This is as quiet as I go." },
     { key: "hear.reply.stillHard", text: "That’s all right. My words will always be on the screen, so you can read along." },
-    { key: "soundOff.say", text: "My sound is off. Let’s turn it on, so we can find a volume that’s comfortable for you." },
-    { key: "soundOff.show", text: "Let’s turn my sound on" },
-    { key: "soundOff.again", text: "Shall I turn my sound on?" },
+    { key: "soundOff.say", text: "My voice is off. Let’s turn it on, so we can find a volume that’s comfortable for you." },
+    { key: "soundOff.show", text: "Let’s turn my voice on" },
+    { key: "soundOff.again", text: "Shall I turn my voice on?" },
     { key: "soundOff.reply.keepOff", text: "All right. I’ll show my words on the screen." },
-    { key: "reading.say", text: "Is the writing easy to read?" },
+    { key: "reading.say", text: "Here’s how writing looks on your tablet. Is this easy to read?" },
+    { key: "reading.show", text: "Is this easy to read?" },
     { key: "readingAgain.say.atLargest", text: "Is this easier to read?" },
     { key: "readingAgain.say.atSmallest", text: "Is this comfortable to read?" },
     { key: "reading.reply.alreadyLargest", text: "This is already the largest size." },
@@ -95,16 +93,24 @@ const groups: Record<Group, Line[]> = {
   wifi: [
     { key: "wifi.intro", text: "Next, let’s get you online." },
     { key: "wifi.say", text: "Which one is your Wi‑Fi?" },
+    { key: "wifiOff.say", text: "Your Wi‑Fi was switched off, so I’m turning it on." },
+    { key: "wifiOff.show", text: "Turning on Wi‑Fi" },
+    { key: "wifiLooking.say", text: "Let me look for your Wi‑Fi." },
+    { key: "wifiLooking.show", text: "Looking for Wi‑Fi" },
+    { key: "wifiNone.say", text: "I can’t find any Wi‑Fi nearby. Is your internet box switched on? Its lights should be on." },
+    { key: "wifiNone.show", text: "I can’t find any Wi‑Fi" },
+    { key: "wifiNone.back", text: "Shall I look again?" },
+    { key: "wifiNone.reply.lookAgain", text: "Let me look again." },
+    { key: "wifiNone.reply.noWifi", text: "That’s all right. We’ll get you online later." },
     { key: "wifiHelp.say", text: "That’s all right. Look for a sticker on your internet box. Is one of these names on it?" },
     { key: "wifiHelp.show", text: "Is it one of these?" },
-    { key: "password.say", text: "What’s the password? It’s on the sticker too. Read it to me one letter at a time. Say done at the end." },
+    { key: "password.say", text: "What’s the Wi‑Fi password?" },
+    { key: "password.again", text: "Say it one letter at a time, then say done." },
+    { key: "password.reply.dontKnow", text: "That’s all right. It’s often on a sticker on your internet box." },
     { key: "password.help", text: "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished." },
     { key: "spell.reply.startOver", text: "Let’s start again. Go ahead." },
     { key: "spell.reply.takenOff", text: "Taken off." },
     { key: "spell.reply.noLetters", text: "I haven’t got any letters yet. Go ahead." },
-    { key: "passwordCheck.aloud.lead", kind: "split", text: "I have" },
-    { key: "passwordCheck.say", text: "Is that right?" },
-    { key: "passwordCheck.show", text: "Is this right?" },
     { key: "wifiWrong.back", text: "That password didn’t work. Shall we try again?" },
     { key: "wifiWrong.say.offline", text: "That password didn’t work. It’s often on a sticker on your internet box. Shall we try again?" },
     { key: "wifiWrong.show", text: "That password didn’t work" },
@@ -125,7 +131,7 @@ const groups: Record<Group, Line[]> = {
     { key: "any.pace.alreadyQuickest", text: "This is already my quickest." },
     { key: "any.pace.slower", text: "I’ll slow down." },
     { key: "any.pace.quicker", text: "All right, a little quicker." },
-    { key: "any.hushed", text: "I’ll stay quiet. Tap Sound off at the top to hear me again." },
+    { key: "any.hushed", text: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again." },
     { key: "any.unhushed", text: "I’m back." },
     { key: "any.stuck", text: "That’s all right, take your time. You can also tap an answer on the screen." },
     { key: "any.notCaught.lead", kind: "split", text: "Sorry, I didn’t catch that." },
@@ -138,8 +144,7 @@ const groups: Record<Group, Line[]> = {
     { key: "connected.again", text: "What’s your mobile number?" },
     { key: "connected.reply.noMobile", text: "That’s all right. Someone can help with that later." },
     { key: "digits.reply.noNumbers", text: "I haven’t got any numbers yet. Go ahead." },
-    { key: "phoneCheck.show", text: "Is this your number?" },
-    { key: "phoneCheck.reply.no", text: "Let’s try again." },
+    { key: "code.reply.checkNumber", text: "Let’s check your number." },
     { key: "code.say", text: "I’ve sent you a text. What are the six numbers in it?" },
     { key: "code.say.failed", text: "That code didn’t work. Codes run out after a few minutes, so I’ve sent you a new one. What are the six numbers in it?" },
     { key: "code.show", text: "What are the 6 numbers in the text?" },
@@ -183,11 +188,7 @@ const groups: Record<Group, Line[]> = {
     { key: "name.intro", text: "Now, a little about you." },
     { key: "name.say", text: "What should I call you?" },
     { key: "name.again", text: "What’s your name?" },
-    { key: "nameCheck.say", text: "Did I get that right?" },
-    { key: "nameCheck.say.offline", text: "Here’s what I have. Is that right?" },
-    { key: "nameCheck.reply.yes.offline", text: "Nice to meet you." },
-    { key: "nameSpell.say", text: "Sorry. Could you spell it for me? One letter at a time. Say done at the end." },
-    { key: "nameSpell.show", text: "Spell your name, one letter at a time" },
+    { key: "name.reply.offline", text: "Nice to meet you." },
     { key: "together.intro", text: "Next, how to ask me for help, any time." },
     { key: "together.say", text: "Just say, Hey Grace. Try it now." },
     { key: "together.show", text: "Say “Hey Grace”" },
@@ -211,11 +212,6 @@ const groups: Record<Group, Line[]> = {
     { key: "done.say.skipped", kind: "composed", text: "This is your Home. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings." },
     { key: "done.show", text: "Welcome to your Home" },
   ],
-  characters: [
-    { key: "char.capital", text: "capital" },
-    ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".split("").map((c) => ({ key: `char.${c}`, text: c })),
-    ...Object.values(symbolNames).map((name) => ({ key: `char.${name.replace(/ /g, "-")}`, text: name })),
-  ].map((line): Line => ({ ...line, kind: "spelled" })),
 };
 
 const lines = (Object.entries(groups) as [Group, Line[]][]).flatMap(([group, list]) => list.map((line) => ({ group, kind: line.kind ?? "literal", key: line.key, text: line.text })));
