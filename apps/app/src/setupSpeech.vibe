@@ -456,7 +456,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     if (t.live.voice !== handled) return try toggle(t.live.voice)
     const last = try calc(() => lastOf(t))
     const stage = stageOfNode(nodeOf[last.id])
-    if (shown && nodes[last.id].detour !== true && orderOf(state.progress.step) > orderOf(stage)) {
+    if (shown && nodes[last.id].detour !== true && nodes[last.id].auto === undefined && orderOf(state.progress.step) > orderOf(stage)) {
       const to = try calc(() => entryOf(state.progress.step, ctxOf(t)))
       if (to !== last.id) try apply({ to })
     }

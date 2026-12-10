@@ -379,7 +379,7 @@ export const nodes: Record<NodeId, Node> = {
     intro: () => "Next, let’s get you online.",
     say: () => "Let me look for your Wi‑Fi.",
     show: () => "Looking for Wi‑Fi",
-    auto: (ctx) => (ctx.wifi === "none" ? { to: "wifiNone" } : { to: "wifi", say: "Which one is your Wi‑Fi?", brief: true }),
+    auto: (ctx) => (ctx.online ? { to: connectFrom(ctx), say: "You’re connected!" } : ctx.wifi === "none" ? { to: "wifiNone" } : { to: "wifi", say: "Which one is your Wi‑Fi?", brief: true }),
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
   },
   wifiNone: {
