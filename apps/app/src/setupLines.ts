@@ -11,7 +11,7 @@ export type SetupVoice = {
   readonly provider?: Provider; readonly nameHeard?: string; readonly toldOn?: SetupStage; readonly google?: { readonly end: GoogleEnd; readonly on?: SetupStage };
   readonly saying?: string; readonly said?: string; readonly tune?: { readonly on: SetupStage; readonly question: string; readonly note?: string; readonly answers: readonly string[] };
   readonly more?: boolean; readonly wifiHelp?: boolean; readonly spell?: string; readonly account?: { readonly screen: AccountScreen; readonly phone?: string };
-  readonly before?: Said; readonly after?: Said; readonly listening?: boolean; readonly sentence?: { readonly key: string; readonly index: number }; readonly spelled?: { readonly count: number; readonly checking: boolean }; readonly soundOff?: boolean;
+  readonly before?: Said; readonly after?: Said; readonly listening?: boolean; readonly sentence?: { readonly key: string; readonly index: number }; readonly spelled?: { readonly count: number; readonly checking: boolean }; readonly soundOff?: boolean; readonly startedAt?: { readonly volume: number; readonly textPercent: number };
 };
 export type SetupLine = { readonly key: string; readonly text: string; readonly show: string; readonly value?: string; readonly answers: readonly string[]; readonly freeAnswer: boolean };
 
@@ -89,10 +89,11 @@ export const sizeNote = (at: number, by: number, moved: boolean): string | undef
   : at >= textSizeCount - 1 ? "This is the largest size." : at <= 0 ? "This is the smallest size." : undefined;
 export const stillHard = { hear: "That’s all right. My words will always be on the screen, so you can read along.", read: "That’s all right. I can always read things out loud for you." };
 
-export function lesson(voiceOn: boolean, volume: number, textPercent: number): string {
+export function lesson(voiceOn: boolean, volume: number, textPercent: number, startedAt: { readonly volume: number; readonly textPercent: number } | undefined): string {
   if (!voiceOn) return "Whenever you’d like to hear me, just say “talk to me”. And if anything is too small or too fast, just tell me.";
-  const louder = volume > 60 ? "louder" : volume < 60 ? "softer" : undefined;
-  const text = textPercent > 100 ? "bigger" : textPercent < 100 ? "smaller" : undefined;
+  const start = startedAt ?? { volume, textPercent };
+  const louder = volume > start.volume ? "louder" : volume < start.volume ? "softer" : undefined;
+  const text = textPercent > start.textPercent ? "bigger" : textPercent < start.textPercent ? "smaller" : undefined;
   const did = louder && text ? `made me ${louder} and the writing ${text}` : louder ? `made me ${louder}` : text ? `made the writing ${text}` : undefined;
   return did
     ? `You just ${did}. You can do that any time. If anything is too quiet, too small or too fast, just tell me, and I’ll change it.`

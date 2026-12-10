@@ -570,7 +570,12 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
     const step = state.progress.step
     if (step !== "MeetStep" && step !== "ComfortStep") return
     const prefs = (try workspace.get()).preferences.session
-    const lessonNow = try Effect.orDie(Effect.try(() => lesson(prefs.voiceOutput, prefs.volume, textScalePercent(prefs))))
+    const startedAt = (try SubscriptionRef.get(voice)).startedAt
+    const lessonNow = try Effect.orDie(Effect.try(() => lesson(prefs.voiceOutput, prefs.volume, textScalePercent(prefs), startedAt)))
+    if (startedAt === undefined && (label === "Louder" || label === "Softer" || label === "Make it bigger" || label === "Bigger" || label === "Smaller")) {
+      const before = { volume: prefs.volume, textPercent: textScalePercent(prefs) }
+      try SubscriptionRef.update(voice, (v) => ({ ...v, startedAt: v.startedAt ?? before }))
+    }
     if (label === soundOffLine.on) {
       workspace.send({ type: "changePreferences", settings: { ...prefs, voiceOutput: true } }, sentBy("Person")) catch () => undefined
       return
