@@ -306,7 +306,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const voiceOn = before.live.voice
     const state = try setup.get()
     const after = try calc(() => step === "back" ? wentBack(before, state) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false)))
-    try SubscriptionRef.set(talk, { ...after, reply: undefined })
+    try SubscriptionRef.set(talk, { ...after, reply: undefined, status: "talking", line: voiceOn ? "" : after.line })
     if (step !== "back") {
       const patch = step.patch ?? {}
       if (step.voice !== undefined && step.voice !== voiceOn) voiceByStep = true
