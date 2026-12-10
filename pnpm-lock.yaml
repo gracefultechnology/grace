@@ -243,8 +243,8 @@ importers:
         specifier: 0.0.13
         version: 0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vitest:
         specifier: 5.1.0
         version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(jsdom@31.0.1)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
@@ -349,8 +349,8 @@ importers:
         specifier: 0.0.13
         version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -431,8 +431,8 @@ importers:
         specifier: 0.0.13
         version: 0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3)
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -528,8 +528,8 @@ importers:
         specifier: 0.0.13
         version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -562,8 +562,8 @@ importers:
         specifier: 'catalog:'
         version: 0.1.3
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -602,8 +602,8 @@ importers:
         specifier: 0.0.13
         version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -626,8 +626,8 @@ importers:
         specifier: 'catalog:'
         version: 8.72.2(eslint@10.14.0(jiti@2.7.0))(typescript@6.0.3)
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
 
   packages/platform:
     dependencies:
@@ -654,8 +654,8 @@ importers:
         specifier: 0.0.13
         version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -688,8 +688,8 @@ importers:
         specifier: 0.0.13
         version: 0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -791,8 +791,8 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
       vibestack:
-        specifier: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz
-        version: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
+        specifier: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz
+        version: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
       vite:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -5958,9 +5958,9 @@ packages:
       typescript:
         optional: true
 
-  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz:
-    resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz}
-    version: 0.3.8
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz:
+    resolution: {tarball: https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz}
+    version: 0.4.2
     engines: {node: '>=26'}
     hasBin: true
     peerDependencies:
@@ -11563,7 +11563,7 @@ snapshots:
       vibelang-linux-arm64: 0.0.13
       vibelang-linux-x64: 0.0.13
 
-  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.3.8/vibestack-0.3.8.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7):
+  vibestack@https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz(patch_hash=a67fa5a3b84d83bb3c43a1dd40a0a287802442e1632456bad5ba45226773b95f)(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.1(effect@4.1.1)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.1)(playwright@1.65.0)(vibelang-vite@0.0.13(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.13(@babel/core@7.29.13)(effect@4.1.1)(typescript@6.0.3))(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7):
     dependencies:
       '@informalsystems/quint': 0.33.1
       lemmascript: 0.6.18(zod@4.6.7)

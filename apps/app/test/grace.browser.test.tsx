@@ -1,6 +1,6 @@
 // spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
 import { sentBy } from "../src/actors.auth.vibe";
-import { Effect } from "effect";
+import { Effect, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
 import { beforeEach, expect, inject, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -15,8 +15,12 @@ import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
 import { createAppRuntime } from "../src/runtime.ts";
 import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from "../src/surfacePlugin.ts";
-import { client, otherPassword, script, signIn } from "./cloud.vibe";
+import { client, modelTurns, otherPassword, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, launch } from "./journey.tsx";
+import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
+import { tabletShows } from "../src/agentTurn.ts";
+import { Conversation } from "../src/conversation.vibe";
+import { application } from "../src/app.vibe";
 import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, mount, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
 
@@ -74,11 +78,13 @@ async function start(withOutlook = false) {
       await expect.element(page.getByRole("region", { name: "Grace" }).getByRole("button", { name: "Send" })).toBeEnabled();
       await act(() => userEvent.keyboard("{Enter}"));
       await expect.element(page.getByText(reply.text)).toBeVisible();
+      await expect.poll(async () => (await run(Effect.flatMap(Effect.service(Workspaces), (w) => w.get()))).assistant.conversation.turn).not.toBe("Thinking");
     },
     tap: async (answer: string, reply: Reply) => {
       await scripted(answer, reply);
       await act(() => userEvent.click(page.getByRole("button", { name: answer })));
       await expect.element(page.getByText(reply.text)).toBeVisible();
+      await expect.poll(async () => (await run(Effect.flatMap(Effect.service(Workspaces), (w) => w.get()))).assistant.conversation.turn).not.toBe("Thinking");
     },
     apply: async (actions: GraceAction[], origin: Origin) => (await run(Effect.flatMap(Effect.service(Workspaces), (w) => Effect.flatMap(w.get(), ({ assistant }) =>
       Effect.flatMap(Effect.service(Agent), (agent) => agent.apply(actions, { generation: assistant.conversation.generation, workVersion: assistant.workVersion, origin }))))))
@@ -782,4 +788,117 @@ it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateVi
   await act(() => page.getByRole("textbox", { name: "Address" }).fill("https://water.example/account"));
   await act(() => userEvent.keyboard("{Enter}"));
   await expect.poll(() => native.called("createSurface").length).toBeGreaterThan(0);
+});
+
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"
+it("Path A keeps messages[0] byte-identical across turns and surfaces, injects volatile context once, and sends cache key + usage options", async () => {
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  const native = androidPagePluginAtItsBoundary({});
+  const runtime = ManagedRuntime.make(application(native.plugin, undefined, { url: cloud, key: secret }));
+  await mount(runtime);
+
+  const send = async (words: string, replyText: string) => {
+    await Effect.runPromise(Effect.provide(script(cloud, secret, [{ said: words, answer: JSON.stringify({ text: replyText, isQuestion: false, answers: [], actions: [] }) }]), client));
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(words));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
+    await expect.element(page.getByText(replyText, { exact: true })).toBeVisible();
+  };
+
+  await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
+  await send("What is on my home screen?", "You are on the home screen.");
+
+  await tap(page.getByRole("button", { name: "Close Grace", exact: true }));
+  await tap(page.getByRole("button", { name: /^Internet\b/ }));
+  await act(() => page.getByRole("textbox", { name: "Address" }).fill("https://example.org/help"));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.poll(() => native.called("createSurface").length).toBeGreaterThan(0);
+  await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
+  await send("What page is open now?", "You have Example open.");
+
+  const recorded = await Effect.runPromise(Effect.provide(modelTurns(cloud, secret), client));
+  expect(recorded.length).toBeGreaterThanOrEqual(2);
+  const [first, second] = recorded.slice(-2);
+
+  expect(first.messages[0]?.role).toBe("system");
+  expect(second.messages[0]?.role).toBe("system");
+  expect(first.messages[0]?.content).toBe(second.messages[0]?.content);
+  expect(first.messages[0]?.content).not.toContain("It is ");
+  expect(first.messages[0]?.content).not.toContain(tabletShows);
+
+  for (const turn of [first, second]) {
+    expect(turn.prompt_cache_key).toMatch(/^grace-chat-v1:[0-9a-f]{64}$/);
+    expect(turn.stream_options).toEqual({ include_usage: true });
+    const contextMessages = turn.messages.filter((message) => message.role === "user" && message.content.startsWith(tabletShows));
+    expect(contextMessages).toHaveLength(1);
+    expect(turn.messages.some((message) => message.content.includes("Live browser screen right now"))).toBe(false);
+    expect(turn.messages.at(-3)?.content.startsWith(tabletShows)).toBe(true);
+    expect(turn.messages.at(-2)).toEqual({ role: "assistant", content: "Understood." });
+  }
+  expect(first.prompt_cache_key).toBe(second.prompt_cache_key);
+});
+
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A streamed reply arrives in order and ends the turn once"
+it("Path B warms on open, ignores provisional tokens, streams settled reply text, and reports barge-in via /heard", async () => {
+  const { agent, requests, listeners, warmed, heardReports, created } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  await mount(runtime);
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).device.reasoningAvailable).toBe(true);
+
+  await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
+  await expect.poll(() => warmed).toEqual(["/api/turns/warm"]);
+
+  const workspace = await runtime.runPromise(Workspaces);
+  await expect.poll(() => runtime.runSync(workspace.get()).assistant.conversation.turn).toBe("Ready");
+  await act(() => runtime.runPromise(Effect.gen(function* () {
+    const current = yield* workspace.get();
+    const { connectivity, reasoningAvailable, observationAllowed } = current.device;
+    yield* workspace.send({
+      type: "setAvailability",
+      availability: { connection: connectivity, reasoning: reasoningAvailable, microphone: true, observation: observationAllowed },
+    }, sentBy("Host"));
+    const talking = yield* workspace.send({ type: "talk" }, sentBy("Person"));
+    const turns = yield* Conversation;
+    yield* turns.hear({ tag: "Hear", token: talking.state.assistant.conversation.generation, text: "Tell me a short story", owner: "HumanAudio" });
+  })));
+  await expect.poll(() => sentTurn(requests[0]?.body).said).toBe("Tell me a short story");
+
+  const streamId = requests[0].id;
+  const emit = (payload: Record<string, unknown>) => act(() => {
+    listeners.get("streamData")?.({ id: streamId, data: JSON.stringify(payload) });
+    return Promise.resolve();
+  });
+
+  await emit({ type: "acknowledgment", text: "Checking that now" });
+  await emit({ type: "token", text: '{"text": "Provisional draft that must never appear', provisional: true });
+  expect(page.getByText(/Provisional draft/).query()).toBeNull();
+
+  await emit({ type: "token", text: '{"text": "Once upon a sunny morning' });
+  await expect.element(page.getByText("Once upon a sunny morning", { exact: true })).toBeVisible();
+
+  const finalText = "Once upon a sunny morning, a robin sang outside the kitchen window.";
+  const bargedIn = runtime.runPromise(Stream.runHead(Stream.mapEffect(
+    Stream.filter(workspace.changes, (state) => state.assistant.conversation.turn === "Speaking" && state.assistant.conversation.messages.at(-1)?.text === finalText),
+    (state) => workspace.send({
+      type: "interact",
+      input: { tag: "BargeIn", token: state.assistant.conversation.generation, spoken: 25, owner: "HumanAudio" },
+    }, sentBy("Host")),
+  )));
+  await act(() => {
+    listeners.get("streamData")?.({
+      id: streamId,
+      data: JSON.stringify({
+        type: "done",
+        messageId: "msg-barge-1",
+        fullText: JSON.stringify({ text: finalText, isQuestion: false, answers: [], actions: [] }),
+      }),
+    });
+    listeners.get("streamEnd")?.({ id: streamId, status: 200 });
+    return Promise.resolve();
+  });
+  await bargedIn;
+
+  await expect.poll(() => heardReports).toEqual([{
+    path: `/api/conversations/${created[0].id}/messages/msg-barge-1/heard`,
+    body: { heardText: finalText.slice(0, 25).trim() },
+  }]);
 });

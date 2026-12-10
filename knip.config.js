@@ -96,12 +96,15 @@ export default {
     },
     "apps/app": {
       "entry": [
+        "agent/entry.vibe",
+        "agent/graceProductPlugin.vibe",
         "test/bombadil.ts",
         "test/drivers/*.ts",
         "test/**/*.test.{ts,tsx,vibe}",
         "src/**/*.{schema,contract}.{ts,vibe}"
       ],
       "project": [
+        "agent/**/*.{ts,vibe}",
         "src/**/*.{ts,tsx,vibe,vibex,css}",
         "test/**/*.{ts,tsx,vibe,vibex}"
       ],

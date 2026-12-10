@@ -1,0 +1,9 @@
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+import { runAgentCli } from "../../../vendor/eliza/packages/agent-host/src/cli.vibe"
+import { GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin } from "./graceProductPlugin.vibe"
+
+runAgentCli({
+  bundled: [
+    { packageName: GRACE_PRODUCT_PLUGIN_NAME, plugin: graceProductPlugin },
+  ],
+})

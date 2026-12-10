@@ -17,7 +17,7 @@ import type { MailContent } from "./connector.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import type { GuidedManagedSelection } from "./managedReads.vibe"
 import { namesCode, withhold } from "./private.ts"
-import { Action } from "./reply.schema.ts"
+import { Action, tapOnlyCareActions } from "./reply.schema.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, sameSiteOrigin, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
@@ -146,8 +146,24 @@ const described = (kind: Kind) =>
 
 const kinds = Option.getOrElse(Schema.decodeUnknownOption(Kinds)(Schema.toJsonSchemaDocument(Action).schema), () => ({ anyOf: [] }))
 const known = new Set(kinds.anyOf.flatMap((kind) => kind.properties.kind?.enum ?? []))
+const omittedFromPromptVocabulary: ReadonlySet<string> = new Set([
+  ...tapOnlyCareActions,
+  "draftMessage",
+  "deleteAppointment",
+  "confirmAppointment",
+  "cancelAppointment",
+  "fill",
+  "ReachNamedPage",
+  "SortPublicListing",
+  "SearchPublicSite",
+  "ReadLatestRecord",
+])
+const promptKinds = kinds.anyOf.filter((kind) => {
+  const name = kind.properties.kind?.enum?.[0]
+  return name === undefined || !omittedFromPromptVocabulary.has(name)
+})
 
-export const vocabulary = `Each action is one object in "actions": ${kinds.anyOf.map(described).join("; ")}. A field marked ? may be left out. An action written any other way is not done.`
+export const vocabulary = `Each action is one object in "actions": ${promptKinds.map(described).join("; ")}. A field marked ? may be left out. An action written any other way is not done.`
 
 const mailTarget = (account: number, ref: string) => `mail:${account}:${ref}`
 const eventTarget = (key: number, id: string) => `event:${key}:${id}`
@@ -579,6 +595,9 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
   const part = legacy || (device.surface !== "Email" && device.surface !== "Calendar") ? screen(s)
     : { lines: visibleManaged === "" ? [] : [visibleManaged], targets: [] }
   const reports = [...notDone.map(({ action, outcome, detail }) => `${action.kind} ${outcomes[outcome]}${detail ? ` (${detail})` : ""}`), ...unread.map(unreadReport)]
+  const activeBrowserWalkthrough = device.surface === "Browser" &&
+    s.workspace.execution.phase !== "Idle" &&
+    !s.workspace.plan.steps.some((step) => step.tag === "ReadMail" || step.tag === "ReadCalendar" || step.tag === "SaveMailAppointment")
   const lines = [
     `It is ${today(now)}.`,
     `On the screen: ${surfaces[device.surface]}. The internet is ${device.connectivity === "Online" ? "connected" : "not connected"}. Your window is ${assistant.presentation === "Expanded" ? "expanded" : "compact"}.`,
@@ -586,7 +605,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     ...part.targets.length === 0 ? [] : [`Targets you may point at: ${part.targets.join(", ")}.`],
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
     ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
-    ...legacy && !privateView ? always(s, now) : [],
+    ...legacy && !privateView && !activeBrowserWalkthrough ? always(s, now) : [],
     ...assistant.activity === "NoTask" ? [] : [`You are helping with: ${assistant.goal}.`],
     ...walkthroughStatusLines(s.workspace, s.walkthroughHistory, s.walkthroughDetails),
     ...reports.length === 0 ? [] : [`The tablet, not the person, tells you about your last answer: ${reports.join("; ")}. If you told them it was done, say plainly and kindly that it was not.`],

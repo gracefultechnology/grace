@@ -347,7 +347,20 @@ const NodeManifest = Schema.Struct({ schema: Schema.Literal(1), abi: Abi, ...Nod
 const NodeLock = Schema.Struct({ ...NodeToolchain, sourceSha256: Digest, buildCommit: Commit, entries: Schema.Array(Schema.Struct({
   abi: Abi, sha256: Digest, archiveSha256: Digest, url: SourceArtifact,
 })) });
-const BundlePin = Schema.Struct({ schema: Schema.Literal(1), sourceCommit: Commit });
+const BundlePin = Schema.Struct({ schema: Schema.Literal(1), sourceCommit: Commit, plugins: Schema.Array(Schema.String) });
+const agentBundleInputs = ["agent/entry.vibe", "agent/graceProductPlugin.vibe", "agent/appGuide.ts", "agent/policy.json"];
+
+function agentBundleInputDigest() {
+  const hash = createHash("sha256");
+  hash.update(JSON.stringify(pluginLoad));
+  for (const relative of agentBundleInputs) {
+    hash.update("\0");
+    hash.update(relative);
+    hash.update("\0");
+    hash.update(readFileSync(path.join(app, relative)));
+  }
+  return hash.digest("hex").slice(0, 16);
+}
 
 function resolveNodeRuntime(directory: string, lock: typeof NodeLock.Type, abi: Abi) {
   const selected = lock.entries.filter((entry) => entry.abi === abi);
@@ -394,21 +407,58 @@ function resolveNodeRuntime(directory: string, lock: typeof NodeLock.Type, abi: 
 
 function bundleAgent(commit: string, bundle: string) {
   execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/core-node", "run", "build"], { stdio: "inherit" });
-  execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/agent-host", "exec", "vibelang", "-p", "tsconfig.device.json"], { stdio: "inherit" });
-  const build = path.join(upstream, "packages/agent-host/dist/src/bundle/build.js");
-  execFileSync(process.execPath, ["--input-type=module", "--eval", [
-    'import { pathToFileURL } from "node:url";',
-    'const [file, outDir, sourceCommit, plugins] = process.argv.slice(1);',
-    'const { buildAgentBundle } = await import(pathToFileURL(file).href);',
-    'await buildAgentBundle({ outDir, sourceCommit, plugins: JSON.parse(plugins) });',
-  ].join("\n"), build, bundle, commit, JSON.stringify(pluginLoad)], { cwd: upstream, stdio: "inherit" });
+  const build = path.join(upstream, "packages/agent-host/src/bundle/build.vibe");
+  const sourceRoot = path.resolve(app, "../..");
+  execFileSync(process.execPath, [
+    "--no-warnings",
+    "--conditions", "eliza-source",
+    "--import", "vibelang/register",
+    "--input-type=module",
+    "--eval",
+    [
+      'import { pathToFileURL } from "node:url";',
+      'const [file, outDir, sourceCommit, sourceRoot, plugins, entry] = process.argv.slice(1);',
+      'const { buildAgentBundle } = await import(pathToFileURL(file).href);',
+      'await buildAgentBundle({ outDir, sourceCommit, sourceRoot, plugins: JSON.parse(plugins), entry });',
+    ].join("\n"),
+    build,
+    bundle,
+    commit,
+    sourceRoot,
+    JSON.stringify(pluginLoad),
+    "apps/app/agent/entry.vibe",
+  ], {
+    cwd: path.join(upstream, "packages/agent-host"),
+    env: { ...process.env, VIBELANG_CACHE_DIR: path.join(upstream, "packages/agent-host/.cache/vibelang") },
+    stdio: "inherit",
+  });
+}
+
+function bundleMatches(manifestFile: string, commit: string) {
+  const pin = Schema.decodeUnknownSync(BundlePin)(readJson(manifestFile));
+  return pin.sourceCommit === commit && isDeepStrictEqual(pin.plugins, pluginLoad);
+}
+
+function readStamp(file: string) {
+  try {
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return undefined;
+  }
+}
+
+function writeStamp(file: string, digest: string) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(temp, `${digest}\n`);
+  renameSync(temp, file);
 }
 
 function agentRuntime(abi: Abi) {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   const commit = Schema.decodeUnknownSync(Commit)(git(app, "rev-parse", "HEAD:vendor/eliza"));
   if (git(upstream, "rev-parse", "HEAD") !== commit) throw new Error(`The Eliza checkout must match Grace's gitlink ${commit}`);
-  const output = path.join(artifacts, "agent-runtime", commit, abi);
+  const inputDigest = agentBundleInputDigest();
+  const output = path.join(artifacts, "agent-runtime", `${commit}-${inputDigest}`, abi);
   const inventory = path.join(output, "android/app/src/main/assets/agent/inventory.json");
   if (!existsSync(inventory)) {
     const runtime = path.join(upstream, "packages/os/dist/android", abi);
@@ -416,15 +466,17 @@ function agentRuntime(abi: Abi) {
     const nodeLockFile = path.join(upstream, "packages/os/aosp/runtime/node.lock.json");
     const bundleFile = path.join(bundle, "agent.mjs");
     const bundleManifest = path.join(bundle, "manifest.json");
+    const bundleStamp = path.join(bundle, "grace-inputs.sha256");
     if (!existsSync(nodeLockFile)) throw new Error(`Pinned Eliza runtime ${commit} lacks the reviewed Android Node lock`);
     const nodeLock = Schema.decodeUnknownSync(NodeLock)(readJson(nodeLockFile));
     const androidNode = resolveNodeRuntime(runtime, nodeLock, abi);
-    if (!existsSync(bundleFile) || !existsSync(bundleManifest)
-        || Schema.decodeUnknownSync(BundlePin)(readJson(bundleManifest)).sourceCommit !== commit) {
+    const freshStamp = readStamp(bundleStamp) === inputDigest;
+    if (!existsSync(bundleFile) || !existsSync(bundleManifest) || !freshStamp || !bundleMatches(bundleManifest, commit)) {
       const sourceEdits = git(upstream, "status", "--porcelain", "--", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
         "packages/core", "packages/core-node", "packages/cloud", "packages/agent", "packages/agent-host", "packages/os", "spec", "vibestack");
       if (sourceEdits) throw new Error("The Eliza device source has uncommitted changes");
       bundleAgent(commit, bundle);
+      writeStamp(bundleStamp, inputDigest);
     }
     stageRuntimePayload({
       runtime: androidNode, nodeLock,
@@ -432,8 +484,8 @@ function agentRuntime(abi: Abi) {
     });
   }
   const manifest = path.join(path.dirname(inventory), "manifest.json");
-  if (Schema.decodeUnknownSync(BundlePin)(readJson(manifest)).sourceCommit !== commit)
-    throw new Error("The staged Android bundle belongs to another Eliza commit");
+  if (!bundleMatches(manifest, commit))
+    throw new Error("The staged Android bundle belongs to another Eliza commit or plugin set");
   return output;
 }
 
