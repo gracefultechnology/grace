@@ -196,6 +196,10 @@ public final class GraceAccount extends Plugin {
   GraceGoogleConnection.connect(call, getActivity());
  }
 
+ @PluginMethod public void closeGoogle(PluginCall call) {
+  GraceGoogleConnection.close(call);
+ }
+
  @PluginMethod public void disconnectGoogle(PluginCall call) {
   GraceGoogleConnection.disconnect(call, getActivity());
  }

@@ -4,10 +4,8 @@ import ai.eliza.plugins.securestore.google.NativeGoogleAuthorization;
 import android.app.Activity;
 import android.os.CancellationSignal;
 import androidx.activity.ComponentActivity;
-import androidx.activity.result.ActivityResult;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.IntentSenderRequest;
-import androidx.activity.result.contract.ActivityResultContracts;
+import android.content.Intent;
+import android.content.IntentSender;
 import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 import com.google.android.gms.auth.api.identity.AuthorizationClient;
@@ -17,7 +15,6 @@ import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.CommonStatusCodes;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -26,6 +23,8 @@ final class GraceGoogleConsent {
  private static final Pattern EMAIL = Pattern.compile("[^\\s@]+@[^\\s@]+\\.[^\\s@]+");
  private static final Pattern CLIENT_ID = Pattern.compile("[0-9]+-[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com");
  private static final Pattern SERVER_CODE = Pattern.compile("[A-Za-z0-9/_.~-]{10,2048}");
+ private static final int SIGN_IN = 0x4701;
+ private static Consent shown;
 
  record Capabilities(boolean mail, boolean calendar, boolean sendMail, boolean trashMail, boolean writeCalendar) {
   Capabilities {
@@ -72,13 +71,21 @@ final class GraceGoogleConsent {
   });
  }
 
+ static boolean returned(int requestCode, int resultCode, Intent data) {
+  if (requestCode != SIGN_IN) return false;
+  var consent = shown;
+  shown = null;
+  if (consent != null) consent.returned(resultCode, data);
+  return true;
+ }
+
  private static final class Consent implements DefaultLifecycleObserver {
   private final ComponentActivity host;
   private final Request request;
   private final CancellationSignal cancellation;
   private final Consumer<Result> reply;
   private final List<String> selectedScopes;
-  private ActivityResultLauncher<IntentSenderRequest> launcher;
+  private AuthorizationClient client;
   private boolean finished;
 
   Consent(ComponentActivity host, Request request, CancellationSignal cancellation, Consumer<Result> reply) {
@@ -91,50 +98,52 @@ final class GraceGoogleConsent {
 
   void start() {
    host.getLifecycle().addObserver(this);
-   cancellation.setOnCancelListener(() -> host.getMainExecutor().execute(() -> finish(new Canceled())));
+   cancellation.setOnCancelListener(() -> host.getMainExecutor().execute(this::close));
    if (cancellation.isCanceled()) { finish(new Canceled()); return; }
    List<String> scopes = new ArrayList<>();
    scopes.add("openid");
    scopes.add("email");
    scopes.addAll(selectedScopes);
    try {
-    var client = Identity.getAuthorizationClient(host);
+    client = Identity.getAuthorizationClient(host);
     var authorization = NativeGoogleAuthorization.request(request.serverClientId(), request.verifiedEmail(), scopes);
     client.authorize(authorization).addOnCompleteListener(host.getMainExecutor(), task -> {
      if (finished) return;
      if (task.isCanceled()) finish(new Canceled());
      else if (!task.isSuccessful()) fail(task.getException());
-     else authorized(client, task.getResult());
+     else authorized(task.getResult());
     });
    } catch (RuntimeException unavailable) {
     finish(new Unavailable());
    }
   }
 
-  private void authorized(AuthorizationClient client, AuthorizationResult result) {
+  private void authorized(AuthorizationResult result) {
    if (cancellation.isCanceled()) { finish(new Canceled()); return; }
    if (result == null || host.isDestroyed() || host.isFinishing()) { finish(new Unavailable()); return; }
    if (!result.hasResolution()) { issued(result); return; }
    var pending = result.getPendingIntent();
    if (pending == null) { finish(new Unavailable()); return; }
    try {
-    launcher = host.getActivityResultRegistry().register("grace-google-consent-" + UUID.randomUUID(),
-      new ActivityResultContracts.StartIntentSenderForResult(), answer -> returned(client, answer));
-    launcher.launch(new IntentSenderRequest.Builder(pending.getIntentSender()).build());
-   } catch (RuntimeException unavailable) {
+    shown = this;
+    GraceListening.start(host);
+    host.startIntentSenderForResult(pending.getIntentSender(), SIGN_IN, null, 0, 0, 0);
+   } catch (IntentSender.SendIntentException | RuntimeException unavailable) {
+    shown = null;
     finish(new Unavailable());
    }
   }
 
-  private void returned(AuthorizationClient client, ActivityResult answer) {
+  private void close() {
+   if (shown != this) { finish(new Canceled()); return; }
+   host.finishActivity(SIGN_IN);
+   host.startActivity(new Intent(host, host.getClass()).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+  }
+
+  private void returned(int resultCode, Intent data) {
    if (finished) return;
-   var data = answer.getData();
-   if (answer.getResultCode() == Activity.RESULT_CANCELED) {
-    var launchFailed = data != null && data.hasExtra(ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION);
-    finish(launchFailed ? new Unavailable() : new Canceled());
-    return;
-   }
-   if (answer.getResultCode() != Activity.RESULT_OK || data == null) { finish(new Unavailable()); return; }
+   if (resultCode == Activity.RESULT_CANCELED) { finish(new Canceled()); return; }
+   if (resultCode != Activity.RESULT_OK || data == null) { finish(new Unavailable()); return; }
    try { issued(client.getAuthorizationResultFromIntent(data)); }
    catch (ApiException failure) { fail(failure); }
    catch (RuntimeException unavailable) { finish(new Unavailable()); }
@@ -161,7 +170,8 @@ final class GraceGoogleConsent {
    finished = true;
    cancellation.setOnCancelListener(null);
    host.getLifecycle().removeObserver(this);
-   if (launcher != null) launcher.unregister();
+   if (shown == this) shown = null;
+   GraceListening.stop(host);
    reply.accept(cancellation.isCanceled() ? new Canceled() : result);
   }
  }

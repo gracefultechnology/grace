@@ -1,4 +1,4 @@
-// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Working together rings Talk while Grace speaks"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Working together rings Talk while Grace speaks"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"
 import { AnswerChip, AnswerChips, Button, GraceDock, Input, PageText, SetupStep, type SetupRing, type SetupStepProps } from "@repo/ui";
 import { Effect } from "effect";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
@@ -23,7 +23,7 @@ import {
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import { firstQuestion, shownLine, skipCostCopy, stepCopy, wifiLines } from "./setupLines.ts";
+import { firstQuestion, googleOpensDirectly, openGoogleLabel, shownLine, skipCostCopy, stepCopy, tryAgain, wifiLines } from "./setupLines.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupVoice, useWorkspace } from "./useApp.ts";
 import { Wifi, type WifiShell } from "./Wifi.tsx";
@@ -86,6 +86,7 @@ export function SetupOverlay() {
     void runOnboarding((s) => s.leave()).then(() => { if (can(event)) void send(event); });
   };
   const askFirstQuestion = () => speech((s) => s.askFirstQuestion(false));
+  const openGoogle = () => speech((s) => s.openGoogle());
 
   let content: ReactNode;
   if (step === "ComfortStep" && preferences) {
@@ -108,7 +109,17 @@ export function SetupOverlay() {
       ? <GraceAccountSettings />
       : <Button variant="tinted" size="pill" onClick={() => openSetting("NetworkSettings")}>Connect Wi‑Fi first</Button>;
   } else if (step === "EmailStep") {
-    content = provider === undefined ? (
+    content = voice.google?.on === "EmailStep" ? (
+      voice.google.end === "Failed" ? (
+        <AnswerChips>
+          <AnswerChip onClick={openGoogle}>{tryAgain}</AnswerChip>
+        </AnswerChips>
+      ) : null
+    ) : provider === "Google" && googleOpensDirectly(setup) ? (
+      <AnswerChips>
+        <AnswerChip onClick={openGoogle}>{openGoogleLabel}</AnswerChip>
+      </AnswerChips>
+    ) : provider === undefined ? (
       <AnswerChips>
         <AnswerChip onClick={() => setProvider("Google")}>Google</AnswerChip>
         <AnswerChip onClick={() => setProvider("Apple")}>Apple</AnswerChip>

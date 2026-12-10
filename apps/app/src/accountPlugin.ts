@@ -26,6 +26,7 @@ interface AccountPlugin {
   accountRequest?(request: TabletAccountRequest): Promise<unknown>;
   connectGoogle?(request: TabletGoogleConsent): Promise<unknown>;
   disconnectGoogle?(request: { accountId: string }): Promise<void>;
+  closeGoogle?(): Promise<void>;
   beginSignIn(): Promise<void>;
   signInMethods?(): Promise<unknown>;
   sendSignInCode?(request: { address: string }): Promise<unknown>;
@@ -49,7 +50,7 @@ interface AccountPlugin {
   addListener(event: "sessionChanged", listener: (status: AccountStatus) => void): Promise<PluginListenerHandle>;
 }
 
-export type AccountBridge = Pick<AccountPlugin, "status" | "accountRequest" | "beginSignIn" | "signInMethods" | "sendSignInCode" | "verifySignInCode" | "cancelSignInCode" | "beginLeaseUpgrade" | "cancelLeaseUpgrade" | "connectGoogle" | "disconnectGoogle" | "readGoogle" | "signOut" | "cleanupLegacySignIn" | "addListener">;
+export type AccountBridge = Pick<AccountPlugin, "status" | "accountRequest" | "beginSignIn" | "signInMethods" | "sendSignInCode" | "verifySignInCode" | "cancelSignInCode" | "beginLeaseUpgrade" | "cancelLeaseUpgrade" | "connectGoogle" | "closeGoogle" | "disconnectGoogle" | "readGoogle" | "signOut" | "cleanupLegacySignIn" | "addListener">;
 
 export type AccountClient = AccountBridge & Partial<Omit<AccountPlugin, keyof AccountBridge>>;
 

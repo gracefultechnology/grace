@@ -1,6 +1,9 @@
-// spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+// spec/app/conversation.md, "Help during Google's sign-in stays out of her transcript"; spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
 import { echoTailMs } from "../gen/app__conversation.effect.vibe"
-import { Machine as Setup, type Setup as SetupState, type SetupStage, canToldWhereVoiceGoes, listens, readsAloud } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, type Setup as SetupState, type SetupStage, canOpenGoogle, canToldWhereVoiceGoes, listens, readsAloud, speaksNow } from "../gen/app__setup.effect.vibe"
+import { AccountActions } from "./graceAccount.vibe"
+import type { EmbeddedAgent } from "./agentPlugin.ts"
+import { helpRoom, signInHelp } from "./graceTurns.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Conversation } from "./conversation.vibe"
 import { Complete, Input, Ready, SpeechEnded, UnavailableEvent, busy, heldAudioBytes, outputVolume, pageVisible, phrases, relayFailure, speechConnection, speechEvents, wire } from "./graceSpeech.vibe"
@@ -8,7 +11,7 @@ import { gracePlayback, openMicrophone, speechFrame, type Microphone } from "./g
 import { echoes, spokenAnswer } from "./heard.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
-import { type Provider, type SetupLine, type SetupVoice, firstQuestion, heardName, notNow, shownLine } from "./setupLines.ts"
+import { type GoogleEnd, type Provider, type SetupLine, type SetupVoice, firstQuestion, googleOpensDirectly, googleHelpContext, heardName, leavingGoogle, notNow, openGoogleLabel, shownLine, tryAgain } from "./setupLines.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -17,13 +20,14 @@ export service SetupSpeech {
   choose(provider: Provider | undefined): void!!
   confirmName(right: boolean): boolean!!
   askFirstQuestion(spoken: boolean): boolean!!
+  openGoogle(): boolean!!
 }
 
 type Frame = { kind: "open" } | { kind: "closed" } | { kind: "received"; payload: unknown } | { kind: "drained"; id: number } |
   { kind: "setup"; setup: SetupState } | { kind: "voice"; voice: SetupVoice } | { kind: "volume"; volume: number }
 
 type Reply = { kind: "Choose"; provider: Provider } | { kind: "Name"; name: string } | { kind: "Confirm"; right: boolean } |
-  { kind: "Answer" } | { kind: "NotNow" } | { kind: "Ask" } | { kind: "Again" } | { kind: "Nothing" }
+  { kind: "Answer" } | { kind: "NotNow" } | { kind: "Ask" } | { kind: "Open" } | { kind: "Again" } | { kind: "Nothing" }
 
 export function setupReply(step: SetupStage, line: SetupLine, words: string): Reply {
   const said = words.trim()
@@ -42,10 +46,11 @@ export function setupReply(step: SetupStage, line: SetupLine, words: string): Re
   if (chosen === "Google" || chosen === "Apple") return { kind: "Choose", provider: chosen }
   if (chosen === "Yes" || chosen === "No") return { kind: "Confirm", right: chosen === "Yes" }
   if (chosen === firstQuestion) return { kind: "Ask" }
+  if (chosen === openGoogleLabel || chosen === tryAgain) return { kind: "Open" }
   return { kind: "Again" }
 }
 
-effect function runSession(native: boolean, setup: Setup.Shape, workspace: Workspaces.Shape, voice: SubscriptionRef.SubscriptionRef<SetupVoice>, act: (step: SetupStage, reply: Reply) => void!!) {
+effect function runSession(native: boolean, setup: Setup.Shape, workspace: Workspaces.Shape, voice: SubscriptionRef.SubscriptionRef<SetupVoice>, act: (step: SetupStage, reply: Reply) => void!!, help: ((words: string) => string!unknown) | undefined) {
   let latest = try setup.get()
   if (!readsAloud(latest) || !(try pageVisible())) return
   const { socket } = try speechConnection(native)
@@ -59,18 +64,18 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
     Stream.map(SubscriptionRef.changes(voice), (state): Frame => ({ kind: "voice", voice: state })),
     Stream.map(Stream.changes(Stream.map(workspace.changes, (state) => outputVolume(state.preferences.session))), (volume): Frame => ({ kind: "volume", volume })),
     Stream.filterMap(Stream.fromEventListener(webView.document, "visibilitychange"), () =>
-      webView.hidden() ? Result.succeed({ kind: "closed" } as const) : Result.failVoid),
+      webView.hidden() && !latest.googleOpen ? Result.succeed({ kind: "closed" } as const) : Result.failVoid),
   ], { concurrency: "unbounded" })
   let ready = false
   let latestVoice = try SubscriptionRef.get(voice)
   let volume = outputVolume((try workspace.get()).preferences.session)
-  let speaking: { id: number; text: string; told: boolean; receivedAudio: boolean } | null = null
+  let speaking: { id: number; key: string; text: string; told: boolean; receivedAudio: boolean } | null = null
   let justSaid: { text: string; until: number } | null = null
   let sayingKey: string | undefined
   let repeated: string | undefined
   let nextId = 0
   if (microphone) try Effect.try(() => microphone.attach((pcm) => {
-    if (ready && speaking === null && listens(latest) && !webView.hidden() && socket.readyState === 1 && socket.bufferedAmount < heldAudioBytes + 128_000) socket.send(pcm)
+    if (ready && speaking === null && listens(latest) && (!webView.hidden() || latest.googleOpen) && socket.readyState === 1 && socket.bufferedAmount < heldAudioBytes + 128_000) socket.send(pcm)
   }))
 
   effect function stopPlayback() {
@@ -92,12 +97,13 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
       const told = setup.send({ type: "toldWhereVoiceGoes" }) catch () => undefined
       if (told !== undefined) try SubscriptionRef.update(voice, (v) => ({ ...v, toldOn: now.progress.step }))
     }
+    if (done.key.endsWith("EmailStep:Google") && canOpenGoogle(try setup.get())) try act("EmailStep", { kind: "Open" })
   }
 
-  effect function say(text: string, told: boolean) {
+  effect function say(key: string, text: string, told: boolean) {
     try stopPlayback()
     const id = ++nextId
-    speaking = { id, text, told, receivedAudio: false }
+    speaking = { id, key, text, told, receivedAudio: false }
     if (volume === 0) {
       try finish(id)
       return
@@ -114,24 +120,36 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
       if (speaking === null || latest.phase !== "Ended") throw new SpeechEnded()
       return
     }
+    if (!speaksNow(latest)) return
     const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
     if (line.key === sayingKey) return
     sayingKey = line.key
     repeated = undefined
-    try say(line.text, line.key.startsWith("told:"))
+    try say(line.key, line.text, line.key.startsWith("told:"))
   }
 
   effect function heard(words: string) {
     if (!listens(latest) || speaking !== null) return
     const now = try Clock.currentTimeMillis
     if (justSaid !== null && now <= justSaid.until && (try Effect.orDie(Effect.try(() => echoes(words, justSaid?.text ?? ""))))) return
+    if (latest.googleOpen) {
+      const leaving = try Effect.orDie(Effect.try(() => spokenAnswer(words, "", leavingGoogle).kind === "Answer"))
+      if (leaving) {
+        try act(latest.progress.step, { kind: "NotNow" })
+        return
+      }
+      if (help === undefined) return
+      const answer = help(words) catch () => undefined
+      if (answer !== undefined && answer.trim() !== "" && (try setup.get()).googleOpen) try say("help", answer, false)
+      return
+    }
     const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
     const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, words)))
     if (reply.kind === "Nothing") return
     if (reply.kind === "Again") {
       if (repeated === line.key) return
       repeated = line.key
-      try say(line.text, false)
+      try say(line.key, line.text, false)
       return
     }
     try act(latest.progress.step, reply)
@@ -154,7 +172,7 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
       if (volume === 0 && speaking !== null) {
         const id = speaking.id
         try stopPlayback()
-        speaking = { id, text: "", told: false, receivedAudio: false }
+        speaking = { id, key: "", text: "", told: false, receivedAudio: false }
         try finish(id)
       }
       return
@@ -204,13 +222,17 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
   })
 }
 
-export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect {
+export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) => Layer.effect(SetupSpeech, effect {
   const setup = try Setup
   const workspace = try Workspaces
   const onboarding = try SetupOnboarding
   const details = try SavedDetailsService
   const replies = try Conversation
+  const accounts = try AccountActions
+  const scope = try Scope.Scope
   const voice = try SubscriptionRef.make<SetupVoice>({})
+  const room = try helpRoom()
+  const help = agent === undefined ? undefined : (words: string) => signInHelp(agent, room, googleHelpContext, words)
 
   effect function choose(provider: Provider | undefined) {
     try SubscriptionRef.update(voice, (v) => ({ ...v, provider }))
@@ -232,7 +254,35 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     return try replies.say({ tag: "SendDraft", revision: draftRevision })
   }
 
+  effect function openGoogle() {
+    const before = try setup.get()
+    if (!canOpenGoogle(before) || !(try Effect.orDie(Effect.try(() => googleOpensDirectly(before))))) return false
+    const opened = setup.send({ type: "openGoogle" }) catch () => undefined
+    if (opened === undefined) return false
+    try Ref.set(room, undefined)
+    try SubscriptionRef.update(voice, (v) => ({ ...v, google: undefined }))
+    const finished = try accounts.run({ kind: "connectGoogle", expectedEmail: "" })
+    const after = try setup.get()
+    const signedIn = finished && after.googleLink.tag === "GoogleLinkConnected"
+    const end: GoogleEnd = signedIn ? "SignedIn" : finished ? "Left" : after.facts.online ? "Failed" : "Offline"
+    const closed = setup.send(end === "Left" ? { type: "googleLeft" } : { type: "googleReturned" }) catch () => undefined
+    const step = (closed?.state ?? after).progress.step
+    const stays = end === "Failed" || end === "Offline"
+    const on: SetupStage | undefined = stays ? "EmailStep" : step === "EmailStep" ? undefined : step
+    const provider: Provider | undefined = stays ? "Google" : undefined
+    try SubscriptionRef.update(voice, (v) => ({ ...v, provider, google: { end, on } }))
+    return signedIn
+  }
+
   effect function act(step: SetupStage, reply: Reply) {
+    if ((try setup.get()).googleOpen) {
+      if (reply.kind === "NotNow") try accounts.closeGoogle()
+      return
+    }
+    if (reply.kind === "Open") {
+      try fork.in(scope) Effect.ignore(openGoogle())
+      return
+    }
     if (reply.kind === "Choose") try choose(reply.provider)
     else if (reply.kind === "Name") try SubscriptionRef.update(voice, (v) => ({ ...v, nameHeard: reply.name }))
     else if (reply.kind === "Confirm") try confirmName(reply.right)
@@ -243,8 +293,11 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     } else if (reply.kind === "Ask") try askFirstQuestion(true)
   }
 
-  try fork.scoped Stream.runForEach(Stream.changes(Stream.map(setup.changes, (s) => s.progress.step)), () =>
-    SubscriptionRef.update(voice, (v) => ({ ...v, provider: undefined, nameHeard: undefined })))
+  try fork.scoped Stream.runForEach(Stream.changes(Stream.map(setup.changes, (s) => s.progress.step)), (step) =>
+    SubscriptionRef.update(voice, (v) => ({
+      ...v, provider: undefined, nameHeard: undefined,
+      google: v.google === undefined || v.google.on === undefined ? (v.google === undefined ? undefined : { ...v.google, on: step }) : v.google.on === step ? v.google : undefined,
+    })))
 
   let on = false
   let active = false
@@ -262,7 +315,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     return epoch
   }))
   try fork.scoped Stream.runDrain(Stream.switchMap(sessions, (session) => session > 0
-    ? Stream.fromEffect(ensuring(Effect.ignore(scoped(runSession(native, setup, workspace, voice, (step, reply) => Effect.ignore(act(step, reply))))), sync(() => {
+    ? Stream.fromEffect(ensuring(Effect.ignore(scoped(runSession(native, setup, workspace, voice, (step, reply) => Effect.ignore(act(step, reply)), help))), sync(() => {
       if (epoch === session) active = false
     })))
     : Stream.empty))
@@ -272,5 +325,6 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     choose: (provider) => choose(provider),
     confirmName: (right) => confirmName(right),
     askFirstQuestion: (spoken) => askFirstQuestion(spoken),
+    openGoogle: () => openGoogle(),
   }
 })

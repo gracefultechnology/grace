@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="grace_listening_channel">Listening during sign-in</string>
+ <string name="grace_listening">Grace is listening while you sign in to Google</string>
+</resources>

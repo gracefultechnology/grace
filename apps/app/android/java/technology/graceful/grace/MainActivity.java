@@ -240,6 +240,10 @@ public class MainActivity extends ElizaBridgeActivity {
   if (handle != null && handle.getInstance() instanceof GraceFiles files) files.offerManagedImport(ticket);
  }
 
+ @Override public void onActivityResult(int requestCode, int resultCode, Intent data) {
+  if (!GraceGoogleConsent.returned(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data);
+ }
+
  @Override public void onNewIntent(Intent intent) {
   if (ManagedAttachmentImport.targets(intent)) {
    super.onNewIntent(new Intent(Intent.ACTION_MAIN));

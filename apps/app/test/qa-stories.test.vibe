@@ -35,7 +35,7 @@ import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
-import { shownLine, stepCopy, voiceLine } from "../src/setupLines.ts"
+import { googleReplies, notNow, shownLine, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
 import { setupReply } from "../src/setupSpeech.vibe"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -950,7 +950,7 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"
+  // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"
   it.effect("SetupOnboarding drives new-tablet onboarding through answer, spoken replies, skip, leave, resume, and runAgain", () => effect {
     const layer = Layer.provideMerge(
       Layer.provide(setupOnboarding, KeyValueStore.layerMemory),
@@ -1008,6 +1008,24 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(toldLine.text, firstLine.text)
         assert.deepEqual(chose, { kind: "Choose", provider: "Google" })
         assert.deepEqual(putOff, { kind: "NotNow" })
+        assert.isTrue(Setup.canOpenGoogle(told))
+        const googleOpen = Setup.openGoogle(told)
+        assert.isFalse(Setup.canSkip(googleOpen, "EmailStep"))
+        assert.isFalse(Setup.canHearNotNow(googleOpen, "EmailStep"))
+        assert.isFalse(Setup.speaksNow(googleOpen))
+        assert.notInclude(shownLine(googleOpen, {}).answers, notNow)
+        const leftGoogle = Setup.googleLeft(googleOpen)
+        assert.isFalse(leftGoogle.googleOpen)
+        assert.equal(leftGoogle.progress.step, "NameStep")
+        assert.equal(Setup.outcomeOf(leftGoogle.progress, "EmailStep"), "PutOff")
+        assert.equal(shownLine(leftGoogle, { google: { end: "Left", on: "NameStep" } }).text, `${googleReplies.Left} ${stepCopy.NameStep.line}`)
+        const failedGoogle = Setup.googleReturned(googleOpen)
+        const failedLine = shownLine(failedGoogle, { provider: "Google", google: { end: "Failed", on: "EmailStep" } })
+        assert.equal(failedGoogle.progress.step, "EmailStep")
+        assert.equal(failedLine.text, googleReplies.Failed)
+        assert.deepEqual(failedLine.answers, [tryAgain, notNow])
+        assert.deepEqual(setupReply("EmailStep", failedLine, "Try again"), { kind: "Open" })
+        assert.deepEqual(setupReply("EmailStep", failedLine, "Not now"), { kind: "NotNow" })
         assert.isTrue(heardNotNow)
         assert.equal(afterSkip.progress.step, "NameStep")
         assert.equal(nameLine.text, stepCopy.NameStep.line)
@@ -1021,6 +1039,9 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(saved)
         assert.equal(afterName.progress.step, "TogetherStep")
         assert.isFalse(tappedTogether)
+        assert.isTrue(Setup.canSkip(afterName, "TogetherStep"))
+        assert.equal(Setup.outcomeOf(Setup.skip(afterName, "TogetherStep").progress, "TogetherStep"), "PutOff")
+        assert.equal(Setup.skip(afterName, "TogetherStep").progress.step, "FirstTryStep")
         assert.deepEqual(together, { kind: "Answer" })
         assert.isTrue(heardTogether)
         assert.equal(afterTogether.progress.step, "FirstTryStep")

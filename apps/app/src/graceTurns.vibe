@@ -1,4 +1,4 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Offline, every failure is told as no internet"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Help during Google's sign-in stays out of her transcript"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import type { SentBy } from "../gen/_machine.ts"
 import { embeddedAgentAbortCall, embeddedAgentRequestCall, embeddedAgentStatusCall, embeddedAgentStreamCall, privateNotice } from "../gen/app__conversation.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
@@ -92,6 +92,18 @@ effect function finalReply(plugin: EmbeddedAgent, conversation: typeof Creation.
   const final = try timeout(onInterrupt(collect, cancelTurn), turnTimeout)
   if (final === "") throw new TurnUnavailable()
   return final
+}
+
+export type HelpRoom = Ref.Ref<typeof Creation.Type.data.conversation | undefined>
+export const helpRoom = () => Ref.make<typeof Creation.Type.data.conversation | undefined>(undefined)
+
+export effect function signInHelp(plugin: EmbeddedAgent, room: HelpRoom, context: string, words: string) {
+  const safe = try Effect.orDie(Effect.try(() => withhold({ text: words, passwords: [] })))
+  const conversation = (try Ref.get(room)) ?? (try timeout(createConversation(plugin), turnTimeout))
+  try Ref.set(room, conversation)
+  const raw = try finalReply(plugin, conversation, `${context}\n\n${personSays} ${JSON.stringify(safe)}`)
+  const reply = try Schema.decodeUnknownEffect(Reply)(raw)
+  return try Effect.orDie(Effect.try(() => withhold({ text: reply.text, passwords: [] })))
 }
 
 export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDiscard(effect {

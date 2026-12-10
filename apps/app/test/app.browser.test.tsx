@@ -475,7 +475,7 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   expect(await pressBack()).toBe(false);
 });
 
-it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser")', async () => {
+it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace, the web browser and Google\'s sign-in")', async () => {
   let lockRequests = 0;
   let edited = false;
   let shown = false;

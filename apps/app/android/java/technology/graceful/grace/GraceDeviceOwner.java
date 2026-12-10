@@ -1,4 +1,4 @@
-// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
+// spec/app/shell.md, "A pinned tablet starts only Grace, the web browser and Google's sign-in"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
 package technology.graceful.grace;
 
 import android.Manifest;
@@ -17,6 +17,7 @@ import android.os.UserManager;
 import java.util.TreeSet;
 
 public final class GraceDeviceOwner extends DeviceAdminReceiver {
+ private static final String GOOGLE_SIGN_IN = "com.google.android.gms";
  static final String LOCK_TASK_CHANGED = "technology.graceful.grace.action.LOCK_TASK_CHANGED";
  private static volatile boolean heldForSupport;
  private static final String[] HELD = {
@@ -73,6 +74,7 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
  private static String[] opened(Context context) {
   TreeSet<String> packages = new TreeSet<>();
   packages.add(context.getPackageName());
+  packages.add(GOOGLE_SIGN_IN);
   Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse("https:")).addCategory(Intent.CATEGORY_BROWSABLE);
   for (ResolveInfo browser : context.getPackageManager().queryIntentActivities(web, PackageManager.MATCH_ALL)) packages.add(browser.activityInfo.packageName);
   return packages.toArray(new String[0]);

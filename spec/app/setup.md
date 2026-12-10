@@ -54,7 +54,7 @@ type SetupPhase = Unstarted | Answering | Away | Ending | EndFailed | Ended
 type SetupFacts = { online: bool, accountConnected: bool, cloudUsable: bool, named: bool, speechAvailable: bool }
 type StepOutcome = Pending | Done | PutOff
 type SetupProgress = { step: SetupStage, outcomes: int -> StepOutcome }
-type Setup = { phase: SetupPhase, progress: SetupProgress, facts: SetupFacts, wentAway: bool, voiceTold: bool, endToken: int, graceAccount: GraceAccount, tabletSignIn: TabletSignIn, googleLink: GoogleLink }
+type Setup = { phase: SetupPhase, progress: SetupProgress, facts: SetupFacts, wentAway: bool, voiceTold: bool, googleOpen: bool, endToken: int, graceAccount: GraceAccount, tabletSignIn: TabletSignIn, googleLink: GoogleLink }
 type SetupEffect = | AskWhatToDo
 type SetupResult = { state: Setup, out: List[SetupEffect] }
 pure val allSetupSteps: List[SetupStage] = List(MeetStep, ComfortStep, WifiStep, AccountStep, EmailStep, NameStep, TogetherStep, FirstTryStep, HandOverStep)
@@ -84,7 +84,7 @@ show from that report on, beginning with Meet Grace.
 ```quint
 pure val initial: Setup = {
   phase: Unstarted, progress: { step: MeetStep, outcomes: Map() },
-  facts: noFacts, wentAway: false, voiceTold: false, endToken: 0, graceAccount: CheckingAccount, tabletSignIn: NoTabletSignIn, googleLink: GoogleLinkUnknown
+  facts: noFacts, wentAway: false, voiceTold: false, googleOpen: false, endToken: 0, graceAccount: CheckingAccount, tabletSignIn: NoTabletSignIn, googleLink: GoogleLinkUnknown
 }
 pure def showsSetUp(s: Setup): bool = s.phase == Answering or s.phase == Ending or s.phase == EndFailed
 ```
@@ -243,12 +243,12 @@ pure def moveOn(st: SetupStage, s: Setup, answered: bool): Setup =
   val q = settledProgress(onward, s.facts)
   if (q.step == HandOverStep) reachHandOver(q, s) else { ...s, progress: q }
 pure def canAnswer(s: Setup, st: SetupStage): bool =
-  s.phase == Answering and st == s.progress.step and answerable(st) and
+  s.phase == Answering and not(s.googleOpen) and st == s.progress.step and answerable(st) and
     st != TogetherStep and (st != FirstTryStep or graceThinks(s.facts))
 pure def answer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def stepOnlyItsAnswerASkipOrItsOutcomeAdvances(before: Setup, via: str, after: Setup): bool =
   after.progress.step != before.progress.step implies
-    (via == "answer" or via == "skip" or via == "hearAnswer" or via == "hearNotNow" or via == "runAgain" or
+    (via == "answer" or via == "skip" or via == "hearAnswer" or via == "hearNotNow" or via == "googleLeft" or via == "runAgain" or
       passes(before.progress.step, after.facts))
 pure def stepNeverGoesBack(before: Setup, after: Setup): bool =
   before.phase != Ended implies orderOf(after.progress.step) >= orderOf(before.progress.step)
@@ -297,7 +297,8 @@ pure def offeredAgain(st: SetupStage): OfferedAgain =
   if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) CarryOnSettingUp
   else if (st == EmailStep or st == NameStep or st == ComfortStep) InSettings
   else if (st == TogetherStep or st == FirstTryStep) InGracesWindow else NotOffered
-pure def canSkip(s: Setup, st: SetupStage): bool = s.phase == Answering and st == s.progress.step and skipCost(st) != NotSkippable
+pure def canSkip(s: Setup, st: SetupStage): bool =
+  s.phase == Answering and not(s.googleOpen) and st == s.progress.step and skipCost(st) != NotSkippable
 pure def skip(s: Setup, st: SetupStage): Setup = moveOn(st, s, false)
 pure def accountPutOff(s: Setup): bool = outcomeOf(s.progress, AccountStep) == PutOff
 pure def lawEveryPutOffStepIsOfferedAgain(st: SetupStage): bool =
@@ -372,7 +373,7 @@ pure def listens(s: Setup): bool = readsAloud(s) and s.voiceTold
 pure def canToldWhereVoiceGoes(s: Setup): bool = readsAloud(s) and not(s.voiceTold)
 pure def toldWhereVoiceGoes(s: Setup): Setup = { ...s, voiceTold: true }
 pure def canHearAnswer(s: Setup, st: SetupStage): bool =
-  listens(s) and s.phase == Answering and st == s.progress.step and answerable(st) and
+  listens(s) and s.phase == Answering and not(s.googleOpen) and st == s.progress.step and answerable(st) and
     (st != FirstTryStep or graceThinks(s.facts))
 pure def hearAnswer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def canHearNotNow(s: Setup, st: SetupStage): bool = listens(s) and canSkip(s, st)
@@ -383,6 +384,46 @@ pure def stepTalkIsTriedOnlyWhileGraceSpeaks(before: Setup, via: str, after: Set
   (before.progress.step == TogetherStep and after.progress.step == FirstTryStep and outcomeOf(after.progress, TogetherStep) == Done) implies
     (via == "hearAnswer" and readsAloud(before))
 pure def stepVoiceToldIsKept(before: Setup, after: Setup): bool = before.voiceTold implies after.voiceTold
+```
+
+### Google's sign-in opens over Email and calendar, and Back or Not now leaves it
+
+On Email and calendar, once she chooses Google while the tablet is online
+and her Grace account is usable, Grace says "I'll open Google's sign-in
+now. Follow the steps on the screen, and tell me if you get stuck, or if
+you'd like to do it later." and opens Google's own sign-in over set-up.
+She does every tap and all the typing there. While it is open, set-up says
+no new line and takes no other answer. It closes in one of three ways, and
+set-up says one reply for each. Signed in: "That worked. Your email and
+calendar are connected.", and Email and calendar passes once the account is
+reported connected. Left, by Android's Back or by her saying Not now, which
+makes Grace close it: Grace says "All right. We can do this later, or
+someone can help you.", Email and calendar is put off at its stated cost,
+and set-up moves on to About you. Failed: Grace says nothing was connected
+and offers Try again and Not now; while the tablet is offline she says that
+Google needs the internet. While it is open she can still talk to Grace: Android
+shows that the microphone is in use, "Not now", "Skip this" or "Do it later"
+close it as Back does, and anything else is answered as [help that stays
+out of her transcript](./conversation.md#help-during-googles-sign-in-stays-out-of-her-transcript).
+
+```quint
+pure def canOpenGoogle(s: Setup): bool =
+  s.phase == Answering and s.progress.step == EmailStep and not(s.googleOpen) and s.facts.online and s.facts.cloudUsable
+pure def openGoogle(s: Setup): Setup = { ...s, googleOpen: true }
+pure def canGoogleReturned(s: Setup): bool = s.googleOpen
+pure def googleReturned(s: Setup): Setup = { ...s, googleOpen: false }
+pure def canGoogleLeft(s: Setup): bool = s.googleOpen
+pure def googleLeft(s: Setup): Setup =
+  val closed = { ...s, googleOpen: false }
+  if (canSkip(closed, EmailStep)) skip(closed, EmailStep) else closed
+pure def speaksNow(s: Setup): bool = readsAloud(s) and not(s.googleOpen)
+pure def stepGoogleOpensOnlyOverEmailAndCalendar(before: Setup, via: str, after: Setup): bool =
+  (after.googleOpen and not(before.googleOpen)) implies (via == "openGoogle" and before.progress.step == EmailStep)
+pure def stepNothingElseAnswersWhileGoogleIsOpen(before: Setup, via: str, after: Setup): bool =
+  before.googleOpen implies not(via == "answer" or via == "skip" or via == "hearAnswer" or via == "hearNotNow")
+pure def stepLeavingGoogleMovesOnFromEmailAndCalendar(before: Setup, via: str, after: Setup): bool =
+  (via == "googleLeft" and before.phase == Answering and before.progress.step == EmailStep) implies
+    (not(after.googleOpen) and orderOf(after.progress.step) > orderOf(EmailStep) and outcomeOf(after.progress, EmailStep) == PutOff)
 ```
 
 ### Every step before the current one is answered, put off or already true
@@ -492,7 +533,7 @@ pure def lawSetUpChoicesArePreferencePreviews(settings: P::DisplayPreferences, p
 ### Every way through set-up is reachable
 
 A finished set-up, a failed save, a put-off account, a put-off Wi-Fi step,
-a resumed set-up, Hey Grace tried aloud, a step heard after the voice line, and
+a resumed set-up, Hey Grace tried aloud, a step heard after the voice line, Google's sign-in open over set-up, and
 set-up waiting on Home at the hand-over for Grace to be able to think are
 all reachable.
 
@@ -509,12 +550,16 @@ pure val weight_runAgain = 16
 pure val weight_toldWhereVoiceGoes = 16
 pure val weight_hearAnswer = 64
 pure val weight_hearNotNow = 32
+pure val weight_openGoogle = 16
+pure val weight_googleReturned = 16
+pure val weight_googleLeft = 16
 pure def sometimesFinished(s: Setup): bool = s.phase == Ended
 pure def sometimesSaveFailed(s: Setup): bool = s.phase == EndFailed
 pure def sometimesAccountPutOff(s: Setup): bool = accountPutOff(s) and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def sometimesWifiPutOff(s: Setup): bool = outcomeOf(s.progress, WifiStep) == PutOff
 pure def sometimesResumed(s: Setup): bool = s.phase == Answering and s.wentAway and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def sometimesTalkTriedAloud(s: Setup): bool = outcomeOf(s.progress, TogetherStep) == Done
+pure def sometimesGoogleSignInOpen(s: Setup): bool = s.googleOpen
 pure def sometimesAnsweredByVoice(s: Setup): bool = s.voiceTold and s.phase == Answering and orderOf(s.progress.step) > orderOf(EmailStep)
 pure def sometimesWaitsForGraceAtTheHandOver(s: Setup): bool = s.phase == Away and s.progress.step == HandOverStep and not(graceThinks(s.facts))
 ```
@@ -1690,6 +1735,7 @@ pure val graceAccountBeginSignInCall: NativeCall = { plugin: "GraceAccount", met
 pure val graceAccountSignOutCall: NativeCall = { plugin: "GraceAccount", method: "signOut", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountCleanupLegacyCall: NativeCall = { plugin: "GraceAccount", method: "cleanupLegacySignIn", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountConnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "connectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountCloseGoogleCall: NativeCall = { plugin: "GraceAccount", method: "closeGoogle", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceAccountDisconnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "disconnectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountSendSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "sendSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "verifySignInCode", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network, Keychain), machine: reflected }

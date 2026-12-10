@@ -869,6 +869,24 @@ pure def sometimesOpeningLine(c: Conversation): bool =
 pure def sometimesAskedForHelp(c: Conversation): bool = c.origin == AskedForHelp and c.turn == Thinking
 ```
 
+### Help during Google's sign-in stays out of her transcript
+
+While Google's sign-in is open over set-up, what she says goes to Grace's
+agent in a conversation of its own, with what is known about the sign-in,
+and Grace speaks the reply. Neither her words nor the reply are written in
+her transcript or start a turn, and the conversation is dropped when the
+sign-in opens again, so a password or code she says aloud never lands in the
+history she can scroll back. A password the tablet detects is withheld from
+her words before they leave and from the reply before it is spoken.
+
+```quint
+type HelpSource = HerChat | GoogleSignInHelp
+pure def keptInTranscript(source: HelpSource): bool = source == HerChat
+pure def lawSignInHelpIsNotWrittenInTheTranscript(helpSource: HelpSource): bool =
+  helpSource == GoogleSignInHelp implies not(keptInTranscript(helpSource))
+pure val helpSourceValues: Set[HelpSource] = Set(HerChat, GoogleSignInHelp)
+```
+
 ### What Grace did is written in the transcript, wherever it was done
 
 When Grace adds an appointment, changes a setting or acts while another

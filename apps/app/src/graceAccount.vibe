@@ -8,7 +8,7 @@ import {
   validDeviceCallbackCode,
 } from "./accountAuth.egress.vibe"
 import {
-  graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
+  graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountCloseGoogleCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
   type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
@@ -122,6 +122,7 @@ type Transport = {
 
 export service AccountActions {
   run(operation: Operation): boolean!!
+  closeGoogle(): void!!
   readTabletGoogle(owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>): Response!unknown
 }
 
@@ -606,7 +607,13 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     return (try gate.withPermit(refresh())).tag === "GraceDeviceSignedIn"
   }
 
-  return { readTabletGoogle, run: effect (operation) => {
+  effect function closeGoogle() {
+    const close = native ? plugin?.closeGoogle?.bind(plugin) : undefined
+    if (close === undefined) return
+    try Effect.ignore(runNativeCall(graceAccountCloseGoogleCall.instance, nativePlatformFor(graceAccountCloseGoogleCall.instance), () => tryPromise(() => close())))
+  }
+
+  return { readTabletGoogle, closeGoogle, run: effect (operation) => {
     if (operation.kind === "beginLeaseUpgrade" || operation.kind === "cancelLeaseUpgrade") return upgrade(operation.kind) catch () => false
     return (operation.kind === "cancelDevice" && !native ? tabletHandoff : gate).withPermit(perform(operation)) catch () => false
   } }

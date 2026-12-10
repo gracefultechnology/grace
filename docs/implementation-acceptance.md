@@ -382,6 +382,13 @@ otherwise.
     Wi-Fi on and joins networks without a prompt. Locking the tablet to Grace
     (lock task mode) follows as its own change and will supersede decisions
     27 and 37.
+    Provisioning also turns on Android's three-button navigation bar, so Back
+    always shows and leaves Google's sign-in during set-up:
+    `adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton`.
+    On Lenovo tablets, `adb shell settings put system launcher_navigation_mode 0`
+    and `adb shell settings put secure open_taskbar 0` keep Lenovo's launcher in
+    step and hide its taskbar dock, so only Back, Home and Recents show. While
+    Grace is pinned, Recents is hidden and Home stays with her.
 
 ### Gates that follow this delivery
 
