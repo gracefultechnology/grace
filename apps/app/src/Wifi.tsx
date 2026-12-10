@@ -11,73 +11,9 @@ import { networkName, networkStepEvent } from "./noInternet.ts";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { graceWifi } from "./preferencesPlugin.ts";
 import { shallowEqual, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
-import { type Offer, WifiPage, ssidOf } from "./wifi.vibe";
+import { ssidOf } from "./wifi.vibe";
 import { deviceWifiStore, type WifiRuntime } from "./wifiStore.ts";
-
-type WifiOfferSnapshot = ReturnType<WifiPage["Service"]["offers"]["current"]>;
-const emptyOffers: WifiOfferSnapshot = { nearby: [], connected: undefined, signInRequired: false, wifiValidated: false };
-
-type WifiPageStore = {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly getPage: () => WifiPage["Service"] | undefined;
-  readonly getOffers: () => WifiOfferSnapshot;
-};
-
-const wifiPageStores = new WeakMap<WifiRuntime, WifiPageStore>();
-
-function wifiPageStoreFor(runtime: WifiRuntime): WifiPageStore {
-  const known = wifiPageStores.get(runtime);
-  if (known) return known;
-  let page: WifiPage["Service"] | undefined;
-  let offers: WifiOfferSnapshot = emptyOffers;
-  let loading = false;
-  let unsubscribeOffers: (() => void) | undefined;
-  const listeners = new Set<() => void>();
-  const emit = () => {
-    for (const listener of listeners) listener();
-  };
-  const subscribeOffers = (resolved: WifiPage["Service"]) => {
-    offers = resolved.offers.current();
-    if (listeners.size > 0 && !unsubscribeOffers) {
-      unsubscribeOffers = resolved.offers.subscribe(() => {
-        const next = resolved.offers.current();
-        if (Object.is(offers, next)) return;
-        offers = next;
-        emit();
-      });
-    }
-  };
-  const store: WifiPageStore = {
-    getPage: () => page,
-    getOffers: () => offers,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      if (page) {
-        subscribeOffers(page);
-      } else if (!loading) {
-        loading = true;
-        void runtime.runPromise(Effect.service(WifiPage)).then(
-          (resolved) => {
-            loading = false;
-            page = resolved;
-            subscribeOffers(resolved);
-            emit();
-          },
-          () => { loading = false; },
-        );
-      }
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) {
-          unsubscribeOffers?.();
-          unsubscribeOffers = undefined;
-        }
-      };
-    },
-  };
-  wifiPageStores.set(runtime, store);
-  return store;
-}
+import { row, wifiPageStoreFor } from "./wifiPageStore.ts";
 
 const statuses: Readonly<Record<Discovery["tag"], WifiStatus>> = {
   Scanning: "scanning", WifiOff: "off", NetworksFound: "ready", Unmanaged: "none", NoNetworks: "none",
@@ -154,7 +90,6 @@ export function WifiHelp({ frame, onBack }: { frame: WifiFrame; onBack: () => vo
   );
 }
 
-const row = (offer: Offer): WifiNetwork => ({ id: offer.network.id, name: offer.name, signal: offer.signal, locked: offer.network.authentication !== "OpenNetwork" });
 
 function failure(n: NetworkJoin) {
   if (n.phase !== "JoinFailed") return undefined;

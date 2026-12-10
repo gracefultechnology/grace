@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Help during Google's sign-in stays out of her transcript"; spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
 import { echoTailMs } from "../gen/app__conversation.effect.vibe"
-import { Machine as Setup, type Setup as SetupState, type SetupStage, canOpenGoogle, canToldWhereVoiceGoes, listens, readsAloud, speaksNow } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, type Setup as SetupState, type SetupStage, canOpenGoogle, canToldWhereVoiceGoes, listens, readsAloud, skipCost, speaksNow } from "../gen/app__setup.effect.vibe"
 import { AccountActions } from "./graceAccount.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { helpRoom, signInHelp } from "./graceTurns.vibe"
@@ -11,7 +11,7 @@ import { gracePlayback, openMicrophone, speechFrame, type Microphone } from "./g
 import { echoes, spokenAnswer } from "./heard.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
-import { type GoogleEnd, type Provider, type SetupLine, type SetupVoice, firstQuestion, googleOpensDirectly, googleHelpContext, heardName, leavingGoogle, notNow, openGoogleLabel, shownLine, tryAgain } from "./setupLines.ts"
+import { type GoogleEnd, type Provider, type SetupLine, type SetupVoice, type Spelled, emailReplies, niceToMeet, promise, skipCostCopy, somethingElse, spellName, firstQuestion, googleOpensDirectly, googleHelpContext, heardName, leavingGoogle, notNow, openGoogleLabel, shownLine, tryAgain } from "./setupLines.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -21,21 +21,27 @@ export service SetupSpeech {
   confirmName(right: boolean): boolean!!
   askFirstQuestion(spoken: boolean): boolean!!
   openGoogle(): boolean!!
+  note(patch: Partial<SetupVoice>): void!!
+  land(said: { before?: string; after?: string }): void!!
+  skip(step: SetupStage): boolean!!
+  tap(label: string): void!!
 }
 
 type Frame = { kind: "open" } | { kind: "closed" } | { kind: "received"; payload: unknown } | { kind: "drained"; id: number } |
   { kind: "setup"; setup: SetupState } | { kind: "voice"; voice: SetupVoice } | { kind: "volume"; volume: number }
 
 type Reply = { kind: "Choose"; provider: Provider } | { kind: "Name"; name: string } | { kind: "Confirm"; right: boolean } |
-  { kind: "Answer" } | { kind: "NotNow" } | { kind: "Ask" } | { kind: "Open" } | { kind: "Again" } | { kind: "Nothing" }
+  { kind: "Answer" } | { kind: "NotNow" } | { kind: "Ask" } | { kind: "Open" } | { kind: "Again" } | { kind: "Nothing" } |
+  { kind: "Elsewhere" } | { kind: "Spell"; spelled: Spelled }
 
-export function setupReply(step: SetupStage, line: SetupLine, words: string): Reply {
+export function setupReply(step: SetupStage, line: SetupLine, words: string, spelling?: string): Reply {
   const said = words.trim()
   if (said === "") return { kind: "Nothing" }
   if (line.freeAnswer) {
     const putOff = line.answers.includes(notNow) && spokenAnswer(said, line.text, [notNow, firstQuestion]).index === 0
     if (putOff) return { kind: "NotNow" }
     if (step === "TogetherStep") return { kind: "Answer" }
+    if (spelling !== undefined) return { kind: "Spell", spelled: spellName(said, spelling) }
     const name = heardName(said)
     return name === "" ? { kind: "Again" } : { kind: "Name", name }
   }
@@ -47,6 +53,7 @@ export function setupReply(step: SetupStage, line: SetupLine, words: string): Re
   if (chosen === "Yes" || chosen === "No") return { kind: "Confirm", right: chosen === "Yes" }
   if (chosen === firstQuestion) return { kind: "Ask" }
   if (chosen === openGoogleLabel || chosen === tryAgain) return { kind: "Open" }
+  if (chosen === somethingElse) return { kind: "Elsewhere" }
   return { kind: "Again" }
 }
 
@@ -85,6 +92,7 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
     justSaid = { text: current.text, until: (try Clock.currentTimeMillis) + echoTailMs }
     speaking = null
     try Effect.try(() => speaker.cancel())
+    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: undefined }))
   }
 
   effect function finish(id: number) {
@@ -92,6 +100,7 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
     if (done === null || done.id !== id) return
     speaking = null
     justSaid = { text: done.text, until: (try Clock.currentTimeMillis) + echoTailMs }
+    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: undefined, said: done.key }))
     const now = try setup.get()
     if (done.told && canToldWhereVoiceGoes(now)) {
       const told = setup.send({ type: "toldWhereVoiceGoes" }) catch () => undefined
@@ -104,6 +113,7 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
     try stopPlayback()
     const id = ++nextId
     speaking = { id, key, text, told, receivedAudio: false }
+    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: key }))
     if (volume === 0) {
       try finish(id)
       return
@@ -144,7 +154,7 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
       return
     }
     const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
-    const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, words)))
+    const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, words, latestVoice.nameHeard === undefined ? latestVoice.spell : undefined)))
     if (reply.kind === "Nothing") return
     if (reply.kind === "Again") {
       if (repeated === line.key) return
@@ -238,11 +248,38 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
     try SubscriptionRef.update(voice, (v) => ({ ...v, provider }))
   }
 
+  effect function note(patch: Partial<SetupVoice>) {
+    try SubscriptionRef.update(voice, (v) => ({ ...v, ...patch }))
+  }
+
+  effect function landed(said: { before?: string; after?: string }) {
+    const step = (try setup.get()).progress.step
+    try SubscriptionRef.update(voice, (v) => ({
+      ...v,
+      before: said.before === undefined ? v.before : { on: step, text: said.before },
+      after: said.after === undefined ? v.after : { on: step, text: said.after },
+    }))
+  }
+
+  effect function costOf(step: SetupStage) {
+    return try Effect.orDie(Effect.try(() => skipCostCopy[skipCost(step)]))
+  }
+
+  effect function skip(step: SetupStage) {
+    try choose(undefined)
+    const skipped = try onboarding.skip(step)
+    if (skipped) try landed({ after: try costOf(step) })
+    return skipped
+  }
+
   effect function confirmName(right: boolean) {
     const { nameHeard } = try SubscriptionRef.get(voice)
-    try SubscriptionRef.update(voice, (v) => ({ ...v, nameHeard: undefined }))
+    try SubscriptionRef.update(voice, (v) => ({ ...v, nameHeard: undefined, spell: right ? undefined : "" }))
     if (!right || nameHeard === undefined) return false
-    return try details.saveName(nameHeard)
+    const saved = try details.saveName(nameHeard)
+    const greeting = try Effect.orDie(Effect.try(() => niceToMeet(nameHeard)))
+    if (saved) try landed({ before: greeting })
+    return saved
   }
 
   effect function askFirstQuestion(spoken: boolean) {
@@ -286,16 +323,33 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
     if (reply.kind === "Choose") try choose(reply.provider)
     else if (reply.kind === "Name") try SubscriptionRef.update(voice, (v) => ({ ...v, nameHeard: reply.name }))
     else if (reply.kind === "Confirm") try confirmName(reply.right)
-    else if (reply.kind === "Answer") try onboarding.hear(step)
-    else if (reply.kind === "NotNow") {
+    else if (reply.kind === "Answer") {
+      const heard = try onboarding.hear(step)
+      if (heard && step === "TogetherStep") try landed({ before: promise })
+    } else if (reply.kind === "NotNow" || reply.kind === "Elsewhere") {
       try choose(undefined)
-      try onboarding.hearNotNow(step)
+      const putOff = try onboarding.hearNotNow(step)
+      const cost = try costOf(step)
+      if (putOff) try landed(step === "EmailStep" ? { before: reply.kind === "Elsewhere" ? emailReplies.elsewhere : emailReplies.notNow } : { after: cost })
+    } else if (reply.kind === "Spell") {
+      const spelled = reply.spelled
+      if (spelled.kind === "Done") try SubscriptionRef.update(voice, (v) => ({ ...v, spell: undefined, nameHeard: spelled.name }))
+      else try SubscriptionRef.update(voice, (v) => ({ ...v, spell: spelled.letters }))
     } else if (reply.kind === "Ask") try askFirstQuestion(true)
+  }
+
+  effect function tap(label: string) {
+    const latest = try setup.get()
+    const now = try SubscriptionRef.get(voice)
+    const line = try Effect.orDie(Effect.try(() => shownLine(latest, now)))
+    const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, label)))
+    try act(latest.progress.step, reply)
   }
 
   try fork.scoped Stream.runForEach(Stream.changes(Stream.map(setup.changes, (s) => s.progress.step)), (step) =>
     SubscriptionRef.update(voice, (v) => ({
-      ...v, provider: undefined, nameHeard: undefined,
+      ...v, provider: undefined, nameHeard: undefined, tune: undefined, more: undefined, wifiHelp: undefined, spell: undefined, account: undefined,
+      before: v.before?.on === step ? v.before : undefined, after: v.after?.on === step ? v.after : undefined,
       google: v.google === undefined || v.google.on === undefined ? (v.google === undefined ? undefined : { ...v.google, on: step }) : v.google.on === step ? v.google : undefined,
     })))
 
@@ -326,5 +380,9 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
     confirmName: (right) => confirmName(right),
     askFirstQuestion: (spoken) => askFirstQuestion(spoken),
     openGoogle: () => openGoogle(),
+    note: (patch) => note(patch),
+    land: (said) => landed(said),
+    skip: (step) => skip(step),
+    tap: (label) => tap(label),
   }
 })

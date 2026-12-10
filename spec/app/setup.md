@@ -217,7 +217,7 @@ pure def speechChanged(s: Setup, available: bool): Setup = { ...s, facts: { ...s
 ### Within a run, a step advances only on its own answer, a skip, or its outcome coming true
 
 Meet Grace, Get comfortable, Working together and First try are answered by
-their own control. Meet Grace says who Grace is and is answered by Next. Get
+their own control. Meet Grace greets her and asks whether she can hear Grace: Louder and Softer change the volume, and Yes answers the step. Get
 comfortable asks whether the writing is easy to read: Bigger and Smaller
 change the text size, which the shell sends as a preview and saves only
 once the preferences store acknowledges it, and Yes answers the step.

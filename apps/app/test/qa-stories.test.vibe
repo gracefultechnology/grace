@@ -35,7 +35,7 @@ import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
-import { googleReplies, notNow, shownLine, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
+import { googleReplies, notNow, shownLine, skippedWaiting, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
 import { setupReply } from "../src/setupSpeech.vibe"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -1047,7 +1047,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(afterTogether.progress.step, "FirstTryStep")
         assert.isTrue(skippedFirstTry)
         assert.equal(afterFirstTry.progress.step, "HandOverStep")
-        assert.equal(shownLine({ ...afterFirstTry, phase: "Ending" }, {}).text, stepCopy.HandOverStep.line)
+        assert.equal(shownLine({ ...afterFirstTry, phase: "Ending" }, {}).text, `${stepCopy.HandOverStep.line} ${skippedWaiting}`)
       })
     }
   })
