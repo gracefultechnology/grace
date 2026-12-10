@@ -214,7 +214,10 @@ const work = mkdtempSync(path.join(tmpdir(), "grace-voice-"));
 
 const cartesia = async (route: string, init: { method: "POST"; headers?: Record<string, string>; body: string | FormData }) => {
   const response = await fetch(baseUrl + route, { ...init, headers: { ...init.headers, "x-api-key": key, "cartesia-version": voice.cartesiaVersion } });
-  if (!response.ok) throw new Error(`Cartesia ${route} answered ${response.status}: ${redact((await response.text()).slice(0, 200))}. Run again to carry on: finished clips are kept.`);
+  if (!response.ok) {
+    const refused = response.status === 401 || response.status === 403 ? " Check the CARTESIA_API_KEY set in this shell." : " Run again to carry on: finished clips are kept.";
+    throw new Error(`Cartesia ${route} answered ${response.status}: ${redact((await response.text()).trim().slice(0, 200))}${refused}`);
+  }
   return response;
 };
 
@@ -265,6 +268,7 @@ const record = async (clip: { id: string; text: string; spelled: boolean }): Pro
 
 const queue = [...clips.values()];
 const done = new Map<string, Clip>();
+let failure: string | undefined;
 try {
   await Promise.all(
     Array.from({ length: 4 }, async () => {
@@ -275,12 +279,15 @@ try {
       }
     }),
   );
+} catch (error) {
+  failure = error instanceof Error ? error.message : String(error);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
 
 const ordered = Object.fromEntries([...clips.keys()].flatMap((id) => {
-  const clip = done.get(id);
+  const kept = previous[id];
+  const clip = done.get(id) ?? (kept?.sha256 === sha(clips.get(id)?.text ?? "") && existsSync(path.join(out, kept.file)) ? kept : undefined);
   return clip ? [[id, clip] as const] : [];
 }));
 const linesOut = Object.fromEntries(
@@ -296,3 +303,7 @@ const misses = all.filter((clip) => !clip.match);
 process.stdout.write(`\n${all.length} clips for ${lines.length} lines, ${(all.reduce((sum, clip) => sum + clip.durationMs, 0) / 1000).toFixed(1)} s in all.\n`);
 process.stdout.write(`${misses.length} transcripts differ from the text${misses.length ? ":" : "."}\n`);
 for (const clip of misses) process.stdout.write(`  [${clip.check}] ${clip.id}: expected “${clip.text}”, heard “${clip.heard}”\n`);
+if (failure) {
+  process.stderr.write(`\nStopped: ${redact(failure)}\n`);
+  process.exit(1);
+}
