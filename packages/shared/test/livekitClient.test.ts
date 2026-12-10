@@ -1,5 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   buildLiveKitSignalUrl,
   connectLiveKitRoom,
@@ -104,6 +104,30 @@ describe("LiveKit WebRTC signaling client", () => {
     expect(buildLiveKitSignalUrl("wss://sfu.grace.example/rtc", "jwt")).toBe(
       "wss://sfu.grace.example/rtc?access_token=jwt&protocol=12&auto_subscribe=1",
     )
+  })
+
+  it("refuses insecure remote origins for a provider-backed room without falling back to the fixture", () => {
+    FakeWebSocket.instances = []
+    const states: LiveKitSessionState[] = []
+    vi.stubGlobal("RTCPeerConnection", FakePeerConnection)
+    try {
+      const session = connectLiveKitRoom({
+        connection: {
+          url: "http://sfu.grace.example",
+          roomName: "grace-call-hh_1",
+          token: "fixture-token",
+          transport: "livekit",
+        },
+        WebSocketImpl: FakeWebSocket,
+        onStateChange: (state) => states.push(state),
+      })
+      expect(session.state()).toBe("failed")
+      expect(session.wsUrl).toBe("")
+      expect(states).toEqual(["connecting", "failed"])
+      expect(FakeWebSocket.instances).toHaveLength(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("completes SDP offer/answer + ICE trickle handshake, attaches remote video/audio tracks, and cleans up on disconnect", async () => {

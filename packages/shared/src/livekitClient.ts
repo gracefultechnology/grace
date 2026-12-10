@@ -1,9 +1,11 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"
+import type { Room as SdkRoom } from "livekit-client"
 
 export interface LiveKitConnectionConfig {
   readonly url: string
   readonly roomName: string
   readonly token: string
+  readonly transport?: "livekit"
 }
 
 export type LiveKitSessionState = "connecting" | "connected" | "disconnected" | "failed"
@@ -55,7 +57,10 @@ export interface LiveKitClientOptions {
   readonly remoteAudioEl?: LiveKitMediaElementLike | null
   readonly localStream?: MediaStream | null
   readonly attachLocalMedia?: boolean
+  readonly microphoneEnabled?: boolean
+  readonly cameraEnabled?: boolean
   readonly onStateChange?: (state: LiveKitSessionState) => void
+  readonly onLocalMediaError?: () => void
   readonly onRemoteTrack?: (track: MediaStreamTrack, stream: MediaStream) => void
   readonly WebSocketImpl?: LiveKitWebSocketCtor
   readonly RTCPeerConnectionImpl?: LiveKitPeerConnectionCtor
@@ -70,6 +75,7 @@ export interface LiveKitRoomSession {
     remoteVideoEl: LiveKitMediaElementLike | null,
     remoteAudioEl: LiveKitMediaElementLike | null,
   ) => void
+  readonly setMediaEnabled?: (microphone: boolean, camera: boolean) => void
   readonly disconnect: () => void
 }
 
@@ -171,8 +177,154 @@ function createNoopSession(connection: LiveKitConnectionConfig, wsUrl: string, i
   }
 }
 
+function validSdkOrigin(url: URL): boolean {
+  if (url.protocol === "https:" || url.protocol === "wss:") return true
+  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
+  return loopback && (url.protocol === "http:" || url.protocol === "ws:")
+}
+
+function connectLiveKitSdkRoom(options: LiveKitClientOptions): LiveKitRoomSession {
+  const { connection } = options
+  let video = options.remoteVideoEl ?? null
+  let audio = options.remoteAudioEl ?? null
+  let videoStream: MediaStream | null = null
+  let audioStream: MediaStream | null = null
+  let state: LiveKitSessionState = "connecting"
+  let disposed = false
+  let room: SdkRoom | undefined
+  let mediaEnabled = false
+  let microphone = options.microphoneEnabled ?? false
+  let camera = options.cameraEnabled ?? false
+  let mediaWork = Promise.resolve()
+
+  const setState = (next: LiveKitSessionState) => {
+    if (state !== next) {
+      state = next
+      options.onStateChange?.(next)
+    }
+  }
+
+  const applyMedia = () => {
+    mediaWork = mediaWork.then(async () => {
+      if (!mediaEnabled || disposed || room === undefined) return
+      const participant = room.localParticipant
+      const outcomes = await Promise.allSettled([
+        participant.setMicrophoneEnabled(microphone),
+        participant.setCameraEnabled(camera),
+      ])
+      if (!disposed && outcomes.some(({ status }) => status === "rejected")) options.onLocalMediaError?.()
+    }).catch(() => undefined)
+  }
+
+  const clearTracks = () => {
+    videoStream = null
+    audioStream = null
+    bindStreamToElement(video, null)
+    bindStreamToElement(audio, null)
+  }
+
+  options.onStateChange?.(state)
+  const url = URL.parse(connection.url.trim())
+  if (url === null || !validSdkOrigin(url) || url.username !== "" || url.password !== "" ||
+      url.pathname !== "/" || url.search !== "" || url.hash !== "" ||
+      connection.token.trim() === "" || typeof globalThis.RTCPeerConnection !== "function") {
+    setState("failed")
+    return createNoopSession(connection, "", "failed")
+  }
+  if (url.protocol === "https:") url.protocol = "wss:"
+  if (url.protocol === "http:") url.protocol = "ws:"
+
+  void import("livekit-client").then(async ({ Room, RoomEvent, Track }) => {
+    if (disposed) return
+    const joined = new Room()
+    room = joined
+    joined.on(RoomEvent.TrackSubscribed, (track, publication) => {
+      if (disposed || joined.name !== connection.roomName ||
+          publication.source === Track.Source.ScreenShare || publication.source === Track.Source.ScreenShareAudio) return
+      const stream = new MediaStream([track.mediaStreamTrack])
+      if (track.kind === Track.Kind.Video) {
+        videoStream = stream
+        bindStreamToElement(video, stream)
+      } else if (track.kind === Track.Kind.Audio) {
+        audioStream = stream
+        bindStreamToElement(audio, stream)
+      }
+      options.onRemoteTrack?.(track.mediaStreamTrack, stream)
+    })
+    joined.on(RoomEvent.TrackUnsubscribed, (track) => {
+      if (videoStream?.getTracks().includes(track.mediaStreamTrack)) {
+        videoStream = null
+        bindStreamToElement(video, null)
+      }
+      if (audioStream?.getTracks().includes(track.mediaStreamTrack)) {
+        audioStream = null
+        bindStreamToElement(audio, null)
+      }
+    })
+    joined.on(RoomEvent.Reconnecting, () => { if (!disposed) setState("connecting") })
+    joined.on(RoomEvent.Reconnected, () => { if (!disposed) setState("connected") })
+    joined.on(RoomEvent.Disconnected, () => {
+      const wasConnected = mediaEnabled
+      mediaEnabled = false
+      clearTracks()
+      if (!disposed && wasConnected) setState("disconnected")
+    })
+    await joined.connect(url.toString(), connection.token)
+    if (disposed) return
+    if (joined.name !== connection.roomName) {
+      await joined.disconnect()
+      setState("failed")
+      return
+    }
+    mediaEnabled = true
+    applyMedia()
+    setState("connected")
+  }).catch(() => {
+    if (disposed) return
+    mediaEnabled = false
+    clearTracks()
+    void room?.disconnect().catch(() => undefined)
+    setState("failed")
+  })
+
+  return {
+    url: connection.url,
+    wsUrl: url.toString(),
+    roomName: connection.roomName,
+    state: () => state,
+    attachElements: (nextVideo, nextAudio) => {
+      if (disposed) return
+      if (video !== nextVideo) bindStreamToElement(video, null)
+      if (audio !== nextAudio) bindStreamToElement(audio, null)
+      video = nextVideo
+      audio = nextAudio
+      bindStreamToElement(video, videoStream)
+      bindStreamToElement(audio, audioStream)
+    },
+    setMediaEnabled: (nextMicrophone, nextCamera) => {
+      microphone = nextMicrophone
+      camera = nextCamera
+      applyMedia()
+    },
+    disconnect: () => {
+      if (disposed) return
+      disposed = true
+      mediaEnabled = false
+      clearTracks()
+      void room?.disconnect().catch(() => undefined)
+      setState("disconnected")
+    },
+  }
+}
+
 /** @throws {never} */
 export function connectLiveKitRoom(options: LiveKitClientOptions): LiveKitRoomSession {
+  return options.connection.transport === "livekit"
+    ? connectLiveKitSdkRoom(options)
+    : connectLiveKitFixture(options)
+}
+
+function connectLiveKitFixture(options: LiveKitClientOptions): LiveKitRoomSession {
   const { connection } = options
   const wsUrl = buildLiveKitSignalUrl(connection.url, connection.token)
   const WSCtor =
