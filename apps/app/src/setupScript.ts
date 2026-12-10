@@ -387,7 +387,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "That password didn’t work",
     back: () => "That password didn’t work. Shall we try again?",
     options: () => [
-      { label: "Try again", match: /try again|again|yes|ok|okay|sure/u, go: () => ({ to: "password", patch: { spoken: 0 }, say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true }) },
+      { label: "Try again", match: /try again|again|yes|ok|okay|sure/u, go: () => ({ to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true }) },
       { label: "Choose another network", match: /another|different|other|wrong network|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, spoken: 0 }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
     ],
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
@@ -591,6 +591,7 @@ export const sentences = (text: string): readonly string[] => text.match(/[^.!?]
 export const spokenText = (text: string) => text.replace(/[’]/gu, "'").replace(/“|”/gu, "");
 export const wordCount = (text: string) => text.split(/\s+/u).length;
 export const nudgeLine = (node: Node, ctx: Ctx, nudge: number) => (nudge === 0 ? (node.again?.(ctx) ?? `Take your time. ${node.show(ctx)}`) : `You can also tap an answer. ${node.show(ctx)}`);
+export const keepsPassword = (id: NodeId) => id === "password" || id === "wifiWrong" || id === "wifiFar";
 export const spellsAloud = (node: Node, id: NodeId) => node.mode === "spell" || node.mode === "password" || id === "plan";
 
 export type Entry = { readonly id: NodeId; readonly ctx: Ctx };
@@ -700,7 +701,7 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
   if (act === undefined || outcome === "done") return step;
   if (act.kind === "choose" || act.kind === "join" || act.kind === "wait") {
     if (outcome === "joined") return { to: "connected", say: "You’re connected!" };
-    if (outcome === "wrong") return { to: "wifiWrong", patch: { spoken: 0 } };
+    if (outcome === "wrong") return { to: "wifiWrong" };
     return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, brief: true } : { to: "wifiFar" };
   }
   if (act.kind === "sendCode") return outcome === "failed" ? { to: "connected", patch: { phone: "" }, say: "I couldn’t send a text to that number. Let’s try again.", brief: true } : step;

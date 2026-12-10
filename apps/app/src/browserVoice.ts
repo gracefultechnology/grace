@@ -75,7 +75,6 @@ export const browserVoice = (): DeviceVoice | undefined => {
       return Promise.resolve();
     },
     listen: (hearing) => Promise.resolve(Ear === undefined ? () => Promise.resolve() : listenWith(Ear, hearing)),
-    readBackSpelled: () => Promise.resolve(false),
     clearSpelled: () => Promise.resolve(),
     noteTap: () => Promise.resolve(),
   };

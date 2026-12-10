@@ -142,12 +142,6 @@ final class GraceDeviceVoice {
   main.post(() -> say(parts, rate, volume, call));
  }
 
- void readBackSpelled(PluginCall call) {
-  float rate = call.getFloat("rate", 1f);
-  float volume = call.getFloat("volume", 1f);
-  main.post(() -> say(spelled.length() == 0 ? List.of() : List.of(spelled.readBack()), rate, volume, call));
- }
-
  void clearSpelled(PluginCall call) {
   main.post(() -> {
    spelled.clear();
@@ -156,8 +150,8 @@ final class GraceDeviceVoice {
   });
  }
 
- String takeSpelled() {
-  return spelled.take();
+ String heldSpelled() {
+  return spelled.held();
  }
 
  private void say(List<String> parts, float rate, float volume, PluginCall call) {
@@ -199,7 +193,6 @@ final class GraceDeviceVoice {
   main.post(() -> {
    listening = true;
    spelling = spell;
-   if (!spell) spelled.clear();
    if (!recognizing) recognize();
    call.resolve();
   });

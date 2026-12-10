@@ -8,7 +8,7 @@ import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { GoogleConnection } from "./GraceAccountSettings.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { googleOpensDirectly } from "./setupLines.ts";
-import { boxed, canGoBack, chipsOf, ctxOf, lastOf, nodeNow, progressAt, steps } from "./setupScript.ts";
+import { boxed, canGoBack, chipsOf, ctxOf, keepsPassword, lastOf, nodeNow, progressAt, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
 import { wifiPageStoreFor } from "./wifiPageStore.ts";
@@ -82,7 +82,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const device = useSyncExternalStore(deviceWifiStore.subscribe, deviceWifiStore.get, deviceWifiStore.get);
   const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
   const [typed, setTyped] = useState("");
-  const [typedFor, setTypedFor] = useState(talk.epoch);
+  const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
   const chipsRef = useRef<HTMLDivElement>(null);
   const [keyboard, setKeyboard] = useState(false);
   const [lift, setLift] = useState(0);
@@ -111,9 +111,9 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const ctx = ctxOf(talk);
   const { reply, status, line, brief, returning } = talk;
   const field = node.field;
-  if (typedFor !== talk.epoch) {
-    setTypedFor(talk.epoch);
-    setTyped(field ? String(ctx[field] ?? "") : "");
+  if (typedFor.epoch !== talk.epoch) {
+    setTypedFor({ epoch: talk.epoch, id: last.id });
+    if (!(keepsPassword(typedFor.id) && keepsPassword(last.id))) setTyped(field ? String(ctx[field] ?? "") : "");
   }
 
   if (setup.phase === "Ending" || setup.phase === "EndFailed") {
@@ -157,7 +157,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
       const page = device ? wifiPageStoreFor(device).getPage() : undefined;
       if (!page || !device) return;
       void device.runPromise(page.join(Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(typed))).then(() => speech((s) => s.joinedTyped()));
-      setTyped("");
       return;
     }
     speech((s) => s.submit(words));

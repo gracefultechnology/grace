@@ -41,7 +41,6 @@ export interface DeviceVoicePort {
   stopSpeaking(): Promise<void>;
   listen(input: { spell: boolean }): Promise<void>;
   stopListening(): Promise<void>;
-  readBackSpelled(input: { rate: number; volume: number }): Promise<unknown>;
   clearSpelled(): Promise<void>;
   noteTap(input: { label: string }): Promise<void>;
   addListener(event: "heard" | "sentence" | "capturing" | "spelled", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;

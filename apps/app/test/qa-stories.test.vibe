@@ -36,7 +36,7 @@ import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { googleReplies, notNow, shownLine, skippedWaiting, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
-import { canGoBack, ctxOf, decide, lastOf, nodes, startTalk, wentBack } from "../src/setupScript.ts"
+import { afterOutcome, canGoBack, ctxOf, decide, keepsPassword, lastOf, nodes, startTalk, wentBack } from "../src/setupScript.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
@@ -985,6 +985,9 @@ describe("Grace story-driven QA coverage", () => {
       const code = try Effect.orDie(Effect.try(() => decide(nodes.connected, "connected", ctx, "5 5 5 1 2 3 4 5 6 7", false, true)))
       const resend = try Effect.orDie(Effect.try(() => decide(nodes.code, "code", { ...ctx, phone: "5551234567", codeResent: false }, "I didn't get a text", false, true)))
       const recheck = try Effect.orDie(Effect.try(() => decide(nodes.code, "code", { ...ctx, phone: "5551234567", codeResent: true }, "I didn't get a text", false, true)))
+      const again = try Effect.orDie(Effect.try(() => decide(nodes.wifiWrong, "wifiWrong", { ...ctx, network: "Synthetic Home", spoken: 9 }, "try again", false, true)))
+      const wrong = try Effect.orDie(Effect.try(() => afterOutcome({ to: "connected", act: { kind: "join" } }, "wrong", ctx, "password")))
+      const keeping = try Effect.orDie(Effect.try(() => (["password", "wifiWrong", "wifiFar", "wifi", "connected"] as const).map((id) => keepsPassword(id))))
       const left = try onboarding.leave()
       const afterLeave = try setup.get()
       const resumed = try onboarding.resume()
@@ -1036,6 +1039,9 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(nameLine.text, stepCopy.NameStep.line)
         assert.deepEqual(name?.step, { to: "together", patch: { name: "Margaret" }, say: "Nice to meet you, Margaret.", act: { kind: "name", name: "Margaret" } })
         assert.deepEqual(resend?.step, { to: "code", patch: { code: "", codeResent: true }, say: "I’ve sent it again. It can take a minute.", brief: true, act: { kind: "sendCode", phone: "5551234567" } })
+        assert.deepEqual(again?.step, { to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true })
+        assert.deepEqual(wrong, { to: "wifiWrong" })
+        assert.deepEqual(keeping, [true, true, true, false, false])
         assert.deepEqual(recheck?.step, { to: "connected", patch: { code: "" }, say: "Let’s check your number.", brief: true })
         assert.deepEqual(code?.step, { to: "code", patch: { phone: "5551234567", code: "", codeResent: false }, act: { kind: "sendCode", phone: "5551234567" } })
         assert.isTrue(canGoBack(resumedAtName))

@@ -67,7 +67,6 @@ public class GraceDevicePlugin extends Plugin {
  @PluginMethod public void stopSpeaking(PluginCall call) { voice.stop(call); }
  @PluginMethod public void listen(PluginCall call) { voice.listen(call); }
  @PluginMethod public void stopListening(PluginCall call) { voice.stopListening(call); }
- @PluginMethod public void readBackSpelled(PluginCall call) { voice.readBackSpelled(call); }
  @PluginMethod public void noteTap(PluginCall call) {
   String label = call.getString("label", "");
   android.util.Log.i("GraceVoice", "tap \"" + (label.length() > 60 ? label.substring(0, 60) : label) + "\"");
@@ -146,7 +145,7 @@ public class GraceDevicePlugin extends Plugin {
  @PluginMethod public void joinWifi(PluginCall call) {
   String ssid = call.getString("ssid");
   GraceWifiJoin.Security security = GraceWifiJoin.security(call.getString("security"));
-  String password = Boolean.TRUE.equals(call.getBoolean("spoken", false)) ? voice.takeSpelled() : call.getString("password");
+  String password = Boolean.TRUE.equals(call.getBoolean("spoken", false)) ? voice.heldSpelled() : call.getString("password");
   call.getData().remove("password");
   if (!GraceDeviceOwner.manages(getContext())) {
    call.reject("Grace does not manage this tablet", "NOT_MANAGED");

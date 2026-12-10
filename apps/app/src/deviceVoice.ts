@@ -19,7 +19,6 @@ export interface DeviceVoice {
   say(sentences: readonly string[], rate: number, volume: number, started: (index: number) => void): Promise<boolean>;
   stop(): Promise<void>;
   listen(hearing: Hearing, spell: boolean): Promise<() => Promise<void>>;
-  readBackSpelled(rate: number, volume: number): Promise<boolean>;
   clearSpelled(): Promise<void>;
   noteTap(label: string): Promise<void>;
 }
@@ -45,7 +44,6 @@ const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
     }
   },
   stop: () => port.stopSpeaking(),
-  readBackSpelled: async (rate, volume) => Schema.decodeUnknownSync(Spoken)(await port.readBackSpelled({ rate, volume })).done,
   clearSpelled: () => port.clearSpelled(),
   noteTap: (label) => port.noteTap({ label }),
   listen: async (hearing, spell) => {

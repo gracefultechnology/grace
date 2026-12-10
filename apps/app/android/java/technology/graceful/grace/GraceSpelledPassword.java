@@ -24,23 +24,13 @@ final class GraceSpelledPassword {
   Map.entry("you", "u"), Map.entry("vee", "v"), Map.entry("ex", "x"), Map.entry("why", "y"), Map.entry("zed", "z"), Map.entry("zee", "z"),
   Map.entry("dash", "-"), Map.entry("hyphen", "-"), Map.entry("underscore", "_"), Map.entry("at", "@"), Map.entry("dot", "."),
   Map.entry("period", "."), Map.entry("space", " "), Map.entry("exclamation", "!"), Map.entry("hash", "#"), Map.entry("star", "*"));
- private static final Map<Character, String> SYMBOLS = Map.ofEntries(
-  Map.entry(' ', "space"), Map.entry('.', "dot"), Map.entry(',', "comma"), Map.entry('!', "exclamation mark"), Map.entry('?', "question mark"),
-  Map.entry('@', "at"), Map.entry('-', "dash"), Map.entry('_', "underscore"), Map.entry('#', "hash"), Map.entry('*', "star"),
-  Map.entry('&', "and"), Map.entry('$', "dollar"), Map.entry('%', "percent"), Map.entry('/', "slash"), Map.entry('+', "plus"),
-  Map.entry('=', "equals"), Map.entry('\'', "apostrophe"));
-
  private final StringBuilder held = new StringBuilder();
 
  int length() { return held.length(); }
 
  void clear() { held.setLength(0); }
 
- String take() {
-  String password = held.toString();
-  held.setLength(0);
-  return password;
- }
+ String held() { return held.toString(); }
 
  Kind hear(String said) {
   if (START_OVER.matcher(said).find()) {
@@ -55,17 +45,6 @@ final class GraceSpelledPassword {
   held.append(spelled(FINISH_TAIL.matcher(said).replaceAll("")));
   if (FINISHED.matcher(said).find()) return held.length() > 0 ? Kind.DONE : Kind.NOTHING_YET;
   return held.length() == before ? Kind.UNCHANGED : Kind.ADDED;
- }
-
- String readBack() {
-  var out = new StringBuilder("I have ");
-  for (int i = 0; i < held.length(); i++) {
-   char c = held.charAt(i);
-   if (i > 0) out.append(", ");
-   if (Character.isLetter(c)) out.append(Character.isUpperCase(c) ? "capital " : "").append(Character.toUpperCase(c));
-   else out.append(SYMBOLS.getOrDefault(c, String.valueOf(c)));
-  }
-  return out.append(".").toString();
  }
 
  private static String spelled(String said) {
