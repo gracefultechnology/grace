@@ -54,7 +54,11 @@ public class GraceDevicePlugin extends Plugin {
   changes.addAction(MUTE_CHANGED);
   changes.addAction(GraceDeviceOwner.LOCK_TASK_CHANGED);
   ContextCompat.registerReceiver(getContext(), reports, changes, ContextCompat.RECEIVER_NOT_EXPORTED);
-  voice = new GraceDeviceVoice(getContext(), words -> notifyListeners("heard", new JSObject().put("text", words)));
+  voice = new GraceDeviceVoice(getContext(), new GraceDeviceVoice.Events() {
+   @Override public void heard(String words) { notifyListeners("heard", new JSObject().put("text", words)); }
+   @Override public void sentence(int index) { notifyListeners("sentence", new JSObject().put("index", index)); }
+   @Override public void capturing(boolean on) { notifyListeners("capturing", new JSObject().put("on", on)); }
+  });
  }
 
  @PluginMethod public void voiceStatus(PluginCall call) { voice.status(call); }

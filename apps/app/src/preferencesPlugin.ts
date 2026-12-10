@@ -37,11 +37,11 @@ export interface GraceWifi {
 
 export interface DeviceVoicePort {
   voiceStatus(): Promise<unknown>;
-  speak(input: { text: string; rate: number; volume: number }): Promise<unknown>;
+  speak(input: { sentences: readonly string[]; rate: number; volume: number }): Promise<unknown>;
   stopSpeaking(): Promise<void>;
   listen(): Promise<void>;
   stopListening(): Promise<void>;
-  addListener(event: "heard", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(event: "heard" | "sentence" | "capturing", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;
 }
 
 const device = Capacitor.isPluginAvailable("GraceDevice")

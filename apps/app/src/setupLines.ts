@@ -1,5 +1,7 @@
 // spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"
-import { type Setup, type SetupStage, type SkipCost, type WifiLine, canHearNotNow, canToldWhereVoiceGoes, googleSettings, outcomeOf, readsAloud } from "../gen/app__setup.ts";
+import type { NetworkJoin } from "../gen/app__network.ts";
+import { type Setup, type SetupStage, type SkipCost, type WifiLine, canHearNotNow, canToldWhereVoiceGoes, googleSettings, outcomeOf, readsAloud, wifiLine } from "../gen/app__setup.ts";
+import { ssidOf } from "./wifi.vibe";
 
 export type Provider = "Google" | "Apple";
 export type GoogleEnd = "SignedIn" | "Left" | "Failed" | "Offline";
@@ -9,10 +11,11 @@ export type SetupVoice = {
   readonly provider?: Provider; readonly nameHeard?: string; readonly toldOn?: SetupStage; readonly google?: { readonly end: GoogleEnd; readonly on?: SetupStage };
   readonly saying?: string; readonly said?: string; readonly tune?: { readonly on: SetupStage; readonly question: string; readonly note?: string; readonly answers: readonly string[] };
   readonly more?: boolean; readonly wifiHelp?: boolean; readonly spell?: string; readonly account?: { readonly screen: AccountScreen; readonly phone?: string };
-  readonly before?: Said; readonly after?: Said; readonly listening?: boolean;
+  readonly before?: Said; readonly after?: Said; readonly listening?: boolean; readonly sentence?: { readonly key: string; readonly index: number };
 };
 export type SetupLine = { readonly key: string; readonly text: string; readonly show: string; readonly value?: string; readonly answers: readonly string[]; readonly freeAnswer: boolean };
 
+export const sentences = (text: string): readonly string[] => text.match(/[^.!?…]+[.!?…]*["”’]?/gu)?.map((part) => part.trim()).filter(Boolean) ?? [text];
 export const firstQuestion = "What’s on my calendar today?";
 export const voiceLine = "While the microphone is on, your voice goes to Grace’s cloud to be understood.";
 export const notNow = "Not now";
@@ -112,6 +115,14 @@ export const wifiShows: Record<WifiLine, (network: string) => string> = {
 };
 export const wifiHelpLine = { text: "That’s all right. Look for a sticker on your internet box. Is one of these names on it?", show: "Is it one of these?" };
 export const wifiRetry = { again: "Try again", another: "Choose another network" };
+
+export function wifiStepLine(base: SetupLine, voice: SetupVoice, n: NetworkJoin): SetupLine {
+  const which = wifiLine(n);
+  const name = ssidOf(n);
+  if (which === "WifiAsk") return voice.wifiHelp ? { ...base, key: "WifiStep:help", text: wifiHelpLine.text, show: wifiHelpLine.show } : base;
+  const answers = which === "WifiWrong" ? [wifiRetry.again, wifiRetry.another] : which === "WifiFar" ? [wifiRetry.another, wifiRetry.again] : [];
+  return { ...base, key: `WifiStep:${which}:${name}:${String(n.version)}`, text: wifiLines[which](name), show: wifiShows[which](name), answers, freeAnswer: false };
+}
 
 export const grouped = (number: string) => (number.length === 10 ? `(${number.slice(0, 3)}) ${number.slice(3, 6)}-${number.slice(6)}` : number.split("").join(" "));
 const spokenDigits = (number: string) => (number.length === 10 ? [number.slice(0, 3), number.slice(3, 6), number.slice(6)] : [number]).map((group) => group.split("").join(" ")).join(", ");
@@ -255,3 +266,20 @@ export function spellName(said: string, sofar: string): Spelled {
   const letters = (sofar + spelledLetters(said)).replace(/^./u, (c) => c.toUpperCase());
   return finishedSpelling.test(said) && letters !== "" ? { kind: "Done", name: letters } : { kind: "Letters", letters };
 }
+
+const comfortWords: Readonly<Record<string, RegExp>> = {
+  "Yes": /\b(yes|yeah|yep|yup|sure|ok|okay|correct|right|good|great|fine|perfect|that'?s it|i can|uh huh)\b/u,
+  "That’s good": /good|better|fine|perfect|yes|right|great|ok/u,
+  "Louder": /\b(louder|loud|can'?t hear|cannot hear|too quiet|speak up|turn it up)\b/u,
+  "Softer": /\b(softer|quieter|too loud|turn it down|lower)\b/u,
+  "Still hard to hear": /\b(still|hard to hear|can'?t hear|no)\b/u,
+  "Make it bigger": /\b(bigger|larger|can'?t read|hard to read|too small|more)\b/u,
+  "Bigger": /\b(bigger|larger|can'?t read|hard to read|too small|more)\b/u,
+  "Smaller": /\b(smaller|too big|less|littler)\b/u,
+  "Still hard to read": /\b(still|hard to read|can'?t read|no)\b/u,
+};
+export const whoAreYou = "Who are you?";
+export const comfortAnswer = (said: string, answers: readonly string[], meet: boolean): string | undefined => {
+  const heard = said.toLowerCase();
+  return answers.find((label) => comfortWords[label]?.test(heard) === true) ?? (meet && /who are you|what can you|what do you do|what are you/u.test(heard) ? whoAreYou : undefined);
+};

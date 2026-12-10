@@ -278,20 +278,12 @@ pure def stepNeverGoesBack(before: Setup, after: Setup): bool =
       (before.phase == Answering and after.progress.step == backTo(before.progress.step, before.facts)))
 ```
 
-### Working together rings Talk while Grace speaks
+### Working together is answered by voice alone, with no dock
 
-Working together points at the dock's Talk button with a ring while Grace
-speaks. No other step, and no step while set-up is not being answered,
-rings anything. While speech is unavailable Working together rings nothing
-and says why.
-
-```quint
-type RingTarget = NoRing | RingOnTalk
-pure def ringOn(s: Setup): RingTarget =
-  if (s.phase != Answering) NoRing
-  else if (s.progress.step == TogetherStep) (if (readsAloud(s)) RingOnTalk else NoRing)
-  else NoRing
-```
+Working together shows only Grace's line and that she is listening, as
+every other step does: no dock, no Talk button and no ring. She answers it
+by saying anything while Grace speaks; while speech is unavailable it says
+why, and Not now is the way on.
 
 ### Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place
 
@@ -331,7 +323,9 @@ pure def lawEveryPutOffStepIsOfferedAgain(st: SetupStage): bool =
 
 ### Set-up passes the Grace account only with an account or her Not now
 
-Nothing claims Grace can help before she can think and speak. The account
+Nothing claims Grace can help before she can think and speak. Going on
+past the account step needs an account or her Not now; Back is not passing
+it. The account
 step says plainly what the Grace account lets Grace do, and Email and
 calendar says what connecting lets her do: read her email and calendar to
 help her, and send an email, move one to Trash or change an event only when
@@ -340,7 +334,7 @@ while the cloud account is not usable, and is done the moment it is.
 
 ```quint
 pure def stepAccountIsPassedOnlyWithAnAccount(before: Setup, after: Setup): bool =
-  (before.progress.step == AccountStep and after.progress.step != AccountStep) implies
+  (before.progress.step == AccountStep and orderOf(after.progress.step) > orderOf(AccountStep)) implies
     (after.facts.cloudUsable or accountPutOff(after))
 pure def alwaysPutOffAccountIsStillMissing(s: Setup): bool =
   accountPutOff(s) implies not(s.facts.cloudUsable)

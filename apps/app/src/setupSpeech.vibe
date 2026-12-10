@@ -1,8 +1,10 @@
 // spec/app/conversation.md, "Help during Google's sign-in stays out of her transcript"; spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
 import { echoTailMs } from "../gen/app__conversation.effect.vibe"
 import { Machine as Setup, type Setup as SetupState, type SetupStage, canOpenGoogle, canToldWhereVoiceGoes, hearsOnDevice, listens, readsAloud, skipCost, speaksNow, speaksOnDevice } from "../gen/app__setup.effect.vibe"
-import { speechRatePercent } from "../gen/app__preferences.effect.vibe"
+import { speechRatePercent, textScalePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
+import type { TextSize } from "../gen/app__preferences.ts"
 import { type DeviceVoice, deviceVoice } from "./deviceVoice.ts"
+import { deviceWifiStore } from "./wifiStore.ts"
 import { AccountActions } from "./graceAccount.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { helpRoom, signInHelp } from "./graceTurns.vibe"
@@ -13,7 +15,7 @@ import { gracePlayback, openMicrophone, speechFrame, type Microphone } from "./g
 import { echoes, spokenAnswer } from "./heard.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
-import { type GoogleEnd, type Provider, type SetupLine, type SetupVoice, type Spelled, emailReplies, niceToMeet, promise, skipCostCopy, somethingElse, spellName, firstQuestion, googleOpensDirectly, googleHelpContext, heardName, leavingGoogle, notNow, openGoogleLabel, shownLine, tryAgain } from "./setupLines.ts"
+import { type GoogleEnd, type Provider, type SetupLine, type SetupVoice, type Spelled, comfortAnswer, whoAreYou, dontKnowWifi, emailReplies, niceToMeet, wifiStepLine, sentences, good, hearAnswers, hearQuestion, lesson, readAnswers, readQuestion, sizeNote, stillHard, volumeNote, promise, skipCostCopy, somethingElse, spellName, firstQuestion, googleOpensDirectly, googleHelpContext, heardName, leavingGoogle, notNow, openGoogleLabel, shownLine, tryAgain } from "./setupLines.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -27,6 +29,7 @@ export service SetupSpeech {
   land(said: { before?: string; after?: string }): void!!
   skip(step: SetupStage): boolean!!
   back(): boolean!!
+  comfort(label: string): void!!
   tap(label: string): void!!
 }
 
@@ -35,7 +38,7 @@ type Frame = { kind: "open" } | { kind: "closed" } | { kind: "received"; payload
 
 type Reply = { kind: "Choose"; provider: Provider } | { kind: "Name"; name: string } | { kind: "Confirm"; right: boolean } |
   { kind: "Answer" } | { kind: "NotNow" } | { kind: "Ask" } | { kind: "Open" } | { kind: "Again" } | { kind: "Nothing" } |
-  { kind: "Elsewhere" } | { kind: "Spell"; spelled: Spelled } | { kind: "Back" }
+  { kind: "Elsewhere" } | { kind: "Spell"; spelled: Spelled } | { kind: "Back" } | { kind: "Comfort"; label: string }
 
 const goBack = /\b(go back|back up|previous|undo that)\b/iu
 
@@ -52,8 +55,13 @@ export function setupReply(step: SetupStage, line: SetupLine, words: string, spe
     return name === "" ? { kind: "Again" } : { kind: "Name", name }
   }
   if (line.answers.length === 0) return { kind: "Nothing" }
+  if (step === "MeetStep" || step === "ComfortStep") {
+    const label = comfortAnswer(said, line.answers, step === "MeetStep")
+    if (label !== undefined) return { kind: "Comfort", label }
+  }
   const reply = spokenAnswer(said, line.text, [...line.answers])
   const chosen = reply.kind === "Answer" ? line.answers[reply.index] : undefined
+  if (chosen !== undefined && (step === "MeetStep" || step === "ComfortStep")) return { kind: "Comfort", label: chosen }
   if (chosen === notNow) return { kind: "NotNow" }
   if (chosen === "Google" || chosen === "Apple") return { kind: "Choose", provider: chosen }
   if (chosen === "Yes" || chosen === "No") return { kind: "Confirm", right: chosen === "Yes" }
@@ -239,12 +247,13 @@ effect function runSession(native: boolean, setup: Setup.Shape, workspace: Works
 }
 
 type DeviceFrame = { kind: "setup"; setup: SetupState } | { kind: "voice"; voice: SetupVoice } | { kind: "tone"; volume: number; rate: number } |
-  { kind: "done"; id: number } | { kind: "heard"; words: string }
+  { kind: "done"; id: number } | { kind: "heard"; words: string } | { kind: "network" } | { kind: "sentence"; id: number; index: number } | { kind: "capturing"; on: boolean }
 
 effect function runDeviceSession(device: DeviceVoice, setup: Setup.Shape, workspace: Workspaces.Shape, voice: SubscriptionRef.SubscriptionRef<SetupVoice>, act: (step: SetupStage, reply: Reply) => void!!) {
   const status = tryPromise(() => device.status()) catch () => ({ speaks: false, hears: false })
   const notifications = try Queue.unbounded<DeviceFrame>()
   let stopHearing: (() => Promise<void>) | undefined
+  try acquireRelease(Effect.sync(() => deviceWifiStore.watch(() => { Queue.offerUnsafe(notifications, { kind: "network" }) })), (unwatch) => Effect.sync(() => unwatch()))
   try acquireRelease(Effect.void, () => Effect.ignore(effect {
     try tryPromise(() => device.stop())
     const stop = stopHearing
@@ -272,13 +281,16 @@ effect function runDeviceSession(device: DeviceVoice, setup: Setup.Shape, worksp
     const wanted = on && status.hears && speaking === null && hearsOnDevice(latest)
     if (wanted === (stopHearing !== undefined)) return
     if (wanted) {
-      stopHearing = try tryPromise(() => device.listen((words) => { Queue.offerUnsafe(notifications, { kind: "heard", words }) }))
+      stopHearing = try tryPromise(() => device.listen({
+        heard: (words) => { Queue.offerUnsafe(notifications, { kind: "heard", words }) },
+        capturing: (on) => { Queue.offerUnsafe(notifications, { kind: "capturing", on }) },
+      }))
     } else {
       const stop = stopHearing
       stopHearing = undefined
       if (stop !== undefined) tryPromise(() => stop()) catch () => undefined
+      try SubscriptionRef.update(voice, (v) => ({ ...v, listening: undefined }))
     }
-    try SubscriptionRef.update(voice, (v) => ({ ...v, listening: wanted || undefined }))
   }
 
   effect function finish(id: number) {
@@ -286,7 +298,7 @@ effect function runDeviceSession(device: DeviceVoice, setup: Setup.Shape, worksp
     if (done === null || done.id !== id) return
     speaking = null
     justSaid = { text: done.text, until: (try Clock.currentTimeMillis) + echoTailMs }
-    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: undefined, said: done.key }))
+    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: undefined, said: done.key, sentence: undefined }))
     try hearing(true)
   }
 
@@ -298,20 +310,27 @@ effect function runDeviceSession(device: DeviceVoice, setup: Setup.Shape, worksp
     }
     const id = ++nextId
     speaking = { id, key, text }
-    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: key }))
+    try SubscriptionRef.update(voice, (v) => ({ ...v, saying: key, sentence: volume === 0 ? undefined : { key, index: -1 } }))
     if (volume === 0) {
       try finish(id)
       return
     }
+    const parts = try Effect.orDie(Effect.try(() => sentences(text)))
     try fork.scoped Effect.ignore(effect {
-      tryPromise(() => device.say(text, rate, volume)) catch () => false
+      tryPromise(() => device.say(parts, rate, volume, (index) => { Queue.offerUnsafe(notifications, { kind: "sentence", id, index }) })) catch () => false
       Queue.offerUnsafe(notifications, { kind: "done", id })
     })
   }
 
+  const lineNow = () => {
+    const base = shownLine(latest, latestVoice)
+    const network = deviceWifiStore.network()
+    return latest.progress.step === "WifiStep" && network !== undefined ? wifiStepLine(base, latestVoice, network) : base
+  }
+
   effect function sync() {
     if (!speaksOnDevice(latest)) return
-    const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
+    const line = try Effect.orDie(Effect.try(lineNow))
     if (line.key === sayingKey) {
       try hearing(true)
       return
@@ -325,7 +344,19 @@ effect function runDeviceSession(device: DeviceVoice, setup: Setup.Shape, worksp
     if (!hearsOnDevice(latest) || speaking !== null) return
     const now = try Clock.currentTimeMillis
     if (justSaid !== null && now <= justSaid.until && (try Effect.orDie(Effect.try(() => echoes(words, justSaid?.text ?? ""))))) return
-    const line = try Effect.orDie(Effect.try(() => shownLine(latest, latestVoice)))
+    const line = try Effect.orDie(Effect.try(lineNow))
+    if (latest.progress.step === "WifiStep") {
+      if (!line.key.startsWith("WifiStep:Wifi")) {
+        const chosen = tryPromise(() => deviceWifiStore.chooseSaid(words)) catch () => false
+        if (chosen) return
+        const helped = try Effect.orDie(Effect.try(() => spokenAnswer(words, line.text, [dontKnowWifi]).kind === "Answer"))
+        if (helped) {
+          try SubscriptionRef.update(voice, (v) => ({ ...v, wifiHelp: true }))
+          return
+        }
+      }
+      return
+    }
     const reply = try Effect.orDie(Effect.try(() => setupReply(latest.progress.step, line, words, latestVoice.nameHeard === undefined ? latestVoice.spell : undefined)))
     if (reply.kind === "Nothing") return
     if (reply.kind === "Again") {
@@ -344,7 +375,13 @@ effect function runDeviceSession(device: DeviceVoice, setup: Setup.Shape, worksp
     else if (frame.kind === "voice") latestVoice = frame.voice
     else if (frame.kind === "done") try finish(frame.id)
     else if (frame.kind === "heard") try heard(frame.words.trim())
-    else {
+    else if (frame.kind === "sentence") {
+      const current = speaking
+      if (current !== null && current.id === frame.id) try SubscriptionRef.update(voice, (v) => ({ ...v, sentence: { key: current.key, index: frame.index } }))
+    } else if (frame.kind === "capturing") {
+      const on = frame.on && stopHearing !== undefined
+      try SubscriptionRef.update(voice, (v) => ({ ...v, listening: on || undefined }))
+    } else if (frame.kind !== "network") {
       volume = frame.volume
       rate = frame.rate
       if (volume === 0 && speaking !== null) {
@@ -436,6 +473,43 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
     return signedIn
   }
 
+  const textSizes: readonly TextSize[] = ["Smaller", "StandardText", "Larger", "Largest"]
+
+  effect function settleComfort(step: SetupStage, before: string, spoken: boolean) {
+    const answered = try (spoken ? onboarding.hear(step) : onboarding.answer(step))
+    if (answered) try landed({ before })
+  }
+
+  effect function comfort(label: string, spoken: boolean) {
+    const state = try setup.get()
+    const step = state.progress.step
+    if (step !== "MeetStep" && step !== "ComfortStep") return
+    const prefs = (try workspace.get()).preferences.session
+    const lessonNow = try Effect.orDie(Effect.try(() => lesson(prefs.voiceOutput, prefs.volume, textScalePercent(prefs))))
+    if (label === whoAreYou) {
+      try note({ more: true })
+      return
+    }
+    if (label === "Yes" || label === "That’s good") return try settleComfort(step, step === "MeetStep" ? good : lessonNow, spoken)
+    if (label === "Still hard to hear") return try settleComfort(step, stillHard.hear, spoken)
+    if (label === "Still hard to read") return try settleComfort(step, `${stillHard.read} ${lessonNow}`, spoken)
+    if (step === "MeetStep") {
+      const by = label === "Louder" ? 20 : -20
+      const volume = Math.min(100, Math.max(20, prefs.volume + by))
+      if (volume !== prefs.volume) workspace.send({ type: "changePreferences", settings: volumeChoice(prefs, volume) }, sentBy("Person")) catch () => undefined
+      const tune = try Effect.orDie(Effect.try(() => ({ on: step, question: hearQuestion(volume), note: volumeNote(volume, by, volume !== prefs.volume), answers: hearAnswers(volume, false) })))
+      try note({ tune })
+      return
+    }
+    const at = textSizes.indexOf(prefs.textSize)
+    const by = label === "Smaller" ? -1 : 1
+    const next = Math.min(textSizes.length - 1, Math.max(0, at + by))
+    const textSize = textSizes[next] ?? prefs.textSize
+    if (next !== at) workspace.send({ type: "changePreferences", settings: { ...prefs, textSize } }, sentBy("Person")) catch () => undefined
+    const tune = try Effect.orDie(Effect.try(() => ({ on: step, question: readQuestion(next), note: sizeNote(next, by, next !== at), answers: readAnswers(next, false) })))
+    try note({ tune })
+  }
+
   effect function back() {
     const v = try SubscriptionRef.get(voice)
     const account = v.account
@@ -474,6 +548,7 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
       else try SubscriptionRef.update(voice, (v) => ({ ...v, spell: spelled.letters }))
     } else if (reply.kind === "Ask") try askFirstQuestion(true)
     else if (reply.kind === "Back") try back()
+    else if (reply.kind === "Comfort") try comfort(reply.label, true)
   }
 
   effect function tap(label: string) {
@@ -527,6 +602,7 @@ export const setupSpeech = (native: boolean, agent: EmbeddedAgent | undefined) =
     land: (said) => landed(said),
     skip: (step) => skip(step),
     back: () => back(),
+    comfort: (label) => comfort(label, false),
     tap: (label) => tap(label),
   }
 })

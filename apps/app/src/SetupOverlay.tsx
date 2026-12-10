@@ -1,33 +1,30 @@
-// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Working together rings Talk while Grace speaks"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"
-import { AnswerChip, AnswerChips, Button, GraceDock, GraceOrb, Input, PageText, Progress, VoiceBars, WifiNetworkRow, cn } from "@repo/ui";
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"
+import { AnswerChip, AnswerChips, Button, GraceOrb, Input, PageText, Progress, VoiceBars, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect, Schema } from "effect";
 import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useState, useSyncExternalStore } from "react";
 import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { Schemas as NetworkSchemas } from "../gen/app__network.effect.vibe";
 import { useMachine } from "../gen/app__network.react.ts";
-import { type DisplayPreferences, type TextSize, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
-import { type Setup, type SetupStage, canAnswer, canBack, canRetryEnd, canSkip, listens, readsAloud, ringOn, shownStepCount, shownStepOf, showsSetUp, skipCost, wifiLine } from "../gen/app__setup.ts";
+import { type DisplayPreferences, textScalePercent } from "../gen/app__preferences.ts";
+import { type Setup, canAnswer, canBack, canRetryEnd, canSkip, listens, readsAloud, shownStepCount, shownStepOf, showsSetUp, skipCost, wifiLine } from "../gen/app__setup.ts";
 import { useAccountOperations } from "./accountOperations.ts";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { sentBy } from "./actors.auth.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import {
-  type SetupLine, type SetupVoice, accountReplies, boxLabels, dontKnowWifi, good, googleOpensDirectly, hearAnswers, hearQuestion, heardName, lesson, noCard, noMobile, noText, notNow,
-  readAnswers, readQuestion, shownLine, sizeNote, spellLine, stillHard, volumeNote, wifiHelpLine, wifiLines, wifiRetry, wifiShows,
+  type SetupLine, type SetupVoice, accountReplies, boxLabels, dontKnowWifi, googleOpensDirectly, heardName, noCard, noMobile, noText, notNow,
+  sentences, shownLine, spellLine, wifiRetry, wifiStepLine,
 } from "./setupLines.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupVoice, useWorkspace } from "./useApp.ts";
 import { row, wifiPageStoreFor } from "./wifiPageStore.ts";
-import { ssidOf } from "./wifi.vibe";
 import { deviceWifiStore, type WifiRuntime } from "./wifiStore.ts";
 
-const textSizes: readonly TextSize[] = ["Smaller", "StandardText", "Larger", "Largest"];
 const pacePercent = { Slower: 80, Normal: 100, Faster: 115 } as const;
 const roundButton = "inline-flex h-14 shrink-0 cursor-pointer whitespace-nowrap items-center gap-2 rounded-full bg-card pr-7 pl-4 text-lead font-semibold text-foreground shadow-sm transition-transform active:scale-97 outline-none focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring";
 const keyframes = "@keyframes grace-line{from{opacity:0;transform:translateY(10px);visibility:hidden}to{opacity:1;transform:none;visibility:visible}}@keyframes grace-gone{to{opacity:0;visibility:hidden}}";
 
-const sentences = (text: string) => text.match(/[^.!?…]+[.!?…]*["”’]?/gu)?.map((part) => part.trim()).filter(Boolean) ?? [text];
 const readingTime = (part: string, pace: number) => 500 + (part.split(/\s+/u).length * 400 * 100) / pace;
 const gap = 650;
 const appear = (delay: number): CSSProperties => ({ animation: `grace-line 450ms ease-out ${delay}ms both` });
@@ -54,7 +51,15 @@ function timing(text: string, speaking: Speaking, pace: number) {
   return { parts, starts, total: parts.length === 0 ? 0 : at - gap };
 }
 
-function Heading({ line, speaking, pace, zoom, top }: { line: SetupLine; speaking: Speaking; pace: number; zoom: number; top: boolean }) {
+function Heading({ line, speaking, sentence, pace, zoom, top }: { line: SetupLine; speaking: Speaking; sentence: number | undefined; pace: number; zoom: number; top: boolean }) {
+  if (speaking === "talking" && sentence !== undefined) {
+    const part = sentences(line.text)[sentence];
+    return (
+      <h1 style={{ fontSize: 46 * zoom }} className={cn("relative m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground", !top && "min-h-[2.3em]")}>
+        {part !== undefined && <span key={`${line.key}:${String(sentence)}`} style={appear(0)}>{part}</span>}
+      </h1>
+    );
+  }
   const { parts, starts, total } = timing(line.text, speaking, pace);
   return (
     <h1 key={`${line.key}:${speaking}`} style={{ fontSize: 46 * zoom }} className={cn("relative m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground", !top && "min-h-[2.3em]")}>
@@ -138,11 +143,9 @@ function SetupWifi({ runtime, base, voice, screen, onDontKnow }: { runtime: Wifi
   const [retrying, setRetrying] = useState<number>();
   if (!n || !page) return screen({ line: base, body: () => null });
   const run = (effect: Effect.Effect<void>) => void runtime.runPromise(effect);
-  const name = ssidOf(n);
   const which = wifiLine(n);
   const ask = which === "WifiAsk";
-  const line: SetupLine = ask ? (voice.wifiHelp ? { ...base, key: "WifiStep:help", text: wifiHelpLine.text, show: wifiHelpLine.show } : base)
-    : { ...base, key: `WifiStep:${which}:${name}:${n.version}`, text: wifiLines[which](name), show: wifiShows[which](name) };
+  const line: SetupLine = wifiStepLine(base, voice, n);
   const another = () => {
     setRetrying(undefined);
     if (can({ type: "cancel" }, "Person")) void send({ type: "cancel" }, sentBy("Person"));
@@ -230,7 +233,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const { workspace, can, send } = useWorkspace();
   const voice = useSetupVoice();
   const device = useSyncExternalStore(deviceWifiStore.subscribe, deviceWifiStore.get, deviceWifiStore.get);
-  const [practiceDraft, setPracticeDraft] = useState("");
   const preferences: DisplayPreferences | undefined = workspace?.preferences.session;
   const step = setup.progress.step;
   const line = shownLine(setup, voice);
@@ -241,35 +243,12 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const runOnboarding = (fn: (onboarding: SetupOnboarding["Service"]) => Effect.Effect<boolean>) => runtime.runPromise(Effect.flatMap(SetupOnboarding, fn));
   const tap = (label: string) => speech((s) => s.tap(label));
   const land = (said: { before?: string; after?: string }) => speech((s) => s.land(said));
-  const answer = (st: SetupStage, said?: { before?: string; after?: string }) => void runOnboarding((s) => s.answer(st)).then((answered) => { if (answered && said) land(said); });
   const setPreferences = (settings: DisplayPreferences) => {
     const event = { type: "changePreferences", settings } as const;
     if (can(event)) void send(event);
   };
 
-  const tune = (label: string) => {
-    if (!preferences) return;
-    if (step === "MeetStep") {
-      const by = label === "Louder" ? 20 : -20;
-      const volume = Math.min(100, Math.max(20, preferences.volume + by));
-      if (volume !== preferences.volume) setPreferences(volumeChoice(preferences, volume));
-      speech((s) => s.note({ tune: { on: step, question: hearQuestion(volume), note: volumeNote(volume, by, volume !== preferences.volume), answers: hearAnswers(volume, false) } }));
-      return;
-    }
-    const at = textSizes.indexOf(preferences.textSize);
-    const by = label === "Smaller" ? -1 : 1;
-    const next = Math.min(textSizes.length - 1, Math.max(0, at + by));
-    const textSize = textSizes[next] ?? preferences.textSize;
-    if (next !== at) setPreferences({ ...preferences, textSize });
-    speech((s) => s.note({ tune: { on: step, question: readQuestion(next), note: sizeNote(next, by, next !== at), answers: readAnswers(next, false) } }));
-  };
-  const comfortLesson = (say?: string) => ({ before: [say, preferences ? lesson(preferences.voiceOutput, preferences.volume, textScalePercent(preferences)) : undefined].filter(Boolean).join(" ") });
-  const chooseComfort = (label: string) => {
-    if (label === "Yes" || label === "That’s good") return answer(step, step === "MeetStep" ? { before: good } : comfortLesson());
-    if (label === "Still hard to hear") return answer(step, { before: stillHard.hear });
-    if (label === "Still hard to read") return answer(step, comfortLesson(stillHard.read));
-    tune(label);
-  };
+  const chooseComfort = (label: string) => speech((s) => s.comfort(label));
 
   const shownStep = shownStepOf(step);
   const skip = canSkip(setup, step) && skipCost(step) !== "NotSkippable" ? () => speech((s) => s.skip(step)) : undefined;
@@ -307,7 +286,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
           </div>
           <div style={{ paddingTop: top ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120 }} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center">
             <GraceOrb glow={said === "talking" ? "welcome" : "rest"} size={88} animated={said === "talking" || listening} />
-            <Heading line={shown} speaking={said} pace={pace} zoom={zoom} top={top === true} />
+            <Heading line={shown} speaking={said} sentence={voice.sentence?.key === shown.key ? voice.sentence.index : undefined} pace={pace} zoom={zoom} top={top === true} />
             {said !== "talking" && box?.(delay)}
             {shown.value !== undefined && said !== "talking" && (
               <div style={{ fontSize: 40 * zoom, ...appear(delay) }} className="max-w-[860px] rounded-window bg-card px-10 py-5 leading-tight font-semibold tracking-wide text-balance text-foreground shadow-sm" aria-live="polite">
@@ -318,13 +297,9 @@ function SetupScreen({ setup }: { setup: Setup }) {
             {said !== "talking" && body(delay)}
           </div>
           <div className="mt-4 flex w-full max-w-[920px] flex-none flex-col items-center gap-3">
-            {ringOn(setup) === "RingOnTalk" ? (
-              <GraceDock value={practiceDraft} onValueChange={setPracticeDraft} onSend={() => setPracticeDraft("")} />
-            ) : (
-              <span style={{ fontSize: 20 * zoom, minHeight: 32 * zoom }} className="flex items-center justify-center gap-3 text-center font-semibold text-foreground" aria-live="polite">
-                {listening && <><VoiceBars /> I’m listening</>}
-              </span>
-            )}
+            <span style={{ fontSize: 20 * zoom, minHeight: 32 * zoom }} className="flex items-center justify-center gap-3 text-center font-semibold text-foreground" aria-live="polite">
+              {listening && <><VoiceBars /> I’m listening</>}
+            </span>
           </div>
         </div>
       </div>
