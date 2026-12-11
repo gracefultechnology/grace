@@ -4,9 +4,17 @@ import { readOnboardingClip } from "./onboardingClipCache.ts";
 
 const keyOf = (text: string) => text.normalize("NFKC").replace(/[‘’]/gu, "'").replace(/[“”]/gu, "\"").replace(/[‐‑‒–—]/gu, "-").replace(/\s+/gu, " ").trim().toLowerCase();
 const recorded = new Map<string, string>(Object.values(manifest.clips).map((clip) => [keyOf(clip.text), clip.file]));
+const padding = new Map<string, { readonly leadMs: number; readonly tailMs: number }>(Object.values(manifest.clips).map((clip) => [clip.file, { leadMs: clip.leadMs, tailMs: clip.tailMs }]));
 
-export const recordedSentenceGapMs: number = manifest.sentenceGapMs;
 export const clipOf = (sentence: string): string | undefined => recorded.get(keyOf(sentence));
+export const paddingOf = (file: string) => padding.get(file) ?? { leadMs: 0, tailMs: 0 };
+export function recordingsFor(text: string, offline: readonly string[] | undefined): readonly string[] | undefined {
+  const own = clipOf(text);
+  if (own !== undefined) return [own];
+  if (offline === undefined) return undefined;
+  const files = offline.map((one) => clipOf(one));
+  return files.every((file) => file !== undefined) ? files : undefined;
+}
 
 export interface RecordedVoice {
   play(file: string, rate: number, volume: number, started: () => void): Promise<boolean>;

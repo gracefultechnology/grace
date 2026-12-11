@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
@@ -8,12 +8,12 @@ import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 type Group = "beforeWifi" | "wifi" | "anyTime" | "account" | "afterWifiSkip" | "setup";
 type Kind = "literal" | "split" | "composed" | "spelled";
 type Line = { key: string; text: string; kind?: Kind };
-type Clip = { id: string; file: string; text: string; sha256: string; audioSha256: string; durationMs: number; heard: string; match: boolean; check: "transcript" | "listen" };
+type Clip = { id: string; file: string; text: string; sha256: string; audioSha256: string; durationMs: number; leadMs: number; tailMs: number; heard: string; match: boolean; check: "transcript" | "listen" };
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
 const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "00c581962cc93a1874383dd2012071d1b70573381c3556dbfc889cf169c502f1" };
-const options = parseArgs({ options: { check: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
+const options = parseArgs({ options: { check: { type: "boolean", default: false }, measure: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
   name: "Julia – Gentle Guide",
@@ -278,6 +278,17 @@ const fileFor = (id: string) => `clips/${id}.ogg`;
 const reusable = (entry: Clip | undefined, text: string, file: string) =>
   entry?.sha256 === sha(text) && entry.text === text && entry.audioSha256 !== undefined && existsSync(file) && sha(readFileSync(file)) === entry.audioSha256;
 
+const paddingOf = (file: string) => {
+  const seconds = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString().trim());
+  const report = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af", "silencedetect=noise=-45dB:duration=0.02", "-f", "null", "-"], { encoding: "utf8" }).stderr;
+  const starts = [...report.matchAll(/silence_start: ([\d.]+)/g)].map((match) => Number(match[1]));
+  const ends = [...report.matchAll(/silence_end: ([\d.]+)/g)].map((match) => Number(match[1]));
+  const lead = starts[0] === 0 ? ends[0] ?? 0 : 0;
+  const last = starts.at(-1);
+  const tail = last !== undefined && last > lead && (ends.length < starts.length || (ends.at(-1) ?? 0) >= seconds - 0.03) ? seconds - last : 0;
+  return { leadMs: Math.round(lead * 1000), tailMs: Math.max(0, Math.round(tail * 1000)) };
+};
+
 const manifestFor = (recorded: Record<string, Clip>) => {
   const entries = Object.fromEntries(Object.entries(lineEntries).map(([key, line]) => [key, {
     ...line,
@@ -287,11 +298,19 @@ const manifestFor = (recorded: Record<string, Clip>) => {
   return { version: 1, voice, format: "Ogg Opus, mono, 48 kHz, 32 kbit/s", sentenceGapMs: 650, copiedFrom, fallbacks, notOffline, lines: entries, clips: recorded };
 };
 
+if (options.measure) {
+  const measured = Object.fromEntries(Object.entries(existing).map(([id, clip]) => [id, { ...clip, ...paddingOf(path.join(out, clip.file)) }]));
+  writeFileSync(manifestPath, `${JSON.stringify(manifestFor(measured), null, 2)}\n`);
+  process.stdout.write(`Measured the silence at each end of ${Object.keys(measured).length} recordings.\n`);
+  process.exit(0);
+}
+
 if (options.check) {
   for (const { id, text } of clips.values()) {
     const clip = existing[id];
     const target = path.join(out, fileFor(id));
     if (clip?.id !== id || clip.file !== fileFor(id) || !reusable(clip, text, target) || !(clip.durationMs > 0)) throw new Error(`Missing, changed or stale clip: ${id}`);
+    if (!isDeepStrictEqual({ leadMs: clip.leadMs, tailMs: clip.tailMs }, paddingOf(target))) throw new Error(`The silence measured at the ends of ${id} is missing or stale: run node scripts/onboarding-voice.ts --measure`);
     execFileSync("ffmpeg", ["-v", "error", "-xerror", "-i", target, "-f", "null", "-"]);
   }
   if (Object.keys(existing).length !== clips.size || !isDeepStrictEqual(previous, manifestFor(existing)) || readdirSync(path.join(out, "clips")).length !== clips.size) throw new Error("The offline voice manifest or assets are out of date.");
@@ -353,7 +372,7 @@ const record = async (clip: { id: string; text: string; spelled: boolean }): Pro
   const file = fileFor(clip.id);
   const reuse = !options.force && options.retake !== clip.id;
   const kept = existing[clip.id];
-  if (reuse && kept && reusable(kept, clip.text, path.join(out, file))) return kept;
+  if (reuse && kept && reusable(kept, clip.text, path.join(out, file))) return { ...kept, ...paddingOf(path.join(out, file)) };
   const target = path.join(cache, `${clip.id}.ogg`);
   const checkpoint = path.join(cache, `${clip.id}.json`);
   if (reuse && existsSync(checkpoint)) {
@@ -368,7 +387,7 @@ const record = async (clip: { id: string; text: string; spelled: boolean }): Pro
   if (!(seconds > 0)) throw new Error(`Empty audio for ${clip.id}`);
   const audio = readFileSync(ogg);
   const heard = await transcribe(audio);
-  const result: Clip = { id: clip.id, file, text: clip.text, sha256: sha(clip.text), audioSha256: sha(audio), durationMs: Math.round(seconds * 1000), heard, match: words(heard) === words(clip.text), check: clip.spelled ? "listen" : "transcript" };
+  const result: Clip = { id: clip.id, file, text: clip.text, sha256: sha(clip.text), audioSha256: sha(audio), durationMs: Math.round(seconds * 1000), ...paddingOf(ogg), heard, match: words(heard) === words(clip.text), check: clip.spelled ? "listen" : "transcript" };
   renameSync(ogg, target);
   const metadata = path.join(work, `${clip.id}.json`);
   writeFileSync(metadata, JSON.stringify(result));

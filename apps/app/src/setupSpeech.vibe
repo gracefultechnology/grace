@@ -1,11 +1,11 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "Story: Join the network I choose"
-import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, canOpenGoogle, checksVolumeFirst, digitsDoneMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, canOpenGoogle, checksVolumeFirst, digitsDoneMs, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
 import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
 import type { SpelledKind } from "./deviceVoice.ts"
 import { browserVoice } from "./browserVoice.ts"
-import { type RecordedVoice, clipOf, recordedVoice } from "./recordedVoice.ts"
+import { type RecordedVoice, paddingOf, recordedVoice, recordingsFor } from "./recordedVoice.ts"
 import { deviceWifiStore } from "./wifiStore.ts"
 import { AccountActions } from "./graceAccount.vibe"
 import { Conversation } from "./conversation.vibe"
@@ -162,6 +162,12 @@ effect function hush(d: TurnDeps) {
   if (stop !== undefined) tryPromise(() => stop()) catch () => undefined
 }
 
+effect function recordingsOf(piece: Piece) {
+  const offline = piece.offline
+  const said = offline === undefined ? undefined : offline === "" ? [] : (try calc(() => sentences(offline)))
+  return try calc(() => recordingsFor(piece.text, said))
+}
+
 effect function speakOne(d: TurnDeps, piece: Piece) {
   const { text, shown } = piece
   const device = d.io
@@ -169,30 +175,43 @@ effect function speakOne(d: TurnDeps, piece: Piece) {
   if (device === undefined || !d.status.speaks) {
     if (shown) try d.update((t) => ({ ...t, line: text }))
     try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
-    return
+    return undefined
   }
   const rate = speechRatePercent(prefs) / 100
   const caption = () => { Queue.offerUnsafe(d.events, { kind: "caption", line: shown ? text : undefined }) }
   const recorded = d.recorded
-  const own = try calc(() => clipOf(text))
-  const files = own !== undefined ? [own] : piece.offline === undefined ? undefined : piece.offline === "" ? [] : try calc(() => sentences(piece.offline ?? "").map((one) => clipOf(one)))
-  if (recorded !== undefined && files !== undefined && files.every((file) => file !== undefined)) {
+  const files = try recordingsOf(piece)
+  if (recorded !== undefined && files !== undefined) {
     if (files.length === 0) {
       caption()
       try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
-      return
+      return undefined
     }
-    let first = true
+    let before: string | undefined = undefined
     for (const file of files) {
-      if (!first) try Effect.sleep(sentenceGapMs)
-      const played = tryPromise(() => recorded.play(file ?? "", rate, prefs.volume / 100, first ? caption : () => undefined)) catch () => false
-      if (!played && first) break
-      first = false
+      if (before !== undefined) {
+        const tail = try calc(() => paddingOf(before ?? "").tailMs)
+        const lead = try calc(() => paddingOf(file).leadMs)
+        try Effect.sleep(Math.round(gapBetweenRecordingsMs(tail / rate, lead / rate)))
+      }
+      const played = tryPromise(() => recorded.play(file, rate, prefs.volume / 100, before === undefined ? caption : () => undefined)) catch () => false
+      if (!played && before === undefined) break
+      before = file
     }
-    if (!first) return
+    if (before !== undefined) return (try calc(() => paddingOf(before ?? "").tailMs)) / rate
   }
   const said = try calc(() => spokenText(text))
   tryPromise(() => device.say([said], rate, prefs.volume / 100, caption)) catch () => false
+  return undefined
+}
+
+effect function leadOf(d: TurnDeps, piece: Piece | undefined) {
+  if (piece === undefined || d.recorded === undefined) return undefined
+  const files = try recordingsOf(piece)
+  const first = files?.[0]
+  if (first === undefined) return undefined
+  const prefs = (try d.workspace.get()).preferences.session
+  return (try calc(() => paddingOf(first).leadMs)) / (speechRatePercent(prefs) / 100)
 }
 
 effect function runTurn(d: TurnDeps, from: Resume | undefined) {
@@ -224,7 +243,15 @@ effect function runTurn(d: TurnDeps, from: Resume | undefined) {
       try Effect.sleep(try calc(() => readingMs(wordCount(piece.text), pacePercentOf[prefs.pace])))
     } else {
       if (index === 0 && piece.shown) try d.update((now) => ({ ...now, line: "" }))
-      try speakOne(d, piece)
+      const tail = try speakOne(d, piece)
+      const latestOf = try SubscriptionRef.get(d.talk)
+      const following = parts[index + 1] ?? (late ? (try calc(() => questionOf(latestOf)))[0] : undefined)
+      const lead = tail === undefined ? undefined : (try leadOf(d, following))
+      if (tail !== undefined && lead !== undefined) {
+        try Effect.sleep(Math.round(gapBetweenRecordingsMs(tail, lead)))
+        index += 1
+        continue
+      }
     }
     try Effect.sleep(index + 1 < parts.length || late ? sentenceGapMs : beforeListeningMs)
     index += 1

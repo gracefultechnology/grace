@@ -37,7 +37,7 @@ import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { googleReplies, notNow, shownLine, skippedWaiting, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
 import { afterOutcome, canGoBack, ctxOf, decide, expand, keepsPassword, lastOf, nodes, spokenSpelling, startTalk, wentBack } from "../src/setupScript.ts"
-import { clipOf } from "../src/recordedVoice.ts"
+import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
@@ -996,6 +996,13 @@ describe("Grace story-driven QA coverage", () => {
       ]))
       const recordings = try Effect.orDie(Effect.try(() => ["Hello.", "This is as loud as I can go.", "My words will always be on the screen too.", "I’m already as loud as I can go.", "Any time, just tell me to speak louder or slower, or to make the writing bigger.", "Ask me “What’s on my calendar today?”", "Your Wi‑Fi networks are on the screen.", "Nice to meet you, Margaret."].map((sentence) => clipOf(sentence) !== undefined)))
       const biggest = try Effect.orDie(Effect.try(() => ([[nodes.reading, "reading", 115], [nodes.readingAgain, "readingAgain", 130]] as const).map(([node, id, scale]) => decide(node, id, { ...ctx, scale }, "bigger", false, true)?.step)))
+      const breaths = try Effect.orDie(Effect.try(() => [
+        Setup.gapBetweenRecordingsMs(paddingOf("clips/hello.ogg").tailMs, paddingOf("clips/i-m-grace.ogg").leadMs),
+        Setup.gapBetweenRecordingsMs(400, 300),
+        recordingsFor("What’s the password for Synthetic Home?", ["What’s the Wi‑Fi password?"])?.length,
+        recordingsFor("Or Cafe Guest?", []),
+        recordingsFor("Read me the code on the card", undefined),
+      ]))
       const wrong = try Effect.orDie(Effect.try(() => afterOutcome({ to: "connected", act: { kind: "join" } }, "wrong", ctx, "password")))
       const heard = try Effect.orDie(Effect.try(() => [
         "are you going to see the game tonight", "I think you are right about that one", "why would they be at the store at eight", "OK so that's it for the news tonight",
@@ -1061,6 +1068,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(spokenOffline, [[["Sorry, I didn’t catch that.", "Sorry, I didn’t catch that."], ["Is it Synthetic Home?", "Your Wi‑Fi networks are on the screen."], ["Or Cafe Guest?", "Which one is yours?"]], "Nice to meet you."])
         assert.deepEqual(recordings, [true, true, true, true, true, true, true, false])
         assert.deepEqual(biggest.map((step) => step === "back" ? undefined : [step?.to, step?.patch?.scale, step?.say]), [["email", 130, "This is the largest size. I can always read things out loud for you too. You just made the writing bigger. Any time, just tell me to speak louder or slower, or to make the writing smaller."], ["email", 130, "This is already the largest size. I can always read things out loud for you too. You just made the writing bigger. Any time, just tell me to speak louder or slower, or to make the writing smaller."]])
+        assert.deepEqual(breaths, [650 - 76 - 118, 0, 1, [], undefined])
         assert.deepEqual(keeping, [true, true, true, false, false])
         assert.deepEqual(heard, [
           { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" },

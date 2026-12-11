@@ -305,7 +305,9 @@ Each step is a short conversation, one screen at a time, as the voice
 onboarding prototype (`packages/ui/src/flows/VoiceOnboarding.tsx`) has it.
 Grace says a screen's line a sentence at a time, each shown as her voice
 starts it, with a breath of 650 ms between sentences and 200 ms before she
-listens. The answers appear once she has finished. A tapped or spoken answer
+listens. Between two recorded sentences the breath is what she hears: the
+wait is shortened by the silence at the end of the first recording and at
+the start of the next, measured once per recording, and never below none. The answers appear once she has finished. A tapped or spoken answer
 fills its chip, which glides up under the question as her reply bubble,
 rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
 moved on at 1.7 s (1 s and 1.35 s with no chip). Moving with no answer to
@@ -365,6 +367,8 @@ pure def volumeAfter(volume: int, by: int): int =
 pure def choiceAfter(at: int, by: int, count: int): int = if (at + by >= count) count - 1 else if (at + by < 0) 0 else at + by
 pure val sentenceGapMs: int = 650
 pure val beforeListeningMs: int = 200
+pure def gapBetweenRecordingsMs(tailMs: int, leadMs: int): int =
+  if (sentenceGapMs - tailMs - leadMs > 0) sentenceGapMs - tailMs - leadMs else 0
 pure val answerFillMs: int = 250
 pure def answerLeavesMs(chip: bool): int = if (chip) 1350 else 1000
 pure def answerMovesMs(chip: bool): int = if (chip) 1700 else 1350
