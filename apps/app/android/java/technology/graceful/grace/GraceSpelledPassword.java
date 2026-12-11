@@ -1,16 +1,20 @@
 package technology.graceful.grace;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.Map;
 import java.util.regex.Pattern;
 
 final class GraceSpelledPassword {
  enum Kind { ADDED, TAKEN_OFF, STARTED_OVER, DONE, NOTHING_YET, UNCHANGED }
 
- private static final Pattern FINISHED = Pattern.compile("\\b(done|finished|that'?s it|that'?s all)\\b", Pattern.CASE_INSENSITIVE);
- private static final Pattern FINISH_TAIL = Pattern.compile("\\b(i'?m|i am|i'?ve|i have|we'?re|ok(ay)?|all)?\\s*\\b(done|finished|that'?s it|that'?s all)\\b.*$", Pattern.CASE_INSENSITIVE);
- private static final Pattern START_OVER = Pattern.compile("\\b(start (over|again)|clear( it)?|erase( it| all)?)\\b", Pattern.CASE_INSENSITIVE);
- private static final Pattern TAKE_OFF = Pattern.compile("\\b(that'?s wrong|wrong|delete|oops|remove|undo|backspace|take (that|it) off|not that)\\b", Pattern.CASE_INSENSITIVE);
+ private static final Set<String> START_OVER_WORDS = Set.of("start", "over", "again", "clear", "erase", "it", "all");
+ private static final Pattern START_OVER = Pattern.compile("^(start (over|again)|clear( it)?|erase( it| all)?)$");
+ private static final Set<String> TAKE_OFF_WORDS = Set.of("delete", "back", "backspace", "oops", "undo", "remove", "wrong", "that's", "take", "that", "it", "off", "not");
+ private static final Pattern TAKE_OFF = Pattern.compile("\\b(delete|back|backspace|oops|undo|remove|wrong)\\b|take (that|it) off");
+ private static final Pattern FINISH_TAIL = Pattern.compile("(?:^|\\s)(?:(?:i'm|i am|i've|i have|we're|ok|okay|all)\\s+)?(?:done|finished|that's it|that's all)$");
  private static final Map<String, String> DIGITS = Map.ofEntries(
   Map.entry("zero", "0"), Map.entry("oh", "0"), Map.entry("o", "0"), Map.entry("one", "1"), Map.entry("won", "1"),
   Map.entry("two", "2"), Map.entry("to", "2"), Map.entry("too", "2"), Map.entry("three", "3"), Map.entry("four", "4"),
@@ -33,45 +37,59 @@ final class GraceSpelledPassword {
  String held() { return held.toString(); }
 
  Kind hear(String said) {
-  if (START_OVER.matcher(said).find()) {
+  String text = String.join(" ", words(said));
+  List<String> all = words(said);
+  if (!all.isEmpty() && START_OVER_WORDS.containsAll(all) && START_OVER.matcher(text).matches()) {
    held.setLength(0);
    return Kind.STARTED_OVER;
   }
-  if (TAKE_OFF.matcher(said).find()) {
+  if (!all.isEmpty() && TAKE_OFF_WORDS.containsAll(all) && TAKE_OFF.matcher(text).find()) {
    if (held.length() > 0) held.setLength(held.length() - 1);
    return Kind.TAKEN_OFF;
   }
+  var tail = FINISH_TAIL.matcher(text);
+  boolean finished = tail.find();
+  String letters = spelled(finished ? text.substring(0, tail.start()) : text);
+  if (letters == null) return Kind.UNCHANGED;
   int before = held.length();
-  held.append(spelled(FINISH_TAIL.matcher(said).replaceAll("")));
-  if (FINISHED.matcher(said).find()) return held.length() > 0 ? Kind.DONE : Kind.NOTHING_YET;
+  held.append(letters);
+  if (finished) return held.length() > 0 ? Kind.DONE : Kind.NOTHING_YET;
   return held.length() == before ? Kind.UNCHANGED : Kind.ADDED;
  }
 
- private static String spelled(String said) {
-  String[] words = said.replaceAll("[,.]", " ").trim().split("\\s+");
+ private static List<String> words(String said) {
+  var out = new ArrayList<String>();
+  for (String w : said.toLowerCase(Locale.US).replace('\u2019', '\'').replaceAll("[,.!?;:]", " ").trim().split("\\s+")) if (!w.isEmpty()) out.add(w);
+  return out;
+ }
+
+ private static String piece(String word) {
+  if (word.matches("\\d+")) return word;
+  if (word.length() > 2 && DIGITS.containsKey(word)) return DIGITS.get(word);
+  if (LETTERS.containsKey(word)) return LETTERS.get(word);
+  return word.matches("[a-z]") ? word : null;
+ }
+
+ private static String spelled(String text) {
+  String[] words = text.trim().isEmpty() ? new String[0] : text.trim().split("\\s+");
   var out = new StringBuilder();
-  boolean upper = false;
+  Boolean upper = null;
   for (int i = 0; i < words.length; i++) {
-   String raw = words[i];
-   if (raw.isEmpty()) continue;
-   String word = raw.toLowerCase(Locale.US);
-   if (word.matches("capital|big|uppercase|upper")) {
-    upper = true;
-    continue;
-   }
-   if (word.equals("double") && i + 1 < words.length && words[i + 1].equalsIgnoreCase("you")) {
-    out.append(upper ? "W" : "w");
-    upper = false;
+   String word = words[i];
+   if (word.matches("capital|big|uppercase|upper")) { upper = true; continue; }
+   if (word.matches("small|lowercase|lower")) { upper = false; continue; }
+   if (word.equals("letter") || word.equals("number")) continue;
+   if (word.equals("as") && i + 2 < words.length && words[i + 1].equals("in") && out.length() > 0) { i += 2; continue; }
+   if (word.equals("double") && i + 1 < words.length && (words[i + 1].equals("you") || words[i + 1].equals("u"))) {
+    out.append(Boolean.TRUE.equals(upper) ? "W" : "w");
+    upper = null;
     i++;
     continue;
    }
-   String piece = word.matches("\\d+") ? word
-    : DIGITS.containsKey(word) && word.length() > 2 ? DIGITS.get(word)
-    : LETTERS.containsKey(word) ? LETTERS.get(word)
-    : raw.matches("[A-Za-z]") ? word : "";
-   if (upper && !piece.isEmpty()) piece = piece.substring(0, 1).toUpperCase(Locale.US) + piece.substring(1);
-   upper = false;
-   out.append(piece);
+   String piece = piece(word);
+   if (piece == null) return null;
+   out.append(Boolean.TRUE.equals(upper) ? piece.toUpperCase(Locale.US) : piece);
+   upper = null;
   }
   return out.toString();
  }

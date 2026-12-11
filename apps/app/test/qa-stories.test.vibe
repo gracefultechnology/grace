@@ -36,7 +36,7 @@ import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { googleReplies, notNow, shownLine, skippedWaiting, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
-import { afterOutcome, canGoBack, ctxOf, decide, keepsPassword, lastOf, nodes, startTalk, wentBack } from "../src/setupScript.ts"
+import { afterOutcome, canGoBack, ctxOf, decide, keepsPassword, lastOf, nodes, spokenSpelling, startTalk, wentBack } from "../src/setupScript.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
@@ -987,6 +987,10 @@ describe("Grace story-driven QA coverage", () => {
       const recheck = try Effect.orDie(Effect.try(() => decide(nodes.code, "code", { ...ctx, phone: "5551234567", codeResent: true }, "I didn't get a text", false, true)))
       const again = try Effect.orDie(Effect.try(() => decide(nodes.wifiWrong, "wifiWrong", { ...ctx, network: "Synthetic Home", spoken: 9 }, "try again", false, true)))
       const wrong = try Effect.orDie(Effect.try(() => afterOutcome({ to: "connected", act: { kind: "join" } }, "wrong", ctx, "password")))
+      const heard = try Effect.orDie(Effect.try(() => [
+        "are you going to see the game tonight", "I think you are right about that one", "why would they be at the store at eight", "OK so that's it for the news tonight",
+        "capital S, m, i, t, h", "B as in boy, 4 2, done", "small a, capital X, dash, number 7", "double you, at, dot", "I'm done", "done", "that's it", "delete", "start over",
+      ].map((said) => spokenSpelling(said))))
       const keeping = try Effect.orDie(Effect.try(() => (["password", "wifiWrong", "wifiFar", "wifi", "connected"] as const).map((id) => keepsPassword(id))))
       const left = try onboarding.leave()
       const afterLeave = try setup.get()
@@ -1042,6 +1046,11 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(again?.step, { to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true })
         assert.deepEqual(wrong, { to: "wifiWrong" })
         assert.deepEqual(keeping, [true, true, true, false, false])
+        assert.deepEqual(heard, [
+          { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" },
+          { kind: "Letters", letters: "Smith" }, { kind: "Done", letters: "b42" }, { kind: "Letters", letters: "aX-7" }, { kind: "Letters", letters: "w@." },
+          { kind: "Done", letters: "" }, { kind: "Done", letters: "" }, { kind: "Done", letters: "" }, { kind: "TakeOff", letters: "" }, { kind: "StartOver", letters: "" },
+        ])
         assert.deepEqual(recheck?.step, { to: "connected", patch: { code: "" }, say: "Let’s check your number.", brief: true })
         assert.deepEqual(code?.step, { to: "code", patch: { phone: "5551234567", code: "", codeResent: false }, act: { kind: "sendCode", phone: "5551234567" } })
         assert.isTrue(canGoBack(resumedAtName))

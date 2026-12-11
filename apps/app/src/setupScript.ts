@@ -101,40 +101,44 @@ const digits = (said: string) => {
 };
 
 export const finished = /\b(done|finished|that'?s it|that'?s all)\b/iu;
-export const startOver = /\b(start (over|again)|clear( it)?|erase( it| all)?)\b/iu;
-export const takeOff = /\b(that'?s wrong|wrong|delete|oops|remove|undo|backspace|take (that|it) off|not that)\b/iu;
-export const lettersIn = (said: string) => spelled(said.replace(/\b(i'?m|i am|i'?ve|i have|we'?re|ok(ay)?|all)?\s*\b(done|finished|that'?s it|that'?s all)\b.*$/iu, ""), true);
-const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "plan", finish: (value: string) => Step, tidy: (value: string) => string): Step | undefined => {
-  if (startOver.test(said)) return { to: here, patch: { [field]: "" }, say: "Let’s start again. Go ahead.", brief: true };
-  if (takeOff.test(said)) return { to: here, patch: { [field]: sofar.slice(0, -1) }, say: "Taken off.", brief: true };
-  const value = tidy(sofar + lettersIn(said));
-  if (finished.test(said)) return value ? finish(value) : { to: here, say: "I haven’t got any letters yet. Go ahead.", brief: true };
-  return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
-};
+export type Spoken = { readonly kind: "Letters" | "Done" | "TakeOff" | "StartOver" | "Noise"; readonly letters: string };
+const startOverWords = new Set(["start", "over", "again", "clear", "erase", "it", "all"]);
+const takeOffWords = new Set(["delete", "back", "backspace", "oops", "undo", "remove", "wrong", "that's", "take", "that", "it", "off", "not"]);
+const finishTail = /(?:^|\s)(?:(?:i'm|i am|i've|i have|we're|ok|okay|all)\s+)?(?:done|finished|that's it|that's all)$/u;
 const letterWords: Record<string, string> = { cee: "c", si: "c", aye: "a", ay: "a", be: "b", bee: "b", see: "c", sea: "c", dee: "d", gee: "g", eye: "i", jay: "j", kay: "k", el: "l", ell: "l", em: "m", en: "n", pee: "p", queue: "q", cue: "q", are: "r", ess: "s", tea: "t", tee: "t", you: "u", vee: "v", ex: "x", why: "y", zed: "z", zee: "z", dash: "-", hyphen: "-", underscore: "_", at: "@", dot: ".", period: ".", space: " ", exclamation: "!", hash: "#", star: "*" };
-const spelled = (said: string, strict = false) => {
-  const words = said.replace(/[,.]/gu, " ").split(/\s+/u).filter(Boolean);
+const pieceOf = (word: string): string | undefined =>
+  /^\d+$/u.test(word) ? word : word.length > 2 && digitWords[word] ? digitWords[word] : letterWords[word] ?? (/^[a-z]$/u.test(word) ? word : undefined);
+export function spokenSpelling(said: string): Spoken {
+  const words = said.toLowerCase().replace(/[’]/gu, "'").replace(/[,.!?;:]/gu, " ").split(/\s+/u).filter(Boolean);
+  const text = words.join(" ");
+  if (words.length > 0 && words.every((w) => startOverWords.has(w)) && /^(start (over|again)|clear( it)?|erase( it| all)?)$/u.test(text)) return { kind: "StartOver", letters: "" };
+  if (words.length > 0 && words.every((w) => takeOffWords.has(w)) && /\b(delete|back|backspace|oops|undo|remove|wrong)\b|take (that|it) off/u.test(text)) return { kind: "TakeOff", letters: "" };
+  const tail = finishTail.exec(text);
+  const rest = (tail ? text.slice(0, tail.index) : text).split(" ").filter(Boolean);
   let out = "";
-  let upper = false;
-  for (let i = 0; i < words.length; i++) {
-    const raw = words[i] ?? "";
-    const word = raw.toLowerCase();
-    if (/^(capital|big|uppercase|upper)$/u.test(word)) {
-      upper = true;
-      continue;
-    }
-    if (word === "double" && words[i + 1] === "you") {
-      out += upper ? "W" : "w";
-      upper = false;
-      i++;
-      continue;
-    }
-    let piece = /^\d+$/u.test(word) ? word : digitWords[word] && word.length > 2 ? digitWords[word] : (letterWords[word] ?? (/^[a-z]$/iu.test(raw) ? raw.toLowerCase() : strict ? "" : word));
-    if (upper) piece = piece.charAt(0).toUpperCase() + piece.slice(1);
-    upper = false;
-    out += piece;
+  let upper: boolean | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const word = rest[i] ?? "";
+    if (/^(capital|big|uppercase|upper)$/u.test(word)) { upper = true; continue; }
+    if (/^(small|lowercase|lower)$/u.test(word)) { upper = false; continue; }
+    if (word === "letter" || word === "number") continue;
+    if (word === "as" && rest[i + 1] === "in" && rest[i + 2] !== undefined && out !== "") { i += 2; continue; }
+    if (word === "double" && (rest[i + 1] === "you" || rest[i + 1] === "u")) { out += upper ? "W" : "w"; upper = undefined; i++; continue; }
+    const piece = pieceOf(word);
+    if (piece === undefined) return { kind: "Noise", letters: "" };
+    out += upper ? piece.toUpperCase() : piece;
+    upper = undefined;
   }
-  return out;
+  return { kind: tail ? "Done" : "Letters", letters: out };
+}
+const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "plan", finish: (value: string) => Step, tidy: (value: string) => string): Step | undefined => {
+  const heard = spokenSpelling(said);
+  if (heard.kind === "StartOver") return { to: here, patch: { [field]: "" }, say: "Let’s start again. Go ahead.", brief: true };
+  if (heard.kind === "TakeOff") return { to: here, patch: { [field]: sofar.slice(0, -1) }, say: "Taken off.", brief: true };
+  if (heard.kind === "Noise") return undefined;
+  const value = tidy(sofar + heard.letters);
+  if (heard.kind === "Done") return value ? finish(value) : { to: here, say: "I haven’t got any letters yet. Go ahead.", brief: true };
+  return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
 };
 
 const nameFrom = (said: string) =>
