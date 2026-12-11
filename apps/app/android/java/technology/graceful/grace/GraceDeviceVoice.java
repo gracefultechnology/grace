@@ -27,6 +27,7 @@ final class GraceDeviceVoice {
   void capturing(boolean on);
   void spelled(int count, String kind);
   void level(float level);
+  void partial(String words);
  }
 
  private static final String TAG = "GraceVoice";
@@ -260,7 +261,9 @@ final class GraceDeviceVoice {
     @Override public void onEndOfSpeech() { Log.i(TAG, "speech ended"); }
     @Override public void onPartialResults(Bundle partial) {
      var words = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-     if (!spelling) Log.i(TAG, "partial " + words);
+     if (spelling) return;
+     Log.i(TAG, "partial " + words);
+     if (listening && words != null && !words.isEmpty() && !words.get(0).isBlank()) events.partial(words.get(0));
     }
     @Override public void onEvent(int type, Bundle params) {}
     @Override public void onResults(Bundle results) {

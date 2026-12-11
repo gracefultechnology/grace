@@ -325,7 +325,17 @@ moves on by itself 1.8 s after her line; it never asks again or answers
 
 Asking her to say that again, slow down, speed up or help repeats only
 the short question after her reply, never her lead-in; saying it again
-is never taken as an answer such as Try again. Asking for quiet on the
+is never taken as an answer such as Try again. Back, Skip, Voice on and
+off, pace and help work on every screen, as the buttons at the top do,
+and compete with the screen's answers: of everything she said, the
+answer or command she said last wins, the longer of two that start
+together, and on a tie the screen's own answer. A long stretch of talk,
+twelve words or more, that does not start with an answer is taken as
+someone else in the room: on screens without a box Grace keeps listening
+and says nothing. A network is heard by its letters and digits whatever
+falls between them, so "boom boom room" is boomboomroom. On a number
+screen the digits show in the box as she says them. A box's placeholder
+names what goes in it. Asking for quiet on the
 volume step goes on to the writing with her words on the screen. A
 name step does not take "no", "um", "I don't know" or "hey Grace" as a
 name. Grace never recaps a change she can see has just happened: after
@@ -343,10 +353,11 @@ next answer that moves to a new question first checks the volume once, then
 goes where it was going. The volume moves 20 at a time between 20 and 100,
 and the text size and pace a size at a time within Settings' own choices.
 
-There is no read-back. A name, a mobile number, the card's code or a
+There is no read-back. A name, a mobile number, the texted code or a
 spoken Wi‑Fi password goes on the moment it is finished: her name to
 Working together, the number straight to a text, the code to her account,
-the password straight to joining. A mistake is put right on the screen that
+which is then ready, the password straight to joining. Set-up asks for no
+membership card: the subscription comes with the tablet. A mistake is put right on the screen that
 follows: a second "I didn't get a text" goes back to the number, still filled
 in, to check it.
 

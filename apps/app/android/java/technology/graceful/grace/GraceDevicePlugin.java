@@ -60,6 +60,7 @@ public class GraceDevicePlugin extends Plugin {
    @Override public void capturing(boolean on) { notifyListeners("capturing", new JSObject().put("on", on)); }
    @Override public void spelled(int count, String kind) { notifyListeners("spelled", new JSObject().put("count", count).put("kind", kind)); }
    @Override public void level(float level) { notifyListeners("level", new JSObject().put("level", level)); }
+   @Override public void partial(String words) { notifyListeners("partial", new JSObject().put("text", words)); }
   });
  }
 

@@ -125,6 +125,11 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const ctx = ctxOf(talk);
   const { reply, status, line, brief, returning } = talk;
   const field = node.field;
+  const [partialFor, setPartialFor] = useState(talk.partial);
+  if (partialFor !== talk.partial) {
+    setPartialFor(talk.partial);
+    if (talk.partial !== undefined) setTyped(talk.partial);
+  }
   if (typedFor.epoch !== talk.epoch) {
     setTypedFor({ epoch: talk.epoch, id: last.id });
     if (!(keepsPassword(typedFor.id) && keepsPassword(last.id))) setTyped(field ? String(ctx[field] ?? "") : "");

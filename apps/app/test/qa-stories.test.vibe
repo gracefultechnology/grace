@@ -36,7 +36,7 @@ import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { googleReplies, notNow, shownLine, skippedWaiting, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
-import { afterOutcome, canGoBack, ctxOf, decide, expand, keepsPassword, lastOf, nodes, nudgeLine, spokenSpelling, startTalk, wentBack } from "../src/setupScript.ts"
+import { afterOutcome, canGoBack, chatter, ctxOf, decide, heardSoFar, expand, keepsPassword, lastOf, nodes, nudgeLine, spokenSpelling, startTalk, wentBack } from "../src/setupScript.ts"
 import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -1013,6 +1013,21 @@ describe("Grace story-driven QA coverage", () => {
         said("email", "try again"),
         [nudgeLine(nodes.wifiFar, ctx, 0), nudgeLine(nodes.wifiFar, ctx, 1), nudgeLine(nodes.name, ctx, 0), nudgeLine(nodes.name, ctx, 1)],
       ]))
+      const networks = [{ name: "boomboomroom", locked: true, signal: 3 }, { name: "Boom-Boom Room", locked: true, signal: 2 }, { name: "Margaret's Wi-Fi", locked: true, signal: 2 }]
+      const commandsWin = try Effect.orDie(Effect.try(() => [
+        (said("wifi", "boom boom room", { ...ctx, networks: [networks[0] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
+        (said("wifi", "the boom boom room one", { ...ctx, networks: [networks[1] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
+        (said("wifi", "margarets wi fi", { ...ctx, networks: [networks[2] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
+        (said("hear", "yes no louder") as { patch?: { volume?: number } } | undefined)?.patch?.volume,
+        (said("hear", "no sound") as { voice?: boolean } | undefined)?.voice,
+        said("reading", "back"),
+        (said("code", "voice off", { ...ctx, phone: "5551234567" }) as { voice?: boolean } | undefined)?.voice,
+        (said("wifi", "skip", { ...ctx, networks }) as { skips?: boolean } | undefined)?.skips,
+        chatter(nodes.hear, ctx, "so then my sister said she would come over on tuesday and bring the dog with her again"),
+        chatter(nodes.hear, ctx, "yes I can hear you"),
+        (said("code", "123456", { ...ctx, phone: "5551234567" }) as { to?: string; say?: string; act?: { kind: string } } | undefined),
+        heardSoFar(startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: true, account: false, wifi: "list", networks: [] }, "connected"), "five five five two").partial,
+      ]))
       const backAgain = try Effect.orDie(Effect.try(() => ([[nodes.reading, { ...ctx, scale: 115 }], [nodes.hear, { ...ctx, volume: 80 }]] as const).map(([node, now]) => (node.options?.(now) ?? []).filter((option) => !option.hidden).map((option) => option.label))))
       const saidNo = try Effect.orDie(Effect.try(() => ([[nodes.reading, "reading"], [nodes.hear, "hear"]] as const).map(([node, id]) => decide(node, id, ctx, "No", false, true)?.step).map((step) => step === "back" ? undefined : step?.patch)))
       const breaths = try Effect.orDie(Effect.try(() => [
@@ -1097,6 +1112,7 @@ describe("Grace story-driven QA coverage", () => {
           { to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } },
           ["Shall we try another network?", "You can also tap an answer. Shall we try another network?", "What’s your name?", "You can also type it. What’s your name?"],
         ])
+        assert.deepEqual(commandsWin, ["boomboomroom", "Boom-Boom Room", "Margaret's Wi-Fi", 80, false, "back", false, true, true, false, { to: "email", say: "Your Grace account is ready.", patch: { code: "123456", codeFailed: false }, act: { kind: "verify", code: "123456" } }, "5552"])
         assert.deepEqual(backAgain, [["That’s good", "Bigger", "Smaller"], ["That’s good", "Louder", "Softer"]])
         assert.deepEqual(saidNo, [{ scale: 115 }, { volume: 80 }])
         assert.deepEqual(loudest, [{ to: "reading", say: "This is as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }, { to: "reading", say: "I’m already as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }])

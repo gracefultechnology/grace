@@ -233,8 +233,9 @@ export const paceStep = (ctx: Ctx, by: number, here: NodeId): Step => {
 };
 
 const escaped = (text: string) => text.toLowerCase().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+export const spokenName = (name: string) => new RegExp(`\\b${[...name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")].map(escaped).join("[\\s\\p{P}_]*")}\\b`, "u");
 const wifiOptions = (ctx: Ctx): Option[] => [
-  ...ctx.networks.map((network) => ({ label: network.name, match: new RegExp(`\\b${escaped(network.name)}\\b`, "u"), go: (): Step => (network.locked ? { to: "password", patch: { network: network.name, spoken: 0 }, act: { kind: "choose", network: network.name } } : { to: "connected", patch: { network: network.name }, act: { kind: "choose", network: network.name } }) })),
+  ...ctx.networks.map((network) => ({ label: network.name, match: spokenName(network.name), go: (): Step => (network.locked ? { to: "password", patch: { network: network.name, spoken: 0 }, act: { kind: "choose", network: network.name } } : { to: "connected", patch: { network: network.name }, act: { kind: "choose", network: network.name } }) })),
   { label: "I don’t know", match: /don'?t know|not sure|no idea|which/u, go: () => ({ to: "wifiHelp" }) },
 ];
 const offlineSkip = (ctx: Ctx, after: string): Step => skipConnected(ctx, ["wifi", "account"], after);
@@ -345,7 +346,7 @@ export const nodes: Record<NodeId, Node> = {
     },
     skip: skipAboutYou,
     again: () => "What’s your name?",
-    label: () => "Type your name",
+    label: () => "Your name",
   },
   wifi: {
     step: 2,
@@ -402,7 +403,7 @@ export const nodes: Record<NodeId, Node> = {
     show: (ctx) => `The password for ${ctx.network ?? "your Wi‑Fi"}`,
     back: (ctx) => `What’s the password for ${ctx.network ?? "your Wi‑Fi"}?`,
     offline: { back: () => "What’s the Wi‑Fi password?", show: () => "What’s the Wi‑Fi password?" },
-    label: () => "Type the password",
+    label: () => "Wi‑Fi password",
     options: () => [{ label: "I don’t know it", match: /don'?t know|no idea|where is it|can'?t find/u, go: () => ({ to: "password", say: "That’s all right. It’s often on a sticker on your internet box. When you find it, say it one letter at a time, or tap Skip.", brief: true }) }],
     help: () => "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished.",
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
@@ -438,7 +439,7 @@ export const nodes: Record<NodeId, Node> = {
     mode: "digits",
     say: () => "Now, your Grace account. What’s your mobile number?",
     show: () => "What’s your mobile phone number?",
-    label: () => "Type your mobile number",
+    label: () => "Mobile number",
     field: "phone",
     options: () => [{ label: "I don’t have a mobile", match: /don'?t have|no mobile|no cell|landline/u, go: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, say: "That’s all right. Someone can help with that later.", skips: true }) }],
     free: (said, ctx) => {
@@ -455,14 +456,14 @@ export const nodes: Record<NodeId, Node> = {
     mode: "digits",
     say: (ctx) => (ctx.codeFailed ? "That code didn’t work. Codes run out after a few minutes, so I’ve sent you a new one. What are the six numbers in it?" : "I’ve sent you a text. What are the six numbers in it?"),
     show: (ctx) => (ctx.codeFailed ? "What are the 6 numbers in the new text?" : "What are the 6 numbers in the text?"),
-    label: () => "Type the 6 numbers",
+    label: () => "The 6 numbers",
     field: "code",
     options: () => [{ label: "I didn’t get a text", match: /didn'?t get|no text|nothing came|haven'?t got/u, go: (ctx) => (ctx.codeResent ? { to: "connected", patch: { code: "" }, say: "Let’s check your number.", brief: true } : { to: "code", patch: { code: "", codeResent: true }, say: "I’ve sent it again. It can take a minute.", brief: true, act: { kind: "sendCode", phone: ctx.phone } }) }],
     free: (said, ctx) => {
       const code = (ctx.code + digits(said)).slice(0, 6);
       if (finished.test(said) && code.length < 6) return { to: "code", patch: { code }, say: code ? `I have ${String(code.length)} so far. The code has 6 numbers.` : "I haven’t got any numbers yet. Go ahead.", brief: true };
       if (code.length === ctx.code.length) return undefined;
-      if (code.length === 6) return { to: "plan", patch: { code }, act: { kind: "verify", code } };
+      if (code.length === 6) return { ...afterAccount({ ...ctx, code }, "Your Grace account is ready."), patch: { code, codeFailed: false }, act: { kind: "verify", code } };
       return { to: "code", patch: { code }, brief: true };
     },
     skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
@@ -473,7 +474,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "You’re signed in. There’s a card in your Grace box with a code on it. Can you read it to me?",
     again: () => "Read it one letter or number at a time, then say done.",
     show: () => "Read me the code on the card",
-    label: () => "Type the code",
+    label: () => "The code on the card",
     field: "plan",
     free: (said, ctx) => spellStep(said, ctx.plan, "plan", "plan", (plan) => ({ ...afterAccount({ ...ctx, plan }, "Your Grace account is ready."), patch: { plan }, act: { kind: "redeem", plan } }), (plan) => plan.replace(/\s/gu, "").toUpperCase()),
     options: () => [{ label: "I can’t find the card", match: /can'?t find|no card|lost/u, go: (ctx) => ({ ...afterAccount({ ...ctx, skipped: [...ctx.skipped, "plan"] }, "That’s all right. We can add the code later."), patch: { skipped: [...ctx.skipped, "plan"] } }) }],
@@ -564,10 +565,21 @@ export const nodes: Record<NodeId, Node> = {
 const repeat = /\b(say that again|repeat|what did you say|come again|pardon|didn'?t catch|one more time)\b/u;
 const slower = /\b(slower|slow down|too fast)\b/u;
 const faster = /\b(faster|speed up|too slow)\b/u;
-const back = /\b(go back|back up|previous|undo that)\b/u;
+const back = /\b(back|go back|previous|undo that)\b/u;
 const notNow = /\b(not now|skip|later|rather not|don'?t want to)\b/u;
-const hushed = /\b(stop talking|be quiet|stop speaking|mute|no sound|sound off|turn (your|the) voice off)\b/u;
-const unhushed = /\b(talk to me|speak again|unmute|sound on|turn (your|the) voice on|i can'?t hear you)\b/u;
+const hushed = /\b(stop talking|be quiet|stop speaking|mute|no sound|sound off|voice off|turn (your|the) voice off|turn off (your|the) voice)\b/u;
+const unhushed = /\b(talk to me|speak again|unmute|sound on|voice on|turn (your|the) voice on|turn on (your|the) voice|i can'?t hear you)\b/u;
+const lastAt = (pattern: RegExp, text: string) => {
+  let at = -1;
+  for (const found of text.matchAll(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`))) at = found.index + found[0].length;
+  return at;
+};
+export const chatter = (node: Node, ctx: Ctx, said: string) => {
+  const words = said.trim().split(/\s+/u);
+  if (boxed(node) || words.length < 12) return false;
+  const lead = words.slice(0, 4).join(" ").toLowerCase().replace(/[’]/gu, "'");
+  return ![repeat, back, notNow, hushed, unhushed, faster, slower, stuck, ...(node.options?.(ctx) ?? []).map((option) => option.match)].some((pattern) => pattern.test(lead));
+};
 const stuck = /\b(i'?m stuck|help|don'?t understand|confused|what do i do)\b/u;
 
 export const shownNode = (id: NodeId, voiceOn: boolean): Node => {
@@ -589,19 +601,25 @@ export function decide(node: Node, here: NodeId, ctx: Ctx, words: string, fromTa
   };
   if (!fromTap && repeat.test(text)) return { step: thenAsk({ to: here, say: "Of course." }), chip: undefined, quiet: boxed(node) };
   const options = node.options?.(ctx) ?? [];
-  const picked = fromTap ? options.find((option) => option.label === words) : (options.find((option) => !option.hidden && option.match.test(text)) ?? options.find((option) => option.match.test(text)));
+  const latest = (from: Option[]) => from.map((option) => ({ option, at: lastAt(option.match, text) })).filter((found) => found.at >= 0).sort((a, b) => b.at - a.at)[0];
+  const hit = fromTap ? undefined : (latest(options.filter((option) => !option.hidden)) ?? latest(options));
+  const picked = fromTap ? options.find((option) => option.label === words) : hit?.option;
   const shown = picked && !picked.hidden ? picked.label : undefined;
   const say = (step: Step | "back", quiet = !shown && boxed(node)): Decision => ({ step, chip: shown, quiet });
+  const command = (step: Step | "back", quiet = boxed(node)): Decision => ({ step, chip: undefined, quiet });
+  if (fromTap && picked) return say(picked.go(ctx));
+  const commands: readonly { readonly match: RegExp; readonly when: boolean; readonly then: () => Decision }[] = [
+    { match: back, when: canGoBack, then: () => command("back", true) },
+    { match: notNow, when: Boolean(node.skip), then: () => command(node.skip?.(ctx) ?? { to: here }, true) },
+    { match: hushed, when: true, then: () => command(node.hearing ? { to: "reading", voice: false, say: "All right, I’ll stay quiet. My words will always be on the screen." } : { to: here, voice: false, say: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again.", brief: true }) },
+    { match: unhushed, when: !ctx.voice, then: () => command({ to: here, voice: true, say: "I’m back." }) },
+    { match: faster, when: true, then: () => command(thenAsk(paceStep(ctx, 1, here))) },
+    { match: slower, when: true, then: () => command(thenAsk(paceStep(ctx, -1, here))) },
+    { match: stuck, when: true, then: () => command(thenAsk({ to: here, say: node.help?.(ctx) ?? `That’s all right, take your time.${orTap(node, ctx) ? ` ${orTap(node, ctx)}` : ""}` })) },
+  ];
+  const said = fromTap ? undefined : commands.filter((one) => one.when).map((one) => ({ one, at: lastAt(one.match, text) })).filter((found) => found.at >= 0).sort((a, b) => b.at - a.at)[0];
+  if (said && (!hit || said.at > hit.at)) return said.one.then();
   if (picked) return say(picked.go(ctx));
-  if (!fromTap) {
-    if (faster.test(text)) return say(thenAsk(paceStep(ctx, 1, here)));
-    if (slower.test(text)) return say(thenAsk(paceStep(ctx, -1, here)));
-    if (back.test(text) && canGoBack) return say("back", true);
-    if (notNow.test(text) && node.skip) return say(node.skip(ctx), true);
-    if (hushed.test(text)) return say(node.hearing ? { to: "reading", voice: false, say: "All right, I’ll stay quiet. My words will always be on the screen." } : { to: here, voice: false, say: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again.", brief: true });
-    if (unhushed.test(text) && !ctx.voice) return say({ to: here, voice: true, say: "I’m back." });
-    if (stuck.test(text)) return say(thenAsk({ to: here, say: node.help?.(ctx) ?? `That’s all right, take your time.${orTap(node, ctx) ? ` ${orTap(node, ctx)}` : ""}` }));
-  }
   const free = node.free?.(words, ctx);
   if (free) return say(free);
   const missed = node.again ? "again" : node.back ? "back" : "show";
@@ -658,6 +676,7 @@ export type Talk = {
   readonly brief: boolean;
   readonly returning: boolean;
   readonly epoch: number;
+  readonly partial?: string;
 };
 
 const blank = { spoken: 0, phone: "", code: "", plan: "", skipped: [], heard: false };
@@ -670,7 +689,13 @@ export const lastOf = (talk: Talk): Entry => talk.trail[talk.trail.length - 1] ?
 export const ctxOf = (talk: Talk): Ctx => ({ ...lastOf(talk).ctx, ...talk.live });
 export const nodeNow = (talk: Talk): Node => shownNode(lastOf(talk).id, talk.live.voice);
 export const progressAt = (talk: Talk) => nodes[[...talk.trail].reverse().find((entry) => !nodes[entry.id].detour)?.id ?? "meet"].step;
-export const freshTurn = (talk: Talk, patch: Partial<Talk>): Talk => ({ ...talk, leadOffline: undefined, ...patch, epoch: talk.epoch + 1 });
+export const freshTurn = (talk: Talk, patch: Partial<Talk>): Talk => ({ ...talk, leadOffline: undefined, partial: undefined, ...patch, epoch: talk.epoch + 1 });
+export const heardSoFar = (talk: Talk, words: string): Talk => {
+  const node = nodeNow(talk);
+  const field = node.field;
+  if (node.mode !== "digits" || (field !== "phone" && field !== "code")) return talk;
+  return { ...talk, partial: (ctxOf(talk)[field] + digits(words)).slice(0, field === "code" ? 6 : 10) };
+};
 
 export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, here: NodeId, heard: boolean) => boolean): Talk {
   const here = lastOf(talk);

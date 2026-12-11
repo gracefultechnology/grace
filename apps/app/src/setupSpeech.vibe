@@ -12,7 +12,7 @@ import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
 import { googleOpensDirectly } from "./setupLines.ts"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, canGoBack, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, canGoBack, chatter, heardSoFar, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -29,7 +29,7 @@ export service SetupSpeech {
 
 type Resume = { parts: readonly Piece[]; index: number; late: boolean }
 type Job = { kind: "turn"; from?: Resume } | { kind: "go"; step: Step | "back"; chip?: string; quiet: boolean } | { kind: "quiet" } | { kind: "outcome"; step: Step }
-type Heard = { kind: "heard"; words: string } | { kind: "capturing"; on: boolean } | { kind: "spelled"; count: number; what: SpelledKind } | { kind: "caption"; line: string | undefined }
+type Heard = { kind: "heard"; words: string } | { kind: "partial"; words: string } | { kind: "capturing"; on: boolean } | { kind: "spelled"; count: number; what: SpelledKind } | { kind: "caption"; line: string | undefined }
 
 const calc = <A>(f: () => A) => Effect.orDie(Effect.try(f))
 
@@ -289,6 +289,7 @@ effect function listen(d: TurnDeps) {
     const spell = last.id === "password" && (try calc(() => spellsAloud(node, last.id)))
     d.m.hearingStop = tryPromise(() => device.listen({
       heard: (words) => { Queue.offerUnsafe(d.events, { kind: "heard", words }) },
+      partial: (words) => { Queue.offerUnsafe(d.events, { kind: "partial", words }) },
       capturing: (on) => { Queue.offerUnsafe(d.events, { kind: "capturing", on }) },
       spelled: (count, what) => { Queue.offerUnsafe(d.events, { kind: "spelled", count, what }) },
     }, spell)) catch () => undefined
@@ -452,6 +453,12 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     else if (!speaks) try Queue.offer(jobs, { kind: "quiet" })
   }
 
+  effect function heard(words: string) {
+    const t = try SubscriptionRef.get(talk)
+    if (try calc(() => chatter(nodeNow(t), ctxOf(t), words))) return
+    try answer(words, false)
+  }
+
   effect function answer(words: string, fromTap: boolean) {
     const t = try SubscriptionRef.get(talk)
     if (t.reply !== undefined || !t.started) return
@@ -476,7 +483,8 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     if (event.kind === "caption") try update((t) => ({ ...t, line: event.line }))
     else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && t.status !== "talking" && t.reply === undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
     else if (event.kind === "spelled") try spelledEvent(event.count, event.what)
-    else try answer(event.words.trim(), false)
+    else if (event.kind === "partial") try update((t) => heardSoFar(t, event.words))
+    else try heard(event.words.trim())
   })
 
   const wifiChanges = Stream.callback<number>((queue) => acquireRelease(
