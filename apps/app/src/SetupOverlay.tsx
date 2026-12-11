@@ -10,7 +10,7 @@ import {
   type SkipCost,
   canAnswer,
   canLeave,
-  canPracticeTalk,
+  talkPracticeAvailable,
   canRetryEnd,
   canSkip,
   orderOf,
@@ -73,7 +73,7 @@ export function SetupOverlay() {
 
   const step = setup.progress.step;
   const copy = stepCopy[step];
-  const prompt = setup.phase === "EndFailed" ? "EndFailed" : step === "TalkStep" && !canPracticeTalk(setup) ? "TalkUnavailable" : step;
+  const prompt = setup.phase === "EndFailed" ? "EndFailed" : step === "TalkStep" && !talkPracticeAvailable(setup) ? "TalkUnavailable" : step;
   const stepIndex = orderOf(step);
   const progress = step === "HandOverStep" ? undefined : { title: copy.title, step: Math.min(shownStepCount, Math.max(1, stepIndex + 1)), total: shownStepCount };
   const ring = ringFor(ringOn(setup));

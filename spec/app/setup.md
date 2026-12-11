@@ -204,7 +204,7 @@ pure def moveOn(st: SetupStage, s: Setup, answered: bool): Setup =
   val q = settledProgress(onward, s.facts)
   if (q.step == HandOverStep) reachHandOver(q, s) else { ...s, progress: q }
 pure def canAnswer(s: Setup, st: SetupStage): bool =
-  s.phase == Answering and st == s.progress.step and answerable(st) and (st != TalkStep or canPracticeTalk(s))
+  s.phase == Answering and st == s.progress.step and answerable(st) and (st != TalkStep or talkPracticeAvailable(s))
 pure def answer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def stepOnlyItsAnswerASkipOrItsOutcomeAdvances(before: Setup, via: str, after: Setup): bool =
   after.progress.step != before.progress.step implies
@@ -225,7 +225,7 @@ speech is unavailable the Talk step rings nothing and says why.
 type RingTarget = NoRing | RingOnTalk | RingOnType | RingOnClose | RingOnAskGrace
 pure def ringOn(s: Setup): RingTarget =
   if (s.phase != Answering) NoRing
-  else if (s.progress.step == TalkStep) (if (canPracticeTalk(s)) RingOnTalk else NoRing)
+  else if (s.progress.step == TalkStep) (if (talkPracticeAvailable(s)) RingOnTalk else NoRing)
   else if (s.progress.step == TypeStep) RingOnType
   else if (s.progress.step == CloseStep) RingOnClose
   else if (s.progress.step == ReopenStep) RingOnAskGrace
@@ -316,10 +316,10 @@ speech to be available, including microphone permission.
 ```quint
 pure def readsAloud(s: Setup, settings: P::DisplayPreferences): bool =
   showsSetUp(s) and P::audible(settings)
-pure def canPracticeTalk(s: Setup): bool =
+pure def talkPracticeAvailable(s: Setup): bool =
   showsSetUp(s) and graceThinks(s.facts) and s.facts.speechAvailable and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def stepTalkIsTriedOnlyWhileGraceSpeaks(before: Setup, via: str, after: Setup): bool =
-  (via == "answer" and before.progress.step == TalkStep and after.progress.step != TalkStep) implies canPracticeTalk(before)
+  (via == "answer" and before.progress.step == TalkStep and after.progress.step != TalkStep) implies talkPracticeAvailable(before)
 ```
 
 ### Every step before the current one is answered, put off or already true
