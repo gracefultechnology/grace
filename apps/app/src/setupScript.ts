@@ -654,6 +654,19 @@ export const nudgeLine = (node: Node, ctx: Ctx, nudge: number, offline = false) 
   const tap = orTap(node, ctx);
   return nudge === 0 ? (again ?? `Take your time. ${ask}`) : tap ? `${tap} ${ask}` : ask;
 };
+export const heardInPlace = (talk: Talk, words: string): Talk | undefined => {
+  const last = lastOf(talk);
+  const node = nodeNow(talk);
+  const field = node.field;
+  const decision = decide(node, last.id, ctxOf(talk), words, false, talk.trail.length > 1);
+  const step = decision?.step;
+  if (field === undefined || step === undefined || step === "back" || step.to !== last.id) return undefined;
+  if (step.say !== undefined || step.after !== undefined || step.act !== undefined || step.voice !== undefined || step.skips === true) return undefined;
+  const patch = step.patch ?? {};
+  if (Object.keys(patch).some((key) => key !== field)) return undefined;
+  const ctx = { ...last.ctx, ...patch };
+  return { ...talk, trail: [...talk.trail.slice(0, -1), { ...last, ctx }], partial: String(ctx[field] ?? "") };
+};
 export const spelledStep = (what: string, count: number): Step | undefined =>
   what === "TAKEN_OFF" ? { to: "password", patch: { spoken: count }, say: "Taken off.", brief: true }
   : what === "STARTED_OVER" ? { to: "password", patch: { spoken: 0 }, say: "Let’s start again. Go ahead.", brief: true }

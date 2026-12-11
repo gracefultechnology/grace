@@ -359,7 +359,9 @@ There is no read-back. A name or a spoken Wi‑Fi password goes on the moment
 it is finished: her name to Working together, the password straight to
 joining. A mobile number or the texted code never goes by itself: the
 digits build up in the box as she says them, through any pause or restart
-of listening, "delete" takes the last one off and "start over" clears them,
+of listening; the microphone stays open for the whole number, and only
+something Grace has to say or a new screen starts a new turn, so no digit
+said between pauses is lost, "delete" takes the last one off and "start over" clears them,
 and only "done" or Done sends them, once all ten or six are there; before
 that Grace says how many it needs, and a pause only reminds her to say
 done. The number goes straight to a text, the code to her account, which is

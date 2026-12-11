@@ -230,13 +230,13 @@ final class GraceDeviceVoice {
   String said = words == null || words.isEmpty() || words.get(0).isBlank() ? lastPartial : words.get(0);
   lastPartial = "";
   if (spelling) {
-   Log.i(TAG, how + " while spelling, " + said.length() + " characters heard");
+   if (!said.isBlank()) Log.i(TAG, how + " while spelling, " + said.length() + " characters heard");
    if (!listening || said.isBlank()) return;
    var kind = spelled.hear(said);
    if (kind != GraceSpelledPassword.Kind.UNCHANGED) events.spelled(spelled.length(), kind.name());
    return;
   }
-  Log.i(TAG, how + " \"" + said + "\" listening=" + listening);
+  if (!said.isBlank()) Log.i(TAG, how + " \"" + said + "\" digits=" + said.replaceAll("\\D", "") + " listening=" + listening);
   if (listening && !said.isBlank()) events.heard(said);
  }
 
@@ -253,7 +253,7 @@ final class GraceDeviceVoice {
      Log.i(TAG, "ready for speech");
      if (listening) capture(true);
     }
-    @Override public void onBeginningOfSpeech() { Log.i(TAG, "speech began"); }
+    @Override public void onBeginningOfSpeech() {}
     @Override public void onRmsChanged(float rms) {
      long now = android.os.SystemClock.uptimeMillis();
      if (!listening || now - levelAt < LEVEL_EVERY_MS) return;
@@ -261,11 +261,10 @@ final class GraceDeviceVoice {
      events.level(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
     }
     @Override public void onBufferReceived(byte[] buffer) {}
-    @Override public void onEndOfSpeech() { Log.i(TAG, "speech ended"); }
+    @Override public void onEndOfSpeech() {}
     @Override public void onPartialResults(Bundle partial) {
      var words = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
      if (spelling) return;
-     Log.i(TAG, "partial " + words);
      if (listening && words != null && !words.isEmpty() && !words.get(0).isBlank()) {
       lastPartial = words.get(0);
       events.partial(lastPartial);

@@ -36,7 +36,7 @@ import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { googleReplies, notNow, shownLine, skippedWaiting, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
-import { afterOutcome, canGoBack, chatter, ctxOf, decide, heardSoFar, submitted, expand, keepsPassword, lastOf, nodes, nudgeLine, spokenSpelling, startTalk, wentBack } from "../src/setupScript.ts"
+import { afterOutcome, canGoBack, chatter, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, nodes, nudgeLine, spokenSpelling, startTalk, wentBack } from "../src/setupScript.ts"
 import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -1014,6 +1014,16 @@ describe("Grace story-driven QA coverage", () => {
         [nudgeLine(nodes.wifiFar, ctx, 0), nudgeLine(nodes.wifiFar, ctx, 1), nudgeLine(nodes.name, ctx, 0), nudgeLine(nodes.name, ctx, 1)],
       ]))
       const networks = [{ name: "boomboomroom", locked: true, signal: 3 }, { name: "Boom-Boom Room", locked: true, signal: 2 }, { name: "Margaret's Wi-Fi", locked: true, signal: 2 }]
+      const dictated = try Effect.orDie(Effect.try(() => {
+        const atPhone = { ...startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: true, account: false, wifi: "list", networks: [] }, "connected"), started: true }
+        const segments = [["nine five", "954"], ["7 7", "778"], ["three seven six", "3769"]]
+        const steps = segments.reduce<{ talk: typeof atPhone; shown: (string | undefined)[]; turns: number }>((so, [partial, final]) => {
+          const hearing = heardSoFar(so.talk, partial)
+          const kept = heardInPlace(hearing, final)
+          return kept === undefined ? { ...so, turns: so.turns + 1 } : { talk: kept, shown: [...so.shown, hearing.partial, kept.partial], turns: so.turns }
+        }, { talk: atPhone, shown: [], turns: 0 })
+        return [ctxOf(steps.talk).phone, steps.shown, steps.turns, steps.talk.epoch === atPhone.epoch, heardInPlace(steps.talk, "done"), heardInPlace(atPhone, "start over")]
+      }))
       const commandsWin = try Effect.orDie(Effect.try(() => [
         (said("wifi", "boom boom room", { ...ctx, networks: [networks[0] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
         (said("wifi", "the boom boom room one", { ...ctx, networks: [networks[1] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
@@ -1127,6 +1137,7 @@ describe("Grace story-driven QA coverage", () => {
           { to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } },
           ["Shall we try another network?", "You can also tap an answer. Shall we try another network?", "What’s your name?", "You can also type it. What’s your name?"],
         ])
+        assert.deepEqual(dictated, ["9547783769", ["95", "954", "95477", "954778", "954778376", "9547783769"], 0, true, undefined, undefined])
         assert.deepEqual(commandsWin, ["boomboomroom", "Boom-Boom Room", "Margaret's Wi-Fi", 80, false, "back", false, true, true, false, { to: "email", say: "Your Grace account is ready.", patch: { code: "123456", codeFailed: false }, act: { kind: "verify", code: "123456" } }, "5552"])
         assert.deepEqual(numbers, [
           { to: "connected", patch: { phone: "555" }, brief: true },

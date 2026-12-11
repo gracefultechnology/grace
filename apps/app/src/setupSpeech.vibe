@@ -12,7 +12,7 @@ import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
 import { googleOpensDirectly } from "./setupLines.ts"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, spelledStep, canGoBack, chatter, heardSoFar, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, spelledStep, canGoBack, chatter, heardSoFar, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -135,7 +135,7 @@ effect function setPrefs(workspace: Services["workspace"], patch: { volume?: num
   if (settings !== prefs) workspace.send({ type: "changePreferences", settings }, sentBy("Person")) catch () => undefined
 }
 
-type Mutable = { resume: Resume | undefined; asking: boolean; typingNow: boolean; hearingStop: (() => Promise<void>) | undefined }
+type Mutable = { resume: Resume | undefined; asking: boolean; typingNow: boolean; hearingStop: (() => Promise<void>) | undefined; heardHere: number }
 type TurnDeps = {
   talk: SubscriptionRef.SubscriptionRef<Talk>
   jobs: Queue.Queue<Job>
@@ -295,7 +295,11 @@ effect function listen(d: TurnDeps) {
     }, spell)) catch () => undefined
   }
   if (t.nudge < nudgeLimit) {
-    try Effect.sleep(nudgeAfterMs)
+    while (true) {
+      const before = d.m.heardHere
+      try Effect.sleep(nudgeAfterMs)
+      if (d.m.heardHere === before) break
+    }
     if (!d.m.typingNow) {
       try hush(d)
       try d.update((now) => nudged(now))
@@ -320,7 +324,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   const talk = try SubscriptionRef.make<Talk>(try calc(() => startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "none", networks: [] })))
   const jobs = try Queue.unbounded<Job>()
   const events = try Queue.unbounded<Heard>()
-  const m: Mutable = { resume: undefined, asking: false, typingNow: false, hearingStop: undefined }
+  const m: Mutable = { resume: undefined, asking: false, typingNow: false, hearingStop: undefined, heardHere: 0 }
   let voiceByStep = false
   let handled = (try workspace.get()).preferences.session.voiceOutput
 
@@ -448,6 +452,12 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   effect function heard(words: string) {
     const t = try SubscriptionRef.get(talk)
     if (try calc(() => chatter(nodeNow(t), ctxOf(t), words))) return
+    const kept = t.reply === undefined && t.started ? (try calc(() => heardInPlace(t, words))) : undefined
+    if (kept !== undefined) {
+      m.heardHere += 1
+      try SubscriptionRef.set(talk, kept)
+      return
+    }
     try answer(words, false)
   }
 
@@ -475,7 +485,10 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     if (event.kind === "caption") try update((t) => ({ ...t, line: event.line }))
     else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && t.status !== "talking" && t.reply === undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
     else if (event.kind === "spelled") try spelledEvent(event.count, event.what)
-    else if (event.kind === "partial") try update((t) => heardSoFar(t, event.words))
+    else if (event.kind === "partial") {
+      m.heardHere += 1
+      try update((t) => heardSoFar(t, event.words))
+    }
     else try heard(event.words.trim())
   })
 
