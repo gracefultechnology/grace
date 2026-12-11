@@ -354,7 +354,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const keeping = try calc(() => keepsPassword(to))
     const after = kept || !keeping ? moving : (try calc(() => withSpoken(moving, 0)))
     if (kept && !keeping && io !== undefined) tryPromise(() => io.clearSpelled()) catch () => undefined
-    try SubscriptionRef.set(talk, { ...after, reply: undefined, status: "talking", line: "" })
+    try SubscriptionRef.set(talk, { ...after, reply: undefined, busy: false, status: "talking", line: "" })
     if (step !== "back") {
       const patch = step.patch ?? {}
       if (step.voice !== undefined && step.voice !== voiceOn) voiceByStep = true
@@ -414,6 +414,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const phone = (try calc(() => ctxOf(current))).phone
     const act = step === "back" ? undefined : step.act
     const acting = act === undefined || step === "back" ? undefined : (try fork.in(scope) perform(services, act, step, phone))
+    if (acting !== undefined) try update((now) => ({ ...now, busy: true }))
     if (quiet) try Effect.sleep(quietMoveMs)
     else {
       const filled = chip !== undefined

@@ -365,7 +365,8 @@ said between pauses is lost, "delete" takes the last one off and "start over" cl
 and only "done" or Done sends them, once all ten or six are there; before
 that Grace says how many it needs, and a pause only reminds her to say
 done. The number goes straight to a text, the code to her account, which is
-then ready. While the tablet cannot send texts, Grace says so without
+then ready; while either is on its way Done shows it is working and the
+box holds still. While the tablet cannot send texts, Grace says so without
 blaming the number and puts the account off to later. Words with a day, a
 time or a number in them, or more than three words, are not taken as a
 name. Set-up asks for no

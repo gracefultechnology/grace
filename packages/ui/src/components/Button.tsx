@@ -24,7 +24,7 @@ const buttonVariants = cva(
         tinted: cn(sink, "rounded-full bg-accent text-accent-foreground active:bg-accent/70 disabled:opacity-40 aria-disabled:opacity-40"),
         "tinted-warn": cn(sink, "rounded-full bg-caution text-destructive active:bg-caution/70 disabled:opacity-40 aria-disabled:opacity-40"),
         prominent: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:opacity-40 aria-disabled:opacity-40",
-        main: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:bg-accent disabled:text-lead-ink disabled:opacity-100 disabled:shadow-none aria-disabled:bg-accent aria-disabled:text-lead-ink aria-disabled:opacity-100 aria-disabled:shadow-none",
+        main: cn(sink, "rounded-full bg-primary text-primary-foreground shadow-prominent transition-[transform,background-color] active:bg-primary/85 disabled:bg-accent disabled:text-lead-ink disabled:opacity-100 disabled:shadow-none aria-disabled:bg-accent aria-disabled:text-lead-ink aria-disabled:opacity-100 aria-disabled:shadow-none"),
         plain: cn(fades, "rounded-full bg-transparent text-chrome active:bg-chrome/8"),
       },
       size: {

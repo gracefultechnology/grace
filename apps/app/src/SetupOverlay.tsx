@@ -123,7 +123,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const last = lastOf(talk);
   const node = nodeNow(talk);
   const ctx = ctxOf(talk);
-  const { reply, status, line, brief, returning } = talk;
+  const { reply, status, line, brief, returning, busy = false } = talk;
   const field = node.field;
   const [partialFor, setPartialFor] = useState(talk.partial);
   if (partialFor !== talk.partial) {
@@ -228,6 +228,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             <form ref={boxRef} onSubmit={submit} className="flex w-full max-w-[860px] items-center gap-4 motion-safe:[animation:grace-line_450ms_ease-out]">
               <Input
                 value={typed}
+                disabled={busy}
                 type={secret ? "password" : "text"}
                 onChange={(event) => {
                   speech((s) => s.typing());
@@ -245,6 +246,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 variant="main"
                 size="pill"
                 disabled={!typed.trim()}
+                loading={busy}
                 onPointerDown={(event) => event.preventDefault()}
                 onMouseDown={(event) => event.preventDefault()}
                 className="h-[2.8em] px-10 text-lead"
