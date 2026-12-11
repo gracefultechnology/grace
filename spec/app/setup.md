@@ -328,9 +328,9 @@ the short question after her reply, never her lead-in; saying it again
 is never taken as an answer such as Try again. Asking for quiet on the
 volume step goes on to the writing with her words on the screen. A
 name step does not take "no", "um", "I don't know" or "hey Grace" as a
-name. After the writing step she says only what she just changed about
-the writing; a Yes to the first question changes nothing, so she says
-nothing about it.
+name. Confirming the writing size, with Yes or That's good, never recaps
+what she changed; only reaching the largest size with Bigger says she
+just made the writing bigger.
 
 The top right says only Voice on or Voice off. Voice off is a text
 conversation: Grace neither speaks nor listens, each sentence stays up for
