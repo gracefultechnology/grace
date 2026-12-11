@@ -7,6 +7,7 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
+import "../src/main.css";
 import { actOnScreen, mockNetworkReach, mount } from "./screen.tsx";
 
 actOnScreen();

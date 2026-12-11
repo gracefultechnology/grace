@@ -187,7 +187,7 @@ const groups: Record<Group, Line[]> = {
     { key: "signNew.reply.saved", kind: "split", text: "Your new password is saved." },
     { key: "sign.reply.closed", text: "All right. You can sign in later." },
     { key: "name.intro", text: "Now, a little about you." },
-    { key: "name.say", text: "What should I call you?" },
+    { key: "name.say", text: setupPrompts.NameStep },
     { key: "name.again", text: "What’s your name?" },
     { key: "name.reply.offline", text: "Nice to meet you." },
     { key: "together.intro", text: "Next, how to ask me for help, any time." },
