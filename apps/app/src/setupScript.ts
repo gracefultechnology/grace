@@ -33,6 +33,7 @@ export type Ctx = {
   heard: boolean;
   resumeAt?: NodeId;
   resumeSay?: string;
+  resumeOffline?: string;
   event?: string;
   lookedAgain?: boolean;
   wifi: WifiNow;
@@ -151,7 +152,7 @@ const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "p
   return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
 };
 
-const notAName = /\b(yes|yeah|no|nope|ok|okay|maybe|um+|uh+|hmm+|er+|what|why|don'?t know|not sure|hey|grace|tell me|calendar|google|apple|help|stuck|again|skip|on|at|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight|appointment|o'?clock|\d+)\b/iu;
+const notAName = /\b(yes|yeah|no|nope|ok|okay|maybe|um+|uh+|hmm+|er+|what|why|don'?t know|not sure|hey|grace|tell me|calendar|google|apple|help|stuck|again|skip|on|at|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight|appointment|o'?clock|louder|softer|quieter|bigger|smaller|faster|slower|\d+)\b/iu;
 const namePrefix = /^(you can |please )?(call me|my name is|my name's|i'm|i am|it's|it is|just)\s+/iu;
 const nameFrom = (said: string) =>
   notAName.test(said) || said.replace(namePrefix, "").trim().split(/\s+/u).length > 3 ? "" : said
@@ -323,10 +324,10 @@ export const nodes: Record<NodeId, Node> = {
     say: (ctx) => (ctx.volume === ctx.start.volume ? "Can you hear me all right?" : hearQuestion(ctx)),
     show: (ctx) => (ctx.volume === ctx.start.volume ? "Can you hear me all right?" : hearQuestion(ctx)),
     options: (ctx) => {
-      const back = (now: Ctx, say?: string): Step => ({ to: now.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined }, say: [say ?? "Good.", now.resumeSay].filter(Boolean).join(" ") });
+      const back = (now: Ctx, say?: string): Step => ({ to: now.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined, resumeOffline: undefined }, say: [say ?? "Good.", now.resumeSay].filter(Boolean).join(" "), ...(now.resumeOffline === undefined ? {} : { offline: [say ?? "Good.", now.resumeOffline].filter(Boolean).join(" ") }) });
       return hearOptions(ctx, true, back, "hearLater");
     },
-    skip: (ctx) => ({ to: ctx.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined }, say: ctx.resumeSay }),
+    skip: (ctx) => ({ to: ctx.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined, resumeOffline: undefined }, say: ctx.resumeSay, offline: ctx.resumeOffline }),
   },
   reading: {
     step: 1,
@@ -653,6 +654,12 @@ export const nudgeLine = (node: Node, ctx: Ctx, nudge: number, offline = false) 
   const tap = orTap(node, ctx);
   return nudge === 0 ? (again ?? `Take your time. ${ask}`) : tap ? `${tap} ${ask}` : ask;
 };
+export const spelledStep = (what: string, count: number): Step | undefined =>
+  what === "TAKEN_OFF" ? { to: "password", patch: { spoken: count }, say: "Taken off.", brief: true }
+  : what === "STARTED_OVER" ? { to: "password", patch: { spoken: 0 }, say: "Let’s start again. Go ahead.", brief: true }
+  : what === "NOTHING_YET" ? { to: "password", say: "I haven’t got any letters yet. Go ahead.", brief: true }
+  : what === "DONE" ? { to: "connected", patch: { spoken: count }, say: "You’re connected!", act: { kind: "join" } }
+  : undefined;
 export const keepsPassword = (id: NodeId) => id === "password" || id === "wifiWrong" || id === "wifiFar";
 export const spellsAloud = (node: Node, id: NodeId) => node.mode === "spell" || node.mode === "password" || id === "plan";
 
@@ -699,7 +706,7 @@ export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, h
   const here = lastOf(talk);
   const next = { ...here.ctx, ...talk.live, ...chosen.patch };
   const step: Step = chosen.voice === undefined && checksVolume(chosen.to, here.id, next.heard)
-    ? { ...chosen, to: "hearLater", patch: { ...chosen.patch, resumeAt: chosen.to, resumeSay: chosen.say }, say: undefined, after: undefined, brief: undefined }
+    ? { ...chosen, to: "hearLater", patch: { ...chosen.patch, resumeAt: chosen.to, resumeSay: chosen.say, resumeOffline: chosen.offline }, say: undefined, offline: undefined, after: undefined, brief: undefined }
     : chosen;
   return freshTurn(talk, {
     trail: [...talk.trail, { id: step.to, ctx: { ...here.ctx, ...step.patch } }],

@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:browser": "vitest run --project browser",
     "android": "pnpm -w all //#gen:eliza --only && node scripts/android.ts",
+    "tablet:install": "node scripts/tablet-install.ts",
     "aosp": "pnpm -w all //#gen:eliza --only && node scripts/aosp.ts",
     "ota": "pnpm -w all //#gen:eliza --only && node scripts/ota.ts",
     "onboarding-voice": "node scripts/onboarding-voice.ts"

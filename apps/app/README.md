@@ -292,6 +292,12 @@ preparing the tablet does this by hand; Grace's scripts refuse any serial that i
    removes access.
 5. Turn USB debugging off.
 
+To try set-up on a development tablet, `pnpm tablet:install <serial>` installs the debug launcher
+build with `adb install -r` and never uninstalls. It first runs `test/setupRecordings.test.ts`, which
+walks every set-up screen and answer and refuses the build if any sentence Grace can say has no
+recording of her voice and no recorded nameless wording
+([spec](../../spec/app/setup.md#set-up-is-written-and-spoken-once-she-is-connected-and-cloud-speech-is-available)).
+
 Keyword detection runs on the tablet. Grace Cloud handles conversation
 recognition, voice synthesis and reasoning. The memory observations below
 precede the wake detector and cover the app and its embedded agent.

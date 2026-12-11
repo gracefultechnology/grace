@@ -519,12 +519,15 @@ account is not needed for her to speak. The hand-over's line is spoken the
 same way. Whenever her cloud voice does not speak a line, from the very
 first screen, Grace says it in her recorded voice: recordings of her
 Cartesia voice bundled with the tablet, one for each sentence, at her
-volume and pace, with the same breath between sentences. A sentence that
-names a network, her name or her own words has no recording, so Grace says
-its nameless wording instead ("What's the Wi-Fi password?" for "What's the
-password for Smith Family?"), while the screen still shows it as written.
-Only a sentence with no recording either way is said by the tablet's own
-voice, in the same words; a tablet without one leaves the line written.
+volume and pace, with the same breath between sentences. Every fixed
+sentence of set-up has its recording. A sentence that names a network, her
+name or her own words has no recording, so it has a nameless wording that
+does, and Grace says that instead ("What's the Wi-Fi password?" for "What's
+the password for Smith Family?"), while the screen still shows it as
+written. A build in which any sentence set-up can speak has neither is
+refused, so new words reach the tablet only with her recording. The
+tablet's own voice is only a safety net, saying the same words when a
+recording fails to play; a tablet without one leaves the line written.
 Every line can still be answered by tapping.
 
 ```quint

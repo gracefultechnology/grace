@@ -12,7 +12,7 @@ import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
 import { googleOpensDirectly } from "./setupLines.ts"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, canGoBack, chatter, heardSoFar, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, spelledStep, canGoBack, chatter, heardSoFar, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -391,10 +391,8 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const t = try SubscriptionRef.get(talk)
     if ((try calc(() => lastOf(t))).id !== "password") return
     try update((now) => withSpoken(now, count))
-    if (what === "TAKEN_OFF") try go({ to: "password", patch: { spoken: count }, say: "Taken off.", brief: true }, "", undefined, true)
-    else if (what === "STARTED_OVER") try go({ to: "password", patch: { spoken: 0 }, say: "Let’s start again. Go ahead.", brief: true }, "", undefined, true)
-    else if (what === "NOTHING_YET") try go({ to: "password", say: "I haven’t got any letters yet. Go ahead.", brief: true }, "", undefined, true)
-    else if (what === "DONE") try go({ to: "connected", patch: { spoken: count }, say: "You’re connected!", act: { kind: "join" } }, "", undefined, true)
+    const step = try calc(() => spelledStep(what, count))
+    if (step !== undefined) try go(step, "", undefined, true)
   }
 
   effect function go(step: Step | "back", words: string, chip: string | undefined, quiet: boolean) {
