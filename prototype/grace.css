@@ -5484,3 +5484,10 @@ button.pvghost {
     transition: none;
   }
 }
+
+/* a need's home: a small dot on Settings and on Settings › Email & calendar */
+.rail .tile[data-rail="Settings"] { position: relative; }
+.ndot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--destructive); margin-left: auto; flex: none; }
+.rail .tile .ndot { position: absolute; top: 10px; right: 26px; margin: 0; }
+.a-nav .a-ni { position: relative; }
+.a-nav .a-ni .ndot { position: absolute; left: 30px; top: 10px; width: 11px; height: 11px; margin: 0; box-shadow: 0 0 0 2px var(--background); }

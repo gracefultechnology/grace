@@ -46,6 +46,7 @@ back and points at the site's own button.
 - [The vocabulary of a task: its kind, subject and terms](./task.md)
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
+- [Cues on the bill payment pages: what Grace rings next](./billCues.md)
 - [A visit as a task kind: its facts and fitting booking](./bookingKind.md)
 - [Generic evidence-grounded website operations](./execution.md)
 - [Bill discovery, choices and verified preparation](./prep.md)

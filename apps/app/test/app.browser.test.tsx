@@ -373,7 +373,8 @@ it("Use the website under Grace's controls", async () => {
   await native.started("tab-1");
   native.android.allows = true;
   await native.ask("sitePermissionRequested", { id: "tab-1", requestId: "camera-3", origin: "https://example.com", kinds: ["camera"], topFrame: true, androidPermissions: [] });
-  await expect.poll(() => native.calls("answerSitePermission").at(-1)).toMatchObject({ requestId: "camera-3", grant: true });
+  // spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
+  await expect.poll(async () => { await native.route(); return native.calls("answerSitePermission").at(-1); }).toMatchObject({ requestId: "camera-3", grant: true });
   expect(page.getByRole("alertdialog").query()).toBeNull();
   // A clean purge closes the page, which opens again only once the purge has ended.
   await openAbout();

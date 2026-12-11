@@ -184,13 +184,19 @@ exactly one chip begins that way. A reply that only repeats words of the
 question or of a chip, such as "open Chase" to "Shall I open the internet and
 go to Chase?", or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
-yes asks again). Anything else is a new request in her own words. Her heard
-words are what the transcript shows as her message, before Grace does anything.
+yes asks again). Words that interrupt Grace while she is still saying her
+question are never an answer and never unclear, whatever they are: she may not
+have heard the question or its chips yet, so they are a new request, and Grace
+is told she was interrupted. Anything else is a new request in her own words.
+Her heard words are what the transcript shows as her message, before Grace does
+anything.
 
 ```quint
 type SpokenReply = SaysOneAnswer | ClearYesOrNo | UnclearAnswer | NewRequest
+pure def interruptedLatest(c: Conversation): bool =
+  c.interrupted.foldl(false, (found, i) => found or i.message == c.messages.length() - 1)
 pure def unclearSpokenAnswer(c: Conversation, reply: SpokenReply): bool =
-  c.question and c.answers.length() > 0 and reply == UnclearAnswer
+  c.question and c.answers.length() > 0 and reply == UnclearAnswer and not(interruptedLatest(c))
 ```
 
 ### A tapped answer is one of the offered answers and preserves whether the microphone was active
@@ -420,10 +426,11 @@ An unclear answer to a question with answer chips is unusable too; Grace then
 asks for the answer again and keeps the same chips, so one tap or one clear
 word still answers it, and after a second unclear answer the chips stay on
 screen with the microphone off. Those retry prompts do not replace the original
-question.
+question. Words that were heard, such as an unclear answer, stay in the
+transcript as her message before Grace asks again, so she sees what Grace heard.
 
 ```quint
-pure def canUnusableSpeech(c: Conversation, token: int, owner: AudioOwner, by: ConversationActor): bool =
+pure def canUnusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): bool =
   by == ConversationRuntime and c.voice and c.turn == Listening and
   token == c.generation and owner == HumanAudio and c.unusable < 2
 pure def keepsAnswers(c: Conversation): bool = c.question and c.answers.length() > 0
@@ -437,12 +444,13 @@ pure def currentQuestionText(c: Conversation): str =
     c.messages.foldl("", (latest, message) =>
       if (message.author == GraceMessage and not(toldByTablet(message.text)) and not(unusablePrompt(message.text))) message.text else latest)
   else ""
-pure def unusableSpeech(c: Conversation, token: int, owner: AudioOwner, by: ConversationActor): Conversation =
+pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): Conversation =
   { ...appended(GraceMessage,
       if (c.unusable == 0)
         (if (keepsAnswers(c)) "I didn't catch your answer. Could you say it again, or tap it?" else "I didn't catch that. Could you say it again?")
       else
-        (if (keepsAnswers(c)) "Tap your answer, or tap Talk to try again." else "Use Type, or tap Talk to try again."), c),
+        (if (keepsAnswers(c)) "Tap your answer, or tap Talk to try again." else "Use Type, or tap Talk to try again."),
+      if (text == "") c else appended(HumanMessage, text, c)),
     unusable: c.unusable + 1, generation: c.generation + 1,
     voice: c.unusable == 0, turn: if (c.unusable == 0) Speaking else Ready,
     question: c.unusable == 0 or keepsAnswers(c), answers: if (keepsAnswers(c)) c.answers else List() }
@@ -616,7 +624,12 @@ pure def declassifyToInferenceHeader(key: SecretInferenceKey): str = key
 ### Talk and the wake phrase open cloud capture only for the current exchange
 
 Talk or an admitted wake phrase opens one cloud speech session for its
-exchange. The session closes when the exchange ends. Her audio is sent only while that exchange is open:
+exchange. The session closes when the exchange ends. The tablet starts
+recording the moment Talk or the wake phrase opens the exchange, so she can
+speak before the session is ready and her first words are not lost. Until the
+session is ready that audio stays on the tablet, at most its last eight
+seconds; it is then sent in the order she said it, and it is dropped if the
+session fails or the exchange ends first. Her audio is sent only while that exchange is open:
 while Grace listens, while Grace speaks with the microphone on so that she can
 be interrupted, and while Grace waits for the answer to a question she asked
 aloud in it. No reply, finished speech, failure or turn the

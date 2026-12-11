@@ -18,14 +18,14 @@ export type SettingsVoiceProps = Omit<ComponentProps<"section">, "onChange"> & {
   /** Grace speaks her words aloud. */
   speaks: boolean;
   onSpeaksChange?: (on: boolean) => void;
-  /** Whether "Hey Grace" is on, off, unavailable, or waiting for set-up. */
+  /** Whether "Hey Grace" is on, off, unavailable, or waiting for the microphone. */
   wake: WakeState;
   onWakeChange?: (on: boolean) => void;
-  /** Opens set-up or asks for microphone permission, depending on what is missing. */
+  /** Asks for microphone permission. */
   onFixWake?: () => void;
 };
 
-export type WakeState = "on" | "off" | "unavailable" | "needsSetup" | "noMicrophone";
+export type WakeState = "on" | "off" | "unavailable" | "noMicrophone";
 
 const foreground = "Works in Grace, including her sleep screen.";
 
@@ -33,7 +33,6 @@ const wakeReasons: Record<WakeState, string | null> = {
   on: null,
   off: null,
   unavailable: "Not available on this device.",
-  needsSetup: "Finish set-up to use “Hey Grace”.",
   noMicrophone: "Grace can’t listen until the tablet lets her use the microphone.",
 };
 
@@ -78,13 +77,13 @@ export function SettingsVoice({
         className="mt-2.5"
         title="Listen for “Hey Grace”"
         subtitle={reason ? <span className="text-label-ink">{reason}</span> : foreground}
-        checked={wake === "on" || wake === "needsSetup" || wake === "noMicrophone"}
+        checked={wake === "on" || wake === "noMicrophone"}
         onCheckedChange={onWakeChange}
         disabled={wake === "unavailable" || onWakeChange === undefined}
       />
-      {onFixWake && (wake === "needsSetup" || wake === "noMicrophone") && (
+      {onFixWake && wake === "noMicrophone" && (
         <Button variant="tinted" size="pill" className="mt-3.5" onClick={onFixWake}>
-          {wake === "needsSetup" ? "Set up “Hey Grace”" : "Allow microphone"}
+          Allow microphone
         </Button>
       )}
     </section>

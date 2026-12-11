@@ -1,4 +1,4 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { webView } from "./surfacePlugin.ts";
 
@@ -42,8 +42,11 @@ class GraceMicProcessor extends AudioWorkletProcessor {
 registerProcessor("grace-mic-processor", GraceMicProcessor);
 `;
 
+export const speechBytesPerMs = 32;
+
 export type Microphone = {
   attach: (send: (pcm: ArrayBuffer) => void) => void;
+  discard: () => void;
   close: () => Promise<void>;
 };
 
@@ -63,7 +66,7 @@ async function createWorkletTap(audio: AudioContext): Promise<AudioWorkletNode |
   }
 }
 
-export async function openMicrophone(signal: AbortSignal): Promise<Microphone> {
+export async function openMicrophone(signal: AbortSignal, heldBytes: number): Promise<Microphone> {
   signal.throwIfAborted();
   const audio = new webView.window.AudioContext({ sampleRate: 16_000 });
   let media: MediaStream | undefined;
@@ -92,37 +95,54 @@ export async function openMicrophone(signal: AbortSignal): Promise<Microphone> {
     const tap: AudioNode = worklet ?? script ?? audio.createGain();
     const silence = audio.createGain();
     silence.gain.value = 0;
+    let held: ArrayBuffer[] = [];
+    let heldSize = 0;
+    let deliver = (pcm: ArrayBuffer) => {
+      held.push(pcm);
+      heldSize += pcm.byteLength;
+      while (heldSize > heldBytes) heldSize -= held.shift()?.byteLength ?? heldSize;
+    };
+    if (worklet) {
+      worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+        if (event.data instanceof ArrayBuffer) deliver(event.data);
+      };
+    } else if (script) {
+      script.onaudioprocess = (event) => {
+        const samples = event.inputBuffer.getChannelData(0);
+        const pcm = new ArrayBuffer(samples.length * 2);
+        const data = new DataView(pcm);
+        for (let index = 0; index < samples.length; index += 1) {
+          const sample = Math.max(-1, Math.min(1, samples[index]));
+          data.setInt16(index * 2, sample < 0 ? Math.round(sample * 32768) : Math.round(sample * 32767), true);
+        }
+        for (let offset = 0; offset < pcm.byteLength; offset += 3200) {
+          deliver(pcm.slice(offset, Math.min(offset + 3200, pcm.byteLength)));
+        }
+      };
+    }
+    input.connect(tap);
+    tap.connect(silence);
+    silence.connect(audio.destination);
+    const discard = () => {
+      held = [];
+      heldSize = 0;
+    };
     let attached = false;
     let closed = false;
     return {
+      discard,
       attach(send) {
         if (closed || attached) return;
         attached = true;
-        if (worklet) {
-          worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-            if (event.data instanceof ArrayBuffer) send(event.data);
-          };
-        } else if (script) {
-          script.onaudioprocess = (event) => {
-            const samples = event.inputBuffer.getChannelData(0);
-            const pcm = new ArrayBuffer(samples.length * 2);
-            const data = new DataView(pcm);
-            for (let index = 0; index < samples.length; index += 1) {
-              const sample = Math.max(-1, Math.min(1, samples[index]));
-              data.setInt16(index * 2, sample < 0 ? Math.round(sample * 32768) : Math.round(sample * 32767), true);
-            }
-            for (let offset = 0; offset < pcm.byteLength; offset += 3200) {
-              send(pcm.slice(offset, Math.min(offset + 3200, pcm.byteLength)));
-            }
-          };
-        }
-        input.connect(tap);
-        tap.connect(silence);
-        silence.connect(audio.destination);
+        const backlog = held;
+        discard();
+        for (const pcm of backlog) send(pcm);
+        deliver = send;
       },
       async close() {
         if (closed) return;
         closed = true;
+        discard();
         if (worklet) {
           worklet.port.onmessage = null;
         } else if (script) {
