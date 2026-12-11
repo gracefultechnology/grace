@@ -113,19 +113,23 @@ effect function googleEnded(talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Q
 }
 
 effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Queue.Queue<Job>) {
-  const first = try s.setup.get()
-  if (mayStartGoogleSignIn("TabletGoogleEntry", "AndroidGooglePicker", first.graceAccount)) {
-    const signedIn = s.accounts.run({ kind: "signIn" }) catch () => false
-    const opens = Stream.filter(Stream.concat(Stream.fromEffect(s.setup.get()), s.setup.changes), (now) => canOpenGoogle(now) && googleOpensDirectly(now))
-    const ready = signedIn ? (try Effect.timeoutOrElse(Stream.runHead(opens), { duration: accountReadyMs, orElse: () => Effect.succeed(Option.none()) })) : Option.none()
-    if (Option.isNone(ready)) return try googleEnded(talk, jobs, (try s.setup.get()).facts.online ? "failed" : "offline")
-  }
   const before = try s.setup.get()
-  const direct = try calc(() => googleOpensDirectly(before))
-  if (!canOpenGoogle(before) || !direct) return try googleEnded(talk, jobs, before.facts.online ? "failed" : "offline")
+  if (!canOpenGoogle(before)) return try googleEnded(talk, jobs, before.facts.online ? "failed" : "offline")
   const opened = s.setup.send({ type: "openGoogle" }) catch () => undefined
   if (opened === undefined) return try googleEnded(talk, jobs, "failed")
-  const finished = s.accounts.run({ kind: "connectGoogle", expectedEmail: "" }) catch () => false
+  if (mayStartGoogleSignIn("TabletGoogleEntry", "AndroidGooglePicker", before.graceAccount)) {
+    const signedIn = s.accounts.run({ kind: "signIn" }) catch () => false
+    const settled = Stream.filter(Stream.concat(Stream.fromEffect(s.setup.get()), s.setup.changes), (now) => now.googleLink.tag === "GoogleLinkConnected" || googleOpensDirectly(now))
+    const ready = signedIn ? (try Effect.timeoutOrElse(Stream.runHead(settled), { duration: accountReadyMs, orElse: () => Effect.succeed(Option.none()) })) : Option.none()
+    const signedUp = try s.setup.get()
+    if (Option.isNone(ready) || signedUp.googleLink.tag === "GoogleLinkConnected") {
+      s.setup.send({ type: "googleReturned" }) catch () => undefined
+      return try googleEnded(talk, jobs, Option.isNone(ready) ? (signedUp.facts.online ? "failed" : "offline") : "signedIn")
+    }
+  }
+  const current = try s.setup.get()
+  const direct = try calc(() => googleOpensDirectly(current))
+  const finished = direct && (s.accounts.run({ kind: "connectGoogle", expectedEmail: "" }) catch () => false)
   const after = try s.setup.get()
   const connected = finished && after.googleLink.tag === "GoogleLinkConnected"
   const outcome: Outcome = connected ? "signedIn" : finished ? "left" : after.facts.online ? "failed" : "offline"

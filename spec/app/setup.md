@@ -586,12 +586,15 @@ pure def stepVoiceToldIsKept(before: Setup, after: Setup): bool = before.voiceTo
 ### Google's sign-in opens over Email and calendar, and Back or Not now leaves it
 
 On Email and calendar, once she chooses Google while the tablet is online,
-and her Grace account is not yet made, Grace first signs her in to Grace
-with the tablet's own Google account picker, which makes her Grace account
-from her Google account, and waits until it is usable; if that does not
-finish, Grace says the sign-in failed and offers Try again and Do this
-later, and set-up shows nothing borrowed from Settings. With her account
-usable, Grace says "I'll open Google's sign-in
+and her Grace account is not yet made, the one Google sign-in on the
+tablet's own account picker both makes her Grace account from her Google
+account and, in the same consent, connects her email and calendar with the
+same permissions Grace's own connection asks for; Email and calendar then
+passes once the account is reported connected. If she signs in but turns
+the email and calendar access down, Grace goes on to Google's own sign-in
+for them as below. If the sign-in does not finish, Grace says it failed and
+offers Try again and Do this later; set-up shows nothing borrowed from
+Settings. With her account already usable, Grace says "I'll open Google's sign-in
 now. Follow the steps on the screen, and tell me if you get stuck, or if
 you'd like to do it later." and opens Google's own sign-in over set-up.
 She does every tap and all the typing there. While it is open, set-up says
@@ -610,7 +613,8 @@ out of her transcript](./conversation.md#help-during-googles-sign-in-stays-out-o
 
 ```quint
 pure def canOpenGoogle(s: Setup): bool =
-  s.phase == Answering and s.progress.step == EmailStep and not(s.googleOpen) and s.facts.online and s.facts.cloudUsable
+  s.phase == Answering and s.progress.step == EmailStep and not(s.googleOpen) and s.facts.online and
+    (s.facts.cloudUsable or mayBeginDeviceSignIn(s.graceAccount))
 pure def openGoogle(s: Setup): Setup = { ...s, googleOpen: true }
 pure def canGoogleReturned(s: Setup): bool = s.googleOpen
 pure def googleReturned(s: Setup): Setup = { ...s, googleOpen: false }

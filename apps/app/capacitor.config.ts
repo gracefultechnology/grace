@@ -55,7 +55,7 @@ const config: CapacitorConfig = {
         testEnvironments,
         googleMode: "picker",
         googleBrowserFallback: true,
-        googleScopes: ["email"],
+        googleScopes: ["email", ...["gmail.readonly", "gmail.send", "gmail.modify", "calendar.events.readonly", "calendar.events.owned"].map((scope) => `https://www.googleapis.com/auth/${scope}`)],
         environments: testEnvironments ? [registrationTarget(production), registrationTarget(staging)] : [registrationTarget(production)],
       },
     }),
