@@ -13,7 +13,7 @@ type Clip = { id: string; file: string; text: string; sha256: string; audioSha25
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "59b09cb8775fbf2536afeb3847f05e3140067595648b61fd76a0292ecc72644a" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "59fa50ab2d7ee4b26c78955284ca8399a39cea12e363aa351543d1d6bcefe6ab" };
 const options = parseArgs({ options: { check: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -29,15 +29,9 @@ const voice = {
 } as const;
 
 const lessons = (): Line[] => {
-  const variants = (["louder", "softer", undefined] as const).flatMap((sound) =>
-    (["bigger", "smaller", undefined] as const).flatMap((writing): Line[] => {
-      const did = sound && writing ? `made me ${sound} and the writing ${writing}` : sound ? `made me ${sound}` : writing ? `made the writing ${writing}` : undefined;
-      return did ? [{ key: `lesson.${sound ?? "same"}-${writing ?? "same"}`, kind: "composed", text: `You just ${did}. Any time, just tell me to speak louder or slower, or to make the writing bigger.` }] : [];
-    }),
-  );
+  // Grace never recaps a change she can see has just happened, so there is no "You just…" line.
   return [
-    { key: "lesson.soundOff", text: "Whenever you’d like to talk, tap Voice off at the top. To make the writing bigger, go to Settings." },
-    ...variants,
+    { key: "lesson.soundOff", text: "Whenever you’d like to talk, tap Voice off at the top. To change the writing size, go to Settings." },
     { key: "lesson.unchanged", text: "Any time, just tell me to speak louder or slower, or to make the writing bigger." },
     { key: "lesson.unchanged.atLargest", text: "Any time, just tell me to speak louder or slower, or to make the writing smaller." },
   ];
@@ -86,9 +80,9 @@ const groups: Record<Group, Line[]> = {
     { key: "reading.show", text: "Is this easy to read?" },
     { key: "readingAgain.say.atLargest", text: "Is this easier to read?" },
     { key: "readingAgain.say.atSmallest", text: "Is this comfortable to read?" },
-    { key: "reading.reply.alreadyLargest", text: "This is already the largest size. I can always read things out loud for you too." },
+    { key: "reading.reply.alreadyLargest", kind: "composed", text: "This is already the largest size. Any time, I can read things out loud for you, or speak louder or slower." },
     { key: "reading.reply.alreadySmallest", text: "This is already the smallest size." },
-    { key: "reading.reply.nowLargest", text: "This is the largest size. I can always read things out loud for you too." },
+    { key: "reading.reply.nowLargest", kind: "composed", text: "This is the largest size. Any time, I can read things out loud for you, or speak louder or slower." },
     { key: "reading.reply.nowSmallest", text: "This is the smallest size." },
     { key: "reading.reply.stillHard", text: "That’s all right. I can always read things out loud for you." },
     ...lessons(),
@@ -109,7 +103,7 @@ const groups: Record<Group, Line[]> = {
     { key: "wifiHelp.show", text: "Is it one of these?" },
     { key: "password.say", text: "What’s the Wi‑Fi password?" },
     { key: "password.again", text: "Say it one letter at a time, then say done." },
-    { key: "password.reply.dontKnow", text: "That’s all right. It’s often on a sticker on your internet box." },
+    { key: "password.reply.dontKnow", text: "That’s all right. It’s often on a sticker on your internet box. When you find it, say it one letter at a time, or tap Skip." },
     { key: "password.help", text: "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished." },
     { key: "spell.reply.startOver", text: "Let’s start again. Go ahead." },
     { key: "spell.reply.takenOff", text: "Taken off." },
@@ -135,8 +129,10 @@ const groups: Record<Group, Line[]> = {
     { key: "any.pace.slower", text: "I’ll slow down." },
     { key: "any.pace.quicker", text: "All right, a little quicker." },
     { key: "any.hushed", text: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again." },
+    { key: "any.hushed.onVolume", text: "All right, I’ll stay quiet. My words will always be on the screen." },
     { key: "any.unhushed", text: "I’m back." },
-    { key: "any.stuck", text: "That’s all right, take your time. You can also tap an answer on the screen." },
+    { key: "any.stuck", kind: "composed", text: "That’s all right, take your time. You can also tap an answer." },
+    { key: "any.stuck.box", kind: "composed", text: "That’s all right, take your time. You can also type it." },
     { key: "any.notCaught.lead", kind: "split", text: "Sorry, I didn’t catch that." },
     { key: "any.nudge1.lead", kind: "split", text: "Take your time." },
     { key: "any.nudge2.lead", kind: "split", text: "You can also tap an answer." },
@@ -153,7 +149,11 @@ const groups: Record<Group, Line[]> = {
     { key: "code.show", text: "What are the 6 numbers in the text?" },
     { key: "code.show.failed", text: "What are the 6 numbers in the new text?" },
     { key: "code.reply.resent", text: "I’ve sent it again. It can take a minute." },
-    ...[1, 2, 3, 4, 5].map((n): Line => ({ key: `code.reply.soFar${n}`, kind: "composed", text: `I have ${n} so far. The code has 6 numbers.` })),
+    { key: "digits.again.done", text: "When it’s right, say done." },
+    { key: "connected.reply.notAll", kind: "composed", text: "That’s not all of it yet. A mobile number has 10 numbers." },
+    { key: "code.reply.notAll", kind: "composed", text: "That’s not all of it yet. The code has 6 numbers." },
+    { key: "code.again", text: "What are the six numbers in the text?" },
+    { key: "code.reply.accountReady", text: "Your Grace account is ready." },
     { key: "code.reply.sendFailed", kind: "spec", text: "I couldn’t send a text to that number. Let’s try again." },
     { key: "plan.say", text: "You’re signed in. There’s a card in your Grace box with a code on it. Can you read it to me?" },
     { key: "plan.again", text: "Read it one letter or number at a time, then say done." },
@@ -176,7 +176,7 @@ const groups: Record<Group, Line[]> = {
     ]),
     { key: "google.say", kind: "spec", text: "I’ll open Google’s sign-in now. Follow the steps on the screen, and tell me if you get stuck, or if you’d like to do it later." },
     { key: "google.show", kind: "spec", text: "Sign in to Google" },
-    { key: "google.reply.failed", kind: "spec", text: "Something went wrong with Google’s sign-in, and nothing was connected." },
+    { key: "google.reply.failed", kind: "spec", text: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?" },
     { key: "google.reply.offline", kind: "spec", text: "Google needs the internet, and the tablet isn’t online right now. We can do this later." },
     { key: "apple.reply", kind: "spec", text: "Apple sign-in isn’t here yet. Someone can add your Apple email in Settings later." },
     { key: "emailPhone.show", text: "Type your email, then tap Next" },
