@@ -180,12 +180,17 @@ const loudest = (now: Ctx, next: (ctx: Ctx, say?: string) => Step): Step => {
   const step = next({ ...now, volume: 100 }, said);
   return { ...step, patch: { ...step.patch, volume: 100 } };
 };
-const hearOptions = (ctx: Ctx, first: boolean, next: (ctx: Ctx, say?: string) => Step = (_, say) => ({ to: "reading", say: say ?? "Good.", patch: { heard: true } }), again: NodeId = "hearAgain"): Option[] => [
-  first || ctx.volume >= 100 || ctx.volume <= quietestVolume ? { label: "Yes", match: yes, go: (now) => next(now) } : { label: "That’s good", match: good, go: (now) => next(now) },
-  { label: "Louder", match: louder, hidden: ctx.volume >= 100, go: (now) => (now.volume + 20 >= 100 ? loudest(now, next) : volumeStep(now, 20, again)) },
+const louderOrNo = new RegExp(`${louder.source}|${no.source}`, "u");
+const hearOptions = (ctx: Ctx, asked: boolean, next: (ctx: Ctx, say?: string) => Step = (_, say) => ({ to: "reading", say: say ?? "Good.", patch: { heard: true } }), again: NodeId = "hearAgain"): Option[] => {
+  const first = asked && ctx.volume === ctx.start.volume;
+  const yesOrNo = first || ctx.volume >= 100 || ctx.volume <= quietestVolume;
+  return [
+  yesOrNo ? { label: "Yes", match: yes, go: (now) => next(now) } : { label: "That’s good", match: good, go: (now) => next(now) },
+  { label: "Louder", match: yesOrNo ? louderOrNo : louder, hidden: ctx.volume >= 100, go: (now) => (now.volume + 20 >= 100 ? loudest(now, next) : volumeStep(now, 20, again)) },
   { label: "Softer", match: softer, hidden: ctx.volume <= quietestVolume, go: (now) => volumeStep(now, -20, again) },
   ...(!first && ctx.volume >= 100 ? [{ label: "Still hard to hear", match: /still|hard to hear|can'?t hear|no\b/u, go: (now: Ctx): Step => next(now, "That’s all right. My words will always be on the screen, so you can read along.") }] : []),
-];
+  ];
+};
 
 export const lesson = (ctx: Ctx, skipped = false) => {
   if (!ctx.voice) return "Whenever you’d like to talk, tap Voice off at the top. To make the writing bigger, go to Settings.";
@@ -212,12 +217,17 @@ const largest = (now: Ctx): Step => {
   const step = toName({ ...now, scale: top.percent }, said);
   return { ...step, patch: { ...step.patch, scale: top.percent } };
 };
-const sizeOptions = (ctx: Ctx, first: boolean): Option[] => [
-  first || sizeAt(ctx) >= textSizes.length - 1 || sizeAt(ctx) <= 0 ? { label: "Yes", match: yes, go: (now) => toName(now) } : { label: "That’s good", match: good, go: (now) => toName(now) },
-  { label: first ? "Make it bigger" : "Bigger", match: bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => (sizeAt(now) + 1 >= textSizes.length - 1 ? largest(now) : sizeStep(now, 1)) },
+const biggerOrNo = new RegExp(`${bigger.source}|${no.source}`, "u");
+const sizeOptions = (ctx: Ctx, asked: boolean): Option[] => {
+  const first = asked && ctx.scale === ctx.start.scale;
+  const yesOrNo = first || sizeAt(ctx) >= textSizes.length - 1 || sizeAt(ctx) <= 0;
+  return [
+  yesOrNo ? { label: "Yes", match: yes, go: (now) => toName(now) } : { label: "That’s good", match: good, go: (now) => toName(now) },
+  { label: first ? "Make it bigger" : "Bigger", match: yesOrNo ? biggerOrNo : bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => (sizeAt(now) + 1 >= textSizes.length - 1 ? largest(now) : sizeStep(now, 1)) },
   { label: "Smaller", match: smaller, hidden: first || sizeAt(ctx) <= 0, go: (now) => sizeStep(now, -1) },
   ...(!first && sizeAt(ctx) >= textSizes.length - 1 ? [{ label: "Still hard to read", match: /still|hard to read|can'?t read|no\b/u, go: (now: Ctx): Step => toName(now, "That’s all right. I can always read things out loud for you.") }] : []),
-];
+  ];
+};
 
 export const paceStep = (ctx: Ctx, by: number, here: NodeId): Step => {
   const pace = paces[choiceAfter(paces.indexOf(ctx.pace), by, paces.length)] ?? "Normal";
@@ -308,7 +318,7 @@ export const nodes: Record<NodeId, Node> = {
     show: (ctx) => (ctx.volume === ctx.start.volume ? "Can you hear me all right?" : hearQuestion(ctx)),
     options: (ctx) => {
       const back = (now: Ctx, say?: string): Step => ({ to: now.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined }, say: [say ?? "Good.", now.resumeSay].filter(Boolean).join(" ") });
-      return hearOptions(ctx, ctx.volume === ctx.start.volume, back, "hearLater");
+      return hearOptions(ctx, true, back, "hearLater");
     },
     skip: (ctx) => ({ to: ctx.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined }, say: ctx.resumeSay }),
   },

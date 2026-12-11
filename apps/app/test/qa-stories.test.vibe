@@ -996,6 +996,8 @@ describe("Grace story-driven QA coverage", () => {
       ]))
       const recordings = try Effect.orDie(Effect.try(() => ["Hello.", "This is as loud as I can go.", "My words will always be on the screen too.", "I’m already as loud as I can go.", "Any time, just tell me to speak louder or slower, or to make the writing bigger.", "Ask me “What’s on my calendar today?”", "Your Wi‑Fi networks are on the screen.", "Nice to meet you, Margaret."].map((sentence) => clipOf(sentence) !== undefined)))
       const biggest = try Effect.orDie(Effect.try(() => ([[nodes.reading, "reading", 115], [nodes.readingAgain, "readingAgain", 130]] as const).map(([node, id, scale]) => decide(node, id, { ...ctx, scale }, "bigger", false, true)?.step)))
+      const backAgain = try Effect.orDie(Effect.try(() => ([[nodes.reading, { ...ctx, scale: 115 }], [nodes.hear, { ...ctx, volume: 80 }]] as const).map(([node, now]) => (node.options?.(now) ?? []).filter((option) => !option.hidden).map((option) => option.label))))
+      const saidNo = try Effect.orDie(Effect.try(() => ([[nodes.reading, "reading"], [nodes.hear, "hear"]] as const).map(([node, id]) => decide(node, id, ctx, "No", false, true)?.step).map((step) => step === "back" ? undefined : step?.patch)))
       const breaths = try Effect.orDie(Effect.try(() => [
         Setup.gapBetweenRecordingsMs(paddingOf("clips/hello.ogg").tailMs, paddingOf("clips/i-m-grace.ogg").leadMs),
         Setup.gapBetweenRecordingsMs(400, 300),
@@ -1062,6 +1064,8 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(resend?.step, { to: "code", patch: { code: "", codeResent: true }, say: "I’ve sent it again. It can take a minute.", brief: true, act: { kind: "sendCode", phone: "5551234567" } })
         assert.deepEqual(again?.step, { to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true })
         assert.deepEqual(wrong, { to: "wifiWrong" })
+        assert.deepEqual(backAgain, [["That’s good", "Bigger", "Smaller"], ["That’s good", "Louder", "Softer"]])
+        assert.deepEqual(saidNo, [{ scale: 115 }, { volume: 80 }])
         assert.deepEqual(loudest, [{ to: "reading", say: "This is as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }, { to: "reading", say: "I’m already as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }])
         assert.deepEqual(skipped.slice(0, 3), [{ to: "reading", patch: { heard: true } }, { to: "reading", patch: { heard: true } }, { to: "reading" }])
         assert.equal(skipped[3]?.say, "Any time, just tell me to speak louder or slower, or to make the writing bigger.")

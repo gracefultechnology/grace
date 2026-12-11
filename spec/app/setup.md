@@ -234,6 +234,10 @@ their own control. Meet Grace greets her and asks whether she can hear Grace: Lo
 comfortable asks whether the writing is easy to read: Bigger and Smaller
 change the text size, which the shell sends as a preview and saves only
 once the preferences store acknowledges it, and Yes answers the step.
+While either question offers Yes, saying no means Louder or Bigger. Coming
+Back to either first question after a change keeps the change, so it
+offers That's good, the two changes, and Still hard at the end of the
+range, as the follow-up does.
 Working together asks her to say "Hey Grace", and is answered when she has
 been heard saying anything; a tap does not answer it. First try asks her to ask "What's on my calendar today?" and is
 answered by asking it, while Grace can think; the question is then Grace's
