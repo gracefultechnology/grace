@@ -3115,7 +3115,9 @@
       "durationMs": 3527,
       "heard": "I can't send texts yet, so let's make your account later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 112
     },
     "i-couldn-t-reach-that-network": {
       "id": "i-couldn-t-reach-that-network",
@@ -4530,7 +4532,9 @@
       "durationMs": 1047,
       "heard": "That worked!",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 184,
+      "tailMs": 118
     },
     "the-code-has-6-numbers": {
       "id": "the-code-has-6-numbers",
@@ -5373,7 +5377,9 @@
       "durationMs": 2567,
       "heard": "Your email and calendar are connected.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 144,
+      "tailMs": 154
     },
     "your-email-and-calendar-are-here": {
       "id": "your-email-and-calendar-are-here",
