@@ -8,6 +8,7 @@
 //   cloud entry worker.vibe, migrate.vibe, enclaveMigrate.vibe  the Worker and migrations that wrangler.jsonc, the migrate script and bundle:enclave name as dist/src/*.js
 //   apps @capacitor/android                 the Android host module scripts/android.ts resolves
 //   apps openssl                            the system binary test/tls.ts runs for a local TLS certificate
+//   apps ffmpeg, ffprobe                    system media binaries scripts/onboarding-voice.ts runs to encode and time the offline voice
 //   cli ffmpeg, ffprobe                     system media binaries packages/cli/src/lib/video-media.ts invokes for H.264 showcase recordings
 import vibelang from "vibelang/knip"
 
@@ -113,7 +114,9 @@ export default {
         "@capacitor/android"
       ],
       "ignoreBinaries": [
-        "openssl"
+        "openssl",
+        "ffmpeg",
+        "ffprobe"
       ]
     },
     "apps/benchmark": {
