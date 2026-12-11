@@ -152,7 +152,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const listeningWords = last.id === "together" || last.id === "firstTry" ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
   const hearing = ctx.voice && status === "listening";
   const sample = last.id === "reading" || last.id === "readingAgain";
-  const zoom = ctx.scale / 100;
   const secret = last.id === "password";
   const typing = boxed(node);
   const numbers = node.mode === "digits";
@@ -204,18 +203,18 @@ function SetupScreen({ setup }: { setup: Setup }) {
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           {introducing && <GraceOrb glow="welcome" size={132} animated />}
           <div style={{ minHeight: found.length === 0 ? 302 : undefined }} className="flex w-full flex-col items-center gap-6">
-          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
+          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} className={cn("m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
             {talkingView && line !== undefined ? line : node.show(ctx)}
           </h1>
           {sample && !showKeyboard && (last.id === "readingAgain" || !talkingView || line === node.show(ctx)) && (
             <div aria-label="Sample writing" className="w-full max-w-[600px] divide-y divide-border rounded-window bg-card px-8 text-left text-foreground shadow-sm motion-safe:[animation:grace-line_450ms_ease-out]">
               <div className="py-5">
-                <p style={{ fontSize: 22 * zoom }} className="m-0 leading-snug font-semibold">Lunch with Sarah</p>
-                <p style={{ fontSize: 20 * zoom }} className="m-0 leading-snug text-muted-foreground">Today at 12:30, Rosie’s Café</p>
+                <p className="m-0 text-body-lg leading-snug font-semibold">Lunch with Sarah</p>
+                <p className="m-0 text-body leading-snug text-muted-foreground">Today at 12:30, Rosie’s Café</p>
               </div>
               <div className="py-5">
-                <p style={{ fontSize: 22 * zoom }} className="m-0 leading-snug font-semibold">Tom</p>
-                <p style={{ fontSize: 20 * zoom }} className="m-0 leading-snug text-muted-foreground">Looking forward to Sunday. I’ll bring the photos!</p>
+                <p className="m-0 text-body-lg leading-snug font-semibold">Tom</p>
+                <p className="m-0 text-body leading-snug text-muted-foreground">Looking forward to Sunday. I’ll bring the photos!</p>
               </div>
             </div>
           )}
@@ -233,8 +232,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 autoComplete="off"
                 placeholder={node.label?.(ctx) ?? "Type your answer"}
                 aria-label={node.label?.(ctx) ?? "Your answer"}
-                style={{ fontSize: 28 * zoom, height: 68 * zoom }}
-                className="flex-1 px-7 font-semibold tracking-wide"
+                className="h-[2.4em] flex-1 px-7 text-title font-semibold tracking-wide"
               />
               <Button
                 type="submit"
@@ -243,20 +241,19 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 disabled={!typed.trim()}
                 onPointerDown={(event) => event.preventDefault()}
                 onMouseDown={(event) => event.preventDefault()}
-                style={{ fontSize: 24 * zoom, height: 68 * zoom }}
-                className="px-10"
+                className="h-[2.8em] px-10 text-lead"
               >
                 Done
               </Button>
             </form>
           )}
           {secret && ctx.spoken > 0 && (
-            <div style={{ fontSize: 40 * zoom }} aria-label={`${String(ctx.spoken)} characters`} className="max-w-[860px] rounded-window bg-card px-10 py-5 leading-tight font-semibold tracking-[0.3em] text-foreground shadow-sm">
+            <div aria-label={`${String(ctx.spoken)} characters`} className="max-w-[860px] rounded-window bg-card text-display px-10 py-5 leading-tight font-semibold tracking-[0.3em] text-foreground shadow-sm">
               {"•".repeat(ctx.spoken)}
             </div>
           )}
           {value !== undefined && (
-            <div style={{ fontSize: 40 * zoom }} className="max-w-[860px] rounded-window bg-card px-10 py-5 leading-tight font-semibold tracking-wide text-balance text-foreground shadow-sm" aria-live="polite">
+            <div className="max-w-[860px] rounded-window bg-card text-display px-10 py-5 leading-tight font-semibold tracking-wide text-balance text-foreground shadow-sm" aria-live="polite">
               {value}
             </div>
           )}
@@ -285,7 +282,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
           {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && (
             <div ref={chipsRef} className={cn("motion-safe:[animation:grace-line_450ms_ease-out]", found.length > 0 && "mt-4")}>
               {ctx.voice && listeningWords && (
-                <div role="status" style={{ fontSize: 22 * zoom, visibility: hearing ? "visible" : "hidden" }} className="mb-3 flex items-center justify-center gap-2.5 font-medium text-primary">
+                <div role="status" style={{ visibility: hearing ? "visible" : "hidden" }} className="mb-3 flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary">
                   <VoiceBars active={hearing} />
                   {listeningWords}
                 </div>
@@ -315,7 +312,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
           )}
         </div>
         {!showKeyboard && <div className="mt-4 flex w-full max-w-[920px] flex-none flex-col items-center gap-3">
-          <span style={{ minHeight: 32 * zoom }} />
+          <span className="flex min-h-[1.6em] items-center justify-center gap-3 text-center text-body font-semibold text-foreground" aria-live="polite" />
         </div>}
       </div>
     </div>
