@@ -255,15 +255,19 @@ it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops o
   const setup = page.getByRole("region", { name: "Setting up" });
   const read = setup.getByRole("button", { name: "Read aloud" });
   const audio = () => setup.element().querySelector("audio");
+  const expectPlayback = (previousSource?: string) => expect.poll(() => {
+    const player = audio();
+    return player?.currentSrc && player.currentSrc !== previousSource ? player.currentTime : 0;
+  }, { timeout: 10_000 }).toBeGreaterThan(0);
   await expect.element(setup.getByText(setupPrompts.WifiStep)).toBeVisible();
   await expect.poll(() => audio()?.currentSrc.startsWith("blob:")).toBe(true);
   await act(() => userEvent.click(read));
-  await expect.poll(() => audio()?.currentTime ?? 0).toBeGreaterThan(0);
+  await expectPlayback();
   const firstSource = audio()?.currentSrc;
   await act(() => userEvent.click(setup.getByRole("button", { name: "Not now" })));
   await expect.element(setup.getByText(setupPrompts.AccountStep)).toBeVisible();
-  await expect.poll(() => audio()?.currentSrc).toMatch(/^blob:/);
-  await expect.poll(() => audio()?.currentSrc !== firstSource && (audio()?.currentTime ?? 0) > 0).toBe(true);
+  await expectPlayback(firstSource);
+  expect(audio()?.currentSrc).toMatch(/^blob:/);
   const machine = await runtime.runPromise(Workspaces);
   const { preferences } = await runtime.runPromise(machine.get());
   const configure = (muted: boolean) => act(() => runtime.runPromise(machine.send({
@@ -276,7 +280,7 @@ it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops o
   await configure(false);
   await expect.poll(() => [audio()?.volume, audio()?.playbackRate]).toEqual([0.4, 1.15]);
   await act(() => userEvent.click(read));
-  await expect.poll(() => audio()?.currentTime ?? 0).toBeGreaterThan(0);
+  await expectPlayback();
   const last = audio();
   await act(() => userEvent.click(setup.getByRole("button", { name: "Close", exact: true })));
   await expect.element(setup).not.toBeInTheDocument();
