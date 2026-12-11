@@ -638,7 +638,7 @@
         "clips/whenever-you-d-like-to-talk-tap-voice-off-at-the-top.ogg",
         "clips/to-make-the-writing-bigger-go-to-settings.ogg"
       ],
-      "durationMs": 5934
+      "durationMs": 6014
     },
     "lesson.louder-bigger": {
       "group": "beforeWifi",
@@ -4413,10 +4413,10 @@
       "file": "clips/to-make-the-writing-bigger-go-to-settings.ogg",
       "text": "To make the writing bigger, go to Settings.",
       "sha256": "53178d6aee0f389ea528e6ce268b2cedb3e52038b6405dd19ad2fa417ebc6928",
-      "audioSha256": "887dc24679dcf41d6e4f850e14044ba23844d1b1693ce48902c4c92bea7cdbc8",
-      "durationMs": 2727,
-      "heard": "To make the writing bigger, go to Settles.",
-      "match": false,
+      "audioSha256": "f9bfdbd3650130f0be34c32410aa31e115c71126a39759cbb696e4741bf323a2",
+      "durationMs": 2807,
+      "heard": "To make the writing bigger, go to Settings.",
+      "match": true,
       "check": "transcript"
     },
     "try-again": {
