@@ -28,7 +28,10 @@ export const meta: ComponentMeta<HomeCalendarCardProps> = {
     "Empty asks Grace": { ...calendarEmpty, className: "h-[560px] w-[480px]", onClick: openEmptyCalendar, onAskGrace: askGrace },
     "Events open": { ...calendar, className: "h-[560px] w-[480px]", onClick: openCalendar, events: calendar.events.map((e) => ({ ...e, onClick: openEvent })) },
   },
-  states: { Empty: { ...calendarEmpty, className: "h-[560px] w-[480px]" } },
+  states: {
+    Empty: { ...calendarEmpty, className: "h-[560px] w-[480px]" },
+    "Needs sign-in": { ...calendar, className: "h-[560px] w-[480px]", status: "Gmail needs you to sign in", statusTone: "needs" },
+  },
   decorator: (story) => <div className="bg-gradient-frame-soft p-12">{story()}</div>,
   play: {
     "Empty asks Grace": async ({ canvasElement }: { canvasElement: HTMLElement }) => {

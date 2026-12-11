@@ -45,6 +45,7 @@ import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe"
 import { NetworkMark } from "./NoInternet.tsx";
 import { networkReading, networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { showJoinedNetwork, showNetworkList } from "./wifiStore.ts";
+import { useAddEmail, useSettingsNeedsYou } from "./needs.ts";
 import { Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
@@ -422,6 +423,7 @@ function railWifi(connectivity: Connectivity, bars: number | undefined): { icon:
 function RailSection({ onGoHome }: { onGoHome: () => void }) {
   const slice = useWorkspaceSelector(selectRailSlice, sameOptionalSlice);
   const liveCallName = useCarePlatformSelector(selectRailCallLive);
+  const needsYou = useSettingsNeedsYou();
   const now = useMinute();
   const battery = useBattery();
   const bars = useSyncExternalStore(railSignal.subscribe, railSignal.get, railSignal.get);
@@ -464,7 +466,7 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
         callTile={liveCallName && slice.surface !== "VideoCalling" ? (
           <RailCallTile name={liveCallName} onClick={() => void send(visitVideoCalling)} />
         ) : undefined}
-        footer={<RailButton icon={<Gear {...tile} />} label="Settings" selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
+        footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
         ask={slice.privateSurface ? undefined : <AskGraceButton selected={slice.online ? (!slice.websiteKeyboard && slice.graceOpen) : slice.railPopover === "AskPopover"} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
           onClick={(event) => {
             if (!slice.online) {
@@ -595,6 +597,11 @@ const selectResumeSetup = (setup: Setup | undefined) => setup !== undefined && c
 
 const emptyPhotos: MailPhoto[] = [];
 
+// spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
+function withAddEmail<T extends { notConnected?: boolean; disabled?: boolean; onClick?: () => void }>(card: T, add: ReturnType<typeof useAddEmail> | undefined): T {
+  return card.notConnected && add?.canOpen ? { ...card, disabled: false, onClick: add.open } : card;
+}
+
 type HomeSlice = NonNullable<ReturnType<typeof selectHomeSlice>>;
 type MailboxList = Parameters<Parameters<typeof WithMailboxes>[0]["children"]>[0];
 type CalendarList = Parameters<Parameters<typeof WithCalendars>[0]["children"]>[0];
@@ -634,6 +641,7 @@ function HomeScreenConnected({
   covered,
   greetingName,
   visitProps,
+  addEmail,
   internet,
   videoCalling,
   reminders,
@@ -667,6 +675,7 @@ function HomeScreenConnected({
   covered: boolean;
   greetingName?: string;
   visitProps: HomeVisitProps;
+  addEmail: ReturnType<typeof useAddEmail>;
   internet: HomeScreenProps["internet"];
   videoCalling: HomeScreenProps["videoCalling"];
   reminders: HomeScreenProps["reminders"];
@@ -715,12 +724,12 @@ function HomeScreenConnected({
     onAskGrace,
   }), [weekday, day, ours, owner, accounts, calendars, slice.online, nowMs, updated, slice.canCalendar, calendarActions, cards, readable, runtime, visitProps.calendar, onAskGrace]);
 
-  const emailProps = useMemo<HomeScreenProps["email"]>(() => ({
+  const emailProps = useMemo<HomeScreenProps["email"]>(() => withAddEmail({
     ...(ours && accounts
       ? homeMail(accounts, boxes, read, slice.online, nowMs, updated)
       : owner === "Hosted" ? managedHomeMail(cards, readable?.mail) : { messages: [] }),
     ...visitProps.email,
-  }), [ours, accounts, boxes, read, slice.online, nowMs, updated, owner, cards, readable, visitProps.email]);
+  }, ours ? addEmail : undefined), [ours, accounts, boxes, read, slice.online, nowMs, updated, owner, cards, readable, visitProps.email, addEmail]);
 
   return (
     <HomeScreen className="inset-0"
@@ -745,13 +754,14 @@ function HomeScreenConnected({
   );
 }
 
-// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Photos says No photos yet, and how photos arrive, while it holds none"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, Last updated only while it can’t update, or how many are new"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/setup.md, "Story: Set up my tablet"
+// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Photos says No photos yet, and how photos arrive, while it holds none"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/setup.md, "Story: Set up my tablet"
 function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
   const { current, send, help } = useWorkspaceActions();
   const care = useCarePlatform();
   const careActions = useCarePlatformActions();
+  const addEmail = useAddEmail();
   const owner = useSetupSelector(selectOwner);
   const canResumeSetup = useSetupSelector(selectResumeSetup);
   const savedDetailsState = useSavedDetails();
@@ -877,6 +887,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
             covered={covered}
             greetingName={homeGreetingName}
             visitProps={visitProps}
+            addEmail={addEmail}
             internet={internetProps}
             videoCalling={videoCallingProps}
             reminders={remindersProps}

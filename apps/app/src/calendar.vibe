@@ -192,7 +192,7 @@ export service CalendarNews {
   readonly reminderAt: (subject: string) => Reminded | undefined
 }
 
-const noteFor = "2600 millis"
+const noteFor = "10 seconds"
 
 const dateFormats = new Map<string, Intl.DateTimeFormat>()
 const say = (n: number, options: Intl.DateTimeFormatOptions) => {

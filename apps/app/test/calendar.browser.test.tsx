@@ -117,7 +117,7 @@ it('Browse (spec/app/calendars.md, "Story: See every calendar together and know 
   const eyePreview = card.getByRole("button", { name: /Eye check with Dr\. Patel/ });
   const lifecycle = (lifecycle: "SleepDevice" | "WakeDevice") => run(Effect.flatMap(Effect.service(Workspaces), (w) => w.send({ type: "changeLifecycle", lifecycle }, sentBy("Host"))));
 
-  // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
+  // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Nothing planned");
   await expect.element(page.getByText("Ask Grace to add to your calendar.")).toBeVisible();
   await expect.element(eyePreview).not.toBeInTheDocument();
@@ -273,7 +273,8 @@ it('Browse (spec/app/calendars.md, "Story: See every calendar together and know 
   await click("Close Calendar");
   const signInBanner = page.getByRole("status").filter({ hasText: "Gmail needs you to sign in" });
   await expect.element(signInBanner, atCloud).toBeVisible();
-  await expect.element(homeCalendarLauncher()).toHaveAccessibleName(/^Calendar Last updated/);
+  // spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"
+  await expect.element(homeCalendarLauncher()).toHaveAccessibleName(/^Calendar Gmail needs you to sign in/);
   await expect.element(eyePreview).toBeVisible();
   await switchAccountUse(false);
   await expect.element(signInBanner).not.toBeInTheDocument();
@@ -304,7 +305,7 @@ const opensOn = async (title: string, n: number) => {
   await click("Back to Calendar");
 };
 
-it('Ask Grace to add to my calendar from Home (spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned")', async () => {
+it('Ask Grace to add to my calendar from Home (spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned")', async () => {
   const { card, run } = await start({ down: true });
   const offer = card.getByRole("button", { name: "Ask Grace to add to your calendar." });
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Nothing planned");
@@ -695,7 +696,7 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await click("Later");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
   await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
-  // spec/app/calendars.md, "Home’s calendar card says Last updated only while it can’t update, and otherwise what is planned"
+  // spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"
   await tapHomeCalendar();
   vi.setSystemTime(midnight(today) + 10 * hour);
   await click("Close Calendar");

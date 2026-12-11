@@ -73,14 +73,14 @@ type HerAsk = { id: int, kind: AskKind, app: NoticeApp, subject: str }
 type Notice = { id: int, source: Source, offer: Offer, subject: str, told: Told }
 type Notices = {
   shown: List[Notice], waiting: List[Notice], nextId: int,
-  place: Place, expanded: bool, blocked: bool, online: bool, signIn: str,
+  place: Place, expanded: bool, blocked: bool, online: bool, signIn: str, noEmail: bool,
   reminders: List[str], androidNotifications: List[str], spoken: int,
   dueSheet: List[str], speakReminders: bool, inCall: bool,
   managed: bool, carHere: bool, asks: List[HerAsk], app: NoticeApp, susanAlert: SusanAlertLine
 }
 pure val initial: Notices = {
   shown: List(), waiting: List(), nextId: 0,
-  place: Home, expanded: false, blocked: false, online: true, signIn: "",
+  place: Home, expanded: false, blocked: false, online: true, signIn: "", noEmail: false,
   reminders: List(), androidNotifications: List(), spoken: 0,
   dueSheet: List(), speakReminders: true, inCall: false,
   managed: false, carHere: false, asks: List(), app: NoApp, susanAlert: NoSusanAlert
@@ -300,8 +300,9 @@ pure def askShown(w: Waiting): HerAsk = match w {
 }
 pure def canExpand(n: Notices, expanded: bool, by: NoticeActor): bool = by == Host
 pure def expand(n: Notices, expanded: bool, by: NoticeActor): Notices = { ...n, expanded: expanded }
-pure def canObserveAccounts(n: Notices, signIn: str, by: NoticeActor): bool = by == Host
-pure def observeAccounts(n: Notices, signIn: str, by: NoticeActor): Notices = { ...n, signIn: signIn }
+pure def canObserveAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor): bool = by == Host
+pure def observeAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor): Notices = { ...n, signIn: signIn, noEmail: noEmail }
+pure def settingsNeedsYou(n: Notices): bool = n.signIn != "" or n.noEmail
 pure def canObserveSusanAlert(n: Notices, alertLine: SusanAlertLine, by: NoticeActor): bool =
   by == App and alertLine != n.susanAlert
 pure def observeSusanAlert(n: Notices, alertLine: SusanAlertLine, by: NoticeActor): Notices = { ...n, susanAlert: alertLine }
@@ -332,6 +333,7 @@ pure def sometimesAChangeFromSusanWaits(n: Notices): bool =
   isAskWaiting(waitingNotice(n)) and askShown(waitingNotice(n)).kind == FamilyChange
 pure def sometimesAnAskWaitsWhileItsAppIsOpen(n: Notices): bool =
   n.asks.length() > 0 and n.asks.every(a => a.app == n.app) and inFront(n)
+pure def sometimesSettingsNeedsYou(n: Notices): bool = settingsNeedsYou(n)
 pure val signInValues = Set("", "Gmail")
 pure val appValues = Set(NoApp, CallsApp, RemindersApp, DeliveryApp)
 pure val alertLineValues = Set(NoSusanAlert, LeaveNowTellingSusan, UseYourPhoneTellingSusan, SusanHasYourMessage, CouldNotReachSusan, NoInternetCallSusan)

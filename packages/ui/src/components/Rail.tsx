@@ -74,17 +74,19 @@ export type RailButtonProps = ComponentProps<"button"> & {
   label: string;
   /** Raised on the white platter with an indigo label: the current view, or the button whose popover is open. */
   selected?: boolean;
+  /** A red dot at its corner: something here needs her, such as an email to add or sign in to again. Name it in `aria-description`. */
+  dot?: boolean;
 };
 
 /** One of the rail's buttons: an icon over its word. */
-export function RailButton({ icon, label, selected = false, type = "button", className, ...props }: RailButtonProps) {
+export function RailButton({ icon, label, selected = false, dot = false, type = "button", className, ...props }: RailButtonProps) {
   return (
     <button
       type={type}
       aria-current={selected || undefined}
       className={cn(
         focusRing,
-        "flex h-[76px] w-[116px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-body leading-6 font-bold text-chrome transition-colors duration-press ease-css-default [&_svg]:shrink-0",
+        "relative flex h-[76px] w-[116px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-body leading-6 font-bold text-chrome transition-colors duration-press ease-css-default [&_svg]:shrink-0",
         selected ? "bg-card text-primary shadow-raised" : "active:bg-glass/72 active:shadow-tile-pressed",
         className,
       )}
@@ -92,6 +94,7 @@ export function RailButton({ icon, label, selected = false, type = "button", cla
     >
       {icon}
       {label}
+      {dot && <span aria-hidden className="absolute top-2.5 right-[26px] size-3 rounded-full bg-destructive" />}
     </button>
   );
 }

@@ -10,11 +10,11 @@ import type { Surface } from "../gen/app__shell.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
-import { homeSignIn, type MailSource } from "../gen/app__mailboxes.effect.vibe"
+import { homeSignIn, showsConnect, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { homeCalendarSignIn, type CalendarSource } from "../gen/app__calendars.effect.vibe"
 import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe"
 import { Instances } from "./instances.vibe"
-import { surfaceOwner } from "./managedReads.vibe"
+import { managedMailMissing, surfaceOwner } from "./managedReads.vibe"
 import { graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
@@ -274,13 +274,14 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       const mailId = homeSignIn(registry, [...currentMail])
       const id = mailId === 0 ? homeCalendarSignIn(registry, [...currentCalendars]) : mailId
       const named = registry.accounts.find((a) => a.id === id)
-      return named === undefined ? "" : named.name || named.address
+      return { signIn: named === undefined ? "" : named.name || named.address, noEmail: showsConnect(registry) }
     })
   }
   const owners = Stream.changes(Stream.map(setups.changes, (s) => surfaceOwner(s, webView.window.location.hash)))
   const tablet = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(causesOf(registry)))
-  const causes = Stream.changes(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : Stream.make("")))
-  try fork.scoped Stream.runForEach(causes, (signIn) => Effect.orDie(notices.send({ type: "observeAccounts", signIn }, sentBy("Host"))))
+  const hosted = Stream.map(setups.changes, (s) => ({ signIn: "", noEmail: managedMailMissing(s) }))
+  const causes = Stream.changesWith(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : owner === "Hosted" ? hosted : Stream.make({ signIn: "", noEmail: false })), (a, b) => a.signIn === b.signIn && a.noEmail === b.noEmail)
+  try fork.scoped Stream.runForEach(causes, ({ signIn, noEmail }) => Effect.orDie(notices.send({ type: "observeAccounts", signIn, noEmail }, sentBy("Host"))))
   const workspaceView = Stream.changesWith(
     Stream.map(workspace.changes, ({ device, assistant, commitment }) => ({
       surface: device.surface,

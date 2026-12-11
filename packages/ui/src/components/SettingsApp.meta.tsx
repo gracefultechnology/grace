@@ -80,6 +80,7 @@ export const meta: ComponentMeta<SettingsAppProps> = {
     "Email & calendar": { page: "email-calendar", children: <EmailAccountList onAdd={fn()}>{twoAccounts}</EmailAccountList> },
     "No email yet": {
       page: "email-calendar",
+      needsYou: ["email-calendar"],
       children: (
         <EmailAccountList empty>
           <ProviderGrid onChoose={fn()} onAskGrace={fn()} />

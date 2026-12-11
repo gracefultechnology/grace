@@ -202,7 +202,11 @@ internet opens to Camilla's no-internet note with Connect or Get help, and
 never discards what it holds. Wi-Fi and Volume popovers close on a second
 tap, outside tap or Close. Settings lists its pages in one order, People who
 help and What Grace remembers just before About this tablet, which is last;
-the No internet help page is reached from Wi-Fi, not listed.
+the No internet help page is reached from Wi-Fi, not listed. Whenever there is
+no email or an account needs her to sign in again
+([Notices](./notices.md) `settingsNeedsYou`), a red dot sits on the rail's
+Settings button and on Settings' Email & calendar row: the need's home,
+which stays after its notice leaves, until she adds an email or signs in.
 
 ```quint
 pure val settingsRows: List[SettingsPage] = List(TextSizeSettings, BrightnessSettings, VoiceSettings, NetworkSettings,

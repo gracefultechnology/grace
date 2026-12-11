@@ -23,6 +23,7 @@ import {
   canReadFacts,
   machine as prepMachine,
 } from "../gen/app__prep.effect.vibe"
+import { personOnlyPress } from "./billPage.ts"
 import {
   validBooking,
   validKey,
@@ -174,6 +175,9 @@ export service Walkthrough {
   adoptPrepFormChoice(proposal: ValidatedTerms, evidence: string): boolean!!
   bookedAppointment(): (EntrySeed | undefined)!!
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
+  pageObservation(): (LinkObservation | undefined)!!
+  billTask(): boolean!!
+  fillAnswer(): FillBy!!
   notedDetails(): readonly NotedPageDetail[]!!
 }
 
@@ -1123,6 +1127,8 @@ effect function refuseStep(
   return { kind: "Refused", reason }
 }
 
+const billUnderWay = (prep: { readonly phase: string; readonly key: { readonly kind: string } }) => prep.phase !== "NoTask" && prep.key.kind === "BillPay"
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -1184,6 +1190,10 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
     })
     return missing
+  }
+  // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+  if ((request.operation === "click" || request.operation === "follow") && billUnderWay(try deps.prep.get()) && raw !== undefined && (try Effect.orDie(Effect.try(() => personOnlyPress(raw, resolvedId))))) {
+    return try refuseStep(deps, baseTrace, startedAt, "Only the person taps this button on their bill's page.")
   }
   if (!targetInfo.inReach || consequence === "PersonOnly") {
     deps.workspace.send({
@@ -1871,6 +1881,9 @@ export const walkthrough = Layer.provide(
       },
       bookedAppointment: () => Ref.get(deps.bookedAppointment),
       trajectory: () => Ref.get(deps.trace),
+      pageObservation: () => Ref.get(deps.lastObservation),
+      billTask: () => Effect.map(deps.prep.get(), billUnderWay),
+      fillAnswer: () => Effect.map(deps.prep.get(), (prep) => prep.fillBy),
       notedDetails: () => Ref.get(deps.notedDetails),
     }
   }),

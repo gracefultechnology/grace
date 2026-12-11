@@ -175,8 +175,9 @@ it is missing, where it is missing it.
   network is chosen yet. Grace needs the internet to talk, so she is never the first stop; it closes her window.
 - **Two causes.** No Wi‑Fi: the struck-through mark and Connect. On Wi‑Fi with no internet through it: the full mark with
   a red exclamation point and Get help, which opens what to try under Settings › Wi‑Fi. Connect would be wrong there.
-- **Told once.** The notice appears 2 seconds after the drop, on any screen, so a short drop is never told. Email,
-  Internet and Settings › Wi‑Fi say it themselves, so there it leaves after 8 seconds.
+- **Told once.** The notice appears 2 seconds after the drop, so a short drop is never told, and leaves after 10
+  seconds ([Notices](#notices)). Email, Internet, Settings › Wi‑Fi and Grace's open window say it themselves, so there
+  is no notice.
 - **Grace's chat is quiet.** It says nothing on an idle drop or when opened offline. When something is blocked (she
   sends, taps Mic, or a drop cuts off an answer), one grey `bubble-system` message says why, with the step in it; it
   goes when the internet is back.
@@ -192,11 +193,46 @@ it is missing, where it is missing it.
 
 ## Notices
 
-`Notice` is the one short message: a white card centered 24px above the screen's bottom edge, over everything, on every
-screen. Nothing under it moves. A 56px icon tile, a bold title, at most one line, at most two 56px buttons (the first
-indigo, Undo tinted) and always a 56px ✕. Tapping any button puts it away. What just happened leaves after 8 seconds,
-10 with Undo; what needs her (a reminder, no internet, sign in again) stays until she acts, closes it or it ends. One at
-a time: what just happened, then what needs her. A dark or grey `Banner` is only inside an app's window.
+`Notice` is the one short message: a white card centered 24px above the screen's bottom edge, beside the rail, over
+everything, on every screen. It never moves from there. A 56px icon tile, a bold title, at most one line, at most one
+indigo 56px button (or Undo, tinted) and a 56px ✕. Tapping any button puts it away. A dark or grey `Banner` is only inside
+an app's window.
+
+**A notice announces; a need keeps a home.** Every need has a place on screen that shows it until it is resolved, so
+closing a notice never loses anything. Homes: the rail's Wi‑Fi mark, the grey Ask Grace orb, a Home card's status line
+(red for what needs her: "Gmail needs you to sign in"), an empty card ("No email added yet", a tap opens what fixes it)
+and a red dot on Settings in the rail and on its row inside Settings.
+
+- **Say it once, where she's looking.** A notice is only for what the screen she is on does not already show: the Wi‑Fi
+  page's top card, a form's error and Grace's chat each say it themselves, so there is no notice. If she has left that
+  screen by the time it happens, the notice is how it reaches her.
+- **Only news or a need.** News is what just happened (Saved, Moved to Trash, Back online). A need is what only she can do
+  (a reminder, Connect, Sign in, Add email). A state that has not changed and needs nothing is never a notice; its home
+  shows it.
+- **It leaves by itself.** Every notice leaves after 10 seconds, or sooner with ✕. A reminder is the one exception: it
+  stays until she taps See details or ✕, because a missed appointment is the costly failure.
+- **No Later.** ✕ always means close. A need still open is announced again once a day, on her first visit to Home, and
+  set-up (Add your email) only for its first 3 days. A reminder comes again at the appointment's next Remind me time,
+  never on a snooze. A need that changes is a new notice at once (Connect becoming Get help).
+- **One step.** The button says the action ("Connect", "Sign in", "Add email") and opens where she fixes it, never Grace.
+- **Room, not cover.** While a notice is up, a scrolling screen gives it room at its end, so nothing is out of reach and
+  nothing jumps.
+
+**Priority.** One notice at a time:
+
+1. her own action (Saved, Moved to Trash), because Undo only helps at once;
+2. a time-bound need (a reminder), worthless once late;
+3. a blocker (no internet, signed out);
+4. set-up (Add your email);
+5. background news (Back online), shown only if nothing else is, and dropped rather than shown late.
+
+A higher one takes the screen at once; a need it displaces waits its turn. The cause hides its effects: offline, no
+sign-in notice, since she could not sign in anyway. Notices of one kind merge ("2 appointments coming up", "Gmail and
+Outlook need you to sign in"). A notice stays a few seconds before one of the same or lower rank replaces it. When its
+reason ends (back online, an email added, an appointment begun), it goes at once.
+
+**Asleep.** A reminder wakes the screen with a chime. A blocker or set-up waits until she wakes the tablet, and news
+from while it slept is dropped.
 
 ## Rail notes
 

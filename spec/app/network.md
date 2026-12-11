@@ -121,7 +121,9 @@ pure def alwaysReadinessBelongsToPrivateEntry(n: NetworkJoin): bool =
 
 ### Only the current OS result can complete or challenge the join
 
-No timer or nonempty password establishes a connection. The outcomes are
+No timer or nonempty password establishes a connection. The page's top card
+says how the join went, so a failed join raises no notice
+([Notices](./notices.md)). The outcomes are
 those of Grace's join call: connected (joined), wrong password (rejected),
 not connected (unavailable) and a sign-in page (portal). Only a password
 network can reject its password, and rejected credentials return to

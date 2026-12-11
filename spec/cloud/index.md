@@ -23,6 +23,14 @@ auth callbacks, approval pages, file import links, speech WebSocket upgrades,
 auth providers and sessions, user profile, mobile config, billing limits,
 subscription plans, session file scopes, device reminders and attachments,
 Google mail and calendar reads, and provider-neutral mail and calendar reads.
+The configured web origin may preflight declared browser API routes. A
+preflight neither dispatches to a provider nor advances any gateway counter.
+Early gateway refusals on those methods and paths retain their status and body
+and are readable by the configured browser origin. This lets a signed-out
+browser read the refresh refusal and present sign-in. Foreign origins and
+webhook routes receive no browser CORS grant from the gateway.
+The Google sign-in callback goes to the identity service for state and code
+verification.
 
 ```quint
 type CloudActor = SignedInBrowser | StripeWebhookSender | PublicCaller
@@ -434,6 +442,7 @@ pure val filesScopeRoute: Endpoint = { method: Get, path: "/api/product/files/sc
 pure val authProvidersRoute: Endpoint = { method: Get, path: "/api/auth/providers", does: "", as: "", machine: reflected }
 pure val authSessionRoute: Endpoint = { method: Get, path: "/api/auth/session", does: "", as: "", machine: reflected }
 pure val authGoogleStartRoute: Endpoint = { method: Get, path: "/api/auth/google/start", does: "", as: "", machine: reflected }
+pure val authGoogleCallbackRoute: Endpoint = { method: Get, path: "/api/auth/google/callback", does: "", as: "", machine: reflected }
 pure val userProfileRoute: Endpoint = { method: Get, path: "/api/v1/user", does: "", as: "", machine: reflected }
 pure val mobileConfigRoute: Endpoint = { method: Get, path: "/api/v1/app-auth/mobile/config", does: "", as: "", machine: reflected }
 pure val speechWsRoute: Endpoint = { method: Get, path: "/api/v1/voice/speech/ws", does: "", as: "", machine: reflected }

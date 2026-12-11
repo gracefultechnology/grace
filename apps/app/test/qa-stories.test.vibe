@@ -1075,7 +1075,7 @@ describe("Grace story-driven QA coverage", () => {
       const view = try PasswordViews.Machine
       const pw = try Passwords
       try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
-      try Stream.runHead(Stream.filter(view.changes, (state) => state.backupReady))
+      if (!(try view.get()).backupReady) try Stream.runHead(Stream.filter(view.changes, (s) => s.backupReady))
       try pw.act({ kind: "Backup" })
       try Effect.try(() => {
         assert.equal(missingOrg.kind, "unavailable")
