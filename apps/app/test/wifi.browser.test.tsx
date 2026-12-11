@@ -1,15 +1,15 @@
 // spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
 import type { JoinableWiFiSecurity, WiFiNetwork, WiFiPlugin } from "@elizaos/os-bridges";
-import { Deferred, Effect, ManagedRuntime } from "effect";
+import { Deferred, Effect, ManagedRuntime, Schema } from "effect";
 import { SettingsApp } from "@repo/ui";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { Machine } from "../gen/app__network.effect.vibe";
+import { Machine, Schemas } from "../gen/app__network.effect.vibe";
 import { WifiNetworks } from "../src/Wifi.tsx";
 import type { GraceWifi } from "../src/preferencesPlugin.ts";
-import { wifiPage } from "../src/wifi.vibe";
+import { WifiPage, wifiPage } from "../src/wifi.vibe";
 import "../src/main.css";
 import { actOnScreen } from "./screen.tsx";
 
@@ -223,7 +223,8 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
     expect(tablet.joins).toHaveLength(4);
 
     tablet.delayed = true;
-    await act(() => userEvent.type(page.getByLabelText("Password"), "garden2024{Enter}"));
+    const typedInSetUp = Schema.decodeUnknownSync(Schemas.SecretWifiPassword)("garden2024");
+    await act(() => runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (wifi) => wifi.join(typedInSetUp))));
     await expect.element(button("Try again")).toBeVisible();
     await seeUnvalidatedJoin("NETGEAR-4F2");
     tablet.validated = true;

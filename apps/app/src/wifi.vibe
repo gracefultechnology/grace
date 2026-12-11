@@ -212,6 +212,8 @@ const host = (wifi: WiFiPlugin, device: GraceWifi) => Layer.effect(WifiPage, eff
       try attempt(networks.send({ type: "choose", network: offer.network }, sentBy("Person")) catch () => undefined, undefined, false)
     },
     effect join(password: SecretWifiPassword) {
+      const n = try networks.get()
+      if (n.phase === "PrivateEntry" && !n.entryReady) networks.send({ type: "reportEntry", version: n.version, ready: true }, sentBy("Person")) catch () => undefined
       try attempt(networks.send({ type: "join" }, sentBy("Person")) catch () => undefined, password, false)
     },
     effect joinSpoken() {

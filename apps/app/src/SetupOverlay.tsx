@@ -11,7 +11,7 @@ import { googleOpensDirectly } from "./setupLines.ts";
 import { boxed, canGoBack, chipsOf, ctxOf, keepsPassword, lastOf, nodeNow, nodes, progressAt, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
-import { wifiPageStoreFor } from "./wifiPageStore.ts";
+import { WifiPage } from "./wifi.vibe";
 import { barWeights, voiceLevel } from "./voiceLevel.ts";
 import { deviceWifiStore } from "./wifiStore.ts";
 
@@ -171,9 +171,9 @@ function SetupScreen({ setup }: { setup: Setup }) {
     const words = typed.trim();
     if (!words || reply) return;
     if (secret) {
-      const page = device ? wifiPageStoreFor(device).getPage() : undefined;
-      if (!page || !device) return;
-      void device.runPromise(page.join(Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(typed))).then(() => speech((s) => s.joinedTyped()));
+      if (!device) return;
+      const password = Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(typed);
+      void device.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.join(password))).then(() => speech((s) => s.joinedTyped()));
       return;
     }
     speech((s) => s.submit(words));
@@ -200,9 +200,10 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </button>
           </div>
         </div>
-        <div style={{ paddingTop: zoom > 1.2 ? (found.length > 0 || sample ? 0 : 40) : zoom > 1.1 ? (found.length > 0 || sample ? 0 : 84) : 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
+        <div style={{ paddingTop: 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           {introducing && <GraceOrb glow="welcome" size={132} animated />}
+          <div style={{ minHeight: found.length === 0 ? 302 : undefined }} className="flex w-full flex-col items-center gap-6">
           <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
             {talkingView && line !== undefined ? line : node.show(ctx)}
           </h1>
@@ -232,7 +233,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 autoComplete="off"
                 placeholder={node.label?.(ctx) ?? "Type your answer"}
                 aria-label={node.label?.(ctx) ?? "Your answer"}
-                style={{ fontSize: 34 * zoom, height: 76 * zoom }}
+                style={{ fontSize: 28 * zoom, height: 68 * zoom }}
                 className="flex-1 px-7 font-semibold tracking-wide"
               />
               <Button
@@ -242,7 +243,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 disabled={!typed.trim()}
                 onPointerDown={(event) => event.preventDefault()}
                 onMouseDown={(event) => event.preventDefault()}
-                style={{ fontSize: 26 * zoom, height: 76 * zoom }}
+                style={{ fontSize: 24 * zoom, height: 68 * zoom }}
                 className="px-10"
               >
                 Done
@@ -269,6 +270,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
               )}
             </div>
           )}
+          </div>
           {found.length > 0 && !reply?.held && (status !== "talking" || reply) && (
             <div className={cn("flex min-h-0 w-full max-w-[868px] shrink flex-col items-center gap-3 transition-opacity duration-300 ease-out motion-safe:[animation:grace-line_450ms_ease-out]", reply && "pointer-events-none opacity-0")}>
               <NetworkList>

@@ -316,8 +316,21 @@ answers were once they have faded, so the answers sit one gap under the
 question and the bubble takes no room of its own; it rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
 moved on at 1.7 s (1 s and 1.35 s with no chip). Moving with no answer to
 show (Back, a typed box) waits 250 ms. Twenty seconds of quiet brings a
-shorter question, twice at most. A waiting screen (turning Wi‑Fi on,
-looking for networks) moves on by itself 1.8 s after her line.
+shorter question, twice at most: first "Take your time." and the short
+question, then what else she can do ("You can also type it." in a box,
+"You can also tap an answer." where there are answers) and the short
+question again. A waiting screen (turning Wi‑Fi on, looking for networks)
+moves on by itself 1.8 s after her line; it never asks again or answers
+"Sorry, I didn't catch that".
+
+Asking her to say that again, slow down, speed up or help repeats only
+the short question after her reply, never her lead-in; saying it again
+is never taken as an answer such as Try again. Asking for quiet on the
+volume step goes on to the writing with her words on the screen. A
+name step does not take "no", "um", "I don't know" or "hey Grace" as a
+name. After the writing step she says only what she just changed about
+the writing; a Yes to the first question changes nothing, so she says
+nothing about it.
 
 The top right says only Voice on or Voice off. Voice off is a text
 conversation: Grace neither speaks nor listens, each sentence stays up for

@@ -100,7 +100,9 @@ Wi-Fi step by any route, Back included. Either way it goes
 nowhere else: never into this model, the interface's code, a log, storage or
 what Grace the assistant can read or say. The only report here is whether
 the field holds anything. Join and the keyboard submit use
-the same guarded action; an empty field cannot start it. Show or Hide changes
+the same guarded action; an empty field cannot start it. A box that
+submits a password it has not reported, as set-up's does, reports it
+held something first. Show or Hide changes
 the person's field only. Grace may explain the controls; she never sees what
 was typed.
 
