@@ -1551,6 +1551,45 @@
       ],
       "durationMs": 3454
     },
+    "code.reply.noTexts": {
+      "group": "account",
+      "kind": "spec",
+      "text": "I can’t send texts yet, so let’s make your account later.",
+      "sha256": "0ecf8f320ef77afe57fd33e2d422790913aea7355d2920bff9ccee21c8166d30",
+      "clips": [
+        "i-can-t-send-texts-yet-so-let-s-make-your-account-later"
+      ],
+      "files": [
+        "clips/i-can-t-send-texts-yet-so-let-s-make-your-account-later.ogg"
+      ],
+      "durationMs": 3527
+    },
+    "setup.reply.worked": {
+      "group": "account",
+      "kind": "spec",
+      "text": "That worked.",
+      "sha256": "7c2cbb8bc3779fbf8f7aeb12938c5e29ee09887a1b6653a9e217240b34825828",
+      "clips": [
+        "that-worked"
+      ],
+      "files": [
+        "clips/that-worked.ogg"
+      ],
+      "durationMs": 1047
+    },
+    "email.reply.connected": {
+      "group": "account",
+      "kind": "spec",
+      "text": "Your email and calendar are connected.",
+      "sha256": "e2883107ff87fd24e66a043d64d25d7c0bb2ee3f3e452aadecace501ec83a406",
+      "clips": [
+        "your-email-and-calendar-are-connected"
+      ],
+      "files": [
+        "clips/your-email-and-calendar-are-connected.ogg"
+      ],
+      "durationMs": 2567
+    },
     "plan.say": {
       "group": "account",
       "kind": "literal",
@@ -2985,6 +3024,17 @@
       "match": true,
       "check": "transcript"
     },
+    "i-can-t-send-texts-yet-so-let-s-make-your-account-later": {
+      "id": "i-can-t-send-texts-yet-so-let-s-make-your-account-later",
+      "file": "clips/i-can-t-send-texts-yet-so-let-s-make-your-account-later.ogg",
+      "text": "I can’t send texts yet, so let’s make your account later.",
+      "sha256": "0ecf8f320ef77afe57fd33e2d422790913aea7355d2920bff9ccee21c8166d30",
+      "audioSha256": "3c5549e20561e1efbeb8e9bcb79d36cb3b279e3fa2e1337e58177a209afdc8ad",
+      "durationMs": 3527,
+      "heard": "I can't send texts yet, so let's make your account later.",
+      "match": true,
+      "check": "transcript"
+    },
     "i-couldn-t-reach-that-network": {
       "id": "i-couldn-t-reach-that-network",
       "file": "clips/i-couldn-t-reach-that-network.ogg",
@@ -4173,6 +4223,17 @@
       "match": true,
       "check": "transcript"
     },
+    "that-worked": {
+      "id": "that-worked",
+      "file": "clips/that-worked.ogg",
+      "text": "That worked.",
+      "sha256": "7c2cbb8bc3779fbf8f7aeb12938c5e29ee09887a1b6653a9e217240b34825828",
+      "audioSha256": "f18b8c90927674fb08d78a3ff6608fd4cd2f62755d19ede74229db82c314bf78",
+      "durationMs": 1047,
+      "heard": "That worked!",
+      "match": true,
+      "check": "transcript"
+    },
     "the-code-has-6-numbers": {
       "id": "the-code-has-6-numbers",
       "file": "clips/the-code-has-6-numbers.ogg",
@@ -4874,6 +4935,17 @@
       "audioSha256": "ecb0ee61d1effd8ddfbb0e4c414a93896a7731954e194c5ccb3fd7d37e20b195",
       "durationMs": 1127,
       "heard": "You're signed in.",
+      "match": true,
+      "check": "transcript"
+    },
+    "your-email-and-calendar-are-connected": {
+      "id": "your-email-and-calendar-are-connected",
+      "file": "clips/your-email-and-calendar-are-connected.ogg",
+      "text": "Your email and calendar are connected.",
+      "sha256": "e2883107ff87fd24e66a043d64d25d7c0bb2ee3f3e452aadecace501ec83a406",
+      "audioSha256": "6ad457b5724c74e2d7baf7c9dd31d946e95719b6839f8810b804f1cf4f2b0510",
+      "durationMs": 2567,
+      "heard": "Your email and calendar are connected.",
       "match": true,
       "check": "transcript"
     },
