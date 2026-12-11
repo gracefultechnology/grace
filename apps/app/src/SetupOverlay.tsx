@@ -200,7 +200,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </button>
           </div>
         </div>
-        <div style={{ paddingTop: found.length > 0 || sample ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
+        <div style={{ paddingTop: zoom > 1.2 ? (found.length > 0 || sample ? 0 : 40) : zoom > 1.1 ? (found.length > 0 || sample ? 0 : 84) : 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           {introducing && <GraceOrb glow="welcome" size={132} animated />}
           <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
@@ -261,9 +261,9 @@ function SetupScreen({ setup }: { setup: Setup }) {
           )}
           {googleHere && !talkingView && <GoogleConnection onSetUp={() => undefined} />}
           {(found.length === 0 || reply) && (
-            <div className="flex min-h-[60px] w-full max-w-[860px] justify-end">
+            <div className="relative -mb-6 h-0 w-full max-w-[860px]">
               {reply && !reply.quiet && reply.phase !== "fill" && (
-                <div ref={bubbleRef} data-chip={reply.chip} className={cn("origin-center transition-[opacity,transform] duration-300 ease-out", reply.phase === "leave" && "-translate-y-1.5 opacity-0")}>
+                <div ref={bubbleRef} data-chip={reply.chip} className={cn("absolute top-0 right-0 origin-center transition-[opacity,transform] duration-300 ease-out", reply.phase === "leave" && "-translate-y-1.5 opacity-0")}>
                   <UserBubble>{reply.chip ?? reply.words}</UserBubble>
                 </div>
               )}

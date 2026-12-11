@@ -311,8 +311,9 @@ starts it, with a breath of 650 ms between sentences and 200 ms before she
 listens. Between two recorded sentences the breath is what she hears: the
 wait is shortened by the silence at the end of the first recording and at
 the start of the next, measured once per recording, and never below none. The answers appear once she has finished. A tapped or spoken answer
-fills its chip, which glides up under the question as her reply bubble,
-rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
+fills its chip, which glides into her reply bubble, shown over where the
+answers were once they have faded, so the answers sit one gap under the
+question and the bubble takes no room of its own; it rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
 moved on at 1.7 s (1 s and 1.35 s with no chip). Moving with no answer to
 show (Back, a typed box) waits 250 ms. Twenty seconds of quiet brings a
 shorter question, twice at most. A waiting screen (turning Wi‑Fi on,

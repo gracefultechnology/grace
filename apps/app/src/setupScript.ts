@@ -303,7 +303,7 @@ export const nodes: Record<NodeId, Node> = {
   soundOff: {
     step: 1,
     say: () => "My voice is off. Let’s turn it on, so we can find a volume that’s comfortable for you.",
-    show: () => "Let’s turn my voice on",
+    show: () => "Let’s turn my voice on, so we can set the volume",
     options: () => [
       { label: "Turn voice on", match: /turn (it|sound|the sound|voice|your voice)? ?on|sound on|voice on|yes|ok|okay|sure|talk to me/u, go: () => ({ to: "hear", voice: true }) },
       { label: "Keep it off for now", match: /keep it off|off|not now|no|later|rather not/u, go: () => ({ to: "reading", say: "All right. I’ll show my words on the screen." }) },
