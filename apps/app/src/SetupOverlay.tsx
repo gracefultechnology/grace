@@ -288,12 +288,12 @@ function SetupScreen({ setup }: { setup: Setup }) {
           {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && (
             <div ref={chipsRef} className={cn("motion-safe:[animation:grace-line_450ms_ease-out]", found.length > 0 && "mt-4")}>
               {!ctx.voice && quietWords && !talkingView && (
-                <div role="status" className="mb-3 flex text-body-lg items-center justify-center font-medium text-muted-foreground">
+                <div role="status" className={cn("mb-3 flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", reply && "opacity-0")}>
                   {quietWords}
                 </div>
               )}
               {ctx.voice && listeningWords && (
-                <div role="status" style={{ visibility: hearing ? "visible" : "hidden" }} className="mb-3 flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary">
+                <div role="status" style={{ visibility: hearing && !reply ? "visible" : "hidden" }} className="mb-3 flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary">
                   <VoiceBars active={hearing} />
                   {listeningWords}
                 </div>
