@@ -156,6 +156,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const introducing = last.id === "meet" && talkingView && line !== undefined && (nodes.meet.intro?.(ctx) ?? "").includes(line);
   const listeningWords = last.id === "together" || last.id === "firstTry" ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
   const hearing = ctx.voice && status === "listening";
+  const quietWords = listeningWords?.replace(/^Listening\. Say it, or type it\.$/u, "Type it, or tap Voice off to talk.").replace(/^Listening\. Say its name, or tap it\.$/u, "Tap your Wi‑Fi, or tap Voice off to talk.").replace(/^Listening\. Say an answer, or tap one\.$/u, "Tap an answer, or tap Voice off to talk.");
   const sample = last.id === "reading" || last.id === "readingAgain";
   const secret = last.id === "password";
   const typing = boxed(node);
@@ -286,6 +287,11 @@ function SetupScreen({ setup }: { setup: Setup }) {
           )}
           {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && (
             <div ref={chipsRef} className={cn("motion-safe:[animation:grace-line_450ms_ease-out]", found.length > 0 && "mt-4")}>
+              {!ctx.voice && quietWords && !talkingView && (
+                <div role="status" className="mb-3 flex text-body-lg items-center justify-center font-medium text-muted-foreground">
+                  {quietWords}
+                </div>
+              )}
               {ctx.voice && listeningWords && (
                 <div role="status" style={{ visibility: hearing ? "visible" : "hidden" }} className="mb-3 flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary">
                   <VoiceBars active={hearing} />

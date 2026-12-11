@@ -35,6 +35,7 @@ final class GraceDeviceVoice {
  private static final long SENTENCE_GAP_MS = 650;
  private static final long LEVEL_EVERY_MS = 80;
  private long levelAt;
+ private String lastPartial = "";
  private final Handler main = new Handler(Looper.getMainLooper());
  private final Context context;
  private final Events events;
@@ -217,6 +218,7 @@ final class GraceDeviceVoice {
  }
 
  private void halt() {
+  lastPartial = "";
   listening = false;
   recognizing = false;
   if (recognizer != null) recognizer.cancel();
@@ -225,7 +227,8 @@ final class GraceDeviceVoice {
 
  private void deliver(String how, Bundle results) {
   var words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-  String said = words == null || words.isEmpty() ? "" : words.get(0);
+  String said = words == null || words.isEmpty() || words.get(0).isBlank() ? lastPartial : words.get(0);
+  lastPartial = "";
   if (spelling) {
    Log.i(TAG, how + " while spelling, " + said.length() + " characters heard");
    if (!listening || said.isBlank()) return;
@@ -263,7 +266,10 @@ final class GraceDeviceVoice {
      var words = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
      if (spelling) return;
      Log.i(TAG, "partial " + words);
-     if (listening && words != null && !words.isEmpty() && !words.get(0).isBlank()) events.partial(words.get(0));
+     if (listening && words != null && !words.isEmpty() && !words.get(0).isBlank()) {
+      lastPartial = words.get(0);
+      events.partial(lastPartial);
+     }
     }
     @Override public void onEvent(int type, Bundle params) {}
     @Override public void onResults(Bundle results) {
@@ -283,6 +289,11 @@ final class GraceDeviceVoice {
      Log.i(TAG, "recognizer error " + error);
      recognizing = false;
      capture(false);
+     if (!spelling && listening && !lastPartial.isBlank()) {
+      Log.i(TAG, "keeping what was heard before the error");
+      events.heard(lastPartial);
+     }
+     lastPartial = "";
      if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
       listening = false;
       return;

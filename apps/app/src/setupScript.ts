@@ -134,6 +134,13 @@ export function spokenSpelling(said: string): Spoken {
   }
   return { kind: tail ? "Done" : "Letters", letters: out };
 }
+const digitStep = (said: string, sofar: string, here: NodeId, field: "phone" | "code", max: number, finish: (value: string) => Step, whole: string): Step | undefined => {
+  if (/\b(start over|start again|clear it|erase it)\b/iu.test(said)) return { to: here, patch: { [field]: "" }, say: "Let’s start again. Go ahead.", brief: true };
+  if (/\b(delete|take (that|one|it) off|that'?s wrong|backspace)\b/iu.test(said)) return { to: here, patch: { [field]: sofar.slice(0, -1) }, say: "Taken off.", brief: true };
+  const value = (sofar + digits(said)).slice(0, max);
+  if (finished.test(said)) return value.length === max ? finish(value) : { to: here, patch: { [field]: value }, say: value ? `That’s not all of it yet. ${whole}` : "I haven’t got any numbers yet. Go ahead.", brief: true };
+  return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
+};
 const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "plan", finish: (value: string) => Step, tidy: (value: string) => string): Step | undefined => {
   const heard = spokenSpelling(said);
   if (heard.kind === "StartOver") return { to: here, patch: { [field]: "" }, say: "Let’s start again. Go ahead.", brief: true };
@@ -144,9 +151,10 @@ const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "p
   return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
 };
 
-const notAName = /\b(yes|yeah|no|nope|ok|okay|maybe|um+|uh+|hmm+|er+|what|why|don'?t know|not sure|hey|grace|tell me|calendar|google|apple|help|stuck|again|skip)\b/iu;
+const notAName = /\b(yes|yeah|no|nope|ok|okay|maybe|um+|uh+|hmm+|er+|what|why|don'?t know|not sure|hey|grace|tell me|calendar|google|apple|help|stuck|again|skip|on|at|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight|appointment|o'?clock|\d+)\b/iu;
+const namePrefix = /^(you can |please )?(call me|my name is|my name's|i'm|i am|it's|it is|just)\s+/iu;
 const nameFrom = (said: string) =>
-  notAName.test(said) ? "" : said
+  notAName.test(said) || said.replace(namePrefix, "").trim().split(/\s+/u).length > 3 ? "" : said
     .replace(/^(you can |please )?(call me|my name is|my name's|i'm|i am|it's|it is|just)\s+/iu, "")
     .replace(/[.!?]/gu, "")
     .trim()
@@ -401,7 +409,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "What’s the Wi‑Fi password?",
     again: () => "Say it one letter at a time, then say done.",
     show: (ctx) => `The password for ${ctx.network ?? "your Wi‑Fi"}`,
-    back: (ctx) => `What’s the password for ${ctx.network ?? "your Wi‑Fi"}?`,
+    back: (ctx) => (ctx.network ? `What’s the password for ${ctx.network}?` : "What’s the Wi‑Fi password?"),
     offline: { back: () => "What’s the Wi‑Fi password?", show: () => "What’s the Wi‑Fi password?" },
     label: () => "Wi‑Fi password",
     options: () => [{ label: "I don’t know it", match: /don'?t know|no idea|where is it|can'?t find/u, go: () => ({ to: "password", say: "That’s all right. It’s often on a sticker on your internet box. When you find it, say it one letter at a time, or tap Skip.", brief: true }) }],
@@ -410,7 +418,7 @@ export const nodes: Record<NodeId, Node> = {
   },
   wifiWrong: {
     step: 2,
-    say: (ctx) => `That password didn’t work for ${ctx.network ?? "your Wi‑Fi"}. It’s often on a sticker on your internet box. Shall we try again?`,
+    say: (ctx) => (ctx.network ? `That password didn’t work for ${ctx.network}. It’s often on a sticker on your internet box. Shall we try again?` : "That password didn’t work. It’s often on a sticker on your internet box. Shall we try again?"),
     show: () => "That password didn’t work",
     offline: { say: () => "That password didn’t work. It’s often on a sticker on your internet box. Shall we try again?" },
     back: () => "That password didn’t work. Shall we try again?",
@@ -442,13 +450,8 @@ export const nodes: Record<NodeId, Node> = {
     label: () => "Mobile number",
     field: "phone",
     options: () => [{ label: "I don’t have a mobile", match: /don'?t have|no mobile|no cell|landline/u, go: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, say: "That’s all right. Someone can help with that later.", skips: true }) }],
-    free: (said, ctx) => {
-      const phone = (ctx.phone + digits(said)).slice(0, 10);
-      if (finished.test(said)) return phone ? { to: "code", patch: { phone, code: "", codeResent: false }, act: { kind: "sendCode", phone } } : { to: "connected", say: "I haven’t got any numbers yet. Go ahead.", brief: true };
-      if (phone.length === ctx.phone.length) return undefined;
-      return phone.length === 10 ? { to: "code", patch: { phone, code: "", codeResent: false }, act: { kind: "sendCode", phone } } : { to: "connected", patch: { phone }, brief: true };
-    },
-    again: () => "What’s your mobile number?",
+    free: (said, ctx) => digitStep(said, ctx.phone, "connected", "phone", 10, (phone) => ({ to: "code", patch: { phone, code: "", codeResent: false }, act: { kind: "sendCode", phone } }), "A mobile number has 10 numbers."),
+    again: (ctx) => (ctx.phone ? "When it’s right, say done." : "What’s your mobile number?"),
     skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
   },
   code: {
@@ -459,13 +462,8 @@ export const nodes: Record<NodeId, Node> = {
     label: () => "The 6 numbers",
     field: "code",
     options: () => [{ label: "I didn’t get a text", match: /didn'?t get|no text|nothing came|haven'?t got/u, go: (ctx) => (ctx.codeResent ? { to: "connected", patch: { code: "" }, say: "Let’s check your number.", brief: true } : { to: "code", patch: { code: "", codeResent: true }, say: "I’ve sent it again. It can take a minute.", brief: true, act: { kind: "sendCode", phone: ctx.phone } }) }],
-    free: (said, ctx) => {
-      const code = (ctx.code + digits(said)).slice(0, 6);
-      if (finished.test(said) && code.length < 6) return { to: "code", patch: { code }, say: code ? `I have ${String(code.length)} so far. The code has 6 numbers.` : "I haven’t got any numbers yet. Go ahead.", brief: true };
-      if (code.length === ctx.code.length) return undefined;
-      if (code.length === 6) return { ...afterAccount({ ...ctx, code }, "Your Grace account is ready."), patch: { code, codeFailed: false }, act: { kind: "verify", code } };
-      return { to: "code", patch: { code }, brief: true };
-    },
+    free: (said, ctx) => digitStep(said, ctx.code, "code", "code", 6, (code) => ({ ...afterAccount({ ...ctx, code }, "Your Grace account is ready."), patch: { code, codeFailed: false }, act: { kind: "verify", code } }), "The code has 6 numbers."),
+    again: (ctx) => (ctx.code ? "When it’s right, say done." : "What are the six numbers in the text?"),
     skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
   },
   plan: {
@@ -630,7 +628,7 @@ export function submitted(node: Node, ctx: Ctx, typed: string): Step | undefined
   const field = node.field;
   return field
     ? node.mode === "digits"
-      ? node.free?.(typed, { ...ctx, [field]: "" })
+      ? node.free?.(`${typed} done`, { ...ctx, [field]: "" })
       : node.free?.("done", { ...ctx, [field]: typed })
     : node.free?.(typed, ctx);
 }
@@ -787,7 +785,7 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
     if (outcome === "wrong") return { to: "wifiWrong" };
     return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, offline: "I still can’t reach it. Moving the tablet closer to your internet box can help.", brief: true } : { to: "wifiFar" };
   }
-  if (act.kind === "sendCode") return outcome === "failed" ? { to: "connected", patch: { phone: "" }, say: "I couldn’t send a text to that number. Let’s try again.", brief: true } : step;
+  if (act.kind === "sendCode") return outcome === "failed" ? { to: "email", patch: { skipped: [...ctx.skipped, "account"] }, say: "I can’t send texts yet, so let’s make your account later.", skips: true } : step;
   if (act.kind === "verify") return outcome === "failed" ? { to: "code", patch: { code: "", codeFailed: true }, act: { kind: "sendCode", phone: ctx.phone } } : { ...step, patch: { ...step.patch, codeFailed: false } };
   if (act.kind === "redeem") return outcome === "failed" ? { to: "plan", patch: { plan: "" }, say: "That code didn’t work. Let’s try again." } : step;
   if (act.kind === "google") {

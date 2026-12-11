@@ -346,6 +346,8 @@ can read things out loud or speak louder or slower.
 The top right says only Voice on or Voice off. Voice off is a text
 conversation: Grace neither speaks nor listens, each sentence stays up for
 about as long as she would take to say it, and the answers are tapped.
+Under the question a muted line says how to answer and that tapping Voice
+off brings her voice back: type it, tap your Wi‑Fi, or tap an answer.
 Switching it mid-sentence keeps her on the same screen and sentence. A
 question about hearing her becomes the question about turning her voice on,
 and when her voice comes on for the first time after Get comfortable, the
@@ -353,10 +355,18 @@ next answer that moves to a new question first checks the volume once, then
 goes where it was going. The volume moves 20 at a time between 20 and 100,
 and the text size and pace a size at a time within Settings' own choices.
 
-There is no read-back. A name, a mobile number, the texted code or a
-spoken Wi‑Fi password goes on the moment it is finished: her name to
-Working together, the number straight to a text, the code to her account,
-which is then ready, the password straight to joining. Set-up asks for no
+There is no read-back. A name or a spoken Wi‑Fi password goes on the moment
+it is finished: her name to Working together, the password straight to
+joining. A mobile number or the texted code never goes by itself: the
+digits build up in the box as she says them, through any pause or restart
+of listening, "delete" takes the last one off and "start over" clears them,
+and only "done" or Done sends them, once all ten or six are there; before
+that Grace says how many it needs, and a pause only reminds her to say
+done. The number goes straight to a text, the code to her account, which is
+then ready. While the tablet cannot send texts, Grace says so without
+blaming the number and puts the account off to later. Words with a day, a
+time or a number in them, or more than three words, are not taken as a
+name. Set-up asks for no
 membership card: the subscription comes with the tablet. A mistake is put right on the screen that
 follows: a second "I didn't get a text" goes back to the number, still filled
 in, to check it.
@@ -412,7 +422,6 @@ pure val quietMoveMs: int = 250
 pure val nudgeAfterMs: int = 20000
 pure val nudgeLimit: int = 2
 pure val waitingScreenMs: int = 1800
-pure val digitsDoneMs: int = 4000
 pure def readingMs(words: int, pacePercent: int): int = 500 + words * 40000 / (if (pacePercent > 0) pacePercent else 100)
 pure val volumeValues: Set[int] = Set(0, 20, 40, 60, 80, 100, 120)
 pure val byValues: Set[int] = Set(-20, 20, -1, 1)
