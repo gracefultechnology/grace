@@ -1,12 +1,14 @@
 // spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"
 import { Schema } from "effect";
 import { type DeviceVoicePort, deviceVoicePort } from "./preferencesPlugin.ts";
+import { voiceLevel } from "./voiceLevel.ts";
 
 const Status = Schema.Struct({ speaks: Schema.Boolean, hears: Schema.Boolean });
 const Spoken = Schema.Struct({ done: Schema.Boolean });
 const Heard = Schema.Struct({ text: Schema.String });
 const Sentence = Schema.Struct({ index: Schema.Number });
 const Capturing = Schema.Struct({ on: Schema.Boolean });
+const Level = Schema.Struct({ level: Schema.Number });
 const Spelled = Schema.Struct({ count: Schema.Number, kind: Schema.Literals(["ADDED", "TAKEN_OFF", "STARTED_OVER", "DONE", "NOTHING_YET"]) });
 
 export type SpelledKind = typeof Spelled.Type["kind"];
@@ -59,12 +61,18 @@ const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
       const spelled = Schema.decodeUnknownOption(Spelled)(event);
       if (spelled._tag === "Some") hearing.spelled(spelled.value.count, spelled.value.kind);
     });
+    const loudness = await port.addListener("level", (event) => {
+      const heard = Schema.decodeUnknownOption(Level)(event);
+      if (heard._tag === "Some") voiceLevel.heard(heard.value.level);
+    });
     await port.listen({ spell });
     return async () => {
       await port.stopListening();
       await words.remove();
       await capture.remove();
       await letters.remove();
+      await loudness.remove();
+      voiceLevel.rest();
       hearing.capturing(false);
     };
   },

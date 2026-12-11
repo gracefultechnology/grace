@@ -8,10 +8,11 @@ import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { GoogleConnection } from "./GraceAccountSettings.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { googleOpensDirectly } from "./setupLines.ts";
-import { boxed, canGoBack, chipsOf, ctxOf, keepsPassword, lastOf, nodeNow, progressAt, steps } from "./setupScript.ts";
+import { boxed, canGoBack, chipsOf, ctxOf, keepsPassword, lastOf, nodeNow, nodes, progressAt, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
 import { wifiPageStoreFor } from "./wifiPageStore.ts";
+import { barWeights, voiceLevel } from "./voiceLevel.ts";
 import { deviceWifiStore } from "./wifiStore.ts";
 
 const focusRing = "outline-none focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring";
@@ -77,6 +78,17 @@ export function SetupOverlay() {
   return <SetupScreen setup={setup} />;
 }
 
+function VoiceBars({ active }: { active: boolean }) {
+  const heights = useSyncExternalStore(voiceLevel.subscribe, voiceLevel.get, voiceLevel.get);
+  return (
+    <span aria-hidden className="inline-flex h-5 flex-none items-center gap-[3px]">
+      {barWeights.map((weight, index) => (
+        <span key={weight} style={{ height: active ? (heights[index] ?? 2.5) : 2.5 }} className="h-[2.5px] w-[2.5px] flex-none rounded-full bg-current transition-[height] duration-75 ease-linear motion-reduce:!h-[2.5px]" />
+      ))}
+    </span>
+  );
+}
+
 function SetupScreen({ setup }: { setup: Setup }) {
   const runtime = useRuntime();
   const talk = useSetupTalk();
@@ -86,7 +98,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
   const chipsRef = useRef<HTMLDivElement>(null);
   const [lift, setLift] = useState(0);
-  const [orbHidden, setOrbHidden] = useState(false);
   const [, settle] = useReducer((n: number) => n + 1, 0);
   const above = useSyncExternalStore(onKeyboard, keyboardTop, keyboardTop);
   const keyboard = useSyncExternalStore(onKeyboard, keyboardUp, keyboardUp);
@@ -137,6 +148,9 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const value = node.value?.(ctx);
   const { networks: found, chips: chipList } = chipsOf(node, ctx);
   const talkingView = status === "talking" || Boolean(reply?.held);
+  const introducing = last.id === "meet" && talkingView && line !== undefined && (nodes.meet.intro?.(ctx) ?? "").includes(line);
+  const listeningWords = last.id === "together" || last.id === "firstTry" ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
+  const hearing = ctx.voice && status === "listening";
   const sample = last.id === "reading" || last.id === "readingAgain";
   const zoom = ctx.scale / 100;
   const secret = last.id === "password";
@@ -148,10 +162,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
     const column = form?.parentElement;
     if (!form || !column) return;
     const moved = new DOMMatrixReadOnly(getComputedStyle(column).transform).m42;
-    const need = showKeyboard ? Math.ceil(form.getBoundingClientRect().bottom - moved + (orbHidden ? 112 : 0) - (above - 32)) : 0;
-    const hide = need > 110;
-    const want = Math.max(0, hide ? need - 112 : need);
-    if (hide !== orbHidden) setOrbHidden(hide);
+    const want = showKeyboard ? Math.max(0, Math.ceil(form.getBoundingClientRect().bottom - moved - (above - 32))) : 0;
     if (want !== lift) setLift(want);
   };
   const pick = (label: string, skip: boolean) => speech((s) => (skip ? s.skip() : s.answer(label, true)));
@@ -191,12 +202,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
         </div>
         <div style={{ paddingTop: found.length > 0 || sample ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
-          {!(showKeyboard && orbHidden) && (
-            <span className="relative inline-flex">
-              <GraceOrb glow={talkingView ? "welcome" : "rest"} size={88} animated={status !== "idle"} />
-              {status === "listening" && <span aria-hidden className="pointer-events-none absolute -inset-5 rounded-full border-[3px] border-primary/30 motion-safe:animate-pulse" />}
-            </span>
-          )}
+          {introducing && <GraceOrb glow="welcome" size={132} animated />}
           <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
             {talkingView && line !== undefined ? line : node.show(ctx)}
           </h1>
@@ -276,6 +282,12 @@ function SetupScreen({ setup }: { setup: Setup }) {
           )}
           {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && (
             <div ref={chipsRef} className={cn("motion-safe:[animation:grace-line_450ms_ease-out]", found.length > 0 && "mt-4")}>
+              {ctx.voice && listeningWords && (
+                <div role="status" style={{ fontSize: 22 * zoom, visibility: hearing ? "visible" : "hidden" }} className="mb-3 flex items-center justify-center gap-2.5 font-medium text-primary">
+                  <VoiceBars active={hearing} />
+                  {listeningWords}
+                </div>
+              )}
               <AnswerChips className="justify-center">
                 {chipList.map((option) => {
                   const mine = reply?.chip === option.label;
@@ -301,9 +313,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
           )}
         </div>
         {!showKeyboard && <div className="mt-4 flex w-full max-w-[920px] flex-none flex-col items-center gap-3">
-          <span style={{ fontSize: 20 * zoom, minHeight: 32 * zoom }} className="flex items-center justify-center gap-3 text-center font-semibold text-foreground" aria-live="polite">
-            {status === "listening" && <span className="sr-only">I’m listening</span>}
-          </span>
+          <span style={{ minHeight: 32 * zoom }} />
         </div>}
       </div>
     </div>

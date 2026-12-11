@@ -293,9 +293,8 @@ pure def stepNeverGoesBack(before: Setup, after: Setup): bool =
 
 ### Working together is answered by voice alone, with no dock
 
-Working together shows only Grace's line and that she is listening, as
-every other step does: no dock and no Talk button; the only ring is the
-soft one round her orb while the microphone is capturing. She answers it
+Working together shows only Grace's line: no dock, no Talk button and no
+ring. She answers it
 by saying anything while Grace speaks; while speech is unavailable it says
 why, and Not now is the way on.
 
@@ -333,8 +332,15 @@ follows: a second "I didn't get a text" goes back to the number, still filled
 in, to check it.
 
 Skip is the last answer chip, unfilled, on every screen that can be put
-off, except where an answer already puts it off. The listening ring round
-her orb shows only while the microphone is capturing.
+off, except where an answer already puts it off. Her orb only introduces
+her: it shows while she says "Hello. I'm Grace. I'm going to help you set
+up your tablet." and on Home, and nowhere else. While her voice is on and
+the microphone is open, a line above the answers says she is listening and
+what she can do, "Listening. Say it, or type it." on a screen with a box,
+"Listening. Say its name, or tap it." on the Wi-Fi list, and "Listening.
+Say an answer, or tap one." elsewhere, with five small bars that move with
+her voice. Its space is kept while the microphone is closed, so nothing
+moves. Working together and First try have no such line.
 
 ```quint
 type SetupNode = AtMeet | AtMeetMore | AtHear | AtHearAgain | AtSoundOff | AtHearLater | AtReading | AtReadingAgain |

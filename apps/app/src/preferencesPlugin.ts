@@ -43,7 +43,7 @@ export interface DeviceVoicePort {
   stopListening(): Promise<void>;
   clearSpelled(): Promise<void>;
   noteTap(input: { label: string }): Promise<void>;
-  addListener(event: "heard" | "sentence" | "capturing" | "spelled", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(event: "heard" | "sentence" | "capturing" | "spelled" | "level", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;
 }
 
 const device = Capacitor.isPluginAvailable("GraceDevice")

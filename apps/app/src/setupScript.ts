@@ -257,7 +257,7 @@ export const nodes: Record<NodeId, Node> = {
   meet: {
     step: 0,
     intro: () => "Hello. I’m Grace. I’m going to help you set up your tablet.",
-    say: () => "First, can you hear me all right?",
+    say: () => "First, can you hear me all right? You can just tell me, or tap an answer.",
     show: () => "Can you hear me all right?",
     options: (ctx) => [...hearOptions(ctx, true), { label: "Who are you?", hidden: true, match: /who are you|what can you|what do you do|what are you/u, go: () => ({ to: "meetMore" }) }],
     again: () => "Can you hear me? Just say yes.",

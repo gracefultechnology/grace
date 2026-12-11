@@ -26,11 +26,14 @@ final class GraceDeviceVoice {
   void sentence(int index);
   void capturing(boolean on);
   void spelled(int count, String kind);
+  void level(float level);
  }
 
  private static final String TAG = "GraceVoice";
  private static final String GOOGLE_TTS = "com.google.android.tts";
  private static final long SENTENCE_GAP_MS = 650;
+ private static final long LEVEL_EVERY_MS = 80;
+ private long levelAt;
  private final Handler main = new Handler(Looper.getMainLooper());
  private final Context context;
  private final Events events;
@@ -247,7 +250,12 @@ final class GraceDeviceVoice {
      if (listening) capture(true);
     }
     @Override public void onBeginningOfSpeech() { Log.i(TAG, "speech began"); }
-    @Override public void onRmsChanged(float rms) {}
+    @Override public void onRmsChanged(float rms) {
+     long now = android.os.SystemClock.uptimeMillis();
+     if (!listening || now - levelAt < LEVEL_EVERY_MS) return;
+     levelAt = now;
+     events.level(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
+    }
     @Override public void onBufferReceived(byte[] buffer) {}
     @Override public void onEndOfSpeech() { Log.i(TAG, "speech ended"); }
     @Override public void onPartialResults(Bundle partial) {
