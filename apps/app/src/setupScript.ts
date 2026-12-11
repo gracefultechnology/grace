@@ -193,15 +193,12 @@ const hearOptions = (ctx: Ctx, asked: boolean, next: (ctx: Ctx, say?: string) =>
   ];
 };
 
-export const lesson = (ctx: Ctx, skipped = false, keptSize = false) => {
+export const lesson = (ctx: Ctx) => {
   if (!ctx.voice) return "Whenever you’d like to talk, tap Voice off at the top. To change the writing size, go to Settings.";
-  const text = keptSize ? undefined : ctx.scale > ctx.start.scale ? "bigger" : ctx.scale < ctx.start.scale ? "smaller" : undefined;
-  const did = text ? `made the writing ${text}` : undefined;
-  const ask = sizeAt(ctx) >= textSizes.length - 1 ? "Any time, just tell me to speak louder or slower, or to make the writing smaller." : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
-  return did && !skipped ? `You just ${did}. ${ask}` : ask;
+  return sizeAt(ctx) >= textSizes.length - 1 ? "Any time, just tell me to speak louder or slower, or to make the writing smaller." : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
 };
 const connectFrom = (ctx: Ctx): NodeId => (ctx.account ? "email" : ctx.online ? "connected" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
-const toName = (ctx: Ctx, say?: string, skipped = false, keptSize = false): Step => ({ to: connectFrom(ctx), say: [say, lesson(ctx, skipped, keptSize)].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
+const toName = (ctx: Ctx, say?: string, ask = lesson(ctx)): Step => ({ to: connectFrom(ctx), say: [say, ask].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
 
 const bigger = /\b(bigger|larger|can'?t read|hard to read|too small)\b/u;
 const smaller = /\b(smaller|too big|less|littler)\b/u;
@@ -213,8 +210,8 @@ const sizeStep = (ctx: Ctx, by: number): Step => {
 };
 const largest = (now: Ctx): Step => {
   const top = textSizes[textSizes.length - 1] ?? textSizes[1];
-  const said = `${sizeAt(now) >= textSizes.length - 1 ? "This is already the largest size." : "This is the largest size."}${now.voice ? " I can always read things out loud for you too." : ""}`;
-  const step = toName({ ...now, scale: top.percent }, said);
+  const said = sizeAt(now) >= textSizes.length - 1 ? "This is already the largest size." : "This is the largest size.";
+  const step = toName({ ...now, scale: top.percent }, said, now.voice ? "Any time, I can read things out loud for you, or speak louder or slower." : undefined);
   return { ...step, patch: { ...step.patch, scale: top.percent } };
 };
 const biggerOrNo = new RegExp(`${bigger.source}|${no.source}`, "u");
@@ -222,7 +219,7 @@ const sizeOptions = (ctx: Ctx, asked: boolean): Option[] => {
   const first = asked && ctx.scale === ctx.start.scale;
   const yesOrNo = first || sizeAt(ctx) >= textSizes.length - 1 || sizeAt(ctx) <= 0;
   return [
-  yesOrNo ? { label: "Yes", match: yes, go: (now) => toName(now, undefined, false, true) } : { label: "That’s good", match: good, go: (now) => toName(now, undefined, false, true) },
+  yesOrNo ? { label: "Yes", match: yes, go: (now) => toName(now) } : { label: "That’s good", match: good, go: (now) => toName(now) },
   { label: "Bigger", match: yesOrNo ? biggerOrNo : bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => (sizeAt(now) + 1 >= textSizes.length - 1 ? largest(now) : sizeStep(now, 1)) },
   { label: "Smaller", match: smaller, hidden: first || sizeAt(ctx) <= 0, go: (now) => sizeStep(now, -1) },
   ...(!first && sizeAt(ctx) >= textSizes.length - 1 ? [{ label: "Still hard to read", match: /still|hard to read|can'?t read|no\b/u, go: (now: Ctx): Step => toName(now, "That’s all right. I can always read things out loud for you.") }] : []),
@@ -327,14 +324,14 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Here’s how writing looks on your tablet. Is this easy to read?",
     show: () => "Is this easy to read?",
     options: (ctx) => sizeOptions(ctx, true),
-    skip: (ctx) => ({ ...toName(ctx, undefined, true), skips: true }),
+    skip: (ctx) => ({ ...toName(ctx), skips: true }),
   },
   readingAgain: {
     step: 1,
     say: (ctx) => readQuestion(ctx),
     show: (ctx) => readQuestion(ctx),
     options: (ctx) => sizeOptions(ctx, false),
-    skip: (ctx) => ({ ...toName(ctx, undefined, true), skips: true }),
+    skip: (ctx) => ({ ...toName(ctx), skips: true }),
   },
   name: {
     step: 4,
