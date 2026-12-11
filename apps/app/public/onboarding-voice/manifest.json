@@ -17,7 +17,7 @@
   "copiedFrom": {
     "file": "packages/ui/src/flows/VoiceOnboarding.tsx",
     "branch": "grace/onboarding-design, local only",
-    "sha256": "9396bc8c437e6d08060d3c39b22fc0f334f2ef1fae13ac2d59dcc50c900703b2"
+    "sha256": "e566ecb389277c54cf5370aa22c7cabf0b5d3ca2280e1d838fbb2142cce14c3a"
   },
   "fallbacks": [
     {
@@ -628,17 +628,15 @@
     "lesson.soundOff": {
       "group": "beforeWifi",
       "kind": "literal",
-      "text": "Any time, just ask me to make the writing bigger or smaller. Tap Voice off at the top whenever you’d like to talk.",
-      "sha256": "aaa11178b54d52efb4959915d531526f43c21851ac1e90b4439218e7e63a75fd",
+      "text": "Any time, just ask me to make the writing bigger or smaller.",
+      "sha256": "d879f170f73fc7b5381ac3d436b6cb5c6918225c8d749c362efd6bc4cbe8cc99",
       "clips": [
-        "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller",
-        "tap-voice-off-at-the-top-whenever-you-d-like-to-talk"
+        "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller"
       ],
       "files": [
-        "clips/any-time-just-ask-me-to-make-the-writing-bigger-or-smaller.ogg",
-        "clips/tap-voice-off-at-the-top-whenever-you-d-like-to-talk.ogg"
+        "clips/any-time-just-ask-me-to-make-the-writing-bigger-or-smaller.ogg"
       ],
-      "durationMs": 6734
+      "durationMs": 3927
     },
     "lesson.unchanged": {
       "group": "beforeWifi",
@@ -4154,17 +4152,6 @@
       "audioSha256": "a2c484e8d9d87af11133569fd51e75c2c81955539a52fa45e56d38870427d449",
       "durationMs": 2567,
       "heard": "Tap 'Voice Off' at the top when you'd like to talk again.",
-      "match": false,
-      "check": "transcript"
-    },
-    "tap-voice-off-at-the-top-whenever-you-d-like-to-talk": {
-      "id": "tap-voice-off-at-the-top-whenever-you-d-like-to-talk",
-      "file": "clips/tap-voice-off-at-the-top-whenever-you-d-like-to-talk.ogg",
-      "text": "Tap Voice off at the top whenever you’d like to talk.",
-      "sha256": "d88236d114d84ea080d137f35e3b24235251d29395834d864fa2bc8f75b89c87",
-      "audioSha256": "6fef133a74d6c1218478cf0ab8a96743b12bec3c0cc272bdd5a6f862cd4acc31",
-      "durationMs": 2807,
-      "heard": "Tap 'Voice Off' at the top whenever you'd like to talk.",
       "match": false,
       "check": "transcript"
     },
