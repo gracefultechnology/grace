@@ -203,7 +203,7 @@ const hearOptions = (ctx: Ctx, asked: boolean, next: (ctx: Ctx, say?: string) =>
 };
 
 export const lesson = (ctx: Ctx) => {
-  if (!ctx.voice) return "Any time, just ask me to make the writing bigger or smaller. Tap Voice off at the top whenever you’d like to talk.";
+  if (!ctx.voice) return "Any time, just ask me to make the writing bigger or smaller.";
   return sizeAt(ctx) >= textSizes.length - 1 ? "Any time, just tell me to speak louder or slower, or to make the writing smaller." : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
 };
 const connectFrom = (ctx: Ctx): NodeId => (ctx.account ? "email" : ctx.online ? "connected" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
