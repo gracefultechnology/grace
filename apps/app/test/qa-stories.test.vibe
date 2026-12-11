@@ -1001,7 +1001,7 @@ describe("Grace story-driven QA coverage", () => {
         Setup.gapBetweenRecordingsMs(400, 300),
         recordingsFor("What’s the password for Synthetic Home?", ["What’s the Wi‑Fi password?"])?.length,
         recordingsFor("Or Cafe Guest?", []),
-        recordingsFor("Read me the code on the card", undefined),
+        recordingsFor("Nice to meet you, Margaret.", undefined),
       ]))
       const wrong = try Effect.orDie(Effect.try(() => afterOutcome({ to: "connected", act: { kind: "join" } }, "wrong", ctx, "password")))
       const heard = try Effect.orDie(Effect.try(() => [
