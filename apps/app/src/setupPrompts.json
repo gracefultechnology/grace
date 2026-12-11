@@ -1,0 +1,15 @@
+{
+  "WifiStep": "First, let’s connect this tablet to your Wi-Fi.",
+  "AccountStep": "Connect your Grace account or email so I can help with messages and your calendar.",
+  "NameStep": "What should I call you?",
+  "PaceStep": "How fast would you like me to speak?",
+  "TextSizeStep": "Choose the text size that is easiest to read.",
+  "ExplainStep": "While the microphone is on, your voice goes to Grace Cloud to be understood and my replies come back to be spoken.",
+  "TalkStep": "Tap Talk below and say hello.",
+  "TypeStep": "Type a short message below and tap Send.",
+  "CloseStep": "Tap Close in the corner to tuck my window away.",
+  "ReopenStep": "Tap Ask Grace in the side bar to bring me back.",
+  "HandOverStep": "You’re all set. I’m here whenever you need a hand.",
+  "TalkUnavailable": "Voice isn’t available right now. Choose Not now to continue.",
+  "EndFailed": "Your set-up couldn’t be saved yet. Try again."
+}

@@ -4,6 +4,7 @@ import { RetryNotice } from "@repo/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { cacheOnboardingClips } from "./onboardingClipCache.ts";
 import { createAppRuntime } from "./runtime.ts";
 import { primeRuntime } from "./useApp.ts";
 import "./main.css";
@@ -28,6 +29,10 @@ function renderBootError(retry: () => void) {
 }
 
 function renderApp() {
+  if (!native) {
+    window.addEventListener("online", cacheOnboardingClips);
+    void cacheOnboardingClips();
+  }
   const runtime = createAppRuntime(native);
   void primeRuntime(runtime).then(
     () => {
