@@ -206,7 +206,7 @@ export const lesson = (ctx: Ctx) => {
   if (!ctx.voice) return "Any time, just ask me to make the writing bigger or smaller.";
   return sizeAt(ctx) >= textSizes.length - 1 ? "Any time, just tell me to speak louder or slower, or to make the writing smaller." : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
 };
-const connectFrom = (ctx: Ctx): NodeId => (ctx.account ? "email" : ctx.online ? "connected" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
+const connectFrom = (ctx: Ctx): NodeId => (ctx.account || ctx.online ? "email" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
 const toName = (ctx: Ctx, say?: string, ask = lesson(ctx)): Step => ({ to: connectFrom(ctx), say: [say, ask].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
 
 const bigger = /\b(bigger|larger|can'?t read|hard to read|too small)\b/u;
@@ -244,13 +244,13 @@ export const paceStep = (ctx: Ctx, by: number, here: NodeId): Step => {
 const escaped = (text: string) => text.toLowerCase().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 export const spokenName = (name: string) => new RegExp(`\\b${[...name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")].map(escaped).join("[\\s\\p{P}_]*")}\\b`, "u");
 const wifiOptions = (ctx: Ctx): Option[] => [
-  ...ctx.networks.map((network) => ({ label: network.name, match: spokenName(network.name), go: (): Step => (network.locked ? { to: "password", patch: { network: network.name, spoken: 0 }, act: { kind: "choose", network: network.name } } : { to: "connected", patch: { network: network.name }, act: { kind: "choose", network: network.name } }) })),
+  ...ctx.networks.map((network) => ({ label: network.name, match: spokenName(network.name), go: (): Step => (network.locked ? { to: "password", patch: { network: network.name, spoken: 0 }, act: { kind: "choose", network: network.name } } : { to: "email", patch: { network: network.name }, act: { kind: "choose", network: network.name } }) })),
   { label: "I don’t know", match: /don'?t know|not sure|no idea|which/u, go: () => ({ to: "wifiHelp" }) },
 ];
 const offlineSkip = (ctx: Ctx, after: string): Step => skipConnected(ctx, ["wifi", "account"], after);
 
-const afterAccount = (_ctx: Ctx, say?: string): Step => ({ to: "email", say });
-const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "All right. We can do this later, or someone can help you." });
+const afterAccount = (_ctx: Ctx, say?: string): Step => ({ to: "name", say });
+const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "All right. We can do this later, or someone can help you." });
 const hasCalendar = (ctx: Ctx) => Boolean(ctx.provider) && !ctx.skipped.includes("email");
 const skipAboutYou = (): Step => ({ to: "together", skips: true });
 const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
@@ -439,24 +439,24 @@ export const nodes: Record<NodeId, Node> = {
     again: () => "Shall we try another network?",
     options: () => [
       { label: "Choose another network", match: /another|different|other|yes|ok|okay|sure|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, spoken: 0 }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
-      { label: "Try again", match: /try again|again/u, go: (ctx) => ({ to: "connected", act: { kind: "choose", network: ctx.network ?? "" } }) },
+      { label: "Try again", match: /try again|again/u, go: (ctx) => ({ to: "email", act: { kind: "choose", network: ctx.network ?? "" } }) },
     ],
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
   },
   connected: {
-    step: 2,
+    step: 3,
     mode: "digits",
     say: () => "Now, your Grace account. What’s your mobile number?",
     show: () => "What’s your mobile phone number?",
     label: () => "Mobile number",
     field: "phone",
-    options: () => [{ label: "I don’t have a mobile", match: /don'?t have|no mobile|no cell|landline/u, go: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, say: "That’s all right. Someone can help with that later.", skips: true }) }],
+    options: () => [{ label: "I don’t have a mobile", match: /don'?t have|no mobile|no cell|landline/u, go: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "account"] }, say: "That’s all right. Someone can help with that later.", skips: true }) }],
     free: (said, ctx) => digitStep(said, ctx.phone, "connected", "phone", 10, (phone) => ({ to: "code", patch: { phone, code: "", codeResent: false }, act: { kind: "sendCode", phone } }), "A mobile number has 10 numbers."),
     again: (ctx) => (ctx.phone ? "When it’s right, say done." : "What’s your mobile number?"),
-    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
+    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
   },
   code: {
-    step: 2,
+    step: 3,
     mode: "digits",
     say: (ctx) => (ctx.codeFailed ? "That code didn’t work. Codes run out after a few minutes, so I’ve sent you a new one. What are the six numbers in it?" : "I’ve sent you a text. What are the six numbers in it?"),
     show: (ctx) => (ctx.codeFailed ? "What are the 6 numbers in the new text?" : "What are the 6 numbers in the text?"),
@@ -465,7 +465,7 @@ export const nodes: Record<NodeId, Node> = {
     options: () => [{ label: "I didn’t get a text", match: /didn'?t get|no text|nothing came|haven'?t got/u, go: (ctx) => (ctx.codeResent ? { to: "connected", patch: { code: "" }, say: "Let’s check your number.", brief: true } : { to: "code", patch: { code: "", codeResent: true }, say: "I’ve sent it again. It can take a minute.", brief: true, act: { kind: "sendCode", phone: ctx.phone } }) }],
     free: (said, ctx) => digitStep(said, ctx.code, "code", "code", 6, (code) => ({ ...afterAccount({ ...ctx, code }, "Your Grace account is ready."), patch: { code, codeFailed: false }, act: { kind: "verify", code } }), "The code has 6 numbers."),
     again: (ctx) => (ctx.code ? "When it’s right, say done." : "What are the six numbers in the text?"),
-    skip: (ctx) => ({ to: "email", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
+    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "account"] }, after: "We can make your account later.", skips: true }),
   },
   plan: {
     step: 2,
@@ -487,17 +487,17 @@ export const nodes: Record<NodeId, Node> = {
     options: () => [
       { label: "Google", match: /google|gmail|android|try again/u, go: (): Step => ({ to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } }) },
       { label: "Apple", match: /apple|icloud|iphone|mac/u, go: (ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "Apple sign-in isn’t here yet. Someone can add your Apple email in Settings later.", skips: true }) },
-      { label: "Something else", match: /something else|other|yahoo|outlook|hotmail|aol|comcast|neither/u, go: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "That’s all right. Someone can help you add that later.", skips: true }) },
-      { label: "Not now", match: /not now|no\b|later|skip/u, go: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "That’s fine. You can add it any time in Settings.", skips: true }) },
+      { label: "Something else", match: /something else|other|yahoo|outlook|hotmail|aol|comcast|neither/u, go: (ctx) => ({ to: "connected", patch: { skipped: [...ctx.skipped, "email"] }, say: "That’s all right. Someone can help you add that later.", skips: true }) },
+      { label: "Not now", match: /not now|no\b|later|skip/u, go: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "That’s fine. You can add it any time in Settings.", skips: true }) },
     ],
-    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
+    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
   },
   emailSignIn: {
     step: 3,
     say: () => "I’ll open Google’s sign-in now. Follow the steps on the screen, and tell me if you get stuck, or if you’d like to do it later.",
     show: () => "Sign in to Google",
     options: () => [{ label: "Do this later", match: /later|not now|skip/u, go: (ctx) => ({ ...signLater(ctx), skips: true }) }],
-    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
+    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
   },
   together: {
     step: 5,
@@ -671,7 +671,7 @@ export const spelledStep = (what: string, count: number): Step | undefined =>
   what === "TAKEN_OFF" ? { to: "password", patch: { spoken: count }, say: "Taken off.", brief: true }
   : what === "STARTED_OVER" ? { to: "password", patch: { spoken: 0 }, say: "Let’s start again. Go ahead.", brief: true }
   : what === "NOTHING_YET" ? { to: "password", say: "I haven’t got any letters yet. Go ahead.", brief: true }
-  : what === "DONE" ? { to: "connected", patch: { spoken: count }, say: "You’re connected!", act: { kind: "join" } }
+  : what === "DONE" ? { to: "email", patch: { spoken: count }, say: "You’re connected!", act: { kind: "join" } }
   : undefined;
 export const keepsPassword = (id: NodeId) => id === "password" || id === "wifiWrong" || id === "wifiFar";
 export const spellsAloud = (node: Node, id: NodeId) => node.mode === "spell" || node.mode === "password" || id === "plan";
@@ -802,7 +802,7 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
   const act = step.act;
   if (act === undefined || outcome === "done") return step;
   if (act.kind === "choose" || act.kind === "join" || act.kind === "wait") {
-    if (outcome === "joined") return { to: "connected", say: "You’re connected!" };
+    if (outcome === "joined") return { to: "email", say: "You’re connected!" };
     if (outcome === "wrong") return { to: "wifiWrong" };
     return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, offline: "I still can’t reach it. Moving the tablet closer to your internet box can help.", brief: true } : { to: "wifiFar" };
   }
@@ -811,7 +811,7 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
   if (act.kind === "redeem") return outcome === "failed" ? { to: "plan", patch: { plan: "" }, say: "That code didn’t work. Let’s try again." } : step;
   if (act.kind === "google") {
     if (outcome === "signedIn") return { to: "name", say: "Your email and calendar are here." };
-    if (outcome === "offline") return { to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "Google needs the internet, and the tablet isn’t online right now. We can do this later.", skips: true };
+    if (outcome === "offline") return { to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "Google needs the internet, and the tablet isn’t online right now. We can do this later.", skips: true };
     if (outcome === "failed") return { to: "email", say: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?", brief: true };
     return { ...signLater(ctx), skips: true };
   }

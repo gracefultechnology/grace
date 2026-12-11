@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "Story: Join the network I choose"
-import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, canOpenGoogle, checksVolumeFirst, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, canOpenGoogle, checksVolumeFirst, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
 import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
@@ -103,6 +103,34 @@ effect function perform(s: Services, act: Act, step: Step, phone: string) {
     return "done" as Outcome
   }
   return "done" as Outcome
+}
+
+effect function googleEnded(talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Queue.Queue<Job>, outcome: Outcome) {
+  const t = try SubscriptionRef.get(talk)
+  if ((try calc(() => lastOf(t))).id !== "emailSignIn") return
+  const step = try calc(() => afterOutcome({ to: "emailSignIn", act: { kind: "google" } }, outcome, ctxOf(t), "emailSignIn"))
+  try Queue.offer(jobs, { kind: "outcome", step })
+}
+
+effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Queue.Queue<Job>) {
+  const first = try s.setup.get()
+  if (mayStartGoogleSignIn("TabletGoogleEntry", "AndroidGooglePicker", first.graceAccount)) {
+    const signedIn = s.accounts.run({ kind: "signIn" }) catch () => false
+    const opens = Stream.filter(Stream.concat(Stream.fromEffect(s.setup.get()), s.setup.changes), (now) => canOpenGoogle(now) && googleOpensDirectly(now))
+    const ready = signedIn ? (try Effect.timeoutOrElse(Stream.runHead(opens), { duration: accountReadyMs, orElse: () => Effect.succeed(Option.none()) })) : Option.none()
+    if (Option.isNone(ready)) return try googleEnded(talk, jobs, (try s.setup.get()).facts.online ? "failed" : "offline")
+  }
+  const before = try s.setup.get()
+  const direct = try calc(() => googleOpensDirectly(before))
+  if (!canOpenGoogle(before) || !direct) return try googleEnded(talk, jobs, before.facts.online ? "failed" : "offline")
+  const opened = s.setup.send({ type: "openGoogle" }) catch () => undefined
+  if (opened === undefined) return try googleEnded(talk, jobs, "failed")
+  const finished = s.accounts.run({ kind: "connectGoogle", expectedEmail: "" }) catch () => false
+  const after = try s.setup.get()
+  const connected = finished && after.googleLink.tag === "GoogleLinkConnected"
+  const outcome: Outcome = connected ? "signedIn" : finished ? "left" : after.facts.online ? "failed" : "offline"
+  s.setup.send(outcome === "left" ? { type: "googleLeft" } : { type: "googleReturned" }) catch () => undefined
+  try googleEnded(talk, jobs, outcome)
 }
 
 effect function syncStage(s: Services, from: NodeId, to: NodeId, skips: boolean, skipped: readonly string[]) {
@@ -373,23 +401,6 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     else try Queue.offer(jobs, { kind: "turn" })
   }
 
-  effect function openGoogle() {
-    const before = try setup.get()
-    const direct = try calc(() => googleOpensDirectly(before))
-    if (!canOpenGoogle(before) || !direct) return
-    const opened = setup.send({ type: "openGoogle" }) catch () => undefined
-    if (opened === undefined) return
-    const finished = accounts.run({ kind: "connectGoogle", expectedEmail: "" }) catch () => false
-    const after = try setup.get()
-    const signedIn = finished && after.googleLink.tag === "GoogleLinkConnected"
-    const outcome: Outcome = signedIn ? "signedIn" : finished ? "left" : after.facts.online ? "failed" : "offline"
-    setup.send(outcome === "left" ? { type: "googleLeft" } : { type: "googleReturned" }) catch () => undefined
-    const t = try SubscriptionRef.get(talk)
-    if ((try calc(() => lastOf(t))).id !== "emailSignIn") return
-    const step = try calc(() => afterOutcome({ to: "emailSignIn", act: { kind: "google" } }, outcome, ctxOf(t), "emailSignIn"))
-    try Queue.offer(jobs, { kind: "outcome", step })
-  }
-
   effect function spelledEvent(count: number, what: SpelledKind) {
     tryPromise(() => deviceWifiStore.reportSpoken(count > 0)) catch () => undefined
     const t = try SubscriptionRef.get(talk)
@@ -470,7 +481,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   }
 
   const recorded = try calc(() => recordedVoice())
-  const deps: TurnDeps = { talk, jobs, events, io, recorded, status, workspace, scope, m, update, apply, answer, openGoogle }
+  const deps: TurnDeps = { talk, jobs, events, io, recorded, status, workspace, scope, m, update, apply, answer, openGoogle: () => openGoogle(services, talk, jobs) }
 
   effect function run(job: Job) {
     if (job.kind === "turn") return try runTurn(deps, job.from)
@@ -567,7 +578,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
 
   effect function joinedTyped() {
     m.typingNow = false
-    try go({ to: "connected", act: { kind: "wait" } }, "", undefined, true)
+    try go({ to: "email", act: { kind: "wait" } }, "", undefined, true)
   }
 
   return {

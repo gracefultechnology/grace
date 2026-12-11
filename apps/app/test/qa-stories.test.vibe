@@ -1024,6 +1024,21 @@ describe("Grace story-driven QA coverage", () => {
         }, { talk: atPhone, shown: [], turns: 0 })
         return [ctxOf(steps.talk).phone, steps.shown, steps.turns, steps.talk.epoch === atPhone.epoch, heardInPlace(steps.talk, "done"), heardInPlace(atPhone, "start over")]
       }))
+      const googleFirst = try Effect.orDie(Effect.try(() => {
+        const at = { ...ctx, online: true, phone: "5551234567" }
+        const step = (id: keyof typeof nodes, words: string, here = at) => {
+          const d = decide(nodes[id], id, here, words, true, true)
+          return d === undefined || d.step === "back" ? d?.step : { to: d.step.to, say: d.step.say, skipped: d.step.patch?.skipped }
+        }
+        return [
+          afterOutcome({ to: "email", act: { kind: "join" } }, "joined", at, "password").to,
+          step("email", "Something else"),
+          step("connected", "I don’t have a mobile"),
+          nodes.connected.skip?.(at).to,
+          (said("code", "123456 done", at) as { to?: string } | undefined)?.to,
+          [nodes.connected.step, nodes.code.step, nodes.email.step],
+        ]
+      }))
       const commandsWin = try Effect.orDie(Effect.try(() => [
         (said("wifi", "boom boom room", { ...ctx, networks: [networks[0] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
         (said("wifi", "the boom boom room one", { ...ctx, networks: [networks[1] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
@@ -1096,7 +1111,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(toldLine.text, firstLine.text)
         assert.deepEqual(chose?.step, { to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } })
         assert.equal(chose?.chip, "Google")
-        assert.deepEqual(putOff?.step, { to: "name", patch: { skipped: ["email"] }, say: "That’s fine. You can add it any time in Settings.", skips: true })
+        assert.deepEqual(putOff?.step, { to: "name", patch: { skipped: ["email", "account"] }, say: "That’s fine. You can add it any time in Settings.", skips: true })
         assert.isTrue(Setup.canOpenGoogle(told))
         const googleOpen = Setup.openGoogle(told)
         assert.isFalse(Setup.canSkip(googleOpen, "EmailStep"))
@@ -1138,7 +1153,15 @@ describe("Grace story-driven QA coverage", () => {
           ["Shall we try another network?", "You can also tap an answer. Shall we try another network?", "What’s your name?", "You can also type it. What’s your name?"],
         ])
         assert.deepEqual(dictated, ["9547783769", ["95", "954", "95477", "954778", "954778376", "9547783769"], 0, true, undefined, undefined])
-        assert.deepEqual(commandsWin, ["boomboomroom", "Boom-Boom Room", "Margaret's Wi-Fi", 80, false, "back", false, true, true, false, { to: "email", say: "Your Grace account is ready.", patch: { code: "123456", codeFailed: false }, act: { kind: "verify", code: "123456" } }, "5552"])
+        assert.deepEqual(googleFirst, [
+          "email",
+          { to: "connected", say: "That’s all right. Someone can help you add that later.", skipped: ["email"] },
+          { to: "name", say: "That’s all right. Someone can help with that later.", skipped: ["account"] },
+          "name",
+          "name",
+          [3, 3, 3],
+        ])
+        assert.deepEqual(commandsWin, ["boomboomroom", "Boom-Boom Room", "Margaret's Wi-Fi", 80, false, "back", false, true, true, false, { to: "name", say: "Your Grace account is ready.", patch: { code: "123456", codeFailed: false }, act: { kind: "verify", code: "123456" } }, "5552"])
         assert.deepEqual(numbers, [
           { to: "connected", patch: { phone: "555" }, brief: true },
           { to: "connected", patch: { phone: "555" }, say: "That’s not all of it yet. A mobile number has 10 numbers.", brief: true },

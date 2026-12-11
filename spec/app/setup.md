@@ -44,7 +44,12 @@ has a saved name, and whether cloud speech is available. Grace can think
 only while an email account is connected, the cloud account is usable and
 the tablet is online. The hand-over is the place after the last step, where
 set-up is ending. Each step belongs to one of the seven steps she sees;
-Get connected holds two, Wi-Fi and then the Grace account.
+Get connected holds two, Wi-Fi and then the Grace account. Her Grace
+account is made by signing in with Google on Email and calendar, so after
+Wi-Fi Grace asks about email and calendar next and the account step waits
+put off until that sign-in makes it true; only when she uses neither
+Google nor Apple does Grace make it with her mobile number and a texted
+code, shown as part of Email and calendar, and then go on to About you.
 
 ```quint
 import preferences as P from "./preferences"
@@ -425,6 +430,7 @@ pure val quietMoveMs: int = 250
 pure val nudgeAfterMs: int = 20000
 pure val nudgeLimit: int = 2
 pure val waitingScreenMs: int = 1800
+pure val accountReadyMs: int = 30000
 pure def readingMs(words: int, pacePercent: int): int = 500 + words * 40000 / (if (pacePercent > 0) pacePercent else 100)
 pure val volumeValues: Set[int] = Set(0, 20, 40, 60, 80, 100, 120)
 pure val byValues: Set[int] = Set(-20, 20, -1, 1)
@@ -579,8 +585,13 @@ pure def stepVoiceToldIsKept(before: Setup, after: Setup): bool = before.voiceTo
 
 ### Google's sign-in opens over Email and calendar, and Back or Not now leaves it
 
-On Email and calendar, once she chooses Google while the tablet is online
-and her Grace account is usable, Grace says "I'll open Google's sign-in
+On Email and calendar, once she chooses Google while the tablet is online,
+and her Grace account is not yet made, Grace first signs her in to Grace
+with the tablet's own Google account picker, which makes her Grace account
+from her Google account, and waits until it is usable; if that does not
+finish, Grace says the sign-in failed and offers Try again and Do this
+later, and set-up shows nothing borrowed from Settings. With her account
+usable, Grace says "I'll open Google's sign-in
 now. Follow the steps on the screen, and tell me if you get stuck, or if
 you'd like to do it later." and opens Google's own sign-in over set-up.
 She does every tap and all the typing there. While it is open, set-up says

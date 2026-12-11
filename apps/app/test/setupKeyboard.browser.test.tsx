@@ -17,6 +17,7 @@ it("lifts a typed box once above the keyboard and holds it there", async () => {
   await act(() => userEvent.click(page.getByRole("button", { name: "Voice on" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Keep it off for now" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Yes" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Something else" })));
   await expect.poll(() => document.querySelector("form input") !== null, { timeout: 30000 }).toBe(true);
   const keyboard = 356;
   await act(() => Promise.resolve(Object.assign(document.documentElement.dataset, { ime: String(keyboard) })).then(() => { window.dispatchEvent(new Event("graceime")); }));

@@ -5,9 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-re
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Schemas as NetworkSchemas } from "../gen/app__network.effect.vibe";
 import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
-import { GoogleConnection } from "./GraceAccountSettings.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import { googleOpensDirectly } from "./setupLines.ts";
 import { boxed, canGoBack, chipsOf, ctxOf, keepsPassword, lastOf, nodeNow, nodes, progressAt, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
@@ -183,7 +181,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
     }
     speech((s) => s.submit(words));
   };
-  const googleHere = last.id === "emailSignIn" && !googleOpensDirectly(setup);
   const at = progressAt(talk);
 
   return (
@@ -265,7 +262,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
               {value}
             </div>
           )}
-          {googleHere && !talkingView && <GoogleConnection onSetUp={() => undefined} />}
           {(found.length === 0 || reply) && (
             <div className="relative -mb-6 h-0 w-full max-w-[860px]">
               {reply && !reply.quiet && reply.phase !== "fill" && (
