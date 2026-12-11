@@ -192,9 +192,8 @@ export const lesson = (ctx: Ctx, skipped = false) => {
   const voice = ctx.volume > ctx.start.volume ? "louder" : ctx.volume < ctx.start.volume ? "softer" : undefined;
   const text = ctx.scale > ctx.start.scale ? "bigger" : ctx.scale < ctx.start.scale ? "smaller" : undefined;
   const did = voice && text ? `made me ${voice} and the writing ${text}` : voice ? `made me ${voice}` : text ? `made the writing ${text}` : undefined;
-  return did && !skipped
-    ? `You just ${did}. Any time, just tell me to speak louder or slower, or to make the writing bigger.`
-    : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
+  const ask = sizeAt(ctx) >= textSizes.length - 1 ? "Any time, just tell me to speak louder or slower, or to make the writing smaller." : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
+  return did && !skipped ? `You just ${did}. ${ask}` : ask;
 };
 const connectFrom = (ctx: Ctx): NodeId => (ctx.account ? "email" : ctx.online ? "connected" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
 const toName = (ctx: Ctx, say?: string, skipped = false): Step => ({ to: connectFrom(ctx), say: [say, lesson(ctx, skipped)].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
@@ -207,9 +206,15 @@ const sizeStep = (ctx: Ctx, by: number): Step => {
   if (index === sizeAt(ctx)) return { to: "readingAgain", say: by > 0 ? "This is already the largest size." : "This is already the smallest size." };
   return { to: "readingAgain", patch: { scale: size.percent }, say: index === textSizes.length - 1 ? "This is the largest size." : index === 0 ? "This is the smallest size." : undefined };
 };
+const largest = (now: Ctx): Step => {
+  const top = textSizes[textSizes.length - 1] ?? textSizes[1];
+  const said = sizeAt(now) >= textSizes.length - 1 ? "This is already the largest size. I can always read things out loud for you too." : "This is the largest size. I can always read things out loud for you too.";
+  const step = toName({ ...now, scale: top.percent }, said);
+  return { ...step, patch: { ...step.patch, scale: top.percent } };
+};
 const sizeOptions = (ctx: Ctx, first: boolean): Option[] => [
   first || sizeAt(ctx) >= textSizes.length - 1 || sizeAt(ctx) <= 0 ? { label: "Yes", match: yes, go: (now) => toName(now) } : { label: "That’s good", match: good, go: (now) => toName(now) },
-  { label: first ? "Make it bigger" : "Bigger", match: bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => sizeStep(now, 1) },
+  { label: first ? "Make it bigger" : "Bigger", match: bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => (sizeAt(now) + 1 >= textSizes.length - 1 ? largest(now) : sizeStep(now, 1)) },
   { label: "Smaller", match: smaller, hidden: first || sizeAt(ctx) <= 0, go: (now) => sizeStep(now, -1) },
   ...(!first && sizeAt(ctx) >= textSizes.length - 1 ? [{ label: "Still hard to read", match: /still|hard to read|can'?t read|no\b/u, go: (now: Ctx): Step => toName(now, "That’s all right. I can always read things out loud for you.") }] : []),
 ];
