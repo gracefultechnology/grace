@@ -11,7 +11,7 @@ import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
 import { googleOpensDirectly } from "./setupLines.ts"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, canGoBack, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, canGoBack, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -311,6 +311,11 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     }
     const landed = try calc(() => lastOf(after))
     try syncStage(services, from, landed.id, step !== "back" && step.skips === true, landed.ctx.skipped)
+    const settled = try setup.get()
+    if (step !== "back" && nodes[landed.id].detour !== true && nodes[landed.id].auto === undefined && orderOf(settled.progress.step) > orderOf(stageOfNode(nodeOf[landed.id]))) {
+      const ahead = try calc(() => entryOf(settled.progress.step, landed.ctx))
+      if (ahead !== landed.id) try SubscriptionRef.update(talk, (t) => landedOn(t, ahead))
+    }
     try refreshLive()
     const now = try SubscriptionRef.get(talk)
     if (now.live.voice !== handled) try toggle(now.live.voice)

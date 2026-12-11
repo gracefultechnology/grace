@@ -680,6 +680,7 @@ export const questionOf = (talk: Talk): Piece[] => sentences(nodeNow(talk).say(c
 export const expand = (pieces: ReturnType<typeof piecesOf>): Piece[] => pieces.flatMap((piece) => (piece.text ? sentences(piece.text).map((text) => ({ text, shown: piece.shown, question: Boolean(piece.question) })) : []));
 export const asksLate = (talk: Talk) => !talk.returning && !talk.brief;
 export const nudged = (talk: Talk): Talk => freshTurn(talk, { nudge: talk.nudge + 1, lead: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge), returning: false, brief: true });
+export const landedOn = (talk: Talk, id: NodeId): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), id }] });
 export const withSpoken = (talk: Talk, spoken: number): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, spoken } }] });
 export const entryOf = (stage: string, ctx: Ctx): NodeId =>
   stage === "MeetStep" ? "meet" : stage === "ComfortStep" ? "reading" : stage === "WifiStep" || stage === "AccountStep" ? connectFrom(ctx)
