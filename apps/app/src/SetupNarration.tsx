@@ -9,24 +9,24 @@ export function SetupNarration({ lineKey, preferences, onSpeaking }: {
   preferences: DisplayPreferences;
   onSpeaking: (playing: boolean) => void;
 }) {
-  const media = useRef<HTMLAudioElement | null>(null);
-  const player = useRef<ReturnType<typeof recordedSetupLine> | undefined>(undefined);
+  const mediaRef = useRef<HTMLAudioElement | null>(null);
+  const playerRef = useRef<ReturnType<typeof recordedSetupLine> | undefined>(undefined);
   const { volume } = preferences;
   const rate = speechRatePercent(preferences) / 100;
   const configure = useCallback((audio: HTMLAudioElement | null) => {
-    media.current = audio;
+    mediaRef.current = audio;
     if (!audio) return;
     audio.volume = volume / 100;
     audio.defaultPlaybackRate = rate;
     audio.playbackRate = audio.defaultPlaybackRate;
   }, [rate, volume]);
   const bind = useCallback((element: HTMLDivElement | null) => {
-    if (!element || !media.current) return;
-    const recording = recordedSetupLine(media.current, lineKey);
-    player.current = recording;
+    if (!element || !mediaRef.current) return;
+    const recording = recordedSetupLine(mediaRef.current, lineKey);
+    playerRef.current = recording;
     recording.replay();
     return () => {
-      player.current = undefined;
+      playerRef.current = undefined;
       recording.close();
       onSpeaking(false);
     };
@@ -35,7 +35,7 @@ export function SetupNarration({ lineKey, preferences, onSpeaking }: {
   return (
     <div ref={bind}>
       <audio ref={configure} onPlaying={() => onSpeaking(true)} onPause={() => onSpeaking(false)} onEnded={() => onSpeaking(false)} onError={() => onSpeaking(false)} />
-      <Button variant="tinted" size="pill" onClick={() => player.current?.replay()}>Read aloud</Button>
+      <Button variant="tinted" size="pill" onClick={() => playerRef.current?.replay()}>Read aloud</Button>
     </div>
   );
 }
