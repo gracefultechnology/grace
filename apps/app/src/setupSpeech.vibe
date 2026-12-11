@@ -5,13 +5,14 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
 import type { SpelledKind } from "./deviceVoice.ts"
 import { browserVoice } from "./browserVoice.ts"
+import { type RecordedVoice, clipOf, recordedVoice } from "./recordedVoice.ts"
 import { deviceWifiStore } from "./wifiStore.ts"
 import { AccountActions } from "./graceAccount.vibe"
 import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
 import { googleOpensDirectly } from "./setupLines.ts"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, canGoBack, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, canGoBack, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -140,6 +141,7 @@ type TurnDeps = {
   jobs: Queue.Queue<Job>
   events: Queue.Queue<Heard>
   io: DeviceVoice | undefined
+  recorded: RecordedVoice | undefined
   status: { speaks: boolean; hears: boolean }
   workspace: Workspaces.Shape
   scope: Scope.Scope
@@ -153,12 +155,15 @@ type TurnDeps = {
 effect function hush(d: TurnDeps) {
   const device = d.io
   if (device !== undefined) tryPromise(() => device.stop()) catch () => undefined
+  const recorded = d.recorded
+  if (recorded !== undefined) Effect.try(() => recorded.stop()) catch () => undefined
   const stop = d.m.hearingStop
   d.m.hearingStop = undefined
   if (stop !== undefined) tryPromise(() => stop()) catch () => undefined
 }
 
-effect function speakOne(d: TurnDeps, text: string, shown: boolean) {
+effect function speakOne(d: TurnDeps, piece: Piece) {
+  const { text, shown } = piece
   const device = d.io
   const prefs = (try d.workspace.get()).preferences.session
   if (device === undefined || !d.status.speaks) {
@@ -166,8 +171,28 @@ effect function speakOne(d: TurnDeps, text: string, shown: boolean) {
     try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
     return
   }
+  const rate = speechRatePercent(prefs) / 100
+  const caption = () => { Queue.offerUnsafe(d.events, { kind: "caption", line: shown ? text : undefined }) }
+  const recorded = d.recorded
+  const own = try calc(() => clipOf(text))
+  const files = own !== undefined ? [own] : piece.offline === undefined ? undefined : piece.offline === "" ? [] : try calc(() => sentences(piece.offline ?? "").map((one) => clipOf(one)))
+  if (recorded !== undefined && files !== undefined && files.every((file) => file !== undefined)) {
+    if (files.length === 0) {
+      caption()
+      try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
+      return
+    }
+    let first = true
+    for (const file of files) {
+      if (!first) try Effect.sleep(sentenceGapMs)
+      const played = tryPromise(() => recorded.play(file ?? "", rate, prefs.volume / 100, first ? caption : () => undefined)) catch () => false
+      if (!played && first) break
+      first = false
+    }
+    if (!first) return
+  }
   const said = try calc(() => spokenText(text))
-  tryPromise(() => device.say([said], speechRatePercent(prefs) / 100, prefs.volume / 100, () => { Queue.offerUnsafe(d.events, { kind: "caption", line: shown ? text : undefined }) })) catch () => false
+  tryPromise(() => device.say([said], rate, prefs.volume / 100, caption)) catch () => false
 }
 
 effect function runTurn(d: TurnDeps, from: Resume | undefined) {
@@ -199,7 +224,7 @@ effect function runTurn(d: TurnDeps, from: Resume | undefined) {
       try Effect.sleep(try calc(() => readingMs(wordCount(piece.text), pacePercentOf[prefs.pace])))
     } else {
       if (index === 0 && piece.shown) try d.update((now) => ({ ...now, line: "" }))
-      try speakOne(d, piece.text, piece.shown)
+      try speakOne(d, piece)
     }
     try Effect.sleep(index + 1 < parts.length || late ? sentenceGapMs : beforeListeningMs)
     index += 1
@@ -407,7 +432,8 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     if (decision !== undefined) try go(decision.step, words, decision.chip, decision.quiet)
   }
 
-  const deps: TurnDeps = { talk, jobs, events, io, status, workspace, scope, m, update, apply, answer, openGoogle }
+  const recorded = try calc(() => recordedVoice())
+  const deps: TurnDeps = { talk, jobs, events, io, recorded, status, workspace, scope, m, update, apply, answer, openGoogle }
 
   effect function run(job: Job) {
     if (job.kind === "turn") return try runTurn(deps, job.from)

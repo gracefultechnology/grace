@@ -20,7 +20,8 @@ written, and every answer can be tapped. From the moment the tablet is
 online and her Grace account is usable, and while cloud speech reports it
 is available, Grace also speaks each line, word for word as written, and
 hears the answer through Grace Cloud speech. Speech is Cartesia through the
-cloud. The
+cloud, and the fixed lines also have recordings of that voice bundled with
+the tablet. The
 record survives a restart, unlike the conversation. Which email accounts
 exist, and how one is connected, is the accounts model's; whether the cloud
 account is signed in and usable is the cloud connection's; her name is the
@@ -467,9 +468,15 @@ is available, Grace speaks each line exactly as it is written, and Talk is
 the dock's main button; otherwise Type is the main button. An email
 account is not needed for her to speak. The hand-over's line is spoken the
 same way. Whenever her cloud voice does not speak a line, from the very
-first screen, the tablet's own voice says it in the same words, at her
-volume and pace; a tablet without one leaves the line written. Every line
-can still be answered by tapping.
+first screen, Grace says it in her recorded voice: recordings of her
+Cartesia voice bundled with the tablet, one for each sentence, at her
+volume and pace, with the same breath between sentences. A sentence that
+names a network, her name or her own words has no recording, so Grace says
+its nameless wording instead ("What's the Wi-Fi password?" for "What's the
+password for Smith Family?"), while the screen still shows it as written.
+Only a sentence with no recording either way is said by the tablet's own
+voice, in the same words; a tablet without one leaves the line written.
+Every line can still be answered by tapping.
 
 ```quint
 pure def speaks(f: SetupFacts): bool = f.online and f.cloudUsable and f.speechAvailable

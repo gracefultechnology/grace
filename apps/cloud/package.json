@@ -31,7 +31,7 @@
     "esbuild": "catalog:",
     "wrangler": "4.164.0",
     "vibelang": "0.0.13",
-    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.0/vibestack-0.4.0.tgz",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

@@ -40,7 +40,7 @@ export type Ctx = {
 };
 
 export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "firstTry" | "firstAnswer" | "firstAdd" | "firstAddCheck" | "done";
-export type Step = { to: NodeId; patch?: Partial<Ctx>; say?: string; after?: string; voice?: boolean; brief?: boolean; act?: Act; skips?: boolean };
+export type Step = { to: NodeId; patch?: Partial<Ctx>; say?: string; offline?: string; after?: string; voice?: boolean; brief?: boolean; act?: Act; skips?: boolean };
 export type Option = { label: string; match: RegExp; go: (ctx: Ctx) => Step; hidden?: boolean };
 type Mode = "choice" | "name" | "spell" | "digits" | "password" | "code" | "wake";
 
@@ -64,7 +64,10 @@ export type Node = {
   hearing?: boolean;
   detour?: boolean;
   auto?: (ctx: Ctx) => Step;
+  offline?: Partial<Record<Said, (ctx: Ctx) => string>>;
 };
+type Said = "say" | "again" | "back" | "show" | "aloud";
+const nameless = (node: Node, key: Exclude<Said, "aloud">, ctx: Ctx) => node.offline?.[key]?.(ctx) ?? node[key]?.(ctx);
 
 export const steps = ["Meet Grace", "Get comfortable", "Get connected", "Email and calendar", "About you", "Working together", "First try"];
 
@@ -326,7 +329,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "What should I call you?",
     free: (said) => {
       const name = nameFrom(said);
-      return name ? { to: "together", patch: { name }, say: `Nice to meet you, ${name.split(" ")[0] ?? ""}.`, act: { kind: "name", name } } : undefined;
+      return name ? { to: "together", patch: { name }, say: `Nice to meet you, ${name.split(" ")[0] ?? ""}.`, offline: "Nice to meet you.", act: { kind: "name", name } } : undefined;
     },
     skip: skipAboutYou,
     again: () => "What’s your name?",
@@ -343,6 +346,7 @@ export const nodes: Record<NodeId, Node> = {
       const names = firstNames(ctx);
       return names.length > 1 ? `Is it ${names.slice(0, -1).join("? ")}? Or ${names.at(-1) ?? ""}?` : `Is it ${names[0] ?? "one of these"}?`;
     },
+    offline: { again: () => "Your Wi‑Fi networks are on the screen. Which one is yours?" },
   },
   wifiOff: {
     step: 2,
@@ -385,6 +389,7 @@ export const nodes: Record<NodeId, Node> = {
     again: () => "Say it one letter at a time, then say done.",
     show: (ctx) => `The password for ${ctx.network ?? "your Wi‑Fi"}`,
     back: (ctx) => `What’s the password for ${ctx.network ?? "your Wi‑Fi"}?`,
+    offline: { back: () => "What’s the Wi‑Fi password?", show: () => "What’s the Wi‑Fi password?" },
     label: () => "Type the password",
     options: () => [{ label: "I don’t know it", match: /don'?t know|no idea|where is it|can'?t find/u, go: () => ({ to: "password", say: "That’s all right. It’s often on a sticker on your internet box.", brief: true }) }],
     help: () => "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished.",
@@ -394,6 +399,7 @@ export const nodes: Record<NodeId, Node> = {
     step: 2,
     say: (ctx) => `That password didn’t work for ${ctx.network ?? "your Wi‑Fi"}. It’s often on a sticker on your internet box. Shall we try again?`,
     show: () => "That password didn’t work",
+    offline: { say: () => "That password didn’t work. It’s often on a sticker on your internet box. Shall we try again?" },
     back: () => "That password didn’t work. Shall we try again?",
     options: () => [
       { label: "Try again", match: /try again|again|yes|ok|okay|sure/u, go: () => ({ to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true }) },
@@ -405,6 +411,7 @@ export const nodes: Record<NodeId, Node> = {
     step: 2,
     say: (ctx) => `I couldn’t reach ${ctx.network ?? "that network"}. It may be too far from the tablet. Shall we try another network?`,
     show: (ctx) => `I couldn’t reach ${ctx.network ?? "that network"}`,
+    offline: { say: () => "I couldn’t reach that network. It may be too far from the tablet. Shall we try another network?", show: () => "I couldn’t reach that network." },
     back: () => "Shall we try another network?",
     options: () => [
       { label: "Choose another network", match: /another|different|other|yes|ok|okay|sure|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, spoken: 0 }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
@@ -523,6 +530,7 @@ export const nodes: Record<NodeId, Node> = {
     aloud: (ctx) => `${ctx.event ?? ""}.`,
     say: () => "Shall I add that?",
     show: () => "Shall I add this?",
+    offline: { aloud: () => "Here’s what I have.", say: () => "Is that right?" },
     value: (ctx) => ctx.event,
     options: () => [
       { label: "Yes", match: yes, go: () => ({ to: "done", say: "Done. It’s on your calendar." }) },
@@ -535,6 +543,7 @@ export const nodes: Record<NodeId, Node> = {
     home: true,
     say: (ctx) => `This is your Home${ctx.name ? `, ${ctx.name.split(" ")[0] ?? ""}` : ""}. Whenever you want me, just say Hey Grace.${ctx.skipped.length ? " What we skipped is waiting in Settings." : ""}`,
     show: () => "Welcome to your Home",
+    offline: { say: (ctx) => nodes.done.say({ ...ctx, name: undefined }) },
   },
 };
 
@@ -575,7 +584,8 @@ export function decide(node: Node, here: NodeId, ctx: Ctx, words: string, fromTa
   }
   const free = node.free?.(words, ctx);
   if (free) return say(free);
-  return say({ to: here, say: `Sorry, I didn’t catch that. ${(node.again ?? node.back ?? node.show)(ctx)}`, brief: true });
+  const missed = node.again ? "again" : node.back ? "back" : "show";
+  return say({ to: here, say: `Sorry, I didn’t catch that. ${(node.again ?? node.back ?? node.show)(ctx)}`, offline: `Sorry, I didn’t catch that. ${nameless(node, missed, ctx) ?? ""}`, brief: true });
 }
 
 export function submitted(node: Node, ctx: Ctx, typed: string): Step | undefined {
@@ -596,10 +606,14 @@ export function chipsOf(node: Node, ctx: Ctx): { readonly networks: readonly Net
   return { networks: found, chips: [...visible.map((option) => ({ label: option.label, skip: false })), ...(skipChip ? [{ label: "Skip", skip: true }] : [])] };
 }
 
-export const sentences = (text: string): readonly string[] => text.match(/[^.!?]+[.!?]*/gu)?.map((part) => part.trim()).filter(Boolean) ?? [text];
+export const sentences = (text: string): readonly string[] => text.match(/[^.!?]+[.!?]*[”"]?/gu)?.map((part) => part.trim()).filter(Boolean) ?? [text];
 export const spokenText = (text: string) => text.replace(/[’]/gu, "'").replace(/“|”/gu, "");
 export const wordCount = (text: string) => text.split(/\s+/u).length;
-export const nudgeLine = (node: Node, ctx: Ctx, nudge: number) => (nudge === 0 ? (node.again?.(ctx) ?? `Take your time. ${node.show(ctx)}`) : `You can also tap an answer. ${node.show(ctx)}`);
+export const nudgeLine = (node: Node, ctx: Ctx, nudge: number, offline = false) => {
+  const show = offline ? nameless(node, "show", ctx) : node.show(ctx);
+  const again = offline ? nameless(node, "again", ctx) : node.again?.(ctx);
+  return nudge === 0 ? (again ?? `Take your time. ${show ?? ""}`) : `You can also tap an answer. ${show ?? ""}`;
+};
 export const keepsPassword = (id: NodeId) => id === "password" || id === "wifiWrong" || id === "wifiFar";
 export const spellsAloud = (node: Node, id: NodeId) => node.mode === "spell" || node.mode === "password" || id === "plan";
 
@@ -616,6 +630,7 @@ export type Talk = {
   readonly reply?: Reply;
   readonly nudge: number;
   readonly lead?: string;
+  readonly leadOffline?: string;
   readonly after?: string;
   readonly brief: boolean;
   readonly returning: boolean;
@@ -632,7 +647,7 @@ export const lastOf = (talk: Talk): Entry => talk.trail[talk.trail.length - 1] ?
 export const ctxOf = (talk: Talk): Ctx => ({ ...lastOf(talk).ctx, ...talk.live });
 export const nodeNow = (talk: Talk): Node => shownNode(lastOf(talk).id, talk.live.voice);
 export const progressAt = (talk: Talk) => nodes[[...talk.trail].reverse().find((entry) => !nodes[entry.id].detour)?.id ?? "meet"].step;
-export const freshTurn = (talk: Talk, patch: Partial<Talk>): Talk => ({ ...talk, ...patch, epoch: talk.epoch + 1 });
+export const freshTurn = (talk: Talk, patch: Partial<Talk>): Talk => ({ ...talk, leadOffline: undefined, ...patch, epoch: talk.epoch + 1 });
 
 export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, here: NodeId, heard: boolean) => boolean): Talk {
   const here = lastOf(talk);
@@ -642,7 +657,7 @@ export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, h
     : chosen;
   return freshTurn(talk, {
     trail: [...talk.trail, { id: step.to, ctx: { ...here.ctx, ...step.patch } }],
-    lead: step.say, after: step.after, returning: false, brief: Boolean(step.brief), nudge: 0,
+    lead: step.say, leadOffline: step.offline, after: step.after, returning: false, brief: Boolean(step.brief), nudge: 0,
   });
 }
 
@@ -677,18 +692,28 @@ export function toggled(talk: Talk, speaks: boolean, resumable: boolean, asking:
   return { talk: freshTurn(talk, again(true)), then: "turn" };
 }
 
-export type Piece = { readonly text: string; readonly shown: boolean; readonly question: boolean };
-export function piecesOf(talk: Talk): readonly { readonly text?: string; readonly shown: boolean; readonly question?: boolean }[] {
+export type Piece = { readonly text: string; readonly offline?: string; readonly shown: boolean; readonly question: boolean };
+type Line = { readonly text?: string; readonly offline?: string; readonly shown: boolean; readonly question?: boolean };
+export function piecesOf(talk: Talk): readonly Line[] {
   const node = nodeNow(talk);
   const ctx = ctxOf(talk);
-  if (talk.returning) return [{ text: (node.back ?? node.show)(ctx), shown: true, question: true }];
-  if (talk.brief) return talk.lead ? [{ text: talk.lead, shown: true, question: true }] : [];
-  return [{ text: talk.lead, shown: true }, { text: node.intro?.(ctx), shown: true }, { text: talk.after, shown: true }, { text: node.aloud?.(ctx), shown: false }];
+  if (talk.returning) return [{ text: (node.back ?? node.show)(ctx), offline: node.back ? node.offline?.back?.(ctx) : node.offline?.show?.(ctx), shown: true, question: true }];
+  if (talk.brief) return talk.lead ? [{ text: talk.lead, offline: talk.leadOffline, shown: true, question: true }] : [];
+  return [{ text: talk.lead, offline: talk.leadOffline, shown: true }, { text: node.intro?.(ctx), shown: true }, { text: talk.after, shown: true }, { text: node.aloud?.(ctx), offline: node.offline?.aloud?.(ctx), shown: false }];
 }
-export const questionOf = (talk: Talk): Piece[] => sentences(nodeNow(talk).say(ctxOf(talk))).map((text) => ({ text, shown: true, question: true }));
-export const expand = (pieces: ReturnType<typeof piecesOf>): Piece[] => pieces.flatMap((piece) => (piece.text ? sentences(piece.text).map((text) => ({ text, shown: piece.shown, question: Boolean(piece.question) })) : []));
+const paired = (text: string, offline: string | undefined): readonly { readonly text: string; readonly offline?: string }[] => {
+  const shown = sentences(text);
+  if (offline === undefined) return shown.map((one) => ({ text: one }));
+  const said = sentences(offline);
+  const head = shown.findIndex((one, index) => one !== said[index]);
+  const from = head === -1 ? shown.length : head;
+  const differs = shown.length - from === said.length - from;
+  return shown.map((one, index) => ({ text: one, offline: index < from || differs ? said[index] : index === from ? said.slice(from).join(" ") : "" }));
+};
+export const questionOf = (talk: Talk): Piece[] => paired(nodeNow(talk).say(ctxOf(talk)), nodeNow(talk).offline?.say?.(ctxOf(talk))).map((one) => ({ ...one, shown: true, question: true }));
+export const expand = (pieces: readonly Line[]): Piece[] => pieces.flatMap((piece) => (piece.text ? paired(piece.text, piece.offline).map((one) => ({ ...one, shown: piece.shown, question: Boolean(piece.question) })) : []));
 export const asksLate = (talk: Talk) => !talk.returning && !talk.brief;
-export const nudged = (talk: Talk): Talk => freshTurn(talk, { nudge: talk.nudge + 1, lead: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge), returning: false, brief: true });
+export const nudged = (talk: Talk): Talk => freshTurn(talk, { nudge: talk.nudge + 1, lead: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge), leadOffline: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge, true), returning: false, brief: true });
 export const landedOn = (talk: Talk, id: NodeId): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), id }] });
 export const withSpoken = (talk: Talk, spoken: number): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, spoken } }] });
 export const entryOf = (stage: string, ctx: Ctx): NodeId =>
@@ -712,7 +737,7 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
   if (act.kind === "choose" || act.kind === "join" || act.kind === "wait") {
     if (outcome === "joined") return { to: "connected", say: "You’re connected!" };
     if (outcome === "wrong") return { to: "wifiWrong" };
-    return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, brief: true } : { to: "wifiFar" };
+    return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, offline: "I still can’t reach it. Moving the tablet closer to your internet box can help.", brief: true } : { to: "wifiFar" };
   }
   if (act.kind === "sendCode") return outcome === "failed" ? { to: "connected", patch: { phone: "" }, say: "I couldn’t send a text to that number. Let’s try again.", brief: true } : step;
   if (act.kind === "verify") return outcome === "failed" ? { to: "code", patch: { code: "", codeFailed: true }, act: { kind: "sendCode", phone: ctx.phone } } : { ...step, patch: { ...step.patch, codeFailed: false } };

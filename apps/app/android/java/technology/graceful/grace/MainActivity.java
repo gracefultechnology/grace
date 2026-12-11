@@ -137,6 +137,7 @@ public class MainActivity extends ElizaBridgeActivity {
   preferSixtyHertz();
   findViewById(android.R.id.content).setBackgroundResource(R.color.paper);
   getBridge().getWebView().setBackgroundColor(ContextCompat.getColor(this, R.color.paper));
+  getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
   ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (view, insets) -> {
    int edges = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
    Insets bars = insets.getInsets(edges);

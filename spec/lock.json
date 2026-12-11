@@ -2908,7 +2908,7 @@
     },
     "spec/app/setup.md": {
       "@document": [
-        "bc9e03775177"
+        "c89f793c8c63"
       ],
       "## Story: Set up my tablet": [
         "cf36dcdca9f4"
@@ -2950,33 +2950,33 @@
       ],
       "Story: Set up my tablet / Within a run, a step advances only on its own answer, a skip, or its outcome coming true": [
         "123b8bface2e",
-        "107611bc6ea1",
-        "4e5b173b6456"
+        "215f170899b8",
+        "e99cdf854274"
       ],
       "Story: Set up my tablet / Each practice step rings at most one control": [
         "0e468a2dc3b8",
-        "a51616ea4fd3",
-        "e99ce150eaa6"
+        "5e0df7d061d7",
+        "af7605fd805c"
       ],
       "Story: Set up my tablet / Every step but the explanation can be put off, at a stated cost, and is offered again in one place": [
         "7d8fe934822c",
         "2813cadd4fb8",
-        "6f93ca1a3601"
+        "990fad50b4a0"
       ],
       "Story: Set up my tablet / Set-up never passes the account step without an account": [
         "51034dccefba",
         "de2c85c76e05",
-        "aa7fcc800af9"
+        "b005f6ba00d0"
       ],
       "Story: Set up my tablet / Set-up ends only while Grace can think": [
         "098bedb83271",
         "35ace2cadd58",
         "43b5c054c191"
       ],
-      "Story: Set up my tablet / Set-up is written, and spoken only while cloud speech is available": [
-        "1744819cda03",
-        "29ba09e3f707",
-        "3f69ef6e99c6"
+      "Story: Set up my tablet / Set-up reads its recorded lines offline and Talk practice needs cloud speech": [
+        "e167e2da98b2",
+        "096baa4ea7b2",
+        "6afd38708e7b"
       ],
       "Story: Set up my tablet / Every step before the current one is answered, put off or already true": [
         "9d35adfd0a19",
@@ -2986,7 +2986,7 @@
       "Story: Set up my tablet / Leaving mid-way resumes at the same step": [
         "044618069d57",
         "c0490fe30b4a",
-        "6f93ca1a3601"
+        "990fad50b4a0"
       ],
       "Story: Set up my tablet / Set-up ends while Grace can think and she keeps going": [
         "739a4a5f6faa",
@@ -3006,7 +3006,7 @@
       "Story: Set up my tablet / Every way through set-up is reachable": [
         "4ee2bc17bdca",
         "3b608179f11f",
-        "aa7fcc800af9"
+        "b005f6ba00d0"
       ],
       "## Story: Sign in to Grace and manage my subscription": [
         "50d6a8c9e095"
