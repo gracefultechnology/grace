@@ -166,8 +166,8 @@ const softer = /\b(softer|quieter|too loud|turn it down|lower)\b/u;
 const good = /good|better|fine|perfect|yes|right|great|ok/u;
 const volumeStep = (ctx: Ctx, by: number, to: NodeId = "hearAgain"): Step => {
   const volume = volumeAfter(ctx.volume, by);
-  if (volume === ctx.volume) return { to, say: by > 0 ? "I’m already as loud as I can go. My words will always be on the screen too." : "I’m already as quiet as I go." };
-  return { to, patch: { volume }, say: volume === 100 ? "This is as loud as I can go. My words will always be on the screen too." : volume === quietestVolume ? "This is as quiet as I go." : undefined };
+  if (volume === ctx.volume) return { to, say: by > 0 ? "I’m already as loud as I can go." : "I’m already as quiet as I go." };
+  return { to, patch: { volume }, say: volume === 100 ? "This is as loud as I can go." : volume === quietestVolume ? "This is as quiet as I go." : undefined };
 };
 const hearQuestion = (ctx: Ctx) => (ctx.volume >= 100 ? "Can you hear me all right now?" : ctx.volume <= quietestVolume ? "Is this comfortable?" : "How’s this?");
 const readQuestion = (ctx: Ctx) => (sizeAt(ctx) >= textSizes.length - 1 ? "Is this easier to read?" : sizeAt(ctx) <= 0 ? "Is this comfortable to read?" : "How’s this?");

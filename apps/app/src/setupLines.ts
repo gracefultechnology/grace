@@ -82,8 +82,8 @@ export const readAnswers = (at: number, first: boolean): readonly string[] => [
   ...(!first && at >= textSizeCount - 1 ? ["Still hard to read"] : []),
 ];
 export const volumeNote = (volume: number, by: number, moved: boolean): string | undefined =>
-  !moved ? (by > 0 ? "I’m already as loud as I can go. My words will always be on the screen too." : "I’m already as quiet as I go.")
-  : volume >= 100 ? "This is as loud as I can go. My words will always be on the screen too." : volume <= 20 ? "This is as quiet as I go." : undefined;
+  !moved ? (by > 0 ? "I’m already as loud as I can go." : "I’m already as quiet as I go.")
+  : volume >= 100 ? "This is as loud as I can go." : volume <= 20 ? "This is as quiet as I go." : undefined;
 export const sizeNote = (at: number, by: number, moved: boolean): string | undefined =>
   !moved ? (by > 0 ? "This is already the largest size." : "This is already the smallest size.")
   : at >= textSizeCount - 1 ? "This is the largest size." : at <= 0 ? "This is the smallest size." : undefined;
