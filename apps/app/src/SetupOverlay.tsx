@@ -158,9 +158,9 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const showKeyboard = keyboard && typing;
   const shift = showKeyboard ? lift : 0;
   const boxRef = (form: HTMLFormElement | null) => {
-    const column = form?.parentElement;
+    const column = form?.closest<HTMLElement>("[data-lifts]");
     if (!form || !column) return;
-    const moved = new DOMMatrixReadOnly(getComputedStyle(column).transform).m42;
+    const moved = new DOMMatrixReadOnly(getComputedStyle(column).transform).m42 + new DOMMatrixReadOnly(getComputedStyle(form).transform).m42;
     const want = showKeyboard ? Math.max(0, Math.ceil(form.getBoundingClientRect().bottom - moved - (above - 32))) : 0;
     if (want !== lift) setLift(want);
   };
@@ -199,7 +199,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </button>
           </div>
         </div>
-        <div style={{ paddingTop: 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
+        <div data-lifts style={{ paddingTop: 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           {introducing && <GraceOrb glow="welcome" size={132} animated />}
           <div style={{ minHeight: found.length === 0 ? 302 : undefined }} className="flex w-full flex-col items-center gap-6">
