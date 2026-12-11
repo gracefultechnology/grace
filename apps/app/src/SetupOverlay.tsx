@@ -2,7 +2,7 @@
 import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect, Schema } from "effect";
 import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
-import { type FormEvent, type ReactNode, useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Schemas as NetworkSchemas } from "../gen/app__network.effect.vibe";
 import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { GoogleConnection } from "./GraceAccountSettings.tsx";
@@ -86,6 +86,8 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const chipsRef = useRef<HTMLDivElement>(null);
   const [keyboard, setKeyboard] = useState(false);
   const [lift, setLift] = useState(0);
+  const [orbHidden, setOrbHidden] = useState(false);
+  const [, settle] = useReducer((n: number) => n + 1, 0);
   const above = useSyncExternalStore(onKeyboard, keyboardTop, keyboardTop);
   const bubbleRef = useCallback((to: HTMLDivElement | null) => {
     if (!to) return;
@@ -145,7 +147,10 @@ function SetupScreen({ setup }: { setup: Setup }) {
     const column = form?.parentElement;
     if (!form || !column) return;
     const moved = new DOMMatrixReadOnly(getComputedStyle(column).transform).m42;
-    const want = showKeyboard ? Math.max(0, Math.ceil(form.getBoundingClientRect().bottom - moved - (above - 32))) : 0;
+    const need = showKeyboard ? Math.ceil(form.getBoundingClientRect().bottom - moved + (orbHidden ? 112 : 0) - (above - 32)) : 0;
+    const hide = need > 110;
+    const want = Math.max(0, hide ? need - 112 : need);
+    if (hide !== orbHidden) setOrbHidden(hide);
     if (want !== lift) setLift(want);
   };
   const pick = (label: string, skip: boolean) => speech((s) => (skip ? s.skip() : s.answer(label, true)));
@@ -183,15 +188,15 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </button>
           </div>
         </div>
-        <div style={{ paddingTop: (showKeyboard && zoom > 1) || found.length > 0 || sample ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
+        <div style={{ paddingTop: found.length > 0 || sample ? (zoom > 1.1 ? 0 : 32) : zoom > 1.2 ? 40 : zoom > 1.1 ? 84 : 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
-          {(!showKeyboard || zoom <= 1) && (
+          {!(showKeyboard && orbHidden) && (
             <span className="relative inline-flex">
               <GraceOrb glow={talkingView ? "welcome" : "rest"} size={88} animated={status !== "idle"} />
               {status === "listening" && <span aria-hidden className="pointer-events-none absolute -inset-5 rounded-full border-[3px] border-primary/30 motion-safe:animate-pulse" />}
             </span>
           )}
-          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && !(showKeyboard && zoom > 1) && "min-h-[2.3em]")}>
+          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} style={{ fontSize: 46 * zoom }} className={cn("m-0 max-w-[860px] leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
             {talkingView && line !== undefined ? line : node.show(ctx)}
           </h1>
           {sample && !showKeyboard && (last.id === "readingAgain" || !talkingView || line === node.show(ctx)) && (
@@ -253,7 +258,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </div>
           )}
           {googleHere && !talkingView && <GoogleConnection onSetUp={() => undefined} />}
-          {((found.length === 0 && !(showKeyboard && zoom > 1)) || reply) && (
+          {(found.length === 0 || reply) && (
             <div className="flex min-h-[60px] w-full max-w-[860px] justify-end">
               {reply && !reply.quiet && reply.phase !== "fill" && (
                 <div ref={bubbleRef} data-chip={reply.chip} className={cn("origin-center transition-[opacity,transform] duration-300 ease-out", reply.phase === "leave" && "-translate-y-1.5 opacity-0")}>
