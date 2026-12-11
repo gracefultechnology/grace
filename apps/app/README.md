@@ -566,7 +566,8 @@ Then:
    read from that shell only: never paste it into a chat, an issue, a file or a command line, where it
    would be kept.
 3. Run `node scripts/onboarding-voice.ts`.
-4. Play each clip the recorder lists as having a different transcript.
+4. Play each clip the recorder lists as having a different transcript. To re-record a single sentence, run
+   `node scripts/onboarding-voice.ts --retake <clip-id>`.
 5. Run `node scripts/onboarding-voice.ts --check` and commit the updated `public/onboarding-voice/` with the catalogue change.
 
 The key is sent only to Cartesia and is never written to the manifest, a clip or the output.

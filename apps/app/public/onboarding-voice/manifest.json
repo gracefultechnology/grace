@@ -2237,7 +2237,7 @@
       "files": [
         "clips/let-s-practice-a-task-together.ogg"
       ],
-      "durationMs": 2007
+      "durationMs": 1927
     },
     "firstTry.say": {
       "group": "afterWifiSkip",
@@ -3324,10 +3324,10 @@
       "file": "clips/let-s-practice-a-task-together.ogg",
       "text": "Let’s practice a task together.",
       "sha256": "42ecdac098ac026db96263cb388f207ff4e20784fe9eb70e0df08af036b048cc",
-      "audioSha256": "af0e8f36e4123c445bb0b81aacf6cf19db0902d7dde85d671ad7536c7d080f50",
-      "durationMs": 2007,
-      "heard": "Let's practice the task together.",
-      "match": false,
+      "audioSha256": "53737ee3fc4507001458fd8b6b73f733bc7a4edec97a4568b80ceb6167cd3883",
+      "durationMs": 1927,
+      "heard": "Let's practice a task together.",
+      "match": true,
       "check": "transcript"
     },
     "let-s-start-again": {

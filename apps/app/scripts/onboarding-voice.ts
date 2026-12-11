@@ -13,7 +13,7 @@ type Clip = { id: string; file: string; text: string; sha256: string; audioSha25
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
 const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "00c581962cc93a1874383dd2012071d1b70573381c3556dbfc889cf169c502f1" };
-const options = parseArgs({ options: { check: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" } } }).values;
+const options = parseArgs({ options: { check: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
   name: "Julia – Gentle Guide",
@@ -264,6 +264,7 @@ const lineEntries = Object.fromEntries(
 );
 
 const unrecorded = fallbacks.filter((fallback) => !(fallback.offline in lineEntries));
+if (options.retake && !clips.has(options.retake)) throw new Error(`Unknown clip to retake: ${options.retake}`);
 if (unrecorded.length) {
   process.stderr.write(`A fallback names a line that is not recorded: ${unrecorded.map((fallback) => fallback.offline).join(", ")}\n`);
   process.exit(1);
@@ -350,11 +351,12 @@ const words = (text: string) =>
 
 const record = async (clip: { id: string; text: string; spelled: boolean }): Promise<Clip> => {
   const file = fileFor(clip.id);
+  const reuse = !options.force && options.retake !== clip.id;
   const kept = existing[clip.id];
-  if (!options.force && kept && reusable(kept, clip.text, path.join(out, file))) return kept;
+  if (reuse && kept && reusable(kept, clip.text, path.join(out, file))) return kept;
   const target = path.join(cache, `${clip.id}.ogg`);
   const checkpoint = path.join(cache, `${clip.id}.json`);
-  if (!options.force && existsSync(checkpoint)) {
+  if (reuse && existsSync(checkpoint)) {
     const saved = JSON.parse(readFileSync(checkpoint, "utf8")) as Clip;
     if (reusable(saved, clip.text, target)) return saved;
   }
