@@ -986,6 +986,8 @@ describe("Grace story-driven QA coverage", () => {
       const resend = try Effect.orDie(Effect.try(() => decide(nodes.code, "code", { ...ctx, phone: "5551234567", codeResent: false }, "I didn't get a text", false, true)))
       const recheck = try Effect.orDie(Effect.try(() => decide(nodes.code, "code", { ...ctx, phone: "5551234567", codeResent: true }, "I didn't get a text", false, true)))
       const again = try Effect.orDie(Effect.try(() => decide(nodes.wifiWrong, "wifiWrong", { ...ctx, network: "Synthetic Home", spoken: 9 }, "try again", false, true)))
+      const loudest = try Effect.orDie(Effect.try(() => ([[80, "louder"], [100, "louder"]] as const).map(([volume, said]) => decide(nodes.hearAgain, "hearAgain", { ...ctx, volume }, said, false, true)?.step)))
+      const skipped = try Effect.orDie(Effect.try(() => [nodes.hear.skip?.(ctx), nodes.hearAgain.skip?.(ctx), nodes.soundOff.skip?.(ctx), nodes.reading.skip?.({ ...ctx, volume: 100 })]))
       const wrong = try Effect.orDie(Effect.try(() => afterOutcome({ to: "connected", act: { kind: "join" } }, "wrong", ctx, "password")))
       const heard = try Effect.orDie(Effect.try(() => [
         "are you going to see the game tonight", "I think you are right about that one", "why would they be at the store at eight", "OK so that's it for the news tonight",
@@ -1045,6 +1047,9 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(resend?.step, { to: "code", patch: { code: "", codeResent: true }, say: "I’ve sent it again. It can take a minute.", brief: true, act: { kind: "sendCode", phone: "5551234567" } })
         assert.deepEqual(again?.step, { to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true })
         assert.deepEqual(wrong, { to: "wifiWrong" })
+        assert.deepEqual(loudest, [{ to: "reading", say: "This is as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }, { to: "reading", say: "I’m already as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }])
+        assert.deepEqual(skipped.slice(0, 3), [{ to: "reading", patch: { heard: true } }, { to: "reading", patch: { heard: true } }, { to: "reading" }])
+        assert.equal(skipped[3]?.say, "Any time, just tell me to speak louder or slower, or to make the writing bigger.")
         assert.deepEqual(keeping, [true, true, true, false, false])
         assert.deepEqual(heard, [
           { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" },

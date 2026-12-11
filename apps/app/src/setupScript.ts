@@ -172,24 +172,29 @@ const volumeStep = (ctx: Ctx, by: number, to: NodeId = "hearAgain"): Step => {
 const hearQuestion = (ctx: Ctx) => (ctx.volume >= 100 ? "Can you hear me all right now?" : ctx.volume <= quietestVolume ? "Is this comfortable?" : "How’s this?");
 const readQuestion = (ctx: Ctx) => (sizeAt(ctx) >= textSizes.length - 1 ? "Is this easier to read?" : sizeAt(ctx) <= 0 ? "Is this comfortable to read?" : "How’s this?");
 
+const loudest = (now: Ctx, next: (ctx: Ctx, say?: string) => Step): Step => {
+  const said = now.volume >= 100 ? "I’m already as loud as I can go. My words will always be on the screen too." : "This is as loud as I can go. My words will always be on the screen too.";
+  const step = next({ ...now, volume: 100 }, said);
+  return { ...step, patch: { ...step.patch, volume: 100 } };
+};
 const hearOptions = (ctx: Ctx, first: boolean, next: (ctx: Ctx, say?: string) => Step = (_, say) => ({ to: "reading", say: say ?? "Good.", patch: { heard: true } }), again: NodeId = "hearAgain"): Option[] => [
   first || ctx.volume >= 100 || ctx.volume <= quietestVolume ? { label: "Yes", match: yes, go: (now) => next(now) } : { label: "That’s good", match: good, go: (now) => next(now) },
-  { label: "Louder", match: louder, hidden: ctx.volume >= 100, go: (now) => volumeStep(now, 20, again) },
+  { label: "Louder", match: louder, hidden: ctx.volume >= 100, go: (now) => (now.volume + 20 >= 100 ? loudest(now, next) : volumeStep(now, 20, again)) },
   { label: "Softer", match: softer, hidden: ctx.volume <= quietestVolume, go: (now) => volumeStep(now, -20, again) },
   ...(!first && ctx.volume >= 100 ? [{ label: "Still hard to hear", match: /still|hard to hear|can'?t hear|no\b/u, go: (now: Ctx): Step => next(now, "That’s all right. My words will always be on the screen, so you can read along.") }] : []),
 ];
 
-export const lesson = (ctx: Ctx) => {
+export const lesson = (ctx: Ctx, skipped = false) => {
   if (!ctx.voice) return "Whenever you’d like to talk, tap Voice off at the top. To make the writing bigger, go to Settings.";
   const voice = ctx.volume > ctx.start.volume ? "louder" : ctx.volume < ctx.start.volume ? "softer" : undefined;
   const text = ctx.scale > ctx.start.scale ? "bigger" : ctx.scale < ctx.start.scale ? "smaller" : undefined;
   const did = voice && text ? `made me ${voice} and the writing ${text}` : voice ? `made me ${voice}` : text ? `made the writing ${text}` : undefined;
-  return did
+  return did && !skipped
     ? `You just ${did}. Any time, just tell me to speak louder or slower, or to make the writing bigger.`
     : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
 };
 const connectFrom = (ctx: Ctx): NodeId => (ctx.account ? "email" : ctx.online ? "connected" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
-const toName = (ctx: Ctx, say?: string): Step => ({ to: connectFrom(ctx), say: [say, lesson(ctx)].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
+const toName = (ctx: Ctx, say?: string, skipped = false): Step => ({ to: connectFrom(ctx), say: [say, lesson(ctx, skipped)].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
 
 const bigger = /\b(bigger|larger|can'?t read|hard to read|too small|more)\b/u;
 const smaller = /\b(smaller|too big|less|littler)\b/u;
@@ -266,7 +271,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "Can you hear me all right?",
     options: (ctx) => hearOptions(ctx, true),
     again: () => "Can you hear me? Just say yes.",
-    skip: (ctx) => ({ ...toName(ctx), patch: { heard: true }, skips: true }),
+    skip: () => ({ to: "reading", patch: { heard: true } }),
     hearing: true,
   },
   hearAgain: {
@@ -274,7 +279,7 @@ export const nodes: Record<NodeId, Node> = {
     say: (ctx) => hearQuestion(ctx),
     show: (ctx) => hearQuestion(ctx),
     options: (ctx) => hearOptions(ctx, false),
-    skip: (ctx) => ({ ...toName(ctx), patch: { heard: true }, skips: true }),
+    skip: () => ({ to: "reading", patch: { heard: true } }),
     hearing: true,
   },
   soundOff: {
@@ -286,7 +291,7 @@ export const nodes: Record<NodeId, Node> = {
       { label: "Keep it off for now", match: /keep it off|off|not now|no|later|rather not/u, go: () => ({ to: "reading", say: "All right. I’ll show my words on the screen." }) },
     ],
     again: () => "Shall I turn my voice on?",
-    skip: (ctx) => ({ ...toName(ctx), skips: true }),
+    skip: () => ({ to: "reading" }),
   },
   hearLater: {
     step: 1,
@@ -304,14 +309,14 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Here’s how writing looks on your tablet. Is this easy to read?",
     show: () => "Is this easy to read?",
     options: (ctx) => sizeOptions(ctx, true),
-    skip: (ctx) => ({ ...toName(ctx), skips: true }),
+    skip: (ctx) => ({ ...toName(ctx, undefined, true), skips: true }),
   },
   readingAgain: {
     step: 1,
     say: (ctx) => readQuestion(ctx),
     show: (ctx) => readQuestion(ctx),
     options: (ctx) => sizeOptions(ctx, false),
-    skip: (ctx) => ({ ...toName(ctx), skips: true }),
+    skip: (ctx) => ({ ...toName(ctx, undefined, true), skips: true }),
   },
   name: {
     step: 4,
