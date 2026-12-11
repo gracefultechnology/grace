@@ -223,7 +223,7 @@ const sizeOptions = (ctx: Ctx, asked: boolean): Option[] => {
   const yesOrNo = first || sizeAt(ctx) >= textSizes.length - 1 || sizeAt(ctx) <= 0;
   return [
   yesOrNo ? { label: "Yes", match: yes, go: (now) => toName(now, undefined, false, true) } : { label: "That’s good", match: good, go: (now) => toName(now) },
-  { label: first ? "Make it bigger" : "Bigger", match: yesOrNo ? biggerOrNo : bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => (sizeAt(now) + 1 >= textSizes.length - 1 ? largest(now) : sizeStep(now, 1)) },
+  { label: "Bigger", match: yesOrNo ? biggerOrNo : bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => (sizeAt(now) + 1 >= textSizes.length - 1 ? largest(now) : sizeStep(now, 1)) },
   { label: "Smaller", match: smaller, hidden: first || sizeAt(ctx) <= 0, go: (now) => sizeStep(now, -1) },
   ...(!first && sizeAt(ctx) >= textSizes.length - 1 ? [{ label: "Still hard to read", match: /still|hard to read|can'?t read|no\b/u, go: (now: Ctx): Step => toName(now, "That’s all right. I can always read things out loud for you.") }] : []),
   ];
