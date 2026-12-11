@@ -647,6 +647,18 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     const xml = execFileSync(aapt, ["dump", "xmltree", file, "AndroidManifest.xml"], { encoding: "utf8" });
     const facts = manifestFacts(xml, badging);
     const entries = readApkEntries(file);
+    const voiceRoot = "assets/public/onboarding-voice/";
+    const packagedVoice = unzipEntry(file, voiceRoot + "manifest.json");
+    if (!packagedVoice.equals(readFileSync(path.join(app, "public/onboarding-voice/manifest.json")))) {
+      throw new Error(`${name} contains a stale offline voice manifest`);
+    }
+    const voiceLines = Schema.decodeUnknownSync(Schema.Struct({
+      lines: Schema.Record(Schema.String, Schema.Struct({
+        files: Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^clips\/[a-z0-9-]+\.ogg$/))),
+      })),
+    }))(JSON.parse(packagedVoice.toString("utf8"))).lines;
+    const voiceFiles = new Set(Object.values(voiceLines).flatMap((line) => line.files));
+    if (voiceFiles.size === 0) throw new Error(`${name} has no offline voice clips`);
     const abis = entries.flatMap((entry) => /^lib\/([^/]+)\/libeliza_node\.so$/.exec(entry)?.slice(1) ?? []);
     if (abis.length !== 1) throw new Error(`${name} does not carry one agent runtime: libeliza_node.so for ${abis.join(", ") || "no processor type"}`);
     const abi = Schema.decodeUnknownSync(Abi)(abis[0]);
@@ -676,6 +688,7 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     const inferenceEntries = entries.filter((entry) => forbiddenApkEntries.test(entry) && !allowedWake.has(entry));
     if (inferenceEntries.length) problems.push(`An unapproved model or local inference file is packaged: ${inferenceEntries.slice(0, 3).join(", ")}`);
     for (const entry of requiredApkEntries) if (!entries.includes(entry)) problems.push(`${entry} is missing`);
+    for (const clip of voiceFiles) if (!entries.includes(voiceRoot + clip)) problems.push(`${clip} is missing`);
     if (problems.length) throw new Error(`${name} fails the distribution check: ${problems.join("; ")}`);
     checkNetworkSecurity({ file, aapt, aapt2, manifestReference: facts.application.networkSecurityConfig, episodeCertificate });
     if (entries.includes("res/raw/billworld_episode_ca.pem") !== episodeCertificate) {

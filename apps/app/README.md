@@ -532,9 +532,10 @@ comfortable, Wi‑Fi, the Grace account up to sign-in, everything after a skippe
 calendar, About you, Working together, First try, Home) and the replies she can give at any time. Nothing she
 takes down is read back, so there are no single-character clips.
 
-`scripts/onboarding-voice.ts` is the whole source: each line's key and exact text, its sentence split,
-and the fallbacks for lines with a network name. A run needs nothing but this branch. The lines are
-copied word for word from the design prototype, whose sha256 they record (`copiedFrom`). Where that file
+`scripts/onboarding-voice.ts` defines the design catalogue, sentence splits and name-free fallbacks.
+The shipping tablet wizard also draws its prompts from `src/setupPrompts.json`, which the recorder reads
+so each recording matches the words on screen. The catalogue records the design prototype's sha256
+(`copiedFrom`). Where that file
 exists locally, `--prototype <path>` checks every line against it and reports if it has changed since.
 The script writes `public/onboarding-voice/`:
 
@@ -543,26 +544,31 @@ The script writes `public/onboarding-voice/`:
 - `manifest.json`:
   - `copiedFrom` and `fallbacks`, as in the script.
   - `lines[key]`: `text`, its `sha256`, and the `clips` and `files` that say it, in order.
-  - `clips[id]`: `text`, `sha256`, `durationMs`, and `heard`, the clip transcribed back, with `match`.
+  - `clips[id]`: `text`, its `sha256`, the audio's `audioSha256`, `durationMs`, and `heard`, the clip transcribed back, with `match`.
 
 A changed text no longer matches its `sha256`, so its clip is stale. The tablet sets pace and volume as
 it does online, so one set of clips covers every pace. Unchanged clips are kept; `--force` records all again.
 
-Only the owner of Grace's Cartesia account records, on their own machine. It needs:
+The Android build bundles these assets for first use before Wi-Fi or sign-in. In a web session the
+app caches the clips while connected. Set-up uses the selected volume and pace. Tap **Read aloud**
+to replay the prompt or start it when the browser requires a gesture.
 
-- Node 26 and pnpm 10, as for the rest of the repository.
+To regenerate the recordings on the machine holding Grace's Cartesia key, install:
+
+- Node 26.
 - `ffmpeg` with Opus, and `ffprobe` (macOS: `brew install ffmpeg`; Debian or Ubuntu:
   `sudo apt install ffmpeg`). The script checks for both before it does anything else.
 
 Then:
 
-1. `git fetch origin && git switch grace/onboarding-voice && pnpm install`
+1. Open a checkout containing the current catalogue and run `cd apps/app`.
 2. `read -rs CARTESIA_API_KEY && export CARTESIA_API_KEY`, then paste the key and press Return. It is
    read from that shell only: never paste it into a chat, an issue, a file or a command line, where it
    would be kept.
-3. `pnpm --filter @repo/app onboarding-voice`
-4. The run ends by listing each clip whose transcript differs from its text: play those to check them.
-5. `git add apps/app/public/onboarding-voice && git commit -m "Record Grace's offline onboarding voice" && git push`
+3. Run `node scripts/onboarding-voice.ts`.
+4. Play each clip the recorder lists as having a different transcript. To re-record a single sentence, run
+   `node scripts/onboarding-voice.ts --retake <clip-id>`.
+5. Run `node scripts/onboarding-voice.ts --check` and commit the updated `public/onboarding-voice/` with the catalogue change.
 
 The key is sent only to Cartesia and is never written to the manifest, a clip or the output.
 

@@ -21,8 +21,8 @@ export type SetupStepProps = Omit<GraceWindowProps, "header" | "children" | "con
   /** The step's name and "Step n of m"; none at the hand-over, which is no question. */
   progress?: Pick<ProgressStripProps, "title" | "step" | "total">;
   /** Grace's fixed written line for the step. */
-  line: string;
-  /** Grace is reading the line aloud right now; she reads only from the name step on, while she can think and cloud speech is available. */
+  line: ReactNode;
+  /** Grace is playing the recording for this line. */
   speaking?: boolean;
   /** What the step asks for, under the line: the Wi-Fi list, the email account choice, the pace, or the text size with its preview. */
   content?: ReactNode;
