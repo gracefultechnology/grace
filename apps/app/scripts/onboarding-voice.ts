@@ -13,7 +13,7 @@ type Clip = { id: string; file: string; text: string; sha256: string; audioSha25
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "59fa50ab2d7ee4b26c78955284ca8399a39cea12e363aa351543d1d6bcefe6ab" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "9396bc8c437e6d08060d3c39b22fc0f334f2ef1fae13ac2d59dcc50c900703b2" };
 const options = parseArgs({ options: { check: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -31,7 +31,7 @@ const voice = {
 const lessons = (): Line[] => {
   // Grace never recaps a change she can see has just happened, so there is no "You just…" line.
   return [
-    { key: "lesson.soundOff", text: "Whenever you’d like to talk, tap Voice off at the top. To change the writing size, go to Settings." },
+    { key: "lesson.soundOff", text: "Any time, just ask me to make the writing bigger or smaller. Tap Voice off at the top whenever you’d like to talk." },
     { key: "lesson.unchanged", text: "Any time, just tell me to speak louder or slower, or to make the writing bigger." },
     { key: "lesson.unchanged.atLargest", text: "Any time, just tell me to speak louder or slower, or to make the writing smaller." },
   ];

@@ -17,7 +17,7 @@
   "copiedFrom": {
     "file": "packages/ui/src/flows/VoiceOnboarding.tsx",
     "branch": "grace/onboarding-design, local only",
-    "sha256": "59fa50ab2d7ee4b26c78955284ca8399a39cea12e363aa351543d1d6bcefe6ab"
+    "sha256": "9396bc8c437e6d08060d3c39b22fc0f334f2ef1fae13ac2d59dcc50c900703b2"
   },
   "fallbacks": [
     {
@@ -628,17 +628,17 @@
     "lesson.soundOff": {
       "group": "beforeWifi",
       "kind": "literal",
-      "text": "Whenever you’d like to talk, tap Voice off at the top. To change the writing size, go to Settings.",
-      "sha256": "fe32073849542510cd495fe9d138df2c13d9eaff9179ea36e5c57b8dc41ea2a4",
+      "text": "Any time, just ask me to make the writing bigger or smaller. Tap Voice off at the top whenever you’d like to talk.",
+      "sha256": "aaa11178b54d52efb4959915d531526f43c21851ac1e90b4439218e7e63a75fd",
       "clips": [
-        "whenever-you-d-like-to-talk-tap-voice-off-at-the-top",
-        "to-change-the-writing-size-go-to-settings"
+        "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller",
+        "tap-voice-off-at-the-top-whenever-you-d-like-to-talk"
       ],
       "files": [
-        "clips/whenever-you-d-like-to-talk-tap-voice-off-at-the-top.ogg",
-        "clips/to-change-the-writing-size-go-to-settings.ogg"
+        "clips/any-time-just-ask-me-to-make-the-writing-bigger-or-smaller.ogg",
+        "clips/tap-voice-off-at-the-top-whenever-you-d-like-to-talk.ogg"
       ],
-      "durationMs": 6094
+      "durationMs": 6734
     },
     "lesson.unchanged": {
       "group": "beforeWifi",
@@ -2628,6 +2628,17 @@
       "match": false,
       "check": "transcript"
     },
+    "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller": {
+      "id": "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller",
+      "file": "clips/any-time-just-ask-me-to-make-the-writing-bigger-or-smaller.ogg",
+      "text": "Any time, just ask me to make the writing bigger or smaller.",
+      "sha256": "d879f170f73fc7b5381ac3d436b6cb5c6918225c8d749c362efd6bc4cbe8cc99",
+      "audioSha256": "4afb652f62fe7c186510c12fb625f276fea4dbc3737979a5f70dcb3c92dafd68",
+      "durationMs": 3927,
+      "heard": "Anytime, just ask me to make the writing bigger or smaller.",
+      "match": false,
+      "check": "transcript"
+    },
     "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t": {
       "id": "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t",
       "file": "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg",
@@ -4146,6 +4157,17 @@
       "match": false,
       "check": "transcript"
     },
+    "tap-voice-off-at-the-top-whenever-you-d-like-to-talk": {
+      "id": "tap-voice-off-at-the-top-whenever-you-d-like-to-talk",
+      "file": "clips/tap-voice-off-at-the-top-whenever-you-d-like-to-talk.ogg",
+      "text": "Tap Voice off at the top whenever you’d like to talk.",
+      "sha256": "d88236d114d84ea080d137f35e3b24235251d29395834d864fa2bc8f75b89c87",
+      "audioSha256": "6fef133a74d6c1218478cf0ab8a96743b12bec3c0cc272bdd5a6f862cd4acc31",
+      "durationMs": 2807,
+      "heard": "Tap 'Voice Off' at the top whenever you'd like to talk.",
+      "match": false,
+      "check": "transcript"
+    },
     "that-code-didn-t-work": {
       "id": "that-code-didn-t-work",
       "file": "clips/that-code-didn-t-work.ogg",
@@ -4352,17 +4374,6 @@
       "audioSha256": "59857af8b6c84aa623aecac408fa18bc37f63569ef2f8f77619a4820e5022598",
       "durationMs": 1287,
       "heard": "This is your home.",
-      "match": true,
-      "check": "transcript"
-    },
-    "to-change-the-writing-size-go-to-settings": {
-      "id": "to-change-the-writing-size-go-to-settings",
-      "file": "clips/to-change-the-writing-size-go-to-settings.ogg",
-      "text": "To change the writing size, go to Settings.",
-      "sha256": "cb53745ea387925559b0238a115fc62a8a016ff5400d15f8681bd096352eca0c",
-      "audioSha256": "104168bcb3d0cdf47861907d591cfb703d3134ff44e5d23ae9f5a5827b8c2c24",
-      "durationMs": 2887,
-      "heard": "To change the writing size, go to Settings.",
       "match": true,
       "check": "transcript"
     },
@@ -4759,17 +4770,6 @@
       "audioSha256": "1328ed5c7ca2304ec04db941f766e4d971524423124ea1f3bd53e18d06c90a2a",
       "durationMs": 4007,
       "heard": "When you find it, say it one letter at a time or tap 'Skip'.",
-      "match": false,
-      "check": "transcript"
-    },
-    "whenever-you-d-like-to-talk-tap-voice-off-at-the-top": {
-      "id": "whenever-you-d-like-to-talk-tap-voice-off-at-the-top",
-      "file": "clips/whenever-you-d-like-to-talk-tap-voice-off-at-the-top.ogg",
-      "text": "Whenever you’d like to talk, tap Voice off at the top.",
-      "sha256": "949964abb9e2c00027d8b10ed2aab1bd904a33aa42b34351e66083ea2f35f377",
-      "audioSha256": "811dd32dd8c01ad53f042aa7bf629e68b999453d6640ec45ece364c8161a7dbf",
-      "durationMs": 3207,
-      "heard": "Whenever you'd like to talk, tap 'Voice Off' at the top.",
       "match": false,
       "check": "transcript"
     },
