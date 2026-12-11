@@ -69,6 +69,7 @@ const onKeyboard = (change: () => void) => {
   };
 };
 const keyboardTop = () => window.innerHeight - (Number(document.documentElement.dataset.ime) || 0);
+const keyboardUp = () => (Number(document.documentElement.dataset.ime) || 0) > 0;
 
 export function SetupOverlay() {
   const setup = useSetupSelector(selectSetup);
@@ -84,11 +85,11 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const [typed, setTyped] = useState("");
   const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
   const chipsRef = useRef<HTMLDivElement>(null);
-  const [keyboard, setKeyboard] = useState(false);
   const [lift, setLift] = useState(0);
   const [orbHidden, setOrbHidden] = useState(false);
   const [, settle] = useReducer((n: number) => n + 1, 0);
   const above = useSyncExternalStore(onKeyboard, keyboardTop, keyboardTop);
+  const keyboard = useSyncExternalStore(onKeyboard, keyboardUp, keyboardUp);
   const bubbleRef = useCallback((to: HTMLDivElement | null) => {
     if (!to) return;
     const label = to.dataset.chip;
@@ -220,12 +221,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
                   speech((s) => s.typing());
                   setTyped(event.target.value);
                 }}
-                onFocus={() => {
-                  speech((s) => s.typing());
-                  setKeyboard(true);
-                }}
-                onClick={() => setKeyboard(true)}
-                onBlur={() => setKeyboard(false)}
+                onFocus={() => speech((s) => s.typing())}
                 inputMode={numbers ? "numeric" : "text"}
                 autoComplete="off"
                 placeholder={node.label?.(ctx) ?? "Type your answer"}

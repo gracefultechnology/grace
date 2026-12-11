@@ -303,7 +303,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const keeping = try calc(() => keepsPassword(to))
     const after = kept || !keeping ? moving : (try calc(() => withSpoken(moving, 0)))
     if (kept && !keeping && io !== undefined) tryPromise(() => io.clearSpelled()) catch () => undefined
-    try SubscriptionRef.set(talk, { ...after, reply: undefined, status: "talking", line: voiceOn ? "" : after.line })
+    try SubscriptionRef.set(talk, { ...after, reply: undefined, status: "talking", line: "" })
     if (step !== "back") {
       const patch = step.patch ?? {}
       if (step.voice !== undefined && step.voice !== voiceOn) voiceByStep = true
