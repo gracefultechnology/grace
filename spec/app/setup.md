@@ -8,18 +8,14 @@ back with Ask Grace, then Grace's own question, "What would you like to
 do?". Set-up uses English and one voice. It offers no language or wake-word picker.
 
 This follows PRD ONB-01 to ONB-03 (`prototype/prd.md:923–927`), with three
-changes. Wi-Fi comes first, because thinking and
-speech run in the cloud. The account step comes before anything spoken,
-because Grace can think only once an email account is connected and the
-cloud account behind speech and reasoning is usable, so Not now there
-leaves Grace unable to answer. ONB-01 lets only the sign-in be skipped;
-here every step but the explanation can be put off, each at a stated cost.
+changes. Wi-Fi comes first because Grace needs a connection to think. To
+answer a question, Grace also needs a connected email account and a usable
+cloud account. ONB-01 lets only the sign-in be skipped; here every step
+but the explanation can be put off, each at a stated cost.
 
-Set-up is its own record, not a conversation. Until Grace can think, every
-step is fixed written text answered by a tap or by typing, and no step
-needs Grace to reason. Speech is Cartesia through the cloud, used only
-where it reports it is available: Grace reads the lines aloud, and the
-Talk step can be tried. The
+Set-up is its own record. Its fixed written lines have recordings of
+Grace's Cartesia voice bundled with the tablet, including the steps before
+Wi-Fi and sign-in. The Talk practice uses cloud speech. The
 record survives a restart, unlike the conversation. Which email accounts
 exist, and how one is connected, is the accounts model's; whether the cloud
 account is signed in and usable is the cloud connection's; her name is the
@@ -208,7 +204,7 @@ pure def moveOn(st: SetupStage, s: Setup, answered: bool): Setup =
   val q = settledProgress(onward, s.facts)
   if (q.step == HandOverStep) reachHandOver(q, s) else { ...s, progress: q }
 pure def canAnswer(s: Setup, st: SetupStage): bool =
-  s.phase == Answering and st == s.progress.step and answerable(st) and (st != TalkStep or readsAloud(s))
+  s.phase == Answering and st == s.progress.step and answerable(st) and (st != TalkStep or canPracticeTalk(s))
 pure def answer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def stepOnlyItsAnswerASkipOrItsOutcomeAdvances(before: Setup, via: str, after: Setup): bool =
   after.progress.step != before.progress.step implies
@@ -229,7 +225,7 @@ speech is unavailable the Talk step rings nothing and says why.
 type RingTarget = NoRing | RingOnTalk | RingOnType | RingOnClose | RingOnAskGrace
 pure def ringOn(s: Setup): RingTarget =
   if (s.phase != Answering) NoRing
-  else if (s.progress.step == TalkStep) (if (readsAloud(s)) RingOnTalk else NoRing)
+  else if (s.progress.step == TalkStep) (if (canPracticeTalk(s)) RingOnTalk else NoRing)
   else if (s.progress.step == TypeStep) RingOnType
   else if (s.progress.step == CloseStep) RingOnClose
   else if (s.progress.step == ReopenStep) RingOnAskGrace
@@ -307,21 +303,23 @@ pure def stepSetUpEndsOnlyWhileGraceCanThink(before: Setup, after: Setup): bool 
   (before.phase != Ended and after.phase == Ended) implies graceThinks(after.facts)
 ```
 
-### Set-up is written, and spoken only while cloud speech is available
+### Set-up reads its recorded lines offline and Talk practice needs cloud speech
 
-Every step up to the account is silent text. From the name step on, while
-set-up shows, Grace reads each line aloud and Talk is the dock's main
-button only while Grace can think and cloud speech reports it is available; otherwise the line
-stays written and Type is the main button. The Talk step is answered only
-while Grace speaks, and only once she has been heard, which also needs
-microphone permission: Grace holds it as the tablet's device owner, and on a
-tablet she does not manage the system asks for it; otherwise Not now is the way on.
+While set-up is on screen, Grace reads its written prompt using the
+recordings bundled with the app. Voice off, mute and zero volume silence
+the recording. It follows her volume and speaking pace, stops when the
+step closes or changes, and can be replayed by tapping Read aloud.
+While cloud speech is unavailable, the Talk step reads why she can choose
+Not now. Practising Talk still needs Grace to be able to think and cloud
+speech to be available, including microphone permission.
 
 ```quint
-pure def readsAloud(s: Setup): bool =
+pure def readsAloud(s: Setup, settings: P::DisplayPreferences): bool =
+  showsSetUp(s) and P::audible(settings)
+pure def canPracticeTalk(s: Setup): bool =
   showsSetUp(s) and graceThinks(s.facts) and s.facts.speechAvailable and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def stepTalkIsTriedOnlyWhileGraceSpeaks(before: Setup, via: str, after: Setup): bool =
-  (via == "answer" and before.progress.step == TalkStep and after.progress.step != TalkStep) implies readsAloud(before)
+  (via == "answer" and before.progress.step == TalkStep and after.progress.step != TalkStep) implies canPracticeTalk(before)
 ```
 
 ### Every step before the current one is answered, put off or already true

@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Each practice step rings at most one control"; spec/app/setup.md, "Every step but the explanation can be put off, at a stated cost, and is offered again in one place"
-import { Button, GraceDock, Input, PageText, SetupStep, type SetupRing } from "@repo/ui";
+import { Button, GraceDock, Input, SetupStep, type SetupRing } from "@repo/ui";
 import { Effect } from "effect";
 import { useState } from "react";
 import type { Pace, TextSize } from "../gen/app__preferences.ts";
@@ -10,6 +10,7 @@ import {
   type SkipCost,
   canAnswer,
   canLeave,
+  canPracticeTalk,
   canRetryEnd,
   canSkip,
   orderOf,
@@ -20,21 +21,23 @@ import {
   skipCost,
 } from "../gen/app__setup.ts";
 import { SavedDetailsService } from "./savedDetails.vibe";
+import { SetupNarration } from "./SetupNarration.tsx";
+import setupPrompts from "./setupPrompts.json" with { type: "json" };
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { useRuntime, useSetupSelector, useWorkspace } from "./useApp.ts";
 
-const stepCopy: Record<SetupStage, { readonly title: string; readonly line: string; readonly actionLabel?: string }> = {
-  WifiStep: { title: "Wi-Fi", line: "First, let’s connect this tablet to your Wi-Fi." },
-  AccountStep: { title: "Email & account", line: "Connect your Grace account or email so I can help with messages and your calendar." },
-  NameStep: { title: "Your name", line: "What should I call you?" },
-  PaceStep: { title: "Speaking speed", line: "How fast would you like me to speak?", actionLabel: "Next" },
-  TextSizeStep: { title: "Text size", line: "Choose the text size that is easiest to read.", actionLabel: "Next" },
-  ExplainStep: { title: "How Grace helps", line: "While the microphone is on, your voice goes to Grace Cloud to be understood and my replies come back to be spoken.", actionLabel: "Next" },
-  TalkStep: { title: "Try talking", line: "Tap Talk below and say hello.", actionLabel: "I said hello" },
-  TypeStep: { title: "Try typing", line: "Type a short message below and tap Send.", actionLabel: "Send" },
-  CloseStep: { title: "Close Grace", line: "Tap Close in the corner to tuck my window away." },
-  ReopenStep: { title: "Open Grace again", line: "Tap Ask Grace in the side bar to bring me back.", actionLabel: "Reopen Grace" },
-  HandOverStep: { title: "Ready", line: "You’re all set. I’m here whenever you need a hand." },
+const stepCopy: Record<SetupStage, { readonly title: string; readonly actionLabel?: string }> = {
+  WifiStep: { title: "Wi-Fi" },
+  AccountStep: { title: "Email & account" },
+  NameStep: { title: "Your name" },
+  PaceStep: { title: "Speaking speed", actionLabel: "Next" },
+  TextSizeStep: { title: "Text size", actionLabel: "Next" },
+  ExplainStep: { title: "How Grace helps", actionLabel: "Next" },
+  TalkStep: { title: "Try talking", actionLabel: "I said hello" },
+  TypeStep: { title: "Try typing", actionLabel: "Send" },
+  CloseStep: { title: "Close Grace" },
+  ReopenStep: { title: "Open Grace again", actionLabel: "Reopen Grace" },
+  HandOverStep: { title: "Ready" },
 };
 
 const skipCostCopy: Record<SkipCost, string> = {
@@ -65,10 +68,12 @@ export function SetupOverlay() {
   const { workspace, can, send } = useWorkspace();
   const [nameInput, setNameInput] = useState("");
   const [practiceDraft, setPracticeDraft] = useState("");
+  const [speaking, setSpeaking] = useState(false);
   if (!setup || !showsSetUp(setup)) return null;
 
   const step = setup.progress.step;
   const copy = stepCopy[step];
+  const prompt = setup.phase === "EndFailed" ? "EndFailed" : step === "TalkStep" && !canPracticeTalk(setup) ? "TalkUnavailable" : step;
   const stepIndex = orderOf(step);
   const progress = step === "HandOverStep" ? undefined : { title: copy.title, step: Math.min(shownStepCount, Math.max(1, stepIndex + 1)), total: shownStepCount };
   const ring = ringFor(ringOn(setup));
@@ -127,10 +132,6 @@ export function SetupOverlay() {
         ))}
       </div>
     );
-  } else if (step === "TalkStep" && !readsAloud(setup)) {
-    content = <PageText role="status">Voice isn’t available right now. Choose Not now to continue.</PageText>;
-  } else if (setup.phase === "EndFailed") {
-    content = <PageText role="alert">Your set-up couldn’t be saved yet. Try again.</PageText>;
   }
 
   const action = setup.phase === "Ending"
@@ -169,9 +170,16 @@ export function SetupOverlay() {
     <div className="fixed inset-0 z-25 flex items-center justify-center p-4">
       <SetupStep
         progress={progress}
-        line={copy.line}
-        speaking={readsAloud(setup)}
-        content={content}
+        line={prompt === "EndFailed" || prompt === "TalkUnavailable"
+          ? <span role={prompt === "EndFailed" ? "alert" : "status"}>{setupPrompts[prompt]}</span>
+          : setupPrompts[prompt]}
+        speaking={speaking}
+        content={<>
+          {content}
+          {preferences && readsAloud(setup, preferences) && (
+            <SetupNarration lineKey={prompt === "NameStep" ? "name.say" : `setup.${prompt}`} preferences={preferences} onSpeaking={setSpeaking} />
+          )}
+        </>}
         action={action}
         notNow={notNow}
         ring={ring}
