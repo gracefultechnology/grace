@@ -436,15 +436,15 @@ pure val commitmentsValues = Set(List(),
 ## Story: Keep my private screens to myself while I share my screen
 
 > As Margaret sharing my screen with Susan in a video call, I want Passwords,
-> my Documents, Benefits and the page that says who may help me hidden from
+> my Documents and the page that says who may help me hidden from
 > her and her taps there refused, and
 > on a website the password, card and code boxes masked, so that each device
 > acts only as itself.
 
-### The tablet names the kind of screen showing, and Passwords, Documents, Benefits and People who help are protected
+### The tablet names the kind of screen showing, and Passwords, Documents and People who help are protected
 
 [Video calling](../shared/calling.md) reads only this to decide whether the
-screen Susan sees is a protected one. Passwords, Documents, Benefits and
+screen Susan sees is a protected one. Passwords, Documents and
 Settings › People who help are protected screens; anything else, a website
 included, is an ordinary screen, where calling masks the website's secret
 boxes and drops remote input into them, and the [browser](./browser.md)
@@ -455,11 +455,10 @@ import calling as CL from "../shared/calling"
 pure def screenKindOf(device: S::Shell): CL::ScreenKind =
   if (device.surface == S::Passwords) CL::PasswordsScreen
   else if (device.surface == S::Documents) CL::DocumentsScreen
-  else if (device.surface == S::Benefits) CL::BenefitsScreen
   else if (device.surface == S::DeviceSettings and device.settingsPage == S::PeopleWhoHelpSettings) CL::AccessSettings
   else CL::OrdinaryScreen
 pure def lawPrivateAppsAreProtected(device: S::Shell): bool =
-  (device.surface == S::Passwords or device.surface == S::Documents or device.surface == S::Benefits or
+  (device.surface == S::Passwords or device.surface == S::Documents or
     (device.surface == S::DeviceSettings and device.settingsPage == S::PeopleWhoHelpSettings)) iff
     CL::isProtectedScreen(screenKindOf(device))
 ```

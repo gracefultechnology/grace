@@ -33,8 +33,8 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype `homeCards`,
 
 > As Margaret, I can open Calendar, Email or the Internet from the first page
 > of Home. With the next arrow, a swipe left or a page dot I reach Video
-> calling and Reminders; then Photos, with Music over Videos; then Documents,
-> with Benefits under it, and Rides; and last Delivery over Services, and
+> calling (when `videoCallingEnabled` is on) and Reminders; then Photos, with Music over Videos; then Documents
+> and Rides; and last Delivery over Services, and
 > Passwords. The previous arrow or a swipe right goes back a page, and Home
 > or Back takes me to the first page in one step. Each card opens its own app,
 > and returning Home keeps my conversation and what each app holds.
@@ -53,7 +53,7 @@ import homeServices as HS from "../concierge/homeServices"
 import calling as CL from "../shared/calling"
 type Readiness = Starting | Ready | StartupFailed | Sleeping
 type Surface = Home | Calendar | Email | Browser | VideoCalling | Reminders | Photos | Documents | Music | Videos
-  | Benefits | Rides | Delivery | Services | Passwords | DeviceSettings
+  | Rides | Delivery | Services | Passwords | DeviceSettings
 type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
 type HomePage = MainCards | CallsAndReminders | PhotosAndMusic | DocumentsAndRides | DeliveryAndPasswords
 type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
@@ -64,6 +64,7 @@ type Shell = {
   surface: Surface,
   returnSurface: Surface,
   connectivity: Connectivity,
+  videoCallingEnabled: bool,
   reasoningAvailable: bool,
   microphoneAllowed: bool,
   observationAllowed: bool,
@@ -73,7 +74,7 @@ type Shell = {
 
 pure val initial: Shell = {
   readiness: Starting, surface: Home, returnSurface: Home,
-  connectivity: Offline, reasoningAvailable: false,
+  connectivity: Offline, videoCallingEnabled: false, reasoningAvailable: false,
   microphoneAllowed: false, observationAllowed: false, homePage: MainCards,
   railPopover: NoPopover, settingsPage: TextSizeSettings, contextVersion: 0
 }
@@ -95,8 +96,8 @@ pure def sometimesStartupCanFail(s: Shell): bool = s.readiness == StartupFailed
 ### Home's five pages hold their cards in the owner's order, two columns to a page
 
 The first page is Calendar, then Email over Internet; the second Video
-calling, then Reminders; the third Photos, then Music over Videos; the fourth
-Documents over Benefits, then Rides; the fifth Delivery over Services, then
+calling (hidden while `videoCallingEnabled` is `false`, the default), then Reminders; the third Photos, then Music over Videos; the fourth
+Documents, then Rides; the fifth Delivery over Services, then
 Passwords. A column holds one tall card or two short ones. Each card stands
 on exactly one page and opens its own app: Internet opens the browser, and
 no two cards open the same app. Layout, the page dots, the tour and Grace,
@@ -104,7 +105,7 @@ when she shows the page that holds an app, all read this one table.
 
 ```quint
 type HomeCard = CalendarCard | EmailCard | InternetCard | VideoCallingCard | RemindersCard | PhotosCard | MusicCard
-  | VideosCard | DocumentsCard | BenefitsCard | RidesCard | DeliveryCard | ServicesCard | PasswordsCard
+  | VideosCard | DocumentsCard | RidesCard | DeliveryCard | ServicesCard | PasswordsCard
 type HomeColumn = { page: HomePage, cards: List[HomeCard] }
 pure val homePages: List[HomePage] = List(MainCards, CallsAndReminders, PhotosAndMusic, DocumentsAndRides, DeliveryAndPasswords)
 pure val homeColumns: List[HomeColumn] = List(
@@ -114,7 +115,7 @@ pure val homeColumns: List[HomeColumn] = List(
   { page: CallsAndReminders, cards: List(RemindersCard) },
   { page: PhotosAndMusic, cards: List(PhotosCard) },
   { page: PhotosAndMusic, cards: List(MusicCard, VideosCard) },
-  { page: DocumentsAndRides, cards: List(DocumentsCard, BenefitsCard) },
+  { page: DocumentsAndRides, cards: List(DocumentsCard) },
   { page: DocumentsAndRides, cards: List(RidesCard) },
   { page: DeliveryAndPasswords, cards: List(DeliveryCard, ServicesCard) },
   { page: DeliveryAndPasswords, cards: List(PasswordsCard) })
@@ -128,7 +129,6 @@ pure def cardOpens(card: HomeCard): Surface = match card {
   | MusicCard => Music
   | VideosCard => Videos
   | DocumentsCard => Documents
-  | BenefitsCard => Benefits
   | RidesCard => Rides
   | DeliveryCard => Delivery
   | ServicesCard => Services
@@ -161,19 +161,35 @@ it peeks in; the one control inside a card is Music's Play or Pause. Paging
 is the person's swipe, arrow or dot, or Grace showing the page that holds the
 app she was asked about; Home never pages itself, and paging keeps the person
 on Home. Opening a card changes the navigation context and preserves
-permissions. Offline, Video calling does not open: its tap gives the notice
-"Video calls need the internet."
+permissions. When `videoCallingEnabled` is `false` (default), both video
+calling and remote screen control are hidden and disabled on the tablet:
+`VideoCallingCard` is hidden and `VideoCalling` cannot be opened. When
+`videoCallingEnabled` is `true` and offline, Video calling does not open: its
+tap gives the notice "Video calls need the internet."
 
 ```quint
 pure def isTaskSurface(destination: Surface): bool = destination != DeviceSettings
+pure def cardVisible(s: Shell, card: HomeCard): bool = card != VideoCallingCard or s.videoCallingEnabled
+pure def canSetVideoCallingEnabled(s: Shell, on: bool): bool = on != s.videoCallingEnabled
+pure def setVideoCallingEnabled(s: Shell, on: bool): Shell = {
+  ...s,
+  videoCallingEnabled: on,
+  surface: if (not(on) and s.surface == VideoCalling) Home else s.surface,
+  returnSurface: if (not(on) and s.returnSurface == VideoCalling) Home else s.returnSurface,
+  contextVersion: s.contextVersion + 1
+}
 pure def canOpenSurface(s: Shell, destination: Surface): bool =
   s.readiness == Ready and isTaskSurface(destination) and
-  (destination == VideoCalling implies s.connectivity == Online)
+  (destination == VideoCalling implies (s.videoCallingEnabled and s.connectivity == Online))
 pure def openSurface(s: Shell, destination: Surface): Shell = {
   ...s, surface: destination, returnSurface: destination,
   homePage: if (destination == Home) MainCards else s.homePage, railPopover: NoPopover,
   contextVersion: s.contextVersion + 1
 }
+pure def alwaysVideoCallingSurfaceRequiresFlag(s: Shell): bool =
+  (s.surface == VideoCalling or s.returnSurface == VideoCalling) implies s.videoCallingEnabled
+pure def lawVideoCallingDisabledHidesCallingAndControl(s: Shell): bool =
+  not(s.videoCallingEnabled) implies (not(cardVisible(s, VideoCallingCard)) and not(canOpenSurface(s, VideoCalling)))
 pure def lawVideoCallingOpensOnlyOnline(s: Shell): bool =
   (s.readiness == Ready and s.connectivity != Online) implies
     (not(canOpenSurface(s, VideoCalling)) and canOpenSurface(s, Reminders) and canOpenSurface(s, Photos))
@@ -183,6 +199,12 @@ pure def sometimesBrowserIsReachable(s: Shell): bool = s.surface == Browser
 pure def sometimesRemindersIsReachable(s: Shell): bool = s.surface == Reminders
 pure def sometimesVideoCallingIsReachable(s: Shell): bool = s.surface == VideoCalling
 pure def sometimesPasswordsIsReachable(s: Shell): bool = s.surface == Passwords
+pure val eval_witness_sometimesVideoCallingIsReachable = (
+  ("finishStartup", true),
+  ("setConnectivity", Online),
+  ("setVideoCallingEnabled", true),
+  ("openSurface", VideoCalling)
+)
 pure def canChooseHomePage(s: Shell, page: HomePage): bool = s.readiness == Ready and s.surface == Home
 pure def chooseHomePage(s: Shell, page: HomePage): Shell = {
   ...s, homePage: page, contextVersion: s.contextVersion + 1
@@ -208,9 +230,22 @@ no email or an account needs her to sign in again
 Settings button and on Settings' Email & calendar row: the need's home,
 which stays after its notice leaves, until she adds an email or signs in.
 
+People who help exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion (with the independent `canViewScreen` and `canControlScreen` switches, hiding `canControlScreen` while `videoCallingEnabled` is `false`); What Grace remembers exposes Saved details and Clear browsing data.
+
 ```quint
 pure val settingsRows: List[SettingsPage] = List(TextSizeSettings, BrightnessSettings, VoiceSettings, NetworkSettings,
   AccountSettings, EmailCalendarSettings, PeopleWhoHelpSettings, RememberedSettings, AboutSettings)
+type TabletParityFeature = ManageCareCircle | ManageCarePlan | ManageSpendingLimits | ViewActivityAuditLog | ManageSavedDetails | ClearBrowsingData
+pure def tabletParitySettingsPage(feature: TabletParityFeature): SettingsPage = match feature {
+  | ManageCareCircle => PeopleWhoHelpSettings
+  | ManageCarePlan => PeopleWhoHelpSettings
+  | ManageSpendingLimits => PeopleWhoHelpSettings
+  | ViewActivityAuditLog => PeopleWhoHelpSettings
+  | ManageSavedDetails => RememberedSettings
+  | ClearBrowsingData => RememberedSettings
+}
+pure def lawTabletExposesAllCompanionParityFeatures(feature: TabletParityFeature): bool =
+  settingsRows.includes(tabletParitySettingsPage(feature))
 pure def lawSettingsEndWithPeopleRememberedAndAbout(page: SettingsPage): bool =
   settingsRows.nthOr(6, AboutSettings) == PeopleWhoHelpSettings and settingsRows.nthOr(7, AboutSettings) == RememberedSettings and
     settingsRows.nthOr(settingsRows.length() - 1, TextSizeSettings) == AboutSettings and
@@ -390,7 +425,7 @@ pure def lawOfflineInternetIsQuiet(connectivity: Connectivity): bool =
 ### Offline, a card fed by the internet keeps what it last showed and never shows something happening now
 
 While the tablet is not connected, every card whose news comes over the
-internet (Video calling, Photos, Music, Videos, Documents, Benefits, Rides,
+internet (Video calling, Photos, Music, Videos, Documents, Rides,
 Delivery and Services) keeps what it last showed and says, as Camilla's
 cards do, "Last updated a few minutes ago". None of them shows a live state:
 no car on the way, no call under way, no delivery arriving; a ride booked for
@@ -540,7 +575,7 @@ rather than repeating the shell's rules.
 
 ```quint
 pure def validShell(s: Shell): bool =
-  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s) and alwaysAskNoteOnlyWhileOffline(s)
+  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s) and alwaysAskNoteOnlyWhileOffline(s) and alwaysVideoCallingSurfaceRequiresFlag(s)
 ```
 
 ## Story: Keep the tablet to Grace

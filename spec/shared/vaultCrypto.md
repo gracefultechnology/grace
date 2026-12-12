@@ -1,6 +1,6 @@
 # Zero-Knowledge E2EE Shared Password Vault and Executor Recovery
 
-The senior's own passwords are not kept here. They stay only in the tablet's hardware-backed vault (`PasswordVaultStore` / `PasswordBackupEnvelope`), the Passwords card says they are "Kept on this tablet", and no caregiver device lists, reads or edits them. This shared vault is not used for the tablet's passwords; it holds only the credentials the caregivers keep together for the household, without exposing plaintext to Grace Cloud, LLMs, screen sharing, transcripts or human concierge staff. Caregiver devices derive keys via Argon2id (`m=64 MiB, t=3, p=4`, mobile floor `p=1`), wrap scoped Household KEKs per member using RFC 9180 HPKE (`X25519 + HKDF-SHA256`) signed by the granting primary caregiver's Ed25519 key, and encrypt each credential under a random AES-256-GCM per-item DEK sealed on-device by Android StrongBox or iOS Secure Enclave.
+The shared household password vault is strictly restricted to the senior (`SeniorOwner` / `VaultSenior`) and Admin companion (`PrimaryCaregiver` / `VaultPrimaryCaregiver`). Non-admin companions (`CaregiverEditor`, `CareHelper` / nurse caregiver, `FamilyMember`) and `ConciergeAgent` are strictly prohibited from reading, storing, autofilling, revealing, or holding wrapped keys for passwords. Admin devices derive keys via Argon2id (`m=64 MiB, t=3, p=4`, mobile floor `p=1`), wrap Household KEKs using RFC 9180 HPKE (`X25519 + HKDF-SHA256`) signed by the granting primary caregiver's Ed25519 key, and encrypt each credential under a random AES-256-GCM per-item DEK sealed on-device by Android StrongBox or iOS Secure Enclave. Plaintext never enters Grace Cloud, LLMs, screen sharing, transcripts, or human concierge staff.
 
 This module enforces static `SecretVaultItem` taint isolation, the anti-scam `SeniorAutofillOnly` mode, epoch rotation with external password rotation checklists on member revocation, and the 72-hour 2-of-2 Shamir Executor Vault Recovery protocol. There is no emergency or break-glass path into it.
 
@@ -12,13 +12,13 @@ This module enforces static `SecretVaultItem` taint isolation, the anti-scam `Se
 > passwords stay only on her tablet, and every plaintext credential stays out
 > of AI prompts, logs, screen sharing and the concierge.
 
-### Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles
+### Plaintext secrets stay strictly inside SecretVaultItem and are accessible only to senior and Admin
 
-The primary caregiver pairs the senior tablet after hardware attestation and SAS/QR verification, grants scoped keys to invited caregivers, and stores the household's shared credentials inside `SecretVaultItem`; the senior's own passwords never enter this vault. Static secrecy verification guarantees `SecretVaultItem` can only enter `sealedSecret` or native autofill/reveal effects (`NativeAutofill`, `NativeReveal`)—never public notices, summaries, or non-secret state. `VaultConcierge` is hard-denied from storing, autofilling, or revealing vault entries. Either `VaultPrimaryCaregiver` or `VaultSenior` may switch `seniorVaultMode`; in `SeniorAutofillOnly` anti-scam mode, the paired senior tablet can autofill verified HTTPS origins seamlessly while native plaintext reveal and senior credential writes require `SeniorFull` mode.
+The primary caregiver (Admin) pairs the senior tablet after hardware attestation and SAS/QR verification and manages household credentials inside `SecretVaultItem`. Static secrecy verification guarantees `SecretVaultItem` can only enter `sealedSecret` or native autofill/reveal effects (`NativeAutofill`, `NativeReveal`)—never public notices, summaries, or non-secret state. Only `VaultSenior` (when paired) and `VaultPrimaryCaregiver` (Admin) may store, autofill, or reveal password vault entries; `VaultCaregiverEditor`, `VaultCareHelper`, `VaultFamilyMember`, and `VaultConcierge` are all hard-denied. Either `VaultPrimaryCaregiver` or `VaultSenior` may switch `seniorVaultMode`; in `SeniorAutofillOnly` anti-scam mode, the paired senior tablet can autofill verified HTTPS origins seamlessly while native plaintext reveal and senior credential writes require `SeniorFull` mode.
 
 ```quint
 type VaultMode = SeniorFull | SeniorAutofillOnly
-type VaultActor = VaultSenior | VaultPrimaryCaregiver | VaultCaregiverEditor | VaultExecutor | VaultConcierge | VaultEnclave
+type VaultActor = VaultSenior | VaultPrimaryCaregiver | VaultCaregiverEditor | VaultCareHelper | VaultFamilyMember | VaultExecutor | VaultConcierge | VaultEnclave
 type RecoveryPhase = RecoveryIdle | RecoveryPending72h | RecoveryVetoed | RecoveryCompleted
 type SecretVaultItem = str
 type SecretVaultPassphrase = str
@@ -104,7 +104,7 @@ pure def grantMemberKey(v: SharedVault, memberId: str, by: VaultActor): VaultSte
 }
 
 pure def canStoreVaultItem(v: SharedVault, by: VaultActor): bool =
-  by == VaultPrimaryCaregiver or by == VaultCaregiverEditor or
+  by == VaultPrimaryCaregiver or
     (by == VaultSenior and v.tabletPaired and v.seniorVaultMode == SeniorFull)
 
 pure def storeVaultItem(v: SharedVault, secretPayload: SecretVaultItem, by: VaultActor): VaultStepResult = {
@@ -119,7 +119,7 @@ pure def storeVaultItem(v: SharedVault, secretPayload: SecretVaultItem, by: Vaul
 
 pure def canAutofillOnVerifiedOrigin(v: SharedVault, origin: str, by: VaultActor): bool =
   origin != "" and v.itemCount > 0 and
-    ((by == VaultSenior and v.tabletPaired) or by == VaultPrimaryCaregiver or by == VaultCaregiverEditor)
+    ((by == VaultSenior and v.tabletPaired) or by == VaultPrimaryCaregiver)
 
 pure def autofillOnVerifiedOrigin(v: SharedVault, origin: str, by: VaultActor): VaultStepResult = {
   state: { ...v, lastActionSummary: "autofilled" },
@@ -164,6 +164,13 @@ pure def lawConciergeHardDeniedOnVault(v: SharedVault, origin: str): bool =
   not(canStoreVaultItem(v, VaultConcierge)) and
   not(canRevealVaultItem(v, VaultConcierge)) and
   not(canAutofillOnVerifiedOrigin(v, origin, VaultConcierge))
+
+pure def lawOnlyAdminCompanionAccessesPasswords(v: SharedVault, origin: str): bool =
+  Set(VaultCaregiverEditor, VaultCareHelper, VaultFamilyMember, VaultConcierge).forall(actor =>
+    not(canStoreVaultItem(v, actor)) and
+    not(canRevealVaultItem(v, actor)) and
+    not(canAutofillOnVerifiedOrigin(v, origin, actor)) and
+    not(canGrantMemberKey(v, "admin2", actor)))
 
 pure def lawPublicVaultNoticeIgnoresSecretPayload(
   v: SharedVault,

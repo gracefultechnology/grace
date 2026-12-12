@@ -50,7 +50,6 @@ export const recordCareCircleReceipt = sharedRecorder("shared__careCircle", "cir
 export const recordVaultCryptoReceipt = sharedRecorder("shared__vaultCrypto", "vault-envelope-commit")
 export const recordDocumentVaultReceipt = sharedRecorder("shared__documentVault", "doc-visibility-change")
 export const recordCallingReceipt = sharedRecorder("shared__calling", "call-ring-connect")
-export const recordBenefitsReceipt = sharedRecorder("shared__benefits", "benefits-case-commit")
 
 export const auditLogDriverLayer = auditMachine()
 
@@ -82,7 +81,8 @@ export effect function receiveCareCircleDriver(raw: unknown, actor: ActorRole) {
   const proven = try m.receive(event, sentBy(actor))
   const grantChanged = event.type === "acceptInvite"
     || event.type === "revokeMember"
-    || event.type === "setAccess"
+    || event.type === "setScreenView"
+    || event.type === "setScreenControl"
     || event.type === "changeCarePlanMode"
     || event.type === "setVaultMode"
   const receipts: readonly CircleReceipt[] = grantChanged ? [try recordCareCircleReceipt(proven)] : []

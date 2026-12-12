@@ -1,6 +1,6 @@
 # Care Circle: people, access, care plans and a problem at home
 
-Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver, and the other people Margaret lets in. Each person's role, photo, access level and Companion pairing, the household's care plan and vault mode, the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md), [video calls with screen help](./calling.md) and [benefits](./benefits.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
+Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver (Admin), and the other people Margaret lets in. Each person's role, photo, independent screen viewing (`canViewScreen`) and screen control (`canControlScreen`) permissions and Companion pairing, the household's care plan, vault mode and `videoCallingEnabled` feature flag (default `false`, gating both video calling and screen control), the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. Both the tablet (`SeniorOwner`) and the Admin companion (`PrimaryCaregiver`) share symmetric parity over circle management, care plans, spending limits, activity/audit logs, documents, photos, saved details and passwords. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md) and [video calls with screen help](./calling.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
 
 ## Story: Invite and verify members of the senior's care circle
 
@@ -18,11 +18,11 @@ type ActorRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember
 type CarePlanMode = Independent | Collaborative | ManagedMemorySupport
 type VaultMode = SeniorFull | SeniorAutofillOnly
 type MemberStatus = InvitedMember | ActiveMember | RevokedMember
-type CareAction = ViewDigest | EditCalendar | ManageVault | ManageBenefits | ApproveSpend | ViewAuditLog
+type CareAction = ViewDigest | EditCalendar | ManageDocuments | ManagePasswords | ApproveSpend | ViewAuditLog
 type Photo = NoPhoto | PhotoRef({ hash: str })
-type Access = CallOnly | SeeScreen | HelpOnScreen
-type Person = { name: str, photo: Photo, hasCompanion: bool, access: Access, benefitsAccess: bool, callsHer: str }
-type AccessChange = NoAccessChange | AccessChanged({ memberId: str, level: Access, changedBy: ActorRole, atRevision: int })
+type ScreenPermissionKind = ScreenViewPermission | ScreenControlPermission
+type Person = { name: str, photo: Photo, hasCompanion: bool, canViewScreen: bool, canControlScreen: bool, callsHer: str }
+type AccessChange = NoAccessChange | AccessChanged({ memberId: str, permission: ScreenPermissionKind, allowed: bool, changedBy: ActorRole, atRevision: int })
 type HazardKind = GasSmell | WaterWontStop | SmokeOrSparks
 type AlertConcern = HomeProblem | HelpAsked
 type Delivery = AlertSending | AlertDelivered | AlertNotDelivered | AlertNoInternet
@@ -30,6 +30,7 @@ type SusanAlert = NoAlert | AlertSent({ delivery: Delivery, number: int })
 type CareCircle = {
   carePlan: CarePlanMode,
   vaultMode: VaultMode,
+  videoCallingEnabled: bool,
   knownIds: Set[str],
   roles: str -> ActorRole,
   statuses: str -> MemberStatus,
@@ -45,17 +46,18 @@ type CareCircle = {
   revision: int
 }
 
-pure val noPerson: Person = { name: "", photo: NoPhoto, hasCompanion: false, access: CallOnly, benefitsAccess: false, callsHer: "" }
+pure val noPerson: Person = { name: "", photo: NoPhoto, hasCompanion: false, canViewScreen: false, canControlScreen: false, callsHer: "" }
 
 pure val initial: CareCircle = {
   carePlan: Independent,
   vaultMode: SeniorFull,
+  videoCallingEnabled: false,
   knownIds: Set("senior", "primary"),
   roles: Map().put("senior", SeniorOwner).put("primary", PrimaryCaregiver),
   statuses: Map().put("senior", ActiveMember).put("primary", ActiveMember),
   people: Map()
-    .put("senior", { name: "Margaret", photo: NoPhoto, hasCompanion: false, access: CallOnly, benefitsAccess: true, callsHer: "" })
-    .put("primary", { name: "Susan", photo: NoPhoto, hasCompanion: false, access: HelpOnScreen, benefitsAccess: true, callsHer: "" }),
+    .put("senior", { name: "Margaret", photo: NoPhoto, hasCompanion: false, canViewScreen: false, canControlScreen: false, callsHer: "" })
+    .put("primary", { name: "Susan", photo: NoPhoto, hasCompanion: false, canViewScreen: false, canControlScreen: false, callsHer: "" }),
   pendingCaregiverAction: false,
   managedPlanRequested: false,
   lastAccessChange: NoAccessChange,
@@ -70,12 +72,6 @@ pure val initial: CareCircle = {
 pure def roleOf(c: CareCircle, memberId: str): ActorRole = c.roles.getOr(memberId, FamilyMember)
 pure def statusOf(c: CareCircle, memberId: str): MemberStatus = c.statuses.getOr(memberId, RevokedMember)
 pure def personOf(c: CareCircle, memberId: str): Person = c.people.getOr(memberId, noPerson)
-pure def defaultAccess(role: ActorRole): Access =
-  match role {
-    | PrimaryCaregiver => HelpOnScreen
-    | CaregiverEditor => SeeScreen
-    | _ => CallOnly
-  }
 pure def isActiveMember(c: CareCircle, memberId: str): bool =
   c.knownIds.contains(memberId) and statusOf(c, memberId) == ActiveMember
 pure def mayInviteRole(inviter: ActorRole, targetRole: ActorRole): bool =
@@ -93,8 +89,8 @@ pure def inviteMember(c: CareCircle, memberId: str, name: str, role: ActorRole, 
     name: name,
     photo: NoPhoto,
     hasCompanion: false,
-    access: defaultAccess(role),
-    benefitsAccess: role == PrimaryCaregiver,
+    canViewScreen: false,
+    canControlScreen: false,
     callsHer: ""
   }),
   revision: c.revision + 1
@@ -145,9 +141,9 @@ pure def sometimesMemberRevoked(c: CareCircle): bool =
 > revoked members immediately stripped of access, and my own veto to override
 > pending caregiver actions.
 
-### Role permissions exclude revoked members and bar the concierge from vault, benefits or spend control
+### Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control
 
-Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and `PrimaryCaregiver` may perform all household coordination actions, managing benefits included. `CaregiverEditor` may view the digest, edit the calendar and manage non-financial vault scopes, and manages benefits only while the senior has given that person benefits access; an editor may not approve spend thresholds or export the full audit log. `FamilyMember` and `CareHelper` may view scoped digests. `ConciergeAgent` holds no standing circle permission: help from the concierge on the screen belongs to the services area, not the circle, and it is strictly barred from vault management, benefits and spend approval. A revoked or merely invited member holds zero permissions. Screen help is not a circle permission: it follows each person's access level.
+Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and Admin (`PrimaryCaregiver`) may perform all household coordination actions, including managing documents (`ManageDocuments`), managing household passwords (`ManagePasswords`), approving spending limits (`ApproveSpend`), and viewing the activity/audit log (`ViewAuditLog`). `CaregiverEditor` may view the digest, edit the calendar and manage documents (`ManageDocuments`), and may never access passwords (`ManagePasswords`), approve spending limits, or export the full audit log. `CareHelper` (nurse caregiver) may view scoped digests and manage reminders/calendar (`EditCalendar`), and is strictly barred from `ManageDocuments`, `ManagePasswords`, `ApproveSpend`, and `ViewAuditLog`. `FamilyMember` may view scoped digests only. `ConciergeAgent` holds no standing circle permission and is strictly barred from documents, passwords and spend approval. A revoked or merely invited member holds zero permissions. Screen viewing and screen control are independent per-member booleans, not circle role permissions.
 
 ```quint
 pure def roleAllowsAction(role: ActorRole, careAction: CareAction): bool =
@@ -155,31 +151,34 @@ pure def roleAllowsAction(role: ActorRole, careAction: CareAction): bool =
     | SeniorOwner => true
     | PrimaryCaregiver => true
     | CaregiverEditor =>
-      careAction == ViewDigest or careAction == EditCalendar or careAction == ManageVault
+      careAction == ViewDigest or careAction == EditCalendar or careAction == ManageDocuments
     | FamilyMember => careAction == ViewDigest
-    | CareHelper => careAction == ViewDigest
+    | CareHelper => careAction == ViewDigest or careAction == EditCalendar
     | ConciergeAgent => false
   }
 
 pure def hasPermission(c: CareCircle, memberId: str, careAction: CareAction): bool =
-  isActiveMember(c, memberId) and
-    (roleAllowsAction(roleOf(c, memberId), careAction) or
-      (careAction == ManageBenefits and roleOf(c, memberId) == CaregiverEditor and personOf(c, memberId).benefitsAccess))
+  isActiveMember(c, memberId) and roleAllowsAction(roleOf(c, memberId), careAction)
 
 pure def alwaysRevokedMemberHoldsNoPermissions(c: CareCircle): bool =
   c.knownIds.forall(id =>
     statusOf(c, id) == RevokedMember implies
       not(hasPermission(c, id, ViewDigest)) and
       not(hasPermission(c, id, EditCalendar)) and
-      not(hasPermission(c, id, ManageVault)) and
-      not(hasPermission(c, id, ManageBenefits)) and
+      not(hasPermission(c, id, ManageDocuments)) and
+      not(hasPermission(c, id, ManagePasswords)) and
       not(hasPermission(c, id, ApproveSpend)) and
       not(hasPermission(c, id, ViewAuditLog)))
 
 pure def lawConciergeNeverManagesVaultOrSpend(c: CareCircle, memberId: str): bool =
   roleOf(c, memberId) == ConciergeAgent implies
-    not(hasPermission(c, memberId, ManageVault)) and not(hasPermission(c, memberId, ApproveSpend)) and
-      not(hasPermission(c, memberId, ManageBenefits))
+    not(hasPermission(c, memberId, ManageDocuments)) and
+    not(hasPermission(c, memberId, ManagePasswords)) and
+    not(hasPermission(c, memberId, ApproveSpend))
+
+pure def lawOnlyAdminCompanionAccessesPasswords(c: CareCircle, memberId: str): bool =
+  hasPermission(c, memberId, ManagePasswords) implies
+    (roleOf(c, memberId) == SeniorOwner or roleOf(c, memberId) == PrimaryCaregiver)
 ```
 
 ### The senior owner can always veto a pending caregiver action
@@ -335,47 +334,49 @@ pure def carePlanName(plan: CarePlanMode): str =
   }
 ```
 
-## Story: Choose who can call me and see my screen
+## Story: Choose who can call me, view my screen, and control my screen independently
 
 > As an older adult, I want each person in my circle shown with their name and
-> photo, callable when they have the Companion, and allowed to only call me, see
-> my screen, or help on my screen as I decide, and I want to know whenever that
-> changes.
+> photo, callable only when video calling is enabled and they have the Companion,
+> and governed by two separate switches — "Can see my screen" and "Can control
+> my screen" (both off by default) — so granting screen viewing never grants
+> screen control, and both video calling and screen control stay hidden and
+> disabled whenever `videoCallingEnabled` is off.
 
-### Each person has a name, a photo or none, and an access level that starts from their role
+### Every person starts with both screen viewing and screen control off, and the feature flag defaults to off
 
-Every invited person gets a name, no photo yet, no Companion yet, and a starting access level from their role: Help on screen for the primary caregiver, See screen for an editor, Call only for everyone else. Access is ordered Call only, then See screen, then Help on screen. On the tablet the three levels read "Video calls only", "Can see my screen" and "Can help on my screen".
+Every invited person gets a name, no photo yet, no Companion yet, `canViewScreen: false`, and `canControlScreen: false`. `videoCallingEnabled` defaults to `false`: while it is `false`, both video calling and remote screen control are hidden and disabled on both tablet and Companion.
 
 ```quint
-pure def accessRank(level: Access): int =
-  match level {
-    | CallOnly => 0
-    | SeeScreen => 1
-    | HelpOnScreen => 2
-  }
+pure def canSetVideoCallingEnabled(c: CareCircle, on: bool, by: ActorRole): bool =
+  (by == SeniorOwner or by == PrimaryCaregiver) and on != c.videoCallingEnabled
 
-pure def accessWordsOnTablet(level: Access): str =
-  match level {
-    | CallOnly => "Video calls only"
-    | SeeScreen => "Can see my screen"
-    | HelpOnScreen => "Can help on my screen"
-  }
+pure def setVideoCallingEnabled(c: CareCircle, on: bool, by: ActorRole): CareCircle = {
+  ...c,
+  videoCallingEnabled: on,
+  revision: c.revision + 1
+}
 
-pure def lawInvitedAccessFollowsRole(c: CareCircle, memberId: str, name: str, role: ActorRole, by: ActorRole): bool =
+pure def effectiveCanControlScreen(c: CareCircle, memberId: str): bool =
+  c.videoCallingEnabled and memberId != "senior" and isActiveMember(c, memberId) and
+    roleOf(c, memberId) != ConciergeAgent and personOf(c, memberId).canControlScreen
+
+pure def lawInvitedAccessDefaultsOff(c: CareCircle, memberId: str, name: str, role: ActorRole, by: ActorRole): bool =
   canInviteMember(c, memberId, name, role, by) implies
-    personOf(inviteMember(c, memberId, name, role, by), memberId).access == defaultAccess(role) and
+    not(personOf(inviteMember(c, memberId, name, role, by), memberId).canViewScreen) and
+      not(personOf(inviteMember(c, memberId, name, role, by), memberId).canControlScreen) and
       personOf(inviteMember(c, memberId, name, role, by), memberId).photo == NoPhoto and
       not(personOf(inviteMember(c, memberId, name, role, by), memberId).hasCompanion)
 ```
 
-### A person is callable only when active, paired with the Companion, and not the concierge
+### A person is callable only when video calling is enabled, active, paired with the Companion, and not the concierge
 
-A person pairs their own Companion once they are an active member. Only an active member other than the senior who has paired the Companion, and who is not the concierge, can be called or call the tablet.
+A person pairs their own Companion once they are an active member. Only when `videoCallingEnabled` is `true` can an active member other than the senior who has paired the Companion, and who is not the concierge, be called or call the tablet.
 
 ```quint
 pure def callable(c: CareCircle, memberId: str): bool =
-  memberId != "senior" and isActiveMember(c, memberId) and personOf(c, memberId).hasCompanion and
-    roleOf(c, memberId) != ConciergeAgent
+  c.videoCallingEnabled and memberId != "senior" and isActiveMember(c, memberId) and
+    personOf(c, memberId).hasCompanion and roleOf(c, memberId) != ConciergeAgent
 
 pure def canPairCompanion(c: CareCircle, memberId: str, by: ActorRole): bool =
   memberId != "senior" and isActiveMember(c, memberId) and by == roleOf(c, memberId) and
@@ -390,87 +391,106 @@ pure def pairCompanion(c: CareCircle, memberId: str, by: ActorRole): CareCircle 
 pure def lawRevokedMemberIsNeverCallable(c: CareCircle, memberId: str): bool =
   statusOf(c, memberId) != ActiveMember implies not(callable(c, memberId))
 
+pure def lawVideoCallingDisabledBlocksCallingAndControl(c: CareCircle, memberId: str, by: ActorRole): bool =
+  not(c.videoCallingEnabled) implies
+    not(callable(c, memberId)) and
+      not(effectiveCanControlScreen(c, memberId)) and
+      not(canSetScreenControl(c, memberId, true, by))
+
 pure def sometimesSomeoneCallable(c: CareCircle): bool = callable(c, "editor1")
 
 pure val eval_witness_sometimesSomeoneCallable = (
+  ("setVideoCallingEnabled", true, PrimaryCaregiver),
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
   ("acceptInvite", "editor1", CaregiverEditor),
   ("pairCompanion", "editor1", CaregiverEditor)
 )
 ```
 
-### Only the senior, or the primary caregiver under the Managed care plan, changes a person's access, and every change is announced
+### Only the senior, or the primary caregiver under the Managed care plan, toggles screen viewing or screen control independently, and every change is announced
 
-The senior changes anyone's access level; under `ManagedMemorySupport` the primary caregiver may too. Nobody else can, nobody can change the senior's own entry, and the concierge's level never changes: the concierge is always at Video calls only. Every change records who changed whose access to what, at that revision, so the senior and the other helpers are told.
+The senior toggles anyone's `canViewScreen` or `canControlScreen` independently; under `ManagedMemorySupport` the primary caregiver may too. Nobody else can, nobody can change the senior's own entry, and the concierge never holds either permission. Enabling `canControlScreen` is additionally blocked while `videoCallingEnabled` is `false`. Granting or revoking `canViewScreen` never changes `canControlScreen`, and granting or revoking `canControlScreen` never changes `canViewScreen`. Every change records which permission changed and to what, at that revision, so the senior and the other helpers are told.
 
 ```quint
 pure def maySetAccess(c: CareCircle, by: ActorRole): bool =
   by == SeniorOwner or (by == PrimaryCaregiver and c.carePlan == ManagedMemorySupport)
 
-pure def canSetAccess(c: CareCircle, memberId: str, level: Access, by: ActorRole): bool =
+pure def canSetScreenView(c: CareCircle, memberId: str, allowed: bool, by: ActorRole): bool =
   maySetAccess(c, by) and memberId != "senior" and c.knownIds.contains(memberId) and
     statusOf(c, memberId) != RevokedMember and
     roleOf(c, memberId) != ConciergeAgent and
-    personOf(c, memberId).access != level
+    personOf(c, memberId).canViewScreen != allowed
 
-pure def setAccess(c: CareCircle, memberId: str, level: Access, by: ActorRole): CareCircle = {
+pure def setScreenView(c: CareCircle, memberId: str, allowed: bool, by: ActorRole): CareCircle = {
   ...c,
-  people: c.people.put(memberId, { ...personOf(c, memberId), access: level }),
-  lastAccessChange: AccessChanged({ memberId: memberId, level: level, changedBy: by, atRevision: c.revision + 1 }),
+  people: c.people.put(memberId, { ...personOf(c, memberId), canViewScreen: allowed }),
+  lastAccessChange: AccessChanged({
+    memberId: memberId, permission: ScreenViewPermission, allowed: allowed, changedBy: by, atRevision: c.revision + 1
+  }),
   revision: c.revision + 1
 }
 
-pure def alwaysConciergeIsCallOnly(c: CareCircle): bool =
-  c.knownIds.forall(id => roleOf(c, id) == ConciergeAgent implies personOf(c, id).access == CallOnly)
+pure def canSetScreenControl(c: CareCircle, memberId: str, allowed: bool, by: ActorRole): bool =
+  maySetAccess(c, by) and memberId != "senior" and c.knownIds.contains(memberId) and
+    statusOf(c, memberId) != RevokedMember and
+    roleOf(c, memberId) != ConciergeAgent and
+    (allowed implies c.videoCallingEnabled) and
+    personOf(c, memberId).canControlScreen != allowed
 
-pure def lawAccessChangeBySeniorOrManagedPrimary(c: CareCircle, memberId: str, level: Access, by: ActorRole): bool =
-  canSetAccess(c, memberId, level, by) implies
+pure def setScreenControl(c: CareCircle, memberId: str, allowed: bool, by: ActorRole): CareCircle = {
+  ...c,
+  people: c.people.put(memberId, { ...personOf(c, memberId), canControlScreen: allowed }),
+  lastAccessChange: AccessChanged({
+    memberId: memberId, permission: ScreenControlPermission, allowed: allowed, changedBy: by, atRevision: c.revision + 1
+  }),
+  revision: c.revision + 1
+}
+
+pure def alwaysConciergeHasNoScreenPermissions(c: CareCircle): bool =
+  c.knownIds.forall(id =>
+    roleOf(c, id) == ConciergeAgent implies
+      not(personOf(c, id).canViewScreen) and not(personOf(c, id).canControlScreen))
+
+pure def lawAccessChangeBySeniorOrManagedPrimary(c: CareCircle, memberId: str, allowed: bool, by: ActorRole): bool =
+  (canSetScreenView(c, memberId, allowed, by) or canSetScreenControl(c, memberId, allowed, by)) implies
     (by == SeniorOwner or (by == PrimaryCaregiver and c.carePlan == ManagedMemorySupport))
+
+pure def lawScreenViewNeverImpliesControl(c: CareCircle, memberId: str, allowed: bool, by: ActorRole): bool =
+  (canSetScreenView(c, memberId, allowed, by) implies
+    personOf(setScreenView(c, memberId, allowed, by), memberId).canControlScreen == personOf(c, memberId).canControlScreen) and
+  (canSetScreenControl(c, memberId, allowed, by) implies
+    personOf(setScreenControl(c, memberId, allowed, by), memberId).canViewScreen == personOf(c, memberId).canViewScreen)
 
 pure def stepAccessChangeAnnounced(before: CareCircle, via: str, after: CareCircle): bool = {
   val change = after.lastAccessChange
-  via == "setAccess" implies
+  val isAccessStep = via == "setScreenView" or via == "setScreenControl"
+  isAccessStep implies
     (match change {
-      | AccessChanged(x) => x.atRevision == after.revision and personOf(after, x.memberId).access == x.level
+      | AccessChanged(x) =>
+        x.atRevision == after.revision and
+          (if (x.permission == ScreenViewPermission)
+            personOf(after, x.memberId).canViewScreen == x.allowed
+          else
+            personOf(after, x.memberId).canControlScreen == x.allowed)
       | NoAccessChange => false
     })
 }
 
+pure def sometimesScreenViewWithoutControl(c: CareCircle): bool =
+  personOf(c, "editor1").canViewScreen and not(personOf(c, "editor1").canControlScreen)
+
 pure def sometimesAccessRaisedBySenior(c: CareCircle): bool =
-  personOf(c, "editor1").access == HelpOnScreen
+  personOf(c, "editor1").canControlScreen
+
+pure val eval_witness_sometimesScreenViewWithoutControl = (
+  ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
+  ("setScreenView", "editor1", true, SeniorOwner)
+)
 
 pure val eval_witness_sometimesAccessRaisedBySenior = (
+  ("setVideoCallingEnabled", true, SeniorOwner),
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
-  ("setAccess", "editor1", HelpOnScreen, SeniorOwner)
-)
-```
-
-### Only the senior gives an editor benefits access
-
-Income, savings and disability answers are as private as the vault. The senior alone turns benefits access on or off for a caregiver editor; the primary caregiver holds it by role, and nobody else can hold it.
-
-```quint
-pure def canSetBenefitsAccess(c: CareCircle, memberId: str, on: bool, by: ActorRole): bool =
-  by == SeniorOwner and c.knownIds.contains(memberId) and roleOf(c, memberId) == CaregiverEditor and
-    personOf(c, memberId).benefitsAccess != on
-
-pure def setBenefitsAccess(c: CareCircle, memberId: str, on: bool, by: ActorRole): CareCircle = {
-  ...c,
-  people: c.people.put(memberId, { ...personOf(c, memberId), benefitsAccess: on }),
-  revision: c.revision + 1
-}
-
-pure def lawOnlyGrantedEditorsManageBenefits(c: CareCircle, memberId: str): bool =
-  hasPermission(c, memberId, ManageBenefits) implies
-    (roleOf(c, memberId) == SeniorOwner or roleOf(c, memberId) == PrimaryCaregiver or
-      (roleOf(c, memberId) == CaregiverEditor and personOf(c, memberId).benefitsAccess))
-
-pure def sometimesEditorManagesBenefits(c: CareCircle): bool = hasPermission(c, "editor1", ManageBenefits)
-
-pure val eval_witness_sometimesEditorManagesBenefits = (
-  ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
-  ("acceptInvite", "editor1", CaregiverEditor),
-  ("setBenefitsAccess", "editor1", true, SeniorOwner)
+  ("setScreenControl", "editor1", true, SeniorOwner)
 )
 ```
 

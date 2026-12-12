@@ -1,6 +1,6 @@
 # Companion shared calendar and calendar sync
 
-The Calendar tab of the Companion is her calendar shared with her circle, backed by a per-entry history that is never shortened: the month title (tap it for the month grid), a week strip and the day's list. Each day has one **Reminders** row that sums up that day's reminders with how each went, and appointments are rows of their own; a ride is never its own row. The **+** sheet adds an appointment (when, where, **Getting there**) or a reminder in the calendar's words: what it is (Pills, Water, Meal, Walk or Other), its times, and Repeats (Every day, Some days or Once). Rows show "Added by Susan" with her photo. With **Grace tells** her on (the switch names her as this caregiver calls her: "Grace tells Mom" for Susan), her tablet shows the notice "Susan added Evening pills · Every day at 8 pm" with OK and Take it off; Grace never announces it on her own, and says it only when Margaret opens Grace or asks what's new. The receipt reads "Grace will tell" her, then she "saw it · 2:10 pm" or she "took it off · 2:12 pm", each with the name she is called by. Getting there comes from the [calendar](../app/calendar.md) and the [ride records](../concierge/ridePlanning.md), never from guessing by place name. She can always take an entry off from her tablet, deleting someone else's entry needs a reason kept in its history, and connecting Google Calendar, Apple iCloud, Outlook/M365 or an `.ics` feed from My page never copies a caregiver's personal events into her calendar.
+The Calendar tab of the Companion is her calendar shared with her circle, backed by a per-entry history that is never shortened: the month title (tap it for the month grid), a week strip and the day's list. Each day has one **Reminders** row that sums up that day's reminders with how each went, and appointments are rows of their own; a ride is never its own row. The **+** sheet adds an appointment (when, where, **Getting there**) or a plain generic reminder in the calendar's words: free-text title, optional note and photo, its times, Repeats (Every day, Some days or Once) and `tellFamily` (off by default). There are no hardcoded medication categories; reminding to take medication is simply a normal reminder a user can add. Both Margaret (`SeniorOwner`) on her tablet and permitted companions (`PrimaryCaregiver`, `CaregiverEditor`, `CareHelper`) can symmetrically create, edit, delete, mark done, skip, and snooze reminders, and permitted editors can edit appointments too. Rows show "Added by Susan" with her photo. With **Grace tells** her on (the switch names her as this caregiver calls her: "Grace tells Mom" for Susan), her tablet shows the notice "Susan added Water the plants · Every day at 8 pm" with OK and Take it off; Grace never announces it on her own, and says it only when Margaret opens Grace or asks what's new. The receipt reads "Grace will tell" her, then she "saw it · 2:10 pm" or she "took it off · 2:12 pm", each with the name she is called by. Getting there comes from the [calendar](../app/calendar.md) and the [ride records](../concierge/ridePlanning.md), never from guessing by place name. She can always take an entry off from her tablet, deleting someone else's entry needs a reason kept in its history, and connecting Google Calendar, Apple iCloud, Outlook/M365 or an `.ics` feed from My page never copies a caregiver's personal events into her calendar.
 
 ## Story: Add an appointment or a reminder Margaret sees on her tablet
 
@@ -16,7 +16,7 @@ Creating an appointment or a reminder records its author, kind and title. With G
 import calendar as CAL from "../app/calendar"
 import ridePlanning as RP from "../concierge/ridePlanning"
 
-type CalendarRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember
+type CalendarRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | CareHelper | FamilyMember
 type EventPhase = NoEvent | ActiveEvent | DeletedEvent
 type EventKind = Appointment | FamilyVisit | Reminder | OtherEvent
 type GraceReceipt = ReceiptNone | GraceWillTell | SheSawIt | SheTookItOff
@@ -44,11 +44,15 @@ type SharedCalendar = {
   author: CalendarRole,
   kind: EventKind,
   title: str,
+  notes: str,
+  photoRef: str,
   place: str,
   gettingThere: CAL::GettingThere,
-  category: CAL::ReminderCategory,
   repeats: CAL::Recurrence,
   days: List[int],
+  tellFamily: bool,
+  reminderOutcome: CAL::OutcomeState,
+  reminderSnoozes: int,
   graceTells: bool,
   graceReceipt: GraceReceipt,
   receiptAtMin: int,
@@ -67,11 +71,15 @@ pure val initial: SharedCalendar = {
   author: SeniorOwner,
   kind: Appointment,
   title: "",
+  notes: "",
+  photoRef: "",
   place: "",
   gettingThere: CAL::NotChosen,
-  category: CAL::Custom,
   repeats: CAL::Once,
   days: List(),
+  tellFamily: false,
+  reminderOutcome: CAL::Upcoming,
+  reminderSnoozes: 0,
   graceTells: false,
   graceReceipt: ReceiptNone,
   receiptAtMin: 0,
@@ -86,6 +94,9 @@ pure val initial: SharedCalendar = {
 }
 
 pure def mayEdit(by: CalendarRole): bool = by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor
+
+pure def mayManageReminder(by: CalendarRole): bool =
+  by == SeniorOwner or by == PrimaryCaregiver or by == CaregiverEditor or by == CareHelper
 
 pure def receiptFor(graceTells: bool): GraceReceipt = if (graceTells) GraceWillTell else ReceiptNone
 
@@ -103,8 +114,19 @@ pure def canCreateSharedEvent(c: SharedCalendar, kind: EventKind, title: str, pl
   mayEdit(by) and c.phase == NoEvent and title != "" and kind != Reminder
 
 pure def createSharedEvent(c: SharedCalendar, kind: EventKind, title: str, place: str, way: CAL::GettingThere, graceTells: bool, by: CalendarRole): SharedCalendar =
-  { ...created(by, c, graceTells), kind: kind, title: title, place: place, gettingThere: way,
-    category: CAL::Custom, repeats: CAL::Once, days: List() }
+  { ...created(by, c, graceTells), kind: kind, title: title, notes: "", photoRef: "", place: place, gettingThere: way,
+    repeats: CAL::Once, days: List(), tellFamily: false, reminderOutcome: CAL::Upcoming, reminderSnoozes: 0 }
+
+pure def canEditAppointment(c: SharedCalendar, title: str, place: str, way: CAL::GettingThere, by: CalendarRole): bool =
+  mayEdit(by) and c.phase == ActiveEvent and c.kind != Reminder and title != ""
+
+pure def editAppointment(c: SharedCalendar, title: str, place: str, way: CAL::GettingThere, by: CalendarRole): SharedCalendar =
+  { ...c,
+    title: title,
+    place: place,
+    gettingThere: way,
+    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "edited", reason: "", receipt: c.graceReceipt }),
+    nextSeq: c.nextSeq + 1 }
 
 pure def canSetGraceTells(c: SharedCalendar, graceTells: bool, by: CalendarRole): bool =
   (by == PrimaryCaregiver or by == CaregiverEditor) and
@@ -133,24 +155,87 @@ pure def alwaysCalendarMetadataValid(c: SharedCalendar): bool =
   c.nextSeq >= 1 and (c.phase != NoEvent implies c.title != "") and c.receiptAtMin >= 0
 ```
 
-### A reminder uses the calendar's kinds and repeats, and never has a way of getting there
+### A generic reminder uses the calendar's repeats, has no way of getting there, and works symmetrically from tablet and Companion
 
-A reminder made from the + sheet is one of Pills, Water, Meal, Walk or Other, and repeats Every day, on Some days (one or more of Monday to Sunday) or Once, the same choices her tablet's form offers. Some days needs at least one day, and the other choices carry none. A reminder has no place and no Getting there.
+A reminder is a plain free-text reminder (title, optional note and photo, `tellFamily` defaulting to `false`) that repeats Every day, on Some days (one or more of Sunday to Saturday) or Once, the same choices her tablet's form offers. Some days needs at least one day, and the other choices carry none. A reminder has no place and no Getting there. Both the senior on her tablet (`SeniorOwner`) and permitted companions (`PrimaryCaregiver`, `CaregiverEditor`, `CareHelper`) can symmetrically create, edit, delete, mark done, skip, and snooze a reminder; `FamilyMember` is read-only.
 
 ```quint
-pure def canCreateReminder(c: SharedCalendar, title: str, category: CAL::ReminderCategory, repeats: CAL::Recurrence, days: List[int], graceTells: bool, by: CalendarRole): bool =
-  mayEdit(by) and c.phase == NoEvent and title != "" and CAL::reminderRepeats(repeats) and
+pure def canCreateReminder(c: SharedCalendar, title: str, notes: str, photoRef: str, repeats: CAL::Recurrence, days: List[int], tellFamily: bool, graceTells: bool, by: CalendarRole): bool =
+  mayManageReminder(by) and c.phase == NoEvent and title != "" and CAL::reminderRepeats(repeats) and
   CAL::validDays(days) and ((repeats == CAL::OnDays) iff (days.length() > 0))
 
-pure def createReminder(c: SharedCalendar, title: str, category: CAL::ReminderCategory, repeats: CAL::Recurrence, days: List[int], graceTells: bool, by: CalendarRole): SharedCalendar =
-  { ...created(by, c, graceTells), kind: Reminder, title: title, place: "", gettingThere: CAL::NotChosen,
-    category: category, repeats: repeats, days: days }
+pure def createReminder(c: SharedCalendar, title: str, notes: str, photoRef: str, repeats: CAL::Recurrence, days: List[int], tellFamily: bool, graceTells: bool, by: CalendarRole): SharedCalendar =
+  { ...created(by, c, graceTells), kind: Reminder, title: title, notes: notes, photoRef: photoRef, place: "",
+    gettingThere: CAL::NotChosen, repeats: repeats, days: days, tellFamily: tellFamily,
+    reminderOutcome: CAL::Upcoming, reminderSnoozes: 0 }
+
+pure def canEditReminder(c: SharedCalendar, title: str, notes: str, photoRef: str, repeats: CAL::Recurrence, days: List[int], tellFamily: bool, by: CalendarRole): bool =
+  mayManageReminder(by) and c.phase == ActiveEvent and c.kind == Reminder and title != "" and
+  CAL::reminderRepeats(repeats) and CAL::validDays(days) and ((repeats == CAL::OnDays) iff (days.length() > 0))
+
+pure def editReminder(c: SharedCalendar, title: str, notes: str, photoRef: str, repeats: CAL::Recurrence, days: List[int], tellFamily: bool, by: CalendarRole): SharedCalendar =
+  { ...c,
+    title: title,
+    notes: notes,
+    photoRef: photoRef,
+    repeats: repeats,
+    days: days,
+    tellFamily: tellFamily,
+    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "edited", reason: "", receipt: c.graceReceipt }),
+    nextSeq: c.nextSeq + 1 }
+
+pure def canDeleteReminder(c: SharedCalendar, reason: str, by: CalendarRole): bool =
+  c.phase == ActiveEvent and c.kind == Reminder and mayManageReminder(by) and (by == c.author or reason != "")
+
+pure def deleteReminder(c: SharedCalendar, reason: str, by: CalendarRole): SharedCalendar =
+  { ...c,
+    phase: DeletedEvent,
+    deletedBy: by,
+    deleteReason: reason,
+    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "deleted", reason: reason, receipt: c.graceReceipt }),
+    nextSeq: c.nextSeq + 1 }
+
+pure def canMarkReminderDone(c: SharedCalendar, by: CalendarRole): bool =
+  mayManageReminder(by) and c.phase == ActiveEvent and c.kind == Reminder and c.reminderOutcome != CAL::Done
+
+pure def markReminderDone(c: SharedCalendar, by: CalendarRole): SharedCalendar =
+  { ...c,
+    reminderOutcome: CAL::Done,
+    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "reminder_done", reason: "", receipt: c.graceReceipt }),
+    nextSeq: c.nextSeq + 1 }
+
+pure def canSkipReminder(c: SharedCalendar, by: CalendarRole): bool =
+  mayManageReminder(by) and c.phase == ActiveEvent and c.kind == Reminder and
+  c.reminderOutcome != CAL::Done and c.reminderOutcome != CAL::Skipped
+
+pure def skipReminder(c: SharedCalendar, by: CalendarRole): SharedCalendar =
+  { ...c,
+    reminderOutcome: CAL::Skipped,
+    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "reminder_skipped", reason: "", receipt: c.graceReceipt }),
+    nextSeq: c.nextSeq + 1 }
+
+pure def canSnoozeReminder(c: SharedCalendar, by: CalendarRole): bool =
+  mayManageReminder(by) and c.phase == ActiveEvent and c.kind == Reminder and
+  c.reminderOutcome != CAL::Done and c.reminderOutcome != CAL::Skipped and c.reminderSnoozes < CAL::maxSnoozes
+
+pure def snoozeReminder(c: SharedCalendar, by: CalendarRole): SharedCalendar =
+  { ...c,
+    reminderOutcome: CAL::Snoozed,
+    reminderSnoozes: c.reminderSnoozes + 1,
+    history: c.history.append({ seqNum: c.nextSeq, actor: by, changeKind: "reminder_snoozed", reason: "", receipt: c.graceReceipt }),
+    nextSeq: c.nextSeq + 1 }
 
 pure def alwaysReminderUsesTheCalendarsChoices(c: SharedCalendar): bool =
   (c.kind == Reminder implies
     (CAL::reminderRepeats(c.repeats) and c.place == "" and c.gettingThere == CAL::NotChosen and
       ((c.repeats == CAL::OnDays) iff (c.days.length() > 0)))) and
-  (c.kind != Reminder implies (c.repeats == CAL::Once and c.days == List()))
+  (c.kind != Reminder implies
+    (c.repeats == CAL::Once and c.days == List() and c.reminderOutcome == CAL::Upcoming and c.reminderSnoozes == 0)) and
+  c.reminderSnoozes >= 0 and c.reminderSnoozes <= CAL::maxSnoozes
+
+pure def lawSymmetricReminderAccess(role: CalendarRole): bool =
+  mayManageReminder(role) iff
+    (role == SeniorOwner or role == PrimaryCaregiver or role == CaregiverEditor or role == CareHelper)
 ```
 
 ### Each day shows one Reminders row, however many reminders it has
@@ -313,7 +398,9 @@ pure def alwaysExternalPersonalEventsStayPrivate(c: SharedCalendar): bool =
 ### A notice she saw, an entry she took off, a reasoned deletion, a Some days reminder and private sync are reachable
 
 ```quint
-pure val titleValues = Set("", "Dr. Patel", "Evening pills")
+pure val titleValues = Set("", "Dr. Patel", "Water the plants")
+pure val notesValues = Set("", "By the kitchen window")
+pure val photoRefValues = Set("", "photo-1")
 pure val placeValues = Set("", "Main St Clinic")
 pure val reasonValues = Set("", "Rescheduled with clinic")
 pure val extIdValues = Set("", "ext-1", "ext-personal")
@@ -331,7 +418,7 @@ pure def sometimesOtherAuthorDeletedWithReason(c: SharedCalendar): bool =
   c.phase == DeletedEvent and c.deletedBy != c.author and c.deleteReason != ""
 
 pure def sometimesSomeDaysReminder(c: SharedCalendar): bool =
-  c.phase == ActiveEvent and c.kind == Reminder and c.repeats == CAL::OnDays and c.category == CAL::Medicine
+  c.phase == ActiveEvent and c.kind == Reminder and c.repeats == CAL::OnDays and not(c.tellFamily)
 
 pure def sometimesPersonalExternalEventKeptPrivate(c: SharedCalendar): bool =
   c.externalItems.some(extItem => extItem.visibility == CaregiverPersonal and not(extItem.importedToShared))
@@ -339,12 +426,15 @@ pure def sometimesPersonalExternalEventKeptPrivate(c: SharedCalendar): bool =
 pure def sometimesSharedExternalEventImported(c: SharedCalendar): bool =
   c.externalItems.some(extItem => extItem.visibility == SharedWithSenior and extItem.importedToShared)
 
+pure def sometimesCompanionManagesReminderLifecycle(c: SharedCalendar): bool =
+  c.phase == ActiveEvent and c.kind == Reminder and c.reminderOutcome == CAL::Done and c.reminderSnoozes >= 1
+
 pure val eval_witness_sometimesGraceDeliveryReceiptRecorded = (
-  ("createReminder", "Evening pills", CAL::Medicine, CAL::Daily, List(), true, PrimaryCaregiver),
+  ("createReminder", "Water the plants", "", "", CAL::Daily, List(), false, true, PrimaryCaregiver),
   ("sheSawIt", 610, SeniorOwner))
 
 pure val eval_witness_sometimesSeniorVetoedEvent = (
-  ("createReminder", "Evening pills", CAL::Medicine, CAL::Daily, List(), true, PrimaryCaregiver),
+  ("createReminder", "Water the plants", "", "", CAL::Daily, List(), false, true, PrimaryCaregiver),
   ("seniorTakeItOff", 610, SeniorOwner))
 
 pure val eval_witness_sometimesOtherAuthorDeletedWithReason = (
@@ -352,7 +442,25 @@ pure val eval_witness_sometimesOtherAuthorDeletedWithReason = (
   ("deleteSharedEvent", "Rescheduled with clinic", CaregiverEditor))
 
 pure val eval_witness_sometimesSomeDaysReminder =
-  ("createReminder", "Evening pills", CAL::Medicine, CAL::OnDays, List(0, 2, 4), false, PrimaryCaregiver)
+  ("createReminder", "Water the plants", "By the kitchen window", "", CAL::OnDays, List(0, 2, 4), false, false, CareHelper)
+
+pure val eval_witness_sometimesCompanionManagesReminderLifecycle = (
+  ("createReminder", "Water the plants", "", "", CAL::Daily, List(), false, false, CareHelper),
+  ("editReminder", "Water the plants", "By the kitchen window", "photo-1", CAL::Daily, List(), true, CaregiverEditor),
+  ("snoozeReminder", CareHelper),
+  ("markReminderDone", PrimaryCaregiver))
+
+pure val eval_witness_canSkipReminder = (
+  ("createReminder", "Water the plants", "", "", CAL::Daily, List(), false, false, SeniorOwner),
+  ("skipReminder", CareHelper))
+
+pure val eval_witness_canDeleteReminder = (
+  ("createReminder", "Water the plants", "", "", CAL::Daily, List(), false, false, PrimaryCaregiver),
+  ("deleteReminder", "Rescheduled with clinic", CareHelper))
+
+pure val eval_witness_canEditAppointment = (
+  ("createSharedEvent", Appointment, "Dr. Patel", "Main St Clinic", CAL::CarService, false, PrimaryCaregiver),
+  ("editAppointment", "Dr. Patel", "Main St Clinic", CAL::FamilyDrives, CaregiverEditor))
 
 pure val eval_witness_sometimesPersonalExternalEventKeptPrivate = (
   ("connectExternalSync", AppleIcloud, BothWays, PrimaryCaregiver),

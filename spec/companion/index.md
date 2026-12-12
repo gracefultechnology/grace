@@ -1,6 +1,6 @@
 # Grace Caregiver Companion App
 
-The Caregiver Companion App (`apps/companion`) is the phone app of the people in Margaret's Care Circle, on iOS and Android, built on Capacitor 8, React 19, Tailwind CSS v4, `@repo/ui`, VibeLang on Effect 4 and the Quint-generated state machines under `gen/`. Susan, her daughter, is its main user. It has three tabs, **Home**, **Calendar** and **People**, one full-screen call that the tabs can shrink to a call bar, a **My page** behind the "You" tile, and a pairing flow shown once. Calls, the people in them and the screen help inside them are the shared [video call model](../shared/calling.md): sharing, who sees and who controls her screen, Face ID before taking control, protected screens and her Stop all live there, and the Companion is one phone in it. Who each person is, their photo and their access are the shared [Care Circle](../shared/careCircle.md). The Companion adds what only the phone does: its pairing, its Home digest, its calendar view, its co-sign sheet, its pushes and what it sends to her tablet.
+The Caregiver Companion App (`apps/companion`) is the phone app of the people in Margaret's Care Circle, on iOS and Android, built on Capacitor 8, React 19, Tailwind CSS v4, `@repo/ui`, VibeLang on Effect 4 and the Quint-generated state machines under `gen/`. Susan, her daughter, is its main user. It has three tabs, **Home**, **Calendar** and **People**, one full-screen call that the tabs can shrink to a call bar, a **My page** behind the "You" tile, and a pairing flow shown once. Calls, the people in them and the screen help inside them are the shared [video call model](../shared/calling.md): sharing, who sees and who controls her screen, Face ID before taking control, protected screens and her Stop all live there, and the Companion is one phone in it. Both video calling and remote screen control are gated behind `videoCallingEnabled` (default `false`), so while off, calling and screen-control surfaces are hidden and disabled on the Companion. Who each person is, their photo and their independent screen viewing and screen control permissions are the shared [Care Circle](../shared/careCircle.md). The Companion shares symmetric parity with the tablet over generic reminders and appointments, photos and documents, saved details ("What Grace remembers"), tablet accessibility settings (text size, voice pace, quiet hours), and Admin-only (`PrimaryCaregiver`) household passwords. The Companion adds what only the phone does: its pairing, its Home digest, its calendar view, its co-sign sheet, its pushes and what it sends to her tablet.
 
 The Companion has no Grace entry: nobody talks to Grace from the phone, and Companion words name Grace only for what she observed or prepared. Media is native: the `GraceCall` plugin uses the LiveKit Swift and Android SDKs with CallKit and Telecom, and the browser build uses `livekit-client` behind the same service. `GraceVault` keeps the Keychain or Keystore behind biometrics and device attestation. The Companion never captures the phone's screen and never binds an Android `AccessibilityService`: it only views her shared screen and sends commands over the call's data channel. Every colour is a token role from `packages/design-system/tokens.json`, and her name, as this caregiver calls her, heads every screen.
 
@@ -241,6 +241,7 @@ type Grants = { call: bool, screen: bool, help: bool, calendar: bool, alerts: bo
 
 type CompanionPairing = {
   stage: PairingStep,
+  videoCallingEnabled: bool,
   inviteCode: str,
   invitedBy: str,
   firstName: str,
@@ -258,6 +259,7 @@ pure val noGrants: Grants = { call: false, screen: false, help: false, calendar:
 
 pure val initial: CompanionPairing = {
   stage: Unpaired,
+  videoCallingEnabled: false,
   inviteCode: "",
   invitedBy: "",
   firstName: "",
@@ -271,10 +273,23 @@ pure val initial: CompanionPairing = {
   notificationsOn: false
 }
 
+pure def canSyncCompanionVideoCalling(p: CompanionPairing, on: bool, by: PairingActor): bool =
+  by == EnclaveRelay and on != p.videoCallingEnabled
+
+pure def syncCompanionVideoCalling(p: CompanionPairing, on: bool, by: PairingActor): CompanionPairing =
+  { ...p, videoCallingEnabled: on }
+
 pure def grantLines(g: Grants): List[str] =
   (if (g.call) List("Can call her") else List())
     .concat(if (g.screen) List("Can see her screen") else List())
     .concat(if (g.help) List("Can help on her screen (after Face ID)") else List())
+    .concat(if (g.calendar) List("Can see her calendar") else List())
+    .concat(if (g.alerts) List("Gets her alerts") else List())
+
+pure def visibleGrantLines(g: Grants, videoCallingEnabled: bool): List[str] =
+  (if (videoCallingEnabled and g.call) List("Can call her") else List())
+    .concat(if (g.screen) List("Can see her screen") else List())
+    .concat(if (videoCallingEnabled and g.help) List("Can help on her screen (after Face ID)") else List())
     .concat(if (g.calendar) List("Can see her calendar") else List())
     .concat(if (g.alerts) List("Gets her alerts") else List())
 
@@ -284,7 +299,7 @@ pure def canOpenInvite(p: CompanionPairing, code: str, inviter: str, name: str, 
   by == EnclaveRelay and p.stage == Unpaired and code != "" and inviter != "" and name != "" and validGrants(grants)
 
 pure def openInvite(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): CompanionPairing =
-  { ...initial, stage: InviteOpened, inviteCode: code, invitedBy: inviter, firstName: name, invitedGrants: grants, shownGrants: grants }
+  { ...initial, videoCallingEnabled: p.videoCallingEnabled, stage: InviteOpened, inviteCode: code, invitedBy: inviter, firstName: name, invitedGrants: grants, shownGrants: grants }
 
 pure def alwaysJoinPageShowsTheInvitedGrants(p: CompanionPairing): bool =
   p.shownGrants == p.invitedGrants and
@@ -346,7 +361,8 @@ pure def canCancelPairing(p: CompanionPairing, by: PairingActor): bool =
   by == CaregiverTap and
   (p.stage == InviteOpened or p.stage == PhotoStep or p.stage == AwaitingSeniorYes or p.stage == SeniorSaidNotNow)
 
-pure def cancelPairing(p: CompanionPairing, by: PairingActor): CompanionPairing = initial
+pure def cancelPairing(p: CompanionPairing, by: PairingActor): CompanionPairing =
+  { ...initial, videoCallingEnabled: p.videoCallingEnabled }
 
 pure def isPastSeniorYes(stage: PairingStep): bool =
   stage == NotificationsStep or stage == Paired
@@ -430,12 +446,14 @@ My page ends with **Remove this phone** ("You'll need a new invite to come back"
 pure def canRemoveThisPhone(p: CompanionPairing, by: PairingActor): bool =
   by == CaregiverTap and p.stage == Paired
 
-pure def removeThisPhone(p: CompanionPairing, by: PairingActor): CompanionPairing = initial
+pure def removeThisPhone(p: CompanionPairing, by: PairingActor): CompanionPairing =
+  { ...initial, videoCallingEnabled: p.videoCallingEnabled }
 
 pure def canRevokeSession(p: CompanionPairing, by: PairingActor): bool =
   by == EnclaveRelay and p.stage == Paired
 
-pure def revokeSession(p: CompanionPairing, by: PairingActor): CompanionPairing = initial
+pure def revokeSession(p: CompanionPairing, by: PairingActor): CompanionPairing =
+  { ...initial, videoCallingEnabled: p.videoCallingEnabled }
 ```
 
 ### Joining, a second ask, a photo, the one-time add-photo line, notifications and removing the phone are reachable
@@ -492,6 +510,8 @@ pure val eval_witness_canRemoveThisPhone = (
   ("skipNotifications", CaregiverTap),
   ("removeThisPhone", CaregiverTap))
 
+pure val eval_witness_canSyncCompanionVideoCalling = ("syncCompanionVideoCalling", true, EnclaveRelay)
+
 pure val eval_witness_canRevokeSession = (
   ("openInvite", "JOIN42", "Susan", "Margaret", { call: true, screen: false, help: false, calendar: false, alerts: false }, EnclaveRelay),
   ("joinCircle", CaregiverTap),
@@ -522,25 +542,27 @@ pure def lawLeaveOnlyWhenOthersRemain(c: CL::Call, me: str): bool =
   (callButtonWords(c, me) == "Leave") iff (othersInCall(c, me) >= 2)
 ```
 
-### The Faces and Screen switch shows only while she shares her screen with this phone
+### The Faces and Screen switch shows only while video calling is enabled and she shares her screen with this phone
 
-The call view shows faces. Only while she is sharing her screen and this phone is one of its viewers does a **Faces | Screen** switch appear; when sharing ends, it goes and the faces come back.
+When `videoCallingEnabled` is `false` (default), both video calling and remote screen control UI are hidden and disabled on the Companion. When `videoCallingEnabled` is `true`, the call view shows faces; only while she is sharing her screen and this phone is one of its viewers does a **Faces | Screen** switch appear; when sharing ends, it goes and the faces come back.
 
 ```quint
+pure def showsCallAndScreenControlUi(c: CL::Call): bool = c.videoCallingEnabled
+
 pure def showsFacesScreenSwitch(c: CL::Call, me: str): bool =
-  c.sharePhase == CL::Sharing and c.viewers.contains(me)
+  c.videoCallingEnabled and c.sharePhase == CL::Sharing and c.viewers.contains(me)
 
 pure def lawSwitchOnlyWhileSharingWithMe(c: CL::Call, me: str): bool =
   not(showsFacesScreenSwitch({ ...c, sharePhase: CL::NotSharing }, me)) and
   not(showsFacesScreenSwitch({ ...c, sharePhase: CL::ShareAsked }, me)) and
   not(showsFacesScreenSwitch({ ...c, sharePhase: CL::ShareCountdown }, me)) and
   not(showsFacesScreenSwitch({ ...c, viewers: c.viewers.exclude(Set(me)) }, me)) and
-  showsFacesScreenSwitch({ ...c, sharePhase: CL::Sharing, viewers: c.viewers.union(Set(me)) }, me)
+  showsFacesScreenSwitch({ ...c, videoCallingEnabled: true, sharePhase: CL::Sharing, viewers: c.viewers.union(Set(me)) }, me)
 ```
 
-### Taps point; the one Take control pill shows only to a helper she allowed, on an ordinary screen, and reads Give back control while held
+### Taps point; the one Take control pill shows only when video calling is enabled, to a helper she allowed, on an ordinary screen, and reads Give back control while held
 
-On her shared screen a tap always points. **Take control** shows only to a viewer with Help on her screen access while she holds control and her screen is not a private one; tapping it asks Face ID before control moves. While this phone holds control the pill reads **Give back control**. On a private screen the mirror says she "is on a private screen", named as this caregiver calls her, and offers no pill.
+On her shared screen a tap always points. **Take control** shows only while `videoCallingEnabled` is `true` to a viewer with screen control permission while she holds control and her screen is not a private one; tapping it asks Face ID before control moves. While this phone holds control the pill reads **Give back control**. On a private screen the mirror says she "is on a private screen", named as this caregiver calls her, and offers no pill. While `videoCallingEnabled` is `false`, neither video calling nor screen control UI is shown.
 
 ```quint
 pure def mayOfferTakeControl(c: CL::Call, me: str): bool =
@@ -548,19 +570,29 @@ pure def mayOfferTakeControl(c: CL::Call, me: str): bool =
   not(CL::isProtectedScreen(c.screen))
 
 pure def controlPillWords(c: CL::Call, me: str): str =
-  if (c.controller == me and me != CL::seniorId) "Give back control"
+  if (not(c.videoCallingEnabled)) ""
+  else if (c.controller == me and me != CL::seniorId) "Give back control"
   else if (mayOfferTakeControl(c, me)) "Take control"
   else ""
 
 pure def mirrorSaysPrivate(c: CL::Call): bool = CL::isProtectedScreen(c.screen)
 
+pure def lawVideoCallingDisabledHidesCompanionCallingAndControl(c: CL::Call, me: str, g: Grants): bool =
+  (not(c.videoCallingEnabled) implies
+    not(showsCallAndScreenControlUi(c)) and
+    not(showsFacesScreenSwitch(c, me)) and
+    not(mayOfferTakeControl(c, me)) and
+    controlPillWords(c, me) == "") and
+  not(visibleGrantLines(g, false).includes("Can call her")) and
+  not(visibleGrantLines(g, false).includes("Can help on her screen (after Face ID)"))
+
 pure def lawNoControlPillOnAPrivateScreen(c: CL::Call, me: str): bool =
   (mirrorSaysPrivate(c) and c.controller != me) implies controlPillWords(c, me) == ""
 
 pure def lawTakeControlOnlyForHelpers(c: CL::Call, me: str): bool =
-  controlPillWords(c, me) == "Take control" implies c.helpOnScreen.contains(me)
+  controlPillWords(c, me) == "Take control" implies (c.videoCallingEnabled and c.helpOnScreen.contains(me))
 
-pure val liveCall: CL::Call = { ...CL::initial, phase: CL::Live, people: Set("senior", "susan"), joined: Set("senior", "susan") }
+pure val liveCall: CL::Call = { ...CL::initial, videoCallingEnabled: true, phase: CL::Live, people: Set("senior", "susan"), joined: Set("senior", "susan") }
 pure val sharingCall: CL::Call = { ...liveCall, sharePhase: CL::Sharing, viewers: Set("susan") }
 pure val cValues = Set(CL::initial, liveCall, { ...liveCall, joined: Set("senior", "susan", "david") }, sharingCall,
   { ...sharingCall, controller: "susan" }, { ...sharingCall, screen: CL::PasswordsScreen })
