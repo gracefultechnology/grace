@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Review and authorize the exact payment"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Tapping Approve on the review authorizes the exact current commitment"; spec/app/workspace.md, "Correlated website progress is observed without asking the person to resume"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"; spec/app/workspace.md, "Correlated website progress is observed without asking the person to resume"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
-import { canApproveCommitment, canReceiveProgress, machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { canConfirmCommitment, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -96,36 +97,24 @@ effect function openWalkthroughTab(url: string, microphone: boolean, collapse = 
   if (collapse) try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
   try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
   const afterVisit = try desk.get()
-  try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, sentBy("Person"))
+  try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: afterVisit.device.contextVersion, browserRevision: afterVisit.browser.revision } }, sentBy("Person"))
   try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
   const preLoad = try desk.get()
   try desk.send({ type: "receiveLoad", loadReport: { id: preLoad.browser.tabs[0].id, version: preLoad.browser.revision, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
   return { desk, guide }
 }
 
-effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProgress" | "CommitmentProgress", destination: string) {
-  const w = try desk.get()
-  const { execution, assistant, device, browser, commitment } = w
-  const progress = {
-    kind,
-    destination,
-    owner: execution.owner,
-    task: assistant.taskId,
-    deviceVersion: device.contextVersion,
-    browserRevision: browser.revision,
-    taskVersion: assistant.workVersion,
-    generation: execution.generation,
-    observation: execution.observation,
-    commitmentRevision: commitment.revision,
-    attempt: commitment.attempt,
+function tokensOf(w: Workspace) {
+  return {
+    deviceVersion: w.device.contextVersion,
+    browserRevision: w.browser.revision,
+    taskVersion: w.assistant.workVersion,
+    revision: w.commitment.revision,
+    attempt: w.commitment.attempt,
   }
-  if (!canReceiveProgress(w, progress, "Host")) return
-  const moved = try Effect.orDie(desk.send({ type: "receiveProgress", progress }, sentBy("Host")))
-  const tab = activeTab(moved.state.browser)
-  try Effect.orDie(desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host")))
 }
 
-it.live("Get help on the website I chose: walkthrough enforces consequence tiers, dark-pattern flags, person-only handoff, and explicit commitment approval", () => effect {
+it.live("Get help on the website I chose: walkthrough enforces consequence tiers, dark-pattern flags, person-only handoff, and her yes only lets Grace point", () => effect {
   let domRevision = 1
   let signedIn = false
   const executed: PageActionCommand[] = []
@@ -217,11 +206,9 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       terms: { tag: "WalkthroughTerms", walkthrough: commitTerms },
       evidence: "https://payments.portal.example/checkout",
     }) : false
-    try desk.send({ type: "talk" }, sentBy("Person"))
-    const listening = try desk.get()
-    const approved = try guide.approveCommitment(listening.assistant.conversation.generation, "yes, pay $84.12")
+    const approved = try guide.approveCommitment()
+    const afterYes = try desk.get()
     const trace = try guide.trajectory()
-    const commitCmd = executed[3]
     try Effect.try(() => assert.deepStrictEqual({
       sameSubdomain: sameSiteOrigin("https://payments.portal.example/checkout", "https://secure.portal.example"),
       begun,
@@ -238,9 +225,8 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       approved,
       executedSummary: executed.map((cmd) => `${cmd.subaction}:${cmd.nodeId}`),
       subdomainPolicyOrigin: executed[0]?.taskPolicy?.origin,
-      commitMaxConsequence: commitCmd?.taskPolicy?.maxConsequence,
-      commitGrantSelector: commitCmd?.taskPolicy?.commitGrant?.selector,
-      commitExpectedSelector: commitCmd?.taskPolicy?.expectedSelector,
+      stageAfterYes: afterYes.commitment.stage,
+      dispatchedAfterYes: afterYes.commitment.dispatched,
       traceCount: trace.length,
     }, {
       sameSubdomain: true,
@@ -256,17 +242,16 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       commitBlockedKind: "NeedsCommitApproval",
       staged: true,
       approved: true,
-      executedSummary: ["click:e-close", "scroll:e-page", "click:e-autopay", "click:e-submit"],
+      executedSummary: ["click:e-close", "scroll:e-page", "click:e-autopay"],
       subdomainPolicyOrigin: "https://payments.portal.example",
-      commitMaxConsequence: "stage",
-      commitGrantSelector: "#pay-now",
-      commitExpectedSelector: "#pay-now",
+      stageAfterYes: "Guarded",
+      dispatchedAfterYes: false,
       traceCount: 6,
     }))
   }
 })
 
-it.live("Starting on current page, correlated navigation progress, and tapped Approve resolve a walkthrough commitment without microphone", () => effect {
+it.live("Starting on current page, correlated navigation progress, her yes and then her own tap on the website resolve a walkthrough commitment without microphone", () => effect {
   let stepStage: "start" | "review" | "confirmed" = "start"
   let domRevision = 1
   const executed: PageActionCommand[] = []
@@ -359,14 +344,14 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
     })
     const staged = review !== undefined && (try guide.stageCommitment(review))
     const guarded = try desk.get()
-    const tapAllowed = canApproveCommitment(guarded, {
-      deviceVersion: guarded.device.contextVersion,
-      browserRevision: guarded.browser.revision,
-      taskVersion: guarded.assistant.workVersion,
-      revision: guarded.commitment.revision,
-      attempt: guarded.commitment.attempt,
-    }, "Person")
+    const yesAllowed = canConfirmCommitment(guarded, tokensOf(guarded), false, "Person")
     const approved = try guide.approveCommitment()
+    const pointed = try desk.get()
+    try Effect.orDie(desk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(pointed) }, sentBy("Host")))
+    stepStage = "confirmed"
+    domRevision += 1
+    try reportCorrelatedLoad(desk, "CommitmentProgress", urlFor())
+    const recorded = try guide.checkCommitmentOutcome()
     const final = try desk.get()
     try Effect.try(() => assert.deepStrictEqual({
       begun,
@@ -384,8 +369,10 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
       urlAfterCorrelatedNav: tabUrl(activeTab(afterStep.browser)),
       staged,
       guardedStage: guarded.commitment.stage,
-      tapAllowedWithoutMic: tapAllowed,
+      yesAllowedWithoutMic: yesAllowed,
       approved,
+      submittedByHerYes: pointed.commitment.dispatched,
+      recorded,
       finalCommitmentStage: final.commitment.stage,
       finalCommitmentResult: final.commitment.result,
       finalCommitmentReference: final.commitment.reference,
@@ -408,8 +395,10 @@ it.live("Starting on current page, correlated navigation progress, and tapped Ap
       urlAfterCorrelatedNav: "https://secure.portal.example/accounts/123/review",
       staged: true,
       guardedStage: "Guarded",
-      tapAllowedWithoutMic: true,
+      yesAllowedWithoutMic: true,
       approved: true,
+      submittedByHerYes: false,
+      recorded: true,
       finalCommitmentStage: "Resolved",
       finalCommitmentResult: "Completed",
       finalCommitmentReference: "PAY-98421",
@@ -553,6 +542,19 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
     })
     const staged = review !== undefined && (try guide.stageCommitment(review))
     const approved = try guide.approveCommitment()
+    const pointed = try desk.get()
+    try Effect.orDie(desk.send({ type: "observeCommitmentTap", commitmentTokens: {
+      deviceVersion: pointed.device.contextVersion,
+      browserRevision: pointed.browser.revision,
+      taskVersion: pointed.assistant.workVersion,
+      revision: pointed.commitment.revision,
+      attempt: pointed.commitment.attempt,
+    } }, sentBy("Host")))
+    postCommitChecks = 1
+    let settled = false
+    for (let check = 0; check < 4 && !settled; check += 1) {
+      settled = try guide.checkCommitmentOutcome()
+    }
     const final = try desk.get()
     const confirmedSummary = summarizeRedactedPage(currentObservation(), urlFor())
     const confirmedLines = formatRedactedPageLines(confirmedSummary).join("\n")
@@ -573,7 +575,8 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       completedSteps: traceAfterVerify.filter((entry) => entry.gateVerdict === "allowed" && entry.readbackVerified).map((entry) => `${entry.action}:${entry.targetLabel ?? ""}`),
       staged,
       approved,
-      commitSelector: executed.at(-1)?.taskPolicy?.expectedSelector,
+      submittedByHerYes: pointed.commitment.dispatched,
+      settled,
       finalStage: final.commitment.stage,
       finalResult: final.commitment.result,
       finalRef: final.commitment.reference,
@@ -595,7 +598,8 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       completedSteps: ["follow:Sign in", "fill:Payment amount", "click:Next"],
       staged: true,
       approved: true,
-      commitSelector: "main button#schedule",
+      submittedByHerYes: false,
+      settled: true,
       finalStage: "Resolved",
       finalResult: "Scheduled",
       finalRef: "CHBP-20261202-4821",
@@ -909,7 +913,14 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
     })
     const staged = review !== undefined && (try guide.stageCommitment(review))
     const approved = try guide.approveCommitment()
+    const guardedWs = try desk.get()
+    const guardedStage = guardedWs.commitment.stage
     const commitCommands = executed.filter((cmd) => cmd.taskPolicy?.expectedSelector === "main button#schedule-pay")
+    try Effect.orDie(desk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(guardedWs) }, sentBy("Host")))
+    stage = "confirmed"
+    viewportEpoch += 1
+    try reportCorrelatedLoad(desk, "CommitmentProgress", urlFor())
+    try guide.checkCommitmentOutcome()
     const final = try desk.get()
 
     try Effect.try(() => assert.deepStrictEqual({
@@ -920,10 +931,8 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
       nextUsedFreshSnapshot: nextCommands[0]?.snapshotId !== nextCommands[1]?.snapshotId && nextCommands[0]?.nodeId !== nextCommands[1]?.nodeId,
       staged,
       approved,
+      guardedStage,
       commitAttemptCount: commitCommands.length,
-      commitUsedFreshSnapshot: commitCommands[0]?.snapshotId !== commitCommands[1]?.snapshotId && commitCommands[0]?.nodeId !== commitCommands[1]?.nodeId,
-      commitGrantPreserved: commitCommands[1]?.taskPolicy?.commitGrant?.selector === "main button#schedule-pay" &&
-        commitCommands[1]?.taskPolicy?.expectedSelector === "main button#schedule-pay",
       finalStage: final.commitment.stage,
       finalRef: final.commitment.reference,
     }, {
@@ -934,9 +943,8 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
       nextUsedFreshSnapshot: true,
       staged: true,
       approved: true,
-      commitAttemptCount: 2,
-      commitUsedFreshSnapshot: true,
-      commitGrantPreserved: true,
+      guardedStage: "Guarded",
+      commitAttemptCount: 0,
       finalStage: "Resolved",
       finalRef: "STALE-2026-9001",
     }))
@@ -1307,6 +1315,11 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     staged = review !== undefined && (try guide.stageCommitment(review))
     approved = try guide.approveCommitment()
+    try Effect.orDie(desk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try desk.get()) }, sentBy("Host")))
+    stage = "confirmed"
+    domRevision += 1
+    try reportCorrelatedLoad(desk, "CommitmentProgress", urlFor())
+    try guide.checkCommitmentOutcome()
     const final = try desk.get()
     finalStage = final.commitment.stage
     finalResult = final.commitment.result
@@ -1346,6 +1359,11 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     premStaged = premReview !== undefined && (try premGuide.stageCommitment(premReview))
     premApproved = try premGuide.approveCommitment()
+    try Effect.orDie(premDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try premDesk.get()) }, sentBy("Host")))
+    stage = "review"
+    domRevision += 1
+    try reportCorrelatedLoad(premDesk, "CommitmentProgress", urlFor())
+    try premGuide.checkCommitmentOutcome()
     const afterPremWs = try premDesk.get()
     premStageAfterReview = afterPremWs.commitment.stage
     premResultAfterReview = afterPremWs.commitment.result
@@ -1363,6 +1381,11 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     stagedAfterDraft = finalReview !== undefined && (try premGuide.stageCommitment(finalReview))
     approvedAfterDraft = try premGuide.approveCommitment()
+    try Effect.orDie(premDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try premDesk.get()) }, sentBy("Host")))
+    stage = "confirmed"
+    domRevision += 1
+    try reportCorrelatedLoad(premDesk, "CommitmentProgress", urlFor())
+    try premGuide.checkCommitmentOutcome()
     const afterFinalWs = try premDesk.get()
     finalAfterDraftStage = afterFinalWs.commitment.stage
     finalAfterDraftRef = afterFinalWs.commitment.reference
@@ -1382,6 +1405,11 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     if (authReview !== undefined && (try authGuide.stageCommitment(authReview))) {
       try authGuide.approveCommitment()
+      try Effect.orDie(authDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try authDesk.get()) }, sentBy("Host")))
+      stage = "loginRedirect"
+      domRevision += 1
+      try reportCorrelatedLoad(authDesk, "CommitmentProgress", urlFor())
+      try authGuide.checkCommitmentOutcome()
     }
     const afterAuthWs = try authDesk.get()
     const authSummary = try authGuide.currentSummary()
@@ -1404,6 +1432,11 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     })
     if (cancelReview !== undefined && (try wizardGuide.stageCommitment(cancelReview))) {
       try wizardGuide.approveCommitment()
+      try Effect.orDie(wizardDesk.send({ type: "observeCommitmentTap", commitmentTokens: tokensOf(try wizardDesk.get()) }, sentBy("Host")))
+      stage = "wizardStep"
+      domRevision += 1
+      try reportCorrelatedLoad(wizardDesk, "CommitmentProgress", urlFor())
+      try wizardGuide.checkCommitmentOutcome()
     }
     const afterWizardWs = try wizardDesk.get()
     const wizardSummary = try wizardGuide.currentSummary()

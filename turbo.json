@@ -28,6 +28,13 @@
         "//#gen",
         "^build"
       ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "!vitest.config.ts",
+        "!*.md",
+        "!{ios,android}/**"
+      ],
       "outputs": [
         "dist/**",
         "generated/**",
@@ -59,9 +66,12 @@
       ]
     },
     "@grace/cloud#build": {
-      "dependsOn": ["//#gen"],
+      "dependsOn": ["//#gen", "^build"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "!test/**",
+        "!vitest.config.ts",
+        "!*.md",
         "$TURBO_ROOT$/vendor/eliza/tsconfig.base.json",
         "$TURBO_ROOT$/vendor/eliza/packages/cloud-worker/package.json",
         "$TURBO_ROOT$/vendor/eliza/packages/cloud-worker/tsconfig*.json",
@@ -119,7 +129,16 @@
     },
     "@repo/app#build": {
       "dependsOn": ["gen", "//#gen", "^build"],
-      "env": ["VITE_GRACE_CLOUD_*"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "!vitest.config.ts",
+        "!*.md",
+        "!android/**",
+        "!aosp/**",
+        "!scripts/**"
+      ],
+      "env": ["VITE_GRACE_CLOUD_*", "VITE_ENCLAVE_API_ORIGIN"],
       "outputs": ["dist/**"]
     },
     "@repo/app#typecheck": {
@@ -205,6 +224,7 @@
       "inputs": [
         "emulators/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!apps/companion/{ios,android}/**",
         "!**/.DS_Store",
         "!{apps,packages}/**/gen/**",
         "package.json",
@@ -218,7 +238,8 @@
     "//#test": {
       "dependsOn": [
         "//#gen",
-        "^build"
+        "^build",
+        "@repo/concierge#build"
       ],
       "inputs": [
         "*",
@@ -226,6 +247,7 @@
         "!*.md",
         "emulators/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!apps/companion/{ios,android}/**",
         "!**/.DS_Store",
         "spec/**",
         "!spec/**/*.md",
@@ -243,6 +265,19 @@
       "dependsOn": [
         "//#typecheck",
         "//#test",
+        "@repo/shared#build",
+        "@repo/shared#typecheck",
+        "@repo/shared#test",
+        "@repo/platform#build",
+        "@repo/platform#typecheck",
+        "@repo/platform#test",
+        "@repo/concierge#build",
+        "@repo/concierge#typecheck",
+        "@repo/concierge#test",
+        "@repo/companion#build",
+        "@repo/companion#typecheck",
+        "@repo/companion#test",
+        "@repo/companion#test:browser",
         "@repo/app#build",
         "@repo/app#typecheck",
         "@repo/app#test",
@@ -253,6 +288,14 @@
     "//#lint:js": {
       "dependsOn": [
         "@repo/design-system#build",
+        "@repo/shared#build",
+        "@repo/shared#typecheck",
+        "@repo/platform#build",
+        "@repo/platform#typecheck",
+        "@repo/concierge#build",
+        "@repo/concierge#typecheck",
+        "@repo/companion#typecheck",
+        "@repo/cli#typecheck",
         "@repo/app#typecheck",
         "@repo/benchmark#typecheck",
         "@grace/cloud#typecheck"
@@ -267,6 +310,7 @@
         "packages/**",
         "emulators/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!apps/companion/{ios,android}/**",
         "!**/.DS_Store",
         "!{apps,packages}/**/gen/**",
         "package.json",
@@ -284,6 +328,7 @@
         "!.muse/worktrees/**",
         "!.worktrees/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!apps/companion/{ios,android}/**",
         "!**/.DS_Store",
         "!{apps,packages}/**/gen/**",
         "stylelint.config.js",
@@ -299,6 +344,7 @@
         "packages/**",
         "emulators/**",
         "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
+        "!apps/companion/{ios,android}/**",
         "!**/.DS_Store",
         "!{apps,packages}/**/gen/**",
         "package.json",
@@ -331,6 +377,7 @@
       "inputs": [
         "package.json",
         "src/**",
+        "!**/*.{stories,meta}.tsx",
         "styles.css",
         "tsconfig.json"
       ],
@@ -366,11 +413,31 @@
         "^build"
       ],
       "inputs": [
-        "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
-        "$TURBO_ROOT$/spec/**/*.md"
+        "$TURBO_ROOT$/spec/**/*.md",
+        "$TURBO_ROOT$/infra/**",
+        "$TURBO_ROOT$/apps/app/agent/**",
+        "$TURBO_ROOT$/apps/app/android/**",
+        "$TURBO_ROOT$/apps/app/aosp/**",
+        "$TURBO_ROOT$/apps/app/scripts/**",
+        "$TURBO_ROOT$/apps/app/src/**",
+        "$TURBO_ROOT$/apps/app/*.ts",
+        "$TURBO_ROOT$/apps/app/*.json",
+        "$TURBO_ROOT$/apps/benchmark/**",
+        "$TURBO_ROOT$/apps/cloud/**",
+        "$TURBO_ROOT$/apps/companion/**",
+        "!$TURBO_ROOT$/apps/companion/{ios,android}/**",
+        "$TURBO_ROOT$/packages/**",
+        "!$TURBO_ROOT$/apps/*/test/**",
+        "!$TURBO_ROOT$/packages/{concierge,design-system,platform,shared,ui}/test/**",
+        "!$TURBO_ROOT$/packages/ui/src/**/*.{stories,meta}.tsx",
+        "!$TURBO_ROOT$/packages/ui/.storybook/**",
+        "!$TURBO_ROOT$/**/{node_modules,dist,.wrangler,.vibe,.cache,.spec-cache,.turbo,.vitest,generated,storybook-static,.terraform}/**",
+        "!$TURBO_ROOT$/{apps,packages}/**/gen/**",
+        "!$TURBO_ROOT$/**/.DS_Store",
+        "$TURBO_DEFAULT$"
       ],
       "outputs": [
         ".cache/test-result-*.json"

@@ -117,6 +117,31 @@ pure def lawUnavailableNeverWakes(context: WakeContext): bool =
     not(permittedWake(context)) and wakeRow(context.enabled, context.available) == WakeUnavailable
 ```
 
+### A due reminder, a ringing call or the car at the door wakes the sleeping screen, dimmed at night for a reminder
+
+Besides a touch and the wake phrase, three things wake Grace's sleep screen
+by themselves, into their own sheet or call screen
+([notices](./notices.md)): a reminder that comes due, an incoming call and
+"Your car is here". Between 9 pm and 7 am a reminder wakes the screen at the
+dimmed night brightness; a call and the car wake it at the usual brightness,
+since each needs her now. Nothing else, no appointment heads-up and no
+notice, wakes the screen. Waking this way opens neither Grace nor her
+microphone.
+
+```quint
+type ScreenWaker = TouchToWake | SpokenWake | DueReminderWake | IncomingCallWake | CarHereWake | NoticeWake
+type WakeBrightness = UsualBrightness | DimmedBrightness | StaysAsleep
+pure def atNight(hourOfDay: int): bool = hourOfDay >= 21 or hourOfDay < 7
+pure def wakesTo(waker: ScreenWaker, hourOfDay: int): WakeBrightness =
+  if (waker == NoticeWake) StaysAsleep
+  else if (waker == DueReminderWake and atNight(hourOfDay)) DimmedBrightness
+  else UsualBrightness
+pure def lawOnlyAReminderIsDimmedAndNoNoticeWakes(waker: ScreenWaker, hourOfDay: int): bool =
+  (wakesTo(waker, hourOfDay) == StaysAsleep iff waker == NoticeWake) and
+  (wakesTo(waker, hourOfDay) == DimmedBrightness iff (waker == DueReminderWake and atNight(hourOfDay)))
+pure val hourOfDayValues = Set(6, 7, 12, 20, 21, 23)
+```
+
 ### A wake is valid when it meets every rule above
 
 The [workspace](./workspace.md) requires `validWake` of its wake, the conjunction of every `always` rule of this spec, rather than repeating them. Whoever adds an `always` rule here adds it to this conjunction too.

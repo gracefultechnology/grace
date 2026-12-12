@@ -24,9 +24,22 @@ const driverEnv: GraceCloud = {
 };
 
 const sessionCookieHeader = "__Host-eliza-session=eliza_session_" + "s".repeat(43);
+const sessionBearerHeader = "Bearer eliza_session_" + "s".repeat(43);
+const nativeAuthPaths = new Set<string>([
+  "/api/v1/auth/email/code/send",
+  "/api/v1/auth/email/code/verify",
+  "/api/v1/app-auth/connect",
+  "/api/v1/app-auth/mobile/token",
+  "/api/v1/app-auth/mobile/renew",
+  "/api/v1/auth/logout",
+  "/api/v1/api-keys/current",
+]);
 
-function headersForActor(actor: CloudActor): Record<string, string> {
+function headersForActor(actor: CloudActor, path: string): Record<string, string> {
   if (actor === "SignedInBrowser") {
+    if (nativeAuthPaths.has(path)) {
+      return { authorization: sessionBearerHeader };
+    }
     return { origin: driverEnv.WEB_ORIGIN, cookie: sessionCookieHeader };
   }
   if (actor === "StripeWebhookSender") {
@@ -49,7 +62,7 @@ const stepGateway = (key: string, raw: unknown, by?: unknown) => {
       const request = new Request(driverEnv.PUBLIC_API_ORIGIN + target.path, {
         method: target.method,
         headers: {
-          ...headersForActor(by),
+          ...headersForActor(by, target.path),
           ...(hasBody ? { "content-type": "application/json" } : {}),
         },
         ...(hasBody ? { body: "{}" } : {}),
@@ -116,6 +129,13 @@ export const options: Options = {
     verifySmsCode: ["/api/auth/sms/verify"],
     exchangeMobileGoogle: ["/api/v1/app-auth/mobile/google"],
     acknowledgeMobileAuth: ["/api/v1/app-auth/mobile/ack"],
+    sendMobileEmailCode: ["/api/v1/auth/email/code/send"],
+    verifyMobileEmailCode: ["/api/v1/auth/email/code/verify"],
+    connectMobileDevice: ["/api/v1/app-auth/connect"],
+    exchangeMobileDeviceGrant: ["/api/v1/app-auth/mobile/token"],
+    renewMobileDeviceGrant: ["/api/v1/app-auth/mobile/renew"],
+    closeMobileSignInSession: ["/api/v1/auth/logout"],
+    revokeMobileDeviceKey: ["/api/v1/api-keys/current"],
     deliverStripeWebhook: ["/api/v1/billing/webhook"],
   },
 };

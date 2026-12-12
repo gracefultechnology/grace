@@ -1,0 +1,324 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"
+import type {
+  BillGuardActor,
+  BillPayProvider,
+  ConciergeActor,
+  DeskActor,
+  DrugLookupProvider,
+  GroceryActor,
+  GroceryMerchantProvider,
+  HomeActor,
+  MedActor,
+  OutboundVoiceProvider,
+  PlaceSearchProvider,
+  RideActor,
+  RideDispatchProvider,
+} from "@repo/concierge"
+import type { EnclaveActor } from "@repo/platform"
+import type {
+  ActorRole,
+  AuditActor,
+  AuditCategory,
+  CallDevice,
+  DocActor,
+  VaultActor,
+} from "@repo/shared"
+import {
+  type EnclaveDbClient,
+  type EnclaveDbQueryable,
+  type EnclaveEnv,
+  MAX_ENCLAVE_BODY_BYTES,
+  findForbiddenSystemActorClaim,
+  findForbiddenVaultPlaintextKeys,
+} from "./enclaveSchemas.ts"
+import { Schemas as EnclaveSecretSchemas } from "../gen/cloud__enclave.effect.vibe"
+import { verifyEnclaveSystemSecret, verifyEnclaveSystemSignature } from "./enclave/systemAuth.egress.vibe"
+import { type ResolvedCaller, appendPersistedAudit, withHouseholdTransaction } from "./enclaveStore.vibe"
+import { jsonResponse, readBoundedJsonBody } from "./enclaveRequest.ts"
+
+export error InvalidRequestBody {
+  detail: string
+}
+
+export error PayloadTooLarge {
+  maxBytes: number
+}
+
+export error SystemActorForbidden {
+  claimed: string
+}
+
+export error CryptoShredUnavailable {
+  reason: string
+}
+
+export interface EnclaveSession {
+  readonly account: string
+}
+
+export interface CryptoShredReceipt {
+  readonly kmsScheduledDeletion: boolean
+  readonly s3ObjectsPurged: boolean
+}
+
+export interface CryptoShredPort {
+  shredHousehold(input: {
+    readonly householdId: string
+    readonly kmsKeyArn: string
+  }): Promise<CryptoShredReceipt>
+}
+
+export interface EnclaveDependencies {
+  readonly voiceProvider?: Layer.Layer<OutboundVoiceProvider>
+  readonly conciergeProviders?: Layer.Layer<
+    | OutboundVoiceProvider
+    | DrugLookupProvider
+    | RideDispatchProvider
+    | GroceryMerchantProvider
+    | BillPayProvider
+    | PlaceSearchProvider
+  >
+  readonly cryptoShredPort?: CryptoShredPort
+  readonly externalFetch?: typeof fetch
+}
+
+export function enclaveJson(status: number, payload: unknown): Response {
+  return jsonResponse(status, payload, { "cache-control": "private, no-store" })
+}
+
+export effect function auditedDeny(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  category: AuditCategory,
+  actionCode: string,
+  by: AuditActor,
+  status: number,
+  payload: Readonly<Record<string, unknown>>,
+) {
+  const audit = try appendPersistedAudit(db, householdId, { category, resultKind: "DenyAudit", actionCode, by })
+  return enclaveJson(status, { ...payload, auditSeq: audit.record.seq })
+}
+
+effect function readJsonRaw(request: Request) {
+  const result = try promise(() => readBoundedJsonBody(request, MAX_ENCLAVE_BODY_BYTES))
+  if (result.kind === "too_large") {
+    throw new PayloadTooLarge({ maxBytes: MAX_ENCLAVE_BODY_BYTES })
+  }
+  if (result.kind === "invalid") {
+    throw new InvalidRequestBody({ detail: result.detail })
+  }
+  const forbiddenSystemActor = findForbiddenSystemActorClaim(result.value)
+  if (forbiddenSystemActor !== undefined) {
+    throw new SystemActorForbidden({ claimed: forbiddenSystemActor })
+  }
+  return result.value
+}
+
+export effect function decodeBodyWith<A>(request: Request, decode: (input: unknown) => Option.Option<A>) {
+  const raw = try readJsonRaw(request)
+  const decoded = decode(raw)
+  if (Option.isNone(decoded)) {
+    throw new InvalidRequestBody({ detail: "schema_validation_failed" })
+  }
+  return decoded.value
+}
+
+export effect function withReadOnlyHousehold<A, E>(
+  db: EnclaveDbClient,
+  account: string,
+  body: (caller: ResolvedCaller, tx: EnclaveDbQueryable) => A!E,
+) {
+  return try withHouseholdTransaction(db, account, body, { lock: "shared" })
+}
+
+export effect function decodeCiphertextBody<A>(
+  request: Request,
+  db: EnclaveDbClient,
+  account: string,
+  category: AuditCategory,
+  actionCode: string,
+  decode: (input: unknown) => Option.Option<A>,
+  invalidDetail: string,
+) {
+  const raw = try readJsonRaw(request)
+  const forbiddenKeys = findForbiddenVaultPlaintextKeys(raw)
+  if (forbiddenKeys.length > 0) {
+    const response = try withHouseholdTransaction(db, account, (caller, tx) =>
+      auditedDeny(tx, caller.householdId, category, actionCode, "AuditEnclaveService", 400, {
+        stored: false,
+        error: "plaintext_secret_rejected",
+        forbiddenFields: forbiddenKeys,
+      }),
+    )
+    return { ok: false as const, response }
+  }
+  const decoded = decode(raw)
+  if (Option.isNone(decoded)) {
+    throw new InvalidRequestBody({ detail: invalidDetail })
+  }
+  return { ok: true as const, body: decoded.value }
+}
+
+export function resolveAuditActor(role: ActorRole): AuditActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "AuditSenior";
+    when "PrimaryCaregiver": "AuditPrimaryCaregiver";
+    when "CaregiverEditor": "AuditCaregiver";
+    when "ConciergeAgent": "AuditConcierge";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveEnclaveActor(role: ActorRole): EnclaveActor {
+  return role === "SeniorOwner" || role === "PrimaryCaregiver" ? "CaregiverAdmin" : "HouseholdMember"
+}
+
+export function resolveVaultActor(role: ActorRole): VaultActor {
+  return match (role) {
+    when "SeniorOwner": "VaultSenior";
+    when "PrimaryCaregiver": "VaultPrimaryCaregiver";
+    when "CaregiverEditor": "VaultCaregiverEditor";
+    when "ConciergeAgent": "VaultConcierge";
+    when "FamilyMember": "VaultFamilyMember";
+    when "CareHelper": "VaultCareHelper";
+  }
+}
+
+export function isPasswordVaultAdmin(actor: VaultActor): actor is "VaultSenior" | "VaultPrimaryCaregiver" {
+  return actor === "VaultSenior" || actor === "VaultPrimaryCaregiver"
+}
+
+export function resolveConciergeActor(role: ActorRole, phase: string): ConciergeActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": phase === "HumanEscalated" ? "ConciergeHuman" : "ConciergeAi";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveDocumentActor(role: ActorRole): DocActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "DocSenior";
+    when "PrimaryCaregiver": "DocPrimaryCaregiver";
+    when "CaregiverEditor": "DocCaregiverEditor";
+    when "ConciergeAgent": "DocConciergeAgent";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveCallDevice(role: ActorRole): CallDevice {
+  return match (role) {
+    when "SeniorOwner": "Tablet";
+    when "PrimaryCaregiver": "Phone";
+    when "CaregiverEditor": "Phone";
+    when "FamilyMember": "Phone";
+    when "CareHelper": "Phone";
+    when "ConciergeAgent": "SupportDesk";
+  }
+}
+
+export function resolveRideActor(role: ActorRole): RideActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "RideOrchestrator";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveGroceryActor(role: ActorRole): GroceryActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "GroceryAgent";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveMedActor(role: ActorRole): MedActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "MedAssistant";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveBillActor(role: ActorRole): BillGuardActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "BillSystem";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveHomeActor(role: ActorRole): HomeActor | undefined {
+  return match (role) {
+    when "SeniorOwner": "SeniorOwner";
+    when "PrimaryCaregiver": "PrimaryCaregiver";
+    when "CaregiverEditor": "CaregiverEditor";
+    when "ConciergeAgent": "ConciergeAgent";
+    when "FamilyMember": undefined;
+    when "CareHelper": undefined;
+  }
+}
+
+export function resolveDeskActor(role: ActorRole): DeskActor | undefined {
+  return role === "ConciergeAgent" ? "ConciergeAgent" : undefined
+}
+
+export function isZoneOneBaaConfigured(env: EnclaveEnv): boolean {
+  return env.ZONE1_BAA_EXECUTED === "true" && (env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa") === "two-zone-hipaa"
+}
+
+export function hasTrustedSystemActor(request: Request, env: EnclaveEnv): boolean {
+  const configuredRaw = env.ENCLAVE_SYSTEM_SECRET?.trim() ?? ""
+  if (configuredRaw.length === 0) return false
+  const configured = Option.getOrUndefined(
+    Schema.decodeUnknownOption(EnclaveSecretSchemas.SecretEnclaveSystemSecret)(configuredRaw),
+  )
+  if (configured === undefined) return false
+  const presentedSecretRaw = request.headers.get("x-grace-system-secret")?.trim() ?? ""
+  if (presentedSecretRaw.length > 0) {
+    const presented = Option.getOrUndefined(
+      Schema.decodeUnknownOption(EnclaveSecretSchemas.SecretEnclaveSystemSecret)(presentedSecretRaw),
+    )
+    return presented !== undefined && verifyEnclaveSystemSecret(configured, presented)
+  }
+  const actorHeader = request.headers.get("x-grace-system-actor")?.trim() ?? ""
+  const signatureHeader = request.headers.get("x-grace-system-signature")?.trim() ?? ""
+  const timestampHeader = request.headers.get("x-grace-system-timestamp")?.trim() ?? ""
+  if (actorHeader.length > 0 && signatureHeader.length > 0) {
+    return verifyEnclaveSystemSignature(configured, actorHeader, timestampHeader, signatureHeader)
+  }
+  return false
+}
+
+export effect function forbiddenActorDeny(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  category: AuditCategory,
+  actionCode: string,
+  action: string,
+  requiredActor = "SystemService",
+) {
+  return try auditedDeny(db, householdId, category, actionCode, "AuditEnclaveService", 403, {
+    error: "forbidden_actor",
+    action,
+    requiredActor,
+  })
+}

@@ -1,0 +1,85 @@
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+import type { Deliveries, Medicines, Rides, Services, TripPurpose } from "@repo/concierge"
+import type { DeviceHardening, NonSamdGuard, WellnessEnrichment } from "@repo/platform"
+import { type AuditLog, type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
+import type { Music } from "../../gen/app__music.effect.vibe"
+import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
+import type { Videos } from "../../gen/app__videos.effect.vibe"
+import type { LiveCallView } from "./liveCall.ts"
+import type { TabletReminder } from "./reminders.ts"
+import type { RemotePointer } from "./screenControl.ts"
+
+export type LiveKitConnection = {
+  readonly url: string
+  readonly roomName: string
+  readonly token: string
+  readonly transport?: "livekit"
+}
+
+export type VideoClipInfo = {
+  readonly title: string
+  readonly sender: string
+  readonly senderId: string
+  readonly duration: string
+  readonly url?: string
+  readonly captionsUrl?: string
+}
+
+export type RideBookingDraft = {
+  readonly destination: string
+  readonly calendarRef: string
+  readonly purpose: TripPurpose
+  readonly whenMin?: number
+}
+export type CarePlatformSnapshot = {
+  readonly remote: Call
+  readonly livekit: LiveKitConnection | null
+  readonly liveCall: LiveCallView
+  readonly remotePointer: RemotePointer | null
+  readonly circle: CareCircle
+  readonly auditLog: AuditLog
+  readonly music: Music
+  readonly stationUrls: Readonly<Record<string, string>>
+  readonly videos: Videos
+  readonly clipsMeta: Readonly<Record<string, VideoClipInfo>>
+  readonly savedDetails: SavedDetails
+  readonly rides: Rides
+  readonly rideDraft: RideBookingDraft | null
+  readonly deliveries: Deliveries
+  readonly medicines: Medicines
+  readonly services: Services
+  readonly reminders: readonly TabletReminder[]
+  readonly dueReminderId: string | null
+  readonly nonSamd: NonSamdGuard
+  readonly wellness: WellnessEnrichment
+  readonly deviceHardening: DeviceHardening
+  readonly morningMood: string | null
+  readonly lastNotice: string | null
+  readonly syncDegraded: boolean
+  readonly syncError: string | null
+}
+
+export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!
+export type RunCareEffect = (action: () => void!unknown, refusalNotice?: string) => CarePlatformSnapshot!!
+
+export function primaryHelperNameOf(circle: CareCircle): string {
+  const primaryId = circle.knownIds.find(
+    (id) => id !== "senior" && roleOf(circle, id) === "PrimaryCaregiver" && statusOf(circle, id) === "ActiveMember",
+  ) ?? circle.knownIds.find((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
+  const name = primaryId ? personOf(circle, primaryId).name.trim() : ""
+  return name !== "" ? name : "your family"
+}
+
+export function resolveCircleMemberId(circle: CareCircle, nameOrId: string): string | undefined {
+  const clean = nameOrId.trim().toLowerCase()
+  if (clean === "") return undefined
+  for (const id of circle.knownIds) {
+    if (id === "senior" || statusOf(circle, id) !== "ActiveMember") continue
+    if (id.toLowerCase() === clean) return id
+    const display = personOf(circle, id).name.trim().toLowerCase()
+    if (display !== "" && (display === clean || clean.startsWith(display + " ") || clean.includes(display))) {
+      return id
+    }
+  }
+  return undefined
+}

@@ -1,0 +1,598 @@
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
+import { isVideoCallingEnabled } from "@repo/shared"
+import {
+  canSyncCompanionVideoCalling,
+  Machine as PairingMachine,
+  initial as pairingInitial,
+  machineOver as pairingMachineOver,
+} from "../gen/companion.effect.vibe"
+import {
+  Machine as NotificationsMachine,
+  initial as notificationsInitial,
+  machineOver as notificationsMachineOver,
+} from "../gen/companion__notifications.effect.vibe"
+import {
+  Machine as SharedCalendarMachine,
+  initial as calendarInitial,
+  machineOver as sharedCalendarMachineOver,
+} from "../gen/companion__sharedCalendar.effect.vibe"
+import {
+  canRenameSeniorProfile,
+  canTabletWentOffline,
+  canUpdateTabletHealth,
+  Machine as TodayDigestMachine,
+  initial as todayInitial,
+  machineOver as todayDigestMachineOver,
+} from "../gen/companion__todayDigest.effect.vibe"
+import {
+  canDocumentChecked,
+  canDocumentListed,
+  Machine as VaultManagerMachine,
+  initial as vaultInitial,
+  machineOver as vaultManagerMachineOver,
+} from "../gen/companion__vaultManager.effect.vibe"
+import {
+  Machine as BillPayMachine,
+  initial as billPayInitial,
+  machineOver as billPayMachineOver,
+} from "../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  Machine as DeliveriesMachine,
+  initial as deliveriesInitial,
+  machineOver as deliveriesMachineOver,
+} from "../gen/concierge__groceryAndErrands.effect.vibe"
+import {
+  Machine as ServicesMachine,
+  initial as servicesInitial,
+  machineOver as servicesMachineOver,
+} from "../gen/concierge__homeServices.effect.vibe"
+import {
+  Machine as RidesMachine,
+  initial as ridesInitial,
+  machineOver as ridesMachineOver,
+} from "../gen/concierge__ridePlanning.effect.vibe"
+import {
+  canSyncVideoCallingEnabled,
+  Machine as CallingMachine,
+  initial as callingInitial,
+  machineOver as callingMachineOver,
+} from "../gen/shared__calling.effect.vibe"
+import {
+  canSetVideoCallingEnabled,
+  Machine as CareCircleMachine,
+  initial as circleInitial,
+  machineOver as careCircleMachineOver,
+} from "../gen/shared__careCircle.effect.vibe"
+import {
+  callServerAckSender,
+  cloudRelayAckSender,
+  enclaveRelayAckSender,
+  seniorOwnerAckSender,
+  tabletHostAckSender,
+} from "./actors.auth.vibe"
+import {
+  INITIAL_HOUSEHOLD_PARITY,
+  INITIAL_UI_META,
+  type CompanionAboutHerState,
+  type CompanionActivityLogState,
+  type CompanionBillState,
+  type CompanionCalendarMeta,
+  type CompanionCallMediaState,
+  type CompanionHouseholdParityState,
+  type CompanionMediaState,
+  type CompanionNotificationPrefs,
+  type CompanionPasswordVaultState,
+  type CompanionUiMetaState,
+  type HouseholdSession,
+} from "./companionTypes.ts"
+import { CalendarMetaStore, fromEnclaveReminder, makeCalendarActions } from "./domains/calendar.vibe"
+import { CallMediaStore, makeCallingActions, pollCallingWhileActive } from "./domains/calling.vibe"
+import { makeCircleActions } from "./domains/circle.vibe"
+import { makeDocumentActions } from "./domains/documents.vibe"
+import { MediaShareStore, makeMediaActions } from "./domains/media.vibe"
+import { NotificationPrefsStore, makeNotificationActions } from "./domains/notifications.vibe"
+import { makePairingActions } from "./domains/pairing.vibe"
+import { createReactiveStore, type ReactiveStore } from "./domains/reactiveStore.ts"
+import { AboutHerStore, BillCoSignStore, makeServicesHubActions } from "./domains/servicesHub.vibe"
+import {
+  CompanionSession,
+  HouseholdResetter,
+  companionSessionLive,
+  loadPersistedSession,
+} from "./domains/session.vibe"
+import {
+  ActivityLogStore,
+  HouseholdParityStore,
+  PasswordVaultStore,
+  makeVaultActions,
+} from "./domains/vault.vibe"
+import {
+  EnclaveClient,
+  enclaveClientLive,
+  type EnclaveConciergeVoiceActionPayload,
+  type EnclaveHumanDeskActionPayload,
+} from "./enclaveClient.vibe"
+import { createCompanionNativeBridge, type CompanionNativeBridge } from "./nativePlugins.ts"
+
+service UiMetaStore {
+  static readonly key = "@repo/companion/UiMetaStore"
+  readonly store: ReactiveStore<CompanionUiMetaState>
+}
+
+export interface CompanionOptions {
+  readonly bridge?: CompanionNativeBridge
+  readonly session?: HouseholdSession
+  readonly loadPersisted?: boolean
+  readonly enablePolling?: boolean
+  readonly enclaveLayer?: Layer.Layer<EnclaveClient>
+  readonly videoCallingEnabled?: boolean
+}
+
+function configuredVideoCallingEnabled(): boolean {
+  const raw: unknown = import.meta.env.VITE_ENABLE_VIDEO_CALLING
+  return isVideoCallingEnabled(typeof raw === "string" ? raw : undefined)
+}
+
+effect function syncVideoCallingFlag(
+  pairing: PairingMachine.Shape,
+  calling: CallingMachine.Shape,
+  circle: CareCircleMachine.Shape,
+  on: boolean,
+) {
+  const relay = enclaveRelayAckSender({ verifiedByEnclave: true })
+  if (relay !== undefined && canSyncCompanionVideoCalling(try pairing.get(), on, relay)) {
+    pairing.send({ type: "syncCompanionVideoCalling", on }, relay) catch effect () => undefined
+  }
+  const server = callServerAckSender({ verifiedByEnclave: true })
+  if (server !== undefined && canSyncVideoCallingEnabled(try calling.get(), on, server)) {
+    calling.send({ type: "syncVideoCallingEnabled", on }, server) catch effect () => undefined
+  }
+  const senior = seniorOwnerAckSender({ verifiedByEnclave: true })
+  if (senior !== undefined && canSetVideoCallingEnabled(try circle.get(), on, senior)) {
+    circle.send({ type: "setVideoCallingEnabled", on }, senior) catch effect () => undefined
+  }
+}
+
+function makeOperatorAndHydrationActions(
+  sessionSvc: CompanionSession.Shape,
+  today: TodayDigestMachine.Shape,
+  vault: VaultManagerMachine.Shape,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
+  callMediaStore: ReactiveStore<CompanionCallMediaState>,
+  enclave: EnclaveClient.Shape,
+  videoCallingEnabled: boolean,
+) {
+  return {
+    effect hydrateFromEnclave() {
+      const session = try sessionSvc.get()
+      if (session.kind !== "Connected") return false
+      let hydrated = false
+
+      const circleSnap = enclave.fetchCircle() catch effect () => undefined
+      if (circleSnap !== undefined) {
+        hydrated = true
+      }
+
+      const digestSnap = enclave.fetchDigest() catch effect () => undefined
+      if (digestSnap !== undefined) {
+        hydrated = true
+        const currentToday = try today.get()
+        const seniorSender = seniorOwnerAckSender({ verifiedByEnclave: true })
+        if (
+          seniorSender !== undefined &&
+          digestSnap.seniorName !== "" &&
+          canRenameSeniorProfile(currentToday, digestSnap.seniorName, seniorSender)
+        ) {
+          today.send({ type: "renameSeniorProfile", nextName: digestSnap.seniorName }, seniorSender) catch effect () => undefined
+        }
+        const afterRename = try today.get()
+        const hasTabletTelemetry =
+          digestSnap.data.tabletReported === true || typeof digestSnap.data.lastSeenMin === "number"
+        const tabletHost = tabletHostAckSender({ verifiedByEnclave: true })
+        const cloudRelay = cloudRelayAckSender({ verifiedByEnclave: true })
+        if (hasTabletTelemetry && digestSnap.online && tabletHost !== undefined) {
+          const reportedMin = typeof digestSnap.data.lastSeenMin === "number" ? digestSnap.data.lastSeenMin : 540
+          const lastSeenMin = Math.max(afterRename.health.lastSeenMin, reportedMin)
+          if (
+            canUpdateTabletHealth(
+              afterRename,
+              digestSnap.batteryPct,
+              lastSeenMin,
+              afterRename.health.lastGraceTalkMin,
+              afterRename.health.onCall,
+              afterRename.health.stuckTask,
+              tabletHost,
+            )
+          ) {
+            today.send(
+              {
+                type: "updateTabletHealth",
+                batteryPct: digestSnap.batteryPct,
+                lastSeenMin,
+                graceTalkMin: afterRename.health.lastGraceTalkMin,
+                onCall: afterRename.health.onCall,
+                stuckTask: afterRename.health.stuckTask,
+              },
+              tabletHost,
+            ) catch effect () => undefined
+          }
+        } else if (hasTabletTelemetry && !digestSnap.online && cloudRelay !== undefined && canTabletWentOffline(afterRename, cloudRelay)) {
+          today.send({ type: "tabletWentOffline" }, cloudRelay) catch effect () => undefined
+        }
+      }
+
+      const docsSnap = enclave.fetchDocuments() catch effect () => undefined
+      const relay = enclaveRelayAckSender({ verifiedByEnclave: true })
+      if (docsSnap !== undefined && relay !== undefined) {
+        hydrated = true
+        for (const doc of docsSnap) {
+          const status = doc.quarantineStatus === "QuarantinedSecret"
+            ? "QuarantinedSecret"
+            : doc.quarantineStatus === "VerifiedDoc"
+              ? "VerifiedDoc"
+              : "ExtractedUnverified"
+          const currentVault = try vault.get()
+          if (canDocumentListed(currentVault, doc.documentId, status, relay)) {
+            vault.send({ type: "documentListed", docId: doc.documentId, status }, relay) catch effect () => undefined
+          } else if (status === "VerifiedDoc" && canDocumentChecked(currentVault, doc.documentId, relay)) {
+            vault.send({ type: "documentChecked", docId: doc.documentId }, relay) catch effect () => undefined
+          }
+        }
+      }
+
+      const calSnap = enclave.fetchCalendar() catch effect () => undefined
+      if (calSnap !== undefined) {
+        hydrated = true
+      }
+
+      const remSnap = enclave.fetchReminders() catch effect () => undefined
+      if (remSnap !== undefined) {
+        hydrated = true
+        const hydratedReminders = remSnap.map(fromEnclaveReminder)
+        if (hydratedReminders.length > 0) {
+          try sync(() =>
+            calendarMetaStore.update((prev) => ({
+              ...prev,
+              reminders: hydratedReminders,
+            })),
+          )
+        }
+      }
+
+      if (videoCallingEnabled) {
+        const callSnap = enclave.fetchCalling() catch effect () => undefined
+        if (callSnap !== undefined) {
+          hydrated = true
+          if (callSnap.livekit !== undefined) {
+            const lk = callSnap.livekit
+            try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))
+          }
+        }
+      }
+
+      return hydrated
+    },
+    effect fetchEnclaveHealth() {
+      return try enclave.fetchEnclaveHealth()
+    },
+    effect fetchB2bQuestionnaire() {
+      return try enclave.fetchB2bQuestionnaire()
+    },
+    effect fetchConciergeVoice() {
+      return try enclave.fetchConciergeVoice()
+    },
+    effect syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload) {
+      return try enclave.syncConciergeVoice(payload)
+    },
+    effect simulateCarrierInbound(payload: {
+      readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
+      readonly householdId?: string
+    }) {
+      return try enclave.simulateCarrierInbound(payload)
+    },
+    effect fetchHumanDesk() {
+      return try enclave.fetchHumanDesk()
+    },
+    effect syncHumanDesk(payload: EnclaveHumanDeskActionPayload) {
+      return try enclave.syncHumanDesk(payload)
+    },
+    effect shredHousehold(confirmHouseholdId?: string) {
+      return try enclave.shredHousehold(confirmHouseholdId)
+    },
+    effect fetchAuditChainDetails() {
+      return try enclave.fetchAuditChainDetails()
+    },
+  }
+}
+
+type ActionsOf<F extends (...args: never[]) => unknown> = ReturnType<F>
+
+export type CompanionActions =
+  & ActionsOf<typeof makePairingActions>
+  & ActionsOf<typeof makeCircleActions>
+  & ActionsOf<typeof makeCallingActions>
+  & ActionsOf<typeof makeServicesHubActions>
+  & ActionsOf<typeof makeMediaActions>
+  & ActionsOf<typeof makeVaultActions>
+  & ActionsOf<typeof makeDocumentActions>
+  & ActionsOf<typeof makeCalendarActions>
+  & ActionsOf<typeof makeNotificationActions>
+  & ActionsOf<typeof makeOperatorAndHydrationActions>
+
+export service CompanionShell: CompanionActions {
+  static readonly key = "@repo/companion/CompanionShell"
+}
+
+effect function makeResettable<S, M extends { readonly changes: Stream.Stream<S> }>(
+  initial: S,
+  build: (load: () => S!!, keep: (next: S) => void!!) => M!!,
+  resets: Array<() => void!!>,
+): M!! {
+  const ref = try SubscriptionRef.make<S>(initial)
+  const machine = try build(
+    () => SubscriptionRef.get(ref),
+    (next) => SubscriptionRef.set(ref, next),
+  )
+  resets.push(() => SubscriptionRef.set(ref, initial))
+  return {
+    ...machine,
+    changes: SubscriptionRef.changes(ref),
+  }
+}
+
+const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolean, videoCallingEnabled: boolean) =>
+  Layer.effect(
+    CompanionShell,
+    effect {
+      const sessionSvc = try CompanionSession
+      const resetter = try HouseholdResetter
+      const enclave = try EnclaveClient
+      const pairing = try PairingMachine
+      const today = try TodayDigestMachine
+      const calendar = try SharedCalendarMachine
+      const vault = try VaultManagerMachine
+      const notifications = try NotificationsMachine
+      const calling = try CallingMachine
+      const circle = try CareCircleMachine
+      const rides = try RidesMachine
+      const deliveries = try DeliveriesMachine
+      const services = try ServicesMachine
+      const billPay = try BillPayMachine
+      const mediaStore = (try MediaShareStore).store
+      const activityLogStore = (try ActivityLogStore).store
+      const passwordVaultStore = (try PasswordVaultStore).store
+      const parityStore = (try HouseholdParityStore).store
+      const uiMetaStore = (try UiMetaStore).store
+      const billStore = (try BillCoSignStore).store
+      const aboutHerStore = (try AboutHerStore).store
+      const notifPrefsStore = (try NotificationPrefsStore).store
+      const calendarMetaStore = (try CalendarMetaStore).store
+      const callMediaStore = (try CallMediaStore).store
+
+      const circleActions = makeCircleActions(sessionSvc, today, circle, enclave)
+      const operatorAndHydration = makeOperatorAndHydrationActions(
+        sessionSvc,
+        today,
+        vault,
+        calendarMetaStore,
+        callMediaStore,
+        enclave,
+        videoCallingEnabled,
+      )
+
+      try syncVideoCallingFlag(pairing, calling, circle, videoCallingEnabled)
+
+      if (enablePolling) {
+        const poll = Effect.repeat(
+          Effect.ignore(operatorAndHydration.hydrateFromEnclave()),
+          Schedule.spaced("15 seconds"),
+        )
+        try Effect.forkScoped(poll)
+        if (videoCallingEnabled) {
+          try pollCallingWhileActive(sessionSvc, calling, circle, callMediaStore, enclave)
+        }
+      }
+
+      return {
+        ...makePairingActions(
+          sessionSvc,
+          resetter,
+          bridge,
+          pairing,
+          circle,
+          notifPrefsStore,
+          enclave,
+          circleActions.hydrateHousehold,
+        ),
+        ...circleActions,
+        ...makeCallingActions(sessionSvc, bridge, calling, circle, callMediaStore, enclave),
+        ...makeServicesHubActions(
+          sessionSvc,
+          bridge,
+          rides,
+          deliveries,
+          services,
+          billPay,
+          calendar,
+          today,
+          uiMetaStore,
+          billStore,
+          aboutHerStore,
+          enclave,
+        ),
+        ...makeMediaActions(sessionSvc, mediaStore, enclave),
+        ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, passwordVaultStore, parityStore, enclave),
+        ...makeDocumentActions(sessionSvc, vault, enclave),
+        ...makeCalendarActions(sessionSvc, calendar, rides, uiMetaStore, calendarMetaStore, enclave),
+        ...makeNotificationActions(sessionSvc, bridge, notifications, circle, uiMetaStore, notifPrefsStore, enclave),
+        ...operatorAndHydration,
+      }
+    },
+  )
+
+export function companionApplication(options: CompanionOptions = {}) {
+  const initialSession: HouseholdSession =
+    options.session ?? (options.loadPersisted === true ? loadPersistedSession() : { kind: "NotConnected" })
+  const sessionStore = createReactiveStore<HouseholdSession>(initialSession)
+  const mediaStore = createReactiveStore<CompanionMediaState>({ items: [], stations: [] })
+  const activityLogStore = createReactiveStore<CompanionActivityLogState>({ records: undefined })
+  const passwordVaultStore = createReactiveStore<CompanionPasswordVaultState>({ items: [] })
+  const parityStore = createReactiveStore<CompanionHouseholdParityState>(INITIAL_HOUSEHOLD_PARITY)
+  const uiMetaStore = createReactiveStore<CompanionUiMetaState>(INITIAL_UI_META)
+  const initialBillState: CompanionBillState = {
+    bills: [],
+    billLimitCents: 15000,
+    askNewPayee: true,
+  }
+  const initialAboutHerState: CompanionAboutHerState = {
+    homeAddress: "",
+    phoneNumber: "",
+    doctorName: "",
+    doctorPhone: "",
+    pharmacyName: "",
+    pharmacyPhone: "",
+    allergies: "",
+  }
+  const initialNotifPrefs: CompanionNotificationPrefs = {
+    quietFrom: "22:00",
+    quietTo: "07:00",
+    pushPermission: "default",
+    pushTokenRegistered: false,
+  }
+  const initialCalendarMeta: CompanionCalendarMeta = {
+    activeDate: "",
+    activeTime: "",
+    extraEvents: [],
+    reminders: [],
+    activeReminderId: "",
+  }
+  const initialCallMedia: CompanionCallMediaState = {
+    livekit: null,
+    lastCoords: null,
+  }
+  const billStore = createReactiveStore<CompanionBillState>(initialBillState)
+  const aboutHerStore = createReactiveStore<CompanionAboutHerState>(initialAboutHerState)
+  const notifPrefsStore = createReactiveStore<CompanionNotificationPrefs>(initialNotifPrefs)
+  const calendarMetaStore = createReactiveStore<CompanionCalendarMeta>(initialCalendarMeta)
+  const callMediaStore = createReactiveStore<CompanionCallMediaState>(initialCallMedia)
+
+  const resets: Array<() => void!!> = []
+  const resetter: HouseholdResetter.Shape = {
+    effect wipeAll() {
+      for (const reset of resets) {
+        try reset()
+      }
+      try sync(() => {
+        mediaStore.set({ items: [], stations: [] })
+        activityLogStore.set({ records: undefined })
+        passwordVaultStore.set({ items: [] })
+        parityStore.set(INITIAL_HOUSEHOLD_PARITY)
+        uiMetaStore.set(INITIAL_UI_META)
+        billStore.set(initialBillState)
+        aboutHerStore.set(initialAboutHerState)
+        notifPrefsStore.set(initialNotifPrefs)
+        calendarMetaStore.set(initialCalendarMeta)
+        callMediaStore.set(initialCallMedia)
+      })
+    },
+  }
+
+  const domainMachinesLayer = Layer.mergeAll(
+    Layer.effect(PairingMachine, makeResettable(pairingInitial, pairingMachineOver, resets)),
+    Layer.effect(TodayDigestMachine, makeResettable(todayInitial, todayDigestMachineOver, resets)),
+    Layer.effect(SharedCalendarMachine, makeResettable(calendarInitial, sharedCalendarMachineOver, resets)),
+    Layer.effect(VaultManagerMachine, makeResettable(vaultInitial, vaultManagerMachineOver, resets)),
+    Layer.effect(NotificationsMachine, makeResettable(notificationsInitial, notificationsMachineOver, resets)),
+    Layer.effect(CallingMachine, makeResettable(callingInitial, callingMachineOver, resets)),
+    Layer.effect(CareCircleMachine, makeResettable(circleInitial, careCircleMachineOver, resets)),
+    Layer.effect(RidesMachine, makeResettable(ridesInitial, ridesMachineOver, resets)),
+    Layer.effect(DeliveriesMachine, makeResettable(deliveriesInitial, deliveriesMachineOver, resets)),
+    Layer.effect(ServicesMachine, makeResettable(servicesInitial, servicesMachineOver, resets)),
+    Layer.effect(BillPayMachine, makeResettable(billPayInitial, billPayMachineOver, resets)),
+    Layer.succeed(HouseholdResetter, resetter),
+  )
+
+  const getToken = () => {
+    const current = sessionStore.get()
+    return current.kind === "Connected" ? (current.sessionToken ?? "") : ""
+  }
+
+  return Layer.provideMerge(
+    companionShellLive(
+      options.bridge ?? createCompanionNativeBridge(),
+      options.enablePolling === true,
+      options.videoCallingEnabled ?? configuredVideoCallingEnabled(),
+    ),
+    Layer.mergeAll(
+      domainMachinesLayer,
+      Layer.succeed(MediaShareStore, { store: mediaStore }),
+      Layer.succeed(ActivityLogStore, { store: activityLogStore }),
+      Layer.succeed(PasswordVaultStore, { store: passwordVaultStore }),
+      Layer.succeed(HouseholdParityStore, { store: parityStore }),
+      Layer.succeed(UiMetaStore, { store: uiMetaStore }),
+      Layer.succeed(BillCoSignStore, { store: billStore }),
+      Layer.succeed(AboutHerStore, { store: aboutHerStore }),
+      Layer.succeed(NotificationPrefsStore, { store: notifPrefsStore }),
+      Layer.succeed(CalendarMetaStore, { store: calendarMetaStore }),
+      Layer.succeed(CallMediaStore, { store: callMediaStore }),
+      companionSessionLive(initialSession, sessionStore),
+      options.enclaveLayer ?? enclaveClientLive(undefined, getToken),
+    ),
+  )
+}
+
+type CompanionEnv = Layer.Success<ReturnType<typeof companionApplication>>
+export type CompanionRuntime = ManagedRuntime.ManagedRuntime<CompanionEnv, never>
+
+export function createCompanionRuntime(options: CompanionOptions = {}): CompanionRuntime {
+  return ManagedRuntime.make(companionApplication(options))
+}
+
+export effect function readCompanion() {
+  return try all({
+    sessionSvc: effect { return try CompanionSession },
+    pairing: effect { return try (try PairingMachine).get() },
+    today: effect { return try (try TodayDigestMachine).get() },
+    calendar: effect { return try (try SharedCalendarMachine).get() },
+    vault: effect { return try (try VaultManagerMachine).get() },
+    notifications: effect { return try (try NotificationsMachine).get() },
+    calling: effect { return try (try CallingMachine).get() },
+    circle: effect { return try (try CareCircleMachine).get() },
+    rides: effect { return try (try RidesMachine).get() },
+    deliveries: effect { return try (try DeliveriesMachine).get() },
+    services: effect { return try (try ServicesMachine).get() },
+    billPay: effect { return try (try BillPayMachine).get() },
+    mediaStore: effect { return (try MediaShareStore).store },
+    activityLogStore: effect { return (try ActivityLogStore).store },
+    passwordVaultStore: effect { return (try PasswordVaultStore).store },
+    parityStore: effect { return (try HouseholdParityStore).store },
+    uiMetaStore: effect { return (try UiMetaStore).store },
+    billStore: effect { return (try BillCoSignStore).store },
+    aboutHerStore: effect { return (try AboutHerStore).store },
+    notifPrefsStore: effect { return (try NotificationPrefsStore).store },
+    calendarMetaStore: effect { return (try CalendarMetaStore).store },
+    callMediaStore: effect { return (try CallMediaStore).store },
+  })
+}
+
+export {
+  ActivityLogStore,
+  BillCoSignStore,
+  BillPayMachine,
+  CallMediaStore,
+  CallingMachine,
+  CareCircleMachine,
+  CompanionSession,
+  DeliveriesMachine,
+  HouseholdParityStore,
+  MediaShareStore,
+  NotificationPrefsStore,
+  NotificationsMachine,
+  PairingMachine,
+  PasswordVaultStore,
+  RidesMachine,
+  ServicesMachine,
+  SharedCalendarMachine,
+  TodayDigestMachine,
+  VaultManagerMachine,
+}

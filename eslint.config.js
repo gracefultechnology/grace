@@ -35,7 +35,7 @@ export default vibestackConfig({
   tsx,
   own,
   untyped,
-  ignores: ["**/test/fixture/", "**/test/fixtures/", "prototype/", "vendor/", "apps/app/artifacts/", ".worktrees/"],
+  ignores: ["**/test/fixture/", "**/test/fixtures/", "prototype/", "vendor/", "apps/app/artifacts/", "apps/companion/ios/", "apps/companion/android/", ".worktrees/"],
   commented,
   scheduled,
   plugins: { js, tseslint, vibelang, react, reactHooks, refresh, tailwind },

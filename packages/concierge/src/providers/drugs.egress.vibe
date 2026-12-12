@@ -1,0 +1,54 @@
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
+module node {
+  import { declassifyToOpenFdaQuery, type SecretOpenFdaApiKey } from "../../gen/concierge__medicationsAndRefills.ts"
+  import {
+    DEFAULT_CONCIERGE_HTTP_TIMEOUT_MS,
+    DEFAULT_OPENFDA_BASE_URL,
+    DEFAULT_RXNAV_BASE_URL,
+    RXCUI_VALIDATION_ERROR,
+    type FetchedDrugLabel,
+    type RxNormOpenFdaOptions,
+    buildProviderUrl,
+    isValidRxCui,
+    parseJsonResponse,
+    parseRxNormOpenFdaLabel,
+  } from "../providerHttp.ts"
+
+  /** @throws {never} */
+  export async function queryRxNormOpenFdaLabel(
+    rxcui: string,
+    apiKey: SecretOpenFdaApiKey | undefined,
+    options?: Omit<RxNormOpenFdaOptions, "openFdaApiKey">,
+  ): Promise<FetchedDrugLabel> {
+    const clean = rxcui.trim()
+    if (!isValidRxCui(clean)) {
+      throw new Error(RXCUI_VALIDATION_ERROR)
+    }
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_CONCIERGE_HTTP_TIMEOUT_MS
+    const rxNavUrl = buildProviderUrl(
+      options?.rxNavBaseUrl ?? DEFAULT_RXNAV_BASE_URL,
+      `/REST/rxcui/${encodeURIComponent(clean)}/properties.json`,
+    )
+    const openFdaBase = options?.openFdaBaseUrl ?? DEFAULT_OPENFDA_BASE_URL
+    const openFdaBasePath = `/drug/label.json?search=openfda.rxcui:%22${encodeURIComponent(clean)}%22&limit=1`
+    const openFdaUrl = buildProviderUrl(openFdaBase, openFdaBasePath)
+
+    const doFetch = options?.fetchImpl ?? globalThis.fetch
+    const [rxNormRes, openFdaRes] = await Promise.all([
+      doFetch(rxNavUrl, { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) }),
+      apiKey === undefined
+        ? doFetch(openFdaUrl, { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) })
+        : doFetch(
+            `${openFdaUrl.href}&api_key=${encodeURIComponent(declassifyToOpenFdaQuery(apiKey).trim())}`,
+            { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) },
+          ),
+    ])
+    const [rxNormRaw, openFdaRaw] = await Promise.all([
+      parseJsonResponse(rxNormRes),
+      parseJsonResponse(openFdaRes, true),
+    ])
+    return parseRxNormOpenFdaLabel(clean, rxNormRaw, openFdaRaw)
+  }
+}
+
+export { queryRxNormOpenFdaLabel } from node

@@ -1,0 +1,66 @@
+// spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"
+module node {
+  import {
+    declassifyToCheckbookHeader,
+    declassifyToPlaidHeader,
+    type SecretCheckbookApiKey,
+    type SecretPlaidApiKey,
+  } from "../../gen/concierge__billPayGuardrails.ts"
+  import {
+    buildProviderUrl,
+    parseBillPaymentRef,
+    parseJsonResponse,
+    parsePlaidRollingAverage,
+  } from "../providerHttp.ts"
+
+  /** @throws {never} */
+  export async function sendCheckbookPayment(
+    apiUrl: string,
+    apiKey: SecretCheckbookApiKey,
+    endpointPath: string,
+    payload: Readonly<Record<string, unknown>>,
+    idempotencyKey: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<string> {
+    const url = buildProviderUrl(apiUrl, endpointPath)
+    const doFetch = fetchImpl ?? globalThis.fetch
+    const response = await doFetch(url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${declassifyToCheckbookHeader(apiKey)}`,
+        "content-type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: JSON.stringify(payload),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parseBillPaymentRef(await parseJsonResponse(response))
+  }
+
+  /** @throws {never} */
+  export async function queryPlaidRollingAverage(
+    apiUrl: string,
+    apiKey: SecretPlaidApiKey,
+    householdOpaqueId: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<number> {
+    const url = buildProviderUrl(apiUrl, "/v1/rolling-average")
+    const doFetch = fetchImpl ?? globalThis.fetch
+    const response = await doFetch(url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${declassifyToPlaidHeader(apiKey)}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ householdId: householdOpaqueId }),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parsePlaidRollingAverage(await parseJsonResponse(response))
+  }
+}
+
+export { queryPlaidRollingAverage, sendCheckbookPayment } from node

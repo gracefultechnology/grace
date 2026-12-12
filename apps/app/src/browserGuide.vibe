@@ -64,7 +64,7 @@ function recordContext(w: Workspace, authority: GuidedAuthority): RecordContext 
   const tab = activeTab(w.browser)
   const url = URL.parse(tabUrl(tab))
   if (outcome.tag !== "ReadLatestRecord" || !mayAssist(w) || w.device.surface !== "Browser" ||
-      w.plan.owner !== guidedOwner(authority, w.plan.steps) || tab.manualSignIn || !url ||
+      w.plan.owner !== guidedOwner(authority, w.plan.steps) || tab.privateField || !url ||
       url.protocol !== "https:" || url.username || url.password) return undefined
   const step = {
     owner: w.plan.owner, task: w.assistant.taskId, version: w.assistant.workVersion,

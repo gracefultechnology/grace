@@ -93,7 +93,7 @@ final class ManagedAttachmentImport {
   };
   if (extension == null) throw new IOException("Unsupported attachment");
   String name = bounded(item, "name").trim();
-  if (name.length() > 120 || name.startsWith(".") || name.matches(".*[\\p{Cntrl}/\\\\].*")) name = "Attachment";
+  if (name.length() > 120 || name.startsWith(".") || hasUnsafeFilenameChar(name)) name = "Attachment";
   String lower = name.toLowerCase(Locale.ROOT);
   if (!lower.endsWith(extension) && !(".jpg".equals(extension) && lower.endsWith(".jpeg"))) name += extension;
   String identity = new JSONArray().put("gmail-original").put(owner.accountId()).put(owner.organizationId()).put(grant)
@@ -112,6 +112,14 @@ final class ManagedAttachmentImport {
   Object field = value.get(key);
   if (!(field instanceof String text) || text.isBlank() || text.length() > 255) throw new IOException("Invalid attachment field");
   return text;
+ }
+
+ private static boolean hasUnsafeFilenameChar(String name) {
+  for (int index = 0; index < name.length(); index++) {
+   char value = name.charAt(index);
+   if (Character.isISOControl(value) || value == '/' || value == '\\') return true;
+  }
+  return false;
  }
 
  private static boolean starts(byte[] source, int offset, String marker) {

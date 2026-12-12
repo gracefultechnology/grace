@@ -26,7 +26,7 @@
     "test:models": "spec tasks check",
     "typecheck": "vibelang --noEmit -p tsconfig.json",
     "lint": "spec tasks //#lint:js //#lint:css",
-    "lint:js": "vibelang -p apps/app/tsconfig.passwords-bridge.json && node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js . --max-warnings 0 --cache --cache-location .cache/eslint",
+    "lint:js": "vibelang -p apps/app/tsconfig.passwords-bridge.json && node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js apps --max-warnings 0 --cache --cache-location .cache/eslint-apps && node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js packages --max-warnings 0 --cache --cache-location .cache/eslint-packages && node --max-old-space-size=6144 node_modules/eslint/bin/eslint.js emulators eslint.config.js knip.config.js stylelint.config.js vitest.config.ts --max-warnings 0 --cache --cache-location .cache/eslint-rest",
     "lint:css": "stylelint \"**/*.css\" --allow-empty-input",
     "analyze": "node -e \"import('node:child_process').then(async({spawn})=>{const run=(c,a)=>new Promise(r=>{const p=spawn(c,a,{stdio:['ignore','pipe','pipe'],shell:process.platform==='win32'});let o='';p.stdout.on('data',d=>o+=d);p.stderr.on('data',d=>o+=d);p.on('close',code=>r({code:code??1,o}))});const res=await Promise.all([run('knip',['--cache','--cache-location','.cache/knip']),run('madge',['--circular','packages','apps']),run('jscpd',['.'])]);for(const r of res){if(r.o)process.stdout.write(r.o);if(r.code)process.exitCode=r.code;}})\"",
     "quick": "spec tasks typecheck test //#lint:js //#lint:css",
@@ -56,7 +56,7 @@
     "turbo": "catalog:",
     "typescript-eslint": "catalog:",
     "vibelang": "0.0.13",
-    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.4/vibestack-0.4.4.tgz",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.5/vibestack-0.4.5.tgz",
     "vitest": "5.1.0"
   },
   "packageManager": "pnpm@10.24.0"

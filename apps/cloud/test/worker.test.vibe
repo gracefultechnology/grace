@@ -76,17 +76,20 @@ effect function assetLinks(environment: "staging" | "production") {
   const raw = try call(vars.WEB_ORIGIN + "/return-to-app.html")
   const alias = try call(vars.WEB_ORIGIN + "/%72eturn-to-app.html")
   const crossHost = try call(vars.PUBLIC_API_ORIGIN + "/checkout-outcome.paid.html")
+  const cloudRoutes = [try call(vars.PUBLIC_API_ORIGIN + "/api/v1/user"), try call(vars.PUBLIC_API_ORIGIN + "/api/v1/app-auth/mobile/config"), try call(vars.PUBLIC_API_ORIGIN + "/api/product/files/scope")]
+  const enclaveRoutes = [try call(vars.PUBLIC_API_ORIGIN + "/api/product/enclave/health"), try call(vars.WEB_ORIGIN + "/api/product/enclave/health")]
   return {
     environment: vars.CLOUD_ENVIRONMENT, status: links.status, statements: try links.json,
-    app: [app.status, try app.text], callback: callback.status, templates: [raw.status, alias.status, crossHost.status]
+    app: [app.status, try app.text], callback: callback.status, templates: [raw.status, alias.status, crossHost.status],
+    cloudRoutes: cloudRoutes.map((answer) => answer.status), enclaveRoutes: enclaveRoutes.map((answer) => answer.status)
   }
 }
 
 describe('Sign in to Grace and manage my subscription (spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', () => {
   it.effect("a debug build verifies its sign-in return only on staging, and production verifies only the release build", () => effect {
     provide NodeFileSystem.layer {
-      assert.deepStrictEqual(try assetLinks("staging"), { environment: "staging", status: 200, statements: association(debugCertificate), app: [200, "Grace"], callback: 503, templates: [404, 404, 404] })
-      assert.deepStrictEqual(try assetLinks("production"), { environment: "production", status: 200, statements: association(releaseCertificate), app: [200, "Grace"], callback: 503, templates: [404, 404, 404] })
+      assert.deepStrictEqual(try assetLinks("staging"), { environment: "staging", status: 200, statements: association(debugCertificate), app: [200, "Grace"], callback: 503, templates: [404, 404, 404], cloudRoutes: [503, 503, 503], enclaveRoutes: [403, 403] })
+      assert.deepStrictEqual(try assetLinks("production"), { environment: "production", status: 200, statements: association(releaseCertificate), app: [200, "Grace"], callback: 503, templates: [404, 404, 404], cloudRoutes: [503, 503, 503], enclaveRoutes: [403, 403] })
     }
   })
   it.effect("hands the registered Stripe webhook's original payload and signature to Cloud", () => effect {
@@ -180,10 +183,39 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
     assert.strictEqual((try preflight("/api/v1/billing/webhook", web, "POST")).status, 404)
   })
 
+  it.effect("routes native email enrollment without granting browser-cookie authorization", () => effect {
+    const isolated = createGatewayWorker(async () => HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 200 })))
+    const api = gatewayFixtureEnv.PUBLIC_API_ORIGIN
+    const web = gatewayFixtureEnv.WEB_ORIGIN
+    const nativeBearer = "Bearer eliza_session_" + "s".repeat(43)
+    const cookie = "__Host-eliza-session=eliza_session_" + "s".repeat(43)
+    effect function request(method: "POST" | "DELETE" | "OPTIONS", path: string, headers: Record<string, string> = {}) {
+      const received = HttpClientRequest.make(method)(api + path, { headers })
+      const message = try HttpClientRequest.toWeb(method === "POST" ? HttpClientRequest.bodyText(received, "{}", "application/json") : received)
+      return try promise(() => isolated.fetch(message, gatewayFixtureEnv))
+    }
+    const emailSend = "/api/v1/auth/email/code/send"
+    const connect = "/api/v1/app-auth/connect"
+    const revoke = "/api/v1/api-keys/current"
+    try ensuring(effect {
+      assert.strictEqual((try request("POST", emailSend)).status, 200)
+      assert.strictEqual((try request("POST", "/api/v1/auth/email/code/verify")).status, 200)
+      assert.strictEqual((try request("POST", connect, { Origin: web, Cookie: cookie })).status, 401)
+      const connected = try request("POST", connect, { Authorization: nativeBearer })
+      assert.strictEqual(connected.status, 200)
+      assert.strictEqual((try request("POST", "/api/v1/app-auth/mobile/token")).status, 200)
+      assert.strictEqual((try request("POST", "/api/v1/app-auth/mobile/renew")).status, 200)
+      assert.strictEqual((try request("POST", "/api/v1/auth/logout")).status, 200)
+      assert.strictEqual((try request("DELETE", revoke)).status, 401)
+      assert.strictEqual((try request("DELETE", revoke, { Authorization: "Bearer eliza_mobile_" + "a".repeat(64) })).status, 200)
+      assert.strictEqual((try request("OPTIONS", emailSend, { Origin: web, "Access-Control-Request-Method": "POST" })).status, 404)
+    }, promise(() => isolated.dispose()))
+  })
+
   it.effect("lowers all declared Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
-      assert.strictEqual(readOnlyEndpoints.length, 48)
-      assert.strictEqual(gatewayRoutes.length, 44)
+      assert.strictEqual(readOnlyEndpoints.length, 49)
+      assert.strictEqual(gatewayRoutes.length, 51)
       assert.strictEqual(instances.Endpoint.length, readOnlyEndpoints.length + gatewayRoutes.length)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
       assert.deepStrictEqual({ step: chat.receipt.step, effect: chat.receipt.effect, chatTurns: chat.proof.chatTurns }, {
@@ -249,6 +281,38 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
         decisionCalls: 1,
       })
     }
+  })
+
+  it.effect("forwards each declared Google callback with its state and code intact", () => effect {
+    const upstream = async (request: Request) => HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({
+      url: request.url,
+      method: request.method,
+      authorization: request.headers.get("authorization"),
+    }))
+    const isolated = createGatewayWorker(upstream)
+    effect function receive(method: "GET" | "POST", path: string) {
+      const url = gatewayFixtureEnv.PUBLIC_API_ORIGIN + path
+      const request = try HttpClientRequest.toWeb(HttpClientRequest.make(method)(url))
+      const response = try promise(() => isolated.fetch(request, gatewayFixtureEnv))
+      return { status: response.status, body: try promise(() => response.json()) }
+    }
+    try ensuring(effect {
+      const callbacks = [
+        "/api/auth/google/callback",
+        "/api/v1/eliza/google/connect/callback",
+        "/api/v1/oauth/google/callback",
+      ]
+      for (const callback of callbacks) {
+        const path = callback + "?state=test-state&code=test-code"
+        const received = try receive("GET", path)
+        assert.deepStrictEqual(received, {
+          status: 200,
+          body: { url: gatewayFixtureEnv.PUBLIC_API_ORIGIN + path, method: "GET", authorization: null },
+        })
+      }
+      assert.strictEqual((try receive("POST", "/api/v1/oauth/google/callback")).status, 404)
+      assert.strictEqual((try receive("GET", "/api/v1/oauth/google/callback/extra")).status, 404)
+    }, promise(() => isolated.dispose()))
   })
 
   it.effect("enforces sender admission, checked credential validation, and explicit refusal inside live worker.fetch", () => effect {

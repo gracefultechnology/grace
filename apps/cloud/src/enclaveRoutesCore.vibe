@@ -1,0 +1,942 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+import {
+  type BoundaryState,
+  type FieldKind,
+  PhiEnclaveRejected,
+  PhiEnclaveService,
+  PhiRouteDenied,
+  ZoneTwoRejected,
+  ZoneTwoScrubberService,
+  isEndpointZoneOneBaa,
+  minWormRetentionDays,
+  phiEnclaveLive,
+  zoneTwoScrubberLive,
+} from "@repo/platform"
+import {
+  AuditLogRejected,
+  AuditLogService,
+  CareCircleRejected,
+  CareCircleService,
+  type ChainedAuditRecord,
+  GENESIS_AUDIT_HASH_HEX,
+  careCircleLive,
+  defaultCryptoBackend,
+  hashChainEntry,
+  isVideoCallingEnabled,
+  minRetentionDays,
+  personOf,
+  verifyAuditChain,
+} from "@repo/shared"
+import { SenderNotAdmitted, admit, auditEnclaveService, circleSender, enclaveSender, enclaveSystem, zoneOneStagingBroker, zoneTwoBroker } from "./callers.auth.vibe"
+import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
+import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
+import { dispatchZoneTwoProjectedPayload } from "./enclave/zoneTwo.egress.vibe"
+import { generateInviteToken, sha256HexUtf8 } from "./enclaveCrypto.ts"
+import {
+  CryptoShredUnavailable,
+  type EnclaveDependencies,
+  InvalidRequestBody,
+  auditedDeny,
+  decodeBodyWith,
+  enclaveJson,
+  isZoneOneBaaConfigured,
+  resolveAuditActor,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type EnclaveDbClient,
+  type EnclaveDbQueryable,
+  type EnclaveEnv,
+  ZONE_ONE_BAA_ENDPOINTS,
+  decodeAuditAppendBody,
+  decodeCareCircleBody,
+  decodePhiRouteBody,
+  decodePrivacyShredBody,
+  decodeZoneTwoDispatchBody,
+  resolveCloudEndpoint,
+  zoneTwoFieldForCleanProjection,
+} from "./enclaveSchemas.ts"
+import {
+  type AuditPage,
+  appendPersistedAudit,
+  dbQuery,
+  loadAuditRecords,
+  loadCareCircleState,
+  loadHouseholdParity,
+  loadLatestMerkleBatch,
+  loadPhiEnclaveState,
+  loadPushTokens,
+  persistCircleAccept,
+  persistCircleEditorProposal,
+  persistCircleHouseholdSettings,
+  persistCircleInvite,
+  persistCircleMemberProfile,
+  persistCircleRevokeAndRotateVault,
+  persistHdekRotation,
+  persistHouseholdParity,
+  persistedAuditLogLayer,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+const MAX_AUDIT_PAGE = 1000
+
+function publicZoneTwoSnapshot(state: BoundaryState) {
+  return {
+    dispatchedCount: state.dispatchedCount,
+    blockedCount: state.blockedCount,
+    stripeSentCount: state.stripeSentCount,
+    pushSentCount: state.pushSentCount,
+    lastDecision: state.lastDecision,
+    lastSentVendor: state.lastSentVendor,
+    lastSentField: state.lastSentField,
+    lastSentValue: state.lastSentValue,
+  }
+}
+
+export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const result = try withHouseholdTransaction(
+    db,
+    account,
+    (caller, tx) => effect {
+      const rlsRow = (try dbQuery(tx, "SELECT current_setting('app.current_household_id', true) AS active_household, current_setting('app.current_actor_role', true) AS active_role")).rows[0]
+      const activeRls = typeof rlsRow?.active_household === "string" ? rlsRow.active_household : ""
+      const activeRole = typeof rlsRow?.active_role === "string" ? rlsRow.active_role : ""
+      return { caller, activeRls, activeRole }
+    },
+    { lock: "shared" },
+  )
+  const allZoneOneVerified = ZONE_ONE_BAA_ENDPOINTS.every((ep) => isEndpointZoneOneBaa(ep))
+  const orangeProxyBlocked = !isEndpointZoneOneBaa("CloudflareOrangeProxy")
+  return enclaveJson(200, {
+    status: "ok",
+    zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
+    enclaveHostZone: "zone-1-aws-alb",
+    householdId: result.caller.householdId,
+    actorRole: result.caller.actorRole,
+    hdekStatus: result.caller.hdekStatus,
+    rlsEnforced: result.activeRls === result.caller.householdId && result.activeRole.length > 0,
+    rlsActiveHousehold: result.activeRls,
+    baaPosture: {
+      twoZoneIsolation: allZoneOneVerified && orangeProxyBlocked,
+      zone1BaaEndpoints: ZONE_ONE_BAA_ENDPOINTS,
+      orangeCloudProxyBlocked: orangeProxyBlocked,
+      legacyUnattestedSmsRemoved: true,
+    },
+    wormRetentionMinDays: Math.max(minRetentionDays, minWormRetentionDays),
+    features: { videoCallingEnabled: isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING) },
+  })
+}
+
+export effect function handleAuditPost(request: Request, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeAuditAppendBody)
+  if ("action" in body) {
+    const targetDays = body.targetDays
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      if (!isHouseholdAdmin(caller.actorRole)) {
+        return try auditedDeny(tx, caller.householdId, "Auth", "audit.extend_retention.role_denied", "AuditEnclaveService", 403, {
+          error: "audit_retention_denied",
+        })
+      }
+      provide persistedAuditLogLayer(tx, caller.householdId) {
+        const auditService = try AuditLogService
+        return effect {
+          const extended = try auditService.extendRetention(targetDays, auditEnclaveService)
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Auth",
+            resultKind: "AllowAudit",
+            actionCode: "audit.retention.extended",
+            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+          })
+          return enclaveJson(200, {
+            householdId: caller.householdId,
+            action: "extendRetention",
+            retentionDays: extended.state.retentionDays,
+            state: {
+              lastSeq: audit.state.lastSeq,
+              sealedSeq: audit.state.sealedSeq,
+              merkleRoots: audit.state.merkleRoots,
+              retentionDays: extended.state.retentionDays,
+              ephemeralRaw: audit.state.ephemeralRaw,
+            },
+            auditSeq: audit.record.seq,
+          })
+        } catch effect (err) => {
+          if (err instanceof AuditLogRejected) {
+            return try auditedDeny(tx, caller.householdId, "Auth", "audit.extend_retention.rejected", "AuditEnclaveService", 403, {
+              error: "audit_retention_rejected",
+              minRetentionDays,
+            })
+          }
+          throw err
+        }
+      }
+    })
+  }
+  const appendBody = body
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const auditActor = resolveAuditActor(caller.actorRole)
+    if (auditActor === undefined) {
+      return try auditedDeny(tx, caller.householdId, "Auth", "audit.append.role_denied", "AuditEnclaveService", 403, {
+        error: "audit_actor_denied",
+      })
+    }
+    const canSeal = caller.actorRole === "SeniorOwner" || caller.actorRole === "PrimaryCaregiver"
+    if (appendBody.sealBatch === true && !canSeal) {
+      return try auditedDeny(tx, caller.householdId, "Auth", "audit.seal_batch.role_denied", auditActor, 403, {
+        error: "audit_seal_denied",
+      })
+    }
+    const outcome = try appendPersistedAudit(tx, caller.householdId, {
+      category: appendBody.category,
+      resultKind: appendBody.resultKind,
+      actionCode: appendBody.actionCode,
+      ...(appendBody.rawPayload === undefined ? {} : { rawPayload: appendBody.rawPayload }),
+      ...(appendBody.sealBatch === undefined ? {} : { sealBatch: appendBody.sealBatch }),
+      includeSummary: true,
+      by: auditActor,
+    })
+    return enclaveJson(201, {
+      householdId: caller.householdId,
+      record: outcome.record,
+      state: {
+        lastSeq: outcome.state.lastSeq,
+        sealedSeq: outcome.state.sealedSeq,
+        merkleRoots: outcome.state.merkleRoots,
+        retentionDays: outcome.state.retentionDays,
+        ephemeralRaw: outcome.state.ephemeralRaw,
+      },
+      ...(outcome.merkleBatch === undefined ? {} : { merkleBatch: outcome.merkleBatch }),
+    })
+  })
+}
+
+effect function parseAuditPage(url: URL) {
+  const afterRaw = url.searchParams.get("afterSeq")
+  const limitRaw = url.searchParams.get("limit")
+  if (afterRaw === null && limitRaw === null) return undefined
+  const afterSeq = afterRaw === null ? 0 : Number(afterRaw)
+  const limit = limitRaw === null ? MAX_AUDIT_PAGE : Number(limitRaw)
+  if (!Number.isSafeInteger(afterSeq) || afterSeq < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_AUDIT_PAGE) {
+    throw new InvalidRequestBody({ detail: "invalid_audit_page" })
+  }
+  const page: AuditPage = { afterSeq, limit }
+  return page
+}
+
+effect function loadAuditAnchorHash(db: EnclaveDbQueryable, householdId: string, afterSeq: number) {
+  if (afterSeq === 0) return GENESIS_AUDIT_HASH_HEX
+  const row = (try dbQuery(db, "SELECT entry_hash_hex FROM grace_audit_log WHERE household_id = $1 AND seq = $2", [householdId, afterSeq])).rows[0]
+  const hash = row?.entry_hash_hex
+  if (typeof hash !== "string") {
+    throw new InvalidRequestBody({ detail: "invalid_audit_page" })
+  }
+  return hash
+}
+
+function verifyAuditPage(anchorHashHex: string, afterSeq: number, records: readonly ChainedAuditRecord[]) {
+  let prevHashHex = anchorHashHex
+  for (const [index, record] of records.entries()) {
+    const recomputed = hashChainEntry(defaultCryptoBackend.sha256Hex, prevHashHex, {
+      seq: record.seq,
+      householdId: record.householdId,
+      category: record.category,
+      resultKind: record.resultKind,
+      actor: record.actor,
+      actionCode: record.actionCode,
+      timestampIso: record.timestampIso,
+    })
+    if (record.seq !== afterSeq + index + 1 || record.prevHashHex !== prevHashHex || recomputed.entryHashHex !== record.entryHashHex) {
+      return { ok: false, count: index, headHashHex: prevHashHex, brokenAtSeq: record.seq }
+    }
+    prevHashHex = record.entryHashHex
+  }
+  return { ok: true, count: records.length, headHashHex: prevHashHex }
+}
+
+function isHouseholdAdmin(role: string): boolean {
+  return role === "SeniorOwner" || role === "PrimaryCaregiver"
+}
+
+export effect function handleAuditChain(url: URL, db: EnclaveDbClient, account: string) {
+  const expectedRoot = url.searchParams.get("expectedRoot") ?? undefined
+  const page = try parseAuditPage(url)
+  if (page !== undefined && expectedRoot !== undefined) {
+    throw new InvalidRequestBody({ detail: "expected_root_not_supported_with_pagination" })
+  }
+  return try withHouseholdTransaction(
+    db,
+    account,
+    (caller, tx) => effect {
+      if (!isHouseholdAdmin(caller.actorRole)) {
+        return try auditedDeny(tx, caller.householdId, "Auth", "audit.chain.role_denied", "AuditEnclaveService", 403, {
+          error: "audit_chain_denied",
+        })
+      }
+      const loaded = try loadAuditRecords(tx, caller.householdId, page)
+      const latestBatch = try loadLatestMerkleBatch(tx, caller.householdId)
+      if (page !== undefined) {
+        const anchorHashHex = try loadAuditAnchorHash(tx, caller.householdId, page.afterSeq)
+        const pageVerification = verifyAuditPage(anchorHashHex, page.afterSeq, loaded.records)
+        const last = loaded.records.at(-1)
+        return enclaveJson(pageVerification.ok ? 200 : 409, {
+          householdId: caller.householdId,
+          verification: pageVerification,
+          retentionMinDays: loaded.retentionDays,
+          latestBatch: latestBatch ?? null,
+          records: loaded.records,
+          page: {
+            afterSeq: page.afterSeq,
+            limit: page.limit,
+            nextAfterSeq: loaded.records.length === page.limit && last !== undefined ? last.seq : null,
+          },
+        })
+      }
+      const verification = verifyAuditChain(defaultCryptoBackend.sha256Hex, loaded.records, expectedRoot)
+      return enclaveJson(verification.ok ? 200 : 409, {
+        householdId: caller.householdId,
+        verification,
+        retentionMinDays: loaded.retentionDays,
+        latestBatch: latestBatch ?? null,
+        records: loaded.records,
+      })
+    },
+    { lock: "shared" },
+  )
+}
+
+export effect function handlePhiRoute(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodePhiRouteBody)
+  if ("action" in body) {
+    return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+      if (!isHouseholdAdmin(caller.actorRole)) {
+        return try auditedDeny(tx, caller.householdId, "Phi", "phi.hdek.rotate_role_denied", "AuditEnclaveService", 403, {
+          rotated: false,
+          error: "phi_rotate_hdek_denied",
+          actorRole: caller.actorRole,
+        })
+      }
+      const { state: enclaveState } = try loadPhiEnclaveState(tx, caller.householdId, env)
+      provide phiEnclaveLive(enclaveState) {
+        const phi = try PhiEnclaveService
+        return effect {
+          const rotated = try phi.rotateHdek(enclaveSystem)
+          try persistHdekRotation(tx, caller.householdId, rotated.state.hdekVersion)
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Phi",
+            resultKind: "AllowAudit",
+            actionCode: "phi.hdek.rotated",
+            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+          })
+          return enclaveJson(200, {
+            rotated: true,
+            householdId: caller.householdId,
+            hdekVersion: rotated.state.hdekVersion,
+            state: rotated.state,
+            out: rotated.out,
+            auditSeq: audit.record.seq,
+          })
+        } catch effect (err) => {
+          if (err instanceof PhiEnclaveRejected) {
+            return try auditedDeny(tx, caller.householdId, "Phi", "phi.hdek.rotate_rejected", "AuditEnclaveService", 403, {
+              rotated: false,
+              error: "phi_rotate_hdek_rejected",
+              hdekStatus: enclaveState.hdekStatus,
+            })
+          }
+          throw err
+        }
+      }
+    })
+  }
+  const routeBody = body
+  const resolvedEndpoint = resolveCloudEndpoint(routeBody.endpoint)
+  if (resolvedEndpoint === undefined) {
+    throw new InvalidRequestBody({ detail: "unknown_cloud_endpoint" })
+  }
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(tx, caller.householdId, env)
+    const serverRlsHousehold = routeBody.targetHousehold ?? enclaveState.ownerHousehold
+    const serverKmsHousehold = kmsBoundToHousehold ? enclaveState.ownerHousehold : enclaveState.ownerHousehold + 1
+    const serverBaaExecuted = isZoneOneBaaConfigured(env) && isEndpointZoneOneBaa(resolvedEndpoint)
+    provide phiEnclaveLive(enclaveState) {
+      const phi = try PhiEnclaveService
+      return effect {
+        const admitted = try phi.admitPhiRoute({
+          rlsHousehold: serverRlsHousehold,
+          kmsHousehold: serverKmsHousehold,
+          endpoint: resolvedEndpoint,
+          baaExecuted: serverBaaExecuted,
+          by: enclaveSender(caller),
+        })
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Phi",
+          resultKind: "AllowAudit",
+          actionCode: `phi.route.admitted.${resolvedEndpoint}`,
+          by: "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          admitted: true,
+          householdId: caller.householdId,
+          endpoint: resolvedEndpoint,
+          rlsHousehold: serverRlsHousehold,
+          kmsHousehold: serverKmsHousehold,
+          state: admitted.state,
+          out: admitted.out,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof PhiRouteDenied) {
+          return try auditedDeny(tx, caller.householdId, "Phi", `phi.route.denied.${err.reason}`, "AuditEnclaveService", 403, {
+            admitted: false,
+            error: "phi_route_denied",
+            reason: err.reason,
+            endpoint: resolvedEndpoint,
+            requestedEndpoint: routeBody.endpoint,
+            state: err.state,
+            out: err.out,
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+export effect function handleZoneTwoDispatch(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodeZoneTwoDispatchBody)
+  const actor = zoneTwoBroker(body.vendor)
+  const prepared = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    provide zoneTwoScrubberLive() {
+      const scrubber = try ZoneTwoScrubberService
+      return effect {
+        if (body.zoneOnePhi !== undefined && body.zoneOnePhi.length > 0) {
+          try scrubber.stageZoneOnePhi(body.zoneOnePhi, zoneOneStagingBroker)
+        }
+        const projected = try scrubber.projectPayload(body.vendor, body.payload)
+        if (!projected.ok) {
+          const blockedField: FieldKind =
+            projected.decision === "BlockedPhiDetected"
+              ? "MedicalDiagnosisField"
+              : projected.decision === "BlockedUnallowlisted"
+                ? "UnlistedCustomField"
+                : "OpaqueHouseholdIdField"
+          const step = try scrubber.scrubAndDispatch({
+            vendor: body.vendor,
+            fieldKind: blockedField,
+            publicValue: projected.decision === "BlockedEmptyValue" ? "" : "blocked",
+            attachedPhi: projected.decision === "BlockedPhiDetected" ? "phi_leak_detected" : (body.attachedPhi ?? ""),
+            by: actor,
+          })
+          const response = try auditedDeny(tx, caller.householdId, "Phi", `zone2.blocked.${body.vendor}.${projected.decision}`, "AuditEnclaveService", 422, {
+            dispatched: false,
+            vendor: body.vendor,
+            decision: projected.decision,
+            detail: projected.detail,
+            state: publicZoneTwoSnapshot(step.state),
+            out: step.out,
+          })
+          return { kind: "responded" as const, response }
+        }
+        const mapped = zoneTwoFieldForCleanProjection(projected)
+        const step = try scrubber.scrubAndDispatch({
+          vendor: body.vendor,
+          fieldKind: mapped.fieldKind,
+          publicValue: mapped.publicValue,
+          ...(body.attachedPhi === undefined ? {} : { attachedPhi: body.attachedPhi }),
+          by: actor,
+        })
+        if (step.state.lastDecision !== "DispatchedClean") {
+          const response = try auditedDeny(tx, caller.householdId, "Phi", `zone2.blocked.${body.vendor}.${step.state.lastDecision}`, "AuditEnclaveService", 422, {
+            dispatched: false,
+            vendor: body.vendor,
+            decision: step.state.lastDecision,
+            detail: "Zone-2 boundary refused dispatch",
+            state: publicZoneTwoSnapshot(step.state),
+            out: step.out,
+          })
+          return { kind: "responded" as const, response }
+        }
+        const storedTokens =
+          body.vendor === "ApnsFcmVendor" && body.pushToken === undefined
+            ? try loadPushTokens(tx, caller.householdId)
+            : []
+        return {
+          kind: "dispatch" as const,
+          householdId: caller.householdId,
+          projected,
+          step,
+          storedTokens,
+        }
+      } catch effect (err) => {
+        if (err instanceof ZoneTwoRejected) {
+          const response = try auditedDeny(tx, caller.householdId, "Phi", `zone2.rejected.${body.vendor}`, "AuditEnclaveService", 403, {
+            dispatched: false,
+            error: "zone2_dispatch_rejected",
+            vendor: body.vendor,
+          })
+          return { kind: "responded" as const, response }
+        }
+        throw err
+      }
+    }
+  })
+
+  if (prepared.kind === "responded") {
+    return prepared.response
+  }
+
+  let httpOutcome: {
+    readonly configured: boolean
+    readonly ok: boolean
+    readonly target: string | null
+    readonly status: number | null
+    readonly detail?: string
+  }
+  const projected = prepared.projected
+  if (
+    projected.vendor === "ApnsFcmVendor" &&
+    body.pushToken === undefined &&
+    prepared.storedTokens.length > 0
+  ) {
+    const pushPayload = projected.payload
+    const batch = try promise(() =>
+      dispatchHouseholdPushBatch({
+        env,
+        tokens: prepared.storedTokens,
+        eventId: pushPayload.eventId,
+        category: pushPayload.category,
+        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
+      }),
+    )
+    const configuredResults = batch.filter((r) => r.configured)
+    const first = configuredResults[0] ?? batch[0]
+    httpOutcome = {
+      configured: configuredResults.length > 0,
+      ok: configuredResults.length > 0 && configuredResults.every((r) => r.ok),
+      target: first?.target ?? null,
+      status: first?.status ?? null,
+      ...(first?.detail === undefined ? {} : { detail: first.detail }),
+    }
+  } else {
+    httpOutcome = try promise(() =>
+      dispatchZoneTwoProjectedPayload({
+        env,
+        projected: prepared.projected,
+        ...(body.targetPath === undefined ? {} : { targetPath: body.targetPath }),
+        ...(body.pushToken === undefined ? {} : { pushToken: body.pushToken }),
+        ...(body.pushPlatform === undefined ? {} : { pushPlatform: body.pushPlatform }),
+        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
+      }),
+    )
+  }
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (!httpOutcome.configured) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `zone2.unconfigured.${body.vendor}`, "AuditEnclaveService", 503, {
+        dispatched: false,
+        error: "zone2_target_unconfigured",
+        vendor: body.vendor,
+        target: null,
+        status: null,
+        detail: httpOutcome.detail ?? "Zone-2 target endpoint is not configured",
+        projectedPayload: prepared.projected.payload,
+      })
+    }
+    if (!httpOutcome.ok) {
+      const audit = try appendPersistedAudit(tx, caller.householdId, {
+        category: "Phi",
+        resultKind: "ErrorAudit",
+        actionCode: `zone2.dispatch_failed.${body.vendor}`,
+        by: "AuditEnclaveService",
+      })
+      return enclaveJson(502, {
+        dispatched: false,
+        error: "zone2_upstream_failed",
+        vendor: body.vendor,
+        target: httpOutcome.target,
+        status: httpOutcome.status,
+        ...(httpOutcome.detail === undefined ? {} : { detail: httpOutcome.detail }),
+        projectedPayload: prepared.projected.payload,
+        auditSeq: audit.record.seq,
+      })
+    }
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Phi",
+      resultKind: "AllowAudit",
+      actionCode: `zone2.dispatched.${body.vendor}`,
+      by: "AuditEnclaveService",
+    })
+    return enclaveJson(200, {
+      dispatched: true,
+      vendor: body.vendor,
+      target: httpOutcome.target,
+      status: httpOutcome.status,
+      decision: prepared.step.state.lastDecision,
+      projectedPayload: prepared.projected.payload,
+      state: publicZoneTwoSnapshot(prepared.step.state),
+      out: prepared.step.out,
+      auditSeq: audit.record.seq,
+    })
+  })
+}
+
+export effect function handlePrivacyShred(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodePrivacyShredBody)
+  return try withHouseholdTransaction(
+    db,
+    account,
+    (caller, tx) => effect {
+      if (!isHouseholdAdmin(caller.actorRole)) {
+        return try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_role_denied", "AuditEnclaveService", 403, {
+          error: "privacy_shred_forbidden",
+          actorRole: caller.actorRole,
+        })
+      }
+      if (body.confirmHouseholdId !== undefined && body.confirmHouseholdId !== caller.householdId) {
+        return try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_household_mismatch", "AuditEnclaveService", 403, {
+          error: "privacy_shred_household_mismatch",
+        })
+      }
+      const { state: enclaveState, kmsKeyArn } = try loadPhiEnclaveState(tx, caller.householdId, env)
+      provide phiEnclaveLive(enclaveState) {
+        const phi = try PhiEnclaveService
+        return effect {
+          try phi.requestDeletion(enclaveState.ownerHousehold, enclaveSender(caller))
+          const shredded = try phi.executeCryptoShred(enclaveState.ownerHousehold, enclaveSystem)
+          const shredPort = deps.cryptoShredPort ?? createHttpCryptoShredPort(env)
+          if (shredPort === undefined) {
+            throw new CryptoShredUnavailable({ reason: "crypto_shred_port_unconfigured" })
+          }
+          const externalShred = try tryPromise({
+            try: () => shredPort.shredHousehold({ householdId: caller.householdId, kmsKeyArn }),
+            catch: (cause) =>
+              new CryptoShredUnavailable({
+                reason: cause instanceof Error ? cause.message : String(cause),
+              }),
+          })
+          if (externalShred.kmsScheduledDeletion !== true || externalShred.s3ObjectsPurged !== true) {
+            throw new CryptoShredUnavailable({
+              reason: `crypto_shred_incomplete:kms=${String(externalShred.kmsScheduledDeletion)},s3=${String(externalShred.s3ObjectsPurged)}`,
+            })
+          }
+          try dbQuery(tx, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
+          try dbQuery(tx, "DELETE FROM grace_documents WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_vault_envelopes WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_vault_recovery WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_concierge_tasks WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_concierge_voice_calls WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_calling_sessions WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_concierge_verticals WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_companion_sync WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_reminders_state WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_wellness_state WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_device_hardening_state WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_push_tokens WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_care_circle_members WHERE household_id = $1", [caller.householdId])
+          try dbQuery(
+            tx,
+            "UPDATE grace_households SET active_phi_stored = FALSE, b2b_program_enrolled = FALSE, account_key = NULL, organization_id = NULL, circle_pass6_json = NULL, updated_at = NOW() WHERE household_id = $1",
+            [caller.householdId],
+          )
+          try dbQuery(
+            tx,
+            "UPDATE grace_household_keys SET hdek_status = 'HdekDestroyed', backups_recoverable = FALSE, identity_map_purged = TRUE, shredded_at = NOW(), updated_at = NOW() WHERE household_id = $1",
+            [caller.householdId],
+          )
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Phi",
+            resultKind: "AllowAudit",
+            actionCode: "privacy.hdek.crypto_shred",
+            sealBatch: true,
+            by: "AuditEnclaveService",
+          })
+          return enclaveJson(200, {
+            householdId: caller.householdId,
+            hdekStatus: shredded.state.hdekStatus,
+            activePhiStored: shredded.state.activePhiStored,
+            backupsRecoverable: shredded.state.backupsRecoverable,
+            identityMapPurged: shredded.state.identityMapPurged,
+            wormRetentionDays: shredded.state.wormRetentionDays,
+            wormAuditPreserved: true,
+            externalShred,
+            auditRecord: audit.record,
+            ...(audit.merkleBatch === undefined ? {} : { merkleBatch: audit.merkleBatch }),
+            state: shredded.state,
+            out: shredded.out,
+          })
+        } catch effect (err) => {
+          if (err instanceof PhiEnclaveRejected) {
+            return try auditedDeny(tx, caller.householdId, "Phi", "privacy.hdek.crypto_shred_rejected", "AuditEnclaveService", 403, {
+              error: "privacy_shred_rejected",
+              hdekStatus: enclaveState.hdekStatus,
+            })
+          }
+          throw err
+        }
+      }
+    },
+  )
+}
+
+export effect function handleCircleGet(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  return try withHouseholdTransaction(
+    db,
+    account,
+    (caller, tx) => effect {
+      const state = try loadCareCircleState(tx, caller.householdId, env)
+      const householdParity = try loadHouseholdParity(tx, caller.householdId)
+      const members = state.knownIds.map((memberId) => ({
+        memberId,
+        role: state.roles[memberId],
+        status: state.statuses[memberId],
+        person: personOf(state, memberId),
+      }))
+      return enclaveJson(200, {
+        householdId: caller.householdId,
+        carePlan: state.carePlan,
+        vaultMode: state.vaultMode,
+        members,
+        householdParity,
+        state,
+      })
+    },
+    { lock: "shared" },
+  )
+}
+
+export effect function handleCirclePost(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodeCareCircleBody)
+  const inviteTokenHash = body.action === "accept" ? sha256HexUtf8(body.inviteToken) : undefined
+  const txOptions =
+    body.action === "accept" && inviteTokenHash !== undefined
+      ? { inviteAcceptance: { memberId: body.memberId, tokenHash: inviteTokenHash } }
+      : {}
+  const committed = try withHouseholdTransaction(
+    db,
+    account,
+    (caller, tx) => effect {
+      if (body.action === "accept") {
+        if (caller.memberStatus !== "InvitedMember" || caller.memberId !== body.memberId || inviteTokenHash === undefined) {
+          const response = try auditedDeny(tx, caller.householdId, "Auth", "circle.accept.identity_mismatch", "AuditEnclaveService", 403, {
+            error: "care_circle_rejected",
+            action: "accept",
+          })
+          return { kind: "responded" as const, response }
+        }
+      } else if (caller.memberStatus !== "ActiveMember") {
+        const response = try auditedDeny(tx, caller.householdId, "Auth", `circle.${body.action}.not_active`, "AuditEnclaveService", 403, {
+          error: "care_circle_rejected",
+          action: body.action,
+        })
+        return { kind: "responded" as const, response }
+      }
+      if (
+        (body.action === "pairCompanion" || body.action === "setPhoto" || body.action === "chooseCallsHer") &&
+        caller.memberId !== body.memberId
+      ) {
+        const response = try auditedDeny(tx, caller.householdId, "Auth", `circle.${body.action}.identity_mismatch`, "AuditEnclaveService", 403, {
+          error: "care_circle_rejected",
+          action: body.action,
+        })
+        return { kind: "responded" as const, response }
+      }
+      if (body.action === "editHouseholdParity") {
+        const permitted =
+          caller.actorRole === "SeniorOwner" ||
+          caller.actorRole === "PrimaryCaregiver" ||
+          caller.actorRole === "CaregiverEditor"
+        if (!permitted) {
+          const response = try auditedDeny(tx, caller.householdId, "Auth", `circle.editHouseholdParity.${body.section}.role_denied`, "AuditEnclaveService", 403, {
+            error: "care_circle_rejected",
+            action: "editHouseholdParity",
+          })
+          return { kind: "responded" as const, response }
+        }
+        const householdParity = try persistHouseholdParity(tx, caller.householdId, body.section, body.data)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Auth",
+          resultKind: "AllowAudit",
+          actionCode: `circle.editHouseholdParity.${body.section}`,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return {
+          kind: "ok" as const,
+          status: 200,
+          payload: {
+            householdId: caller.householdId,
+            action: "editHouseholdParity",
+            section: body.section,
+            data: body.data,
+            householdParity,
+            auditSeq: audit.record.seq,
+          },
+          alertCategory: undefined,
+          alertEventId: "",
+          alertPushTokens: [] as readonly { readonly memberId: string; readonly deviceId: string; readonly platform: "apns" | "fcm" | "apns_voip"; readonly token: string }[],
+        }
+      }
+      if ((body.action === "invite" || body.action === "inviteMember") && body.isVaultExecutor === true && body.role === "ConciergeAgent") {
+        const response = try auditedDeny(tx, caller.householdId, "Auth", "circle.invite.executor_role_forbidden", "AuditEnclaveService", 403, {
+          error: "care_circle_rejected",
+          action: body.action,
+        })
+        return { kind: "responded" as const, response }
+      }
+      if (body.action === "setVideoCallingEnabled" && body.on && !isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
+        const response = try auditedDeny(tx, caller.householdId, "Auth", "circle.setVideoCallingEnabled.feature_disabled", "AuditEnclaveService", 403, {
+          error: "feature_disabled",
+          action: body.action,
+        })
+        return { kind: "responded" as const, response }
+      }
+      const current = try loadCareCircleState(tx, caller.householdId, env)
+      provide careCircleLive(current) {
+        const circle = try CareCircleService
+        const by = circleSender(caller)
+        return effect {
+          const next = match (body) {
+            when { action: "invite", let memberId, let name, let role }: try circle.invite(memberId, name, role, by);
+            when { action: "inviteMember", let memberId, let name, let role }: try circle.invite(memberId, name, role, by);
+            when { action: "accept", let memberId }: try circle.accept(memberId, by);
+            when { action: "revoke", let memberId }: try circle.revoke(memberId, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "revokeMember", let memberId }: try circle.revoke(memberId, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "changeCarePlan", let targetPlan }: try circle.changeCarePlan(targetPlan, by);
+            when { action: "requestManagedPlan" }: try circle.requestManagedPlan(try admit(by, ["PrimaryCaregiver"]));
+            when { action: "declineManagedPlan" }: try circle.declineManagedPlan(try admit(by, ["SeniorOwner"]));
+            when { action: "setVaultMode", let targetVaultMode }: try circle.setVaultMode(targetVaultMode, by);
+            when { action: "proposeAction" }: try circle.proposeAction(try admit(by, ["PrimaryCaregiver", "CaregiverEditor"]));
+            when { action: "seniorVeto" }: try circle.seniorVeto(try admit(by, ["SeniorOwner"]));
+            when { action: "pairCompanion", let memberId }: try circle.pairCompanion(memberId, by);
+            when { action: "setVideoCallingEnabled", let on }: try circle.setVideoCallingEnabled(on, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "setScreenView", let memberId, let allowed }: try circle.setScreenView(memberId, allowed, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "setScreenControl", let memberId, let allowed }: try circle.setScreenControl(memberId, allowed, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "setPhoto", let memberId, let hash }: try circle.setPhoto(memberId, hash, by);
+            when { action: "offerSeniorPhoto", let hash }: try circle.offerSeniorPhoto(hash, try admit(by, ["PrimaryCaregiver"]));
+            when { action: "answerSeniorPhoto", let use }: try circle.answerSeniorPhoto(use, try admit(by, ["SeniorOwner"]));
+            when { action: "chooseCallsHer", let memberId, let word }: try circle.chooseCallsHer(memberId, word, by);
+            when { action: "reportHomeHazard", let kind }: try circle.reportHomeHazard(kind, try admit(by, ["SeniorOwner"]));
+            when { action: "askSusanForHelp" }: try circle.askSusanForHelp(try admit(by, ["SeniorOwner"]));
+            when { action: "confirmSusanAlert", let concern, let number }: try circle.confirmSusanAlert(concern, number, try admit(by, ["PrimaryCaregiver"]));
+            when { action: "susanAlertTimedOut", let concern }: try circle.susanAlertTimedOut(concern, try admit(by, ["SeniorOwner"]));
+            when { action: "susanAlertOffline", let concern }: try circle.susanAlertOffline(concern, try admit(by, ["SeniorOwner"]));
+            when { action: "susanAlertBackOnline", let concern }: try circle.susanAlertBackOnline(concern, try admit(by, ["SeniorOwner"]));
+            when { action: "closeHomeHazard" }: try circle.closeHomeHazard(try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "closeHelpAlert" }: try circle.closeHelpAlert(try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+          }
+          let issuedInvite: { readonly memberId: string; readonly inviteToken: string } | undefined
+          if (body.action === "invite" || body.action === "inviteMember") {
+            const rawToken = generateInviteToken()
+            issuedInvite = { memberId: body.memberId, inviteToken: rawToken }
+            try persistCircleInvite(
+              tx,
+              caller.householdId,
+              body.memberId,
+              body.role,
+              caller.memberId,
+              next.revision,
+              sha256HexUtf8(rawToken),
+              body.isVaultExecutor ?? false,
+              personOf(next, body.memberId),
+            )
+          } else if (body.action === "accept" && inviteTokenHash !== undefined) {
+            try persistCircleAccept(tx, caller.householdId, body.memberId, next.revision, caller.accountKey, inviteTokenHash)
+          } else if (body.action === "revoke" || body.action === "revokeMember") {
+            try persistCircleRevokeAndRotateVault(tx, caller.householdId, body.memberId, next.revision)
+          } else if (body.action === "proposeAction" && caller.actorRole === "CaregiverEditor") {
+            try persistCircleEditorProposal(tx, caller.householdId, caller.memberId, next.revision)
+          } else if (body.action === "pairCompanion" || body.action === "setPhoto" || body.action === "chooseCallsHer") {
+            try persistCircleMemberProfile(tx, caller.householdId, body.memberId, personOf(next, body.memberId), next.revision)
+          } else if (body.action === "setScreenView" || body.action === "setScreenControl") {
+            try persistCircleMemberProfile(tx, caller.householdId, body.memberId, personOf(next, body.memberId), next.revision)
+            try persistCircleHouseholdSettings(tx, caller.householdId, next)
+          } else if (body.action === "answerSeniorPhoto") {
+            if (body.use) {
+              try persistCircleMemberProfile(tx, caller.householdId, "senior", personOf(next, "senior"), next.revision)
+            }
+            try persistCircleHouseholdSettings(tx, caller.householdId, next)
+          } else if (body.action === "setVideoCallingEnabled") {
+            try persistCircleHouseholdSettings(tx, caller.householdId, next, !body.on)
+          } else {
+            try persistCircleHouseholdSettings(tx, caller.householdId, next)
+          }
+          const audit = try appendPersistedAudit(tx, caller.householdId, {
+            category: "Auth",
+            resultKind: "AllowAudit",
+            actionCode: `circle.${body.action}`,
+            by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+          })
+          const alertPushTokens =
+            body.action === "reportHomeHazard" || body.action === "askSusanForHelp"
+              ? (try loadPushTokens(tx, caller.householdId)).filter((t) => t.memberId !== caller.memberId)
+              : []
+          return {
+            kind: "ok" as const,
+            status: body.action === "invite" || body.action === "inviteMember" ? 201 : 200,
+            payload: {
+              householdId: caller.householdId,
+              action: body.action,
+              ...(issuedInvite === undefined ? {} : issuedInvite),
+              state: next,
+              auditSeq: audit.record.seq,
+            },
+            alertCategory:
+              body.action === "reportHomeHazard"
+                ? "home_hazard_alert"
+                : body.action === "askSusanForHelp"
+                  ? "help_requested_alert"
+                  : undefined,
+            alertEventId: `circle-${caller.householdId}-${String(audit.record.seq)}`,
+            alertPushTokens,
+          }
+        } catch effect (err) => {
+          if (err instanceof CareCircleRejected || err instanceof SenderNotAdmitted) {
+            const response = try auditedDeny(tx, caller.householdId, "Auth", `circle.${body.action}.rejected`, "AuditEnclaveService", 403, {
+              error: "care_circle_rejected",
+              action: body.action,
+            })
+            return { kind: "responded" as const, response }
+          }
+          throw err
+        }
+      }
+    },
+    txOptions,
+  )
+  if (committed.kind === "responded") {
+    return committed.response
+  }
+  const alertCategory = committed.alertCategory
+  if (alertCategory !== undefined && committed.alertPushTokens.length > 0) {
+    const pushResults = try promise(() =>
+      dispatchHouseholdPushBatch({
+        env,
+        tokens: committed.alertPushTokens,
+        eventId: committed.alertEventId,
+        category: alertCategory,
+        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
+      }),
+    )
+    return enclaveJson(committed.status, {
+      ...committed.payload,
+      pushDispatched: pushResults.filter((r) => r.ok).length,
+    })
+  }
+  return enclaveJson(committed.status, committed.payload)
+}

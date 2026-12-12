@@ -1,11 +1,11 @@
 // spec/app/mailboxes.md, "Each account’s state is read from its own mailbox and never stored twice"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 import { Duration, Effect, type Exit, type ManagedRuntime, Option, Stream, SubscriptionRef } from "effect";
-import { createContext, createElement, type ReactNode, use, useMemo, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, createContext, createElement, type ReactNode, use, useMemo, useState, useSyncExternalStore } from "react";
 import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/app__accounts.ts";
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
 import { sentBy } from "./actors.auth.vibe";
-import { type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
+import { entryAt, type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
 import type { Event as MailEvent, MessageTarget } from "../gen/app__email.effect.vibe";
 import type { Files as LibraryFiles, SavedFile } from "../gen/app__files.effect.vibe";
@@ -14,11 +14,9 @@ import { GuidedRecovery } from "./guidedRecovery.vibe";
 import { useMachine as useMailMachine } from "../gen/app__email.react.ts";
 import type { Event as ProposalEvent, Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import { useMachine as useProposalMachine } from "../gen/app__proposal.react.ts";
-import { Machine as PageLayers, historyFor } from "../gen/app__surface.effect.vibe";
+import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import type { PageLayer } from "../gen/app__surface.ts";
 import type { Machine as MailChoices } from "../gen/app__mailboxes.effect.vibe";
-import type { PrivateVerificationApp } from "./surfacePlugin.ts";
-import type { HistoryDirection } from "../gen/app__deviceKeys.ts";
 import { type Event as WebsiteEvent, Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import { useMachine as useWebsiteRequestsMachine } from "../gen/app__websiteRequests.react.ts";
 import { type Event, type GuidedNameCorrection, type WorkspaceActor, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
@@ -34,6 +32,7 @@ import { ManagedReads, type HomeCards, type ManagedSnapshot } from "./managedRea
 import type { AccountActions } from "./graceAccount.vibe";
 import { ReplyControls, type ReplyOffer } from "./replyControls.vibe";
 import { SpeechActions, type Heard, type Spoken, type WakeStatus } from "./graceSpeech.vibe";
+import { LocalPii, type LocalPiiState } from "./localPii.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
 import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
@@ -43,11 +42,13 @@ import { type MailServers, type OtherDetails, SignIns } from "./accounts.vibe";
 import type { Agent } from "./agent.vibe";
 import { Keyboard } from "./app.vibe";
 import { BrowserGuide, type BrowserGuidance } from "./browserGuide.vibe";
-import { CalendarNews, dayOf, horizon, longDate, midnight, type Opening, openingPlan, relative, settled, timeLabel } from "./calendar.vibe";
+import { CalendarNews, dayOf, horizon, laterCommand, longDate, midnight, type Opening, openingPlan, relative, settled, timeLabel } from "./calendar.vibe";
 import { Conversation, type PersonTurn } from "./conversation.vibe";
+import type { StreamingReply } from "./streamText.ts";
 import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
+import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { PageHost } from "./page.vibe";
 import type { PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
@@ -61,7 +62,7 @@ import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -269,9 +270,12 @@ const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => 
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
+const localPiiChanges = Stream.unwrap(Effect.map(LocalPii, (service) => SubscriptionRef.changes(service.state)));
+const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
+const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
 const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
@@ -291,13 +295,17 @@ const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
+const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
+const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
+const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
 const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
+const carePlatformCache = new WeakMap<Runtime, CarePlatform["Service"]>();
 
 function pageHostFor(runtime: Runtime): PageHost["Service"] {
   const known = pageHostCache.get(runtime);
@@ -315,6 +323,10 @@ function wakeStatusStoreFor(runtime: Runtime) {
   return createReadStreamStore(wakeStatusStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))), wakeStatusChanges);
 }
 
+function localPiiStoreFor(runtime: Runtime) {
+  return createReadStreamStore(localPiiStores, runtime, () => runtime.runSync(Effect.flatMap(LocalPii, (service) => SubscriptionRef.get(service.state))), localPiiChanges);
+}
+
 function updatesViewStoreFor(runtime: Runtime) {
   return createReadStreamStore(updatesViewStores, runtime, () => runtime.runSync(Effect.flatMap(Updates, (service) => SubscriptionRef.get(service.view))), updatesViewChanges);
 }
@@ -325,6 +337,10 @@ function heardStoreFor(runtime: Runtime) {
 
 function spokenStoreFor(runtime: Runtime) {
   return createReadStreamStore(spokenStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.spoken))), spokenChanges);
+}
+
+function streamingStoreFor(runtime: Runtime) {
+  return createReadStreamStore(streamingStores, runtime, () => runtime.runSync(Effect.flatMap(Conversation, (conversation) => SubscriptionRef.get(conversation.streaming))), streamingChanges);
 }
 
 function savedDetailsStoreFor(runtime: Runtime) {
@@ -370,6 +386,18 @@ function walkthroughPrepStoreFor(runtime: Runtime) {
 
 function replyOfferStoreFor(runtime: Runtime) {
   return createReadStreamStore(replyOfferStores, runtime, () => runtime.runSync(Effect.flatMap(ReplyControls, (controls) => controls.get())), replyOfferChanges);
+}
+
+function carePlatformServiceFor(runtime: Runtime): CarePlatform["Service"] {
+  const known = carePlatformCache.get(runtime);
+  if (known) return known;
+  const service = runtime.runSync(Effect.service(CarePlatform));
+  carePlatformCache.set(runtime, service);
+  return service;
+}
+
+function carePlatformStoreFor(runtime: Runtime): ValueStore<CarePlatformSnapshot> {
+  return carePlatformStores.get(runtime) ?? createValueStreamStore(carePlatformStores, runtime, runtime.runSync(carePlatformServiceFor(runtime).snapshot()), carePlatformChanges);
 }
 
 function workspaceStoreFor(runtime: Runtime) {
@@ -418,6 +446,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
     managedSnapshot,
     managedHome,
     replyOffer,
+    careService,
     details,
   ] = await runtime.runPromise(
     Effect.all([
@@ -439,6 +468,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
       Effect.flatMap(ManagedReads, (reads) => reads.get()),
       Effect.flatMap(ManagedReads, (reads) => reads.homeCards()),
       Effect.flatMap(ReplyControls, (controls) => controls.get()),
+      Effect.service(CarePlatform),
       Effect.flatMap(SavedDetailsService, (svc) => svc.get()),
     ]),
   );
@@ -448,6 +478,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   else mailServiceCache.set(runtime, null);
   calendarNewsCache.set(runtime, Option.getOrUndefined(calendarNews) ?? null);
   instancesCache.set(runtime, instances);
+  carePlatformCache.set(runtime, careService);
   workspaceStoreFor(runtime).seed(workspace);
   setupStoreFor(runtime).seed(setup);
   passwordViewStoreFor(runtime).seed(passwordView);
@@ -476,13 +507,19 @@ function minuteStoreFor(runtime: Runtime): SubscriptionStore<Date> {
     for (const listener of listeners) listener();
   };
   const store: SubscriptionStore<Date> = {
-    get: () => current,
+    get: () => {
+      const nowMs = Date.now();
+      if (Math.floor(nowMs / 60_000) !== Math.floor(current.getTime() / 60_000)) {
+        current = new Date(nowMs);
+      }
+      return current;
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       if (!stop) {
         current = new Date();
         const delay = Math.max(1_000, 60_000 - (current.getTime() % 60_000));
-        const fiber = Effect.runFork(
+        const fiber = runtime.runFork(
           Effect.flatMap(
             Effect.sleep(Duration.millis(delay)),
             () => Effect.andThen(
@@ -615,10 +652,6 @@ type WorkspaceActions = {
   readonly adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => Promise<boolean>;
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
-  readonly privateHistory: (tab: number) => ReturnType<typeof historyFor>;
-  readonly stepPrivate: (tab: number, direction: HistoryDirection) => Promise<boolean>;
-  readonly navigatePrivate: (tab: number, address: string) => Promise<boolean>;
-  readonly openPrivateVerificationApp: (tab: number, revision: number, app: PrivateVerificationApp) => ReturnType<PageHost["Service"]["openPrivateVerificationApp"]> extends Effect.Effect<infer A, unknown, unknown> ? Promise<A> : never;
   readonly opensWebsites: boolean;
   readonly closeBrowser: () => Promise<unknown>;
 };
@@ -668,10 +701,6 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.adoptPrepFormChoice(proposal, evidence))),
     checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
-    privateHistory: (tab: number) => runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (layer) => Effect.map(layer.get(), (state) => historyFor(state, tab)))),
-    stepPrivate: (tab: number, direction: HistoryDirection) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.stepPrivate(tab, direction))),
-    navigatePrivate: (tab: number, address: string) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.navigatePrivate(tab, address))),
-    openPrivateVerificationApp: (tab: number, revision: number, app: PrivateVerificationApp) => runtime.runPromise(Effect.flatMap(Effect.service(PageHost), (host) => host.openPrivateVerificationApp(tab, revision, app))),
     opensWebsites: pageHostFor(runtime).opensWebsites,
     closeBrowser: () => runtime.runPromiseExit(Effect.flatMap(Effect.service(PageHost), (host) => host.closeBrowser())),
   };
@@ -718,10 +747,6 @@ export function useWorkspace() {
       adoptPrepFormChoice: actions.adoptPrepFormChoice,
       checkCommitmentOutcome: actions.checkCommitmentOutcome,
       retryCommitmentSave: actions.retryCommitmentSave,
-      privateHistory: actions.privateHistory,
-      stepPrivate: actions.stepPrivate,
-      navigatePrivate: actions.navigatePrivate,
-      openPrivateVerificationApp: actions.openPrivateVerificationApp,
       opensWebsites: actions.opensWebsites,
       closeBrowser: actions.closeBrowser,
     };
@@ -862,6 +887,11 @@ export function useWakeStatus(): WakeStatus {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useLocalPii(): LocalPiiState {
+  const store = localPiiStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useUpdates(): UpdateView {
   const store = updatesViewStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -874,6 +904,11 @@ export function useHeard(): Heard {
 
 export function useSpoken(): Spoken {
   const store = spokenStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useStreaming(): StreamingReply {
+  const store = streamingStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
@@ -923,6 +958,43 @@ export function useWalkthroughPrep(): Prep {
 export function useReplyControlsSnapshot(): ReplyOffer | undefined {
   const store = replyOfferStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+const carePlatformActions = new WeakMap<Runtime, ReturnType<typeof makeCarePlatformActions>>();
+
+function makeCarePlatformActions(runtime: Runtime) {
+  const care = carePlatformServiceFor(runtime);
+  return {
+    current: () => runtime.runSync(care.snapshot()),
+    run: <A>(action: (service: CarePlatform["Service"]) => Effect.Effect<A>) => runtime.runPromise(action(care)),
+  };
+}
+
+export function carePlatformActionsFor(runtime: Runtime) {
+  const known = carePlatformActions.get(runtime);
+  if (known) return known;
+  const actions = makeCarePlatformActions(runtime);
+  carePlatformActions.set(runtime, actions);
+  return actions;
+}
+
+export function useCarePlatformSelector<T>(
+  select: (snapshot: CarePlatformSnapshot) => T,
+  equals: (a: T, b: T) => boolean = Object.is,
+): T {
+  return useStoreSelector(carePlatformStoreFor(useRuntime()), select, equals);
+}
+
+export type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
+
+export const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
+
+export function useCarePlatform(): CarePlatformSnapshot {
+  return useCarePlatformSelector((snapshot) => snapshot);
+}
+
+export function useCarePlatformActions() {
+  return carePlatformActionsFor(useRuntime());
 }
 
 type NestedProps<T> = { ids: readonly number[]; use: (id: number) => T | undefined; children: (all: readonly T[]) => ReactNode };
@@ -1193,7 +1265,7 @@ export function reminderNotice(registry: AccountsState, views: readonly Calendar
       title: d.title,
       line: [day + at, d.location.split(" · ")[0]].filter(Boolean).join(" · "),
       seeDetails: visiting && opensOccurrence(views, r, "Reminder"),
-      dismiss: box.can({ type: "changeOccurrence", id: r.identity.occurrenceId, command: { tag: "DismissReminder" } }),
+      dismiss: box.can({ type: "changeOccurrence", id: r.identity.occurrenceId, command: laterCommand(entryAt(box.state, r.identity.occurrenceId)) }),
     };
   };
 }
@@ -1294,4 +1366,13 @@ export function mailThumbnail(file: Pick<SavedFile, "id" | "kind" | "name">): Ma
   if (thumbnailCache.size > 200) thumbnailCache.clear();
   thumbnailCache.set(key, photo);
   return photo;
+}
+
+export function useCareSurface() {
+  const snapshot = useCarePlatform();
+  const { run } = useCarePlatformActions();
+  const { send } = useWorkspaceActions();
+  const online = useWorkspaceSelector(selectOnline);
+  const connectivity = useWorkspaceSelector((w) => w?.device.connectivity ?? "Offline");
+  return { snapshot, run, send, online, connectivity, helperName: primaryHelperNameOf(snapshot.circle) };
 }

@@ -149,24 +149,27 @@ async function runWithNodeServices<A, E, R>(eff: Effect.Effect<A, E, R>, nodeLay
   return Effect.runPromise(Effect.provide(eff, nodeLayer as Layer.Layer<R>));
 }
 
-function copyTreeFiltered(source: string, destination: string, transform?: (relPath: string, content: string) => { path: string; content: string }): void {
+function copyTreeFiltered(
+  source: string,
+  destination: string,
+  transform: (relPath: string, content: string) => { path: string; content: string },
+): void {
   fs.mkdirSync(destination, { recursive: true });
   for (const entry of fs.readdirSync(source, { recursive: true, encoding: "utf8" }).sort()) {
-    const srcPath = path.join(source, entry);
-    const stat = fs.lstatSync(srcPath);
-    if (stat.isDirectory()) continue;
     const rel = entry.split(path.sep).join("/");
     if (rel.startsWith("verified-boot/")) continue;
-    const raw = fs.readFileSync(srcPath);
-    if (transform) {
+    const srcPath = path.join(source, entry);
+    const fd = fs.openSync(srcPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const stat = fs.fstatSync(fd);
+      if (stat.isDirectory()) continue;
+      const raw = fs.readFileSync(fd);
       const rendered = transform(rel, raw.toString("utf8"));
       const dstPath = path.join(destination, ...rendered.path.split("/"));
       fs.mkdirSync(path.dirname(dstPath), { recursive: true });
       fs.writeFileSync(dstPath, rendered.content, { mode: stat.mode & 0o777 });
-    } else {
-      const dstPath = path.join(destination, entry);
-      fs.mkdirSync(path.dirname(dstPath), { recursive: true });
-      fs.writeFileSync(dstPath, raw, { mode: stat.mode & 0o777 });
+    } finally {
+      fs.closeSync(fd);
     }
   }
 }

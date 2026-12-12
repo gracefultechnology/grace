@@ -1,22 +1,23 @@
-# Handoffs between Files, Email, Calendar and the browser
+# Handoffs between Photos, Documents, Email, Calendar and the browser
 
 This registry maps the subject of a task to its one durable [commitment](./commitment.md). A bill to pay is the first kind of task and a visit to book the next; the registry treats every kind alike. It owns references, not a second copy of the commitment's status. Calendar occurrence IDs, email message IDs, saved file IDs, conversation turns and browser tabs are source locations; none changes the subject. The subject's reference identifies the provider's unique obligation, such as one invoice cycle of a bill or one requested visit, not merely a recurring relationship with the provider.
 
 The shell constructs sources through the projections below from decoded domain state, then authenticates the person's selection separately from planner output. Storage resolves the registry atomically with aggregate creation; a competing creation returns the existing mapping. Selecting a source never submits anything: it neither pays a bill nor books a visit. This integrates the previously separate legacy guide and bill stores identified in `MoneyEffect` and `BillAttempt`.
 
-The photo handoff below is a stateless operation over the actual Files and
-chosen mailbox states. An accepted result replaces those two states atomically;
-a declined result supplies no replacement. It is not another Files or Email store.
+The photo handoff below is a stateless operation over the actual library of
+Photos and Documents and the chosen mailbox. An accepted result replaces those
+two states atomically; a declined result supplies no replacement. It is not
+another library or Email store.
 Close is the same kind of operation over the device and the app on screen,
 and so is opening an email's link over the device, Email and the Browser.
 
 ## Story: Open the same task from any surface
 
-> As a person finding a task in email, my calendar, my files or my conversation with Grace, such as a bill to pay or a visit to book, I want to return to its existing commitment and outcome instead of accidentally starting another attempt.
+> As a person finding a task in email, my calendar, my Documents or my conversation with Grace, such as a bill to pay or a visit to book, I want to return to its existing commitment and outcome instead of accidentally starting another attempt.
 
 ### Domain projections retain the same task subject
 
-Only a confirmed bill from the selected connected mailbox or a saved bill occurrence is a usable source from Email or Calendar. The mailbox resolves selection against its current owned message record, so Trash, purge or a stale reference cannot retain source authority. Calendar callers resolve the selected occurrence through the current collection, so a deleted entry or series cannot supply an old cached bill. The calendar must be open and outside its deletion flow; a hidden selection retained for a pending deletion is not an actionable bill. Email text and calendar titles are not destination authority. The browser still verifies origin and account through the preparation model before using personal data. A Browser tab, the saved file open in Files, or a request the person made to Grace in the conversation is a source only with a subject the host verified for that tab, file or request; page text, file names, document text and spoken words are not subject authority. A Files source stays tied to the file on screen and the library generation it was opened in. A conversation source names the turn that asked, and the host vouches for that turn as it does for a Browser tab.
+Only a confirmed bill from the selected connected mailbox or a saved bill occurrence is a usable source from Email or Calendar. The mailbox resolves selection against its current owned message record, so Trash, purge or a stale reference cannot retain source authority. Calendar callers resolve the selected occurrence through the current collection, so a deleted entry or series cannot supply an old cached bill. The calendar must be open and outside its deletion flow; a hidden selection retained for a pending deletion is not an actionable bill. Email text and calendar titles are not destination authority. The browser still verifies origin and account through the preparation model before using personal data. A Browser tab, the saved file open in Documents, or a request the person made to Grace in the conversation is a source only with a subject the host verified for that tab, file or request; page text, file names, document text and spoken words are not subject authority. A Documents source stays tied to the file on screen and the library generation it was opened in. A conversation source names the turn that asked, and the host vouches for that turn as it does for a Browser tab.
 
 ```quint
 import commitment as CM from "./commitment"
@@ -74,9 +75,10 @@ pure def bindingFor(r: Registry, key: T::Subject): Binding =
   r.bindings.foldl(noBinding, (found, row) => if (row.key == key) row else found)
 pure def accessibleRecord(r: Registry, key: T::Subject): str =
   if (r.owner != "" and key.owner == r.owner) bindingFor(r, key).recordRef else ""
+pure def libraryOnScreen(device: S::Shell): bool = device.surface == S::Photos or device.surface == S::Documents
 pure def filesOpening(source: TaskSource, files: F::Files, device: S::Shell): TaskOpening = {
   source: source,
-  context: if (device.readiness == S::Ready and device.surface == S::Files and source.kind == FilesSource and usableSource(source) and
+  context: if (device.readiness == S::Ready and libraryOnScreen(device) and source.kind == FilesSource and usableSource(source) and
       files.opened and files.owner == source.key.owner and files.selected == source.reference)
     { deviceVersion: device.contextVersion, location: FilesLocation({ owner: files.owner, fileId: files.selected, generation: files.generation }) } else noContext
 }
@@ -100,7 +102,7 @@ pure def validOpening(opening: TaskOpening): bool =
   })
 pure def lawFilesSourceIsTheFileOnScreen(source: TaskSource, files: F::Files, device: S::Shell): bool =
   validOpening(filesOpening(source, files, device)) implies
-    (device.surface == S::Files and files.opened and files.selected == source.reference and files.owner == source.key.owner)
+    (libraryOnScreen(device) and files.opened and files.selected == source.reference and files.owner == source.key.owner)
 pure val sourceValues = Set(
   { key: { kind: T::BillPay, owner: "owner", origin: "https://utility.example", account: "account", ref: "bill" }, kind: EmailSource, reference: "message" },
   { key: { kind: T::BillPay, owner: "owner", origin: "https://utility.example", account: "account", ref: "bill" }, kind: CalendarSource, reference: "calendar-entry" },
@@ -142,7 +144,7 @@ pure val liveValues = openingValues
 pure val deviceValues = Set(S::initial, { ...S::initial, readiness: S::Ready, surface: S::Email, contextVersion: 3 },
   { ...S::initial, readiness: S::Ready, surface: S::Calendar, contextVersion: 3 },
   { ...S::initial, readiness: S::Ready, surface: S::Browser, contextVersion: 3 },
-  { ...S::initial, readiness: S::Ready, surface: S::Files, contextVersion: 3 },
+  { ...S::initial, readiness: S::Ready, surface: S::Documents, contextVersion: 3 },
   { ...S::initial, readiness: S::Ready, surface: S::Home, contextVersion: 3 })
 pure val browserValues = Set(B::initial)
 pure val resolvedValues = openingValues.map(opening => ResolvedTask({ key: opening.source.key, recordRef: "record-1",
@@ -170,7 +172,7 @@ pure def lawOtherOwnerHasNoAccessibleRecord(r: Registry, key: T::Subject): bool 
 
 ### Selecting a task records its source and waits for the canonical durable mapping
 
-Repeated or changed selections replace the pending request, not the commitment record. The opening includes the independently derived current source and device context; it stays pending until the canonical mapping resolves and the host commits navigation in that same context. Calendar preview, reminder delivery and mere email receipt do not trigger this event; the person chooses to open that task, such as Open bill, or asks for help with it.
+Repeated or changed selections replace the pending request, not the commitment record. The opening includes the independently derived current source and device context; it stays pending until the canonical mapping resolves and the host commits navigation in that same context. Calendar preview, reminder delivery and mere email receipt do not trigger this event; the person chooses to open that task, such as Help me pay this bill on a verified bill, or asks Grace for help with it.
 
 ```quint
 pure def canRequestOpen(r: Registry, opening: TaskOpening, by: RegistryActor): bool =
@@ -296,9 +298,48 @@ pure def lawCanceledNavigationIsRejected(r: Registry, resolved: HandoffEffect, l
   canCancel(r, by) implies not(navigationAllowed(cancel(r, by), resolved, live))
 ```
 
+## Story: Start paying a bill from the bill itself
+
+> As a person looking at a bill in Email, in Documents or on its due date in
+> Calendar, I want one plain pill, Help me pay this bill, that opens the
+> company's own website and starts Grace's help at its sign-in, and I want no
+> such pill on a bill already paid or being paid, where Grace says instead "A
+> payment of $84.20 is already scheduled for Nov 12. You don't need to pay
+> again.", or "I'm not sure your last payment went through. Let's look before
+> paying again."
+
+### Help me pay this bill shows only on a verified bill with no payment made, under way or unsure
+
+The pill is offered on a usable bill source: a confirmed bill email never
+flagged as a scam, a saved bill in Documents or a saved bill occurrence in
+Calendar. It opens the bill's own verified address. It is withheld while the
+bill's commitment holds a payment that went through, one the company is
+still processing, or an attempt whose result is not known yet, so it never
+stands beside a result line that says the bill is paid, waiting for Susan,
+waiting for the company or not sure yet (next story).
+
+```quint
+pure def paymentMadeOrUnsure(source: TaskSource, commitment: CM::Commitment): bool =
+  sourceMatchesCommitment(source, commitment) and
+    (CM::positiveOutcome(commitment.result) or commitment.result == CM::Pending or
+     CM::waitsForSusan(commitment) or
+     (commitment.result == CM::Unknown and commitment.attempt > 0))
+pure def offersHelpToPay(source: TaskSource, commitment: CM::Commitment): bool =
+  usableSource(source) and source.key.kind == T::BillPay and not(paymentMadeOrUnsure(source, commitment))
+pure def lawNoPayPillBesideAPaidOrUnsureLine(source: TaskSource, commitment: CM::Commitment): bool =
+  val line = resultLine(source, commitment)
+  match line {
+    | ResultDone(done) => not(offersHelpToPay(source, commitment))
+    | WaitingForCompany => not(offersHelpToPay(source, commitment))
+    | NotSureYet => not(offersHelpToPay(source, commitment))
+    | WaitingForSusan => not(offersHelpToPay(source, commitment))
+    | _ => true
+  }
+```
+
 ## Story: Return to the task and see its actual result
 
-> As a person returning to Calendar or Email after paying a bill or booking a visit, I want the same observed status and receipt, without the calendar inventing a separate paid or booked flag.
+> As a person returning to Calendar, Email or Documents after paying a bill or booking a visit, I want the same observed status and receipt in the same words everywhere, without the calendar or a document inventing a separate paid or booked flag.
 
 ### Every source displays only the result of its matching commitment
 
@@ -316,9 +357,48 @@ pure def lawAnotherBillHasNoReceipt(source: TaskSource, commitment: CM::Commitme
 pure def lawCompletedLabelRequiresCompletedEvidence(source: TaskSource, commitment: CM::Commitment): bool =
   visibleOutcome(source, commitment) == CM::Completed implies sourceMatchesCommitment(source, commitment) and commitment.result == CM::Completed
 pure val commitmentValues = Set(CM::initial,
+  { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Checking, result: CM::Unknown, attempt: 1, evidence: "page", dispatched: true },
+  { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Resolved, result: CM::Returned, attempt: 1, evidence: "page" },
   { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Resolved, result: CM::Completed, reference: "receipt" },
   { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Checking, result: CM::Unknown },
   { ...CM::initial, key: CM::bookingKey, proposal: CM::bookingTerms, stage: CM::Resolved, result: CM::Scheduled, reference: "confirmation" })
+```
+
+### Every source of one subject shows the same one result line, drawn from its commitment
+
+The result line is shown in the same words on the bill email, the Documents
+bill viewer, the Calendar due entry and Susan's Companion activity row:
+nothing yet ("You owe $84.20 · due Dec 12"), "Not known yet" for a record
+that is not this bill's, "Not sure it went through yet" with "Don't pay again
+yet.", "Waiting for Susan" while a bill waits for the OK she has been asked
+for ([commitment](./commitment.md)), "Waiting for Chase", "Payment scheduled · $84.20 · Thursday, Nov 12 ·
+Confirmation 4F7K-22Q" (or "Visit booked", "Done on chase.com"), "Chase sent
+this payment back", or "It didn't go through". A done line always carries the
+company's reference. The line is computed from the commitment and never
+stored beside it.
+
+```quint
+type ResultLine = NothingYet | NotKnownYet | NotSureYet | WaitingForSusan | WaitingForCompany
+  | ResultDone({ result: CM::Outcome, reference: str }) | SentBack | DidNotGoThrough
+pure def resultLine(source: TaskSource, commitment: CM::Commitment): ResultLine =
+  if (commitment.stage == CM::Empty) NothingYet
+  else if (not(sourceMatchesCommitment(source, commitment))) NotKnownYet
+  else if (CM::positiveOutcome(commitment.result)) ResultDone({ result: commitment.result, reference: commitment.reference })
+  else if (commitment.result == CM::Returned) SentBack
+  else if (commitment.result == CM::VerifiedFailure) DidNotGoThrough
+  else if (commitment.result == CM::Pending) WaitingForCompany
+  else if (CM::waitsForSusan(commitment)) WaitingForSusan
+  else if (commitment.result == CM::Unknown and commitment.attempt > 0) NotSureYet
+  else NothingYet
+pure def lawEverySourceOfOneSubjectShowsTheSameLine(first: TaskSource, second: TaskSource, commitment: CM::Commitment): bool =
+  (usableSource(first) and usableSource(second) and first.key == second.key) implies
+    resultLine(first, commitment) == resultLine(second, commitment)
+pure def lawADoneLineCarriesTheReference(source: TaskSource, commitment: CM::Commitment): bool =
+  val line = resultLine(source, commitment)
+  match line {
+    | ResultDone(done) => CM::alwaysResult(commitment) implies (done.reference != "" and done.reference == visibleReceipt(source, commitment))
+    | _ => true
+  }
 ```
 
 ### Every entry point of one subject reaches the one commitment kept for it, and no other subject shares its record
@@ -353,17 +433,47 @@ pure val commitmentsValues = Set(List(),
     { ...CM::initial, key: CM::bookingKey, proposal: CM::bookingTerms, stage: CM::Resolved, result: CM::Scheduled, reference: "confirmation" }))
 ```
 
+## Story: Keep my private screens to myself while I share my screen
+
+> As Margaret sharing my screen with Susan in a video call, I want Passwords,
+> my Documents and the page that says who may help me hidden from
+> her and her taps there refused, and
+> on a website the password, card and code boxes masked, so that each device
+> acts only as itself.
+
+### The tablet names the kind of screen showing, and Passwords, Documents and People who help are protected
+
+[Video calling](../shared/calling.md) reads only this to decide whether the
+screen Susan sees is a protected one. Passwords, Documents and
+Settings › People who help are protected screens; anything else, a website
+included, is an ordinary screen, where calling masks the website's secret
+boxes and drops remote input into them, and the [browser](./browser.md)
+keeps Grace from reading a page while a password or code box has focus.
+
+```quint
+import calling as CL from "../shared/calling"
+pure def screenKindOf(device: S::Shell): CL::ScreenKind =
+  if (device.surface == S::Passwords) CL::PasswordsScreen
+  else if (device.surface == S::Documents) CL::DocumentsScreen
+  else if (device.surface == S::DeviceSettings and device.settingsPage == S::PeopleWhoHelpSettings) CL::AccessSettings
+  else CL::OrdinaryScreen
+pure def lawPrivateAppsAreProtected(device: S::Shell): bool =
+  (device.surface == S::Passwords or device.surface == S::Documents or
+    (device.surface == S::DeviceSettings and device.settingsPage == S::PeopleWhoHelpSettings)) iff
+    CL::isProtectedScreen(screenKindOf(device))
+```
+
 ## Story: Share the photo I am viewing through my chosen mailbox
 
 > As a person viewing a saved photo, I can choose Share, choose a recipient in
 > Email, and review the draft before deciding whether to send it.
 
-### Files closes the preview only when Email accepts that exact photo into a new draft
+### Photos closes the preview only when Email accepts that exact photo into a new draft
 
-The selected photo, Files generation, mailbox identity, mailbox generation and
+The selected photo, library generation, mailbox identity, mailbox generation and
 mailbox revision must still match when the person chooses Share. The operation
 first checks that Email can create a draft and accept the selected attachment.
-Only then does it consume Files' Share result and install the new Email draft.
+Only then does it consume the library's Share result and install the new Email draft.
 The subject starts as “A photo”, as in the prototype, and the recipient remains
 empty; choosing Share never approves or sends mail.
 
@@ -375,7 +485,7 @@ reconciled through Email before starting another draft. A disconnected but
 already identified mailbox can still create the local draft under Email's
 existing rules. Changing either source or destination invalidates the old Share
 request; no attachment is silently redirected into a different draft or account.
-An accepted handoff preserves every Files and Email state invariant, including
+An accepted handoff preserves every library and Email state invariant, including
 their catalog, message, draft, persistence and send-recovery rules.
 
 ```quint
@@ -615,14 +725,14 @@ pure val eventRowValues = Set(
 
 ## Story: Close an app without losing what I was doing
 
-> As a person in Calendar, Email or Files, I can tap Close and go Home knowing
+> As a person in Calendar, Email, Photos or Documents, I can tap Close and go Home knowing
 > that an unfinished form or message is kept or safely put away, and that
 > closing never sends, saves or deletes anything on my behalf.
 
 ### Close lets the visible app put its own state away before going Home
 
-The prototype's Close (`prototype/index.html`, line 2156) saves a
-composer that has something in it as a draft, clears the Files preview and the
+The prototype's Close (`prototype/Grace Prototype.html`, line 2156) saves a
+composer that has something in it as a draft, clears the Photos or Documents preview and the
 Calendar detail and form, and goes Home in one step. Here the app on screen
 puts its state away first, through its own operation, and only then does the
 device open Home. Close is allowed only when the app is on screen and the
@@ -633,8 +743,8 @@ the app's own operation is not allowed, Close does nothing.
 Calendar Close uses Calendar's `closeCalendar`, which cancels an unsubmitted
 form. Submitted save and deletion targets remain owned while hidden until
 acknowledged; ordinary detail selection clears. Close does not fabricate a
-saved occurrence. Files Close uses `closeFiles`, which clears the preview and
-cancels reads while keeping the tab and the saved library.
+saved occurrence. Photos and Documents Close use the library's `closeFiles`,
+which clears the preview and cancels reads while keeping the saved library.
 
 Email Close follows Email’s Back and Close rule. A previously stored draft,
 a body, an attachment or a subject the person typed is kept with
@@ -663,7 +773,7 @@ pure def mayCloseApp(device: S::Shell, calendarView: V::CalendarView, mailbox: E
     app: S::Surface, draftId: str, by: RegistryActor): bool =
   by == RegistryUser and device.surface == app and S::canOpenSurface(device, S::Home) and
   (if (app == S::Calendar) V::canCloseCalendar(calendarView, V::ViewUser)
-    else if (app == S::Files) F::canCloseFiles(files, F::FileUser)
+    else if (app == S::Photos or app == S::Documents) F::canCloseFiles(files, F::FileUser)
     else if (app == S::Email) mayCloseMailbox(mailbox, draftId)
     else false)
 pure def closeApp(device: S::Shell, calendarView: V::CalendarView, mailbox: E::Mailbox, files: F::Files,
@@ -672,7 +782,7 @@ pure def closeApp(device: S::Shell, calendarView: V::CalendarView, mailbox: E::M
     device: S::openSurface(device, S::Home),
     calendar: if (app == S::Calendar) V::closeCalendar(calendarView, V::ViewUser) else calendarView,
     mail: if (app == S::Email) closeMailbox(mailbox, draftId) else mailbox,
-    files: if (app == S::Files) F::closeFiles(files, F::FileUser) else files
+    files: if (app == S::Photos or app == S::Documents) F::closeFiles(files, F::FileUser) else files
   }) else CloseDeclined
 pure def lawCloseGoesHomeOnlyAfterTheAppCloses(device: S::Shell, calendarView: V::CalendarView, mailbox: E::Mailbox,
     files: F::Files, app: S::Surface, draftId: str, by: RegistryActor): bool =
@@ -681,7 +791,7 @@ pure def lawCloseGoesHomeOnlyAfterTheAppCloses(device: S::Shell, calendarView: V
     | CloseDeclined => true
     | ClosedApp(result) => result.device.surface == S::Home and
         (app == S::Calendar implies not(result.calendar.opened)) and
-        (app == S::Files implies not(result.files.opened)) and
+        ((app == S::Photos or app == S::Documents) implies not(result.files.opened)) and
         ((app == S::Email and E::canEditDraft(mailbox, E::MailUser)) implies not(result.mail.composeVisible))
   }
 pure def lawCloseNeverSendsOrRetiresADraft(device: S::Shell, calendarView: V::CalendarView, mailbox: E::Mailbox,

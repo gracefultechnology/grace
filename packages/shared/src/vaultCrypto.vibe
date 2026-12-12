@@ -1,0 +1,311 @@
+// spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/vaultCrypto.md, "Story: Rotate vault epoch on member revocation and flag external credentials"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"
+
+import {
+  Machine,
+  machine,
+  Rejected,
+  Schemas,
+  type admits,
+  canCompleteExecutorRecovery,
+  canStoreVaultItem,
+  recoveryDelayHours,
+  type RecoveryPhase,
+  type SecretVaultItem,
+  type SecretVaultPassphrase,
+  type SharedVault,
+  type VaultActor,
+  type VaultEffect,
+  type VaultMode,
+  type VaultStepResult,
+} from "../gen/shared__vaultCrypto.effect.vibe"
+import type { Sender } from "../gen/_machine.ts"
+import { recordVaultCryptoReceipt } from "./receipts.vibe"
+
+type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+import {
+  UnsupportedBrowserKdfError,
+  assertEnvelopeScope,
+  assertValidKeyBytes,
+  errorReason,
+  type Argon2Profile,
+  type CryptoBackend,
+  type SealedVaultCiphertext,
+  type WrappedKekEnvelope,
+} from "./cryptoTypes.ts"
+import {
+  combineShares2of2,
+  isValidShamirShare,
+  splitSecret2of2,
+  zeroize,
+  type ShamirShare,
+} from "./shamir.ts"
+
+export const sealVaultItem = (value: string): SecretVaultItem =>
+  Schema.decodeUnknownSync(Schemas.SecretVaultItem)(value)
+
+export const sealVaultPassphrase = (value: string): SecretVaultPassphrase =>
+  Schema.decodeUnknownSync(Schemas.SecretVaultPassphrase)(value)
+
+export { Rejected as VaultCryptoRejected, recoveryDelayHours }
+export type { RecoveryPhase, SecretVaultItem, SecretVaultPassphrase, SharedVault, VaultActor, VaultEffect, VaultStepResult }
+
+export error VaultCryptoError {
+  reason: string
+}
+
+export error UnsupportedBrowserKdf {
+  reason: string
+}
+
+export interface GrantedMemberEnvelope {
+  readonly step: VaultStepResult
+  readonly envelope: WrappedKekEnvelope
+}
+
+export interface StoredVaultItemResult {
+  readonly step: VaultStepResult
+  readonly sealed: SealedVaultCiphertext
+}
+
+export interface SplitRecoveryKeyResult {
+  readonly executorShare: ShamirShare
+  readonly enclaveShareCommitmentHex: string
+}
+
+export interface CompletedRecoveryResult {
+  readonly step: VaultStepResult
+  readonly recoveredKek: Uint8Array
+}
+
+export service VaultCryptoService {
+  static readonly key = "@repo/shared/VaultCryptoService"
+  state(): SharedVault!!
+  deriveKey(
+    passphrase: SecretVaultPassphrase,
+    nonce: Uint8Array,
+    profile?: Argon2Profile,
+  ): Uint8Array!(VaultCryptoError | UnsupportedBrowserKdf)
+  pairSeniorTablet(by: By<"pairSeniorTablet">): VaultStepResult!Rejected
+  grantMemberKey(
+    memberId: string,
+    wrappedEnvelope: WrappedKekEnvelope,
+    by: By<"grantMemberKey">,
+  ): GrantedMemberEnvelope!(Rejected | VaultCryptoError)
+  storeSealedItem(
+    itemId: string,
+    origin: string,
+    plaintextSecret: SecretVaultItem,
+    householdKek: Uint8Array,
+    by: By<"storeVaultItem">,
+  ): StoredVaultItemResult!(Rejected | VaultCryptoError)
+  openSealedItem(sealed: SealedVaultCiphertext, householdKek: Uint8Array): Uint8Array!VaultCryptoError
+  autofill(origin: string, by: By<"autofillOnVerifiedOrigin">): VaultStepResult!Rejected
+  reveal(by: By<"revealVaultItem">): VaultStepResult!Rejected
+  setSeniorVaultMode(mode: VaultMode, by: By<"setSeniorVaultMode">): VaultStepResult!Rejected
+  revokeMemberAndRotateEpoch(memberId: string, by: By<"revokeMemberAndRotateEpoch">): VaultStepResult!Rejected
+  clearRotatedFlag(by: By<"clearRotatedItemFlag">): VaultStepResult!Rejected
+  splitRecoveryKey(kek: Uint8Array): SplitRecoveryKeyResult!VaultCryptoError
+  initiateRecovery(executorShare: ShamirShare, by: By<"initiateExecutorRecovery">): VaultStepResult!Rejected
+  advanceRecoveryClock(deltaHours: number, by: By<"advanceRecoveryClock">): VaultStepResult!Rejected
+  vetoRecovery(by: By<"vetoExecutorRecovery">): VaultStepResult!Rejected
+  completeRecovery(by: By<"completeExecutorRecovery">): CompletedRecoveryResult!(Rejected | VaultCryptoError)
+}
+
+export const createVaultCryptoLive = (backend: CryptoBackend, start?: SharedVault) =>
+  Layer.provide(
+    Layer.effect(
+      VaultCryptoService,
+      effect {
+        const m = try Machine
+        const lock = try Semaphore.make(1)
+        const enclaveShareRef = try Ref.make<ShamirShare | undefined>(undefined)
+        const pendingExecutorShareRef = try Ref.make<ShamirShare | undefined>(undefined)
+
+        effect function wipePendingExecutorShare() {
+          const prior = try Ref.get(pendingExecutorShareRef)
+          if (prior !== undefined) {
+            zeroize(prior.bytes)
+          }
+          try Ref.set(pendingExecutorShareRef, undefined)
+        }
+
+        return {
+          state: () => m.get(),
+          deriveKey: (passphrase, nonce, profile) =>
+            tryPromise({
+              try: () => backend.kdfSealed(passphrase, nonce, profile),
+              catch: (cause) =>
+                cause instanceof UnsupportedBrowserKdfError
+                  ? new UnsupportedBrowserKdf({ reason: cause.message })
+                  : new VaultCryptoError({ reason: errorReason(cause) }),
+            }),
+          pairSeniorTablet: (by) => lock.withPermits(1)(m.send({ type: "pairSeniorTablet" }, by)),
+          grantMemberKey: (memberId, wrappedEnvelope, by) =>
+            lock.withPermits(1)(
+              effect {
+                const current = try m.get()
+                try Effect.try({
+                  try: () => assertEnvelopeScope(wrappedEnvelope),
+                  catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
+                })
+                if (
+                  wrappedEnvelope.memberId !== memberId ||
+                  wrappedEnvelope.epoch !== current.epoch ||
+                  wrappedEnvelope.signatureHex.length === 0
+                ) {
+                  throw new VaultCryptoError({
+                    reason: "Wrapped KEK envelope does not match memberId or active vault epoch",
+                  })
+                }
+                const step = try m.send({ type: "grantMemberKey", memberId }, by)
+                try recordVaultCryptoReceipt(step)
+                return { step, envelope: wrappedEnvelope }
+              },
+            ),
+          storeSealedItem: (itemId, origin, plaintextSecret, householdKek, by) =>
+            lock.withPermits(1)(
+              effect {
+                const current = try m.get()
+                if (!canStoreVaultItem(current, by)) {
+                  const rejectedStep = try m.send(
+                    { type: "storeVaultItem", secretPayload: Schema.decodeUnknownSync(Schemas.SecretVaultItem)("") },
+                    by,
+                  )
+                  throw new VaultCryptoError({ reason: `Unexpected authorization state: ${rejectedStep.state.lastActionSummary}` })
+                }
+                const sealed = try tryPromise({
+                  try: () =>
+                    backend.sealVaultSecret({
+                      itemId,
+                      origin,
+                      epoch: current.epoch,
+                      secret: plaintextSecret,
+                      householdKek,
+                    }),
+                  catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
+                })
+                const opaqueRef = sealed.ciphertextHex.length > 0 ? sealed.ciphertextHex : sealed.authTagHex
+                const step = try m.send(
+                  { type: "storeVaultItem", secretPayload: Schema.decodeUnknownSync(Schemas.SecretVaultItem)(opaqueRef) },
+                  by,
+                )
+                try recordVaultCryptoReceipt(step)
+                return { step, sealed }
+              },
+            ),
+          openSealedItem: (sealed, householdKek) =>
+            effect {
+              const current = try m.get()
+              if (current.itemCount <= 0) {
+                throw new VaultCryptoError({ reason: "Vault has no stored items to open" })
+              }
+              if (sealed.epoch !== current.epoch && current.recoveryPhase !== "RecoveryCompleted") {
+                throw new VaultCryptoError({
+                  reason: `Sealed item epoch ${String(sealed.epoch)} does not match active vault epoch ${String(current.epoch)}`,
+                })
+              }
+              return try tryPromise({
+                try: () => backend.openVaultItem({ sealed, householdKek }),
+                catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
+              })
+            },
+          autofill: (origin, by) => lock.withPermits(1)(m.send({ type: "autofillOnVerifiedOrigin", origin }, by)),
+          reveal: (by) => lock.withPermits(1)(m.send({ type: "revealVaultItem" }, by)),
+          setSeniorVaultMode: (targetMode, by) =>
+            lock.withPermits(1)(m.send({ type: "setSeniorVaultMode", targetMode }, by)),
+          revokeMemberAndRotateEpoch: (memberId, by) =>
+            lock.withPermits(1)(
+              effect {
+                const step = try m.send({ type: "revokeMemberAndRotateEpoch", memberId }, by)
+                try recordVaultCryptoReceipt(step)
+                return step
+              },
+            ),
+          clearRotatedFlag: (by) => lock.withPermits(1)(m.send({ type: "clearRotatedItemFlag" }, by)),
+          splitRecoveryKey: (kek) =>
+            lock.withPermits(1)(
+              effect {
+                const [shareA, shareB] = try Effect.try({
+                  try: () => {
+                    assertValidKeyBytes(kek, "householdKek")
+                    return splitSecret2of2(kek, backend.randomBytes)
+                  },
+                  catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
+                })
+                const priorEnclave = try Ref.get(enclaveShareRef)
+                if (priorEnclave !== undefined) {
+                  zeroize(priorEnclave.bytes)
+                }
+                try Ref.set(enclaveShareRef, shareB)
+                return {
+                  executorShare: shareA,
+                  enclaveShareCommitmentHex: shareB.commitmentHex,
+                }
+              },
+            ),
+          initiateRecovery: (executorShare, by) =>
+            lock.withPermits(1)(
+              effect {
+                const enclaveShare = try Ref.get(enclaveShareRef)
+                const expectedLength = enclaveShare !== undefined ? enclaveShare.bytes.byteLength : 32
+                const hasEscrowedEnclave = start !== undefined || enclaveShare !== undefined
+                const hasExecutorShare =
+                  hasEscrowedEnclave &&
+                  executorShare.index === 1 &&
+                  executorShare.bytes.byteLength === expectedLength &&
+                  isValidShamirShare(executorShare)
+                const step = try m.send({ type: "initiateExecutorRecovery", hasExecutorShare }, by)
+                try wipePendingExecutorShare()
+                try Ref.set(pendingExecutorShareRef, {
+                  index: executorShare.index,
+                  bytes: new Uint8Array(executorShare.bytes),
+                  commitmentHex: executorShare.commitmentHex,
+                })
+                return step
+              },
+            ),
+          advanceRecoveryClock: (deltaHours, by) =>
+            lock.withPermits(1)(m.send({ type: "advanceRecoveryClock", deltaHours }, by)),
+          vetoRecovery: (by) =>
+            lock.withPermits(1)(
+              effect {
+                const step = try m.send({ type: "vetoExecutorRecovery" }, by)
+                try wipePendingExecutorShare()
+                return step
+              },
+            ),
+          completeRecovery: (by) =>
+            lock.withPermits(1)(
+              effect {
+                const current = try m.get()
+                if (!canCompleteExecutorRecovery(current, by)) {
+                  const rejectedStep = try m.send({ type: "completeExecutorRecovery" }, by)
+                  throw new VaultCryptoError({ reason: `Unexpected recovery state: ${rejectedStep.state.lastActionSummary}` })
+                }
+                const shareA = try Ref.get(pendingExecutorShareRef)
+                const shareB = try Ref.get(enclaveShareRef)
+                if (shareA === undefined || shareB === undefined) {
+                  throw new VaultCryptoError({ reason: "Both Shamir 2-of-2 shares must be present to complete recovery" })
+                }
+                const recoveredKek = try Effect.try({
+                  try: () => combineShares2of2(shareA, shareB),
+                  catch: (cause) => new VaultCryptoError({ reason: errorReason(cause) }),
+                })
+                if (recoveredKek.byteLength !== 32) {
+                  zeroize(recoveredKek)
+                  throw new VaultCryptoError({ reason: "Recovered KEK must be exactly 32 bytes" })
+                }
+                const step = m.send({ type: "completeExecutorRecovery" }, by) catch effect (err) => {
+                  zeroize(recoveredKek)
+                  throw err
+                }
+                try recordVaultCryptoReceipt(step)
+                try wipePendingExecutorShare()
+                return { step, recoveredKek }
+              },
+            ),
+        }
+      },
+    ),
+    machine(start),
+  )

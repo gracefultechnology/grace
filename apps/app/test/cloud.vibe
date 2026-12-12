@@ -5,6 +5,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { DraftSnapshot } from "../gen/app__email.effect.vibe"
 import type { Attached, MailConnection, NeedsSignIn, SendOutcome } from "../src/connector.vibe"
 import policy from "../agent/policy.json" with { type: "json" }
+import { tabletShows } from "../src/agentTurn.ts"
 import type { CloudControlHooks, CloudControlPlane } from "./emulators/cloud.ts"
 
 type Attachment = { partId: string; attachmentId: string | null; filename: string; mimeType: string; size: number; pages?: number; data?: string }
@@ -105,7 +106,7 @@ type Account = {
   draftDeletes: string[]
   script: Scripted[]
   decision?: ScriptedDecision
-  turns: (Turn & { id: number; context: string; messages: ChatMessage[] })[]
+  turns: (Turn & { id: number; context: string; messages: ChatMessage[]; prompt_cache_key?: string; stream_options?: { include_usage?: boolean } })[]
   changes: { receipt: Receipt; proposal: Proposal; grantId: string }[]
   googleRequests: string[]
   speech: { sessionId: string; token: string; expiresAt: string; opened: boolean }[]
@@ -135,7 +136,8 @@ schema Steward { clientId: ClientId; challengeId: ChallengeId; idToken: IdToken;
 schema SignIn { clientId: ClientId; environment: Environment; redirectUri: Url; state: State; codeVerifier: Verifier; deviceName?: DeviceName; steward: Steward; serverAuthCode?: ServerAuthCode }
 schema Acknowledgement { clientId: ClientId; environment: Environment; redirectUri: Url; code: Proof; state: State; codeVerifier: Proof; credentialId: Uuid; secret: Secret }
 schema ChatMessage { role: string; content: string }
-schema ChatRequest { model: Filled; messages: ChatMessage[]; stream?: boolean; response_format?: { type: string } }
+schema StreamOptions { include_usage?: boolean }
+schema ChatRequest { model: Filled; messages: ChatMessage[]; stream?: boolean; stream_options?: StreamOptions; prompt_cache_key?: string; response_format?: { type: string } }
 schema Change { kind: "trash" | "untrash" | "mark-read" | "mark-unread" | "purge"; messageId: string; expectedHistoryId: string }
 schema Forwarded { messageId: string; historyId: string; partIds: string[] }
 schema Uploaded { name: string; mimeType: string; dataBase64: string }
@@ -189,7 +191,7 @@ schema GoogleCalendarPath { calendar: Filled }
 schema GoogleMailPath { message: Filled }
 schema SpeechSession { consent: true }
 schema Recorded { turns: Turn[] }
-schema Shown { turns: { context: string; messages: ChatMessage[] }[] }
+schema Shown { turns: { context: string; messages: ChatMessage[]; prompt_cache_key?: string; stream_options?: StreamOptions }[] }
 schema Credential { credentialId: string; secret: string; code: string }
 schema Acknowledged { status: "acknowledged" }
 schema Delta { content: string }
@@ -1332,9 +1334,11 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
 
   effect function chat() {
     const { key, script: queued } = try signedIn()
-    const { messages, stream, response_format } = try HttpServerRequest.schemaBodyJson(ChatRequest)
+    const { messages, stream, response_format, prompt_cache_key, stream_options } = try HttpServerRequest.schemaBodyJson(ChatRequest)
     const said = messages.findLast((m) => m.role === "user")?.content ?? ""
-    const context = messages.find((m) => m.role === "system")?.content ?? ""
+    const system = messages.find((m) => m.role === "system")?.content ?? ""
+    const tablet = messages.findLast((m) => m.role === "user" && m.content.startsWith(tabletShows))?.content ?? ""
+    const context = tablet === "" ? system : `${system}\n\n${tablet}`
     const chosen = queued.findIndex((s) => (s.said === undefined || s.said === said) &&
       (s.responseFormat === undefined || s.responseFormat === response_format?.type) &&
       (s.context === undefined || (s.context.includes.every((value) => context.includes(value)) &&
@@ -1342,13 +1346,24 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     const answer = chosen < 0 ? reply(said) : queued[chosen].answer
     const id = try next()
     const settled = (outcome: Turn["outcome"]) => change(key, (a) => ({ ...a, turns: a.turns.map((t) => t.id === id ? { ...t, outcome } : t) }))
-    try change(key, (a) => ({ ...a, script: a.script.filter((_, i) => i !== chosen), turns: [...a.turns, { id, said, outcome: "streaming", context, messages }] }))
+    try change(key, (a) => ({
+      ...a,
+      script: a.script.filter((_, i) => i !== chosen),
+      turns: [...a.turns, {
+        id, said, outcome: "streaming", context, messages,
+        ...(prompt_cache_key === undefined ? {} : { prompt_cache_key }),
+        ...(stream_options === undefined ? {} : { stream_options }),
+      }],
+    }))
     if (!stream) {
       try settled("completed")
       return try HttpServerResponse.json({ object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: answer }, finish_reason: "stop" }] })
     }
     const parts = said === unending ? Stream.forever(Stream.make("and ")) : Stream.fromIterable(answer.split(/(?<= )/))
-    const frames = Stream.concat(Stream.map(Stream.schedule(parts, Schedule.spaced("20 millis")), chunk), Stream.make("data: [DONE]\n\n"))
+    const usage = stream_options?.include_usage === true
+      ? Stream.make(`data: ${JSON.stringify({ object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 1200, completion_tokens: 24, prompt_tokens_details: { cached_tokens: 960 } } })}\n\n`)
+      : Stream.empty
+    const frames = Stream.concat(Stream.concat(Stream.map(Stream.schedule(parts, Schedule.spaced("20 millis")), chunk), usage), Stream.make("data: [DONE]\n\n"))
     return HttpServerResponse.stream(Stream.encodeText(Stream.onExit(frames, (exit) => settled(Exit.isSuccess(exit) ? "completed" : "aborted"))), {
       contentType: "text/event-stream", headers: { "cache-control": "no-store" }
     })

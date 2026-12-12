@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
-// spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"
+// spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 // spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway"; spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"
 import { cachedGraceReadOnlyCloudWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
 import { ManagedRuntime } from "effect"
@@ -26,8 +26,10 @@ import {
   googleGmailInboxDraftsRoute, googleGmailInboxOperationDispatchRoute,
   googleGmailInboxOperationRoute, googleGmailInboxOperationsRoute, googleGmailInboxThreadRoute,
   googleGmailReadRoute, googleGmailSearchRoute, googleGmailSendRoute, googleGmailSendStatusRoute,
-  googleGmailTrashRoute, googleGmailTriageRoute, googleStatusRoute, healthRoute,
+  googleGmailTrashRoute, googleGmailTriageRoute, googleManagedConnectCallbackRoute, googleStatusRoute, healthRoute,
   machine as cloudMachine, mobileAuthAckRoute, mobileConfigRoute, mobileGoogleAuthRoute,
+  mobileConnectRoute, mobileEmailSendRoute, mobileEmailVerifyRoute, mobileKeyRevokeRoute,
+  mobileRenewRoute, mobileSessionLogoutRoute, mobileTokenRoute,
   passwordApproveRoute, passwordBackupRoute, providerCalendarEventCreateRoute,
   providerCalendarEventDeleteRoute, providerCalendarEventReadRoute,
   providerCalendarEventUpdateRoute, providerCalendarFeedRoute, providerConnectionOtherRoute,
@@ -73,6 +75,7 @@ const publicReadOnlyEndpoints = [
   mobileConfigRoute.instance,
   speechWsRoute.instance,
   googleConnectCallbackRoute.instance,
+  googleManagedConnectCallbackRoute.instance,
 ] as const
 
 const sessionReadOnlyEndpoints = [
@@ -206,8 +209,19 @@ function browserRefusal(request: Request, url: URL, webOrigin: string, response:
   }))
 }
 
+const nativeAuthRoutes = [
+  route(mobileEmailSendRoute, decodeEvent, sendGatewayEvent),
+  route(mobileEmailVerifyRoute, decodeEvent, sendGatewayEvent),
+  route(mobileConnectRoute, decodeEvent, sendGatewayEvent),
+  route(mobileTokenRoute, decodeEvent, sendGatewayEvent),
+  route(mobileRenewRoute, decodeEvent, sendGatewayEvent),
+  route(mobileSessionLogoutRoute, decodeEvent, sendGatewayEvent),
+  route(mobileKeyRevokeRoute, decodeEvent, sendGatewayEvent),
+] as const
+
 export const gatewayRoutes = [
   ...signedInBrowserRoutes,
+  ...nativeAuthRoutes,
   route(authEmailSendRoute, decodeEvent, sendGatewayEvent),
   route(authEmailVerifyRoute, decodeEvent, sendGatewayEvent),
   route(authSmsSendRoute, decodeEvent, sendGatewayEvent),
@@ -329,9 +343,9 @@ function hasStripeSignatureHeader(request: Request): boolean {
   return (request.headers.get("stripe-signature") ?? "").trim() !== ""
 }
 
-export function requestActor(request: Request): CloudActor {
+export function requestActor(request: Request, browserCookies = true): CloudActor {
   if (hasStripeSignatureHeader(request)) return "StripeWebhookSender"
-  if (hasValidAuthorizationHeader(request) || browserSessionToken(request) !== undefined || browserRefreshToken(request) !== undefined) {
+  if (hasValidAuthorizationHeader(request) || (browserCookies && (browserSessionToken(request) !== undefined || browserRefreshToken(request) !== undefined))) {
     return "SignedInBrowser"
   }
   return "PublicCaller"
@@ -396,6 +410,12 @@ export effect function handleGatewayRequest(
   lifetime?: Parameters<typeof cloud.fetch>[2],
 ): GatewayFetchOutcome!unknown!Machine {
   const url = new URL(request.url)
+  if (url.pathname.startsWith("/api/product/enclave/")) {
+    return {
+      response: HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ error: "enclave_route_not_served_here" }, { status: 403, headers: { "cache-control": "no-store" } })),
+      receipts: [],
+    }
+  }
   const webMethod = request.method.toUpperCase() === "HEAD" ? "GET" : request.method
   if (url.origin === env.WEB_ORIGIN && matchesEndpoint(assetLinksRoute.instance, request.method, url.pathname, validateGatewayParam)) {
     return { response: nativeAssetLinks(env), receipts: [] }
@@ -440,7 +460,8 @@ export effect function handleGatewayRequest(
     const response = try promise(() => upstream(prepared, env, lifetime))
     return { response, receipts: [] }
   }
-  const actor = requestActor(prepared)
+  const nativeAuth = nativeAuthRoutes.some(({ endpoint }) => matchesEndpoint(endpoint, prepared.method, url.pathname, validateGatewayParam))
+  const actor = requestActor(prepared, !nativeAuth)
   const admitted = (effect {
     const result = try admitGatewayRoute(prepared.method, url.pathname, actor)
     return { ok: true as const, receipt: result.receipt }

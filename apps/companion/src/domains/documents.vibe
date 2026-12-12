@@ -1,0 +1,78 @@
+// spec/companion/vaultManager.md, "Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked"
+import { canDocumentListed, canSetDocumentSwitches, type Machine } from "../../gen/companion__vaultManager.effect.vibe"
+import { enclaveRelayAckSender } from "../actors.auth.vibe"
+import { EDITOR_ROLES, PRIMARY_ROLES } from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import { recordVaultManagerReceipt } from "../receipts.vibe"
+import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
+
+interface DocumentSwitchesInput {
+  readonly docId: string
+  readonly familyCanSee: boolean
+  readonly graceCanUse: boolean
+}
+
+interface UploadDocumentInput {
+  readonly title: string
+  readonly docCategory?: string
+  readonly scanText?: string
+}
+
+function slugDocId(title: string): string {
+  const clean = title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+  return clean || "document"
+}
+
+export function makeDocumentActions(
+  sessionSvc: CompanionSession.Shape,
+  vault: Machine.Shape,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    effect setDocumentSwitches(input: DocumentSwitchesInput) {
+      const by = try actorFor(sessionSvc, "documents", PRIMARY_ROLES)
+      try ensureAllowed(
+        canSetDocumentSwitches(try vault.get(), input.docId, input.familyCanSee, input.graceCanUse, by),
+        "Unlock with Face ID to change who sees this document.",
+      )
+      try enclave.syncDocumentSwitches({
+        action: "updateScopes",
+        documentId: input.docId,
+        visibilityScope: input.familyCanSee ? "SeniorAndCaregiver" : "CaregiverOnly",
+        allowAgentContext: input.graceCanUse,
+        allowExternalCall: input.graceCanUse,
+        highSensitivity: false,
+      })
+      const proven = try vault.send({ type: "setDocumentSwitches", ...input }, by)
+      for (const eff of proven.out) {
+        if (eff.tag === "VaultAuditEmitted") {
+          try enclave.appendAudit({
+            category: "Vault",
+            resultKind: "AllowAudit",
+            actionCode: eff.eventKind,
+          })
+        }
+      }
+      try recordVaultManagerReceipt("set-document-switches", proven)
+    },
+    effect uploadDocument(input: UploadDocumentInput) {
+      try actorFor(sessionSvc, "documents", EDITOR_ROLES)
+      const title = input.title.trim()
+      try ensureAllowed(title !== "", "Enter a name for the document.")
+      const docId = slugDocId(title)
+      try enclave.syncDocumentSwitches({
+        action: "ingest",
+        documentId: docId,
+        docCategory: input.docCategory ?? "GeneralDocument",
+        visibilityScope: "SeniorAndCaregiver",
+        ciphertextHex: "0123456789abcdef0123456789abcdef",
+        ...(input.scanText?.trim() ? { scanText: input.scanText.trim() } : {}),
+      })
+      const relay = enclaveRelayAckSender({ verifiedByEnclave: true })
+      if (relay !== undefined && canDocumentListed(try vault.get(), docId, "ExtractedUnverified", relay)) {
+        try vault.send({ type: "documentListed", docId, status: "ExtractedUnverified" }, relay)
+      }
+      return docId
+    },
+  }
+}

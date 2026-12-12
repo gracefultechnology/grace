@@ -1,0 +1,165 @@
+// spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/wellnessAndEnrichment.md, "Proactive check-ins pause for quiet hours, snooze, opt-out and daily limits"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock"; spec/platform/wellnessAndEnrichment.md, "Disabled modules stay inaccessible and ManagedMemorySupport blocks unapproved tile or call-overlay injections"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import { recordWellnessReceipt } from "./receipts.vibe"
+import {
+  type CarePlanTier,
+  type CheckInStatus,
+  type EnrichmentActor,
+  type EnrichmentEffect,
+  type EnrichmentModule,
+  type EnrichmentStep,
+  type Event,
+  Machine,
+  type NotAnEvent as WellnessRhythmNotAnEvent,
+  Rejected as WellnessRhythmRejected,
+  type WellnessEnrichment,
+  canAttachCallOverlayWidget,
+  canBlockUnapprovedInjection,
+  decodeEvent,
+  decodeState as decodeWellnessRhythmState,
+  initial as wellnessRhythmInitial,
+  isModuleEnabled,
+  machine,
+} from "../gen/platform__wellnessAndEnrichment.effect.vibe"
+
+type WellnessReceipt = Receipt<
+  "platform__wellnessAndEnrichment",
+  "wellness-checkin-offer" | "wellness-module-open" | "wellness-layout-block",
+  Event["type"]
+>
+
+export type WellnessStepWithReceipts = {
+  readonly state: WellnessEnrichment
+  readonly out: readonly EnrichmentEffect[]
+  readonly receipts: readonly WellnessReceipt[]
+}
+
+export {
+  type CarePlanTier,
+  type CheckInStatus,
+  type EnrichmentActor,
+  type EnrichmentEffect,
+  type EnrichmentModule,
+  type EnrichmentStep,
+  type WellnessEnrichment,
+  WellnessRhythmRejected,
+  decodeWellnessRhythmState,
+  isModuleEnabled,
+  wellnessRhythmInitial,
+}
+
+export service WellnessRhythmService {
+  state(): WellnessEnrichment!!
+  setQuietHours(active: boolean, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  setProactiveOptOut(optedOut: boolean, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  offerCheckIn(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  snoozeCheckIn(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  completeCheckIn(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  resetDailyCheckIns(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  setCarePlanTier(tier: CarePlanTier, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  toggleModule(modKind: EnrichmentModule, enable: boolean, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  openModule(modKind: EnrichmentModule, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  closeModule(by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  applyApprovedTileChange(nextCount: number, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  attachCallOverlayWidget(modKind: EnrichmentModule, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  blockUnapprovedInjection(modKind: EnrichmentModule, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  attemptCallOverlay(modKind: EnrichmentModule, by: Sender<EnrichmentActor>): EnrichmentStep!WellnessRhythmRejected
+  receiveWithReceipts(raw: unknown, by: Sender<EnrichmentActor>): WellnessStepWithReceipts!(WellnessRhythmRejected | WellnessRhythmNotAnEvent)
+}
+
+export const wellnessRhythmFromMachine = Layer.effect(WellnessRhythmService, effect {
+  const wellness = try Machine
+  const overlayLock = try Semaphore.make(1)
+  effect function sendTracked(event: Event, by: Sender<EnrichmentActor>) {
+    const proven = try wellness.send<Event>(event, by)
+    const receipts: readonly WellnessReceipt[] = event.type === "offerProactiveCheckIn"
+      ? [try recordWellnessReceipt("wellness-checkin-offer", proven)]
+      : event.type === "openModule"
+        ? [try recordWellnessReceipt("wellness-module-open", proven)]
+        : event.type === "blockUnapprovedInjection"
+          ? [try recordWellnessReceipt("wellness-layout-block", proven)]
+          : []
+    return { state: proven.state, out: proven.out, receipts }
+  }
+  return {
+    effect state() {
+      return try wellness.get()
+    },
+    effect setQuietHours(active: boolean, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "setQuietHours", active }, by))
+    },
+    effect setProactiveOptOut(optedOut: boolean, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "setProactiveOptOut", optedOut }, by))
+    },
+    effect offerCheckIn(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(effect {
+        const { state, out } = try sendTracked({ type: "offerProactiveCheckIn" }, by)
+        return { state, out }
+      })
+    },
+    effect snoozeCheckIn(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "snoozeCheckIn" }, by))
+    },
+    effect completeCheckIn(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "completeCheckIn" }, by))
+    },
+    effect resetDailyCheckIns(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "resetDailyCheckIns" }, by))
+    },
+    effect setCarePlanTier(tier: CarePlanTier, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "setCarePlanTier", nextTier: tier }, by))
+    },
+    effect toggleModule(modKind: EnrichmentModule, enable: boolean, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "toggleModule", modKind, enableMod: enable }, by))
+    },
+    effect openModule(modKind: EnrichmentModule, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(effect {
+        const { state, out } = try sendTracked({ type: "openModule", modKind }, by)
+        return { state, out }
+      })
+    },
+    effect closeModule(by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "closeModule" }, by))
+    },
+    effect applyApprovedTileChange(nextCount: number, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "applyApprovedHomeTileChange", nextTileCount: nextCount }, by))
+    },
+    effect attachCallOverlayWidget(modKind: EnrichmentModule, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(wellness.send<Event>({ type: "attachCallOverlayWidget", modKind }, by))
+    },
+    effect blockUnapprovedInjection(modKind: EnrichmentModule, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(effect {
+        const { state, out } = try sendTracked({ type: "blockUnapprovedInjection", modKind }, by)
+        return { state, out }
+      })
+    },
+    effect attemptCallOverlay(modKind: EnrichmentModule, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(effect {
+        const current = try wellness.get()
+        const eventType = !canAttachCallOverlayWidget(current, modKind, by) && canBlockUnapprovedInjection(current, modKind, by)
+          ? "blockUnapprovedInjection" as const
+          : "attachCallOverlayWidget" as const
+        const { state, out } = try sendTracked({ type: eventType, modKind }, by)
+        return { state, out }
+      })
+    },
+    effect receiveWithReceipts(raw: unknown, by: Sender<EnrichmentActor>) {
+      return try overlayLock.withPermits(1)(effect {
+        const event = try decodeEvent(raw)
+        return try sendTracked(event, by)
+      })
+    },
+  }
+})
+
+export const wellnessRhythmLive = (start: WellnessEnrichment = wellnessRhythmInitial) =>
+  Layer.provide(wellnessRhythmFromMachine, machine(start))
+
+export effect function readWellnessService() {
+  return try (try WellnessRhythmService).state()
+}
+
+export effect function receiveWellnessService(raw: unknown, actor: EnrichmentActor) {
+  return try (try WellnessRhythmService).receiveWithReceipts(raw, sentBy(actor))
+}

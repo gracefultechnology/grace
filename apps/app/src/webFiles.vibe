@@ -7,13 +7,15 @@ import { webView } from "./surfacePlugin.ts"
 error BrowserFilesUnavailable
 const attachmentSource = HeldFile
 schema MailFile {
-  id: Schema.NonEmptyString; name: Schema.NonEmptyString; kind: "photo" | "pdf"; savedAt: Schema.Int; pages: Schema.Int; source: attachmentSource; version: Schema.NonEmptyString
+  id: Schema.NonEmptyString; name: Schema.NonEmptyString; kind: "photo" | "pdf" | "scan" | "video"; savedAt: Schema.Int; pages: Schema.Int; source: attachmentSource; version: Schema.NonEmptyString
   from?: Schema.NonEmptyString; subject?: Schema.NonEmptyString
 }
 schema StoredFile { entry: MailFile; data: string }
 type Access = { owner: string; session: string }
 const storedFiles = Schema.decodeUnknownSync(Schema.Array(StoredFile))
 const storedFile = Schema.decodeUnknownSync(StoredFile)
+const pluginKind = (file: HeldFile): "photo" | "pdf" | "scan" | "video" =>
+  file.kind === "Pdf" ? "pdf" : file.kind === "Scan" ? "scan" : file.kind === "Video" ? "video" : "photo"
 const sourceIdentity = (file: HeldFile) => JSON.stringify([file.origin, file.account, file.container, file.sourceRef])
 
 function contentType(name: string) {
@@ -111,15 +113,20 @@ export function browserFiles(): FilesPort {
     const known = new Map(rows.map((row) => [sourceIdentity(row.entry.source), row]))
     const entries: MailFile[] = []
     for (const { file, data, version, from, subject } of attachments) {
+      const kind = pluginKind(file)
+      if (kind === undefined) return undefined
       const key = sourceIdentity(file)
       const prior = known.get(key)
       if (prior) {
-        if (prior.entry.source.contentRef !== file.contentRef || prior.data !== data || prior.entry.kind !== (file.kind === "Pdf" ? "pdf" : "photo")) return undefined
+        if (prior.entry.source.contentRef !== file.contentRef || prior.data !== data || prior.entry.kind !== kind) return undefined
         entries.push(prior.entry)
         continue
       }
       if (!version || !data || data.length > 6_990_508 || known.size >= 250) return undefined
-      const entry: MailFile = { id: webView.window.crypto.randomUUID(), name: file.name, kind: file.kind === "Pdf" ? "pdf" : "photo",
+      const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(file.id) && !rows.some((r) => r.entry.id === file.id)
+        ? file.id
+        : webView.window.crypto.randomUUID()
+      const entry: MailFile = { id, name: file.name, kind,
         savedAt: Date.now(), pages: file.pages, source: file, version, ...from ? { from } : {}, ...subject ? { subject } : {} }
       const row = { entry, data }
       store.add(row)
@@ -143,14 +150,14 @@ export function browserFiles(): FilesPort {
     close: ({ lease }) => runPromise(sync(() => { leases.delete(lease) })),
     list: ({ lease }) => runPromise(read(lease, "readonly", (rows) => ({ entries: rows.map((row) => row.entry).sort((a, b) => b.savedAt - a.savedAt) }))),
     preview: ({ lease, id, page }) => runPromise(readOne(lease, "readonly", id, (row) => {
-      if (!row || (row.entry.kind === "pdf" ? page < 1 || page > row.entry.pages : page !== 0)) return undefined
+      if (!row || (row.entry.kind === "pdf" || row.entry.kind === "scan" ? page < 1 || page > row.entry.pages : page !== 0)) return undefined
       return { id, page, image: "data:" + contentType(row.entry.name) + ";base64," + row.data }
     })),
     content: ({ lease, id }) => runPromise(readOne(lease, "readonly", id, (row) => {
       return row && { id, mimeType: contentType(row.entry.name), data: row.data }
     })),
     remove: ({ lease, id }) => runPromise(readOne(lease, "readwrite", id, (row, store) => {
-      if (!row || row.entry.kind !== "photo") return undefined
+      if (!row || row.entry.kind === "video") return undefined
       store.delete(id)
       return true
     }) |> Effect.asVoid(%)),

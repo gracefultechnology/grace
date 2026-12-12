@@ -1,0 +1,906 @@
+// spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
+import { NodeFileSystem } from "@effect/platform-node"
+import { Store, storeLayer } from "@elizaos/cloud-worker"
+import { OutboundVoiceProvider } from "@repo/concierge"
+import { jsonResponse } from "../../src/enclaveRequest.ts"
+import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
+import { enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
+import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
+import { createStoreEnclaveDbClient } from "../../src/server.vibe"
+import { startElizaCloud, type CloudAccount } from "./elizaCloud.vibe"
+
+module node {
+  import { createHash, createHmac } from "node:crypto"
+  import { createServer } from "node:http"
+
+  export type LoopbackProviderServer = {
+    readonly origin: string
+    readonly close: () => Promise<void>
+  }
+
+  /** @throws {never} */
+  export function startLoopbackProviderServer(onRequest: () => void): Promise<LoopbackProviderServer> {
+    return new Promise((resolve, reject) => {
+      const server = createServer((req, res) => {
+        onRequest()
+        const url = req.url ?? "/"
+        const reply = (payload: Record<string, unknown>) => {
+          const body = JSON.stringify(payload)
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(body)
+        }
+        if (url.includes("/REST/rxcui/")) {
+          reply({ properties: { rxcui: "314076", name: "lisinopril 10 MG" } })
+          return
+        }
+        if (url.includes("/drug/label.json")) {
+          reply({ results: [{ openfda: { generic_name: ["LISINOPRIL"] } }] })
+          return
+        }
+        if (url.includes("/v2/calls")) {
+          reply({ data: { call_control_id: "cc-p7-1" } })
+          return
+        }
+        if (url.includes("/v1/places:searchText")) {
+          reply({ places: [{ id: "plumber-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] })
+          return
+        }
+        reply({ ok: true })
+      })
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address()
+        if (addr === null || typeof addr === "string") {
+          reject(new Error("failed to bind loopback provider server"))
+          return
+        }
+        resolve({
+          origin: `http://127.0.0.1:${String(addr.port)}`,
+          close: () =>
+            new Promise((done) => {
+              server.close(() => done())
+            }),
+        })
+      })
+    })
+  }
+
+  /** @throws {never} */
+  export function signSystemActor(secret: string, actor: string, ts: string): string {
+    return createHmac("sha256", secret).update(`${actor}:${ts}`).digest("hex")
+  }
+
+  /** @throws {never} */
+  export function makeRequest(url: string, init: RequestInit): Request {
+    return new Request(url, init)
+  }
+
+  /** @throws {never} */
+  export function makeTextResponse(status: number, body: string, headers?: Record<string, string>): Response {
+    return new Response(body, { status, ...(headers === undefined ? {} : { headers }) })
+  }
+
+  /** @throws {never} */
+  export function parseJsonObject(text: string): Record<string, unknown> {
+    if (text.length === 0) return {}
+    try {
+      return JSON.parse(text) as Record<string, unknown>
+    } catch {
+      return {}
+    }
+  }
+
+  /** @throws {never} */
+  export function signLiveKitWebhookToken(apiKey: string, secret: string, rawBody: string): string {
+    const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url")
+    const nowSec = Math.floor(Date.now() / 1000)
+    const sha256 = createHash("sha256").update(rawBody, "utf8").digest("base64")
+    const payload = Buffer.from(JSON.stringify({ iss: apiKey, nbf: nowSec - 5, exp: nowSec + 120, sha256 }), "utf8").toString("base64url")
+    const sig = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url")
+    return `${header}.${payload}.${sig}`
+  }
+
+  /** @throws {never} */
+  export function decodeJwtPayload(token: string): Record<string, unknown> {
+    const parts = token.split(".")
+    if (parts.length !== 3) return {}
+    try {
+      return JSON.parse(Buffer.from(parts[1] ?? "", "base64url").toString("utf8")) as Record<string, unknown>
+    } catch {
+      return {}
+    }
+  }
+}
+
+import { decodeJwtPayload, makeRequest, makeTextResponse, parseJsonObject, signLiveKitWebhookToken, signSystemActor, startLoopbackProviderServer } from node
+
+const enclaveOrigin = "https://api.graceforseniors.com"
+const webOrigin = "https://app.graceforseniors.com"
+const companionOrigin = "https://companion.graceforseniors.com"
+const systemSecret = "pass7-system-actor-secret-32bytes"
+
+const sessionTokens: Readonly<Record<string, string>> = {
+  acc_p7_primary: "eliza_session_" + "p".repeat(43),
+  acc_p7_senior: "eliza_session_" + "s".repeat(43),
+  acc_p7_concierge: "eliza_session_" + "c".repeat(43),
+  acc_p7_helper: "eliza_session_" + "h".repeat(43),
+  acc_p7_family: "eliza_session_" + "f".repeat(43),
+  acc_p7_editor: "eliza_session_" + "e".repeat(43),
+}
+
+const cloudAccounts: readonly CloudAccount[] = Object.entries(sessionTokens).map(([account, token]) => ({
+  account,
+  organization: "hh_pass7",
+  token,
+  status: "active",
+}))
+
+let cloud: Awaited<ReturnType<typeof startElizaCloud>> | undefined
+
+beforeAll(async () => {
+  cloud = await startElizaCloud(cloudAccounts)
+}, 180_000)
+
+afterAll(async () => {
+  await cloud?.close()
+})
+
+function baseEnv(extra?: Partial<EnclaveEnv>): EnclaveEnv {
+  return {
+    ENCLAVE_ZONE_MODE: "two-zone-hipaa",
+    WEB_ORIGIN: webOrigin,
+    APP_ORIGIN: "https://tablet.graceforseniors.com",
+    COMPANION_ORIGIN: companionOrigin,
+    PUBLIC_API_ORIGIN: cloud?.url ?? "http://127.0.0.1:1",
+    ZONE1_BAA_EXECUTED: "true",
+    TELNYX_BAA_EXECUTED: "true",
+    ENCLAVE_SYSTEM_SECRET: systemSecret,
+    ...(extra ?? {}),
+  }
+}
+
+effect function expectDeep(actual: unknown, expected: unknown, label?: string) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected, label))
+}
+
+function createTrackedTxDb(baseDb: EnclaveDbClient) {
+  let txDepth = 0
+  const observedDepths: number[] = []
+  const trackedDb: EnclaveDbClient = {
+    query: (text, values) => baseDb.query(text, values),
+    withTransaction: async (fn) => {
+      txDepth += 1
+      try {
+        return await baseDb.withTransaction(fn)
+      } finally {
+        txDepth -= 1
+      }
+    },
+  }
+  return {
+    trackedDb,
+    observedDepths,
+    recordDepth: () => {
+      observedDepths.push(txDepth)
+    },
+  }
+}
+
+effect function setupTrackedPass7() {
+  try seedPass7Household()
+  const store = try Store
+  return createTrackedTxDb(createStoreEnclaveDbClient(store))
+}
+
+effect function seedPass7Household() {
+  try applyGraceMigrations(1795650000000, graceMigrationsDirectory())
+  const store = try Store
+  try store.transaction(effect (tx) => {
+    try tx.query("INSERT INTO grace_households (household_id, account_key) VALUES ('hh_pass7', 'acc_p7_primary')")
+    try tx.query("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ('hh_pass7', 'alias/grace-hdek-hh_pass7')")
+    try tx.query(
+      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, can_view_screen, can_control_screen, has_companion) VALUES " +
+        "('hh_pass7', 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_p7_senior', 'Margaret', FALSE, FALSE, TRUE)," +
+        "('hh_pass7', 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', 'acc_p7_primary', 'Susan', TRUE, TRUE, TRUE)," +
+        "('hh_pass7', 'concierge', 'ConciergeAgent', 'ActiveMember', 'seed', 'acc_p7_concierge', 'Desk', FALSE, FALSE, FALSE)," +
+        "('hh_pass7', 'helper', 'CareHelper', 'ActiveMember', 'seed', 'acc_p7_helper', 'Pat', FALSE, FALSE, FALSE)," +
+        "('hh_pass7', 'family', 'FamilyMember', 'ActiveMember', 'seed', 'acc_p7_family', 'Dan', FALSE, FALSE, FALSE)," +
+        "('hh_pass7', 'editor', 'CaregiverEditor', 'ActiveMember', 'seed', 'acc_p7_editor', 'Ed', TRUE, FALSE, TRUE)",
+    )
+  })
+}
+
+effect function invokeRoute(options: {
+  readonly method: "GET" | "POST" | "DELETE" | "OPTIONS"
+  readonly path: string
+  readonly body?: unknown
+  readonly account?: string
+  readonly unauthenticated?: boolean
+  readonly origin?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly env?: EnclaveEnv
+  readonly deps?: EnclaveDependencies
+  readonly dbOverride?: EnclaveDbClient
+}) {
+  const store = try Store
+  const db = options.dbOverride ?? createStoreEnclaveDbClient(store)
+  const token = options.unauthenticated ? undefined : sessionTokens[options.account ?? "acc_p7_primary"]
+  const headers: Record<string, string> = {
+    ...(options.origin === undefined ? { origin: webOrigin } : { origin: options.origin }),
+    ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+    ...(options.headers ?? {}),
+  }
+  const request = makeRequest(`${enclaveOrigin}${options.path}`, {
+    method: options.method,
+    headers,
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+  })
+  provide enclaveHttpLayer {
+    const handler = try enclaveFetchHandler({
+      env: options.env ?? baseEnv(),
+      db,
+      ...(options.deps === undefined ? {} : { deps: options.deps }),
+    })
+    const response = try promise(() => handler(request))
+    const text = try promise(() => response.text())
+    const parsed = parseJsonObject(text)
+    return { status: response.status, headers: response.headers, body: parsed }
+  }
+}
+
+describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Push, Zone-2 HTTP, Invite Lookup, Concierge Lifecycle, Platform Services (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic")`, () => {
+  it.effect("enforces strict CORS allowlist (Capacitor, localhost, configured companion/app origins) and blocks foreign origins", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      try seedPass7Household()
+      const allowedOrigins = [
+        "capacitor://localhost",
+        "https://localhost",
+        "http://localhost:5173",
+        "http://127.0.0.1:4173",
+        companionOrigin,
+        "https://tablet.graceforseniors.com",
+      ]
+      for (const origin of allowedOrigins) {
+        const preflight = try invokeRoute({ method: "OPTIONS", path: "/api/product/enclave/health", origin, unauthenticated: true })
+        try expectDeep(preflight.status, 204)
+        try expectDeep(preflight.headers.get("access-control-allow-origin"), origin)
+        try expectDeep(preflight.headers.get("access-control-allow-credentials"), "true")
+      }
+      const foreign = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", origin: "https://evil.attacker.example" })
+      try expectDeep(foreign.status, 403)
+      try expectDeep(foreign.body.error, "forbidden_origin")
+      try expectDeep(foreign.headers.get("access-control-allow-origin"), null)
+    }
+  })
+
+  it.effect("blocks ALL role/actor privilege escalations with 403 forbidden_actor and allows HMAC-verified system actors", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      try seedPass7Household()
+
+      const forbiddenCases: ReadonlyArray<readonly [string, unknown, string]> = [
+        ["/api/product/enclave/concierge/human-desk", { action: "verifyAgentPosture", agentId: "a1", fido2Ok: true, vdiOk: true }, "acc_p7_concierge"],
+        ["/api/product/enclave/concierge/human-desk", { action: "verifyAgentPosture", agentId: "a1", fido2Ok: true, vdiOk: true }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/human-desk", { action: "grantJitTaskContext" }, "acc_p7_concierge"],
+        ["/api/product/enclave/concierge/human-desk", { action: "reassignTicket", newAgentId: "a2" }, "acc_p7_concierge"],
+        ["/api/product/enclave/concierge/human-desk", { action: "revokePosture" }, "acc_p7_primary"],
+        ["/api/product/enclave/concierge/medications", { action: "reportPharmacyResponse", medId: "m1", observedCopay: 500, confirmationRef: "rx1" }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/medications", { action: "reportPharmacyResponse", medId: "m1", observedCopay: 500, confirmationRef: "rx1" }, "acc_p7_concierge"],
+        ["/api/product/enclave/concierge/medications", { action: "resolveEscalatedRefill", medId: "m1", confirmationRef: "rx2" }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/medications", { action: "resolveEscalatedRefill", medId: "m1", confirmationRef: "rx2" }, "acc_p7_primary"],
+        ["/api/product/enclave/concierge/bill-pay", { action: "confirmBillPayment", confirmationRef: "pay1" }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/bill-pay", { action: "confirmBillPayment", confirmationRef: "pay1" }, "acc_p7_concierge"],
+        ["/api/product/enclave/concierge/rides", { action: "assignDriver", id: "r1", firstName: "Sam", carModel: "Camry", plate: "ABC", etaMin: 5 }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/rides", { action: "reportRideEvent", id: "r1", vendorEvent: "PickedUp" }, "acc_p7_primary"],
+        ["/api/product/enclave/concierge/rides", { action: "requoteRide", id: "r1", whenMin: 120 }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/grocery", { action: "confirmGroceryOrder", id: "g1", receiptRef: "rc1", windowEnd: 900 }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/grocery", { action: "observeDelivered", id: "g1", missingItems: 0 }, "acc_p7_helper"],
+        ["/api/product/enclave/concierge/home-services", { action: "observeHomeProblem", kind: "GasSmell", open: true }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/home-services", { action: "checkTrustedPros", jobId: "j1" }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/home-services", { action: "recordVendorQuote", jobId: "j1", proId: "p1", priceKind: "FixedPrice", priceCents: 12000, priceHiCents: 12000, slot: 1 }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/tasks", { action: "observeProviderOutcome", taskId: "t1", confirmed: true, confirmationRef: "ok" }, "acc_p7_concierge"],
+        ["/api/product/enclave/calling", { action: "syncCircle" }, "acc_p7_senior"],
+        ["/api/product/enclave/calling", { action: "sfuJoined", who: "primary" }, "acc_p7_family"],
+        ["/api/product/enclave/calling", { action: "tickRing", elapsedSec: 30 }, "acc_p7_helper"],
+        ["/api/product/enclave/calling", { action: "confirmMissedPush" }, "acc_p7_primary"],
+        ["/api/product/enclave/companion/pairing", { data: { code: "forged" } }, "acc_p7_helper"],
+        ["/api/product/enclave/companion/notifications", { data: { muted: true } }, "acc_p7_helper"],
+        ["/api/product/enclave/companion/services", { data: { disabled: true } }, "acc_p7_family"],
+        ["/api/product/enclave/companion/pairing", { data: { code: "forged" } }, "acc_p7_editor"],
+        ["/api/product/enclave/wellness", { action: "offerCheckIn" }, "acc_p7_senior"],
+        ["/api/product/enclave/device/hardening", { action: "issueAttestedLease", att: "AospKeyAttestAvbVerified", avbOk: true }, "acc_p7_senior"],
+        ["/api/product/enclave/compliance/b2b-questionnaire", { action: "setChannel", channel: "B2bClinicianProgram" }, "acc_p7_primary"],
+      ]
+
+      const callingEnabledEnv = baseEnv({ GRACE_ENABLE_VIDEO_CALLING: "true" })
+      for (const [path, body, account] of forbiddenCases) {
+        const res = try invokeRoute({ method: "POST", path, body, account, env: callingEnabledEnv })
+        try expectDeep([path, account, res.status, res.body.error], [path, account, 403, "forbidden_actor"])
+      }
+
+      const actor = "IdentityProvider"
+      const ts = "1765000000"
+      const sig = signSystemActor(systemSecret, actor, ts)
+      const verifiedHmac = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/human-desk",
+        body: { action: "verifyAgentPosture", agentId: "agent-hmac-1", fido2Ok: true, vdiOk: true },
+        account: "acc_p7_concierge",
+        headers: {
+          "x-grace-system-actor": actor,
+          "x-grace-system-timestamp": ts,
+          "x-grace-system-signature": `sha256=${sig}`,
+        },
+      })
+      try expectDeep(verifiedHmac.status, 200)
+
+      const store = try Store
+      const badRoleInsert = try exit(
+        store.transaction(effect (tx) =>
+          try tx.query(
+            "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by) VALUES ('hh_pass7', 'legacy_em', 'EmergencyResponder', 'ActiveMember', 'seed')",
+          ),
+        ),
+      )
+      try expectDeep(Exit.isFailure(badRoleInsert), true)
+    }
+  })
+
+  it.effect("issues real LiveKit room & HS256 JWT tokens, dispatches APNs/FCM push & Zone-2 HTTP, enforces companion 409 conflict & unauthenticated invite lookup", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      try seedPass7Household()
+
+      const issuedInvite = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/circle",
+        body: { action: "invite", memberId: "new_daughter", name: "Claire", role: "FamilyMember" },
+      })
+      try expectDeep(issuedInvite.status, 201)
+      const inviteCode = String(issuedInvite.body.inviteToken ?? "")
+
+      const validLookup = try invokeRoute({
+        method: "GET",
+        path: `/api/product/enclave/companion/pairing/invite?code=${encodeURIComponent(inviteCode)}`,
+        unauthenticated: true,
+      })
+      try expectDeep(validLookup.status, 200)
+      try expectDeep(validLookup.body.valid, true)
+      try expectDeep(validLookup.body.seniorDisplayName, "Margaret")
+      try expectDeep(validLookup.body.memberId, "new_daughter")
+      try expectDeep("householdId" in validLookup.body, false)
+
+      const invalidLookup = try invokeRoute({
+        method: "GET",
+        path: "/api/product/enclave/companion/pairing/invite?code=grc_inv_nonexistent",
+        unauthenticated: true,
+      })
+      try expectDeep(invalidLookup.status, 404)
+      try expectDeep(invalidLookup.body.valid, false)
+
+      const firstWrite = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/companion/calendar",
+        body: { data: { events: ["Tea at 3pm"] }, expectedRevision: 0 },
+      })
+      try expectDeep(firstWrite.status, 200)
+      try expectDeep(firstWrite.body.revision, 1)
+
+      const staleConflict = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/companion/calendar",
+        body: { data: { events: ["Stale"] }, expectedRevision: 0 },
+      })
+      try expectDeep(staleConflict.status, 409)
+      try expectDeep(staleConflict.body.error, "companion_sync_conflict")
+      try expectDeep(staleConflict.body.currentRevision, 1)
+
+      const regApns = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/companion/push-token",
+        body: { deviceId: "iphone-susan", platform: "apns_voip", token: "apns-voip-tok-1" },
+        account: "acc_p7_primary",
+      })
+      try expectDeep(regApns.status, 200)
+      const regFcm = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/companion/push-token",
+        body: { deviceId: "android-ed", platform: "fcm", token: "fcm-tok-2" },
+        account: "acc_p7_editor",
+      })
+      try expectDeep(regFcm.status, 200)
+
+      const capturedOutbound: Array<{ readonly url: string; readonly auth: string; readonly body: string }> = []
+      const mockExternalFetch: typeof fetch = async (input, init) => {
+        const url = input instanceof URL ? input.toString() : String(input)
+        const headers = Headers.fromInput(init?.headers)
+        const body = typeof init?.body === "string" ? init.body : ""
+        capturedOutbound.push({ url, auth: headers.authorization ?? "", body })
+        if (url.includes("/twirp/livekit.RoomService/CreateRoom")) {
+          return jsonResponse(200, { sid: "RM_p7", name: "grace-call-hh_pass7" })
+        }
+        if (url.includes("/3/device/")) {
+          return makeTextResponse(200, "", { "apns-id": "apns-msg-1" })
+        }
+        if (url.includes("/messages:send")) {
+          return jsonResponse(200, { name: "projects/grace-companion/messages/1" })
+        }
+        if (url.includes("/fail-upstream")) {
+          return jsonResponse(500, { error: "upstream_down" })
+        }
+        return jsonResponse(200, { ok: true })
+      }
+
+      const defaultHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior" })
+      try expectDeep(defaultHealth.status, 200)
+      try expectDeep(defaultHealth.body.features, { videoCallingEnabled: false })
+      const defaultCallingGet = try invokeRoute({ method: "GET", path: "/api/product/enclave/calling", account: "acc_p7_senior" })
+      try expectDeep([defaultCallingGet.status, defaultCallingGet.body.error], [403, "feature_disabled"])
+      const defaultCallingPost = try invokeRoute({ method: "POST", path: "/api/product/enclave/calling", body: { action: "joinCall" }, account: "acc_p7_senior" })
+      try expectDeep([defaultCallingPost.status, defaultCallingPost.body.error], [403, "feature_disabled"])
+      const defaultWebhook = try invokeRoute({ method: "POST", path: "/api/product/enclave/webhooks/livekit", body: { event: "room_finished" }, unauthenticated: true })
+      try expectDeep([defaultWebhook.status, defaultWebhook.body.error], [403, "feature_disabled"])
+      const defaultControlBlocked = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenControl", memberId: "editor", allowed: true }, account: "acc_p7_senior" })
+      try expectDeep([defaultControlBlocked.status, defaultControlBlocked.body.error], [403, "care_circle_rejected"])
+      const defaultViewAllowed = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenView", memberId: "helper", allowed: true }, account: "acc_p7_senior" })
+      try expectDeep(defaultViewAllowed.status, 200)
+
+      const fullEnv = baseEnv({
+        GRACE_ENABLE_VIDEO_CALLING: "true",
+        LIVEKIT_BAA_URL: "https://livekit.example.test",
+        LIVEKIT_API_KEY: "LK_TEST_KEY",
+        LIVEKIT_API_SECRET: "livekit-super-secret-signing-key",
+        APNS_ORIGIN: "https://apns.example.test",
+        APNS_AUTH_TOKEN: "apns-jwt-secret",
+        FCM_ORIGIN: "https://fcm.example.test",
+        FCM_PROJECT_ID: "grace-companion",
+        FCM_AUTH_TOKEN: "fcm-oauth-secret",
+        STRIPE_API_URL: "https://stripe.example.test",
+        STRIPE_API_KEY: "sk_test_zone2",
+      })
+      const enabledHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior", env: fullEnv })
+      try expectDeep(enabledHealth.body.features, { videoCallingEnabled: true })
+
+      const syncCall = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/calling",
+        body: { action: "syncCircle" },
+        headers: { "x-grace-system-secret": systemSecret },
+        env: fullEnv,
+        deps: { externalFetch: mockExternalFetch },
+      })
+      try expectDeep([syncCall.status, syncCall.body.error], [200, undefined], "syncCircle")
+
+      const syncSetUp = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/calling",
+        body: { event: { type: "syncSetUp", ready: true, staffed: true } },
+        headers: { "x-grace-system-secret": systemSecret },
+        env: fullEnv,
+        deps: { externalFetch: mockExternalFetch },
+      })
+      try expectDeep([syncSetUp.status, syncSetUp.body.error], [200, undefined], "syncSetUp")
+
+      const placeCall = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/calling",
+        body: { event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } },
+        account: "acc_p7_senior",
+        env: fullEnv,
+        deps: { externalFetch: mockExternalFetch },
+      })
+      try expectDeep([placeCall.status, placeCall.body.error], [200, undefined], "placeCall")
+      const livekit = placeCall.body.livekit as { readonly url: string; readonly roomName: string; readonly token: string; readonly identity: string; readonly transport: string }
+      try expectDeep(livekit.url, "https://livekit.example.test")
+      try expectDeep(livekit.roomName, "grace-call-hh_pass7")
+      try expectDeep(livekit.identity, "senior")
+      try expectDeep(livekit.transport, "livekit")
+      const jwtParts = livekit.token.split(".")
+      try expectDeep(jwtParts.length, 3)
+      const jwtPayload = decodeJwtPayload(livekit.token)
+      try expectDeep(jwtPayload.iss, "LK_TEST_KEY")
+      try expectDeep(jwtPayload.sub, "senior")
+      try expectDeep((jwtPayload.video as Record<string, unknown>).roomJoin, true)
+
+      const primaryPoll = try invokeRoute({
+        method: "GET",
+        path: "/api/product/enclave/calling",
+        account: "acc_p7_primary",
+        env: fullEnv,
+        deps: { externalFetch: mockExternalFetch },
+      })
+      try expectDeep(primaryPoll.status, 200)
+      const primaryLk = primaryPoll.body.livekit as { readonly identity: string; readonly transport: string; readonly token: string }
+      try expectDeep([primaryLk.identity, primaryLk.transport, decodeJwtPayload(primaryLk.token).sub], ["primary", "livekit", "primary"])
+      try expectDeep(capturedOutbound.some((r) => r.url === "https://livekit.example.test/twirp/livekit.RoomService/CreateRoom"), true)
+      try expectDeep(capturedOutbound.some((r) => r.url === "https://apns.example.test/3/device/apns-voip-tok-1"), true)
+      try expectDeep(capturedOutbound.some((r) => r.url === "https://fcm.example.test/v1/projects/grace-companion/messages:send"), true)
+
+      const zone2Apns = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/zone2/dispatch",
+        body: { vendor: "ApnsFcmVendor", payload: { eventId: "evt-push-1", category: "reminder_due" } },
+        env: fullEnv,
+        deps: { externalFetch: mockExternalFetch },
+      })
+      try expectDeep(zone2Apns.status, 200)
+      try expectDeep(zone2Apns.body.dispatched, true)
+
+      const zone2Fail = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/zone2/dispatch",
+        body: {
+          vendor: "StripeVendor",
+          payload: { householdId: "hh_opaque", planCode: "plus" },
+          targetPath: "/fail-upstream",
+        },
+        env: fullEnv,
+        deps: { externalFetch: mockExternalFetch },
+      })
+      try expectDeep(zone2Fail.status, 502)
+      try expectDeep(zone2Fail.body.dispatched, false)
+      try expectDeep(zone2Fail.body.error, "zone2_upstream_failed")
+      try expectDeep(zone2Fail.body.status, 500)
+    }
+  })
+
+  it.effect("completes concierge lifecycle, releases DB locks before vertical external HTTP, and wires reminders, wellness, device hardening, and B2B questionnaire routes", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
+      const providerServer = try Effect.promise(() => startLoopbackProviderServer(recordDepth))
+      try (effect {
+        const voiceEnv = baseEnv({
+          TELNYX_BAA_API_URL: providerServer.origin,
+          TELNYX_BAA_API_KEY: "telnyx-key-1",
+          TELNYX_CONNECTION_ID: "conn-p7",
+          LIVEKIT_BAA_URL: "https://livekit.example.test",
+          RXNAV_BASE_URL: providerServer.origin,
+          OPENFDA_BASE_URL: providerServer.origin,
+          GOOGLE_PLACES_API_URL: providerServer.origin,
+          GOOGLE_PLACES_API_KEY: "places-key-1",
+        })
+
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "intake", taskId: "t-p7", vaultSlice: "RideSlice", budgetCapCents: 3000 }, account: "acc_p7_senior" })).status, 201, "task.intake")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "beginAiExecution", taskId: "t-p7" }, account: "acc_p7_concierge" })).status, 200, "task.beginAi")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "presentQuote", taskId: "t-p7", amountCents: 2000, evidenceRef: "ev-1" }, account: "acc_p7_concierge" })).status, 200, "task.presentQuote")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "approveQuote", taskId: "t-p7", rev: 1 }, account: "acc_p7_senior" })).status, 200, "task.approveQuote")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/tasks", body: { action: "submitApprovedTask", taskId: "t-p7", rev: 1 }, account: "acc_p7_senior" })).status, 200, "task.submitApproved")
+        const observedTask = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/tasks",
+          body: { action: "observeProviderOutcome", taskId: "t-p7", confirmed: true, confirmationRef: "conf-p7-1" },
+          account: "acc_p7_concierge",
+          headers: { "x-grace-system-secret": systemSecret },
+        })
+        try expectDeep([observedTask.status, observedTask.body.error], [200, undefined], "task.observeProviderOutcome")
+        try expectDeep((observedTask.body.state as Record<string, unknown>).phase, "ObservedComplete", "task.phase")
+
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/medications", body: { action: "addMedicine", medId: "m-p7", name: "Lisinopril", rxCui: "314076", daysSupply: 5, refillsLeft: 2, controlled: false, expectedCopay: 1000 }, account: "acc_p7_senior" })).status, 200, "med.addMedicine")
+        const lookedMed = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/medications",
+          body: { action: "lookupDrugInfo", queryRxCui: "314076" },
+          account: "acc_p7_concierge",
+          env: voiceEnv,
+          dbOverride: trackedDb,
+        })
+        try expectDeep([lookedMed.status, lookedMed.body.error], [200, undefined], "med.lookupDrugInfo")
+        const ivrRefill = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/medications",
+          body: { action: "requestPharmacyRefill", medId: "m-p7", fulfilment: "Pickup", ivrCall: { poolDid: "+15550001111", pharmacyRef: "+15550002222" } },
+          account: "acc_p7_senior",
+          env: voiceEnv,
+          dbOverride: trackedDb,
+        })
+        try expectDeep([ivrRefill.status, ivrRefill.body.error], [200, undefined], "ivrRefill")
+
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" } })).status, 200, "setUpServices")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink" }, account: "acc_p7_senior" })).status, 200, "askForHelp")
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "checkTrustedPros", jobId: "j-p7" }, account: "acc_p7_concierge" })).status, 200, "checkTrustedPros")
+        const placesRes = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "searchGooglePlaces", jobId: "j-p7", categoryQuery: "plumber" }, account: "acc_p7_concierge", env: voiceEnv, dbOverride: trackedDb })
+        try expectDeep([placesRes.status, placesRes.body.error], [200, undefined], "searchGooglePlaces")
+        const quoteCall = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/home-services",
+          body: { action: "placeVendorQuoteCall", jobId: "j-p7", proId: "p-1", source: "PlacesSearch", poolDid: "+15550001111", destinationRef: "+15550003333" },
+          account: "acc_p7_concierge",
+          env: voiceEnv,
+          dbOverride: trackedDb,
+        })
+        try expectDeep([quoteCall.status, quoteCall.body.error], [200, undefined], "quoteCall")
+        try expectDeep(observedDepths.length > 0 && observedDepths.every((d) => d === 0), true)
+
+      const remUpsert = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/reminders",
+        body: { action: "upsert", reminder: { id: "rem-1", title: "Take morning walk", timeIso: "2026-12-06T09:00:00Z", recurrence: "OnDays", days: ["1", "3", "5"], tellFamily: false } },
+        account: "acc_p7_senior",
+      })
+      try expectDeep(remUpsert.status, 200)
+      try expectDeep(remUpsert.body.revision, 1)
+      const helperSkip = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/reminders",
+        body: { action: "skip", id: "rem-1" },
+        account: "acc_p7_helper",
+      })
+      try expectDeep(helperSkip.status, 200)
+      const familyRemDenied = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/reminders",
+        body: { action: "complete", id: "rem-1" },
+        account: "acc_p7_family",
+      })
+      try expectDeep([familyRemDenied.status, familyRemDenied.body.error], [403, "forbidden_actor"])
+      const remGet = try invokeRoute({ method: "GET", path: "/api/product/enclave/reminders", account: "acc_p7_senior" })
+      try expectDeep(remGet.status, 200)
+      const remList = remGet.body.reminders as ReadonlyArray<Record<string, unknown>>
+      try expectDeep([remList.length, remList[0]?.outcome, remList[0]?.recurrence], [1, "Skipped", "OnDays"])
+
+      const wellOffer = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/wellness",
+        body: { action: "offerCheckIn" },
+        headers: { "x-grace-system-secret": systemSecret },
+      })
+      try expectDeep([wellOffer.status, wellOffer.body.error], [200, undefined], "wellOffer")
+      const wellComplete = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/wellness",
+        body: { action: "completeCheckIn" },
+        account: "acc_p7_senior",
+      })
+      try expectDeep([wellComplete.status, wellComplete.body.error], [200, undefined], "wellComplete")
+      try expectDeep((wellComplete.body.state as Record<string, unknown>).checkInStatus, "CheckInCompleted")
+
+      const leaseIssued = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/device/hardening",
+        body: { action: "issueAttestedLease", att: "AospKeyAttestAvbVerified", avbOk: true },
+        headers: { "x-grace-system-secret": systemSecret },
+      })
+      try expectDeep([leaseIssued.status, leaseIssued.body.error], [200, undefined], "leaseIssued")
+      try expectDeep((leaseIssued.body.state as Record<string, unknown>).mtlsLeaseActive, true)
+      const deviceStateGet = try invokeRoute({
+        method: "GET",
+        path: "/api/product/enclave/device/hardening",
+        account: "acc_p7_senior",
+      })
+      try expectDeep(deviceStateGet.status, 200, "deviceStateGet")
+      try expectDeep((deviceStateGet.body.state as Record<string, unknown>).mtlsLeaseActive, true)
+      const vaultUnlocked = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/device/hardening",
+        body: { action: "unlockVault" },
+        account: "acc_p7_senior",
+      })
+      try expectDeep(vaultUnlocked.status, 200)
+      const autoLocked = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/device/hardening",
+        body: { action: "advanceIdle", deltaSec: 300 },
+        account: "acc_p7_senior",
+      })
+      try expectDeep(autoLocked.status, 200)
+      try expectDeep((autoLocked.body.state as Record<string, unknown>).vaultUnlocked, false)
+      try expectDeep((autoLocked.body.state as Record<string, unknown>).ambientPrivacyBlanked, true)
+
+      const b2bConsumerDenied = try invokeRoute({
+        method: "GET",
+        path: "/api/product/enclave/compliance/b2b-questionnaire?questionnaireId=phq2_raw_01",
+      })
+      try expectDeep(b2bConsumerDenied.status, 403)
+      const b2bEnrolled = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/compliance/b2b-questionnaire",
+        body: { action: "setChannel", channel: "B2bClinicianProgram" },
+        headers: { "x-grace-system-secret": systemSecret },
+      })
+      try expectDeep(b2bEnrolled.status, 200)
+      const b2bScoredDenied = try invokeRoute({
+        method: "GET",
+        path: "/api/product/enclave/compliance/b2b-questionnaire?questionnaireId=phq2_raw_01&requestedScored=true",
+      })
+      try expectDeep(b2bScoredDenied.status, 403)
+      const b2bExported = try invokeRoute({
+        method: "GET",
+        path: "/api/product/enclave/compliance/b2b-questionnaire?questionnaireId=phq2_raw_01&requestedScored=false",
+      })
+      try expectDeep(b2bExported.status, 200)
+      try expectDeep(b2bExported.body.scored, false)
+      try expectDeep(b2bExported.body.rawCaptureOnly, true)
+
+      const voiceHoldDeps: EnclaveDependencies = {
+        voiceProvider: Layer.succeed(OutboundVoiceProvider, {
+          dialFromSharedPool: ({ poolDid, attestation, brandedReason }) =>
+            Effect.succeed({ callRef: "voice-p7-1", poolDid, attestation, brandedReason }),
+          playDisclosure: (callRef, disclosureText) => Effect.succeed({ callRef, disclosed: true as const, disclosureText }),
+          setHoldMonitor: (callRef, holdMonitorActive) => Effect.succeed({ callRef, holdMonitorActive }),
+          bridgeConference: (callRef, participantRef) => Effect.succeed({ callRef, participantRef, bridged: true as const }),
+          leaveVoicemail: (callRef, message) => Effect.succeed({ callRef, message }),
+          hangup: (callRef) => Effect.succeed({ callRef, ended: true as const }),
+        }),
+      }
+      const voiceDial = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/voice",
+        body: {
+          action: "dial",
+          poolDid: "+15550001111",
+          destinationRef: "+15550004444",
+          brandedReason: "Clinic Appointment Confirmation",
+          deliverDisclosure: true,
+          consentChoice: "ConsentGranted",
+        },
+        account: "acc_p7_concierge",
+        env: voiceEnv,
+        deps: voiceHoldDeps,
+      })
+      try expectDeep([voiceDial.status, voiceDial.body.error], [200, undefined], "voiceDial")
+      const held = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "enterHoldMonitor" }, account: "acc_p7_concierge", env: voiceEnv, deps: voiceHoldDeps })
+      try expectDeep([held.status, held.body.error], [200, undefined], "voice.held")
+      try expectDeep((held.body.state as Record<string, unknown>).phase, "HoldMonitor")
+      const tickDenied = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "advanceHoldTick", minutes: 5 }, account: "acc_p7_concierge", env: voiceEnv, deps: voiceHoldDeps })
+      try expectDeep([tickDenied.status, tickDenied.body.error], [403, "forbidden_actor"], "voice.tickDenied")
+      const ticked = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "advanceHoldTick", minutes: 5 }, account: "acc_p7_concierge", headers: { "x-grace-system-secret": systemSecret }, env: voiceEnv, deps: voiceHoldDeps })
+      try expectDeep([ticked.status, ticked.body.error], [200, undefined], "voice.ticked")
+      try expectDeep((ticked.body.state as Record<string, unknown>).holdMinutes, 5)
+      const resumed = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "resumeFromHold" }, account: "acc_p7_concierge", env: voiceEnv, deps: voiceHoldDeps })
+      try expectDeep([resumed.status, resumed.body.error], [200, undefined], "voice.resumed")
+      try expectDeep((resumed.body.state as Record<string, unknown>).phase, "ActiveConversation")
+      const escalated = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "escalateCallToHuman" }, account: "acc_p7_concierge", env: voiceEnv, deps: voiceHoldDeps })
+      try expectDeep([escalated.status, escalated.body.error], [200, undefined], "voice.escalated")
+      try expectDeep((escalated.body.state as Record<string, unknown>).phase, "HumanTransferred")
+      const bridgeDenied = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "bridgeWarmConference", participantRef: "participant-senior-1" }, account: "acc_p7_concierge", env: voiceEnv, deps: voiceHoldDeps })
+      try expectDeep([bridgeDenied.status, bridgeDenied.body.error], [403, "forbidden_actor"], "voice.bridgeDenied")
+      const bridged = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "bridgeWarmConference", participantRef: "participant-senior-1" }, account: "acc_p7_senior", env: voiceEnv, deps: voiceHoldDeps })
+      try expectDeep([bridged.status, bridged.body.error], [200, undefined], "voice.bridged")
+      try expectDeep((bridged.body.state as Record<string, unknown>).phase, "WarmConference")
+      }).pipe(Effect.ensuring(Effect.promise(() => providerServer.close())))
+    }
+  })
+
+  it.effect("allows household members to joinCall with LiveKit and SeniorOwner to quoteRide and requestQuotes outside DB lock", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
+      const providerServer = try Effect.promise(() => startLoopbackProviderServer(recordDepth))
+      const externalFetch: typeof fetch = async (input) => {
+        recordDepth()
+        const url = String(input)
+        if (url.includes("/twirp/livekit.RoomService/CreateRoom")) {
+          return jsonResponse(200, { sid: "RM_join_1", name: "grace-call-hh_pass7" })
+        }
+        return jsonResponse(200, { ok: true })
+      }
+      const fullEnv = baseEnv({
+        GRACE_ENABLE_VIDEO_CALLING: "true",
+        LIVEKIT_BAA_URL: "https://livekit.graceforseniors.com",
+        LIVEKIT_API_KEY: "lk_key_wave2",
+        LIVEKIT_API_SECRET: "lk_secret_wave2_32bytes_minimum_ok",
+        GOOGLE_PLACES_API_URL: providerServer.origin,
+        GOOGLE_PLACES_API_KEY: "places_test_key",
+        TELNYX_BAA_API_URL: providerServer.origin,
+        TELNYX_BAA_API_KEY: "telnyx_test_key",
+        TELNYX_CONNECTION_ID: "conn_wave2",
+      })
+      try (effect {
+      const postCalling = (body: unknown, opts: { readonly account?: string; readonly headers?: Record<string, string> }) =>
+        invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/calling",
+          body,
+          env: fullEnv,
+          deps: { externalFetch },
+          dbOverride: trackedDb,
+          ...opts,
+        })
+
+      try expectDeep((try postCalling({ action: "syncCircle" }, { headers: { "x-grace-system-secret": systemSecret } })).status, 200, "syncCircle")
+      const placed = try postCalling({ event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } }, { account: "acc_p7_senior" })
+      try expectDeep([placed.status, placed.body.error], [200, undefined], "placeCall")
+
+      const uninvitedJoin = try postCalling({ action: "joinCall" }, { account: "acc_p7_helper" })
+      try expectDeep(uninvitedJoin.status, 403, "uninvited helper cannot joinCall")
+
+      const joined = try postCalling({ action: "joinCall" }, { account: "acc_p7_primary" })
+      try expectDeep([joined.status, joined.body.error], [200, undefined], "primary joinCall")
+      const joinedState = joined.body.state as Record<string, unknown>
+      const joinedLk = joined.body.livekit as Record<string, unknown>
+      try expectDeep(joinedState.phase, "Ringing")
+      try expectDeep([joinedLk.identity, joinedLk.transport, joinedLk.roomName], ["primary", "livekit", "grace-call-hh_pass7"])
+      try expectDeep(typeof joinedLk.token === "string" && joinedLk.token.split(".").length === 3, true)
+
+      const sendWebhook = (payload: Record<string, unknown>, authOverride?: string) => {
+        const raw = JSON.stringify(payload)
+        const token = authOverride ?? signLiveKitWebhookToken("lk_key_wave2", "lk_secret_wave2_32bytes_minimum_ok", raw)
+        return invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/webhooks/livekit",
+          body: payload,
+          unauthenticated: true,
+          headers: { authorization: token },
+          env: fullEnv,
+          dbOverride: trackedDb,
+        })
+      }
+      const roomMeta = { name: "grace-call-hh_pass7", metadata: JSON.stringify({ householdId: "hh_pass7" }) }
+      const badWebhook = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "senior" } }, "invalid.jwt.token")
+      try expectDeep([badWebhook.status, badWebhook.body.error], [401, "livekit_webhook_unauthorized"])
+      const seniorJoinedWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "senior" } })
+      try expectDeep(seniorJoinedWh.status, 200)
+      const primaryJoinedWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "primary" } })
+      try expectDeep([primaryJoinedWh.status, (primaryJoinedWh.body.state as Record<string, unknown>).phase], [200, "Live"])
+      const linkLostWh = try sendWebhook({ event: "participant_connection_aborted", room: roomMeta, participant: { identity: "primary" } })
+      try expectDeep([linkLostWh.status, (linkLostWh.body.state as Record<string, unknown>).reconnecting], [200, ["primary"]])
+      const linkRestoredWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "primary" } })
+      try expectDeep([linkRestoredWh.status, (linkRestoredWh.body.state as Record<string, unknown>).reconnecting], [200, []])
+      const primaryLeftWh = try sendWebhook({ event: "participant_left", room: roomMeta, participant: { identity: "primary" } })
+      try expectDeep([primaryLeftWh.status, (primaryLeftWh.body.state as Record<string, unknown>).phase], [200, "Ended"])
+
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "setUpRideVendor", provider: "UberHealth" }, account: "acc_p7_primary" })).status, 200)
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "configureRides", fareCapCents: 6000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, account: "acc_p7_primary" })).status, 200)
+      try expectDeep((try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/rides",
+        body: {
+          action: "prepareRide",
+          id: "ride-senior-1",
+          purpose: "Errand",
+          destination: "Oak Library",
+          calendarRef: "",
+          whenMode: "Now",
+          whenMin: 600,
+          travelMin: 15,
+          returnMode: "NoReturn",
+          returnAtMin: 0,
+          driverNote: "Front porch pickup",
+        },
+        account: "acc_p7_senior",
+      })).status, 200, "senior prepareRide")
+      const seniorQuoted = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/rides",
+        body: {
+          action: "quoteRide",
+          id: "ride-senior-1",
+          provider: "UberHealth",
+          fareCents: 1850,
+          fareMaxCents: 2150,
+          returnFareCents: 0,
+          pickupEtaMin: 6,
+          quoteRef: "quote-ride-senior-1",
+          expiresAt: 1000,
+        },
+        account: "acc_p7_senior",
+      })
+      try expectDeep([seniorQuoted.status, seniorQuoted.body.error], [200, undefined], "senior quoteRide")
+      try expectDeep((seniorQuoted.body.quote as Record<string, unknown>).fareCents, 1850)
+
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" }, account: "acc_p7_primary" })).status, 200)
+      const seniorHomeQuotes = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/home-services",
+        body: {
+          action: "requestQuotes",
+          jobId: "job-senior-1",
+          category: "Plumber",
+          summary: "Kitchen sink is dripping",
+          proId: "plumber-1",
+          priceKind: "PriceRange",
+          priceCents: 12500,
+          slot: 1,
+        },
+        account: "acc_p7_senior",
+        env: fullEnv,
+        dbOverride: trackedDb,
+      })
+      try expectDeep([seniorHomeQuotes.status, seniorHomeQuotes.body.error], [200, undefined], "senior requestQuotes")
+      const jobs = ((seniorHomeQuotes.body.state as Record<string, unknown>).jobs ?? []) as ReadonlyArray<Record<string, unknown>>
+      try expectDeep(jobs[0]?.phase, "PricesReady")
+      try expectDeep(Array.isArray(seniorHomeQuotes.body.candidates) && seniorHomeQuotes.body.candidates.length > 0, true)
+      try expectDeep(observedDepths.length >= 3 && observedDepths.every((d) => d === 0), true)
+      }).pipe(Effect.ensuring(Effect.promise(() => providerServer.close())))
+    }
+  })
+})

@@ -59,9 +59,9 @@ on:
         type: boolean
         default: false
   pull_request:
-    branches: [develop, main]
+    branches: [develop, develop-next, main]
   push:
-    branches: [develop, main]
+    branches: [develop, develop-next, main]
 
 concurrency:
   group: >-
@@ -1431,7 +1431,7 @@ jobs:
           skip-prepare: "true"
           install-chromium: "true"
       - name: Prepare generated artifacts for browser tests
-        run: pnpm all //#gen @repo/design-system#build @repo/ui#build --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
+        run: pnpm all //#gen @repo/design-system#build @repo/shared#build @repo/platform#build @repo/concierge#build @repo/ui#build --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
       - name: Run @repo/app browser test shard ${{ matrix.shard }}/6
         run: pnpm --filter @repo/app exec vitest run --project browser --shard=${{ matrix.shard }}/6
       - *report-turbo-timings
@@ -1479,7 +1479,7 @@ jobs:
             tasks: ""
     environment: *cache-environment
     env: *cache-env
-    steps: &verification-steps
+    steps:
       # apps/app/scripts import upstream Eliza's Android tools from the vendor/eliza submodule.
       - uses: actions/checkout@v7
         with:
@@ -1488,30 +1488,29 @@ jobs:
         uses: ./.github/actions/setup
         with:
           job: ${{ matrix.lane }}
-          skip-prepare: ${{ matrix.lane == 'product' && 'true' || 'false' }}
+          skip-prepare: "true"
       - id: simulations
-        if: matrix.lane == 'product'
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           pattern: simulations-*
           path: ${{ runner.temp }}/simulation-receipts
       - id: import-simulations
-        if: matrix.lane == 'product' && steps.simulations.outcome == 'success'
+        if: steps.simulations.outcome == 'success'
         continue-on-error: true
         env:
           SIMULATION_RECEIPTS: ${{ runner.temp }}/simulation-receipts
         run: *import-simulation-receipts
       - name: Restore generated and built outputs for spec check
-        if: matrix.lane == 'product' && !cancelled() && steps.setup.outcome == 'success'
+        if: "!cancelled() && steps.setup.outcome == 'success'"
         run: pnpm all //#gen @repo/app#build --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
       - id: verify-tasks
-        if: ${{ matrix.lane == 'product' && !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           VIBESTACK_CI_SKIP_TESTS: "1"
         run: pnpm all //#check --only --continue --concurrency=2 --summarize --log-order=stream -- --frozen
       - name: Verify external service emulators and QA story status
-        if: ${{ matrix.lane == 'product' && !cancelled() && steps.setup.outcome == 'success' && steps.verify-tasks.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.verify-tasks.outcome == 'success' }}
         run: |
           pnpm cli emulate status
           pnpm cli emulate audit
@@ -1520,9 +1519,6 @@ jobs:
         id: task-timings
         if: ${{ !cancelled() }}
         env:
-          RESTORED_FIXTURE_EVALUATOR: ${{ steps.setup.outputs.spec-evaluator-restored == 'true' && steps.fixture-tasks.outcome == 'success' }}
-          TASK: ${{ matrix.tasks }}
-          JOB: ${{ matrix.lane }}
           PRIOR_SPEC_HASH: ${{ steps.setup.outputs.spec-cache-inventory }}
         run: |
           for report in .turbo/runs/*.json; do
@@ -1546,16 +1542,12 @@ jobs:
           done
           shopt -s nullglob
           files=()
-          if [[ $JOB == selftest-* ]]; then
-            [[ -d .cache/selftest/.spec-cache ]] && mapfile -t files < <(find .cache/selftest/.spec-cache -type f | LC_ALL=C sort)
-          else
-            for dir in .spec-cache apps/*/.spec-cache packages/*/.spec-cache; do
-              [[ -d "$dir" ]] || continue
-              for f in "$dir"/*.json.zst "$dir"/*.json.gz; do
-                files+=("$f")
-              done
+          for dir in .spec-cache apps/*/.spec-cache packages/*/.spec-cache; do
+            [[ -d "$dir" ]] || continue
+            for f in "$dir"/*.json.zst "$dir"/*.json.gz; do
+              files+=("$f")
             done
-          fi
+          done
           current_hash=$(
             if (( ${#files[@]} )); then
               printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs -r stat -c '%n:%s' | sha256sum | cut -d' ' -f1
@@ -1566,23 +1558,10 @@ jobs:
           if [[ -n $PRIOR_SPEC_HASH && $current_hash == "$PRIOR_SPEC_HASH" ]]; then
             echo 'skip-spec-cache=true' >> "$GITHUB_OUTPUT"
             echo 'Skipping spec cache upload because .spec-cache is unchanged.'
-            exit 0
           fi
-          [[ $RESTORED_FIXTURE_EVALUATOR == true ]] || exit 0
-          reports=(.turbo/runs/*.json)
-          (( ${#reports[@]} )) || exit 0
-          jq -es --arg task "$TASK" '
-            map(select(.version == "1" and any(.tasks[]?; .taskId == $task)))
-            | length == 1 and
-              (.[0] | .execution.exitCode == 0 and .execution.attempted == 1 and .execution.cached == 1 and
-                (.tasks | length == 1 and (.[0] | .taskId == $task and .cache.status == "HIT" and
-                  .execution.exitCode == 0 and .resolvedTaskDefinition.outputs == [])))
-          ' "${reports[@]}" >/dev/null || exit 0
-          echo 'skip-spec-cache=true' >> "$GITHUB_OUTPUT"
-          echo 'Skipping the spec cache upload after a full fixture replay.'
       - id: superseded-spec-cache
         if: >-
-          cancelled() && matrix.lane == 'product' && steps.verify-tasks.conclusion == 'cancelled' &&
+          cancelled() && steps.verify-tasks.conclusion == 'cancelled' &&
           steps.setup.outputs.spec-cache-key != '' &&
           github.event_name == 'push' && github.run_attempt == '1' &&
           github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -1622,20 +1601,8 @@ jobs:
       - id: prune-turbo-cache
         if: always() && !inputs.cross_app_only && steps.setup.outputs.turbo-cache-key != '' && steps.closed-pr-cache.outputs.skip != 'true'
         shell: bash
-        env:
-          FIXTURE_INVENTORY: ${{ steps.setup.outputs.fixture-turbo-inventory }}
-          FULL_REPLAY: ${{ steps.task-timings.outputs.skip-spec-cache == 'true' }}
         run: |
           [[ -d .turbo/cache ]] || exit 0
-          if [[ $FULL_REPLAY == true && -s $FIXTURE_INVENTORY ]] &&
-            find .turbo/cache -regextype posix-extended \
-              \( -type f -regex '\.turbo/cache/[0-9a-f]{16}-manifest\.json' \) -prune -o \
-              \( -type d -printf '%p %y:%m\0' -o -printf '%p %y:%m:%D:%i:%s:%C@\0' \) |
-              LC_ALL=C sort -z | cmp -s "$FIXTURE_INVENTORY" - &&
-            expired=$(find .turbo/cache -type f -mtime +7 -print -quit) && [[ -z $expired ]]; then
-            echo 'Reusing the unchanged pull request Turbo archive after a full fixture replay.'
-            exit 0
-          fi
           shopt -s nullglob
           summaries=(.turbo/runs/*.json)
           if (( ${#summaries[@]} )); then
@@ -1659,7 +1626,7 @@ jobs:
         with:
           path: .turbo/cache
           key: ${{ steps.setup.outputs.turbo-cache-key }}
-      - if: always() && !inputs.cross_app_only && matrix.lane == 'product'
+      - if: always() && !inputs.cross_app_only
         uses: actions/upload-artifact@v7
         with:
           name: proof
@@ -1669,7 +1636,7 @@ jobs:
       - if: failure() && !inputs.cross_app_only
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.lane == 'product' && 'failures' || format('failures-{0}', matrix.lane) }}
+          name: failures
           path: |
             test/counterexamples/
             test/__traces__/

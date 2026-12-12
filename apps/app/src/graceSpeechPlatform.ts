@@ -6,8 +6,9 @@ export interface WakePort {
   status(): Promise<unknown>;
   requestPermission(): Promise<unknown>;
   configure(input: { generation: number | null }): Promise<void>;
+  setRemoteStopArmed?(input: { active: boolean }): Promise<void>;
   chime(): Promise<void>;
-  addListener(event: "wakeDetected" | "wakeStatus", callback: (value: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(event: "wakeDetected" | "wakeStatus" | "localVoiceStop", callback: (value: unknown) => void): Promise<{ remove(): Promise<void> }>;
 }
 
 export const wakePlugin = Capacitor.isPluginAvailable("GraceWake")
@@ -273,4 +274,18 @@ export function releaseSpeechSocket(socket: WebSocket, signal: AbortSignal): Pro
       }
     }
   });
+}
+
+export function cancelBrowserSpeech(): void {
+  webView.window.speechSynthesis?.cancel();
+}
+
+export function speakBrowserText(text: string, volume: number, rate: number): boolean {
+  const synth = webView.window.speechSynthesis;
+  if (!synth || typeof synth.speak !== "function" || typeof SpeechSynthesisUtterance === "undefined") return true;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.volume = volume;
+  utterance.rate = rate;
+  synth.speak(utterance);
+  return true;
 }

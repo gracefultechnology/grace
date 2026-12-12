@@ -1,0 +1,35 @@
+{
+  "name": "@repo/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "browser": "./dist/src/browser.js",
+      "import": "./dist/src/index.js",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "scripts": {
+    "build": "(node -e \"process.exit(process.env.TURBO_HASH ? 0 : 1)\" || pnpm -w gen --owner shared) && vibelang -p tsconfig.build.json",
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "effect": "4.1.1",
+    "livekit-client": "2.26.2",
+    "vibelang-runtime": "0.0.13"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.1.1",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vibelang": "0.0.13",
+    "vibelang-vite": "0.0.13",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.5/vibestack-0.4.5.tgz",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

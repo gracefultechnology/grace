@@ -799,6 +799,195 @@ export function createSeedDnsDomains(): Record<string, SeedDomainMailConfig> {
   };
 }
 
+export interface Phase2SeedGuide {
+  readonly householdId: string;
+  readonly secondaryHouseholdId: string;
+  readonly careCircle: {
+    readonly carePlan: "Collaborative";
+    readonly vaultMode: "SeniorFull";
+    readonly senior: { readonly memberId: string; readonly name: string; readonly role: "SeniorOwner" };
+    readonly primaryCaregiver: { readonly memberId: string; readonly name: string; readonly role: "PrimaryCaregiver"; readonly callsHer: string };
+    readonly helper: { readonly memberId: string; readonly name: string; readonly role: "CareHelper"; readonly callsHer: string };
+    readonly pendingInvite: {
+      readonly code: string;
+      readonly memberId: string;
+      readonly firstName: string;
+      readonly invitedBy: string;
+      readonly role: "FamilyMember";
+      readonly grants: {
+        readonly call: boolean;
+        readonly screen: boolean;
+        readonly help: boolean;
+        readonly calendar: boolean;
+        readonly alerts: boolean;
+      };
+    };
+  };
+  readonly rides: {
+    readonly uberTripId: string;
+    readonly lyftTripId: string;
+    readonly enclaveRideId: string;
+  };
+  readonly grocery: {
+    readonly orderId: string;
+    readonly cartId: string;
+    readonly stapleName: string;
+  };
+  readonly medications: readonly { readonly medId: string; readonly name: string; readonly rxcui: string }[];
+  readonly billPay: {
+    readonly portalPaymentId: string;
+    readonly plaidRollingAverageCents: number;
+    readonly pendingCoSignPayee: string;
+    readonly pendingCoSignAmountCents: number;
+  };
+  readonly homeServices: {
+    readonly trustedProId: string;
+    readonly jobId: string;
+    readonly trades: readonly string[];
+  };
+  readonly vault: {
+    readonly sealedItemId: string;
+    readonly origin: string;
+    readonly epoch: number;
+    readonly recoveryEscrowed: boolean;
+    readonly enclaveShareCommitmentHex: string;
+  };
+  readonly documents: readonly { readonly documentId: string; readonly docCategory: string }[];
+  readonly voice: {
+    readonly telnyxCallControlId: string;
+    readonly livekitRoomName: string;
+    readonly poolDid: string;
+  };
+  readonly kmsS3: {
+    readonly kmsKeyArn: string;
+    readonly s3PhiBucket: string;
+    readonly seededPhiObjectKey: string;
+    readonly seededWormAuditKey: string;
+  };
+  readonly controls: Readonly<Record<string, string>>;
+}
+
+export const SEED_PHASE2 = {
+  householdId: "acct-grace-1",
+  secondaryHouseholdId: "acct-grace-2",
+  s3PhiBucket: "grace-phi-enclave",
+  careCircle: {
+    carePlan: "Collaborative" as const,
+    vaultMode: "SeniorFull" as const,
+    senior: { memberId: "senior", name: "Margaret Hill", role: "SeniorOwner" as const },
+    primaryCaregiver: {
+      memberId: "susan",
+      name: "Susan Miller",
+      role: "PrimaryCaregiver" as const,
+      callsHer: "Mom",
+      canViewScreen: true,
+      canControlScreen: true,
+      isVaultExecutor: true,
+    },
+    helper: {
+      memberId: "david",
+      name: "David Hill",
+      role: "CareHelper" as const,
+      callsHer: "Grandma",
+      canViewScreen: false,
+      canControlScreen: false,
+      isVaultExecutor: false,
+    },
+    pendingInvite: {
+      code: "GRACE-PAIR-2026",
+      memberId: "elena",
+      name: "Elena Hill",
+      firstName: "Elena",
+      invitedBy: "Margaret Hill",
+      role: "FamilyMember" as const,
+      grants: {
+        call: true,
+        screen: true,
+        help: false,
+        calendar: true,
+        alerts: true,
+      },
+    },
+  },
+  rides: {
+    uberTripId: "uber-trip-seed-1",
+    lyftTripId: "lyft-trip-seed-1",
+    enclaveRideId: "ride-seed-1",
+    destination: "Oakridge Medical Clinic",
+    fareCapCents: 6500,
+  },
+  grocery: {
+    orderId: "groc-ord-seed-1",
+    cartId: "cart-seed-1",
+    channel: "InstacartList" as const,
+    totalCents: 4820,
+    stapleName: "2% Milk",
+    stapleEveryDays: 7,
+    deliveryAddress: "412 Maple Street, Oakridge, OH 45202",
+    itemSkus: ["sku-milk-2pct", "sku-oats-18oz", "sku-bananas-1lb"] as const,
+  },
+  medications: [
+    { medId: "med-lisinopril", name: "Lisinopril 10mg", rxcui: "314076", daysSupply: 30, refillsLeft: 2, controlled: false, expectedCopay: 1000 },
+    { medId: "med-metformin", name: "Metformin 500mg", rxcui: "860975", daysSupply: 30, refillsLeft: 3, controlled: false, expectedCopay: 800 },
+    { medId: "med-warfarin", name: "Warfarin 5mg", rxcui: "11289", daysSupply: 30, refillsLeft: 1, controlled: false, expectedCopay: 1200 },
+  ] as const,
+  billPay: {
+    portalPaymentId: "cb-portal-seed-1",
+    portalPayeeRef: "Pacific Power",
+    portalAmountCents: 8420,
+    plaidRollingAveragesCents: {
+      "acct-grace-1": 14250,
+      "acct-grace-2": 11800,
+      "hh-1": 14250,
+    } as Readonly<Record<string, number>>,
+    pendingCoSignPayee: "Pacific Power",
+    pendingCoSignAmountCents: 19500,
+  },
+  homeServices: {
+    homeAddress: "412 Maple Street, Oakridge, OH 45202",
+    serviceCapCents: 25000,
+    trustedProId: "place-riverview-plumbing",
+    jobId: "job-seed-1",
+    category: "Plumber" as const,
+    summary: "Slow kitchen sink drain",
+    trades: ["plumber", "electrician", "handyman", "hvac"] as const,
+  },
+  vault: {
+    sealedItemId: "item-seed-pharmacy-portal",
+    origin: "oakridge-pharmacy.example",
+    epoch: 1,
+    dekIvHex: "0102030405060708090a0b0c",
+    wrappedDekHex: "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+    wrappedDekTagHex: "11223344556677889900aabbccddeeff",
+    itemIvHex: "0c0b0a090807060504030201",
+    ciphertextHex: "deadbeefcafebabe0123456789abcdef",
+    authTagHex: "ffeeddccbbaa00998877665544332211",
+    enclaveShareCiphertextHex: "cafebabe11223344556677889900aabbccddeeff00112233445566778899aabb",
+    enclaveShareCommitmentHex: "5f4dcc3b5aa765d61d8327deb882cf995f4dcc3b5aa765d61d8327deb882cf99",
+  },
+  documents: [
+    {
+      documentId: "doc-seed-medicare-card",
+      docCategory: "InsuranceCard" as const,
+      visibilityScope: "SeniorAndCaregiver" as const,
+      ciphertextHex: "7365656465642d6d656469636172652d63617264",
+    },
+  ] as const,
+  voice: {
+    telnyxCallControlId: "v3_telnyx_call_seed_1",
+    livekitRoomName: "grace-family-room",
+    poolDid: "+15135550194",
+    calleeNumber: "+15135550144",
+  },
+  kmsS3: {
+    kmsKeyArn: "arn:aws:kms:us-east-1:000000000000:key/hdek-acct-grace-1",
+    s3PhiBucket: "grace-phi-enclave",
+    seededPhiObjectKey: "households/acct-grace-1/seed-doc.enc",
+    seededWormAuditKey: "audit/acct-grace-1/batch-1.jsonl",
+    wormRetainUntilDate: "2033-01-01T00:00:00.000Z",
+  },
+} as const;
+
 export interface EmulatorSeedGuide {
   readonly users: readonly SeedUser[];
   readonly auth: {
@@ -822,6 +1011,20 @@ export interface EmulatorSeedGuide {
     readonly manualServersDomain: string;
   };
   readonly controls: Readonly<Record<string, string>>;
+  readonly phase2?: Phase2SeedGuide;
+}
+
+export interface BuildPhase2SeedGuideOrigins {
+  readonly graceEnclaveOrigin: string;
+  readonly uberHealthOrigin: string;
+  readonly lyftHealthcareOrigin: string;
+  readonly groceryOrigin: string;
+  readonly checkbookPlaidOrigin: string;
+  readonly rxnormOpenfdaOrigin: string;
+  readonly googlePlacesOrigin: string;
+  readonly telnyxOrigin: string;
+  readonly livekitOrigin: string;
+  readonly awsKmsS3Origin: string;
 }
 
 export function buildSeedGuide(args: {
@@ -833,7 +1036,96 @@ export function buildSeedGuide(args: {
   readonly dnsAutoconfigOrigin: string;
   readonly mailProvidersOrigin: string;
   readonly defaultSessionToken: string;
+  readonly phase2Origins?: BuildPhase2SeedGuideOrigins;
 }): EmulatorSeedGuide {
+  const phase2: Phase2SeedGuide | undefined = args.phase2Origins
+    ? {
+        householdId: SEED_PHASE2.householdId,
+        secondaryHouseholdId: SEED_PHASE2.secondaryHouseholdId,
+        careCircle: {
+          carePlan: SEED_PHASE2.careCircle.carePlan,
+          vaultMode: SEED_PHASE2.careCircle.vaultMode,
+          senior: SEED_PHASE2.careCircle.senior,
+          primaryCaregiver: {
+            memberId: SEED_PHASE2.careCircle.primaryCaregiver.memberId,
+            name: SEED_PHASE2.careCircle.primaryCaregiver.name,
+            role: SEED_PHASE2.careCircle.primaryCaregiver.role,
+            callsHer: SEED_PHASE2.careCircle.primaryCaregiver.callsHer,
+          },
+          helper: {
+            memberId: SEED_PHASE2.careCircle.helper.memberId,
+            name: SEED_PHASE2.careCircle.helper.name,
+            role: SEED_PHASE2.careCircle.helper.role,
+            callsHer: SEED_PHASE2.careCircle.helper.callsHer,
+          },
+          pendingInvite: {
+            code: SEED_PHASE2.careCircle.pendingInvite.code,
+            memberId: SEED_PHASE2.careCircle.pendingInvite.memberId,
+            firstName: SEED_PHASE2.careCircle.pendingInvite.firstName,
+            invitedBy: SEED_PHASE2.careCircle.pendingInvite.invitedBy,
+            role: SEED_PHASE2.careCircle.pendingInvite.role,
+            grants: SEED_PHASE2.careCircle.pendingInvite.grants,
+          },
+        },
+        rides: {
+          uberTripId: SEED_PHASE2.rides.uberTripId,
+          lyftTripId: SEED_PHASE2.rides.lyftTripId,
+          enclaveRideId: SEED_PHASE2.rides.enclaveRideId,
+        },
+        grocery: {
+          orderId: SEED_PHASE2.grocery.orderId,
+          cartId: SEED_PHASE2.grocery.cartId,
+          stapleName: SEED_PHASE2.grocery.stapleName,
+        },
+        medications: SEED_PHASE2.medications.map((m) => ({ medId: m.medId, name: m.name, rxcui: m.rxcui })),
+        billPay: {
+          portalPaymentId: SEED_PHASE2.billPay.portalPaymentId,
+          plaidRollingAverageCents: SEED_PHASE2.billPay.plaidRollingAveragesCents["acct-grace-1"] ?? 14250,
+          pendingCoSignPayee: SEED_PHASE2.billPay.pendingCoSignPayee,
+          pendingCoSignAmountCents: SEED_PHASE2.billPay.pendingCoSignAmountCents,
+        },
+        homeServices: {
+          trustedProId: SEED_PHASE2.homeServices.trustedProId,
+          jobId: SEED_PHASE2.homeServices.jobId,
+          trades: SEED_PHASE2.homeServices.trades,
+        },
+        vault: {
+          sealedItemId: SEED_PHASE2.vault.sealedItemId,
+          origin: SEED_PHASE2.vault.origin,
+          epoch: SEED_PHASE2.vault.epoch,
+          recoveryEscrowed: true,
+          enclaveShareCommitmentHex: SEED_PHASE2.vault.enclaveShareCommitmentHex,
+        },
+        documents: SEED_PHASE2.documents.map((d) => ({ documentId: d.documentId, docCategory: d.docCategory })),
+        voice: {
+          telnyxCallControlId: SEED_PHASE2.voice.telnyxCallControlId,
+          livekitRoomName: SEED_PHASE2.voice.livekitRoomName,
+          poolDid: SEED_PHASE2.voice.poolDid,
+        },
+        kmsS3: {
+          kmsKeyArn: SEED_PHASE2.kmsS3.kmsKeyArn,
+          s3PhiBucket: SEED_PHASE2.kmsS3.s3PhiBucket,
+          seededPhiObjectKey: SEED_PHASE2.kmsS3.seededPhiObjectKey,
+          seededWormAuditKey: SEED_PHASE2.kmsS3.seededWormAuditKey,
+        },
+        controls: {
+          enclaveHealth: `${args.phase2Origins.graceEnclaveOrigin}/api/product/enclave/health`,
+          enclaveAuditChain: `${args.phase2Origins.graceEnclaveOrigin}/api/product/enclave/audit/chain`,
+          enclavePrivacyShred: `${args.phase2Origins.graceEnclaveOrigin}/api/product/enclave/privacy/shred`,
+          enclaveAdvanceRecovery: `${args.phase2Origins.graceEnclaveOrigin}/__control/advance-recovery`,
+          telnyxInboundWebhook: `${args.phase2Origins.telnyxOrigin}/__control/inbound-webhook`,
+          uberHealthAdvance: `${args.phase2Origins.uberHealthOrigin}/__control/advance`,
+          lyftHealthcareAdvance: `${args.phase2Origins.lyftHealthcareOrigin}/__control/advance`,
+          groceryAdvance: `${args.phase2Origins.groceryOrigin}/__control/advance`,
+          checkbookPlaidRollingAverage: `${args.phase2Origins.checkbookPlaidOrigin}/__control/rolling-average`,
+          livekitTokens: `${args.phase2Origins.livekitOrigin}/v1/tokens`,
+          rxnormLookup: `${args.phase2Origins.rxnormOpenfdaOrigin}/REST/rxcui/11289/properties.json`,
+          googlePlacesSearch: `${args.phase2Origins.googlePlacesOrigin}/v1/places:searchText`,
+          awsKmsS3List: `${args.phase2Origins.awsKmsS3Origin}/${SEED_PHASE2.kmsS3.s3PhiBucket}`,
+        },
+      }
+    : undefined;
+
   return {
     users: SEED_USERS,
     auth: {
@@ -866,6 +1158,8 @@ export function buildSeedGuide(args: {
       cartesiaTranscript: `${args.cartesiaOrigin}/__control/transcript`,
       connectivityMode: `${args.connectivityOrigin}/__control/mode`,
       dnsDomain: `${args.dnsAutoconfigOrigin}/__control/domain`,
+      ...(phase2 ? phase2.controls : {}),
     },
+    ...(phase2 ? { phase2 } : {}),
   };
 }

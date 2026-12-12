@@ -1,0 +1,74 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { ProviderBoundaryError, isAllowedProviderUrl } from "@repo/concierge"
+import {
+  declassifyToTelnyxBearerHeader,
+  type SecretTelnyxApiKey,
+} from "../../gen/cloud__enclave.effect.vibe"
+
+module node {
+  export interface TelnyxHttpRequest {
+    readonly url: URL
+    readonly headers: Readonly<Record<string, string>>
+    readonly body: string
+    readonly timeoutMs: number
+  }
+
+  /** @throws {Error} */
+  export async function executeTelnyxHttp(request: TelnyxHttpRequest): Promise<unknown> {
+    const response = await globalThis.fetch(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: request.body,
+      redirect: "error",
+      signal: AbortSignal.timeout(request.timeoutMs),
+    })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new Error(`Telnyx BAA API returned HTTP ${String(response.status)}`)
+    }
+    const parsed: unknown = await response.json()
+    if (typeof parsed !== "object" || parsed === null) {
+      throw new Error("Telnyx BAA API returned non-object JSON payload")
+    }
+    return parsed
+  }
+}
+
+import { executeTelnyxHttp } from node
+
+const TELNYX_HTTP_TIMEOUT_MS = 5_000
+
+export effect function postTelnyxBaaJson(
+  operation: string,
+  apiUrl: string,
+  apiKey: SecretTelnyxApiKey,
+  endpointPath: string,
+  payload: Readonly<Record<string, unknown>>,
+) {
+  const target = URL.parse(endpointPath, apiUrl)
+  if (target === null || !isAllowedProviderUrl(target)) {
+    throw new ProviderBoundaryError({
+      provider: "TelnyxBaaVoiceProvider",
+      operation,
+      reason: "Telnyx BAA endpoint must use HTTPS or loopback HTTP",
+    })
+  }
+  return try tryPromise({
+    try: () =>
+      executeTelnyxHttp({
+        url: target,
+        headers: {
+          authorization: `Bearer ${declassifyToTelnyxBearerHeader(apiKey)}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        timeoutMs: TELNYX_HTTP_TIMEOUT_MS,
+      }),
+    catch: (cause) =>
+      new ProviderBoundaryError({
+        provider: "TelnyxBaaVoiceProvider",
+        operation,
+        reason: cause instanceof Error ? cause.message : String(cause),
+      }),
+  })
+}

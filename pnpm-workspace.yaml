@@ -65,7 +65,9 @@ overrides:
   "@effect/platform-node": 4.1.1
   "@effect/platform-node-shared": 4.1.1
   "@effect/sql-d1": 4.1.1
+  cross-spawn: ">=7.1.0"
   rolldown: ^1.2.19
+  tar: ">=8.0.0"
   typescript: ^6.0.3
   unenv: 2.0.0-rc.24
   workerd: 1.20261113.1
@@ -83,3 +85,6 @@ onlyBuiltDependencies:
 ignoredBuiltDependencies:
   - dprint
   - protobufjs
+
+patchedDependencies:
+  vibestack: patches/vibestack.patch

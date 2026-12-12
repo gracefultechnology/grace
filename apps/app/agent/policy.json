@@ -1,7 +1,10 @@
 {
   "model": "qwen-3.8-27b",
   "plugins": {
-    "load": {},
+    "load": {
+      "@repo/app": "Grace Path E planner profile and searchable tablet procedure guide.",
+      "@elizaos/plugin-local-inference": "Lightweight on-device PII redaction model (nym-pii-multilingual-small + optional bert-tiny-pii-router) controlled by Settings; heavy chat LLMs stay off the tablet."
+    },
     "refuse": {
       "@elizaos/plugin-agent-orchestrator": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-anthropic": "The model is reached only through her Eliza Cloud account.",
@@ -12,7 +15,7 @@
       "@elizaos/plugin-coding-tools": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-computeruse": "Drives the device directly.",
       "@elizaos/plugin-discord": "Not part of Grace: it adds abilities the spec does not guard.",
-      "@elizaos/plugin-embeddings": "No model runs on the tablet.",
+      "@elizaos/plugin-embeddings": "Heavy chat, vision, video, and embedding models stay off the tablet; only local PII redaction runs through @elizaos/plugin-local-inference.",
       "@elizaos/plugin-files": "Her files are reached only through GRACE_FILES and the files rules.",
       "@elizaos/plugin-form": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-github": "Not part of Grace: it adds abilities the spec does not guard.",
@@ -22,13 +25,12 @@
       "@elizaos/plugin-imessage": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-inbox": "Acts on the mailbox directly, past spec/app/email.md.",
       "@elizaos/plugin-knowledge": "Not part of Grace: it adds abilities the spec does not guard.",
-      "@elizaos/plugin-local-inference": "No model runs on the tablet.",
       "@elizaos/plugin-maps": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-mcp": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-meetings": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-native-contacts": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-native-filesystem": "Her files are reached only through GRACE_FILES and the files rules.",
-      "@elizaos/plugin-native-inference": "No model runs on the tablet.",
+      "@elizaos/plugin-native-inference": "Heavy chat, vision, video, and embedding models stay off the tablet; only local PII redaction runs through @elizaos/plugin-local-inference.",
       "@elizaos/plugin-native-messages": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-native-phone": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-native-settings": "Settings change only through GRACE_SETTINGS and the preferences rules.",
@@ -47,8 +49,8 @@
       "@elizaos/plugin-telegram": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-todos": "Not part of Grace: it adds abilities the spec does not guard.",
       "@elizaos/plugin-trajectory-logger": "Not part of Grace: it adds abilities the spec does not guard.",
-      "@elizaos/plugin-video": "No model runs on the tablet.",
-      "@elizaos/plugin-vision": "No model runs on the tablet.",
+      "@elizaos/plugin-video": "Heavy chat, vision, video, and embedding models stay off the tablet; only local PII redaction runs through @elizaos/plugin-local-inference.",
+      "@elizaos/plugin-vision": "Heavy chat, vision, video, and embedding models stay off the tablet; only local PII redaction runs through @elizaos/plugin-local-inference.",
       "@elizaos/plugin-wallet": "Grace never moves money from the agent.",
       "@elizaos/plugin-web-search": "Websites open in the person's browser through GRACE_BROWSER, where she can see them.",
       "@elizaos/plugin-workflow": "Not part of Grace: it adds abilities the spec does not guard.",
@@ -79,10 +81,9 @@
       "GRACE_BROWSER": {
         "returns": [
           "navigate",
-          "browse",
-          "privateSignIn"
+          "browse"
         ],
-        "becomes": "spec/app/workspace.md changePage, with the browserControls.md input Navigate, Back, Forward, Reload or NewTab; privateSignIn only offers Private sign-in, and the person's own tap sends RequestPrivateSignIn for the page and revision of that reply"
+        "becomes": "spec/app/workspace.md changePage, with the browserControls.md input Navigate, Back, Forward, Reload or NewTab"
       },
       "GRACE_GUIDE": {
         "returns": [
@@ -96,6 +97,10 @@
           "proposeFromMessage",
           "proposeChange",
           "proposeDeletion",
+          "deleteAppointment",
+          "confirmAppointment",
+          "cancelAppointment",
+          "dismissReminder",
           "confirmProposal",
           "cancelProposal"
         ],
@@ -107,6 +112,7 @@
           "openMessage",
           "showInbox",
           "chooseFolder",
+          "draftMessage",
           "newEmail",
           "addressEmail",
           "draftReply",
@@ -132,10 +138,47 @@
           "walkthroughStep",
           "fill",
           "dismissBlocker",
+          "stageCommitment",
           "approveCommitment",
           "declineCommitment"
         ],
         "becomes": "spec/app/workspace.md begin, observe, prepare, dispatch, verify and commitment transitions through spec/app/execution.md, spec/app/prep.md, spec/app/taskKinds.md (BillPay, AppointmentBooking, WebWalkthrough), spec/app/taskBridge.md, spec/app/actuation.md and spec/app/commitment.md"
+      },
+      "GRACE_READ_PLAN": {
+        "returns": [
+          "proposeReadPlan",
+          "ReachNamedPage",
+          "SortPublicListing",
+          "SearchPublicSite",
+          "ReadLatestRecord"
+        ],
+        "becomes": "spec/app/workspace.md offerReadReview and guided read-only checks across Email, Calendar, and Browser"
+      },
+      "GRACE_REMOTE_HELP": {
+        "returns": [
+          "approveRemoteHelp",
+          "stopRemoteSharing"
+        ],
+        "becomes": "spec/shared/calling.md screen help during a call: sharing only after her yes, protected screens hidden, and Stop sharing at once"
+      },
+      "GRACE_WELLNESS": {
+        "returns": [
+          "morningCheckIn"
+        ],
+        "becomes": "spec/platform/wellnessAndEnrichment.md and spec/platform/nonSamdGuardrails.md Non-SaMD morning check-ins kept on the tablet"
+      },
+      "GRACE_CARE": {
+        "returns": [
+          "playMusic",
+          "pauseMusic",
+          "placeCall",
+          "callFamily",
+          "reportHomeHazard",
+          "askSusanForHelp",
+          "askFamilyForHelp",
+          "addReminder"
+        ],
+        "becomes": "spec/app/workspace.md replyControls care actions (music, reminders, and tap-only family call and hazard controls)"
       }
     },
     "upstream": {
@@ -145,7 +188,10 @@
         "NONE": "Ends a turn that needs no action. It changes nothing."
       },
       "plannerTools": {
-        "DISCOVER_ACTIONS": "The planner's own tool, built on each turn and never registered, so it can be neither allowed nor refused; it lists and loads only the actions allowed here, and does nothing itself."
+        "DISCOVER_ACTIONS": "The planner's own tool, built on each turn and never registered, so it can be neither allowed nor refused; it lists and loads only the actions allowed here, and does nothing itself.",
+        "tool_search": "Path E deferred tool and app-guide search meta-tool, built by the planner to retrieve Grace's procedure sections and deferred tool metadata without executing side effects.",
+        "run_action": "Path E deferred action executor meta-tool, enforcing the launch allowlist and caller role checks.",
+        "get_live_context": "Path E on-demand live context reader meta-tool, enforcing role and owner-exclusive boundaries."
       },
       "refuse": {
         "ASSERT_MEETING_MOCK_LEDGER": "Registered only by @elizaos/plugin-meetings, which this file refuses.",
@@ -229,7 +275,7 @@
         "HOUSEHOLD_FOOD": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
         "HOUSEHOLD_OPERATIONS": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
         "HOUSEHOLD_RESOURCE_CAPACITY": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
-        "IDENTIFY_SPEAKER": "Registered only by @elizaos/plugin-local-inference, which this file refuses.",
+        "IDENTIFY_SPEAKER": "@elizaos/plugin-local-inference is loaded solely for local PII redaction; speech, transcription, and chat-model actions remain refused on the tablet.",
         "INBOX": "Triages, sends and changes mail at the provider directly, past spec/app/email.md; GRACE_EMAIL searches, opens and drafts instead.",
         "JOIN_MEETING": "Registered only by @elizaos/plugin-meetings, which this file refuses.",
         "KNOWLEDGE_GRAPH": "Registered only by @elizaos/plugin-relationships, which this file refuses.",
@@ -237,9 +283,9 @@
         "LIQUIDITY": "Registered only by @elizaos/plugin-wallet, which this file refuses.",
         "LIST_OVERDUE_FOLLOWUPS": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
         "LOCAL_CONDITIONS": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
-        "LOCAL_INFERENCE": "Registered only by @elizaos/plugin-local-inference, which this file refuses.",
+        "LOCAL_INFERENCE": "@elizaos/plugin-local-inference is loaded solely for local PII redaction; speech, transcription, and chat-model actions remain refused on the tablet.",
         "LOGS": "An agent administration tool, not for the person.",
-        "MANAGE_TRANSCRIPT_PRIVACY": "Registered only by @elizaos/plugin-local-inference, which this file refuses.",
+        "MANAGE_TRANSCRIPT_PRIVACY": "@elizaos/plugin-local-inference is loaded solely for local PII redaction; speech, transcription, and chat-model actions remain refused on the tablet.",
         "MAPS": "Registered only by @elizaos/plugin-maps, which this file refuses.",
         "MAPS_NAVIGATION": "Registered only by @elizaos/plugin-maps, which this file refuses.",
         "MARK_FOLLOWUP_DONE": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
@@ -271,7 +317,7 @@
         "PRIORITIZE": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
         "PROPOSE_DEVICE_ACTION": "Device changes are Grace's typed setting actions, applied through the preferences rules.",
         "READ": "Registered only by @elizaos/plugin-coding-tools, which this file refuses.",
-        "REDACT_TRANSCRIPT": "Registered only by @elizaos/plugin-local-inference, which this file refuses.",
+        "REDACT_TRANSCRIPT": "@elizaos/plugin-local-inference is loaded solely for local PII redaction; speech, transcription, and chat-model actions remain refused on the tablet.",
         "RELAY": "Registered only by @elizaos/plugin-network, which this file refuses.",
         "REMINDERS": "Registered only by @elizaos/plugin-scheduling, which this file refuses.",
         "RESOLVE_REFERENT": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
@@ -292,12 +338,12 @@
         "SETTINGS": "Settings change only through GRACE_SETTINGS and the preferences rules.",
         "SET_FOLLOWUP_THRESHOLD": "Registered only by @elizaos/plugin-personal-assistant, which this file refuses.",
         "SET_STATE": "Registered only by @elizaos/plugin-network, which this file refuses.",
-        "SHARE_TRANSCRIPT": "Registered only by @elizaos/plugin-local-inference, which this file refuses.",
+        "SHARE_TRANSCRIPT": "@elizaos/plugin-local-inference is loaded solely for local PII redaction; speech, transcription, and chat-model actions remain refused on the tablet.",
         "SHELL": "Registered only by @elizaos/plugin-coding-tools, which this file refuses.",
         "SOLANA_SWAP": "Grace never moves money from the agent; registered only by @elizaos/plugin-wallet, which this file refuses.",
         "SOLANA_TRANSFER": "Grace never moves money from the agent; registered only by @elizaos/plugin-wallet, which this file refuses.",
-        "START_TRANSCRIPTION": "Registered only by @elizaos/plugin-local-inference, which this file refuses.",
-        "STOP_TRANSCRIPTION": "Registered only by @elizaos/plugin-local-inference, which this file refuses.",
+        "START_TRANSCRIPTION": "@elizaos/plugin-local-inference is loaded solely for local PII redaction; speech, transcription, and chat-model actions remain refused on the tablet.",
+        "STOP_TRANSCRIPTION": "@elizaos/plugin-local-inference is loaded solely for local PII redaction; speech, transcription, and chat-model actions remain refused on the tablet.",
         "TASKS": "Registered only by @elizaos/plugin-agent-orchestrator, which this file refuses.",
         "TAU_BENCH_TOOL": "Registered only by @elizaos/plugin-benchmarks, which this file refuses.",
         "TERMINAL_SHELL": "An agent administration tool, not for the person.",

@@ -1,0 +1,318 @@
+// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import {
+  BillPayProvider,
+  DrugLookupProvider,
+  GroceryMerchantProvider,
+  OutboundVoiceProvider,
+  PlaceSearchProvider,
+  ProviderBoundaryError,
+  RideDispatchProvider,
+  type PlaceCandidate,
+} from "@repo/concierge"
+import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
+
+export function stringField(record: EnclavePayload | undefined, key: string): string | undefined {
+  const value = record?.[key]
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+export function numberField(record: EnclavePayload | undefined, key: string): number | undefined {
+  const value = record?.[key]
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function arrayField(record: EnclavePayload | undefined, key: string): readonly unknown[] {
+  const value = record?.[key]
+  return Array.isArray(value) ? value : []
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export type ConciergeDispatchContext = {
+  nextRideId?: string
+  nextOrderId?: string
+  nextOrderAddress?: string
+  nextOrderSkus?: readonly string[]
+  nextJobId?: string
+  serverHomeQuote?: {
+    readonly jobId: string
+    readonly candidates: readonly PlaceCandidate[]
+    readonly callRef: string
+    readonly poolDid: string
+  }
+}
+
+export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: ConciergeDispatchContext = {}) {
+  effect function requireEnclave(provider: string, operation: string) {
+    if (!enclave.configured) {
+      throw new ProviderBoundaryError({
+        provider,
+        operation,
+        reason: "Grace enclave is not connected",
+      })
+    }
+  }
+
+  effect function postVertical(
+    provider: string,
+    operation: string,
+    vertical: "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "voice",
+    body: Record<string, unknown>,
+  ): EnclavePayload!ProviderBoundaryError {
+    try requireEnclave(provider, operation)
+    const response = enclave.postConcierge(vertical, body) catch effect (err) => {
+      throw new ProviderBoundaryError({
+        provider,
+        operation,
+        reason: err instanceof Error ? err.message : "Enclave request failed",
+      })
+    }
+    if (response === undefined) {
+      throw new ProviderBoundaryError({
+        provider,
+        operation,
+        reason: "No response from enclave",
+      })
+    }
+    return response
+  }
+
+  const rides = Layer.succeed(RideDispatchProvider, {
+    effect dispatchTrip(req) {
+      const rideId = (context.nextRideId ?? "").trim()
+      if (rideId === "") {
+        throw new ProviderBoundaryError({
+          provider: "TabletRideDispatchProvider",
+          operation: "dispatchTrip",
+          reason: "Ride identifier is missing",
+        })
+      }
+      const response = try postVertical("TabletRideDispatchProvider", "dispatchTrip", "rides", {
+        action: "bookRide",
+        id: rideId,
+      })
+      const tripRef = stringField(response, "tripRef") ?? stringField(response, "vendorRef") ?? rideId
+      return {
+        tripRef,
+        provider: req.provider,
+        pickupTimeMin: req.pickupTimeMin,
+        mobilityClass: req.mobilityClass,
+      }
+    },
+    effect cancelTrip(tripRef) {
+      try postVertical("TabletRideDispatchProvider", "cancelTrip", "rides", {
+        action: "cancelRide",
+        id: tripRef,
+      })
+      return { tripRef, cancelled: true as const }
+    },
+  })
+
+  const grocery = Layer.succeed(GroceryMerchantProvider, {
+    effect submitCart(req) {
+      const orderId = (context.nextOrderId ?? req.idempotencyKey ?? "").trim()
+      if (orderId === "") {
+        throw new ProviderBoundaryError({
+          provider: "TabletGroceryMerchantProvider",
+          operation: "submitCart",
+          reason: "Order identifier is missing",
+        })
+      }
+      const body: Record<string, unknown> = {
+        action: "submitGroceryCart",
+        id: orderId,
+        ...(context.nextOrderAddress ? { deliveryAddress: context.nextOrderAddress } : {}),
+        ...(context.nextOrderSkus && context.nextOrderSkus.length > 0 ? { itemSkus: [...context.nextOrderSkus] } : {}),
+      }
+      const response = try postVertical("TabletGroceryMerchantProvider", "submitCart", "grocery", body)
+      const orderRef = stringField(response, "orderRef") ?? stringField(response, "receiptRef") ?? orderId
+      return {
+        orderRef,
+        channel: req.channel,
+        totalCents: req.totalCents,
+      }
+    },
+  })
+
+  const drugs = Layer.succeed(DrugLookupProvider, {
+    effect lookupByRxcui(rxcui) {
+      const clean = rxcui.trim()
+      if (!/^\d{1,10}$/.test(clean)) {
+        throw new ProviderBoundaryError({
+          provider: "TabletDrugLookupProvider",
+          operation: "lookupByRxcui",
+          reason: "RxCUI must be numeric",
+        })
+      }
+      const response = try postVertical("TabletDrugLookupProvider", "lookupByRxcui", "medications", {
+        action: "lookupDrugInfo",
+        queryRxCui: clean,
+      })
+      const label = isObject(response.label) ? response.label : response
+      const genericName = stringField(label, "genericName")
+      const labelSummary = stringField(label, "labelSummary")
+      const storageGuidance = stringField(label, "storageGuidance")
+      if (genericName === undefined || labelSummary === undefined || storageGuidance === undefined) {
+        throw new ProviderBoundaryError({
+          provider: "TabletDrugLookupProvider",
+          operation: "lookupByRxcui",
+          reason: "Medication label unavailable from enclave",
+        })
+      }
+      return {
+        rxcui: clean,
+        genericName,
+        labelSummary,
+        storageGuidance,
+        source: "RxNormOpenFda" as const,
+      }
+    },
+  })
+
+  const places = Layer.succeed(PlaceSearchProvider, {
+    effect searchCategory(query): readonly PlaceCandidate[]!ProviderBoundaryError {
+      const clean = query.trim()
+      if (clean === "") {
+        throw new ProviderBoundaryError({
+          provider: "TabletPlaceSearchProvider",
+          operation: "searchCategory",
+          reason: "Search category is required",
+        })
+      }
+      const jobId = (context.nextJobId ?? "lookup").trim() || "lookup"
+      if (context.serverHomeQuote !== undefined && context.serverHomeQuote.jobId === jobId) {
+        return context.serverHomeQuote.candidates
+      }
+      const response = try postVertical("TabletPlaceSearchProvider", "searchCategory", "home-services", {
+        action: "searchGooglePlaces",
+        jobId,
+        categoryQuery: clean,
+      })
+      const rawCandidates = arrayField(response, "candidates")
+      const parsed: PlaceCandidate[] = []
+      for (const item of rawCandidates) {
+        if (!isObject(item)) continue
+        const vendorId = stringField(item, "vendorId")
+        const displayName = stringField(item, "displayName")
+        const category = stringField(item, "category") ?? clean
+        const ratingTenths = numberField(item, "ratingTenths") ?? 45
+        if (vendorId !== undefined && displayName !== undefined) {
+          parsed.push({ vendorId, displayName, category, ratingTenths })
+        }
+      }
+      return parsed
+    },
+  })
+
+  effect function dispatchBill<Rail extends string>(
+    operation: string,
+    missingReason: string,
+    req: { readonly payeeRef: string; readonly amountCents: number },
+    rail: Rail,
+  ) {
+    const response = try postVertical("TabletBillPayProvider", operation, "bill-pay", { action: "dispatchPayment" })
+    const paymentRef = stringField(response, "paymentRef") ?? stringField(response, "confirmationRef")
+    if (paymentRef === undefined) {
+      throw new ProviderBoundaryError({ provider: "TabletBillPayProvider", operation, reason: missingReason })
+    }
+    return { paymentRef, payeeRef: req.payeeRef, amountCents: req.amountCents, rail }
+  }
+
+  const billPay = Layer.succeed(BillPayProvider, {
+    dispatchPortalPayment: (req) => dispatchBill("dispatchPortalPayment", "No payment reference returned by enclave", req, "OnlinePortal" as const),
+    dispatchCheckbookCheck: (req) => dispatchBill("dispatchCheckbookCheck", "No check reference returned by enclave", req, req.checkMode),
+    effect fetchRollingAverageCents() {
+      try requireEnclave("TabletBillPayProvider", "fetchRollingAverageCents")
+      const response = enclave.getConcierge("bill-pay") catch effect (err) => {
+        throw new ProviderBoundaryError({
+          provider: "TabletBillPayProvider",
+          operation: "fetchRollingAverageCents",
+          reason: err instanceof Error ? err.message : "Failed to fetch rolling average",
+        })
+      }
+      const avg = numberField(response, "rollingAvgCents")
+      if (avg === undefined) {
+        throw new ProviderBoundaryError({
+          provider: "TabletBillPayProvider",
+          operation: "fetchRollingAverageCents",
+          reason: "Rolling average unavailable from enclave",
+        })
+      }
+      return avg
+    },
+  })
+
+  return Layer.mergeAll(rides, grocery, drugs, places, billPay, voiceProviderLayer(postVertical, context))
+}
+
+type PostVertical = (
+  provider: string,
+  operation: string,
+  vertical: "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "voice",
+  body: Record<string, unknown>,
+) => EnclavePayload!ProviderBoundaryError
+
+function voiceProviderLayer(postVertical: PostVertical, context: ConciergeDispatchContext) {
+  return Layer.succeed(OutboundVoiceProvider, {
+    effect dialFromSharedPool(req) {
+      if (context.serverHomeQuote !== undefined && context.serverHomeQuote.jobId === context.nextJobId) {
+        return {
+          callRef: context.serverHomeQuote.callRef,
+          poolDid: context.serverHomeQuote.poolDid,
+          attestation: req.attestation,
+          brandedReason: req.brandedReason,
+        }
+      }
+      const response = try postVertical("TabletOutboundVoiceProvider", "dialFromSharedPool", "voice", {
+        action: "dial",
+        poolDid: req.poolDid,
+        destinationRef: req.destinationRef,
+        brandedReason: req.brandedReason,
+        source: "SharedAttestedPoolDid",
+        attestation: req.attestation,
+      })
+      const callRef = stringField(response, "callRef") ?? `voice-${req.destinationRef}`
+      return {
+        callRef,
+        poolDid: req.poolDid,
+        attestation: req.attestation,
+        brandedReason: req.brandedReason,
+      }
+    },
+    effect playDisclosure(callRef, disclosureText) {
+      try postVertical("TabletOutboundVoiceProvider", "playDisclosure", "voice", {
+        action: "disclose",
+        disclosureText,
+      })
+      return { callRef, disclosed: true as const, disclosureText }
+    },
+    effect setHoldMonitor(callRef, active) {
+      try postVertical("TabletOutboundVoiceProvider", "setHoldMonitor", "voice", {
+        action: active ? "enterHoldMonitor" : "resumeFromHold",
+      })
+      return { callRef, holdMonitorActive: active }
+    },
+    effect bridgeConference(callRef, participantRef) {
+      try postVertical("TabletOutboundVoiceProvider", "bridgeConference", "voice", {
+        action: "bridgeWarmConference",
+        participantRef,
+      })
+      return { callRef, participantRef, bridged: true as const }
+    },
+    effect leaveVoicemail(callRef, message) {
+      try postVertical("TabletOutboundVoiceProvider", "leaveVoicemail", "voice", {
+        action: "voicemail",
+        callbackDisplay: message,
+      })
+      return { callRef, message }
+    },
+    effect hangup(callRef) {
+      try postVertical("TabletOutboundVoiceProvider", "hangup", "voice", {
+        action: "end",
+      })
+      return { callRef, ended: true as const }
+    },
+  })
+}

@@ -1,10 +1,11 @@
 // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import {
   AnswerChip, AnswerChips, besideRail, billCheckLabels, billReviewLabels, bookingCheckLabels, bookingReviewLabels,
-  cn, GraceBubble, GraceBubbleAction, GraceCapsule, GraceDock, GraceHeader, GraceMessages, GracePill, GraceVoiceMenu, type GraceVoiceMenuProps,
+  cn, GraceBubble, GraceBubbleAction, GraceDock, GraceHeader, GraceMessages, GraceVoiceMenu, type GraceVoiceMenuProps,
   GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, type PaymentStatus, paymentStatusLabels,
   TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
 } from "@repo/ui";
+import { unansweredNotice } from "@repo/platform";
 import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
@@ -13,9 +14,9 @@ import type { Pace } from "../gen/app__preferences.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { canApproveCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, readsForTask, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canConfirmCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
-import { ReplyControls, replyOfferIsVisible } from "./replyControls.vibe";
+import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
 import type { BrowserGuidance } from "./browserGuide.vibe";
 import type { GuidedCheck } from "./conversation.vibe";
@@ -23,7 +24,8 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useDraft, useGraceHand, useHeard, useKeyboardHeight, useSpoken, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useDraft, useHeard, useKeyboardHeight, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
 
@@ -139,10 +141,11 @@ function spokenSplit(text: string, fraction: number) {
   return { said: text.slice(0, cut), rest: text.slice(cut).trim() };
 }
 
-const Transcript = memo(function Transcript({ messages, speaking, thinking, inserted }: {
+const Transcript = memo(function Transcript({ messages, speaking, thinking, streaming, inserted }: {
   messages: Workspace["assistant"]["conversation"]["messages"];
   speaking: number | undefined;
   thinking: boolean;
+  streaming?: StreamingReply;
   inserted?: { readonly afterIndex: number; readonly node: ReactNode };
 }) {
   return (
@@ -164,7 +167,9 @@ const Transcript = memo(function Transcript({ messages, speaking, thinking, inse
           </Fragment>
         );
       })}
-      {thinking && <GraceBubble activity="thinking" activityLabel="Grace is thinking" />}
+      {thinking && (streaming?.text
+        ? <GraceBubble activity="working" activityLabel={streaming.activity || "Grace is answering"}>{streaming.text}</GraceBubble>
+        : <GraceBubble activity="thinking" activityLabel={streaming?.activity || "Grace is thinking"} />)}
     </>
   );
 });
@@ -367,7 +372,7 @@ type CommitmentSectionProps = {
 
 function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuperseded: boolean): number | undefined {
   const { commitment, execution, assistant } = workspace;
-  if (commitment.stage === "Guarded" || commitment.stage === "Authorized") {
+  if (commitment.stage === "Guarded" && !(commitment.confirmed && resolvedSuperseded)) {
     return Math.min(560, 412 + reviewRowsFor(commitment.proposal).length * 44);
   }
   if (commitment.stage === "Checking" || commitment.saveError || (commitment.stage === "Resolved" && !resolvedSuperseded)) {
@@ -384,7 +389,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
   const host = siteHost(commitment.key.origin);
-  if (commitment.stage === "Guarded" || commitment.stage === "Authorized") {
+  if (commitment.stage === "Guarded") {
     const tokens = {
       deviceVersion: device.contextVersion,
       browserRevision: browser.revision,
@@ -392,7 +397,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
       revision: commitment.revision,
       attempt: commitment.attempt,
     };
-    const approvable = canApproveCommitment(workspace, tokens, "Person");
+    const approvable = canConfirmCommitment(workspace, tokens, false, "Person");
     const labels = commitment.key.kind === "BillPay"
       ? billReviewLabels
       : commitment.key.kind === "AppointmentBooking"
@@ -408,7 +413,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
           className={compact ? "gap-3 py-4" : undefined}
         />
         <AnswerChips>
-          <AnswerChip disabled={!approvable} onClick={onApprove}>Approve & submit</AnswerChip>
+          <AnswerChip disabled={!approvable} onClick={onApprove}>Yes, that's right</AnswerChip>
           {commitment.stage === "Guarded" && !commitment.dispatched && (
             <AnswerChip onClick={onObserveTap}>I already tapped submit</AnswerChip>
           )}
@@ -540,7 +545,7 @@ function ReadPlanReviewSection({
 
 function useCompactCommitmentLayout(workspace: Workspace | undefined, onHeightChange: (height: number) => void) {
   const [resolvedAt, setResolvedAt] = useState<{ key: string; messages: number }>();
-  const resolvedKey = workspace && workspace.commitment.stage === "Resolved" && !workspace.commitment.saveError
+  const resolvedKey = workspace && (workspace.commitment.stage === "Resolved" || (workspace.commitment.stage === "Guarded" && workspace.commitment.confirmed)) && !workspace.commitment.saveError
     ? `${workspace.commitment.key.origin}|${workspace.commitment.key.ref}|${workspace.commitment.revision}|${workspace.commitment.attempt}`
     : undefined;
   const messageCount = workspace?.assistant.conversation.messages.length ?? 0;
@@ -605,14 +610,13 @@ function WalkthroughPrepControls({
   );
 }
 
-function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
+function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
     continueWalkthrough, approveWalkthroughCommitment, declineWalkthroughCommitment, observeCommitmentTap, completeWalkthrough,
     confirmPrepFacts, disputePrepFacts, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave,
   } = useWorkspace();
   const guide = usePasswordGuide();
-  const hand = useGraceHand();
   const prep = useWalkthroughPrep();
   const runtime = useRuntime();
   const [voiceNotice, setVoiceNotice] = useState<VoiceNotice>();
@@ -626,6 +630,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   const keyboard = useKeyboardHeight();
   const heard = useHeard();
   const spoken = useSpoken();
+  const streaming = useStreaming();
   const connectWifi = useCallback(() => {
     if (enabled(current(), closeGrace, "Person")) void send(closeGrace);
     const step = networkStepEvent(current().device.connectivity);
@@ -642,11 +647,17 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
   if (!workspace) return null;
   const { assistant, plan, review, device, browser } = workspace;
   const conversation = assistant.conversation;
-  const currentOffer = offered && replyOfferIsVisible(workspace, offered) ? offered : undefined;
+  const offeredControls = (offered?.labels ?? []).map((label, index) => ({ label, index })).filter(({ index }) => {
+    const bound = offered?.bounds[index];
+    return bound !== undefined && replyControlIsVisible(workspace, bound);
+  });
+  const blockedOffer = offered?.blocked !== undefined && replyControlIsVisible(workspace, offered.blocked);
   const expanded = assistant.presentation === "Expanded";
   const localCommands = localPasswordCommands(device);
   const needsInternet = talkNeedsInternet(workspace);
   const canTalk = needsInternet || mayOfferTalk(workspace);
+  const unanswered = !device.reasoningAvailable || (localCommands && (guide.mic === "GuideMicNoMatch" ||
+    (conversation.draft.trim() !== "" && passwordDirection(conversation.draft) === "NoPasswordGuide")));
   const talk = (acknowledged?: VoiceNotice) => {
     if (acknowledged) setVoiceNotice(undefined);
     runtime.runFork(Effect.flatMap(SpeechActions, (speech) =>
@@ -700,14 +711,6 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
     checkSurface === device.surface &&
     (assistant.activity === "ReadyForStep" || assistant.activity === "Rechecking") && assistant.replacementId === "" &&
     conversation.turn === "Ready" && !conversation.question;
-  const observation = {
-    type: "setBrowserObservation",
-    choice: {
-      allowed: !device.observationAllowed,
-      deviceVersion: device.contextVersion,
-      browserRevision: browser.revision,
-    },
-  } as const;
   const scopeKey = `${owner}|${assistant.taskId}|${assistant.workVersion}|${conversation.generation}|${next}|${device.contextVersion}|${browser.revision}`;
   const endTask = () => {
     setEndFailure(undefined);
@@ -780,18 +783,13 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
       <div ref={reportCompactHeight} className="contents" />
       <GraceWindow size={expanded ? "expanded" : "compact"} open={open} onClosed={onClosed} height={compactHeight} onHeightChange={onHeightChange}
         aria-busy={busy || undefined}
-        expandedHeight={`calc(100dvh - ${12 + keyboard}px)`}
+        expandedHeight={`calc(100dvh - ${top + 6 + keyboard}px)`}
         header={
           <GraceHeader pause={paused ? "paused" : pausable ? "live" : conversation.turn === "Paused" ? "paused" : conversation.turn === "Speaking" ? "live" : "idle"}
             onPause={() => pausable ? void send(stop) : interact({ tag: "PauseSpeech" })}
             onResume={() => paused ? void (hasPlan ? resumeReadPlan() : continueWalkthrough()) : interact({ tag: "ResumeSpeech" })}
             voice={<GraceVoice expanded={expanded} />}
             showGuide={can({ type: "interact", input: showGuide })} onShowGuide={() => interact(showGuide)}
-            trailing={can(observation) && !observation.choice.allowed ? (
-              <GraceCapsule>
-                <GracePill className="px-4" onClick={() => void send(observation)}>Turn off browser reading</GracePill>
-              </GraceCapsule>
-            ) : undefined}
             expanded={expanded} onExpandedChange={(larger) => interact({ tag: "Resize", expanded: larger })} nudge={nudge}
             onClose={() => { if (can({ type: "closeGrace" })) void send({ type: "closeGrace" }); }} />
         }
@@ -807,18 +805,14 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
           <Transcript messages={conversation.messages}
             speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
             thinking={conversation.turn === "Thinking"}
+            streaming={conversation.turn === "Thinking" && streaming?.token === conversation.generation ? streaming : undefined}
             inserted={resolvedInserted} />
-          {currentOffer && currentOffer.labels.length > 0 && (
-            <AnswerChips>{currentOffer.labels.map((offerLabel, index) =>
-              <AnswerChip key={offerLabel} onClick={() => chooseReply(currentOffer.id, index)}>{offerLabel}</AnswerChip>)}</AnswerChips>
+          {offered && offeredControls.length > 0 && (
+            <AnswerChips>{offeredControls.map(({ label, index }) =>
+              <AnswerChip key={label} onClick={() => chooseReply(offered.id, index)}>{label}</AnswerChip>)}</AnswerChips>
           )}
-          {(currentOffer?.blocked || unavailable === conversation.generation) &&
+          {(blockedOffer || unavailable === conversation.generation) &&
             <PageText role="status">Grace can’t complete that action here.</PageText>}
-          {can(observation) && observation.choice.allowed && !readsForTask(workspace) && !hand && (
-            <AnswerChips>
-              <AnswerChip onClick={() => void send(observation)}>Allow Grace to read this browser</AnswerChip>
-            </AnswerChips>
-          )}
           {showReview && <ReadPlanReviewSection goal={review.request.goal} keyedReviewSteps={keyedReviewSteps} failed={startFailure === review.revision}
             onStart={() => {
               setStartFailure(undefined);
@@ -854,6 +848,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
           {!resolvedSuperseded && commitmentCard}
           <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
+          {unanswered && <PageText>{unansweredNotice(conversation.draft)}</PageText>}
         </GraceMessages>
       </GraceWindow>
       <VoiceNoticeDialog notice={voiceNotice} continueWith={talk} cancel={cancelVoiceNotice} />
@@ -862,7 +857,7 @@ function GracePanel({ open, onClosed, onHeightChange }: { open: boolean; onClose
 }
 
 /** @model spec/app/assistant.md */
-export function Grace({ onHeightChange }: { onHeightChange: (height: number) => void }) {
+export function Grace({ top, onHeightChange }: { top: number; onHeightChange: (height: number) => void }) {
   const open = useWorkspaceSelector(selectGraceOpen);
   const still = useReducedMotion();
   const [shown, setShown] = useState(open);
@@ -870,5 +865,5 @@ export function Grace({ onHeightChange }: { onHeightChange: (height: number) => 
   if (!open && shown && still) setShown(false);
   const handleClosed = useCallback(() => setShown(false), []);
   if (!open && !shown) return null;
-  return <GracePanel open={open} onClosed={handleClosed} onHeightChange={onHeightChange} />;
+  return <GracePanel top={top} open={open} onClosed={handleClosed} onHeightChange={onHeightChange} />;
 }

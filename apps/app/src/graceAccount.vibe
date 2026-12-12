@@ -18,7 +18,7 @@ import { checkoutFromResponse, snapshotFromResponse, type BillingSnapshot } from
 import { accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
 import type { AccountRequest, accountRequests, TabletGoogleRead } from "./cloudRequests.vibe"
 import { recordSetupReceipt } from "./receipts.vibe"
-import { activeAccountPlugin, activePrivateView, desktopHost, webView } from "./surfacePlugin.ts"
+import { activeAccountPlugin, activePrivateView, androidHost, desktopHost, webView } from "./surfacePlugin.ts"
 
 const filesScope = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const Session = Schema.Struct({ account: Schema.NullOr(Schema.Struct({ id: Schema.NonEmptyString, email: Schema.NullOr(Schema.String) })) })
@@ -58,7 +58,16 @@ const GoogleStatus = Schema.Struct({
 })
 schema GoogleAuthorization { authorizeUrl: string }
 
-export const apiOrigin = import.meta.env.VITE_GRACE_CLOUD_API_ORIGIN || (import.meta.env.DEV ? "" : "https://api.graceforseniors.com")
+const isLoopbackPreview = (() => {
+  if (androidHost) return false
+  const parsed = URL.parse(webView.window.location.href)
+  if (parsed === null) return false
+  return (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1" || parsed.hostname === "[::1]")
+})()
+
+export const apiOrigin = import.meta.env.VITE_GRACE_CLOUD_API_ORIGIN || (import.meta.env.DEV || isLoopbackPreview ? "" : "https://api.graceforseniors.com")
+const skipUnconfiguredPreviewSession = !import.meta.env.DEV && isLoopbackPreview && apiOrigin === ""
 export const webOrigin = import.meta.env.VITE_GRACE_CLOUD_WEB_ORIGIN || "https://app.graceforseniors.com"
 const googleAuthOrigin = import.meta.env.VITE_GOOGLE_API_BASE_URL || "https://accounts.google.com"
 const stripeCheckoutOrigin = import.meta.env.VITE_STRIPE_API_BASE_URL || "https://checkout.stripe.com"
@@ -82,7 +91,8 @@ const deviceState = /^[A-Za-z0-9_-]{43,128}$/
 effect function pendingDevice() {
   const candidate = Effect.try(() => {
     const storage = webView.window.sessionStorage
-    const url = new URL(webView.window.location.href)
+    const url = URL.parse(webView.window.location.href)
+    if (url === null) return undefined
     const params = url.searchParams
     if (!params.has("device_challenge") && !params.has("device_state")) {
       const saved = storage.getItem(deviceAttemptKey)
@@ -279,8 +289,8 @@ effect function connectGoogle(transport: Transport, expectedEmail: string) {
     ...googlePermissions, expectedEmail,
   })
   const { authorizeUrl } = try decode(response, GoogleAuthorization)
-  const url = try Effect.try(() => new URL(authorizeUrl))
-  if (url.origin !== allowedOrigin(googleAuthOrigin) || url.pathname !== "/o/oauth2/v2/auth" || url.username !== "" || url.password !== "") throw new AccountRequestFailed()
+  const url = URL.parse(authorizeUrl)
+  if (url === null || url.origin !== allowedOrigin(googleAuthOrigin) || url.pathname !== "/o/oauth2/v2/auth" || url.username !== "" || url.password !== "") throw new AccountRequestFailed()
   try transport.openExternal(url)
 }
 
@@ -288,9 +298,9 @@ effect function openBilling(transport: Transport, operation: "checkout" | "porta
   const url = operation === "portal"
     ? (try decode(try accepted(transport, "/api/v1/subscriptions/portal", "POST"), Destination)).url
     : (try checkoutUrl(transport))
-  const destination = try Effect.try(() => new URL(url))
+  const destination = URL.parse(url)
   const origin = allowedOrigin(operation === "checkout" ? stripeCheckoutOrigin : stripePortalOrigin)
-  if (destination.origin !== origin || destination.username !== "" || destination.password !== "") throw new AccountRequestFailed()
+  if (destination === null || destination.origin !== origin || destination.username !== "" || destination.password !== "") throw new AccountRequestFailed()
   try transport.openExternal(destination)
 }
 
@@ -385,8 +395,11 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     readTabletGoogleFor(native, plugin, owner, route, query)
 
   effect function refresh(confirmedLogout = false) {
-    const account: GraceAccount = native ? (readDeviceAccount(plugin) catch () => ({ tag: "AccountUnavailable" } as const)) :
-      (readAccount(setup, confirmedLogout) catch () => ({ tag: "AccountUnavailable" } as const))
+    const account: GraceAccount = native
+      ? (readDeviceAccount(plugin) catch () => ({ tag: "AccountUnavailable" } as const))
+      : skipUnconfiguredPreviewSession
+        ? ({ tag: "AccountUnavailable" } as const)
+        : (readAccount(setup, confirmedLogout) catch () => ({ tag: "AccountUnavailable" } as const))
     const previous = try setup.get()
     const fallback: GoogleLink = hasLocalConnector && previous.googleLink.tag === "GoogleLinkUnknown" ? { tag: "GoogleLinkUnknown" } : { tag: "GoogleLinkUnavailable" }
     const link: GoogleLink = effect {
@@ -514,7 +527,8 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
       try refresh()
       if (!(try tabletHandoff.withPermit(stillConfirmed()))) return false
       const { redirectUrl } = try decode(try accepted(transport, "/api/auth/device/authorize", "POST", { ...device, expectedAccountId: operation.expectedAccountId }), DeviceApproval)
-      const destination = try Effect.try(() => new URL(redirectUrl))
+      const destination = URL.parse(redirectUrl)
+      if (destination === null) return false
       const states = destination.searchParams.getAll("state")
       const codes = destination.searchParams.getAll("code")
       const secretCode = Option.getOrUndefined(Schema.decodeUnknownOption(SetupSchemas.SecretDeviceAuthCode)(codes[0] ?? ""))

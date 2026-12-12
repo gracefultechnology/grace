@@ -1,15 +1,18 @@
-// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: Never have a decision covered"; spec/app/notices.md, "No notice shows over a commitment review or a website's question"; spec/app/notices.md, "Story: See what needs me, wherever I am"; spec/app/notices.md, "A toast leaves after 10 seconds, sooner when she closes it or acts, or when the next waits"; spec/app/notices.md, "Coming back online is told once, if nothing else is showing"; spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"; spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/notices.md, "Only reminders reach Android, and a new one only while Grace is in the background"
-import type { Bare, SentBy } from "../gen/_machine.ts"
+// spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "Story: Never have a decision covered"; spec/app/notices.md, "No notice or sheet shows over a review or a website's question"; spec/app/notices.md, "Story: See what is waiting on me"; spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a notice"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/notices.md, "A notice says something is done only when its source observed it"; spec/app/notices.md, "Only what is due reaches Android, and a new one only while Grace is in the background"; spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"
+import { alertLine, alertOf, homePaused, personOf } from "@repo/shared"
+import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { type admits as noticeAdmits, type BannerKind, type Event, type Notice, type Place, Machine as Notices, type Rejected, initial, lifetimeMs, machine, noticeClosesItselfMs, onScreen, queued, shownAtLeastMs } from "../gen/app__notices.effect.vibe"
+import { type admits as noticeAdmits, type AskKind, type Event, type Notice, type NoticeApp, type Place, Machine as Notices, type Rejected, type SusanAlertLine, initial, isReminderSheet, lifetimeMs, machine, queued, sheetShows } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
 import { Machine as WebsiteRequests, presented } from "../gen/app__websiteRequests.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import type { Surface } from "../gen/app__shell.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
-import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
-import { type MailSource, showsConnect, signedOut } from "../gen/app__mailboxes.effect.vibe"
-import { type CalendarSource, shownProviderCalendars } from "../gen/app__calendars.effect.vibe"
+import { homeSignIn, showsConnect, type MailSource } from "../gen/app__mailboxes.effect.vibe"
+import { homeCalendarSignIn, type CalendarSource } from "../gen/app__calendars.effect.vibe"
+import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe"
 import { Instances } from "./instances.vibe"
 import { managedMailMissing, surfaceOwner } from "./managedReads.vibe"
 import { graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
@@ -22,29 +25,27 @@ export data Reply {
   SeeDetails { reminder: string }
   Dismiss { reminder: string }
   Closed { notice: Notice }
+  SettleAsk { id: number; app: NoticeApp; kind: AskKind; subject: string }
 }
 
 type PersonNoticeEvent = SentBy<Event, typeof noticeAdmits, "Person">
-type HostNoticeEvent = SentBy<Event, typeof noticeAdmits, "Host">
-type BareHostNoticeAction = Bare<HostNoticeEvent>
 
 export service NoticeHost {
-  raise(notice: Omit<Notice, "id">): (number | undefined)!Rejected
+  raise(notice: Omit<Notice, "id">, observed: boolean): (number | undefined)!Rejected
   act(id: number): void!!
   close(id: number): void!!
-  closeBanner(kind: BannerKind): void!!
+  askHer(kind: AskKind, app: NoticeApp, subject: string): (number | undefined)!!
+  settleAsk(id: number): void!!
+  remindDue(subject: string): void!!
+  dismissDue(subject: string): void!!
   readAloud(): boolean!!
+  setSpeakReminders(speak: boolean): void!!
   setManagedReviewing(reviewing: boolean): void!!
   reply(reply: Reply): void!!
   readonly replies: Stream.Stream<Reply>
 }
 
 export type NoticeServices = Notices | NoticeHost
-
-const dropSettlesMs = 2000
-const namesTogether = (names: readonly string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
-const saysItself = ({ device, assistant }: Pick<Workspace, "device" | "assistant">) => assistant.presentation === "Closed" &&
-  (device.surface === "Email" || device.surface === "Browser" || (device.surface === "DeviceSettings" && (device.settingsPage === "NetworkSettings" || device.settingsPage === "NetworkHelpSettings")))
 
 const ReminderId = Schema.String.check(Schema.isPattern(/^owned-calendar-[a-f0-9]{24}-[a-f0-9]{48}$/))
 const ReminderTime = Schema.Int.check(Schema.isBetween({ minimum: -8_640_000_000_000_000, maximum: 8_640_000_000_000_000 }))
@@ -54,6 +55,143 @@ schema DismissedReminder { id: ReminderId }
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 const reminderLabel = (reminder: DueReminder) => reminder.title + " · " + dateTime.format(new Date(reminder.eventAt))
 
+function noticeAppForSurface(surface: Surface): NoticeApp {
+  switch (surface) {
+    case "VideoCalling": return "CallsApp"
+    case "Reminders": return "RemindersApp"
+    case "Rides": return "RidesApp"
+    case "Delivery": return "DeliveryApp"
+    case "Services": return "ServicesApp"
+    default: return "NoApp"
+  }
+}
+
+function susanAlertLineForCare(snapshot: CarePlatformSnapshot): SusanAlertLine {
+  const { circle } = snapshot
+  const homeLine = homePaused(circle) ? alertLine("HomeProblem", alertOf(circle, "HomeProblem")) : "NoAlertLine"
+  const helpLine = homeLine === "NoAlertLine" ? alertLine("HelpAsked", alertOf(circle, "HelpAsked")) : homeLine
+  switch (helpLine) {
+    case "LeaveNowTellingSusan": return "LeaveNowTellingSusan"
+    case "UseYourPhoneTellingSusan": return "UseYourPhoneTellingSusan"
+    case "SusanHasYourMessage": return "SusanHasYourMessage"
+    case "CouldNotReachSusan": return "CouldNotReachSusan"
+    case "NoInternetCallSusan": return "NoInternetCallSusan"
+    default: return "NoSusanAlert"
+  }
+}
+
+effect function attachCareNoticeSync(
+  workspace: Workspaces.Shape,
+  care: CarePlatform.Shape,
+  notices: Notices.Shape,
+  serial: <A, E, R>(eff: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+) {
+  const syncedAsks = new Map<string, number>()
+  const syncedDue = new Set<string>()
+  const seenArrivedRides = new Set<string>()
+  let wasIncomingCall = false
+
+  effect function wakeIfSleeping() {
+    const current = try workspace.get()
+    if (current.device.readiness === "Sleeping") {
+      workspace.send({ type: "changeLifecycle", lifecycle: "WakeDevice" }, sentBy("Host")) catch () => undefined
+    }
+  }
+
+  effect function syncCare(snapshot: CarePlatformSnapshot) {
+    try serial(effect {
+      const current = try notices.get()
+      const alertLine = susanAlertLineForCare(snapshot)
+      if (alertLine !== current.susanAlert) {
+        notices.send({ type: "observeSusanAlert", alertLine }, sentBy("App")) catch () => undefined
+      }
+      const incomingNow = snapshot.remote.phase === "Ringing" && snapshot.remote.caller !== "" && snapshot.remote.caller !== "senior"
+      if (incomingNow && !wasIncomingCall) try wakeIfSleeping()
+      wasIncomingCall = incomingNow
+
+      const inCall = snapshot.remote.phase === "Ringing" || snapshot.remote.phase === "Live"
+      if (inCall !== current.inCall) {
+        notices.send({ type: "observeCall", inCall }, sentBy("Host")) catch () => undefined
+      }
+      const carHere = snapshot.rides.rides.some((r) => r.phase === "CarHere")
+      if (carHere) {
+        for (const ride of snapshot.rides.rides) {
+          if (ride.phase === "CarHere" && !seenArrivedRides.has(ride.id)) {
+            seenArrivedRides.add(ride.id)
+            try wakeIfSleeping()
+          }
+        }
+      }
+      if (carHere !== current.carHere) {
+        notices.send({ type: "observeCar", carHere }, sentBy("Host")) catch () => undefined
+      }
+
+      const nextDue = new Set<string>()
+      if (snapshot.dueReminderId !== null) {
+        const matched = snapshot.reminders.find((r) => r.id === snapshot.dueReminderId && r.outcome === "Reminded")
+        if (matched !== undefined) nextDue.add(matched.title)
+      }
+      for (const subject of syncedDue) {
+        if (!nextDue.has(subject)) {
+          notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
+          syncedDue.delete(subject)
+        }
+      }
+      for (const subject of nextDue) {
+        if (!syncedDue.has(subject)) {
+          try wakeIfSleeping()
+          const added = notices.send({ type: "remindDue", subject }, sentBy("App")) catch () => undefined
+          if (added !== undefined) {
+            syncedDue.add(subject)
+            if (isReminderSheet(sheetShows(added)) && added.speakReminders) {
+              notices.send({ type: "speakDueReminder" }, sentBy("App")) catch () => undefined
+            }
+          }
+        }
+      }
+
+      const desiredAsks = new Map<string, { kind: AskKind; app: NoticeApp; subject: string }>()
+      if (snapshot.remote.videoCallingEnabled && snapshot.remote.missedFrom !== "") {
+        const callerName = personOf(snapshot.circle, snapshot.remote.missedFrom).name || snapshot.remote.missedFrom
+        desiredAsks.set(`missed:${snapshot.remote.missedFrom}`, {
+          kind: "MissedCall",
+          app: "CallsApp",
+          subject: `Missed call from ${callerName}`,
+        })
+      }
+      for (const order of snapshot.deliveries.orders) {
+        if (order.phase === "Unobserved") {
+          desiredAsks.set(`grocery:${order.id}`, {
+            kind: "OnlySheCanAnswer",
+            app: "DeliveryApp",
+            subject: "Did your groceries come?",
+          })
+        }
+      }
+      for (const [key, askId] of syncedAsks) {
+        if (!desiredAsks.has(key)) {
+          notices.send({ type: "settleAsk", id: askId }, sentBy("App")) catch () => undefined
+          syncedAsks.delete(key)
+        }
+      }
+      for (const [key, ask] of desiredAsks) {
+        if (!syncedAsks.has(key)) {
+          const after = notices.send({ type: "askHer", kind: ask.kind, app: ask.app, subject: ask.subject }, sentBy("App")) catch () => undefined
+          const created = after?.asks.at(-1)
+          if (created !== undefined) syncedAsks.set(key, created.id)
+        }
+      }
+    })
+  }
+  const initialCare = try care.snapshot()
+  wasIncomingCall = initialCare.remote.phase === "Ringing" && initialCare.remote.caller !== "" && initialCare.remote.caller !== "senior"
+  for (const ride of initialCare.rides.rides) {
+    if (ride.phase === "CarHere") seenArrivedRides.add(ride.id)
+  }
+  try syncCare(initialCare)
+  try fork.scoped Stream.runForEach(care.changes, (snapshot) => syncCare(snapshot))
+}
+
 const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => Layer.effect(NoticeHost, effect {
   const notices = try Notices
   const workspace = try Workspaces
@@ -62,6 +200,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   const accounts = try Accounts
   const shelf = try Instances
   const setups = try Setup
+  const careOption = try Effect.serviceOption(CarePlatform)
   const replies = try PubSub.unbounded<Reply>()
   const lock = try Semaphore.make(1)
   const serial = lock.withPermits(1)
@@ -85,32 +224,26 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   effect function follow() {
     const { device, assistant, commitment } = try workspace.get()
     const n = try notices.get()
-    const place: Place = (try sync(webView.hidden)) || device.readiness === "Sleeping" ? "Background" : device.surface === "Home" && assistant.presentation === "Closed" ? "Home" : "OtherScreen"
-    const says = assistant.presentation !== "Closed" || saysItself({ device, assistant })
-    const cause = device.connectivity === "Online" ? "" : device.connectivity === "WifiOnly" ? "inet" : "wifi"
+    const place: Place = (try sync(webView.hidden)) ? "Background" : device.readiness === "Sleeping" ? "Asleep" : device.surface === "Home" ? "Home" : "OtherScreen"
+    const app = noticeAppForSurface(device.surface)
+    const expanded = assistant.presentation === "Expanded"
     const question = try proposals.get()
-    const commitmentReviewing = commitment.stage === "Guarded" || commitment.stage === "Authorized"
+    const commitmentReviewing = commitment.stage === "Guarded"
     const blocked = presented(try requests.get()).id !== 0 || (asking(question) && question.agreed === 0) || commitmentReviewing || (try mailReviewing())
     if (place !== n.place) try Effect.orDie(notices.send({ type: "move", place }, sentBy("Host")))
-    if (place === "Background" && n.place !== "Background") try report(queued(n))
-    if (says !== n.screenSaysOffline) try Effect.orDie(notices.send({ type: "observeScreen", says }, sentBy("Host")))
-    if (cause !== n.offlineCause) try Effect.orDie(notices.send({ type: "observeCause", cause }, sentBy("Host")))
+    if ((place === "Background" || place === "Asleep") && (n.place === "Home" || n.place === "OtherScreen")) try report(queued(n))
+    if (app !== n.app) try Effect.orDie(notices.send({ type: "observeApp", app }, sentBy("Host")))
+    if (expanded !== n.expanded) try Effect.orDie(notices.send({ type: "expand", expanded }, sentBy("Host")))
     if (blocked !== n.blocked) try Effect.orDie(notices.send({ type: "cover", blocked }, sentBy("App")))
   }
 
   effect function expireAfter(notice: Notice) {
-    try sleep(shownAtLeastMs)
-    const waits = (try notices.get()).waiting.length > 0
-    if (!waits) try sleep(lifetimeMs(notice.offer) - shownAtLeastMs)
-    const elapsed = waits ? shownAtLeastMs : lifetimeMs(notice.offer)
+    const elapsed = lifetimeMs(notice.offer)
+    try sleep(elapsed)
     uninterruptible {
       const sent = serial(notices.send({ type: "expire", id: notice.id, elapsed }, sentBy("Host"))) catch () => undefined
       if (sent !== undefined) try report([notice])
     }
-  }
-
-  effect function sendHost(event: HostNoticeEvent) {
-    return try Effect.orDie(notices.send(event, sentBy("Host")))
   }
 
   effect function ended(event: Extract<PersonNoticeEvent, { type: "act" | "closeToast" }>) {
@@ -120,11 +253,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   }
 
   const connection = Stream.changes(Stream.concat(Stream.fromEffect(connected(wifi)), Stream.drop(Stream.changes(Stream.map(workspace.changes, (w) => w.device.connectivity === "Online")), 1)))
-  const told = Stream.changes(Stream.switchMap(connection, (online) => Stream.fromEffect(effect {
-    if (!online && (try workspace.get()).device.connectivity !== "WifiOnly") try sleep(dropSettlesMs)
-    return online
-  })))
-  try fork.scoped Stream.runForEach(told, (online) => Effect.orDie(notices.send({ type: "observeConnection", online }, sentBy("Host"))))
+  try fork.scoped Stream.runForEach(connection, (online) => Effect.orDie(notices.send({ type: "observeConnection", online }, sentBy("Host"))))
   effect function causesOf(registry: Registry) {
     const mail: Stream.Stream<MailSource>[] = []
     const calendars: Stream.Stream<CalendarSource>[] = []
@@ -141,9 +270,10 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     const sources: Stream.Stream<readonly MailSource[]> = mail.length === 0 ? Stream.make([]) : Stream.zipLatestAll(...mail)
     const views: Stream.Stream<readonly CalendarSource[]> = calendars.length === 0 ? Stream.make([]) : Stream.zipLatestAll(...calendars)
     return Stream.map(Stream.zipLatest(sources, views), ([currentMail, currentCalendars]) => {
-      const ids = new Set([...signedOut(registry, [...currentMail]).map((s) => s.account), ...shownProviderCalendars(registry, [...currentCalendars]).filter((c) => c.view.feedNeedsSignIn).map((c) => c.key)])
-      const names = registry.accounts.filter((a) => ids.has(a.id)).map((a) => a.name || a.address)
-      return { signIn: namesTogether(names), noEmail: showsConnect(registry) }
+      const mailId = homeSignIn(registry, [...currentMail])
+      const id = mailId === 0 ? homeCalendarSignIn(registry, [...currentCalendars]) : mailId
+      const named = registry.accounts.find((a) => a.id === id)
+      return { signIn: named === undefined ? "" : named.name || named.address, noEmail: showsConnect(registry) }
     })
   }
   const owners = Stream.changes(Stream.map(setups.changes, (s) => surfaceOwner(s, webView.window.location.hash)))
@@ -155,12 +285,10 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     Stream.map(workspace.changes, ({ device, assistant, commitment }) => ({
       surface: device.surface,
       readiness: device.readiness,
-      open: assistant.presentation !== "Closed",
-      settings: device.settingsPage,
-      connectivity: device.connectivity,
-      commitmentBlocked: commitment.stage === "Guarded" || commitment.stage === "Authorized",
+      expanded: assistant.presentation === "Expanded",
+      commitmentBlocked: commitment.stage === "Guarded",
     })),
-    (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.open === b.open && a.settings === b.settings && a.connectivity === b.connectivity && a.commitmentBlocked === b.commitmentBlocked
+    (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.expanded === b.expanded && a.commitmentBlocked === b.commitmentBlocked
   )
   const requestBlocked = Stream.changes(Stream.map(requests.changes, (r) => presented(r).id !== 0))
   const proposalBlocked = Stream.changes(Stream.map(proposals.changes, (q) => asking(q) && q.agreed === 0))
@@ -182,30 +310,12 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
     Stream.as(Stream.fromEventListener(webView.document, "visibilitychange"), undefined)
   ], { concurrency: "unbounded" })
   try fork.scoped Stream.runForEach(scene, () => serial(follow()))
-  // spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"
-  const announced = Stream.changesWith(Stream.map(notices.changes, (n) => {
-    const shown = onScreen(n)
-    return shown.tag === "BannerShown" && shown.banner.kind !== "ReminderBanner" ? shown.banner : undefined
-  }), (a, b) => a?.kind === b?.kind && a?.subject === b?.subject)
-  try fork.scoped Stream.runDrain(Stream.switchMap(announced, (banner) => banner === undefined ? Stream.empty : Stream.fromEffect(effect {
-    try sleep(noticeClosesItselfMs)
-    notices.send({ type: "closeBanner", kind: banner.kind }, sentBy("Host")) catch () => undefined
-  })))
-  // spec/app/notices.md, "A due reminder is a notice on every screen and an Android notification in the background"
-  const dueCount = Stream.changes(Stream.map(notices.changes, (n) => n.reminders.length))
-  let lastDue = 0
-  try fork.scoped Stream.runForEach(dueCount, effect (count) => {
-    const more = count > lastDue
-    lastDue = count
-    if (!more || (try sync(webView.hidden))) return
-    if ((try workspace.get()).device.readiness === "Sleeping") workspace.send({ type: "changeLifecycle", lifecycle: "WakeDevice" }, sentBy("Host")) catch () => undefined
-  })
-  const days = Stream.drop(Stream.changes(Stream.mapEffect(Stream.tick("1 minute"), () => Effect.map(Clock.currentTimeMillis, (now) => new Date(now).toDateString()))), 1)
-  const startDay: BareHostNoticeAction = "startDay"
-  try fork.scoped Stream.runForEach(days, () => sendHost({ type: startDay }))
-  const showing = Stream.changesWith(Stream.map(notices.changes, (n) => n.shown.at(0) === undefined ? undefined : { notice: n.shown[0], waits: n.waiting.length > 0 }),
-    (a, b) => a?.notice.id === b?.notice.id && a?.waits === b?.waits)
-  try fork.scoped Stream.runDrain(Stream.switchMap(showing, (x) => x === undefined ? Stream.empty : Stream.fromEffect(expireAfter(x.notice))))
+  const showing = Stream.changesWith(Stream.map(notices.changes, (n) => n.shown.at(0)), (a, b) => a?.id === b?.id)
+  try fork.scoped Stream.runDrain(Stream.switchMap(showing, (x) => x === undefined ? Stream.empty : Stream.fromEffect(expireAfter(x))))
+
+  if (Option.isSome(careOption)) {
+    try attachCareNoticeSync(workspace, careOption.value, notices, serial)
+  }
 
   if (reminderPort !== undefined) {
     const port = reminderPort
@@ -228,7 +338,8 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
           return false
         }
         try follow()
-        return (try notices.get()).place !== "Background"
+        const place = (try notices.get()).place
+        return place === "Home" || place === "OtherScreen"
       })
       if (!active) return
       const received = timeout(effect {
@@ -242,21 +353,26 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
           return
         }
         try follow()
-        if ((try notices.get()).place === "Background") return
+        const place = (try notices.get()).place
+        if (place !== "Home" && place !== "OtherScreen") return
         const current = new Set(received.reminders.map((reminder) => reminder.id))
         for (const [subject, id] of known) if (!current.has(id)) try remove(subject)
+        const knownIds = new Set(known.values())
         for (const reminder of received.reminders) {
-          if ([...known.values()].includes(reminder.id)) continue
+          if (knownIds.has(reminder.id)) continue
           const label = reminderLabel(reminder)
           let subject = label
           for (let i = 2; known.has(subject); i++) subject = label + " (" + i + ")"
           const admitted = notices.send({ type: "remind", subject }, sentBy("App")) catch () => undefined
-          if (admitted !== undefined) known.set(subject, reminder.id)
+          if (admitted !== undefined) {
+            known.set(subject, reminder.id)
+            knownIds.add(reminder.id)
+          }
         }
       })
     })
     const accountChanges = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount.tag))
-    const returnedToForeground = Stream.filter(Stream.changes(Stream.map(notices.changes, (n) => n.place === "Background")), (background) => !background)
+    const returnedToForeground = Stream.filter(Stream.changes(Stream.map(notices.changes, (n) => n.place === "Home" || n.place === "OtherScreen")), (inFront) => inFront)
     try fork.scoped Stream.runForEach(Stream.mergeAll(
       [listen, accountChanges, returnedToForeground, Stream.fromEventListener(webView.document, "visibilitychange")], { concurrency: "unbounded" }), () => refresh)
     try fork.scoped Stream.runForEach(Stream.fromPubSub(replies), (reply) => Effect.ignore(effect {
@@ -283,8 +399,8 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   }
 
   return {
-    effect raise(notice: Omit<Notice, "id">) {
-      return queued(try serial(notices.send({ type: "raise", ...notice }, sentBy("App")))).at(-1)?.id
+    effect raise(notice: Omit<Notice, "id">, observed: boolean) {
+      return queued(try serial(notices.send({ type: "raise", ...notice, observed }, sentBy("App")))).at(-1)?.id
     },
     effect act(id: number) {
       const notice = try serial(ended({ type: "act", id }))
@@ -294,12 +410,29 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
       const notice = try serial(ended({ type: "closeToast", id }))
       if (notice !== undefined) try report([notice])
     },
-    effect closeBanner(kind: BannerKind) {
-      notices.send({ type: "closeBanner", kind }, sentBy("Person")) catch () => undefined
+    effect askHer(kind: AskKind, app: NoticeApp, subject: string) {
+      const next = serial(notices.send({ type: "askHer", kind, app, subject }, sentBy("App"))) catch () => undefined
+      return next?.asks.at(-1)?.id
+    },
+    effect settleAsk(id: number) {
+      const existing = (try notices.get()).asks.find((a) => a.id === id)
+      const settled = serial(notices.send({ type: "settleAsk", id }, sentBy("App"))) catch () => undefined
+      if (settled !== undefined && existing !== undefined) {
+        try PubSub.publish(replies, Reply.SettleAsk({ id, app: existing.app, kind: existing.kind, subject: existing.subject }))
+      }
+    },
+    effect remindDue(subject: string) {
+      serial(notices.send({ type: "remindDue", subject }, sentBy("App"))) catch () => undefined
+    },
+    effect dismissDue(subject: string) {
+      serial(notices.send({ type: "dismissReminder", subject }, sentBy("App"))) catch () => undefined
     },
     effect readAloud() {
-      const spoken = notices.send({ type: "readAloud" }, sentBy("Person")) catch () => undefined
+      const spoken = serial(notices.send({ type: "readAloud" }, sentBy("Person"))) catch () => undefined
       return spoken !== undefined
+    },
+    effect setSpeakReminders(speak: boolean) {
+      serial(notices.send({ type: "setSpeakReminders", speak }, sentBy("Person"))) catch () => undefined
     },
     effect setManagedReviewing(reviewing: boolean) {
       try SubscriptionRef.set(managedReviewing, reviewing)

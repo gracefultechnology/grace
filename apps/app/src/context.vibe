@@ -1,4 +1,5 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/mailboxes.md, "Grace is shown only what Margaret can see"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/calendars.md, "A switched-off account’s appointments and reminders show nowhere, to her or to Grace"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/mailboxes.md, "Grace is shown only what Margaret can see"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/calendars.md, "A switched-off account’s appointments and reminders show nowhere, to her or to Grace"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
+import { classifyHealthQuery } from "@repo/platform"
 import { Machine as Accounts, type Accounts as Registry, mailAccounts, type Problem, type Provider, told as accountsTold } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { calendarContext, type CalendarSource, type CalendarTold, dayRows, lead, openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
@@ -16,7 +17,7 @@ import type { MailContent } from "./connector.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import type { GuidedManagedSelection } from "./managedReads.vibe"
 import { namesCode, withhold } from "./private.ts"
-import { Action } from "./reply.schema.ts"
+import { Action, tapOnlyCareActions } from "./reply.schema.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, sameSiteOrigin, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
@@ -99,10 +100,13 @@ export effect function looker() {
 }
 
 const surfaces: Record<Surface, string> = {
-  Home: "Home", Calendar: "Calendar", Email: "Email", Passwords: "Passwords", Browser: "the internet", Files: "Files", DeviceSettings: "Settings"
+  Home: "Home", Calendar: "Calendar", Email: "Email", Passwords: "Passwords", Browser: "the internet", VideoCalling: "Video calling",
+  Reminders: "Reminders", Photos: "Photos", Documents: "Documents", Music: "Music", Videos: "Videos", Rides: "Rides",
+  Delivery: "Delivery", Services: "Services", DeviceSettings: "Settings"
 }
 const pages: Record<SettingsPage, string> = {
-  TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi", AccountSettings: "Account", EmailCalendarSettings: "Email & calendar", AboutSettings: "About"
+  TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi", AccountSettings: "Account", EmailCalendarSettings: "Email & calendar",
+  PeopleWhoHelpSettings: "People who help", RememberedSettings: "What Grace remembers", AboutSettings: "About"
 }
 const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Other email" }
 const whereShown: Partial<Record<Folder, string>> = { TrashFolder: ", in Trash", SentFolder: ", their own email in Sent, which they can forward but not reply to" }
@@ -147,8 +151,24 @@ const described = (kind: Kind) =>
 
 const kinds = Option.getOrElse(Schema.decodeUnknownOption(Kinds)(Schema.toJsonSchemaDocument(Action).schema), () => ({ anyOf: [] }))
 const known = new Set(kinds.anyOf.flatMap((kind) => kind.properties.kind?.enum ?? []))
+const omittedFromPromptVocabulary: ReadonlySet<string> = new Set([
+  ...tapOnlyCareActions,
+  "draftMessage",
+  "deleteAppointment",
+  "confirmAppointment",
+  "cancelAppointment",
+  "fill",
+  "ReachNamedPage",
+  "SortPublicListing",
+  "SearchPublicSite",
+  "ReadLatestRecord",
+])
+const promptKinds = kinds.anyOf.filter((kind) => {
+  const name = kind.properties.kind?.enum?.[0]
+  return name === undefined || !omittedFromPromptVocabulary.has(name)
+})
 
-export const vocabulary = `Each action is one object in "actions": ${kinds.anyOf.map(described).join("; ")}. A field marked ? may be left out. An action written any other way is not done.`
+export const vocabulary = `Each action is one object in "actions": ${promptKinds.map(described).join("; ")}. A field marked ? may be left out. An action written any other way is not done.`
 
 const mailTarget = (account: number, ref: string) => `mail:${account}:${ref}`
 const eventTarget = (key: number, id: string) => `event:${key}:${id}`
@@ -178,12 +198,16 @@ export function privateMessageIndex(c: Conversation): number {
   return bad < 0 ? -1 : offset + bad
 }
 
+export const divertedWords = "[A message Grace answered with a safety notice]"
+
 export function sendable(c: Conversation) {
   if (privateMessageIndex(c) >= 0) return undefined
   const history = sentHistory(c)
   const offset = c.messages.length - history.length
   return history.map(({ author, text }, index) => {
-    const clean = withhold({ text, passwords: [] })
+    const clean = author === "HumanMessage" && classifyHealthQuery(text).target !== "NoEscalation"
+      ? divertedWords
+      : withhold({ text, passwords: [] })
     const cut = author === "GraceMessage" ? c.interrupted.findLast((item) => item.message === offset + index) : undefined
     const content = cut !== undefined && cut.spoken < clean.length
       ? `${clean.slice(0, cut.spoken)} [interrupted before finishing; the person did not hear: ${clean.slice(cut.spoken)}]`
@@ -293,7 +317,7 @@ function viewing(s: Scene, account: number, m: Mailbox): Part {
   const file = m.assets.find((a) => a.sourceRef === m.attachmentRef)
   const what = file === undefined ? "an attachment from it is open" : file.kind === "Photo"
     ? `a photo is open full size, ${photoPosition(m) + 1} of ${photoAssets(m).length}`
-    : `${quoted(cleaned(file.name))} is open, with Save to Files`
+    : `${quoted(cleaned(file.name))} is open, with Save to Documents`
   return { lines: [`Email is showing ${sender(s, account, m.messageRef)}: ${what}. Back returns to the email.`], targets: [] }
 }
 
@@ -576,6 +600,9 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
   const part = legacy || (device.surface !== "Email" && device.surface !== "Calendar") ? screen(s)
     : { lines: visibleManaged === "" ? [] : [visibleManaged], targets: [] }
   const reports = [...notDone.map(({ action, outcome, detail }) => `${action.kind} ${outcomes[outcome]}${detail ? ` (${detail})` : ""}`), ...unread.map(unreadReport)]
+  const activeBrowserWalkthrough = device.surface === "Browser" &&
+    s.workspace.execution.phase !== "Idle" &&
+    !s.workspace.plan.steps.some((step) => step.tag === "ReadMail" || step.tag === "ReadCalendar" || step.tag === "SaveMailAppointment")
   const lines = [
     `It is ${today(now)}.`,
     `On the screen: ${surfaces[device.surface]}. The internet is ${device.connectivity === "Online" ? "connected" : "not connected"}. Your window is ${assistant.presentation === "Expanded" ? "expanded" : "compact"}.`,
@@ -583,7 +610,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     ...part.targets.length === 0 ? [] : [`Targets you may point at: ${part.targets.join(", ")}.`],
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
     ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
-    ...legacy && !privateView ? always(s, now) : [],
+    ...legacy && !privateView && !activeBrowserWalkthrough ? always(s, now) : [],
     ...assistant.activity === "NoTask" ? [] : [`You are helping with: ${assistant.goal}.`],
     ...walkthroughStatusLines(s.workspace, s.walkthroughHistory, s.walkthroughDetails),
     ...reports.length === 0 ? [] : [`The tablet, not the person, tells you about your last answer: ${reports.join("; ")}. If you told them it was done, say plainly and kindly that it was not.`],

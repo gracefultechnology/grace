@@ -8,10 +8,12 @@ back with Ask Grace, then Grace's own question, "What would you like to
 do?". Set-up uses English and one voice. It offers no language or wake-word picker.
 
 This follows PRD ONB-01 to ONB-03 (`prototype/prd.md:923–927`), with three
-changes. Wi-Fi comes first because Grace needs a connection to think. To
-answer a question, Grace also needs a connected email account and a usable
-cloud account. ONB-01 lets only the sign-in be skipped; here every step
-but the explanation can be put off, each at a stated cost.
+changes. Wi-Fi comes first, because thinking and
+speech run in the cloud. Email is optional: Grace thinks once the cloud
+account behind speech and reasoning is usable and the tablet is online, so
+Not now on the email step leaves only Email and Calendar empty. ONB-01 lets
+only the sign-in be skipped; here every step but the explanation can be put
+off, each at a stated cost.
 
 Set-up is its own record. Its fixed written lines have recordings of
 Grace's Cartesia voice bundled with the tablet, including the steps before
@@ -34,8 +36,8 @@ Each step is pending, done (answered, or already true) or put off with Not
 now. The facts are what the host reports: whether the tablet is online, whether an email account is connected, whether the cloud account
 is signed in and usable (signed in, and not needing attention), whether she
 has a saved name, and whether cloud speech is available. Grace can think
-only while an email account is connected, the cloud account is usable and
-the tablet is online. The hand-over is the place after the last step, where
+while the cloud account is usable and the tablet is online, with or without
+an email account. The hand-over is the place after the last step, where
 set-up is ending.
 
 ```quint
@@ -59,7 +61,7 @@ pure def nextStep(st: SetupStage): SetupStage =
   else if (st == PaceStep) TextSizeStep else if (st == TextSizeStep) ExplainStep else if (st == ExplainStep) TalkStep
   else if (st == TalkStep) TypeStep else if (st == TypeStep) CloseStep else if (st == CloseStep) ReopenStep else HandOverStep
 pure val noFacts: SetupFacts = { online: false, accountConnected: false, cloudUsable: false, named: false, speechAvailable: false }
-pure def graceThinks(f: SetupFacts): bool = f.accountConnected and f.cloudUsable and f.online
+pure def graceThinks(f: SetupFacts): bool = f.cloudUsable and f.online
 pure def outcomeOf(p: SetupProgress, st: SetupStage): StepOutcome = p.outcomes.getOr(orderOf(st), Pending)
 pure def withOutcome(p: SetupProgress, st: SetupStage, answered: bool): int -> StepOutcome = p.outcomes.put(orderOf(st), outcomeFor(answered))
 pure def outcomeFor(answered: bool): StepOutcome = if (answered) Done else PutOff
@@ -103,9 +105,9 @@ pure def settledProgress(p: SetupProgress, f: SetupFacts): SetupProgress =
 
 ### Once started, the current step is never one already true
 
-Discovered by the proof: without it, nothing showed that Not now on the
-account step happens only while no account is connected, so a put-off
-account could have stood beside a connected one.
+Discovered by the proof: without it, nothing showed that Not now on a step
+happens only while its outcome is not yet true, so a put-off step could have
+stood beside a fact that already settles it.
 
 ```quint
 pure def alwaysTheCurrentStepIsNotAlreadyTrue(s: Setup): bool =
@@ -234,14 +236,12 @@ pure def ringOn(s: Setup): RingTarget =
 
 ### Every step but the explanation can be put off, at a stated cost, and is offered again in one place
 
-Not now on Wi-Fi moves on, and the account step then waits for the
-internet, so offline set-up stops there: her name, pace and text size come
-after it. The account step offers Wi-Fi again, as the one thing it needs.
-Not now on the account takes her to Home, where the browser, Settings and
-the Wi-Fi page work by hand and Grace's window says she needs an account to
-help; Email and Calendar stay empty. Set-up stays on Home until she taps
-Carry on setting up, its one way back; once an account is connected the
-account step is settled, and carrying on starts at the step after it. Not
+Not now on Wi-Fi moves on, and the email step offers Wi-Fi again, as the
+one thing connecting an email needs; the hand-over waits on Home for the
+internet. Not now on the email step moves on to her name: Grace still helps
+with everything but email, Email and Calendar stay empty, and Email offers
+Connect your email whenever she wants it; once an account is connected the
+email step is settled. Not
 now on the name means Grace greets her without one, and her name can be
 given later in Settings. On pace or text size, the live preview is undone,
 the current setting stays, and Settings has the same choice. On a practice
@@ -251,50 +251,61 @@ the only way on. Not now on the last practice step reaches the hand-over as
 answering it does. The explanation of what Grace does has only Next.
 
 ```quint
-type SkipCost = NeedsInternet | GraceCannotHelp | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
-type OfferedAgain = OnTheAccountStep | CarryOnSettingUp | InSettings | InGracesWindow | NotOffered
+type SkipCost = NeedsInternet | NoEmailYet | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
+type OfferedAgain = OnTheAccountStep | InEmail | InSettings | InGracesWindow | NotOffered
 pure def skipCost(st: SetupStage): SkipCost =
-  if (st == WifiStep) NeedsInternet else if (st == AccountStep) GraceCannotHelp
+  if (st == WifiStep) NeedsInternet else if (st == AccountStep) NoEmailYet
   else if (st == NameStep) GreetsWithoutName else if (st == PaceStep or st == TextSizeStep) KeepsCurrentSetting
   else if (st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep) LearnsLater else NotSkippable
 pure def offeredAgain(st: SetupStage): OfferedAgain =
-  if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) CarryOnSettingUp
+  if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) InEmail
   else if (st == NameStep or st == PaceStep or st == TextSizeStep) InSettings
   else if (st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep) InGracesWindow else NotOffered
 pure def canSkip(s: Setup, st: SetupStage): bool = s.phase == Answering and st == s.progress.step and skipCost(st) != NotSkippable
-pure def skip(s: Setup, st: SetupStage): Setup =
-  if (st == AccountStep)
-    { ...s, phase: Away, wentAway: true, progress: { ...s.progress, outcomes: withOutcome(s.progress, st, false) } }
-  else moveOn(st, s, false)
+pure def skip(s: Setup, st: SetupStage): Setup = moveOn(st, s, false)
 pure def accountPutOff(s: Setup): bool = outcomeOf(s.progress, AccountStep) == PutOff
 pure def lawEveryPutOffStepIsOfferedAgain(st: SetupStage): bool =
   (skipCost(st) == NotSkippable) == (offeredAgain(st) == NotOffered)
 ```
 
-### Set-up never passes the account step without an account
+### Grace helps without an email account
 
-Nothing claims Grace can help before she can think and speak. The account
-step says plainly what connecting lets Grace do: read her email and
-calendar to help her, and send an email, move one to Trash or change an
-event only when she says so. An account put off is still missing, and
-set-up is still at its step; while the account step is current it is never
-yet done.
+The email step says plainly what connecting lets Grace do: read her email
+and calendar to help her, and send an email, move one to Trash or change an
+event only when she says so. Whether Grace can think never depends on an
+email account: only on the cloud account being usable and the tablet being
+online.
 
 ```quint
-pure def stepAccountIsPassedOnlyWithAnAccount(before: Setup, after: Setup): bool =
-  (before.progress.step == AccountStep and after.progress.step != AccountStep) implies after.facts.accountConnected
-pure def alwaysPutOffAccountIsStillMissing(s: Setup): bool =
-  accountPutOff(s) implies (not(s.facts.accountConnected) and s.progress.step == AccountStep)
+pure def factsWith(online: bool, connected: bool, usable: bool): SetupFacts =
+  { online: online, accountConnected: connected, cloudUsable: usable, named: false, speechAvailable: false }
+pure def lawGraceThinksWithoutEmail(online: bool, connected: bool, usable: bool): bool =
+  graceThinks(factsWith(online, connected, usable)) == graceThinks(factsWith(online, not(connected), usable)) and
+  (graceThinks(factsWith(online, connected, usable)) iff (usable and online))
+```
+
+### A put-off email step is still missing, and the email step is done only with an account
+
+Not now on the email step never claims an account: while it stays put off
+no email account is connected, and the moment one is connected the step is
+done. The email step is marked done only while an email account is
+connected, so set-up never says her email is connected when it is not.
+
+```quint
+pure def alwaysPutOffEmailIsStillMissing(s: Setup): bool =
+  accountPutOff(s) implies not(s.facts.accountConnected)
+pure def stepEmailIsDoneOnlyWithAnAccount(before: Setup, after: Setup): bool =
+  (outcomeOf(before.progress, AccountStep) != Done and outcomeOf(after.progress, AccountStep) == Done) implies
+    after.facts.accountConnected
 ```
 
 ### Set-up ends only while Grace can think
 
 The hand-over opens a conversation in which Grace must think, so it is
-saved and ended only while an email account is connected, the cloud
-account is usable and the tablet is online. Reaching the hand-over at any
-other time leaves her on Home, which says what is missing (the internet, an
-account, or an account that needs attention), and Carry on setting up comes
-back when Grace can think.
+saved and ended only while the cloud account is usable and the tablet is
+online. Reaching the hand-over at any other time leaves her on Home, which
+says what is missing (the internet, or an account that needs attention),
+and Carry on setting up comes back when Grace can think.
 
 ```quint
 pure def alwaysTheEndIsSavedOnlyWhileGraceCanThink(s: Setup): bool =
@@ -430,7 +441,7 @@ pure def lawSetUpChoicesArePreferencePreviews(settings: P::DisplayPreferences, p
 
 ### Every way through set-up is reachable
 
-A finished set-up, a failed save, a put-off account, a put-off Wi-Fi step,
+A finished set-up, a failed save, set-up carrying on with email put off, a put-off Wi-Fi step,
 a resumed set-up, Talk tried aloud, and
 set-up waiting on Home at the hand-over for Grace to be able to think are
 all reachable.
@@ -447,7 +458,8 @@ pure val weight_retryEnd = 16
 pure val weight_runAgain = 16
 pure def sometimesFinished(s: Setup): bool = s.phase == Ended
 pure def sometimesSaveFailed(s: Setup): bool = s.phase == EndFailed
-pure def sometimesAccountPutOff(s: Setup): bool = s.phase == Away and accountPutOff(s)
+pure def sometimesCarriesOnWithoutEmail(s: Setup): bool =
+  accountPutOff(s) and not(s.facts.accountConnected) and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def sometimesWifiPutOff(s: Setup): bool = outcomeOf(s.progress, WifiStep) == PutOff
 pure def sometimesResumed(s: Setup): bool = s.phase == Answering and s.wentAway and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def sometimesTalkTriedAloud(s: Setup): bool = outcomeOf(s.progress, TalkStep) == Done

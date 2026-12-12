@@ -1,0 +1,1065 @@
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
+import type {
+  AuditCategory,
+  AuditResultKind,
+  CarePlanMode,
+} from "@repo/shared"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import {
+  Schemas as CompanionSchemas,
+  type SecretEnclaveSessionToken,
+  type ValidGrants,
+} from "../gen/companion.effect.vibe"
+import type { BillCarePlan } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import type { DeliveryKind, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
+import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
+import {
+  NOT_CONNECTED,
+  type CaregiverRole,
+  type CompanionAuditRecord,
+  type LiveKitConnection,
+} from "./companionTypes.ts"
+import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
+import {
+  CallingResponseSchema,
+  CloudInviteLookupSchema,
+  CompanionSyncResponseSchema,
+  EnclaveAuditChainBody,
+  EnclaveDocumentsGetSchema,
+  LegacyInviteLookupSchema,
+} from "./enclaveWireSchemas.ts"
+
+export error EnclaveRequestError {
+  endpoint: string
+  status: number
+  reason: string
+}
+
+export interface EnclaveAuditAppendInput {
+  readonly category: AuditCategory
+  readonly resultKind: AuditResultKind
+  readonly actionCode: string
+  readonly sealBatch?: boolean
+}
+
+schema EnclaveMediaReceiptBody {
+  readonly id: string
+  readonly tabletReported: boolean
+}
+
+schema EnclaveCircleMemberSummary {
+  readonly memberId: string
+  readonly role: string
+  readonly status: string
+}
+
+schema EnclaveCircleSnapshotBody {
+  readonly householdId: string
+  readonly carePlan: string
+  readonly members: readonly EnclaveCircleMemberSummary[]
+}
+
+export type EnclaveAuditChainRecord = CompanionAuditRecord
+
+export interface EnclaveAuditChainSnapshot {
+  readonly records: readonly EnclaveAuditChainRecord[]
+  readonly verified: boolean
+  readonly retentionMinDays: number
+  readonly headHashHex: string
+}
+
+export interface EnclaveInvitePayload {
+  readonly code: string
+  readonly inviteToken: string
+  readonly inviteId: string
+  readonly householdId: string
+  readonly invitedBy: string
+  readonly firstName: string
+  readonly grants: ValidGrants
+  readonly memberId?: string
+  readonly role?: CaregiverRole
+}
+
+export interface EnclaveMediaReceipt {
+  readonly id: string
+  readonly tabletReported: boolean
+  readonly revision?: number
+}
+
+export interface EnclaveCircleSnapshot {
+  readonly householdId: string
+  readonly carePlan: string
+  readonly members: readonly {
+    readonly memberId: string
+    readonly role: string
+    readonly status: string
+  }[]
+}
+
+export interface EnclaveDigestSnapshot {
+  readonly householdId: string
+  readonly revision: number
+  readonly seniorName: string
+  readonly online: boolean
+  readonly batteryPct: number
+  readonly data: Readonly<Record<string, unknown>>
+}
+
+export interface EnclaveCalendarSnapshot {
+  readonly householdId: string
+  readonly revision: number
+  readonly data: Readonly<Record<string, unknown>>
+}
+
+export interface EnclaveCallingSnapshot {
+  readonly householdId: string
+  readonly state: unknown
+  readonly livekit?: LiveKitConnection
+}
+
+export interface EnclaveDocumentSnapshotItem {
+  readonly documentId: string
+  readonly visibilityScope: string
+  readonly quarantineStatus: string
+  readonly agentContextAllowed: boolean
+  readonly externalCallShareable: boolean
+}
+
+export interface EnclaveCircleActionPayload {
+  readonly action: string
+  readonly memberId?: string
+  readonly inviteToken?: string
+  readonly name?: string
+  readonly role?: string
+  readonly targetPlan?: CarePlanMode
+  readonly level?: string
+  readonly on?: boolean
+  readonly allowed?: boolean
+  readonly hash?: string
+  readonly word?: string
+  readonly concern?: string
+  readonly number?: number
+  readonly section?: string
+  readonly data?: Readonly<Record<string, unknown>>
+}
+
+export interface EnclaveCompanionSyncPayload {
+  readonly action?: string
+  readonly data: Readonly<Record<string, unknown>>
+  readonly expectedRevision?: number
+}
+
+export interface EnclavePairingActionPayload {
+  readonly action: string
+  readonly inviteCode?: string
+  readonly inviteToken?: string
+  readonly hash?: string
+  readonly granted?: boolean
+  readonly expectedRevision?: number
+}
+
+export type EnclaveCallingActionPayload =
+  | { readonly action: "syncCircle" }
+  | { readonly action: "sfuJoined"; readonly who: string }
+  | { readonly action: "joinCall" }
+  | { readonly action: "tickRing"; readonly elapsedSec: number }
+  | { readonly action: "confirmMissedPush" }
+  | { readonly event: CallingEvent | Readonly<Record<string, unknown>> }
+
+export interface EnclaveCalendarActionPayload {
+  readonly action: string
+  readonly title?: string
+  readonly kind?: string
+  readonly place?: string
+  readonly way?: string
+  readonly graceTells?: boolean
+  readonly reason?: string
+  readonly provider?: string
+  readonly direction?: string
+  readonly date?: string
+  readonly time?: string
+  readonly expectedRevision?: number
+}
+
+export interface EnclaveReminderItem {
+  readonly id: string
+  readonly title: string
+  readonly timeIso: string
+  readonly recurrence?: "Daily" | "OnDays" | "Once"
+  readonly days?: readonly string[]
+  readonly notes?: string
+  readonly photoRef?: string
+  readonly tellFamily?: boolean
+  readonly done?: boolean
+  readonly outcome?: "Done" | "Skipped" | "Snoozed" | "Upcoming"
+  readonly snoozes?: number
+  readonly snoozedUntilIso?: string
+}
+
+export type EnclaveReminderActionPayload =
+  | { readonly action: "upsert"; readonly reminder: EnclaveReminderItem }
+  | { readonly action: "complete"; readonly id: string }
+  | { readonly action: "skip"; readonly id: string }
+  | { readonly action: "snooze"; readonly id: string; readonly snoozedUntilIso: string }
+  | { readonly action: "remove"; readonly id: string }
+
+export type EnclaveDocumentSwitchPayload =
+  | {
+      readonly docId: string
+      readonly familyCanSee: boolean
+      readonly graceCanUse: boolean
+      readonly highSensitivity?: boolean
+    }
+  | {
+      readonly action: "ingest"
+      readonly documentId: string
+      readonly docCategory: string
+      readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
+      readonly ciphertextHex: string
+      readonly scanText?: string
+      readonly highSensitivity?: boolean
+    }
+  | {
+      readonly action: "updateScopes"
+      readonly documentId: string
+      readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
+      readonly allowAgentContext: boolean
+      readonly allowExternalCall: boolean
+      readonly highSensitivity: boolean
+    }
+
+export interface EnclaveNotificationActionPayload {
+  readonly action: string
+  readonly quiet?: boolean
+  readonly quietFrom?: string
+  readonly quietTo?: string
+  readonly on?: boolean
+  readonly eventId?: string
+  readonly occurrenceId?: string
+  readonly dueMin?: number
+  readonly callId?: string
+  readonly expectedRevision?: number
+}
+
+export interface EnclaveMediaSyncData {
+  readonly id: string
+  readonly kind: string
+  readonly title?: string
+  readonly url?: string
+  readonly durationSec?: number
+}
+
+export type EnclaveMediaActionPayload =
+  | {
+      readonly action: string
+      readonly kind: string
+      readonly id: string
+      readonly title?: string
+      readonly url?: string
+      readonly durationSec?: number
+      readonly expectedRevision?: number
+    }
+  | {
+      readonly action: string
+      readonly data: EnclaveMediaSyncData
+      readonly expectedRevision?: number
+    }
+
+export interface EnclavePushTokenPayload {
+  readonly token: string
+  readonly platform: "ios" | "android" | "web" | "apns" | "apns_voip" | "fcm"
+  readonly deviceId?: string
+}
+
+export type EnclaveRideActionPayload =
+  | { readonly action: "setUpRideVendor"; readonly provider: RideProvider }
+  | {
+      readonly action: "configureRides"
+      readonly fareCapCents: number
+      readonly askEveryTime: boolean
+      readonly mobility: Mobility
+      readonly riderPhone: RiderPhone
+    }
+  | {
+      readonly action: "prepareRide"
+      readonly id: string
+      readonly purpose: TripPurpose
+      readonly destination: string
+      readonly calendarRef: string
+      readonly whenMode: WhenMode
+      readonly whenMin: number
+      readonly travelMin: number
+      readonly returnMode: ReturnMode
+      readonly returnAtMin: number
+      readonly driverNote: string
+      readonly medicalNote?: string
+    }
+  | { readonly action: "askCaregiverToBook" | "declineRide" | "bookRide" | "cancelRide"; readonly id: string }
+  | { readonly action: "requoteRide"; readonly id: string; readonly whenMin: number }
+  | { readonly action: "triggerReadyToGoHome"; readonly id: string; readonly homeId: string }
+
+export type EnclaveGroceryActionPayload =
+  | { readonly action: "setUpStore"; readonly kind: DeliveryKind }
+  | {
+      readonly action: "configureGroceryPolicy"
+      readonly spendCapCents: number
+      readonly askEveryTime: boolean
+      readonly policy: SubstitutionPolicy
+    }
+  | { readonly action: "setStaple"; readonly stapleName: string; readonly everyDays: number }
+  | { readonly action: "approveGroceryCart"; readonly id: string; readonly rev: number }
+  | { readonly action: "declineGroceryCart" | "cancelGroceryOrder" | "requestCoSign" | "settleProblem"; readonly id: string }
+
+export type EnclaveHomeServiceActionPayload =
+  | { readonly action: "setUpServices"; readonly homeAddress: string }
+  | { readonly action: "setServiceCap"; readonly serviceCapCents: number; readonly askEveryTime: boolean }
+  | { readonly action: "addTrustedPro"; readonly proId: string }
+  | { readonly action: "approveVendorQuote" | "releaseAddressAndDispatch" | "requestHireCoSign"; readonly jobId: string; readonly proId: string }
+  | { readonly action: "declineVendorQuote" | "markArrived" | "cancelService"; readonly jobId: string }
+  | { readonly action: "completeService"; readonly jobId: string; readonly invoiceRef: string }
+
+export type EnclaveBillPayActionPayload =
+  | {
+      readonly action: "configureBillPolicy"
+      readonly autoLimitCents: number
+      readonly askEveryTime: boolean
+      readonly carePlan: BillCarePlan | CarePlanMode
+    }
+  | { readonly action: "caregiverCoSignBill" | "haltBillPayment" | "dispatchPayment" }
+
+export type EnclaveMedicationsActionPayload =
+  | {
+      readonly action: "requestPharmacyRefill"
+      readonly medId: string
+      readonly fulfilment: "Pickup" | "Delivery"
+    }
+  | {
+      readonly action: "resolveEscalatedRefill"
+      readonly medId: string
+      readonly confirmationRef: string
+    }
+  | { readonly action: "completeRefill"; readonly medId: string }
+
+export type EnclaveConciergeVoiceActionPayload =
+  | {
+      readonly action: "dial"
+      readonly poolDid: string
+      readonly destinationRef: string
+      readonly brandedReason: string
+      readonly source?: "NoCallerId" | "SharedAttestedPoolDid" | "SeniorPersonalNumber"
+      readonly attestation?: "NoAttestation" | "StirShakenA" | "StirShakenB" | "StirShakenC"
+      readonly deliverDisclosure?: boolean
+      readonly disclosureText?: string
+      readonly consentChoice?: "ConsentPending" | "ConsentGranted" | "ConsentNotesRefused" | "ConsentAiRefused"
+    }
+  | { readonly action: "disclose"; readonly disclosureText?: string }
+  | { readonly action: "consent"; readonly consentChoice: "ConsentPending" | "ConsentGranted" | "ConsentNotesRefused" | "ConsentAiRefused" }
+  | { readonly action: "inbound"; readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow" }
+  | { readonly action: "voicemail"; readonly callbackDisplay: string }
+  | { readonly action: "end" }
+
+export type EnclaveHumanDeskActionPayload =
+  | { readonly action: "verifyAgentPosture"; readonly agentId: string; readonly fido2Ok: boolean; readonly vdiOk: boolean }
+  | { readonly action: "claimEscalatedTicket"; readonly ticketId: string }
+  | { readonly action: "grantJitTaskContext" }
+  | { readonly action: "requestPasswordVaultAccess" }
+  | { readonly action: "evaluateAccess"; readonly target: "TaskContextVault" | "SharedPasswordVault"; readonly reqAgent: string; readonly reqTicket: string }
+  | { readonly action: "reassignTicket"; readonly newAgentId: string }
+  | { readonly action: "closeTicket" }
+  | { readonly action: "revokePosture" }
+  | { readonly action: "resetClosedSession" }
+
+export interface EnclaveComplianceQuestionnaire {
+  readonly product: string
+  readonly nonSamd: boolean
+  readonly zoneMode: string
+  readonly wormRetentionDays: number
+  readonly items: readonly { readonly id: string; readonly question: string; readonly answer: string }[]
+}
+
+export service EnclaveClient {
+  static readonly key = "@repo/companion/EnclaveClient"
+  appendAudit(input: EnclaveAuditAppendInput): void!EnclaveRequestError
+  fetchAuditChain(): readonly EnclaveAuditChainRecord[]!EnclaveRequestError
+  fetchAuditChainDetails(): EnclaveAuditChainSnapshot!EnclaveRequestError
+  changeCarePlan(targetPlan: CarePlanMode): void!EnclaveRequestError
+  fetchCircle(): EnclaveCircleSnapshot!EnclaveRequestError
+  syncCircleAction(payload: EnclaveCircleActionPayload): void!EnclaveRequestError
+  lookupInvite(code: string): EnclaveInvitePayload!EnclaveRequestError
+  syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
+  fetchCalendar(): EnclaveCalendarSnapshot!EnclaveRequestError
+  syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  fetchReminders(): readonly EnclaveReminderItem[]!EnclaveRequestError
+  syncReminders(payload: EnclaveReminderActionPayload): void!EnclaveRequestError
+  fetchCalling(): EnclaveCallingSnapshot!EnclaveRequestError
+  syncCalling(payload: EnclaveCallingActionPayload): EnclaveCallingSnapshot!EnclaveRequestError
+  fetchDocuments(): readonly EnclaveDocumentSnapshotItem[]!EnclaveRequestError
+  syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload): void!EnclaveRequestError
+  syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
+  syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
+  syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
+  syncDelivery(payload: EnclaveGroceryActionPayload): void!EnclaveRequestError
+  syncHomeService(payload: EnclaveHomeServiceActionPayload): void!EnclaveRequestError
+  syncBillDecision(payload: EnclaveBillPayActionPayload): void!EnclaveRequestError
+  syncMedications(payload: EnclaveMedicationsActionPayload): void!EnclaveRequestError
+  fetchEnclaveHealth(): Readonly<Record<string, unknown>>!EnclaveRequestError
+  fetchB2bQuestionnaire(): EnclaveComplianceQuestionnaire!EnclaveRequestError
+  fetchConciergeVoice(): Readonly<Record<string, unknown>>!EnclaveRequestError
+  syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
+  simulateCarrierInbound(payload: {
+    readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
+    readonly householdId?: string
+  }): Readonly<Record<string, unknown>>!EnclaveRequestError
+  fetchHumanDesk(): Readonly<Record<string, unknown>>!EnclaveRequestError
+  syncHumanDesk(payload: EnclaveHumanDeskActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
+  shredHousehold(confirmHouseholdId?: string): Readonly<Record<string, unknown>>!EnclaveRequestError
+}
+
+function configuredEnclaveOrigin(): string {
+  const raw = import.meta.env.VITE_ENCLAVE_API_ORIGIN
+  return typeof raw === "string" ? raw.trim() : ""
+}
+
+function configuredSessionToken(): SecretEnclaveSessionToken | undefined {
+  const raw = import.meta.env.VITE_ENCLAVE_SESSION_TOKEN
+  return typeof raw === "string" ? parseEnclaveSessionToken(raw) : undefined
+}
+
+export type EnclaveSessionTokenSource = SecretEnclaveSessionToken | (() => string | undefined)
+
+type ParsedOrigin =
+  | { readonly kind: "unconfigured" }
+  | { readonly kind: "valid"; readonly origin: string }
+  | { readonly kind: "invalid"; readonly reason: string }
+
+function parseEnclaveOrigin(raw: string): ParsedOrigin {
+  const trimmed = raw.trim()
+  if (trimmed === "") return { kind: "unconfigured" }
+  const parsed = URL.parse(trimmed)
+  if (parsed === null) {
+    return { kind: "invalid", reason: "Configured enclave origin is not a valid URL" }
+  }
+  const isLoopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost"
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
+    return { kind: "invalid", reason: "Household enclave origin must use HTTPS" }
+  }
+  return { kind: "valid", origin: parsed.origin }
+}
+
+const ROUTE_PATHS = {
+  health: "/api/product/enclave/health",
+  audit: "/api/product/enclave/audit",
+  auditChain: "/api/product/enclave/audit/chain",
+  privacyShred: "/api/product/enclave/privacy/shred",
+  circle: "/api/product/enclave/circle",
+  pairing: "/api/product/enclave/companion/pairing",
+  pairingInvite: "/api/product/enclave/companion/pairing/invite",
+  pushToken: "/api/product/enclave/companion/push-token",
+  digest: "/api/product/enclave/companion/digest",
+  calendar: "/api/product/enclave/companion/calendar",
+  reminders: "/api/product/enclave/reminders",
+  calling: "/api/product/enclave/calling",
+  documents: "/api/product/enclave/documents",
+  notifications: "/api/product/enclave/companion/notifications",
+  media: "/api/product/enclave/companion/media",
+  rides: "/api/product/enclave/concierge/rides",
+  grocery: "/api/product/enclave/concierge/grocery",
+  homeServices: "/api/product/enclave/concierge/home-services",
+  billPay: "/api/product/enclave/concierge/bill-pay",
+  medications: "/api/product/enclave/concierge/medications",
+  conciergeVoice: "/api/product/enclave/concierge/voice",
+  conciergeVoiceCarrier: "/api/product/enclave/concierge/voice/carrier",
+  humanDesk: "/api/product/enclave/concierge/human-desk",
+  b2bQuestionnaire: "/api/product/enclave/compliance/b2b-questionnaire",
+} as const
+
+export const COMPANION_ENCLAVE_ENDPOINTS = [
+  { method: "GET", path: ROUTE_PATHS.health },
+  { method: "POST", path: ROUTE_PATHS.audit },
+  { method: "GET", path: ROUTE_PATHS.auditChain },
+  { method: "POST", path: ROUTE_PATHS.privacyShred },
+  { method: "GET", path: ROUTE_PATHS.circle },
+  { method: "POST", path: ROUTE_PATHS.circle },
+  { method: "POST", path: ROUTE_PATHS.pairing },
+  { method: "GET", path: ROUTE_PATHS.pairingInvite },
+  { method: "POST", path: ROUTE_PATHS.pushToken },
+  { method: "GET", path: ROUTE_PATHS.digest },
+  { method: "GET", path: ROUTE_PATHS.calendar },
+  { method: "POST", path: ROUTE_PATHS.calendar },
+  { method: "GET", path: ROUTE_PATHS.reminders },
+  { method: "POST", path: ROUTE_PATHS.reminders },
+  { method: "GET", path: ROUTE_PATHS.calling },
+  { method: "POST", path: ROUTE_PATHS.calling },
+  { method: "GET", path: ROUTE_PATHS.documents },
+  { method: "POST", path: ROUTE_PATHS.documents },
+  { method: "POST", path: ROUTE_PATHS.notifications },
+  { method: "POST", path: ROUTE_PATHS.media },
+  { method: "POST", path: ROUTE_PATHS.rides },
+  { method: "POST", path: ROUTE_PATHS.grocery },
+  { method: "POST", path: ROUTE_PATHS.homeServices },
+  { method: "POST", path: ROUTE_PATHS.billPay },
+  { method: "POST", path: ROUTE_PATHS.medications },
+  { method: "GET", path: ROUTE_PATHS.conciergeVoice },
+  { method: "POST", path: ROUTE_PATHS.conciergeVoice },
+  { method: "POST", path: ROUTE_PATHS.conciergeVoiceCarrier },
+  { method: "GET", path: ROUTE_PATHS.humanDesk },
+  { method: "POST", path: ROUTE_PATHS.humanDesk },
+  { method: "GET", path: ROUTE_PATHS.b2bQuestionnaire },
+] as const
+
+function refusingShape(reason: string): EnclaveClient.Shape {
+  const reject = (endpoint: string) =>
+    Effect.fail(new EnclaveRequestError({ endpoint, status: 0, reason }))
+  return {
+    appendAudit: () => reject(ROUTE_PATHS.audit),
+    fetchAuditChain: () => reject(ROUTE_PATHS.auditChain),
+    fetchAuditChainDetails: () => reject(ROUTE_PATHS.auditChain),
+    changeCarePlan: () => reject(ROUTE_PATHS.circle),
+    fetchCircle: () => reject(ROUTE_PATHS.circle),
+    syncCircleAction: () => reject(ROUTE_PATHS.circle),
+    lookupInvite: () => reject(ROUTE_PATHS.pairingInvite),
+    syncPairing: () => reject(ROUTE_PATHS.pairing),
+    fetchDigest: () => reject(ROUTE_PATHS.digest),
+    fetchCalendar: () => reject(ROUTE_PATHS.calendar),
+    syncCalendar: () => reject(ROUTE_PATHS.calendar),
+    fetchReminders: () => reject(ROUTE_PATHS.reminders),
+    syncReminders: () => reject(ROUTE_PATHS.reminders),
+    fetchCalling: () => reject(ROUTE_PATHS.calling),
+    syncCalling: () => reject(ROUTE_PATHS.calling),
+    fetchDocuments: () => reject(ROUTE_PATHS.documents),
+    syncDocumentSwitches: () => reject(ROUTE_PATHS.documents),
+    syncNotifications: () => reject(ROUTE_PATHS.notifications),
+    registerPushToken: () => reject(ROUTE_PATHS.pushToken),
+    syncMedia: () => reject(ROUTE_PATHS.media),
+    syncRide: () => reject(ROUTE_PATHS.rides),
+    syncDelivery: () => reject(ROUTE_PATHS.grocery),
+    syncHomeService: () => reject(ROUTE_PATHS.homeServices),
+    syncBillDecision: () => reject(ROUTE_PATHS.billPay),
+    syncMedications: () => reject(ROUTE_PATHS.medications),
+    fetchEnclaveHealth: () => reject(ROUTE_PATHS.health),
+    fetchB2bQuestionnaire: () => reject(ROUTE_PATHS.b2bQuestionnaire),
+    fetchConciergeVoice: () => reject(ROUTE_PATHS.conciergeVoice),
+    syncConciergeVoice: () => reject(ROUTE_PATHS.conciergeVoice),
+    simulateCarrierInbound: () => reject(ROUTE_PATHS.conciergeVoiceCarrier),
+    fetchHumanDesk: () => reject(ROUTE_PATHS.humanDesk),
+    syncHumanDesk: () => reject(ROUTE_PATHS.humanDesk),
+    shredHousehold: () => reject(ROUTE_PATHS.privacyShred),
+  }
+}
+
+function defaultInviteGrants(): ValidGrants {
+  return Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
+    call: true,
+    screen: true,
+    help: false,
+    calendar: true,
+    alerts: true,
+  })
+}
+
+function asRecord(value: unknown): Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : {}
+}
+
+function parseCaregiverRole(raw: string | undefined): CaregiverRole | undefined {
+  if (raw === "PrimaryCaregiver" || raw === "CaregiverEditor" || raw === "FamilyMember" || raw === "CareHelper") {
+    return raw
+  }
+  return undefined
+}
+
+function decodeRemindersResponse(raw: unknown): readonly EnclaveReminderItem[] {
+  const rec = asRecord(raw)
+  const list = Array.isArray(rec.reminders) ? rec.reminders : Array.isArray(raw) ? raw : []
+  const items: EnclaveReminderItem[] = []
+  for (const entry of list) {
+    const row = asRecord(entry)
+    if (typeof row.id !== "string" || row.id.trim() === "" || typeof row.title !== "string" || row.title.trim() === "") {
+      continue
+    }
+    const timeIso = typeof row.timeIso === "string" ? row.timeIso : typeof row.time === "string" ? row.time : "09:00"
+    const recurrence = row.recurrence === "OnDays" || row.recurrence === "Once" ? row.recurrence : "Daily"
+    const days = Array.isArray(row.days)
+      ? row.days.filter((d): d is string | number => typeof d === "string" || typeof d === "number").map(String)
+      : []
+    const outcome =
+      row.outcome === "Done" || row.done === true
+        ? "Done"
+        : row.outcome === "Skipped"
+          ? "Skipped"
+          : row.outcome === "Snoozed" || (typeof row.snoozedUntilIso === "string" && row.snoozedUntilIso !== "")
+            ? "Snoozed"
+            : "Upcoming"
+    items.push({
+      id: row.id,
+      title: row.title,
+      timeIso,
+      recurrence,
+      days,
+      ...(typeof row.notes === "string" ? { notes: row.notes } : {}),
+      ...(typeof row.photoRef === "string" ? { photoRef: row.photoRef } : {}),
+      tellFamily: row.tellFamily === true,
+      done: outcome === "Done",
+      outcome,
+      snoozes: typeof row.snoozes === "number" ? row.snoozes : 0,
+      ...(typeof row.snoozedUntilIso === "string" ? { snoozedUntilIso: row.snoozedUntilIso } : {}),
+    })
+  }
+  return items
+}
+
+function makeSyncBody(
+  payload: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  if ("data" in payload && typeof payload.data === "object" && payload.data !== null && !Array.isArray(payload.data)) {
+    return payload
+  }
+  const action = typeof payload.action === "string" ? payload.action : ""
+  const expectedRevision = typeof payload.expectedRevision === "number" ? payload.expectedRevision : undefined
+  const data: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(payload)) {
+    if (key === "action" || key === "expectedRevision" || value === undefined) continue
+    data[key] = value
+  }
+  return {
+    ...(action !== "" ? { action } : {}),
+    data,
+    ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+  }
+}
+
+function resolveSessionToken(source: EnclaveSessionTokenSource | undefined): SecretEnclaveSessionToken | undefined {
+  if (source === undefined) return configuredSessionToken()
+  if (typeof source === "function") {
+    return parseEnclaveSessionToken(source()) ?? configuredSessionToken()
+  }
+  return source
+}
+
+function makeEnclaveTransport(
+  http: HttpClient.HttpClient,
+  origin: string,
+  tokenSource?: EnclaveSessionTokenSource,
+) {
+  effect function execute(
+    endpoint: string,
+    request: HttpClientRequest.HttpClientRequest,
+    authenticated = true,
+  ) {
+    let prepared = HttpClientRequest.setHeader(request, "accept", "application/json")
+    if (authenticated) {
+      const token = resolveSessionToken(tokenSource)
+      if (token !== undefined) {
+        prepared = withEnclaveSessionBearer(prepared, token)
+      }
+    }
+    const response = timeout(
+      Effect.provideService(
+        http.execute(prepared),
+        HttpClient.TracerPropagationEnabled,
+        false,
+      ),
+      "10 seconds",
+    ) catch effect (cause) => {
+      const timedOut = typeof cause === "object" && cause !== null && "_tag" in cause && cause._tag === "TimeoutError"
+      throw new EnclaveRequestError({
+        endpoint,
+        status: 0,
+        reason: timedOut
+          ? "Household enclave request timed out"
+          : cause instanceof Error && cause.message.trim() !== ""
+            ? cause.message
+            : "Could not reach the household enclave",
+      })
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw new EnclaveRequestError({
+        endpoint,
+        status: response.status,
+        reason: `Household enclave rejected the request (${response.status})`,
+      })
+    }
+    return response
+  }
+
+  effect function postJson(endpoint: string, body: unknown, authenticated = true) {
+    const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}${endpoint}`), body)
+    return try execute(endpoint, request, authenticated)
+  }
+
+  effect function readJson(
+    endpoint: string,
+    response: HttpClientResponse.HttpClientResponse,
+    label: string,
+  ) {
+    return response.json catch effect () => {
+      throw new EnclaveRequestError({ endpoint, status: response.status, reason: `Invalid ${label} response` })
+    }
+  }
+
+  return { execute, postJson, readJson }
+}
+
+type EnclaveTransport = ReturnType<typeof makeEnclaveTransport>
+
+function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
+  const { execute, postJson, readJson } = transport
+  effect function fetchAuditChainDecoded() {
+    const endpoint = ROUTE_PATHS.auditChain
+    const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+    const raw = try readJson(endpoint, response, "audit chain")
+    return Schema.decodeUnknownEffect(EnclaveAuditChainBody)(raw) catch effect () => {
+      throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected audit chain payload" })
+    }
+  }
+  return {
+        effect appendAudit(input: EnclaveAuditAppendInput) {
+          try postJson(ROUTE_PATHS.audit, input)
+        },
+        effect fetchAuditChain() {
+          return (try fetchAuditChainDecoded()).records
+        },
+        effect fetchAuditChainDetails() {
+          const decoded = try fetchAuditChainDecoded()
+          return {
+            records: decoded.records,
+            verified: decoded.verification?.ok ?? true,
+            retentionMinDays: decoded.retentionMinDays ?? 2190,
+            headHashHex: decoded.verification?.headHashHex ?? decoded.records.at(-1)?.entryHashHex ?? "",
+          }
+        },
+        effect changeCarePlan(targetPlan: CarePlanMode) {
+          try postJson(ROUTE_PATHS.circle, { action: "changeCarePlan", targetPlan })
+        },
+        effect fetchCircle() {
+          const endpoint = ROUTE_PATHS.circle
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "care circle")
+          return Schema.decodeUnknownEffect(EnclaveCircleSnapshotBody)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected care circle payload" })
+          }
+        },
+        effect syncCircleAction(payload: EnclaveCircleActionPayload) {
+          try postJson(ROUTE_PATHS.circle, payload)
+        },
+        effect lookupInvite(code: string) {
+          const endpoint = `${ROUTE_PATHS.pairingInvite}?code=${encodeURIComponent(code)}`
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`), false)
+          const raw = try readJson(endpoint, response, "invite")
+          const cloudInvite = Schema.decodeUnknownOption(CloudInviteLookupSchema)(raw)
+          if (Option.isSome(cloudInvite)) {
+            const v = cloudInvite.value
+            const resolvedName = v.seniorDisplayName ?? v.seniorName
+            if (resolvedName !== undefined && resolvedName !== "") {
+              const grants = v.grants ?? defaultInviteGrants()
+              const parsedRole = parseCaregiverRole(v.role)
+              return {
+                code: v.code ?? code,
+                inviteToken: v.inviteToken ?? v.code ?? code,
+                inviteId: v.inviteId ?? v.memberId ?? code,
+                householdId: v.householdId ?? "",
+                invitedBy: v.invitedBy ?? v.invitedName ?? "Family",
+                firstName: resolvedName,
+                grants,
+                ...(v.memberId !== undefined ? { memberId: v.memberId } : {}),
+                ...(parsedRole !== undefined ? { role: parsedRole } : {}),
+              }
+            }
+          }
+          const legacy = Schema.decodeUnknownEffect(LegacyInviteLookupSchema)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected invite payload" })
+          }
+          return {
+            code: legacy.code,
+            inviteToken: legacy.inviteToken ?? legacy.code,
+            inviteId: legacy.inviteId ?? legacy.code,
+            householdId: legacy.householdId ?? "",
+            invitedBy: legacy.invitedBy,
+            firstName: legacy.firstName,
+            grants: legacy.grants,
+          }
+        },
+        effect syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload) {
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
+          const response = try postJson(ROUTE_PATHS.pairing, body)
+          const raw = response.json catch effect () => ({})
+          const parsed = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(raw)
+          if (Option.isNone(parsed)) return
+        },
+        effect fetchDigest() {
+          const endpoint = ROUTE_PATHS.digest
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "digest")
+          const envelope = Schema.decodeUnknownEffect(CompanionSyncResponseSchema)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected digest payload" })
+          }
+          const data = envelope.data
+          return {
+            householdId: envelope.householdId,
+            revision: envelope.revision,
+            seniorName: typeof data.seniorName === "string" ? data.seniorName : "",
+            online: typeof data.online === "boolean" ? data.online : true,
+            batteryPct: typeof data.batteryPct === "number" ? data.batteryPct : 100,
+            data,
+          }
+        },
+        effect fetchCalendar() {
+          const endpoint = ROUTE_PATHS.calendar
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "calendar")
+          const envelope = Schema.decodeUnknownEffect(CompanionSyncResponseSchema)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected calendar payload" })
+          }
+          return {
+            householdId: envelope.householdId,
+            revision: envelope.revision,
+            data: envelope.data,
+          }
+        },
+        effect syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload) {
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
+          try postJson(ROUTE_PATHS.calendar, body)
+        },
+        effect fetchReminders() {
+          const endpoint = ROUTE_PATHS.reminders
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "reminders")
+          return decodeRemindersResponse(raw)
+        },
+        effect syncReminders(payload: EnclaveReminderActionPayload) {
+          try postJson(ROUTE_PATHS.reminders, payload)
+        },
+        effect fetchCalling() {
+          const endpoint = ROUTE_PATHS.calling
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "calling")
+          const parsed = Schema.decodeUnknownEffect(CallingResponseSchema)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected calling payload" })
+          }
+          return {
+            householdId: parsed.householdId ?? "",
+            state: parsed.state,
+            ...(parsed.livekit !== undefined ? { livekit: parsed.livekit } : {}),
+          }
+        },
+        effect syncCalling(payload: EnclaveCallingActionPayload) {
+          const endpoint = ROUTE_PATHS.calling
+          const response = try postJson(endpoint, payload)
+          const raw = response.json catch effect () => ({})
+          const parsed = Schema.decodeUnknownOption(CallingResponseSchema)(raw)
+          if (Option.isNone(parsed)) {
+            return { householdId: "", state: undefined }
+          }
+          return {
+            householdId: parsed.value.householdId ?? "",
+            state: parsed.value.state,
+            ...(parsed.value.livekit !== undefined ? { livekit: parsed.value.livekit } : {}),
+          }
+        },
+  }
+}
+
+function makeEnclaveServicesAndOperatorMethods(origin: string, transport: EnclaveTransport) {
+  const { execute, postJson, readJson } = transport
+  return {
+        effect fetchDocuments() {
+          const endpoint = ROUTE_PATHS.documents
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "documents")
+          const parsed = Schema.decodeUnknownEffect(EnclaveDocumentsGetSchema)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected documents payload" })
+          }
+          return parsed.documents.map((doc) => ({
+            documentId: doc.documentId,
+            visibilityScope: doc.visibilityScope ?? "SeniorAndCaregiver",
+            quarantineStatus: doc.quarantineStatus ?? "ExtractedUnverified",
+            agentContextAllowed: doc.agentContextAllowed ?? false,
+            externalCallShareable: doc.externalCallShareable ?? false,
+          }))
+        },
+        effect syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload) {
+          if ("action" in payload) {
+            try postJson(ROUTE_PATHS.documents, payload)
+            return
+          }
+          try postJson(ROUTE_PATHS.documents, {
+            action: "updateScopes",
+            documentId: payload.docId,
+            visibilityScope: payload.familyCanSee ? "SeniorAndCaregiver" : "CaregiverOnly",
+            allowAgentContext: payload.graceCanUse,
+            allowExternalCall: payload.graceCanUse,
+            highSensitivity: payload.highSensitivity ?? false,
+          })
+        },
+        effect syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload) {
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
+          try postJson(ROUTE_PATHS.notifications, body)
+        },
+        effect registerPushToken(payload: EnclavePushTokenPayload) {
+          const wirePlatform =
+            payload.platform === "ios"
+              ? "apns"
+              : payload.platform === "android" || payload.platform === "web"
+                ? "fcm"
+                : payload.platform
+          try postJson(ROUTE_PATHS.pushToken, {
+            deviceId: payload.deviceId?.trim() || "companion-device",
+            platform: wirePlatform,
+            token: payload.token,
+          })
+        },
+        effect syncMedia(payload: EnclaveMediaActionPayload) {
+          const endpoint = ROUTE_PATHS.media
+          const fallbackId = "data" in payload ? payload.data.id : payload.id
+          const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
+          const response = try postJson(endpoint, body)
+          const raw = response.json catch effect () => ({})
+          const envelope = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(raw)
+          if (Option.isSome(envelope)) {
+            const d = envelope.value.data
+            return {
+              id: typeof d.id === "string" ? d.id : fallbackId,
+              tabletReported: typeof d.tabletReported === "boolean" ? d.tabletReported : false,
+              revision: envelope.value.revision,
+            }
+          }
+          const direct = Schema.decodeUnknownOption(EnclaveMediaReceiptBody)(raw)
+          return Option.isSome(direct) ? direct.value : { id: fallbackId, tabletReported: false }
+        },
+        effect syncRide(payload: EnclaveRideActionPayload) {
+          try postJson(ROUTE_PATHS.rides, payload)
+        },
+        effect syncDelivery(payload: EnclaveGroceryActionPayload) {
+          try postJson(ROUTE_PATHS.grocery, payload)
+        },
+        effect syncHomeService(payload: EnclaveHomeServiceActionPayload) {
+          try postJson(ROUTE_PATHS.homeServices, payload)
+        },
+        effect syncBillDecision(payload: EnclaveBillPayActionPayload) {
+          try postJson(ROUTE_PATHS.billPay, payload)
+        },
+        effect syncMedications(payload: EnclaveMedicationsActionPayload) {
+          try postJson(ROUTE_PATHS.medications, payload)
+        },
+        effect fetchEnclaveHealth() {
+          const endpoint = ROUTE_PATHS.health
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          return asRecord(try readJson(endpoint, response, "health"))
+        },
+        effect fetchB2bQuestionnaire() {
+          const endpoint = `${ROUTE_PATHS.b2bQuestionnaire}?questionnaireId=grace-b2b-baseline&requestedScored=false`
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = asRecord(try readJson(endpoint, response, "b2b questionnaire"))
+          const rawItems = Array.isArray(raw.items) ? raw.items : []
+          return {
+            product: typeof raw.product === "string" ? raw.product : "Grace Caregiver Platform",
+            nonSamd: typeof raw.nonSamd === "boolean" ? raw.nonSamd : true,
+            zoneMode: typeof raw.zoneMode === "string" ? raw.zoneMode : "two-zone-hipaa",
+            wormRetentionDays: typeof raw.wormRetentionDays === "number" ? raw.wormRetentionDays : 2190,
+            items: rawItems.map((entry, idx) => {
+              const rec = asRecord(entry)
+              return {
+                id: typeof rec.id === "string" ? rec.id : `Q-${idx + 1}`,
+                question: typeof rec.question === "string" ? rec.question : "",
+                answer: typeof rec.answer === "string" ? rec.answer : "",
+              }
+            }),
+          }
+        },
+        effect fetchConciergeVoice() {
+          const endpoint = ROUTE_PATHS.conciergeVoice
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          return asRecord(try readJson(endpoint, response, "concierge voice"))
+        },
+        effect syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload) {
+          const endpoint = ROUTE_PATHS.conciergeVoice
+          const response = try postJson(endpoint, payload)
+          return asRecord(try readJson(endpoint, response, "concierge voice"))
+        },
+        effect simulateCarrierInbound(payload: {
+          readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
+          readonly householdId?: string
+        }) {
+          const endpoint = ROUTE_PATHS.conciergeVoiceCarrier
+          let request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}${endpoint}`), {
+            action: "inbound",
+            inboundKind: payload.inboundKind,
+          })
+          const householdId = payload.householdId?.trim() ?? ""
+          if (householdId !== "") {
+            request = HttpClientRequest.setHeader(request, "x-grace-household-id", householdId)
+          }
+          const response = try execute(endpoint, request, false)
+          return asRecord(try readJson(endpoint, response, "carrier inbound"))
+        },
+        effect fetchHumanDesk() {
+          const endpoint = ROUTE_PATHS.humanDesk
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          return asRecord(try readJson(endpoint, response, "human desk"))
+        },
+        effect syncHumanDesk(payload: EnclaveHumanDeskActionPayload) {
+          const endpoint = ROUTE_PATHS.humanDesk
+          const response = try postJson(endpoint, payload)
+          return asRecord(try readJson(endpoint, response, "human desk"))
+        },
+        effect shredHousehold(confirmHouseholdId?: string) {
+          const endpoint = ROUTE_PATHS.privacyShred
+          const body = confirmHouseholdId !== undefined && confirmHouseholdId.trim() !== ""
+            ? { confirmHouseholdId: confirmHouseholdId.trim() }
+            : {}
+          const response = try postJson(endpoint, body)
+          return asRecord(try readJson(endpoint, response, "crypto shred"))
+        },
+  }
+}
+
+function makeRemoteEnclaveLayer(
+  origin: string,
+  tokenSource?: EnclaveSessionTokenSource,
+): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
+  return Layer.effect(
+    EnclaveClient,
+    effect {
+      const http = try HttpClient.HttpClient
+      const transport = makeEnclaveTransport(http, origin, tokenSource)
+      return {
+        ...makeEnclaveCoreMethods(origin, transport),
+        ...makeEnclaveServicesAndOperatorMethods(origin, transport),
+      }
+    },
+  )
+}
+
+export function enclaveClientFromHttp(
+  origin: string,
+  tokenSource?: EnclaveSessionTokenSource,
+): Layer.Layer<EnclaveClient, never, HttpClient.HttpClient> {
+  const parsed = parseEnclaveOrigin(origin)
+  return match (parsed) {
+    when { kind: "unconfigured" }: Layer.succeed(EnclaveClient, refusingShape(NOT_CONNECTED));
+    when { kind: "invalid", let reason }: Layer.succeed(EnclaveClient, refusingShape(reason));
+    when { kind: "valid", let origin }: makeRemoteEnclaveLayer(origin, tokenSource);
+  }
+}
+
+export function enclaveClientLive(
+  origin: string = configuredEnclaveOrigin(),
+  tokenSource: EnclaveSessionTokenSource | undefined = configuredSessionToken(),
+): Layer.Layer<EnclaveClient> {
+  return Layer.provide(
+    enclaveClientFromHttp(origin, tokenSource),
+    Layer.provide(
+      FetchHttpClient.layer,
+      Layer.succeed(FetchHttpClient.RequestInit, {
+        credentials: "include",
+        cache: "no-store",
+        redirect: "error",
+      }),
+    ),
+  )
+}

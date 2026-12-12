@@ -1,0 +1,68 @@
+// spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+import type { Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import type { AppendAuditInput, AuditCategory, AuditLogService } from "@repo/shared"
+
+export type VoiceCallPort<Req, Call, E1, E2> = {
+  readonly placeOutboundCall: (req: Req) => Call!E1
+  readonly endCall: (householdId: string, by: Sender<"ConciergeAi">) => unknown!E2
+}
+
+export effect function requireAuditHouseholdId(
+  audit: AuditLogService.Shape,
+  householdId: string,
+  category: AuditCategory,
+  by: AppendAuditInput["by"],
+) {
+  const clean = householdId.trim()
+  if (clean === "") {
+    try audit.append({
+      householdId: "",
+      category,
+      resultKind: "DenyAudit",
+      actionCode: "",
+      by,
+    })
+  }
+  return clean
+}
+
+export effect function sendAuditedStep<S, E, R>(
+  lock: Semaphore.Semaphore,
+  audit: AuditLogService.Shape,
+  send: () => S!E!R,
+  buildAudit: (result: S) => AppendAuditInput,
+) {
+  return try lock.withPermits(1)(
+    effect {
+      uninterruptible {
+        const next = try send()
+        try audit.append(buildAudit(next))
+        return next
+      }
+    },
+  )
+}
+
+export effect function placeVoiceCallAndCommit<Req extends { readonly householdId: string }, Call, S, E1, E2, E3, R>(
+  voicePool: VoiceCallPort<Req, Call, E1, E2>,
+  callReq: Req,
+  commit: (call: Call) => S!E3!R,
+) {
+  return try Effect.uninterruptibleMask((restore) =>
+    effect {
+      const call = try voicePool.placeOutboundCall(callReq)
+      return try onInterrupt(
+        effect {
+          try restore(Effect.void)
+          const committed = commit(call) catch effect (err) => {
+            try Effect.ignore(voicePool.endCall(callReq.householdId, sentBy("ConciergeAi")))
+            throw err
+          }
+          return { call, committed }
+        },
+        () => Effect.ignore(voicePool.endCall(callReq.householdId, sentBy("ConciergeAi"))),
+      )
+    },
+  )
+}

@@ -1,0 +1,744 @@
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/companion/index.md, "Story: Join Margaret's circle"
+import {
+  type ActorRole,
+  type Call,
+  type CallEffect,
+  type CareCircle,
+  CallingNotAnEvent,
+  CallingRejected,
+  CallingService,
+  callable,
+  callingGlance,
+  callingLive,
+  effectiveCanControlScreen,
+  isVideoCallingEnabled,
+  personOf,
+} from "@repo/shared"
+import {
+  callServerSender,
+  callTabletSender,
+  callingSender,
+} from "./callers.auth.vibe"
+import {
+  type LiveKitCallGrant,
+  isLiveKitCallingConfigured,
+  provisionLiveKitCallGrant,
+  verifyLiveKitWebhook,
+} from "./enclave/livekit.egress.vibe"
+import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
+import { sha256HexUtf8 } from "./enclaveCrypto.ts"
+import { generateRequestId, readBoundedBytes } from "./enclaveRequest.ts"
+import {
+  type EnclaveDependencies,
+  InvalidRequestBody,
+  PayloadTooLarge,
+  auditedDeny,
+  decodeBodyWith,
+  enclaveJson,
+  forbiddenActorDeny,
+  hasTrustedSystemActor,
+  resolveAuditActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type CompanionSyncArea,
+  type EnclaveDbClient,
+  type EnclaveEnv,
+  type LiveKitWebhookEvent,
+  MAX_ENCLAVE_BODY_BYTES,
+  decodeCallingBody,
+  decodeCompanionPairingBody,
+  decodeCompanionPushTokenBody,
+  decodeCompanionSyncBody,
+} from "./enclaveSchemas.ts"
+import {
+  appendPersistedAudit,
+  loadCallingState,
+  loadCareCircleState,
+  loadCompanionSync,
+  loadPushTokens,
+  lookupCareCircleInviteByTokenHash,
+  lookupInviteByTokenHash,
+  persistCallingState,
+  persistCompanionSync,
+  upsertPushToken,
+  withCarrierHouseholdTransaction,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+const SELF_PAIRING_ACTIONS: ReadonlySet<string> = new Set([
+  "removeThisPhone",
+  "photoStored",
+  "notificationsAnswered",
+])
+const OWNER_AND_PRIMARY_ONLY_AREAS: ReadonlySet<CompanionSyncArea> = new Set(["pairing"])
+const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
+  "syncCircle",
+  "syncVideoCallingEnabled",
+  "syncSetUp",
+  "confirmRingDelivered",
+  "sfuJoined",
+  "tickRing",
+  "confirmMissedPush",
+  "expireInvite",
+  "linkChanged",
+  "reconnectExpired",
+])
+
+function rawCallingEventType(event: unknown): string | undefined {
+  if (typeof event !== "object" || event === null) return undefined
+  const typeVal = (event as Record<string, unknown>).type
+  return typeof typeVal === "string" ? typeVal : undefined
+}
+
+function isCompanionEditorOrAdmin(role: ActorRole): boolean {
+  return role === "SeniorOwner" || role === "PrimaryCaregiver" || role === "CaregiverEditor"
+}
+
+function canReadCompanionArea(role: ActorRole, area: CompanionSyncArea): boolean {
+  if (role === "ConciergeAgent") return false
+  if (area === "services") return isCompanionEditorOrAdmin(role)
+  return true
+}
+
+function canWriteCompanionArea(role: ActorRole, area: CompanionSyncArea, action: string | undefined): boolean {
+  if (role === "ConciergeAgent") return false
+  if (role === "SeniorOwner" || role === "PrimaryCaregiver") return true
+  if (area === "pairing") return action !== undefined && SELF_PAIRING_ACTIONS.has(action)
+  if (role === "CaregiverEditor") return !OWNER_AND_PRIMARY_ONLY_AREAS.has(area)
+  if (area === "media") return role === "FamilyMember" && action === "sendPhotoOrClip"
+  return false
+}
+
+function videoCallingDisabled(env: EnclaveEnv): Response | undefined {
+  return isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING) ? undefined : enclaveJson(403, { error: "feature_disabled" })
+}
+
+function isCallInProgress(state: Call): boolean {
+  return state.phase === "Ringing" || state.phase === "Live"
+}
+
+function hasNoCallNow(state: Call): boolean {
+  return state.phase === "NoCall" || state.phase === "Ended"
+}
+
+function callingParticipantFor(caller: { readonly actorRole: ActorRole; readonly memberId: string }): string {
+  if (caller.actorRole === "SeniorOwner") return "senior"
+  if (caller.actorRole === "ConciergeAgent") return "graceHelp"
+  return caller.memberId
+}
+
+function sameMembers(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && [...left].sort().join("\u0000") === [...right].sort().join("\u0000")
+}
+
+function circleCallingIds(circle: CareCircle) {
+  const callableIds = circle.knownIds.filter((id) => id !== "graceHelp" && callable(circle, id))
+  const seeIds = callableIds.filter((id) => personOf(circle, id).canViewScreen)
+  const helpIds = seeIds.filter((id) => effectiveCanControlScreen(circle, id))
+  const primaryCaregiverId = circle.knownIds.find(
+    (id) => circle.roles[id] === "PrimaryCaregiver" && circle.statuses[id] === "ActiveMember",
+  ) ?? ""
+  const primaryId = helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
+  return { callableIds, seeIds, helpIds, primaryId, primaryCaregiverId }
+}
+
+function needsCircleSync(state: Call, ids: ReturnType<typeof circleCallingIds>): boolean {
+  return !sameMembers(state.callable, ids.callableIds) ||
+    !sameMembers(state.seeScreen, ids.seeIds) ||
+    !sameMembers(state.helpOnScreen, ids.helpIds) ||
+    state.managedPrimary !== ids.primaryId ||
+    state.primaryCaregiver !== ids.primaryCaregiverId
+}
+
+effect function syncCallingWithCircle(circle: CareCircle, current: Call, force: boolean) {
+  const calls = try CallingService
+  let latest = current
+  const out: CallEffect[] = []
+  if (!hasNoCallNow(latest)) return { state: latest, out }
+  if (latest.videoCallingEnabled !== circle.videoCallingEnabled) {
+    const synced = try calls.send({ type: "syncVideoCallingEnabled", on: circle.videoCallingEnabled }, callServerSender)
+    latest = synced.state
+    out.push(...synced.out)
+  }
+  const ids = circleCallingIds(circle)
+  if (force || needsCircleSync(latest, ids)) {
+    const synced = try calls.send({ type: "syncCircle", ...ids }, callServerSender)
+    latest = synced.state
+    out.push(...synced.out)
+  }
+  return { state: latest, out }
+}
+
+effect function provisionCallingLiveKitGrant(
+  env: EnclaveEnv,
+  householdId: string,
+  identity: string,
+  deps: EnclaveDependencies,
+): (
+  | { readonly ok: true; readonly grant: LiveKitCallGrant | undefined }
+  | { readonly ok: false; readonly reason: string }
+)!! {
+  if (!isLiveKitCallingConfigured(env)) {
+    return { ok: true as const, grant: undefined }
+  }
+  return (effect {
+    const grant = try tryPromise({
+      try: () =>
+        provisionLiveKitCallGrant({
+          env,
+          householdId,
+          identity,
+          ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
+        }),
+      catch: (cause) => cause instanceof Error ? cause.message : String(cause),
+    })
+    return { ok: true as const, grant }
+  }) catch (reason) => ({ ok: false as const, reason })
+}
+
+export effect function handleCallingGet(env: EnclaveEnv, db: EnclaveDbClient, account: string, deps: EnclaveDependencies) {
+  const read = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (!isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
+      return { kind: "disabled" as const, response: enclaveJson(403, { error: "feature_disabled" }) }
+    }
+    const state = try loadCallingState(tx, caller.householdId)
+    const who = callingParticipantFor(caller)
+    return { kind: "ok" as const, householdId: caller.householdId, who, state, inCall: isCallInProgress(state) && state.people.includes(who) }
+  })
+  if (read.kind === "disabled") return read.response
+  const payload = {
+    householdId: read.householdId,
+    glance: callingGlance(read.state, ""),
+    state: read.state,
+  }
+  if (!read.inCall) return enclaveJson(200, payload)
+  const provisioned = try provisionCallingLiveKitGrant(env, read.householdId, read.who, deps)
+  if (!provisioned.ok) {
+    return enclaveJson(503, { ...payload, error: "livekit_unavailable", detail: provisioned.reason })
+  }
+  return enclaveJson(200, { ...payload, ...(provisioned.grant === undefined ? {} : { livekit: provisioned.grant }) })
+}
+
+effect function handleCallingJoinPost(
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (!isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
+      return { kind: "responded" as const, response: enclaveJson(403, { error: "feature_disabled" }) }
+    }
+    const who = callingParticipantFor(caller)
+    const current = try loadCallingState(tx, caller.householdId)
+    if (!isCallInProgress(current) || !current.people.includes(who)) {
+      const response = try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.joinCall.rejected", "AuditEnclaveService", 403, {
+        error: "calling_rejected",
+      })
+      return { kind: "responded" as const, response }
+    }
+    return { kind: "ok" as const, householdId: caller.householdId, who }
+  })
+  if (prepared.kind === "responded") {
+    return prepared.response
+  }
+
+  const provisioned = try provisionCallingLiveKitGrant(env, prepared.householdId, prepared.who, deps)
+  if (!provisioned.ok) {
+    return enclaveJson(503, {
+      householdId: prepared.householdId,
+      error: "livekit_unavailable",
+      detail: provisioned.reason,
+    })
+  }
+  const livekit = provisioned.grant
+  const enclaveReportsJoins = livekit === undefined || livekit.transport === "emulator"
+
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const who = callingParticipantFor(caller)
+    const fresh = try loadCallingState(tx, caller.householdId)
+    if (!isCallInProgress(fresh) || !fresh.people.includes(who)) {
+      return try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.joinCall.rejected", "AuditEnclaveService", 403, {
+        error: "calling_rejected",
+      })
+    }
+    provide callingLive(fresh) {
+      const calls = try CallingService
+      return effect {
+        let latest = fresh
+        const out: unknown[] = []
+        if (who === "senior" && latest.phase === "Ringing" && latest.caller !== "senior" && !latest.seniorAnswered) {
+          const answered = try calls.send({ type: "answerCall" }, callTabletSender)
+          latest = answered.state
+          out.push(...answered.out)
+        }
+        if (enclaveReportsJoins) {
+          if (who !== "senior" && latest.seniorAnswered && latest.people.includes("senior") && !latest.joined.includes("senior")) {
+            const seniorJoined = try calls.send({ type: "sfuJoined", who: "senior" }, callServerSender)
+            latest = seniorJoined.state
+            out.push(...seniorJoined.out)
+          }
+          if (!latest.joined.includes(who) && (who !== "senior" || latest.seniorAnswered)) {
+            const joined = try calls.send({ type: "sfuJoined", who }, callServerSender)
+            latest = joined.state
+            out.push(...joined.out)
+          }
+        }
+        try persistCallingState(tx, caller.householdId, latest)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "RemoteControl",
+          resultKind: "AllowAudit",
+          actionCode: "calling.joinCall",
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          glance: callingGlance(latest, ""),
+          state: latest,
+          out,
+          auditSeq: audit.record.seq,
+          ...(livekit === undefined ? {} : { livekit }),
+        })
+      } catch effect (err) => {
+        if (err instanceof CallingRejected) {
+          return try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.joinCall.rejected", "AuditEnclaveService", 403, {
+            error: "calling_rejected",
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+export effect function handleCallingPost(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodeCallingBody)
+  if ("action" in body && body.action === "joinCall") {
+    return try handleCallingJoinPost(env, db, account, deps)
+  }
+  const trustedSystem = hasTrustedSystemActor(request, env)
+  const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (!isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
+      const response = try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.feature_disabled", "AuditEnclaveService", 403, {
+        error: "feature_disabled",
+      })
+      return { kind: "responded" as const, response }
+    }
+    const eventType = "event" in body ? rawCallingEventType(body.event) : undefined
+    const isServerEvent = "action" in body || (eventType !== undefined && CALL_SERVER_ONLY_EVENTS.has(eventType))
+    if (isServerEvent && !trustedSystem) {
+      const actionName = "action" in body ? body.action : (eventType ?? "call_server_event")
+      const response = try forbiddenActorDeny(
+        tx,
+        caller.householdId,
+        "RemoteControl",
+        `calling.${actionName}.role_denied`,
+        actionName,
+        "CallServer",
+      )
+      return { kind: "responded" as const, response }
+    }
+    const current = try loadCallingState(tx, caller.householdId)
+    const circle = try loadCareCircleState(tx, caller.householdId, env)
+    provide callingLive(current) {
+      const calls = try CallingService
+      return effect {
+        const synced = try syncCallingWithCircle(circle, current, "action" in body && body.action === "syncCircle")
+        const stepped = match (body) {
+          when { action: "syncCircle" }: synced;
+          when { action: "sfuJoined", let who }: try calls.send({ type: "sfuJoined", who }, callServerSender);
+          when { action: "tickRing", let elapsedSec }: try calls.send({ type: "tickRing", elapsedSec }, callServerSender);
+          when { action: "confirmMissedPush" }: try calls.send({ type: "confirmMissedPush" }, callServerSender);
+          when { let event }: try calls.receive(event, isServerEvent ? callServerSender : callingSender(caller));
+        }
+        const out = stepped === synced ? synced.out : [...synced.out, ...stepped.out]
+        try persistCallingState(tx, caller.householdId, stepped.state)
+        const actionCode = "action" in body ? `calling.${body.action}` : "calling.event"
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "RemoteControl",
+          resultKind: "AllowAudit",
+          actionCode,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        const who = callingParticipantFor(caller)
+        const needsLiveKit = isCallInProgress(stepped.state) && stepped.state.people.includes(who)
+        const becameRinging = current.phase !== "Ringing" && stepped.state.phase === "Ringing"
+        const becameMissed =
+          stepped.out.some((item) => item.tag === "MissedCallPushSent") ||
+          ("action" in body && body.action === "confirmMissedPush")
+        const pushTokens =
+          becameRinging || becameMissed
+            ? (try loadPushTokens(tx, caller.householdId)).filter((t) => t.memberId !== caller.memberId)
+            : []
+        return {
+          kind: "ok" as const,
+          householdId: caller.householdId,
+          who,
+          needsLiveKit,
+          pushCategory: becameRinging ? "incoming_call" : becameMissed ? "missed_call" : undefined,
+          pushEventId: `call-${caller.householdId}-${String(audit.record.seq)}`,
+          pushTokens,
+          payload: {
+            householdId: caller.householdId,
+            glance: callingGlance(stepped.state, ""),
+            state: stepped.state,
+            out,
+            auditSeq: audit.record.seq,
+          },
+        }
+      } catch effect (err) => {
+        if (err instanceof CallingNotAnEvent) {
+          throw new InvalidRequestBody({ detail: "invalid_calling_event" })
+        }
+        if (err instanceof CallingRejected) {
+          const response = try auditedDeny(tx, caller.householdId, "RemoteControl", "calling.rejected", "AuditEnclaveService", 403, {
+            error: "calling_rejected",
+          })
+          return { kind: "responded" as const, response }
+        }
+        throw err
+      }
+    }
+  })
+
+  if (committed.kind === "responded") {
+    return committed.response
+  }
+
+  let livekit: LiveKitCallGrant | undefined
+  if (committed.needsLiveKit) {
+    const provisioned = try provisionCallingLiveKitGrant(env, committed.householdId, committed.who, deps)
+    if (!provisioned.ok) {
+      return enclaveJson(503, {
+        ...committed.payload,
+        error: "livekit_unavailable",
+        detail: provisioned.reason,
+      })
+    }
+    livekit = provisioned.grant
+  }
+
+  let pushDispatched: number | undefined
+  const pushCategory = committed.pushCategory
+  if (pushCategory !== undefined && committed.pushTokens.length > 0) {
+    const results = try promise(() =>
+      dispatchHouseholdPushBatch({
+        env,
+        tokens: committed.pushTokens,
+        eventId: committed.pushEventId,
+        category: pushCategory,
+        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
+      }),
+    )
+    pushDispatched = results.filter((r) => r.ok).length
+  }
+
+  return enclaveJson(200, {
+    ...committed.payload,
+    ...(livekit === undefined ? {} : { livekit }),
+    ...(pushDispatched === undefined ? {} : { pushDispatched }),
+  })
+}
+
+effect function stepLiveKitWebhook(current: Call, event: LiveKitWebhookEvent) {
+  const calls = try CallingService
+  let latest = current
+  const out: CallEffect[] = []
+  const identity = event.participant?.identity ?? ""
+  const dropped = (who: string) => effect {
+    if (latest.phase !== "Live" || !latest.joined.includes(who)) return undefined
+    if (!latest.reconnecting.includes(who)) {
+      const lost = try calls.send({ type: "linkChanged", who, good: false }, callServerSender)
+      latest = lost.state
+      out.push(...lost.out)
+    }
+    const expired = try calls.send({ type: "reconnectExpired", who }, callServerSender)
+    latest = expired.state
+    out.push(...expired.out)
+    return undefined
+  }
+  if (event.event === "participant_joined") {
+    if (latest.phase === "Live" && latest.reconnecting.includes(identity) && latest.joined.includes(identity)) {
+      const restored = try calls.send({ type: "linkChanged", who: identity, good: true }, callServerSender)
+      latest = restored.state
+      out.push(...restored.out)
+    } else if (
+      isCallInProgress(latest) &&
+      latest.people.includes(identity) &&
+      !latest.joined.includes(identity) &&
+      (identity !== "senior" || latest.seniorAnswered)
+    ) {
+      const joined = try calls.send({ type: "sfuJoined", who: identity }, callServerSender)
+      latest = joined.state
+      out.push(...joined.out)
+    } else {
+      return { state: latest, out, handled: false }
+    }
+  } else if (event.event === "participant_connection_aborted") {
+    if (latest.phase !== "Live" || !latest.joined.includes(identity) || latest.reconnecting.includes(identity)) {
+      return { state: latest, out, handled: false }
+    }
+    const lost = try calls.send({ type: "linkChanged", who: identity, good: false }, callServerSender)
+    latest = lost.state
+    out.push(...lost.out)
+  } else if (event.event === "participant_left") {
+    if (latest.phase !== "Live" || !latest.joined.includes(identity)) return { state: latest, out, handled: false }
+    try dropped(identity)
+  } else if (event.event === "room_finished") {
+    if (latest.phase !== "Live") return { state: latest, out, handled: false }
+    for (const who of [...latest.joined]) {
+      try dropped(who)
+    }
+  } else {
+    return { state: latest, out, handled: false }
+  }
+  return { state: latest, out, handled: true }
+}
+
+effect function handleLiveKitWebhookRequest(request: Request, env: EnclaveEnv, db: EnclaveDbClient) {
+  const disabled = videoCallingDisabled(env)
+  if (disabled !== undefined) return disabled
+  const read = try promise(() => readBoundedBytes(request, MAX_ENCLAVE_BODY_BYTES))
+  if (read.kind === "too_large") throw new PayloadTooLarge({ maxBytes: MAX_ENCLAVE_BODY_BYTES })
+  if (read.kind === "invalid") throw new InvalidRequestBody({ detail: read.detail })
+  const verified = tryPromise({
+    try: () => verifyLiveKitWebhook({ env, authorization: request.headers.get("authorization") ?? "", body: read.bytes }),
+    catch: () => "livekit_webhook_unverifiable",
+  }) catch () => undefined
+  if (verified === undefined) {
+    return enclaveJson(401, { error: "livekit_webhook_unauthorized" })
+  }
+  const householdId = verified.householdId
+  return try withCarrierHouseholdTransaction(db, householdId, (tx) => effect {
+    const current = try loadCallingState(tx, householdId)
+    provide callingLive(current) {
+      return effect {
+        const stepped = try stepLiveKitWebhook(current, verified.event)
+        if (!stepped.handled) {
+          return enclaveJson(200, { ok: true, ignored: true, event: verified.event.event })
+        }
+        try persistCallingState(tx, householdId, stepped.state)
+        const audit = try appendPersistedAudit(tx, householdId, {
+          category: "RemoteControl",
+          resultKind: "AllowAudit",
+          actionCode: `calling.livekit.${verified.event.event}`,
+          by: "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          ok: true,
+          handled: verified.event.event,
+          householdId,
+          glance: callingGlance(stepped.state, ""),
+          state: stepped.state,
+          out: stepped.out,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof CallingRejected) {
+          return try auditedDeny(tx, householdId, "RemoteControl", `calling.livekit.${verified.event.event}.rejected`, "AuditEnclaveService", 409, {
+            error: "calling_rejected",
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+export function handleLiveKitWebhook(request: Request, env: EnclaveEnv, db: EnclaveDbClient): Response!unknown {
+  return handleLiveKitWebhookRequest(request, env, db)
+}
+
+export effect function handleCompanionSyncGet(area: CompanionSyncArea, db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (!canReadCompanionArea(caller.actorRole, area)) {
+      return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.read.role_denied`, "AuditEnclaveService", 403, {
+        error: "companion_sync_denied",
+        area,
+      })
+    }
+    const stored = try loadCompanionSync(tx, caller.householdId, area)
+    if (area === "digest") {
+      const circle = try loadCareCircleState(tx, caller.householdId)
+      const seniorFromCircle = circle.knownIds.includes("senior") ? personOf(circle, "senior").name : ""
+      const seniorName =
+        typeof stored.data.seniorName === "string" && stored.data.seniorName.trim().length > 0
+          ? stored.data.seniorName
+          : seniorFromCircle.length > 0
+            ? seniorFromCircle
+            : "Margaret"
+      const online = typeof stored.data.online === "boolean" ? stored.data.online : true
+      const batteryPct = typeof stored.data.batteryPct === "number" && Number.isFinite(stored.data.batteryPct) ? stored.data.batteryPct : 100
+      return enclaveJson(200, {
+        seniorName,
+        online,
+        batteryPct,
+        householdId: caller.householdId,
+        area,
+        revision: stored.revision,
+        data: stored.data,
+      })
+    }
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      area,
+      revision: stored.revision,
+      data: stored.data,
+    })
+  })
+}
+
+export effect function handleCompanionSyncPost(
+  area: CompanionSyncArea,
+  request: Request,
+  db: EnclaveDbClient,
+  account: string,
+) {
+  if (area === "pairing") {
+    const pairingBody = try decodeBodyWith(request, decodeCompanionPairingBody)
+    if ("code" in pairingBody) {
+      return try handleInviteLookup(pairingBody.code, db)
+    }
+    if (pairingBody.action === "lookupInvite" && typeof pairingBody.data.code === "string" && pairingBody.data.code.trim().length > 0) {
+      return try handleInviteLookup(pairingBody.data.code.trim(), db)
+    }
+    return try persistCompanionSyncPayload(area, pairingBody, db, account)
+  }
+  const body = try decodeBodyWith(request, decodeCompanionSyncBody)
+  return try persistCompanionSyncPayload(area, body, db, account)
+}
+
+effect function handleInviteLookup(code: string, db: EnclaveDbClient) {
+  const invite = try lookupInviteByTokenHash(db, sha256HexUtf8(code))
+  if (invite === undefined) {
+    return enclaveJson(404, { error: "invite_not_found" })
+  }
+  return enclaveJson(200, {
+    code,
+    invitedBy: invite.invitedBy,
+    firstName: invite.firstName,
+    memberId: invite.memberId,
+    role: invite.role,
+    grants: invite.grants,
+    householdId: invite.householdId,
+  })
+}
+
+effect function persistCompanionSyncPayload(
+  area: CompanionSyncArea,
+  body: { readonly action?: string; readonly expectedRevision?: number; readonly data: Readonly<Record<string, unknown>> },
+  db: EnclaveDbClient,
+  account: string,
+) {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (!canWriteCompanionArea(caller.actorRole, area, body.action)) {
+      return try forbiddenActorDeny(
+        tx,
+        caller.householdId,
+        "Auth",
+        `companion.${area}.write.role_denied`,
+        body.action ?? area,
+        "PrimaryCaregiver",
+      )
+    }
+    const saved = try persistCompanionSync(tx, caller.householdId, area, body.data, body.expectedRevision)
+    if (saved.conflict) {
+      return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.revision_conflict`, "AuditEnclaveService", 409, {
+        error: "companion_sync_conflict",
+        area,
+        expectedRevision: body.expectedRevision,
+        currentRevision: saved.currentRevision,
+      })
+    }
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Auth",
+      resultKind: "AllowAudit",
+      actionCode: `companion.${area}.${body.action ?? "sync"}`,
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    if (area === "media") {
+      const mediaId =
+        typeof saved.data.id === "string" && saved.data.id.trim().length > 0
+          ? saved.data.id
+          : generateRequestId()
+      const tabletReported = typeof saved.data.tabletReported === "boolean" ? saved.data.tabletReported : false
+      return enclaveJson(200, {
+        id: mediaId,
+        tabletReported,
+        householdId: caller.householdId,
+        area,
+        revision: saved.revision,
+        data: saved.data,
+        auditSeq: audit.record.seq,
+      })
+    }
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      area,
+      revision: saved.revision,
+      data: saved.data,
+      auditSeq: audit.record.seq,
+    })
+  })
+}
+
+export effect function handleCompanionInviteLookup(url: URL, db: EnclaveDbClient) {
+  const code = url.searchParams.get("code")?.trim() ?? ""
+  if (code.length === 0) {
+    throw new InvalidRequestBody({ detail: "missing_invite_code" })
+  }
+  const outcome = try lookupCareCircleInviteByTokenHash(db, sha256HexUtf8(code))
+  if (outcome.status === "invalid") {
+    return enclaveJson(404, { valid: false, status: "invalid" })
+  }
+  if (outcome.status === "expired") {
+    return enclaveJson(410, { valid: false, status: "expired" })
+  }
+  return enclaveJson(200, {
+    valid: true,
+    status: "valid",
+    seniorDisplayName: outcome.seniorDisplayName,
+    memberId: outcome.memberId,
+    invitedName: outcome.invitedName,
+    role: outcome.role,
+    expiresAt: outcome.expiresAt,
+  })
+}
+
+export effect function handleCompanionPushTokenPost(request: Request, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeCompanionPushTokenBody)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "ConciergeAgent") {
+      return try forbiddenActorDeny(
+        tx,
+        caller.householdId,
+        "Auth",
+        "companion.push_token.role_denied",
+        "registerPushToken",
+        "HouseholdMember",
+      )
+    }
+    try upsertPushToken(tx, caller.householdId, caller.memberId, body.deviceId, body.platform, body.token)
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Auth",
+      resultKind: "AllowAudit",
+      actionCode: `companion.push_token.${body.platform}`,
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      memberId: caller.memberId,
+      deviceId: body.deviceId,
+      platform: body.platform,
+      registered: true,
+      auditSeq: audit.record.seq,
+    })
+  })
+}

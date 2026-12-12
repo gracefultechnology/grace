@@ -472,7 +472,11 @@ function handleSessionAndDeviceAuthRoutes(
   if (req.method === "GET" && req.pathname === "/api/v1/user") {
     const session = resolveSession(req, state);
     if (!session) {
-      jsonReply(req, res, 401, { error: "authentication_required" });
+      jsonReply(req, res, 401, {
+        error: "authentication_required",
+        errorDescription: "Sign in required.",
+        retryable: false,
+      });
       return true;
     }
     jsonReply(req, res, 200, {
@@ -846,7 +850,6 @@ function handleGraceCloudControl(
   if (handleScriptControl(req, res, ctx)) return true;
   const state = ctx.getState();
   const body = asRecord(req.body);
-
   if (req.method === "POST" && req.pathname === "/__control/decision") {
     if (Array.isArray(body?.decisions)) {
       const queued: GraceCloudScriptedDecision[] = [];

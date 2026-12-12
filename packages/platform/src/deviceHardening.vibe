@@ -1,0 +1,146 @@
+// spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/deviceHardening.md, "Valid platform attestation gates mTLS leases and failed attestation suspends vault and remote control"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"; spec/platform/deviceHardening.md, "Inactivity locks vault at 3 minutes and blanks ambient screens at 5 minutes, while remote wipe destroys Keystore keys first"
+import type { Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import { recordDeviceHardeningReceipt } from "./receipts.vibe"
+import {
+  type AttestationCheck,
+  type AttestationKind,
+  type DeviceHardening,
+  type DevicePlatform,
+  type HardeningActor,
+  type HardeningEffect,
+  type HardeningStep,
+  type Event,
+  Machine,
+  Rejected as DeviceHardeningRejected,
+  type ValidAttestation,
+  type WipePhase,
+  ambientAutoBlankSeconds,
+  decodeState as decodeDeviceHardeningState,
+  initial as deviceHardeningInitial,
+  machine,
+  stolenDeadManDays,
+  validAttestation,
+  validAttestationForPlatform,
+  vaultAutoLockSeconds,
+} from "../gen/platform__deviceHardening.effect.vibe"
+
+export function verifyAttestationCheck(check: AttestationCheck): ValidAttestation | undefined {
+  return validAttestation(check) ? check : undefined
+}
+
+export {
+  type AttestationCheck,
+  type AttestationKind,
+  type DeviceHardening,
+  DeviceHardeningRejected,
+  type DevicePlatform,
+  type HardeningActor,
+  type HardeningEffect,
+  type HardeningStep,
+  type ValidAttestation,
+  type WipePhase,
+  ambientAutoBlankSeconds,
+  decodeDeviceHardeningState,
+  deviceHardeningInitial,
+  stolenDeadManDays,
+  validAttestation,
+  validAttestationForPlatform,
+  vaultAutoLockSeconds,
+}
+
+export type AttestedLeaseRequest = {
+  readonly att: AttestationKind
+  readonly avbOk: boolean
+  readonly by: Sender<HardeningActor>
+}
+
+export service DeviceHardeningService {
+  state(): DeviceHardening!!
+  enroll(platform: DevicePlatform, by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  issueAttestedLease(req: AttestedLeaseRequest): HardeningStep!DeviceHardeningRejected
+  failAttestation(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  unlockVault(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  startRemoteControl(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  advanceIdle(deltaSec: number, by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  recordActivity(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  remoteLockStolen(offlineSpan: number, by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  destroyHardwareKeystore(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  eraseLocalFiles(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  destroyKeystoreThenErase(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+}
+
+export const deviceHardeningFromMachine = Layer.effect(DeviceHardeningService, effect {
+  const device = try Machine
+  const wipeLock = try Semaphore.make(1)
+  effect function issueVerifiedLease(verified: ValidAttestation, by: Sender<HardeningActor>) {
+    const proven = try device.send<Event>(
+      { type: "issueAttestedLease", att: verified.att, avbOk: verified.avbOk },
+      by,
+    )
+    try recordDeviceHardeningReceipt("attestation-verified", proven)
+    return proven
+  }
+  return {
+    effect state() {
+      return try device.get()
+    },
+    effect enroll(platform: DevicePlatform, by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(device.send<Event>({ type: "enrollPlatform", targetPlatform: platform }, by))
+    },
+    effect issueAttestedLease(req: AttestedLeaseRequest) {
+      return try wipeLock.withPermits(1)(effect {
+        const current = try device.get()
+        const check: AttestationCheck = { devPlatform: current.platform, att: req.att, avbOk: req.avbOk }
+        const verified = verifyAttestationCheck(check)
+        if (verified === undefined) {
+          throw new DeviceHardeningRejected({
+            event: { type: "issueAttestedLease", att: req.att, avbOk: req.avbOk },
+            state: current,
+            by: req.by,
+          })
+        }
+        return try issueVerifiedLease(verified, req.by)
+      })
+    },
+    effect failAttestation(by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(device.send<Event>({ type: "failAttestation" }, by))
+    },
+    effect unlockVault(by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(device.send<Event>({ type: "unlockVault" }, by))
+    },
+    effect startRemoteControl(by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(device.send<Event>({ type: "startRemoteControl" }, by))
+    },
+    effect advanceIdle(deltaSec: number, by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(device.send<Event>({ type: "advanceIdleClock", deltaSec }, by))
+    },
+    effect recordActivity(by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(device.send<Event>({ type: "recordActivity" }, by))
+    },
+    effect remoteLockStolen(offlineSpan: number, by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(device.send<Event>({ type: "remoteLockStolenDevice", offlineSpan }, by))
+    },
+    effect destroyHardwareKeystore(by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(effect {
+        const proven = try device.send<Event>({ type: "destroyHardwareKeystore" }, by)
+        try recordDeviceHardeningReceipt("keystore-wipe", proven)
+        return proven
+      })
+    },
+    effect eraseLocalFiles(by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(device.send<Event>({ type: "eraseLocalFiles" }, by))
+    },
+    effect destroyKeystoreThenErase(by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(effect {
+        const first = try device.send<Event>({ type: "destroyHardwareKeystore" }, by)
+        try recordDeviceHardeningReceipt("keystore-wipe", first)
+        const second = try device.send({ type: "eraseLocalFiles" }, sentBy("DeviceOwnerAgent"))
+        return { state: second.state, out: [...first.out, ...second.out] }
+      })
+    },
+  }
+})
+
+export const deviceHardeningLive = (start: DeviceHardening = deviceHardeningInitial) =>
+  Layer.provide(deviceHardeningFromMachine, machine(start))

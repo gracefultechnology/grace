@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { defineCommand } from "../runner.ts";
 import { readJsonRecord } from "../workspace.ts";
+import { statusMeta } from "./descriptors.ts";
+import { isPlainRecord } from "./parse.ts";
 
 interface PackageSummary {
   readonly name: string;
@@ -17,10 +19,9 @@ interface WorkspaceStatus {
   readonly packages: readonly PackageSummary[];
 }
 
-function readScriptNames(manifest: Record<string, unknown>): readonly string[] {
+function readScriptNames(manifest: Readonly<Record<string, unknown>>): readonly string[] {
   const scripts = manifest.scripts;
-  if (typeof scripts !== "object" || scripts === null || Array.isArray(scripts)) return [];
-  return Object.keys(scripts).sort();
+  return isPlainRecord(scripts) ? Object.keys(scripts).sort() : [];
 }
 
 function listSpecs(rootDir: string): readonly string[] {
@@ -95,16 +96,7 @@ function formatStatus(status: WorkspaceStatus): readonly string[] {
 }
 
 export const statusCommand = defineCommand({
-  name: "status",
-  summary: "Inspect workspace packages, specs, and generated outputs",
-  usage: "pnpm cli status [--package <name|path>] [--json]",
-  flags: {
-    package: {
-      kind: "string",
-      short: "p",
-      description: "Filter to one workspace package by name or relative path",
-    },
-  },
+  ...statusMeta,
   run: ({ flags }, ctx) => {
     const rootManifest = readJsonRecord(path.join(ctx.rootDir, "package.json"));
     const project = typeof rootManifest?.name === "string" ? rootManifest.name : path.basename(ctx.rootDir);

@@ -35,9 +35,9 @@ public final class GracePasswordCustodyInstrumentedTest {
    @Override public Context getApplicationContext() { return this; }
   };
   var sessions = new JsonCredentialSlots(new File(files.getRoot(), "eliza-cloud-device-account"),
-    "eliza-cloud-device-account.v1", slot -> 1024);
+    "eliza-cloud-device-account.v1", slot -> slot != null ? 1024 : 0);
   var owners = new JsonCredentialSlots(new File(files.getRoot(), "standalone-password-account"),
-    "technology.graceful.grace.password.standalone-owner.v1", slot -> 1024);
+    "technology.graceful.grace.password.standalone-owner.v1", slot -> slot != null ? 1024 : 0);
   var identity = new JSONObject().put("accountId", UUID.randomUUID().toString())
     .put("organizationId", UUID.randomUUID().toString());
   var credential = new JSONObject(identity.toString()).put("expiresAt", System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1));

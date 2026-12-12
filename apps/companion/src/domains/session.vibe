@@ -1,0 +1,69 @@
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+import type { Sender } from "../../gen/_machine.ts"
+import { sessionSender } from "../actors.auth.vibe"
+import {
+  NOT_CONNECTED,
+  areaConnected,
+  type CaregiverRole,
+  type HouseholdArea,
+  type HouseholdSession,
+} from "../companionTypes.ts"
+import { loadPersistedSession, persistSession } from "../nativePlugins.ts"
+import { createReactiveStore, type ReactiveStore } from "./reactiveStore.ts"
+
+export error ActionRefused { reason: string }
+
+export { loadPersistedSession, persistSession }
+
+export service CompanionSession {
+  static readonly key = "@repo/companion/CompanionSession"
+  get(): HouseholdSession!!
+  set(next: HouseholdSession): void!!
+  readonly snapshot: () => HouseholdSession
+  readonly subscribe: (listener: () => void) => () => void
+  readonly changes: Stream.Stream<HouseholdSession>
+}
+
+export service HouseholdResetter {
+  static readonly key = "@repo/companion/HouseholdResetter"
+  wipeAll(): void!!
+}
+
+export function companionSessionLive(
+  initial: HouseholdSession = { kind: "NotConnected" },
+  mirror: ReactiveStore<HouseholdSession> = createReactiveStore<HouseholdSession>(initial),
+) {
+  return Layer.effect(
+    CompanionSession,
+    effect {
+      const ref = try SubscriptionRef.make<HouseholdSession>(initial)
+      return {
+        get: () => SubscriptionRef.get(ref),
+        effect set(next: HouseholdSession) {
+          try SubscriptionRef.set(ref, next)
+          try sync(() => mirror.set(next))
+        },
+        snapshot: mirror.get,
+        subscribe: mirror.subscribe,
+        changes: SubscriptionRef.changes(ref),
+      }
+    },
+  )
+}
+
+export effect function actorFor<R extends CaregiverRole>(
+  sessionSvc: CompanionSession.Shape,
+  area: HouseholdArea,
+  allowed: readonly R[],
+): Sender<R>!ActionRefused {
+  const session = try sessionSvc.get()
+  const sender = sessionSender(session, area, allowed)
+  if (sender !== undefined) return sender
+  throw new ActionRefused({
+    reason: areaConnected(session, area) ? "Your role in this household can't do that." : NOT_CONNECTED,
+  })
+}
+
+export effect function ensureAllowed(allowed: boolean, reason: string): void!ActionRefused {
+  if (!allowed) throw new ActionRefused({ reason })
+}

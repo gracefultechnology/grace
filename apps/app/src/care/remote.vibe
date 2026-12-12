@@ -1,0 +1,494 @@
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
+import { type Call, type CallingService, type KillTrigger, type ScreenKind, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
+import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
+import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
+import { sentBy } from "../actors.auth.vibe"
+import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
+import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
+import type { LiveCallControl, LiveCallWanted } from "./liveCall.ts"
+import type { CarePlatformSnapshot, LiveKitConnection, RefreshCare, RunCareEffect } from "./model.vibe"
+import { classifyScreenTarget, dispatchScreenControl, parseScreenControl, type RemotePointer } from "./screenControl.ts"
+
+export type RemoteHelpRequest = { readonly who: string }
+
+const VOICE_STOP_SHARING = /\b(?:hey grace )?stop sharing\b/
+
+function isLocalVoiceStopSharing(text: string): boolean {
+  const normalized = text.trim().toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ")
+  return VOICE_STOP_SHARING.test(normalized)
+}
+
+export function isRemoteSessionStoppable(phase: SharePhase): boolean {
+  return phase !== "NotSharing"
+}
+
+export function isRemoteStopPillVisible(phase: SharePhase): boolean {
+  return phase === "ShareCountdown" || phase === "Sharing"
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function extractLiveKit(payload: EnclavePayload | undefined): LiveKitConnection | null {
+  if (!payload || !isObject(payload.livekit)) return null
+  const { url, roomName, token, transport } = payload.livekit
+  if (typeof url === "string" && url.trim() !== "" && typeof roomName === "string" && roomName.trim() !== "" && typeof token === "string" && token.trim() !== "") {
+    return transport === "livekit"
+      ? { url: url.trim(), roomName: roomName.trim(), token: token.trim(), transport }
+      : { url: url.trim(), roomName: roomName.trim(), token: token.trim() }
+  }
+  return null
+}
+
+function stringsOf(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry !== "") : []
+}
+
+export function liveCallWanted(call: Call, livekit: LiveKitConnection | null): LiveCallWanted {
+  return {
+    connection: call.videoCallingEnabled && call.phase === "Live" ? livekit : null,
+    microphone: !call.micOff.includes("senior"),
+    camera: !call.camOff.includes("senior"),
+    screen: call.sharePhase === "Sharing" && !call.videoRedacted,
+  }
+}
+
+export function visibleRemotePointer(call: Call, pointer: RemotePointer | null): RemotePointer | null {
+  return pointer !== null && call.sharePhase === "Sharing" && !call.videoRedacted && call.viewers.includes(pointer.who) ? pointer : null
+}
+
+function screenKindOf(state: Workspace): ScreenKind {
+  if (privateSurfaceActive(state)) return "PasswordsScreen"
+  if (state.device.surface === "Documents") return "DocumentsScreen"
+  if (state.device.surface === "DeviceSettings" && state.device.settingsPage === "PeopleWhoHelpSettings") return "AccessSettings"
+  return "OrdinaryScreen"
+}
+
+effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, active: boolean) {
+  if (privacy !== undefined) {
+    timeout(tryPromise(() => privacy.protect({ view: "remoteRedacted", active })), "2 seconds") catch effect (error) =>
+      try logWarning("Remote screen redaction change failed", error)
+  }
+}
+
+effect function executeKillSwitch(
+  remote: CallingService.Shape,
+  gate: Semaphore.Semaphore,
+  scope: Scope.Scope,
+  privacy: PrivateViewPlugin | undefined,
+  enclave: EnclaveSyncClient,
+  trigger: KillTrigger,
+  refresh: RefreshCare,
+  nativeTeardownMs?: number,
+): CarePlatformSnapshot!! {
+  return try gate.withPermits(1)(effect {
+    const before = try remote.state()
+    if (!isRemoteSessionStoppable(before.sharePhase)) return try refresh()
+    const startedAt = try Clock.currentTimeMillis
+    const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
+    const nativePromise: Promise<{ teardownMs: number }> | undefined = terminator === undefined
+      ? undefined
+      : Effect.try(() => terminator({ trigger })) catch effect (error) => {
+          try logWarning("Remote kill native teardown could not start", error)
+          return undefined
+        }
+    const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
+    const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 ? Math.round(nativeTeardownMs) : undefined
+    const teardownMs = reported ?? measured
+    const slaBreached = teardownMs >= maxKillTeardownMs
+    let killRecorded = false
+    if (!slaBreached) {
+      killRecorded = Effect.as(remote.send({ type: "seniorKillSwitch", trigger, teardownMs }, sharedSentBy("Tablet")), true) catch effect (error) => {
+        try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
+        return false
+      }
+    } else {
+      try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
+    }
+    if (!killRecorded) {
+      remote.send({ type: "stopSharing" }, sharedSentBy("Tablet")) catch effect (error) =>
+        try logError("Remote kill fallback stop failed", error)
+    }
+    if (nativePromise !== undefined) {
+      const running = nativePromise
+      try fork.in(scope) effect {
+        const outcome: { teardownMs: number } | undefined = tryPromise(() => running) catch effect (error) => {
+          try logWarning("Remote kill native teardown failed", error)
+          return undefined
+        }
+        if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
+          try logError("Remote kill native teardown exceeded 150ms SLA", outcome.teardownMs)
+          enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill_sla_breach_" + trigger }) catch effect (error) =>
+            try logWarning("Enclave remote kill audit sync failed", error)
+        }
+      }
+    } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
+      try fork.in(scope) applyRemoteRedaction(privacy, false)
+    }
+    const actionCode = slaBreached || !killRecorded
+      ? "tablet_remote_kill_sla_breach_" + trigger
+      : "tablet_remote_kill_" + trigger
+    if (enclave.configured) {
+      try fork.in(scope) effect {
+        enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode }) catch effect (error) =>
+          try logWarning("Enclave remote kill audit sync failed", error)
+      }
+    }
+    return try refresh(null)
+  })
+}
+
+export effect function applyRemoteCallingPayload(
+  remote: CallingService.Shape,
+  livekitRef: Ref.Ref<LiveKitConnection | null>,
+  payload: EnclavePayload | undefined,
+): boolean!! {
+  if (!payload) return false
+  let changed = false
+  const lk = extractLiveKit(payload)
+  if (lk !== null) {
+    const prevLk = try Ref.get(livekitRef)
+    if (prevLk?.token !== lk.token || prevLk.roomName !== lk.roomName || prevLk.url !== lk.url) {
+      try Ref.set(livekitRef, lk)
+      changed = true
+    }
+  }
+  const remoteState = isObject(payload.state) ? payload.state : undefined
+  if (!remoteState) return changed
+  const local = try remote.state()
+  const remotePhase = typeof remoteState.phase === "string" ? remoteState.phase : ""
+  const remoteCaller = typeof remoteState.caller === "string" ? remoteState.caller : ""
+  const remoteSharePhase = typeof remoteState.sharePhase === "string" ? remoteState.sharePhase : ""
+  const remoteShareAskedBy = typeof remoteState.shareAskedBy === "string" ? remoteState.shareAskedBy : ""
+
+  if (remotePhase === "Ringing" && remoteCaller !== "" && remoteCaller !== "senior" && (local.phase === "NoCall" || local.phase === "Ended")) {
+    const ok = Effect.as(
+      remote.receive({ type: "ringFromPhone", who: remoteCaller, wantsScreen: remoteSharePhase === "ShareAsked", privateContext: "" }, sharedSentBy("Phone")),
+      true,
+    ) catch () => false
+    if (ok) changed = true
+  }
+  if (remotePhase === "Live" && local.phase === "Ringing") {
+    const joined = Array.isArray(remoteState.joined)
+      ? remoteState.joined.filter((entry): entry is string => typeof entry === "string" && entry !== "")
+      : local.withWhom !== "" ? ["senior", local.withWhom] : [...local.people]
+    for (const who of joined) {
+      const ok = Effect.as(remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer")), true) catch () => false
+      if (ok) changed = true
+    }
+  }
+  if (remoteSharePhase === "ShareAsked" && remoteShareAskedBy !== "" && local.sharePhase === "NotSharing" && local.phase === "Live") {
+    const ok = Effect.as(remote.receive({ type: "askScreen", who: remoteShareAskedBy }, sharedSentBy("Phone")), true) catch () => false
+    if (ok) changed = true
+  }
+  if (try mirrorRemoteMedia(remote, remoteState)) changed = true
+  if (try mirrorRemoteSharing(remote, remoteState, remoteSharePhase)) changed = true
+  if (try mirrorRemoteEnd(remote, remoteState, remotePhase)) changed = true
+  const after = try remote.state()
+  if (after.phase !== "Live" && after.phase !== "Ringing" && (try Ref.get(livekitRef)) !== null) {
+    try Ref.set(livekitRef, null)
+    changed = true
+  }
+  return changed
+}
+
+effect function mirrorRemoteMedia(remote: CallingService.Shape, remoteState: Record<string, unknown>): boolean!! {
+  const local = try remote.state()
+  if (local.phase !== "Live" && local.phase !== "Ringing") return false
+  let changed = false
+  const micOff = Array.isArray(remoteState.micOff) ? stringsOf(remoteState.micOff) : undefined
+  const camOff = Array.isArray(remoteState.camOff) ? stringsOf(remoteState.camOff) : undefined
+  for (const who of local.people) {
+    if (who === "senior") continue
+    if (micOff !== undefined && micOff.includes(who) !== local.micOff.includes(who)) {
+      const ok = Effect.as(remote.receive({ type: "setMic", who, on: !micOff.includes(who) }, sharedSentBy("Phone")), true) catch () => false
+      if (ok) changed = true
+    }
+    if (camOff !== undefined && camOff.includes(who) !== local.camOff.includes(who)) {
+      const ok = Effect.as(remote.receive({ type: "setCamera", who, on: !camOff.includes(who) }, sharedSentBy("Phone")), true) catch () => false
+      if (ok) changed = true
+    }
+  }
+  return changed
+}
+
+effect function mirrorRemoteSharing(remote: CallingService.Shape, remoteState: Record<string, unknown>, remoteSharePhase: string): boolean!! {
+  const local = try remote.state()
+  if (local.phase !== "Live" || local.sharePhase !== "Sharing") return false
+  let changed = false
+  const remoteController = typeof remoteState.controller === "string" ? remoteState.controller : ""
+  if (remoteController !== "" && remoteController !== local.controller) {
+    if (remoteController === "senior") {
+      const ok = Effect.as(remote.receive({ type: "giveBackControl", who: local.controller }, sharedSentBy("Phone")), true) catch () => false
+      if (ok) changed = true
+    } else if (local.viewers.includes(remoteController)) {
+      remote.receive({ type: "confirmBiometric", who: remoteController }, sharedSentBy("Phone")) catch () => undefined
+      const ok = Effect.as(remote.receive({ type: "takeControl", who: remoteController }, sharedSentBy("Phone")), true) catch () => false
+      if (ok) changed = true
+    }
+  }
+  if (remoteSharePhase !== "NotSharing" || !Array.isArray(remoteState.viewers)) return changed
+  const remoteViewers = stringsOf(remoteState.viewers)
+  for (const who of local.viewers) {
+    if (remoteViewers.includes(who)) continue
+    const ok = Effect.as(remote.receive({ type: "stopSeeing", who }, sharedSentBy("Phone")), true) catch () => false
+    if (ok) changed = true
+  }
+  if ((try remote.state()).sharePhase !== "NotSharing") {
+    const ok = Effect.as(remote.send({ type: "stopSharing" }, sharedSentBy("Tablet")), true) catch () => false
+    if (ok) changed = true
+  }
+  return changed
+}
+
+effect function mirrorRemoteEnd(remote: CallingService.Shape, remoteState: Record<string, unknown>, remotePhase: string): boolean!! {
+  const local = try remote.state()
+  if ((remotePhase !== "Ended" && remotePhase !== "NoCall") || (local.phase !== "Ringing" && local.phase !== "Live")) return false
+  const reason = typeof remoteState.endReason === "string" ? remoteState.endReason : "HungUp"
+  const others = local.people.filter((who) => who !== "senior")
+  if (local.phase === "Ringing") {
+    if (reason === "Missed") {
+      remote.send({ type: "tickRing", elapsedSec: ringTimeoutSec }, sharedSentBy("CallServer")) catch () => undefined
+    } else if (local.caller !== "senior") {
+      remote.receive({ type: "cancelCall", who: local.caller }, sharedSentBy("Phone")) catch () => undefined
+    } else {
+      for (const who of others) {
+        if ((try remote.state()).phase !== "Ringing") break
+        remote.receive({ type: "declineCall", who }, sharedSentBy("Phone")) catch () => undefined
+      }
+    }
+  } else {
+    for (const who of local.joined.filter((id) => id !== "senior")) {
+      if ((try remote.state()).phase !== "Live") break
+      remote.receive({ type: "leaveCall", who }, sharedSentBy("Phone")) catch () => undefined
+    }
+  }
+  return (try remote.state()).phase !== local.phase
+}
+
+export effect function applyScreenControl(
+  remote: CallingService.Shape,
+  pointerRef: Ref.Ref<RemotePointer | null>,
+  control: LiveCallControl,
+  doc: Document | undefined,
+): boolean!! {
+  const parsed = parseScreenControl(control.payload, control.from)
+  if (parsed === undefined) return false
+  const target = doc === undefined ? parsed.msg.target : classifyScreenTarget(doc, parsed)
+  const msg = { ...parsed.msg, target }
+  const before = try remote.state()
+  const verdict = evaluateRemoteCommand(before, parsed.who, msg)
+  const recorded = Effect.as(remote.receive({ type: "sendScreenMsg", who: parsed.who, msg }, sharedSentBy("Phone")), true) catch () => false
+  if (verdict !== "AcceptedCommand" && verdict !== "PointedOnly") return recorded
+  try Ref.set(pointerRef, { who: parsed.who, x: parsed.x, y: parsed.y })
+  if (verdict === "AcceptedCommand" && doc !== undefined) dispatchScreenControl(doc, { ...parsed, msg })
+  return true
+}
+
+export effect function wireWorkspaceAndKillListeners(
+  remote: CallingService.Shape,
+  livekitRef: Ref.Ref<LiveKitConnection | null>,
+  gate: Semaphore.Semaphore,
+  scope: Scope.Scope,
+  privacy: PrivateViewPlugin | undefined,
+  enclave: EnclaveSyncClient,
+  refresh: RefreshCare,
+  inbound: Stream.Stream<RemoteHelpRequest>,
+  pollIntervalMs: number,
+  videoCallingEnabled: boolean,
+  recordSyncDegraded?: (area: string | null) => void!!,
+) {
+  const workspace = try Workspaces
+  let mirroredScreen: ScreenKind = "OrdinaryScreen"
+  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
+    const nextScreen = screenKindOf(state)
+    if (nextScreen !== mirroredScreen) {
+      mirroredScreen = nextScreen
+      const updated = remote.send({ type: "showScreen", kind: nextScreen }, sharedSentBy("Tablet")) catch () => undefined
+      if (updated !== undefined) {
+        try applyRemoteRedaction(privacy, updated.state.videoRedacted)
+      } else {
+        try applyRemoteRedaction(privacy, nextScreen !== "OrdinaryScreen")
+      }
+      try refresh()
+    }
+  })
+  if (videoCallingEnabled) try fork.scoped Stream.runForEach(inbound, (request) => gate.withPermits(1)(effect {
+    remote.receive({ type: "askScreen", who: request.who }, sharedSentBy("Phone")) catch effect (error) => try logWarning("Remote help request refused", error)
+    try refresh(null)
+  }))
+  if (videoCallingEnabled && enclave.configured && pollIntervalMs > 0) {
+    try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => gate.withPermits(1)(effect {
+      const polled = Effect.map(enclave.getCalling(), (payload) => ({ ok: true as const, payload })) catch () => ({
+        ok: false as const,
+        payload: undefined,
+      })
+      if (!polled.ok) {
+        if (recordSyncDegraded !== undefined) {
+          try recordSyncDegraded("calling")
+          try refresh()
+        }
+        return
+      }
+      const changed = try applyRemoteCallingPayload(remote, livekitRef, polled.payload)
+      if (recordSyncDegraded !== undefined) {
+        try recordSyncDegraded(null)
+        try refresh()
+      } else if (changed) {
+        try refresh()
+      }
+    }))
+  }
+  const listen = privacy?.addListener?.bind(privacy)
+  if (listen !== undefined) {
+    try fork.scoped Stream.runForEach(
+      Stream.callback<RemoteKillSwitchEvent>((queue) => acquireRelease(
+        tryPromise(() => listen("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
+        (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+      ).pipe(Effect.ignore)),
+      (event) => Effect.asVoid(executeKillSwitch(remote, gate, scope, privacy, enclave, event.trigger, refresh, event.teardownMs)),
+    )
+  }
+}
+
+export function remoteHandlers(
+  remote: CallingService.Shape,
+  livekitRef: Ref.Ref<LiveKitConnection | null>,
+  music: MusicMachine.Shape,
+  videos: VideosMachine.Shape,
+  gate: Semaphore.Semaphore,
+  scope: Scope.Scope,
+  privacy: PrivateViewPlugin | undefined,
+  enclave: EnclaveSyncClient,
+  refresh: RefreshCare,
+  run: RunCareEffect,
+) {
+  const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, gate, scope, privacy, enclave, trigger, refresh)
+
+  effect function syncMediaCallState(inCall: boolean, ringing: boolean) {
+    const m = try music.get()
+    if (m.ringing !== ringing) music.send({ type: "observeRinging", ringing }, sentBy("MusicHost")) catch () => undefined
+    if (m.inCall !== inCall) music.send({ type: "observeCall", inCall }, sentBy("MusicHost")) catch () => undefined
+    const v = try videos.get()
+    if (v.inCall !== inCall) videos.send({ type: "observeVideoCall", inCall }, sentBy("VideoHost")) catch () => undefined
+  }
+
+  effect function postCallingEnclave(event: Record<string, unknown>) {
+    if (!enclave.configured) return undefined
+    const response = try enclave.postCalling({ event })
+    const lk = extractLiveKit(response)
+    if (lk !== null) try Ref.set(livekitRef, lk)
+    return response
+  }
+
+  return {
+    handleLocalVoiceStop: (text: string) => effect {
+      if (!isLocalVoiceStopSharing(text)) return false
+      const current = try remote.state()
+      if (!isRemoteSessionStoppable(current.sharePhase)) return false
+      try killRemoteSession("LocalVoiceStopCommand")
+      return true
+    },
+    placeCall: (callee: string, wantsScreen = false) => run(effect () => {
+      try remote.send({ type: "placeCall", callee, wantsScreen, privateContext: sealCallContext("") }, sharedSentBy("Tablet"))
+      try syncMediaCallState(false, true)
+      const response = try postCallingEnclave({ type: "placeCall", callee, wantsScreen, privateContext: "" })
+      if (response !== undefined) {
+        try applyRemoteCallingPayload(remote, livekitRef, response)
+      }
+    }, "Couldn’t start that video call right now"),
+    observeSfuJoined: (who: string) => run(effect () => {
+      try remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer"))
+      const after = try remote.state()
+      try syncMediaCallState(after.phase === "Live", after.phase === "Ringing")
+    }, "Couldn’t observe call participant"),
+    receiveIncomingCall: (who: string) => run(effect () => {
+      const caller = who.trim() || "primary"
+      try remote.receive({ type: "ringFromPhone", who: caller, wantsScreen: false, privateContext: "" }, sharedSentBy("Phone"))
+      try syncMediaCallState(false, true)
+      try postCallingEnclave({ type: "ringFromPhone", who: caller, wantsScreen: false, privateContext: "" })
+    }, "Couldn’t receive incoming call"),
+    answerCall: (shareMode: "talk" | "see" | "help" = "talk") => run(effect () => {
+      const before = try remote.state()
+      try remote.send({ type: "answerCall" }, sharedSentBy("Tablet"))
+      const answerResponse = try postCallingEnclave({ type: "answerCall" })
+      if (answerResponse !== undefined) {
+        try applyRemoteCallingPayload(remote, livekitRef, answerResponse)
+      }
+      if (enclave.configured) {
+        const joined = enclave.postCalling({ action: "joinCall" }) catch () => undefined
+        try applyRemoteCallingPayload(remote, livekitRef, joined)
+      }
+      if ((shareMode === "see" || shareMode === "help") && before.caller !== "") {
+        const shared = remote.send({ type: "startSharing", viewerIds: [before.caller] }, sharedSentBy("Tablet")) catch () => undefined
+        if (shared !== undefined && shared.state.videoRedacted) try applyRemoteRedaction(privacy, true)
+        try postCallingEnclave({ type: "startSharing", viewerIds: [before.caller] })
+      }
+      const after = try remote.state()
+      try syncMediaCallState(after.phase === "Live", after.phase === "Ringing")
+    }, "Couldn’t answer the call right now"),
+    declineCall: () => run(effect () => {
+      try remote.send({ type: "declineCall", who: "senior" }, sharedSentBy("Tablet"))
+      try Ref.set(livekitRef, null)
+      try syncMediaCallState(false, false)
+      try postCallingEnclave({ type: "declineCall", who: "senior" })
+    }, "Couldn’t decline the call right now"),
+    cancelCall: () => run(effect () => {
+      try remote.send({ type: "cancelCall", who: "senior" }, sharedSentBy("Tablet"))
+      try Ref.set(livekitRef, null)
+      try syncMediaCallState(false, false)
+      try postCallingEnclave({ type: "cancelCall", who: "senior" })
+    }, "Couldn’t cancel the call right now"),
+    hangUp: () => run(effect () => {
+      try remote.send({ type: "leaveCall", who: "senior" }, sharedSentBy("Tablet"))
+      try Ref.set(livekitRef, null)
+      try syncMediaCallState(false, false)
+      try postCallingEnclave({ type: "leaveCall", who: "senior" })
+    }, "Couldn’t end the call right now"),
+    setCallMic: (on: boolean) => run(effect () => {
+      try remote.send({ type: "setMic", who: "senior", on }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "setMic", who: "senior", on })
+    }, "Couldn’t change the microphone right now"),
+    setCallCamera: (on: boolean) => run(effect () => {
+      try remote.send({ type: "setCamera", who: "senior", on }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "setCamera", who: "senior", on })
+    }, "Couldn’t change the camera right now"),
+    inviteToCall: (person: string) => run(effect () => {
+      try remote.send({ type: "invitePerson", who: "senior", person }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "invitePerson", who: "senior", person })
+    }, "Couldn’t invite that person right now"),
+    turnDownJoin: (person: string) => run(effect () => {
+      try remote.send({ type: "turnDownJoin", person }, sharedSentBy("Tablet"))
+    }, "Couldn’t update that join request"),
+    startScreenSharing: (viewerIds: readonly string[]) => run(effect () => {
+      const next = try remote.send({ type: "startSharing", viewerIds: [...viewerIds] }, sharedSentBy("Tablet"))
+      if (next.state.videoRedacted) try applyRemoteRedaction(privacy, true)
+      try postCallingEnclave({ type: "startSharing", viewerIds: [...viewerIds] })
+    }, "Couldn’t share your screen right now"),
+    seniorTouched: () => run(effect () => {
+      const current = try remote.state()
+      if (current.sharePhase !== "Sharing" || current.controller === "senior") return
+      try remote.send({ type: "seniorTouch" }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "seniorTouch" })
+    }),
+    letGraceHelpTap: () => run(effect () => {
+      try remote.send({ type: "letGraceHelpTap" }, sharedSentBy("Tablet"))
+    }, "Grace Help can’t tap right now"),
+    setQuietHours: (on: boolean) => run(effect () => {
+      try remote.send({ type: "setQuietHours", on }, sharedSentBy("Tablet"))
+    }, "Couldn’t change quiet hours right now"),
+    approveRemoteHelp: () => run(effect () => {
+      const asked = try remote.state()
+      const next = try remote.send({ type: "startSharing", viewerIds: [asked.shareAskedBy] }, sharedSentBy("Tablet"))
+      if (next.state.videoRedacted) try applyRemoteRedaction(privacy, true)
+      try postCallingEnclave({ type: "startSharing", viewerIds: [asked.shareAskedBy] })
+    }),
+    declineRemoteHelp: () => run(effect () => {
+      try remote.send({ type: "refuseShare" }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "refuseShare" })
+    }),
+    killRemoteSession,
+  }
+}

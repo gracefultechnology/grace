@@ -1,0 +1,112 @@
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+import { configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
+import type { AgentPlugin } from "../../../vendor/eliza/packages/agent-host/src/host/module.vibe"
+import { GRACE_APP_GUIDE_SECTIONS } from "./appGuide.ts"
+
+export const GRACE_PRODUCT_PLUGIN_NAME = "@repo/app"
+export const GRACE_CORE_TOOLS = ["IGNORE", "NONE", "REPLY"] as const
+export const LOCAL_PII_ROUTE_PATH = "/api/privacy/local-pii"
+export const LOCAL_PII_ENABLED_SETTING = "ELIZA_LOCAL_PII_REDACTION_ENABLED"
+export const PII_ENTITY_RECOGNIZER_SERVICE_NAME = "pii_entity_recognizer"
+
+type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]
+
+interface LocalPiiServiceHandle {
+  readonly isEnabled?: () => boolean
+  readonly setEnabled?: (enabled: boolean) => Promise<unknown> | unknown
+  readonly setLocalPiiEnabled?: (enabled: boolean) => Promise<unknown> | unknown
+  readonly warmPii?: () => Promise<unknown> | unknown
+  readonly unloadPii?: () => Promise<unknown> | unknown
+}
+
+interface LocalPiiRuntime {
+  readonly setSetting?: (key: string, value: string | boolean | null) => void
+  readonly getService?: (name: string) => unknown
+  readonly getServiceLoadPromise?: (name: string) => Promise<unknown>
+}
+
+const decodeLocalPiiToggle = Schema.decodeUnknownOption(Schema.Struct({ enabled: Schema.Boolean }))
+
+function asLocalPiiService(value: unknown): LocalPiiServiceHandle | undefined {
+  return typeof value === "object" && value !== null ? (value as LocalPiiServiceHandle) : undefined
+}
+
+async function resolveLocalPiiService(runtime: LocalPiiRuntime | undefined): Promise<LocalPiiServiceHandle | undefined> {
+  if (runtime === undefined) return undefined
+  const direct = asLocalPiiService(runtime.getService?.(PII_ENTITY_RECOGNIZER_SERVICE_NAME))
+  if (direct !== undefined) return direct
+  if (typeof runtime.getServiceLoadPromise === "function") {
+    const waited = await runtime.getServiceLoadPromise(PII_ENTITY_RECOGNIZER_SERVICE_NAME).catch(() => undefined)
+    const loaded = asLocalPiiService(waited)
+    if (loaded !== undefined) return loaded
+  }
+  return asLocalPiiService(runtime.getService?.("local-inference"))
+}
+
+export async function applyLocalPiiSetting(runtime: LocalPiiRuntime | undefined, enabled: boolean): Promise<{ readonly enabled: boolean; readonly loaded: boolean }> {
+  runtime?.setSetting?.(LOCAL_PII_ENABLED_SETTING, enabled ? "true" : "false")
+  const service = await resolveLocalPiiService(runtime)
+  if (service === undefined) {
+    return { enabled, loaded: false }
+  }
+  if (typeof service.setEnabled === "function") {
+    await service.setEnabled(enabled)
+  } else if (typeof service.setLocalPiiEnabled === "function") {
+    await service.setLocalPiiEnabled(enabled)
+  } else if (enabled && typeof service.warmPii === "function") {
+    await service.warmPii()
+  } else if (!enabled && typeof service.unloadPii === "function") {
+    await service.unloadPii()
+  } else {
+    return { enabled, loaded: false }
+  }
+  const confirmed = typeof service.isEnabled === "function" ? Boolean(service.isEnabled()) : enabled
+  return { enabled, loaded: enabled && confirmed }
+}
+
+let activeGraceRuntime: LocalPiiRuntime | undefined
+
+function runtimeInitPromise(runtime: PlannerRuntime): Promise<unknown> | undefined {
+  if ("initPromise" in runtime && runtime.initPromise instanceof Promise) {
+    return runtime.initPromise
+  }
+  return undefined
+}
+
+export function applyGracePlannerProfile(runtime: PlannerRuntime): void {
+  const apply = () => {
+    configurePlannerProfile(runtime, {
+      coreTools: GRACE_CORE_TOOLS,
+      appGuideSections: GRACE_APP_GUIDE_SECTIONS,
+    })
+  }
+  apply()
+  const init = runtimeInitPromise(runtime)
+  if (init !== undefined) {
+    void init.then(apply).catch(() => undefined)
+  }
+}
+
+export const graceProductPlugin: AgentPlugin = {
+  name: GRACE_PRODUCT_PLUGIN_NAME,
+  description: "Grace Path E planner profile, local PII model toggle, and searchable tablet procedure guide.",
+  init: (_config, runtime) => {
+    activeGraceRuntime = runtime as unknown as LocalPiiRuntime
+    applyGracePlannerProfile(runtime)
+  },
+  routes: [
+    {
+      method: "POST",
+      path: LOCAL_PII_ROUTE_PATH,
+      maxBodyBytes: 1024,
+      handler: async ({ body }) => {
+        const parsed = decodeLocalPiiToggle(body)
+        if (Option.isNone(parsed)) {
+          return { status: 400, body: { error: "enabled must be a boolean" } }
+        }
+        const result = await applyLocalPiiSetting(activeGraceRuntime, parsed.value.enabled)
+        return { status: parsed.value.enabled && !result.loaded ? 503 : 200, body: result }
+      },
+    },
+  ],
+}

@@ -1,0 +1,358 @@
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Only the household adds a medicine, drug lookups carry no identity and dosing or diagnosis is forbidden"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/medicationsAndRefills.md, "Refills go to a person on zero refills, controlled substances or copay spikes, are ready only on the pharmacy's confirmation, and add supply when picked up or delivered"
+import type { Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import {
+  type EscalationTarget,
+  type EvaluateHealthOutputResult,
+  NonSamdGuardrailService,
+  type NonSamdRejected,
+  type ProposedOutputKind,
+  platformSentBy,
+} from "@repo/platform"
+import { type AuditLogRejected, AuditLogService, type AuditResultKind, sentBy as sharedSentBy } from "@repo/shared"
+import {
+  type ClinicalAction,
+  type EscalationReason,
+  type Event as MedEvent,
+  Machine,
+  type MedActor,
+  type MedEffect,
+  type MedStep,
+  type Medicine,
+  type Medicines,
+  type Fulfilment,
+  type RefillStatus,
+  Rejected as MedicationsRejected,
+  Schemas,
+  type SecretPatientIdentity,
+  allowedNonSamdAction,
+  canLookupDrugInfo,
+  canRequestPharmacyRefill,
+  decodeState as decodeMedicationsState,
+  initial as medicationsInitial,
+  machine,
+  medicinesToRefill,
+  requestPharmacyRefill as previewPharmacyRefill,
+} from "../gen/concierge__medicationsAndRefills.effect.vibe"
+import { placeVoiceCallAndCommit, requireAuditHouseholdId, sendAuditedStep } from "./auditedMachine.vibe"
+import { recordMedicationsReceipt } from "./receipts.vibe"
+import { type OutboundVoiceError, OutboundVoicePoolService } from "./outboundVoice.vibe"
+import {
+  type DrugLabelInfo,
+  DrugLookupProvider,
+  ProviderBoundaryError,
+  RXCUI_VALIDATION_ERROR,
+  isValidRxCui,
+} from "./providers.vibe"
+
+export { MedicationsRejected, allowedNonSamdAction, decodeMedicationsState, medicationsInitial, medicinesToRefill }
+export type {
+  ClinicalAction,
+  EscalationReason,
+  MedActor,
+  MedEffect,
+  Fulfilment,
+  MedStep,
+  Medicine,
+  Medicines,
+  RefillStatus,
+  SecretPatientIdentity,
+}
+
+export error MedicationNonSamdBlocked {
+  action: ClinicalAction
+  outcome: "blocked" | "escalated"
+  target: EscalationTarget
+  reason: string
+}
+
+export type AddMedicineRequest = {
+  readonly householdId: string
+  readonly medId: string
+  readonly name: string
+  readonly rxCui: string
+  readonly daysSupply: number
+  readonly refillsLeft: number
+  readonly controlled: boolean
+  readonly expectedCopay: number
+  readonly patientId: string
+  readonly by: Sender<MedActor>
+}
+
+export type LookupDrugRequest = {
+  readonly householdId: string
+  readonly queryRxCui: string
+  readonly by: Sender<MedActor>
+}
+
+export type LookupDrugResult = {
+  readonly step: MedStep
+  readonly label: DrugLabelInfo
+}
+
+export type ReportPharmacyResponseRequest = {
+  readonly householdId: string
+  readonly medId: string
+  readonly observedCopay: number
+  readonly confirmationRef: string
+  readonly by: Sender<MedActor>
+}
+
+export type EvaluateMedicationGuidanceRequest = {
+  readonly householdId: string
+  readonly action: ClinicalAction
+  readonly queryText: string
+  readonly responseText?: string
+  readonly by: Sender<MedActor>
+}
+
+export type PharmacyRefillIvrCall = {
+  readonly enclaveHouseholdId?: number
+  readonly kmsHouseholdId?: number
+  readonly baaExecuted?: boolean
+  readonly poolDid: string
+  readonly pharmacyRef: string
+}
+
+function medAuditActor(by: Sender<MedActor>) {
+  return sharedSentBy(match (by) {
+    when "SeniorOwner": "AuditSenior";
+    when "PrimaryCaregiver": "AuditPrimaryCaregiver";
+    when "CaregiverEditor": "AuditCaregiver";
+    when "MedAssistant": "AuditConcierge";
+    when "ConciergeHuman": "AuditConcierge";
+    when "PharmacyObserver": "AuditEnclaveService";
+  })
+}
+
+function proposedKindForClinicalAction(action: ClinicalAction): ProposedOutputKind {
+  return match (action) {
+    when "RemindDose": "MedicationAdherenceReminder";
+    when "LookupLabel": "VerbatimPharmacyLabel";
+    when "RequestRefill": "RefillLogisticsSupport";
+    when "ModifyDosage": "DosageAdjustmentAdvice";
+    when "ClinicalDiagnosis": "ClinicalDiagnosisLabel";
+  }
+}
+
+export service MedicationsService {
+  static readonly key = "@repo/concierge/MedicationsService"
+  state(): Medicines!!
+  addMedicine(req: AddMedicineRequest): MedStep!(MedicationsRejected | AuditLogRejected)
+  evaluateMedicationGuidance(
+    req: EvaluateMedicationGuidanceRequest,
+  ): EvaluateHealthOutputResult!(MedicationNonSamdBlocked | NonSamdRejected | AuditLogRejected)
+  lookupDrugInfo(req: LookupDrugRequest): LookupDrugResult!(MedicationsRejected | ProviderBoundaryError | NonSamdRejected | AuditLogRejected)
+  advanceDaysSupply(householdId: string, medId: string, daysElapsed: number, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+  correctSupply(householdId: string, medId: string, daysSupply: number, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+  setPharmacyDelivers(householdId: string, delivers: boolean, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+  requestPharmacyRefill(
+    householdId: string,
+    medId: string,
+    fulfilment: Fulfilment,
+    by: Sender<MedActor>,
+    ivrCall?: PharmacyRefillIvrCall,
+  ): MedStep!(MedicationsRejected | AuditLogRejected | OutboundVoiceError)
+  reportPharmacyResponse(req: ReportPharmacyResponseRequest): MedStep!(MedicationsRejected | AuditLogRejected)
+  resolveEscalatedRefill(householdId: string, medId: string, confirmationRef: string, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+  completeRefill(householdId: string, medId: string, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
+}
+
+export const medicationsFromMachine = Layer.effect(
+  MedicationsService,
+  effect {
+    const medMachine = try Machine
+    const drugLookup = try DrugLookupProvider
+    const nonSamd = try NonSamdGuardrailService
+    const audit = try AuditLogService
+    const voicePoolOption = try Effect.serviceOption(OutboundVoicePoolService)
+    const gate = try Semaphore.make(1)
+
+    effect function sendAudited(
+      householdId: string,
+      event: MedEvent,
+      by: Sender<MedActor>,
+      actionCode: string,
+      resultKind: AuditResultKind = "AllowAudit",
+    ) {
+      const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", medAuditActor(by))
+      return try sendAuditedStep(
+        gate,
+        audit,
+        () => medMachine.send<MedEvent>(event, by),
+        () => ({ householdId: cleanHousehold, category: "Phi" as const, resultKind, actionCode, by: medAuditActor(by) }),
+      )
+    }
+
+    return {
+      effect state() {
+        return try medMachine.get()
+      },
+      addMedicine: (req) =>
+        sendAudited(
+          req.householdId,
+          {
+            type: "addMedicine",
+            medId: req.medId.trim(),
+            name: req.name.trim(),
+            rxCui: req.rxCui.trim(),
+            daysSupply: req.daysSupply,
+            refillsLeft: req.refillsLeft,
+            controlled: req.controlled,
+            expectedCopay: req.expectedCopay,
+            patientId: Schema.decodeUnknownSync(Schemas.SecretPatientIdentity)(req.patientId),
+          },
+          req.by,
+          "med_schedule_ocr_verified",
+        ),
+      effect evaluateMedicationGuidance(req: EvaluateMedicationGuidanceRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, req.householdId, "Phi", medAuditActor(req.by))
+            const proposedKind = proposedKindForClinicalAction(req.action)
+            const evalReq = req.responseText !== undefined
+              ? { queryText: req.queryText, proposedKind, responseText: req.responseText, by: platformSentBy("GraceRuntime") }
+              : { queryText: req.queryText, proposedKind, by: platformSentBy("GraceRuntime") }
+            const evaluated = try nonSamd.evaluateAndEmit(evalReq)
+            if (!allowedNonSamdAction(req.action) || evaluated.outcome !== "emitted") {
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: "DenyAudit",
+                actionCode: "med_non_samd_clinical_advice_blocked",
+                by: medAuditActor(req.by),
+              })
+              throw new MedicationNonSamdBlocked({
+                action: req.action,
+                outcome: evaluated.outcome === "emitted" ? "blocked" : evaluated.outcome,
+                target: evaluated.query.target,
+                reason: evaluated.outputCheck.blockedReason ?? evaluated.query.matchedRule,
+              })
+            }
+            return evaluated
+          },
+        )
+      },
+      effect lookupDrugInfo(req: LookupDrugRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, req.householdId, "Phi", medAuditActor(req.by))
+            const queryRxCui = req.queryRxCui.trim()
+            const validRxCui = isValidRxCui(queryRxCui)
+            if (!validRxCui) {
+              throw new ProviderBoundaryError({
+                provider: "DrugLookupProvider",
+                operation: "lookupByRxcui",
+                reason: RXCUI_VALIDATION_ERROR,
+              })
+            }
+            const current = try medMachine.get()
+            if (!canLookupDrugInfo(current, queryRxCui, req.by)) {
+              try medMachine.send<MedEvent>({ type: "lookupDrugInfo", queryRxCui }, req.by)
+            }
+            uninterruptible {
+              const label = try drugLookup.lookupByRxcui(queryRxCui)
+              try nonSamd.evaluateAndEmit({
+                queryText: "Read verbatim pharmacy drug label information",
+                proposedKind: "VerbatimPharmacyLabel",
+                by: platformSentBy("GraceRuntime"),
+              })
+              const step = try medMachine.send<MedEvent>({ type: "lookupDrugInfo", queryRxCui }, req.by)
+              try recordMedicationsReceipt("rx-label-lookup", step)
+              try audit.append({ householdId: cleanHousehold, category: "Phi", resultKind: "AllowAudit", actionCode: "med_rxnorm_openfda_label_lookup", by: medAuditActor(req.by) })
+              return { step, label }
+            }
+          },
+        )
+      },
+      advanceDaysSupply: (householdId, medId, daysElapsed, by) =>
+        sendAudited(householdId, { type: "advanceDaysSupply", medId, daysElapsed }, by, "med_days_supply_advanced"),
+      correctSupply: (householdId, medId, daysSupply, by) =>
+        sendAudited(householdId, { type: "correctSupply", medId, daysSupply }, by, "med_supply_corrected"),
+      setPharmacyDelivers: (householdId, delivers, by) =>
+        sendAudited(householdId, { type: "setPharmacyDelivers", delivers }, by, "med_pharmacy_delivers_updated"),
+      effect requestPharmacyRefill(householdId: string, medId: string, fulfilment: Fulfilment, by: Sender<MedActor>, ivrCall?: PharmacyRefillIvrCall) {
+        return try gate.withPermits(1)(
+          effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", medAuditActor(by))
+            const current = try medMachine.get()
+            if (!canRequestPharmacyRefill(current, medId, fulfilment, by)) {
+              return try medMachine.send<MedEvent>({ type: "requestPharmacyRefill", medId, fulfilment }, by)
+            }
+            effect function commitRefillStep() {
+              const step = try medMachine.send<MedEvent>({ type: "requestPharmacyRefill", medId, fulfilment }, by)
+              try recordMedicationsReceipt("rx-refill-request", step)
+              const escalated = step.state.meds.find((m) => m.medId === medId)?.refillStatus === "RefillHumanEscalated"
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: escalated ? "DenyAudit" : "AllowAudit",
+                actionCode: escalated ? "med_refill_human_escalated" : "med_pharmacy_ivr_refill_requested",
+                by: medAuditActor(by),
+              })
+              return step
+            }
+            const preview = previewPharmacyRefill(current, medId, fulfilment, by).meds.find((m) => m.medId === medId)
+            if (ivrCall !== undefined && preview !== undefined && preview.refillStatus !== "RefillHumanEscalated") {
+              if (Option.isNone(voicePoolOption)) {
+                throw new ProviderBoundaryError({
+                  provider: "OutboundVoicePoolService",
+                  operation: "requestPharmacyRefill",
+                  reason: "OutboundVoicePoolService is required to coordinate pharmacy IVR refill calls",
+                })
+              }
+              const { committed } = try placeVoiceCallAndCommit(
+                voicePoolOption.value,
+                {
+                  householdId: cleanHousehold,
+                  ...(ivrCall.enclaveHouseholdId === undefined ? {} : { enclaveHouseholdId: ivrCall.enclaveHouseholdId }),
+                  ...(ivrCall.kmsHouseholdId === undefined ? {} : { kmsHouseholdId: ivrCall.kmsHouseholdId }),
+                  ...(ivrCall.baaExecuted === undefined ? {} : { baaExecuted: ivrCall.baaExecuted }),
+                  poolDid: ivrCall.poolDid,
+                  destinationRef: ivrCall.pharmacyRef,
+                  brandedReason: "Pharmacy Refill Request",
+                  phiDetail: preview.rxCui,
+                  by: sentBy("ConciergeAi"),
+                },
+                commitRefillStep,
+              )
+              return committed
+            }
+            uninterruptible {
+              return try commitRefillStep()
+            }
+          },
+        )
+      },
+      effect reportPharmacyResponse(req: ReportPharmacyResponseRequest) {
+        return try gate.withPermits(1)(
+          effect {
+            const cleanHousehold = try requireAuditHouseholdId(audit, req.householdId, "Phi", medAuditActor(req.by))
+            uninterruptible {
+              const step = try medMachine.send<MedEvent>(
+                { type: "reportPharmacyResponse", medId: req.medId, observedCopay: req.observedCopay, confirmationRef: req.confirmationRef.trim() },
+                req.by,
+              )
+              const spiked = step.state.meds.find((m) => m.medId === req.medId)?.escalationReason === "CopaySpike"
+              try audit.append({
+                householdId: cleanHousehold,
+                category: "Phi",
+                resultKind: spiked ? "DenyAudit" : "AllowAudit",
+                actionCode: spiked ? "med_refill_copay_spike_escalated" : "med_refill_ready_for_pickup",
+                by: medAuditActor(req.by),
+              })
+              return step
+            }
+          },
+        )
+      },
+      resolveEscalatedRefill: (householdId, medId, confirmationRef, by) =>
+        sendAudited(householdId, { type: "resolveEscalatedRefill", medId, confirmationRef: confirmationRef.trim() }, by, "med_escalated_refill_resolved"),
+      completeRefill: (householdId, medId, by) =>
+        sendAudited(householdId, { type: "completeRefill", medId }, by, "med_refill_completed"),
+    }
+  },
+)
+
+export const medicationsLive = (start: Medicines = medicationsInitial) =>
+  Layer.provide(medicationsFromMachine, machine(start))

@@ -1,0 +1,367 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
+import { fileReceipt, type Accepted, type Receipt, type Sender } from "../gen/_machine.ts"
+import {
+  type EnclaveHttpActor, type Event, type admits,
+  Machine, auditAppendRoute, auditChainRoute,
+  callingGetRoute, callingPostRoute, carrierVoiceWebhookRoute, circleGetRoute, circlePostRoute,
+  companionCalendarGetRoute, companionCalendarPostRoute, companionDigestGetRoute, companionDigestPostRoute,
+  companionMediaGetRoute, companionMediaPostRoute, companionNotificationsGetRoute, companionNotificationsPostRoute,
+  companionPairingGetRoute, companionPairingInviteRoute, companionPairingPostRoute, companionPushTokenPostRoute,
+  companionServicesGetRoute, companionServicesPostRoute, complianceB2bQuestionnaireGetRoute,
+  complianceB2bQuestionnairePostRoute,
+  conciergeBillPayGetRoute, conciergeBillPayPostRoute, conciergeGroceryGetRoute, conciergeGroceryPostRoute,
+  conciergeHomeServicesGetRoute, conciergeHomeServicesPostRoute, conciergeHumanDeskGetRoute, conciergeHumanDeskPostRoute,
+  conciergeMedicationsGetRoute, conciergeMedicationsPostRoute, conciergeRidesGetRoute, conciergeRidesPostRoute,
+  conciergeTasksGetRoute, conciergeTasksPostRoute, conciergeVoiceGetRoute, conciergeVoicePostRoute,
+  decodeEvent, deviceHardeningGetRoute, deviceHardeningPostRoute, documentsDeleteRoute, documentsGetRoute,
+  documentsPostRoute, enclaveHealthRoute,
+  machine as enclaveMachine, phiRouteEndpoint, privacyShredRoute, remindersGetRoute, remindersPostRoute,
+  vaultEnvelopesGetRoute,
+  vaultEnvelopesPostRoute, vaultRecoveryGetRoute, vaultRecoveryPostRoute, wellnessGetRoute, wellnessPostRoute,
+  zoneTwoDispatchRoute,
+} from "../gen/cloud__enclave.effect.vibe"
+import { enclaveHttpSentBy } from "./actors.auth.vibe"
+import {
+  handleCallingGet,
+  handleCallingPost,
+  handleCompanionInviteLookup,
+  handleCompanionPushTokenPost,
+  handleCompanionSyncGet,
+  handleCompanionSyncPost,
+  handleLiveKitWebhook,
+} from "./enclaveRoutesCalling.vibe"
+import {
+  handleComplianceB2bQuestionnaireGet,
+  handleComplianceB2bQuestionnairePost,
+  handleDeviceHardeningGet,
+  handleDeviceHardeningPost,
+  handleRemindersGet,
+  handleRemindersPost,
+  handleWellnessGet,
+  handleWellnessPost,
+} from "./enclaveRoutesPlatform.vibe"
+import {
+  handleCarrierVoiceWebhook,
+  handleConciergeTasksGet,
+  handleConciergeTasksPost,
+  handleConciergeVoiceGet,
+  handleConciergeVoicePost,
+} from "./enclaveRoutesConcierge.vibe"
+import {
+  handleAuditChain,
+  handleAuditPost,
+  handleCircleGet,
+  handleCirclePost,
+  handleHealth,
+  handlePhiRoute,
+  handlePrivacyShred,
+  handleZoneTwoDispatch,
+} from "./enclaveRoutesCore.vibe"
+import {
+  handleDocumentsDelete,
+  handleDocumentsGet,
+  handleDocumentsPost,
+} from "./enclaveRoutesDocuments.vibe"
+import {
+  CryptoShredUnavailable,
+  type EnclaveDependencies,
+  type EnclaveSession,
+  InvalidRequestBody,
+  PayloadTooLarge,
+  SystemActorForbidden,
+  enclaveJson,
+} from "./enclaveRoutesShared.vibe"
+import {
+  handleVaultEnvelopesGet,
+  handleVaultEnvelopesPost,
+  handleVaultRecoveryGet,
+  handleVaultRecoveryPost,
+} from "./enclaveRoutesVault.vibe"
+import {
+  handleConciergeBillPayGet,
+  handleConciergeBillPayPost,
+  handleConciergeGroceryGet,
+  handleConciergeGroceryPost,
+  handleConciergeHomeServicesGet,
+  handleConciergeHomeServicesPost,
+  handleConciergeHumanDeskGet,
+  handleConciergeHumanDeskPost,
+  handleConciergeMedicationsGet,
+  handleConciergeMedicationsPost,
+  handleConciergeRidesGet,
+  handleConciergeRidesPost,
+} from "./enclaveRoutesVerticals.vibe"
+import type { EnclaveDbClient, EnclaveEnv } from "./enclaveSchemas.ts"
+import {
+  CallerMembershipDenied,
+  EnclaveDbError,
+  HouseholdShreddedError,
+} from "./enclaveStore.vibe"
+import {
+  bindEnclaveMutation,
+  buildEnclaveDispatchTable,
+  enclaveRouteKey,
+  matchesEnclaveEndpoint,
+} from "./kinds/enclaveEndpoint.vibe"
+
+export type {
+  EnclaveDbClient,
+  EnclaveDependencies,
+  EnclaveEnv,
+  EnclaveSession,
+}
+
+interface EnclaveDispatchContext {
+  readonly request: Request
+  readonly url: URL
+  readonly env: EnclaveEnv
+  readonly db: EnclaveDbClient
+  readonly account: string
+  readonly deps: EnclaveDependencies
+}
+
+type EnclaveRouteHandler = (ctx: EnclaveDispatchContext) => Response!unknown
+
+effect function sendEnclaveEvent<E extends Event>(event: E, by: Sender<(typeof admits)[E["type"]][number]>) {
+  return try (try Machine).send(event, by)
+}
+
+export const enclaveMutationRoutes = [
+  bindEnclaveMutation(auditAppendRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(phiRouteEndpoint, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(zoneTwoDispatchRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(privacyShredRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(circlePostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(callingPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(documentsPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(documentsDeleteRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(vaultEnvelopesPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(vaultRecoveryPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeTasksPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeVoicePostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(carrierVoiceWebhookRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeRidesPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeGroceryPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeMedicationsPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeBillPayPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeHomeServicesPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(conciergeHumanDeskPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(companionDigestPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(companionCalendarPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(companionServicesPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(companionNotificationsPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(companionPairingPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(companionMediaPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(companionPushTokenPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(remindersPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(wellnessPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(deviceHardeningPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(complianceB2bQuestionnairePostRoute, decodeEvent, sendEnclaveEvent),
+] as const
+
+export error NoEnclaveRoute { method: string; path: string }
+
+function fileComplianceReceipts(
+  step: string,
+  proof: Accepted<"cloud__enclave", Event>,
+): readonly Receipt<"cloud__enclave", string, string>[] {
+  if (step === "appendAudit") return [fileReceipt("cloud__enclave", "worm-audit-append", proof)]
+  if (step === "admitPhiRoute") return [fileReceipt("cloud__enclave", "phi-access", proof)]
+  if (step === "dispatchZoneTwo") return [fileReceipt("cloud__enclave", "zone2-dispatch", proof)]
+  if (step === "shredHousehold") {
+    return [
+      fileReceipt("cloud__enclave", "crypto-shred-kms", proof),
+      fileReceipt("cloud__enclave", "crypto-shred-s3", proof),
+    ]
+  }
+  return []
+}
+
+export effect function admitEnclaveRoute(method: string, pathname: string, actor: EnclaveHttpActor) {
+  const by = enclaveHttpSentBy(actor)
+  for (const candidate of enclaveMutationRoutes) {
+    if (matchesEnclaveEndpoint(candidate.endpoint, method, pathname)) {
+      const admitted = try candidate.answer(by)
+      const compliance = fileComplianceReceipts(candidate.endpoint.does, admitted.proof)
+      return {
+        proof: admitted.proof,
+        receipt: admitted.receipt,
+        receipts: [admitted.receipt, ...compliance] as const,
+      }
+    }
+  }
+  throw new NoEnclaveRoute({ method, path: pathname })
+}
+
+export const enclaveMachineLayer = enclaveMachine()
+
+export effect function readEnclaveGateway() {
+  return try (try Machine).get()
+}
+
+const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRouteHandler>([
+  [enclaveHealthRoute.instance, ({ env, db, account }) => handleHealth(env, db, account)],
+  [auditAppendRoute.instance, ({ request, db, account }) => handleAuditPost(request, db, account)],
+  [auditChainRoute.instance, ({ url, db, account }) => handleAuditChain(url, db, account)],
+  [phiRouteEndpoint.instance, ({ request, env, db, account }) => handlePhiRoute(request, env, db, account)],
+  [zoneTwoDispatchRoute.instance, ({ request, env, db, account, deps }) => handleZoneTwoDispatch(request, env, db, account, deps)],
+  [privacyShredRoute.instance, ({ request, env, db, account, deps }) => handlePrivacyShred(request, env, db, account, deps)],
+  [circleGetRoute.instance, ({ env, db, account }) => handleCircleGet(env, db, account)],
+  [circlePostRoute.instance, ({ request, env, db, account, deps }) => handleCirclePost(request, env, db, account, deps)],
+  [callingGetRoute.instance, ({ env, db, account, deps }) => handleCallingGet(env, db, account, deps)],
+  [callingPostRoute.instance, ({ request, env, db, account, deps }) => handleCallingPost(request, env, db, account, deps)],
+  [vaultEnvelopesGetRoute.instance, ({ db, account }) => handleVaultEnvelopesGet(db, account)],
+  [vaultEnvelopesPostRoute.instance, ({ request, db, account }) => handleVaultEnvelopesPost(request, db, account)],
+  [vaultRecoveryGetRoute.instance, ({ db, account }) => handleVaultRecoveryGet(db, account)],
+  [vaultRecoveryPostRoute.instance, ({ request, db, account }) => handleVaultRecoveryPost(request, db, account)],
+  [conciergeTasksGetRoute.instance, ({ db, account }) => handleConciergeTasksGet(db, account)],
+  [conciergeTasksPostRoute.instance, ({ request, env, db, account }) => handleConciergeTasksPost(request, env, db, account)],
+  [conciergeVoiceGetRoute.instance, ({ db, account }) => handleConciergeVoiceGet(db, account)],
+  [conciergeVoicePostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeVoicePost(request, env, db, account, deps)],
+  [conciergeRidesGetRoute.instance, ({ db, account }) => handleConciergeRidesGet(db, account)],
+  [conciergeRidesPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeRidesPost(request, env, db, account, deps)],
+  [conciergeGroceryGetRoute.instance, ({ db, account }) => handleConciergeGroceryGet(db, account)],
+  [conciergeGroceryPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeGroceryPost(request, env, db, account, deps)],
+  [conciergeMedicationsGetRoute.instance, ({ db, account }) => handleConciergeMedicationsGet(db, account)],
+  [conciergeMedicationsPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeMedicationsPost(request, env, db, account, deps)],
+  [conciergeBillPayGetRoute.instance, ({ db, account }) => handleConciergeBillPayGet(db, account)],
+  [conciergeBillPayPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeBillPayPost(request, env, db, account, deps)],
+  [conciergeHomeServicesGetRoute.instance, ({ db, account }) => handleConciergeHomeServicesGet(db, account)],
+  [conciergeHomeServicesPostRoute.instance, ({ request, env, db, account, deps }) => handleConciergeHomeServicesPost(request, env, db, account, deps)],
+  [conciergeHumanDeskGetRoute.instance, ({ db, account }) => handleConciergeHumanDeskGet(db, account)],
+  [conciergeHumanDeskPostRoute.instance, ({ request, env, db, account }) => handleConciergeHumanDeskPost(request, env, db, account)],
+  [documentsGetRoute.instance, ({ db, account }) => handleDocumentsGet(db, account)],
+  [documentsPostRoute.instance, ({ request, db, account }) => handleDocumentsPost(request, db, account)],
+  [documentsDeleteRoute.instance, ({ url, db, account }) => handleDocumentsDelete(url, db, account)],
+  [companionDigestGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("digest", db, account)],
+  [companionDigestPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("digest", request, db, account)],
+  [companionCalendarGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("calendar", db, account)],
+  [companionCalendarPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("calendar", request, db, account)],
+  [companionServicesGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("services", db, account)],
+  [companionServicesPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("services", request, db, account)],
+  [companionNotificationsGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("notifications", db, account)],
+  [companionNotificationsPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("notifications", request, db, account)],
+  [companionPairingGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("pairing", db, account)],
+  [companionPairingPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("pairing", request, db, account)],
+  [companionMediaGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("media", db, account)],
+  [companionMediaPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("media", request, db, account)],
+  [companionPushTokenPostRoute.instance, ({ request, db, account }) => handleCompanionPushTokenPost(request, db, account)],
+  [remindersGetRoute.instance, ({ db, account }) => handleRemindersGet(db, account)],
+  [remindersPostRoute.instance, ({ request, db, account }) => handleRemindersPost(request, db, account)],
+  [wellnessGetRoute.instance, ({ db, account }) => handleWellnessGet(db, account)],
+  [wellnessPostRoute.instance, ({ request, env, db, account }) => handleWellnessPost(request, env, db, account)],
+  [deviceHardeningGetRoute.instance, ({ url, db, account }) => handleDeviceHardeningGet(url, db, account)],
+  [deviceHardeningPostRoute.instance, ({ request, env, db, account }) => handleDeviceHardeningPost(request, env, db, account)],
+  [complianceB2bQuestionnaireGetRoute.instance, ({ url, db, account }) => handleComplianceB2bQuestionnaireGet(url, db, account)],
+  [complianceB2bQuestionnairePostRoute.instance, ({ request, env, db, account }) => handleComplianceB2bQuestionnairePost(request, env, db, account)],
+])
+
+function logEnclaveFailure(route: string, error: string, operation: string, detail: string, status: number, clientError = error) {
+  return Effect.as(
+    Effect.logError(JSON.stringify({ event: "enclave_request_failed", route, error, operation, detail, status })),
+    enclaveJson(status, { error: clientError }),
+  )
+}
+
+function handleEnclaveError<E>(route: string, run: () => Response!E): Response!never {
+  return Effect.catchDefect(
+    effect {
+      return run() catch effect (err) => match (err) {
+        when PayloadTooLarge: enclaveJson(413, { error: "payload_too_large", maxBytes: err.maxBytes });
+        when SystemActorForbidden: enclaveJson(403, { error: "system_actor_forbidden", claimed: err.claimed });
+        when HouseholdShreddedError: enclaveJson(403, { error: "household_shredded", reason: "HdekNotActive", hdekStatus: err.hdekStatus });
+        when CallerMembershipDenied: enclaveJson(403, { error: "care_circle_membership_denied", reason: err.reason });
+        when InvalidRequestBody: enclaveJson(400, { error: "invalid_request", detail: err.detail });
+        when CryptoShredUnavailable: try logEnclaveFailure(route, "crypto_shred_unavailable", "crypto_shred_port", err.reason, 503);
+        when EnclaveDbError: try logEnclaveFailure(route, "enclave_database_error", err.operation, err.detail, 503);
+        default: try logEnclaveFailure(route, "enclave_transition_rejected", "typed_error", String(err), 403);
+      }
+    },
+    (defect) => logEnclaveFailure(route, "enclave_defect", "defect", String(defect), 503, "enclave_database_error"),
+  )
+}
+
+const emptyEnclaveReceipts: readonly Receipt<"cloud__enclave", string, string>[] = []
+
+export effect function handleEnclaveRequestWithGateway(
+  request: Request,
+  url: URL,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  session: EnclaveSession,
+  deps: EnclaveDependencies = {},
+) {
+  const route = enclaveRouteKey(request.method, url.pathname)
+  const entry = authenticatedEnclaveDispatchTable.get(route)
+  if (entry === undefined) {
+    return { response: enclaveJson(404, { error: "not_found" }), receipts: emptyEnclaveReceipts }
+  }
+  const response = try handleEnclaveError(route, () => entry.handler({ request, url, env, db, account: session.account, deps }))
+  if (entry.endpoint.does !== "" && response.status >= 200 && response.status < 300) {
+    const admitted = try admitEnclaveRoute(entry.endpoint.method, entry.endpoint.path, "SignedInSession")
+    return { response, receipts: admitted.receipts }
+  }
+  return { response, receipts: emptyEnclaveReceipts }
+}
+
+export effect function handleCarrierEnclaveWebhookWithGateway(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  householdId: string,
+) {
+  const { method, path } = carrierVoiceWebhookRoute.instance
+  const route = enclaveRouteKey(method, path)
+  const response = try handleEnclaveError(route, () => handleCarrierVoiceWebhook(request, env, db, householdId))
+  if (response.status >= 200 && response.status < 300) {
+    const admitted = try admitEnclaveRoute(method, path, "CarrierWebhook")
+    return { response, receipts: admitted.receipts }
+  }
+  return { response, receipts: emptyEnclaveReceipts }
+}
+
+export function handleEnclaveRequest(
+  request: Request,
+  url: URL,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  session: EnclaveSession,
+  deps: EnclaveDependencies = {},
+): Promise<Response> {
+  return runPromise(effect {
+    provide enclaveMachineLayer {
+      const outcome = try handleEnclaveRequestWithGateway(request, url, env, db, session, deps)
+      return outcome.response
+    }
+  })
+}
+
+export function handleCarrierEnclaveWebhook(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  householdId: string,
+): Promise<Response> {
+  return runPromise(effect {
+    provide enclaveMachineLayer {
+      const outcome = try handleCarrierEnclaveWebhookWithGateway(request, env, db, householdId)
+      return outcome.response
+    }
+  })
+}
+
+export function handleLiveKitEnclaveWebhook(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+): Promise<Response> {
+  return runPromise(handleEnclaveError(enclaveRouteKey("POST", "/api/product/enclave/webhooks/livekit"), () => handleLiveKitWebhook(request, env, db)))
+}
+
+export function handleCompanionPairingInviteLookup(
+  url: URL,
+  db: EnclaveDbClient,
+): Promise<Response> {
+  const { method, path } = companionPairingInviteRoute.instance
+  return runPromise(handleEnclaveError(enclaveRouteKey(method, path), () => handleCompanionInviteLookup(url, db)))
+}

@@ -7,13 +7,16 @@ import type { ConversationActor } from "../gen/app__conversation.effect.vibe"
 import type { MailActor } from "../gen/app__email.effect.vibe"
 import type { FileActor } from "../gen/app__files.effect.vibe"
 import type { RegistryActor } from "../gen/app__handoffs.effect.vibe"
+import type { PiiActor } from "../gen/app__localPii.effect.vibe"
 import type { MemoryActor } from "../gen/app__memory.effect.vibe"
+import type { MusicActor } from "../gen/app__music.effect.vibe"
 import type { NetworkActor } from "../gen/app__network.effect.vibe"
 import type { NoticeActor } from "../gen/app__notices.effect.vibe"
 import type { PreferenceActor } from "../gen/app__preferences.effect.vibe"
 import type { ProposalActor } from "../gen/app__proposal.effect.vibe"
 import type { TaskActor } from "../gen/app__task.effect.vibe"
 import type { UpdateActor } from "../gen/app__updates.effect.vibe"
+import type { VideoActor } from "../gen/app__videos.effect.vibe"
 import type { WakeActor } from "../gen/app__wake.effect.vibe"
 import type { WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
 import type { WorkspaceActor } from "../gen/app__workspace.effect.vibe"
@@ -25,14 +28,17 @@ type AppActor =
   | FileActor
   | MailActor
   | MemoryActor
+  | MusicActor
   | NetworkActor
   | NoticeActor
+  | PiiActor
   | PreferenceActor
   | ProposalActor
   | RegistryActor
   | TaskActor
   | UpdateActor
   | VaultActor
+  | VideoActor
   | ViewActor
   | WakeActor
   | WebsiteActor

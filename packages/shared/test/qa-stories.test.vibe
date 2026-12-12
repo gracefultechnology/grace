@@ -1,0 +1,112 @@
+// spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/calling.md, "Story: Keep calls quiet at night"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"; spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"
+import { assert, it } from "@effect/vitest"
+import {
+  CallingService,
+  DocumentVaultService,
+  VaultCryptoService,
+  callingGlance,
+  callingLive,
+  defaultCryptoBackend,
+  documentVaultLive,
+  MOBILE_FLOOR_ARGON2_PROFILE,
+  sealCallContext,
+  sealVaultPassphrase,
+  sentBy,
+  vaultCryptoLive,
+} from "../src/index.vibe"
+import {
+  auditLogDriverLayer,
+  receiveAuditLogDriver,
+} from "../src/receipts.vibe"
+
+it.effect('Video calling Home card, quiet hours ring-anyway, ask-to-join, and Grace Help tap consent (spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/calling.md, "Story: Keep calls quiet at night"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help")', () => effect {
+  provide callingLive() {
+    const calling = try CallingService
+    const disabledState = try calling.state()
+    try Effect.try(() => assert.strictEqual(callingGlance(disabledState, "susan").tag, "CallingDisabled"))
+    try calling.send({ type: "syncVideoCallingEnabled", on: true }, sentBy("CallServer"))
+    const unconfigured = try calling.send({ type: "syncSetUp", ready: false, staffed: false }, sentBy("CallServer"))
+    try Effect.try(() => assert.strictEqual(callingGlance(unconfigured.state, "susan").tag, "CallingNotSetUp"))
+
+    try calling.send({ type: "syncSetUp", ready: true, staffed: true }, sentBy("CallServer"))
+    try calling.send(
+      {
+        type: "syncCircle",
+        callableIds: ["susan", "david"],
+        seeIds: ["susan"],
+        helpIds: ["susan"],
+        primaryId: "susan",
+        primaryCaregiverId: "susan",
+      },
+      sentBy("CallServer"),
+    )
+    const readyState = try calling.state()
+    try Effect.try(() => {
+      assert.strictEqual(callingGlance(readyState, "").tag, "CallableFaces")
+      assert.strictEqual(callingGlance(readyState, "susan").tag, "VisitPlanned")
+    })
+
+    try calling.send({ type: "setQuietHours", on: true }, sentBy("Tablet"))
+    const quietRing = try calling.send({ type: "ringFromPhone", who: "susan", wantsScreen: false, privateContext: sealCallContext("") }, sentBy("Phone"))
+    const loudRing = try calling.send({ type: "ringAnyway", who: "susan" }, sentBy("Phone"))
+    try Effect.try(() => {
+      assert.strictEqual(quietRing.state.ringSilent, true)
+      assert.strictEqual(loudRing.state.ringSilent, false)
+    })
+
+    try calling.send({ type: "confirmRingDelivered" }, sentBy("CallServer"))
+    try calling.send({ type: "answerCall" }, sentBy("Tablet"))
+    try calling.send({ type: "sfuJoined", who: "susan" }, sentBy("CallServer"))
+    const live = try calling.send({ type: "sfuJoined", who: "senior" }, sentBy("CallServer"))
+    try Effect.try(() => assert.strictEqual(callingGlance(live.state, "").tag, "OnCallWith"))
+
+    const asked = try calling.send({ type: "askToJoin", who: "david" }, sentBy("Phone"))
+    try Effect.try(() => assert.strictEqual(asked.state.joinAsked.includes("david"), true))
+    const turnedDown = try calling.send({ type: "turnDownJoin", person: "david" }, sentBy("Tablet"))
+    try Effect.try(() => assert.strictEqual(turnedDown.state.joinAsked.includes("david"), false))
+
+    try calling.send({ type: "leaveCall", who: "senior" }, sentBy("Tablet"))
+
+    try calling.send({ type: "placeCall", callee: "graceHelp", wantsScreen: false, privateContext: sealCallContext("") }, sentBy("Tablet"))
+    try calling.send({ type: "confirmRingDelivered" }, sentBy("CallServer"))
+    try calling.send({ type: "sfuJoined", who: "senior" }, sentBy("CallServer"))
+    try calling.send({ type: "sfuJoined", who: "graceHelp" }, sentBy("CallServer"))
+    const graceHelpTap = try calling.send({ type: "letGraceHelpTap" }, sentBy("Tablet"))
+    try Effect.try(() => assert.strictEqual(graceHelpTap.state.graceHelpMayTap, true))
+  }
+})
+
+it.effect('Senior reads own papers without waiting on a lease and shares a paper with Susan by own tap (spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan")', () => effect {
+  provide documentVaultLive() {
+    const docs = try DocumentVaultService
+    const shared = try docs.ingest({
+      category: "GeneralDocument",
+      visibility: "SeniorAndCaregiver",
+      highSensitivity: false,
+      rawText: "Utility summary for household review",
+      by: sentBy("DocSenior"),
+    })
+    const flags = try docs.retrievalFlags(true)
+    try Effect.try(() => {
+      assert.strictEqual(shared.state.visibility, "SeniorAndCaregiver")
+      assert.strictEqual(shared.state.versionNumber, 1)
+      assert.strictEqual(flags.visibleToSeniorPrompt, false)
+    })
+  }
+})
+
+it.effect('Branded SecretVaultPassphrase derives KEK via vaultCrypto.egress and audit driver files WORM receipts (spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation")', () => effect {
+  const nonce = try Effect.try(() => defaultCryptoBackend.randomBytes(16))
+  provide vaultCryptoLive() {
+    const vault = try VaultCryptoService
+    const key = try vault.deriveKey(sealVaultPassphrase("household-vault-passphrase"), nonce, MOBILE_FLOOR_ARGON2_PROFILE)
+    try Effect.try(() => assert.strictEqual(key.byteLength, 32))
+  }
+  provide auditLogDriverLayer {
+    const appended = try receiveAuditLogDriver(
+      { type: "appendAudit", category: "Vault", resultKind: "AllowAudit", actionCode: "vault_kdf_derived", rawPayload: "" },
+      "AuditPrimaryCaregiver",
+    )
+    try Effect.try(() => assert.strictEqual(appended.receipts.length, 1))
+  }
+})

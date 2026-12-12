@@ -1,0 +1,411 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+import { Store, parseStoreLocation, storeLayer } from "@elizaos/cloud-worker"
+import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
+import type { EnclaveDependencies } from "./enclaveRoutes.vibe"
+import type { CryptoShredPort } from "./enclaveRoutesShared.vibe"
+import { EnclaveServerEnvSchema, type EnclaveDbClient, type EnclaveDbQueryable, type EnclaveEnv } from "./enclaveSchemas.ts"
+import { enclaveFetchHandler, enclaveHttpLayer, requireIdentityService } from "./enclaveServer.vibe"
+
+module node {
+  import fs from "node:fs"
+  import http from "node:http"
+  import https from "node:https"
+  import { Readable } from "node:stream"
+  import { pathToFileURL } from "node:url"
+  import type { ReadableStream as WebReadableStream } from "node:stream/web"
+  import { MAX_ENCLAVE_BODY_BYTES } from "./enclaveSchemas.ts"
+
+  export interface EnclaveNodeServerConfig {
+    readonly host: string
+    readonly port: number
+    readonly tlsCertPath?: string
+    readonly tlsKeyPath?: string
+    readonly tlsCertPem?: string
+    readonly tlsKeyPem?: string
+  }
+
+  export interface RunningEnclaveServer {
+    readonly url: string
+    readonly port: number
+    readonly close: () => Promise<void>
+  }
+
+  class HttpPayloadTooLargeError extends Error {
+    readonly maxBytes: number
+    constructor(maxBytes: number) {
+      super("payload_too_large")
+      this.maxBytes = maxBytes
+    }
+  }
+
+  /** @throws {Error} */
+  function readRequestBody(req: http.IncomingMessage, maxBytes: number): Promise<Uint8Array | undefined> {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+      return Promise.resolve(undefined)
+    }
+    const rawContentLength = req.headers["content-length"]
+    const contentLengthHeader = Array.isArray(rawContentLength) ? rawContentLength[0] : rawContentLength
+    if (typeof contentLengthHeader === "string" && /^\d+$/.test(contentLengthHeader.trim())) {
+      if (Number(contentLengthHeader.trim()) > maxBytes) {
+        req.pause()
+        return Promise.reject(new HttpPayloadTooLargeError(maxBytes))
+      }
+    }
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = []
+      let totalBytes = 0
+      let settled = false
+      const cleanup = () => {
+        req.off("data", onData)
+        req.off("end", onEnd)
+        req.off("error", onError)
+        req.off("aborted", onAborted)
+      }
+      const fail = (err: Error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(err)
+      }
+      const onData = (chunk: Buffer) => {
+        totalBytes += chunk.byteLength
+        if (totalBytes > maxBytes) {
+          req.pause()
+          fail(new HttpPayloadTooLargeError(maxBytes))
+          return
+        }
+        chunks.push(chunk)
+      }
+      const onEnd = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(chunks.length === 0 ? undefined : new Uint8Array(Buffer.concat(chunks, totalBytes)))
+      }
+      const onError = (err: Error) => {
+        fail(err)
+      }
+      const onAborted = () => {
+        fail(new Error("request_aborted"))
+      }
+      req.on("data", onData)
+      req.on("end", onEnd)
+      req.on("error", onError)
+      req.on("aborted", onAborted)
+    })
+  }
+
+  /** @throws {Error} */
+  function pipeResponseBody(body: WebReadableStream, res: http.ServerResponse): Promise<void> {
+    const nodeStream = Readable.fromWeb(body)
+    return new Promise<void>((resolve, reject) => {
+      let settled = false
+      const cleanup = () => {
+        nodeStream.off("error", onError)
+        res.off("error", onError)
+        res.off("close", onClose)
+        res.off("finish", onFinish)
+      }
+      const onError = (err: Error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        nodeStream.destroy()
+        if (!res.destroyed) res.destroy()
+        reject(err)
+      }
+      const onClose = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        if (!nodeStream.destroyed) nodeStream.destroy()
+        resolve()
+      }
+      const onFinish = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve()
+      }
+      nodeStream.once("error", onError)
+      res.once("error", onError)
+      res.once("close", onClose)
+      res.once("finish", onFinish)
+      nodeStream.pipe(res)
+    })
+  }
+
+  /** @throws {Error} */
+  async function handleNodeRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    scheme: "http" | "https",
+    handler: (request: Request) => Promise<Response>,
+  ): Promise<void> {
+    const host = req.headers.host ?? "127.0.0.1"
+    const url = new URL(req.url ?? "/", `${scheme}://${host}`)
+    const headers = new Headers()
+    for (const [key, value] of Object.entries(req.headers)) {
+      if (typeof value === "string") {
+        headers.set(key, value)
+      } else if (Array.isArray(value)) {
+        for (const item of value) headers.append(key, item)
+      }
+    }
+    let bodyBytes: Uint8Array | undefined
+    try {
+      bodyBytes = await readRequestBody(req, MAX_ENCLAVE_BODY_BYTES)
+    } catch (err) {
+      if (err instanceof HttpPayloadTooLargeError) {
+        if (!res.headersSent) {
+          res.statusCode = 413
+          res.setHeader("content-type", "application/json; charset=utf-8")
+          res.setHeader("connection", "close")
+          res.end(JSON.stringify({ error: "payload_too_large", maxBytes: err.maxBytes }), () => {
+            req.destroy()
+          })
+        } else {
+          req.destroy()
+        }
+        return
+      }
+      throw err
+    }
+    const requestInit: RequestInit = {
+      method: req.method ?? "GET",
+      headers,
+      ...(bodyBytes === undefined ? {} : { body: Buffer.from(bodyBytes) }),
+    }
+    const response = await handler(new Request(url, requestInit))
+    res.statusCode = response.status
+    response.headers.forEach((value, key) => {
+      res.setHeader(key, value)
+    })
+    if (response.body === null) {
+      res.end()
+      return
+    }
+    await pipeResponseBody(response.body as WebReadableStream, res)
+  }
+
+  /** @throws {Error} */
+  function resolveTlsOptions(config: EnclaveNodeServerConfig): { readonly cert: Buffer | string; readonly key: Buffer | string } | undefined {
+    const certPath = config.tlsCertPath?.trim() ?? ""
+    const keyPath = config.tlsKeyPath?.trim() ?? ""
+    const certPem = config.tlsCertPem?.trim() ?? ""
+    const keyPem = config.tlsKeyPem?.trim() ?? ""
+    const hasCertPath = certPath.length > 0
+    const hasKeyPath = keyPath.length > 0
+    const hasCertPem = certPem.length > 0
+    const hasKeyPem = keyPem.length > 0
+    if (hasCertPath !== hasKeyPath || hasCertPem !== hasKeyPem) {
+      throw new Error("enclave_tls_config_incomplete: both TLS certificate and private key are required")
+    }
+    if (hasCertPath && hasCertPem) {
+      throw new Error("enclave_tls_config_ambiguous: specify either TLS file paths or inline PEM values, not both")
+    }
+    if (hasCertPath) {
+      return { cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) }
+    }
+    if (hasCertPem) {
+      return { cert: certPem, key: keyPem }
+    }
+    return undefined
+  }
+
+  /** @throws {Error} */
+  export async function listenEnclaveHttpServer(
+    config: EnclaveNodeServerConfig,
+    handler: (request: Request) => Promise<Response>,
+    onError?: (cause: unknown) => void,
+  ): Promise<RunningEnclaveServer> {
+    const tlsOptions = resolveTlsOptions(config)
+    const scheme: "http" | "https" = tlsOptions !== undefined ? "https" : "http"
+    const onRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
+      void handleNodeRequest(req, res, scheme, handler).catch((cause: unknown) => {
+        onError?.(cause)
+        if (!res.headersSent) {
+          res.statusCode = 500
+          res.setHeader("content-type", "application/json; charset=utf-8")
+          res.end(JSON.stringify({ error: "enclave_internal_error" }))
+        } else if (!res.writableEnded && !res.destroyed) {
+          res.destroy()
+        }
+      })
+    }
+    const server = tlsOptions !== undefined
+      ? https.createServer(tlsOptions, onRequest)
+      : http.createServer(onRequest)
+
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(config.port, config.host, () => {
+        server.off("error", reject)
+        resolve()
+      })
+    })
+    const address = server.address()
+    const boundPort = typeof address === "object" && address !== null ? address.port : config.port
+    return {
+      url: `${scheme}://${config.host}:${String(boundPort)}`,
+      port: boundPort,
+      close: () =>
+        new Promise<void>((resolve, reject) => {
+          server.close((err) => {
+            if (err) reject(err)
+            else resolve()
+          })
+          server.closeIdleConnections()
+        }),
+    }
+  }
+
+  /** @throws {never} */
+  export function installShutdownSignals(onShutdown: () => Promise<void>): () => void {
+    let stopping = false
+    const trigger = () => {
+      if (stopping) return
+      stopping = true
+      void onShutdown()
+    }
+    process.once("SIGTERM", trigger)
+    process.once("SIGINT", trigger)
+    return () => {
+      process.off("SIGTERM", trigger)
+      process.off("SIGINT", trigger)
+    }
+  }
+
+  /** @throws {never} */
+  export function processEnvironment(): Readonly<Record<string, string | undefined>> {
+    return process.env
+  }
+
+  /** @throws {never} */
+  export function isDirectServerExecution(moduleUrl: string): boolean {
+    const entry = process.argv[1]
+    return entry !== undefined && moduleUrl === pathToFileURL(entry).href
+  }
+}
+
+import {
+  installShutdownSignals,
+  isDirectServerExecution,
+  listenEnclaveHttpServer,
+  processEnvironment,
+  type EnclaveNodeServerConfig,
+  type RunningEnclaveServer,
+} from node
+
+export { type EnclaveNodeServerConfig, type RunningEnclaveServer }
+
+error UntrustedDatabaseRole {
+  role: string
+}
+
+error StoreTransactionCallbackError {
+  cause: unknown
+}
+
+function createFailClosedCryptoShredPort(): CryptoShredPort {
+  return {
+    shredHousehold: () => Promise.resolve({ kmsScheduledDeletion: false, s3ObjectsPurged: false }),
+  }
+}
+
+export function createStoreEnclaveDbClient(store: Store.Shape): EnclaveDbClient {
+  return {
+    query: (text, values = []) =>
+      runPromise(
+        store.transaction(effect (tx) => {
+          const rows = try tx.query(text, values)
+          return { rows }
+        }),
+      ),
+    withTransaction: (fn) =>
+      runPromise(
+        store.transaction(effect (tx) => {
+          const queryable: EnclaveDbQueryable = {
+            query: (sql, params = []) =>
+              runPromise(
+                effect {
+                  const rows = try tx.query(sql, params)
+                  return { rows }
+                },
+              ),
+          }
+          return try tryPromise({
+            try: () => fn(queryable),
+            catch: (cause) => new StoreTransactionCallbackError({ cause }),
+          })
+        }),
+      ),
+  }
+}
+
+export interface StartEnclaveServerOptions {
+  readonly env: EnclaveEnv
+  readonly db: EnclaveDbClient
+  readonly config: EnclaveNodeServerConfig
+  readonly deps?: EnclaveDependencies
+}
+
+effect function requireTenantRole(db: EnclaveDbClient) {
+  const { rows } = try tryPromise(() => db.query(
+    "SELECT current_user::text AS role, session_user::text AS login, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = session_user",
+  ))
+  const found = rows[0]
+  if (found?.role !== "grace_app" || found.login !== "grace_app" || found.rolsuper !== false || found.rolbypassrls !== false) {
+    throw new UntrustedDatabaseRole({ role: String(found?.login) })
+  }
+}
+
+export effect function startEnclaveHttpServer(options: StartEnclaveServerOptions) {
+  try requireTenantRole(options.db)
+  try requireIdentityService(options.env.PUBLIC_API_ORIGIN)
+  const handler = try enclaveFetchHandler(options)
+  return try tryPromise(() => listenEnclaveHttpServer(options.config, handler, (cause) => {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    Effect.runSync(Effect.logError(JSON.stringify({ event: "enclave_http_request_error", detail })))
+  }))
+}
+
+effect function bootZoneOneEnclaveServer(env: typeof EnclaveServerEnvSchema.Type) {
+  const db = createStoreEnclaveDbClient(try Store)
+  const configuredShredPort = createHttpCryptoShredPort(env)
+  if (configuredShredPort === undefined) {
+    try logWarning(JSON.stringify({ event: "enclave_crypto_shred_port_unconfigured", behavior: "fail_closed_503" }))
+  }
+  const server = try startEnclaveHttpServer({
+    env,
+    db,
+    deps: { cryptoShredPort: configuredShredPort ?? createFailClosedCryptoShredPort() },
+    config: {
+      host: env.HOST ?? "0.0.0.0",
+      port: env.PORT ?? 8443,
+      ...(env.TLS_CERT_PATH !== undefined ? { tlsCertPath: env.TLS_CERT_PATH } : {}),
+      ...(env.TLS_KEY_PATH !== undefined ? { tlsKeyPath: env.TLS_KEY_PATH } : {}),
+      ...(env.TLS_CERT_PEM !== undefined ? { tlsCertPem: env.TLS_CERT_PEM } : {}),
+      ...(env.TLS_KEY_PEM !== undefined ? { tlsKeyPem: env.TLS_KEY_PEM } : {}),
+    },
+  })
+  try logInfo(JSON.stringify({ event: "enclave_server_listening", url: server.url, zone: "zone-1-hipaa-phi-enclave" }))
+  return server
+}
+
+async function runZoneOneEnclaveServer(): Promise<void> {
+  const env = await runPromise(Schema.decodeUnknownEffect(EnclaveServerEnvSchema)(processEnvironment()))
+  const location = await runPromise(parseStoreLocation(env.DATABASE_URL))
+  const runtime = ManagedRuntime.make(Layer.merge(storeLayer(location), enclaveHttpLayer))
+  const stop = onError(bootZoneOneEnclaveServer(env), () => runtime.disposeEffect)
+  const server = await runtime.runPromise(stop)
+  installShutdownSignals(async () => {
+    Effect.runSync(Effect.logInfo(JSON.stringify({ event: "enclave_server_stopping" })))
+    await server.close()
+    await runtime.dispose()
+  })
+}
+
+if (isDirectServerExecution(import.meta.url)) {
+  await runZoneOneEnclaveServer()
+}

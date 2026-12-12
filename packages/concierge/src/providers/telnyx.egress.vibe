@@ -1,0 +1,51 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+module node {
+  import { declassifyToTelnyxHeader, type SecretTelnyxApiKey } from "../../gen/concierge__outboundVoice.ts"
+  import { buildProviderUrl, parseJsonResponse, parseTelnyxDialRef } from "../providerHttp.ts"
+
+  async function postTelnyx(
+    apiUrl: string,
+    endpointPath: string,
+    apiKey: SecretTelnyxApiKey,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<unknown> {
+    const response = await (fetchImpl ?? globalThis.fetch)(buildProviderUrl(apiUrl, endpointPath), {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${declassifyToTelnyxHeader(apiKey)}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parseJsonResponse(response)
+  }
+
+  /** @throws {never} */
+  export async function sendTelnyxDial(
+    apiUrl: string,
+    apiKey: SecretTelnyxApiKey,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<string> {
+    return parseTelnyxDialRef(await postTelnyx(apiUrl, "/v2/calls", apiKey, payload, timeoutMs, fetchImpl))
+  }
+
+  /** @throws {never} */
+  export async function sendTelnyxAction(
+    apiUrl: string,
+    apiKey: SecretTelnyxApiKey,
+    endpointPath: string,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<unknown> {
+    return postTelnyx(apiUrl, endpointPath, apiKey, payload, timeoutMs, fetchImpl)
+  }
+}
+
+export { sendTelnyxAction, sendTelnyxDial } from node

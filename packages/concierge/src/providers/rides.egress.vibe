@@ -1,0 +1,75 @@
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+module node {
+  import {
+    declassifyToLyftHealthcareHeader,
+    declassifyToUberHealthHeader,
+    type SecretLyftHealthcareApiKey,
+    type SecretUberHealthApiKey,
+  } from "../../gen/concierge__ridePlanning.ts"
+  import { buildProviderUrl, parseJsonResponse, parseRideTripRef } from "../providerHttp.ts"
+
+  async function dispatchRidePost(
+    apiUrl: string,
+    path: string,
+    bearerToken: string,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<unknown> {
+    const doFetch = fetchImpl ?? globalThis.fetch
+    const response = await doFetch(buildProviderUrl(apiUrl, path), {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${bearerToken}` },
+      body: JSON.stringify(payload),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parseJsonResponse(response)
+  }
+
+  /** @throws {never} */
+  export async function sendUberHealthTrip(
+    apiUrl: string,
+    apiKey: SecretUberHealthApiKey,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<string> {
+    return parseRideTripRef(await dispatchRidePost(apiUrl, "/v1/trips", declassifyToUberHealthHeader(apiKey), payload, timeoutMs, fetchImpl))
+  }
+
+  /** @throws {never} */
+  export async function cancelUberHealthTrip(
+    apiUrl: string,
+    apiKey: SecretUberHealthApiKey,
+    tripRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<unknown> {
+    return dispatchRidePost(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, declassifyToUberHealthHeader(apiKey), {}, timeoutMs, fetchImpl)
+  }
+
+  /** @throws {never} */
+  export async function sendLyftHealthcareTrip(
+    apiUrl: string,
+    apiKey: SecretLyftHealthcareApiKey,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<string> {
+    return parseRideTripRef(await dispatchRidePost(apiUrl, "/v1/trips", declassifyToLyftHealthcareHeader(apiKey), payload, timeoutMs, fetchImpl))
+  }
+
+  /** @throws {never} */
+  export async function cancelLyftHealthcareTrip(
+    apiUrl: string,
+    apiKey: SecretLyftHealthcareApiKey,
+    tripRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+  ): Promise<unknown> {
+    return dispatchRidePost(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}/cancel`, declassifyToLyftHealthcareHeader(apiKey), {}, timeoutMs, fetchImpl)
+  }
+}
+
+export { cancelLyftHealthcareTrip, cancelUberHealthTrip, sendLyftHealthcareTrip, sendUberHealthTrip } from node

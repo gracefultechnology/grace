@@ -1,0 +1,144 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Only executed-BAA Zone-1 endpoints matching both RLS and KMS household context admit PHI"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/phiEnclave.md, "Deletion purges active PHI first, then shreds the household H-DEK and identity mapping irreversibly"
+import type { Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import { recordPhiEnclaveReceipt } from "./receipts.vibe"
+import {
+  type CloudEndpoint,
+  type EnclaveActor,
+  type EnclaveEffect,
+  type EnclaveStep,
+  type HdekStatus,
+  type Event,
+  Machine,
+  type PhiEnclave,
+  Rejected as PhiEnclaveRejected,
+  canAccessPhi,
+  canRejectUnsafeRoute,
+  initial as phiEnclaveInitial,
+  isExecutedBaaZoneOne,
+  machine,
+  minWormRetentionDays,
+} from "../gen/platform__phiEnclave.effect.vibe"
+
+export {
+  type CloudEndpoint,
+  type EnclaveActor,
+  type EnclaveEffect,
+  type EnclaveStep,
+  type HdekStatus,
+  type PhiEnclave,
+  PhiEnclaveRejected,
+  isExecutedBaaZoneOne as isEndpointZoneOneBaa,
+  minWormRetentionDays,
+  phiEnclaveInitial,
+}
+
+export type PhiRouteRequest = {
+  readonly rlsHousehold: number
+  readonly kmsHousehold: number
+  readonly endpoint: CloudEndpoint
+  readonly baaExecuted: boolean
+  readonly by: Sender<EnclaveActor>
+}
+
+export type PhiRouteDenialReason =
+  | "CrossTenantRlsMismatch"
+  | "CrossTenantKmsMismatch"
+  | "NonZoneOneEndpoint"
+  | "MissingExecutedBaa"
+  | "HdekNotActive"
+  | "ActivePhiPurged"
+  | "UnauthorizedActor"
+
+export error PhiRouteDenied {
+  endpoint: CloudEndpoint
+  rlsHousehold: number
+  kmsHousehold: number
+  baaExecuted: boolean
+  by: EnclaveActor
+  reason: PhiRouteDenialReason
+  state: PhiEnclave
+  out: readonly EnclaveEffect[]
+}
+
+function classifyDenialReason(current: PhiEnclave, req: PhiRouteRequest): PhiRouteDenialReason {
+  if (!isExecutedBaaZoneOne(req.endpoint)) return "NonZoneOneEndpoint"
+  if (!req.baaExecuted) return "MissingExecutedBaa"
+  if (current.hdekStatus !== "HdekActive") return "HdekNotActive"
+  if (!current.activePhiStored) return "ActivePhiPurged"
+  if (req.rlsHousehold !== current.ownerHousehold) return "CrossTenantRlsMismatch"
+  if (req.kmsHousehold !== current.ownerHousehold) return "CrossTenantKmsMismatch"
+  return "UnauthorizedActor"
+}
+
+export service PhiEnclaveService {
+  state(): PhiEnclave!!
+  admitPhiRoute(req: PhiRouteRequest): EnclaveStep!(PhiRouteDenied | PhiEnclaveRejected)
+  rotateHdek(by: Sender<EnclaveActor>): EnclaveStep!PhiEnclaveRejected
+  requestDeletion(targetHousehold: number, by: Sender<EnclaveActor>): EnclaveStep!PhiEnclaveRejected
+  executeCryptoShred(targetHousehold: number, by: Sender<EnclaveActor>): EnclaveStep!PhiEnclaveRejected
+  isEndpointZoneOneBaa(ep: CloudEndpoint): boolean
+}
+
+export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
+  const enclave = try Machine
+  const gate = try Semaphore.make(1)
+  return {
+    effect state() {
+      return try enclave.get()
+    },
+    effect admitPhiRoute(req: PhiRouteRequest) {
+      return try gate.withPermits(1)(effect {
+        const current = try enclave.get()
+        if (canAccessPhi(current, req.rlsHousehold, req.kmsHousehold, req.endpoint, req.baaExecuted, req.by)) {
+          const proven = try enclave.send<Event>({
+            type: "accessPhi",
+            rlsHousehold: req.rlsHousehold,
+            kmsHousehold: req.kmsHousehold,
+            endpoint: req.endpoint,
+            baaExecuted: req.baaExecuted,
+          }, req.by)
+          try recordPhiEnclaveReceipt("phi-access", proven)
+          return proven
+        }
+        const reason = classifyDenialReason(current, req)
+        const denied = canRejectUnsafeRoute(current, req.rlsHousehold, req.kmsHousehold, req.endpoint, req.baaExecuted, "EnclaveSystem")
+          ? try enclave.send({
+              type: "rejectUnsafeRoute",
+              rlsHousehold: req.rlsHousehold,
+              kmsHousehold: req.kmsHousehold,
+              endpoint: req.endpoint,
+              baaExecuted: req.baaExecuted,
+            }, sentBy("EnclaveSystem"))
+          : { state: current, out: [] as readonly EnclaveEffect[] }
+        throw new PhiRouteDenied({
+          endpoint: req.endpoint,
+          rlsHousehold: req.rlsHousehold,
+          kmsHousehold: req.kmsHousehold,
+          baaExecuted: req.baaExecuted,
+          by: req.by,
+          reason,
+          state: denied.state,
+          out: denied.out,
+        })
+      })
+    },
+    effect rotateHdek(by: Sender<EnclaveActor>) {
+      return try gate.withPermits(1)(enclave.send<Event>({ type: "rotateHdek" }, by))
+    },
+    effect requestDeletion(targetHousehold: number, by: Sender<EnclaveActor>) {
+      return try gate.withPermits(1)(enclave.send<Event>({ type: "requestDeletion", targetHousehold }, by))
+    },
+    effect executeCryptoShred(targetHousehold: number, by: Sender<EnclaveActor>) {
+      return try gate.withPermits(1)(effect {
+        const proven = try enclave.send<Event>({ type: "executeCryptoShred", targetHousehold }, by)
+        try recordPhiEnclaveReceipt("crypto-shred", proven)
+        return proven
+      })
+    },
+    isEndpointZoneOneBaa: isExecutedBaaZoneOne,
+  }
+})
+
+export const phiEnclaveLive = (start: PhiEnclave = phiEnclaveInitial) =>
+  Layer.provide(phiEnclaveFromMachine, machine(start))

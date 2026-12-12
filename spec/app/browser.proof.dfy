@@ -7,27 +7,18 @@ lemma openTab_ensures(b: Browser)
   ensures (inv(b) ==> alwaysRecentDestinationsAreDistinct(openTab(b)))
   ensures (inv(b) ==> stepRevisionNeverMovesBack(b, openTab(b)))
 {
-  if inv(b) {
-    TabKeysBridge(b);
-    TabKeysBridge(openTab(b));
-    assert forall i :: 0 <= i < |b.tabs| ==> b.tabs[i] in b.tabs;
-  }
+  if inv(b) { OpenTabFromKeepsRules(b, 0); }
 }
 
-lemma openPrivateSignIn_ensures(b: Browser, url: string)
-  ensures (inv(b) ==> canOpenPrivateSignIn(b, url) ==> alwaysTabsAreWellFormed(openPrivateSignIn(b, url)))
-  ensures (inv(b) ==> canOpenPrivateSignIn(b, url) ==> alwaysTabIdentifiersAreUnique(openPrivateSignIn(b, url)))
-  ensures (inv(b) ==> canOpenPrivateSignIn(b, url) ==> alwaysSelectedTabExists(openPrivateSignIn(b, url)))
-  ensures (inv(b) ==> canOpenPrivateSignIn(b, url) ==> alwaysBrowserCountersAreValid(openPrivateSignIn(b, url)))
-  ensures (inv(b) ==> canOpenPrivateSignIn(b, url) ==> alwaysOnlyALoadedPageIsSecure(openPrivateSignIn(b, url)))
-  ensures (inv(b) ==> canOpenPrivateSignIn(b, url) ==> alwaysRecentDestinationsAreDistinct(openPrivateSignIn(b, url)))
-  ensures (inv(b) ==> canOpenPrivateSignIn(b, url) ==> stepRevisionNeverMovesBack(b, openPrivateSignIn(b, url)))
+lemma OpenTabFromKeepsRules(b: Browser, opener: int)
+  requires inv(b)
+  ensures inv(openTabFrom(opener, b)) && openTabFrom(opener, b).revision >= b.revision
 {
-  if inv(b) && canOpenPrivateSignIn(b, url) {
-    TabKeysBridge(b);
-    TabKeysBridge(openPrivateSignIn(b, url));
-    assert forall i :: 0 <= i < |b.tabs| ==> b.tabs[i] in b.tabs;
-  }
+  TabKeysBridge(b);
+  TabKeysBridge(openTabFrom(opener, b));
+  RecentBridge(b);
+  RecentBridge(openTabFrom(opener, b));
+  assert forall i :: 0 <= i < |b.tabs| ==> b.tabs[i] in b.tabs;
 }
 
 lemma closeBrowser_ensures(b: Browser)
@@ -152,9 +143,24 @@ lemma goBack_ensures(b: Browser)
   ensures (inv(b) ==> canGoBack(b) ==> stepRevisionNeverMovesBack(b, goBack(b)))
 {
   if inv(b) && canGoBack(b) {
-    MappedTabKeys(b, goBack(b));
-    forall t | t in b.tabs && t.id == b.selected ensures t.cursor > 0
-    { TabByItsIdentifier(b, t); }
+    if activeTab(b).cursor > 0 {
+      MappedTabKeys(b, goBack(b));
+      forall t | t in b.tabs && t.id == b.selected ensures t.cursor > 0
+      { TabByItsIdentifier(b, t); }
+    } else {
+      var o := openerOf(b);
+      var closed := closeTab(b, b.selected);
+      closeTab_ensures(b, b.selected);
+      var t :| t in b.tabs && t.id == o;
+      CloseTabsFilter(b, b.selected);
+      var remaining := ProofLib.Filter((x: Tab) => (x.id != b.selected), b.tabs);
+      ProofLib.FilterMember((x: Tab) => (x.id != b.selected), b.tabs, t);
+      var i :| 0 <= i < |remaining| && remaining[i] == t;
+      assert closed.tabs[i].id == o;
+      assert closed.tabs[i] in closed.tabs;
+      assert hasTab(closed, o);
+      selectTab_ensures(closed, o);
+    }
   }
 }
 
@@ -196,6 +202,18 @@ lemma rememberPagePosition_ensures(b: Browser, scroll: int, pagePanel: string)
   ensures (inv(b) ==> canRememberPagePosition(b, scroll) ==> stepRevisionNeverMovesBack(b, rememberPagePosition(b, scroll, pagePanel)))
 {
   if inv(b) && canRememberPagePosition(b, scroll) { MappedTabKeys(b, rememberPagePosition(b, scroll, pagePanel)); }
+}
+
+lemma focusField_ensures(b: Browser, id: int, focused: bool)
+  ensures (inv(b) ==> canFocusField(b, id, focused) ==> alwaysTabsAreWellFormed(focusField(b, id, focused)))
+  ensures (inv(b) ==> canFocusField(b, id, focused) ==> alwaysTabIdentifiersAreUnique(focusField(b, id, focused)))
+  ensures (inv(b) ==> canFocusField(b, id, focused) ==> alwaysSelectedTabExists(focusField(b, id, focused)))
+  ensures (inv(b) ==> canFocusField(b, id, focused) ==> alwaysBrowserCountersAreValid(focusField(b, id, focused)))
+  ensures (inv(b) ==> canFocusField(b, id, focused) ==> alwaysOnlyALoadedPageIsSecure(focusField(b, id, focused)))
+  ensures (inv(b) ==> canFocusField(b, id, focused) ==> alwaysRecentDestinationsAreDistinct(focusField(b, id, focused)))
+  ensures (inv(b) ==> canFocusField(b, id, focused) ==> stepRevisionNeverMovesBack(b, focusField(b, id, focused)))
+{
+  if inv(b) && canFocusField(b, id, focused) { MappedTabKeys(b, focusField(b, id, focused)); }
 }
 
 lemma zoomPage_ensures(b: Browser, percent: int)
@@ -284,7 +302,7 @@ lemma FinishedLoadKeepsRules(b: Browser, id: int, loadVersion: int, result: Load
   { if endedAt != "" { EndedAtFold(t.history, t.cursor, endedAt); } }
   MappedTabKeys(b, after); RecentBridge(b); RecentBridge(after); FinishRecentFilter(b, id, loadVersion, result, secure, endedAt);
   var url := if endedAt == "" then tabUrl(tabById(b, id)) else endedAt;
-  if result.Loaded? && url != "" && !tabById(b, id).manualSignIn {
+  if result.Loaded? && url != "" {
     var kept := ProofLib.Filter((visit: string) => (visit != url), b.recent);
     ProofLib.FilterKeepsDistinctBy((visit: string) => (visit != url), b.recent, (url: string) => url);
     forall visit | visit in kept ensures visit != "" && visit != url
@@ -338,8 +356,8 @@ lemma openWindow_ensures(b: Browser, url: string)
   ensures (inv(b) ==> canOpenWindow(b, url) ==> stepRevisionNeverMovesBack(b, openWindow(b, url)))
 {
   if inv(b) && canOpenWindow(b, url) {
-    openTab_ensures(b);
-    navigate_ensures(openTab(b), url);
+    OpenTabFromKeepsRules(b, b.selected);
+    navigate_ensures(openTabFrom(b.selected, b), url);
   }
 }
 
@@ -450,7 +468,7 @@ lemma RemoveRecentFilter(b: Browser, url: string)
 
 lemma FinishRecentFilter(b: Browser, id: int, loadVersion: int, result: Load, secure: bool, endedAt: string)
   ensures finishPageLoad(b, id, loadVersion, result, secure, endedAt).recent == (var url := if endedAt == "" then tabUrl(tabById(b, id)) else endedAt;
-    if result.Loaded? && url != "" && !tabById(b, id).manualSignIn then [url] + ProofLib.Filter((visit: string) => (visit != url), b.recent) else b.recent)
+    if result.Loaded? && url != "" then [url] + ProofLib.Filter((visit: string) => (visit != url), b.recent) else b.recent)
 {
 }
 

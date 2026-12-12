@@ -1,0 +1,1031 @@
+// spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+import {
+  type AttestationLevel,
+  type CallerIdSource,
+  type ConferenceBridgeReceipt,
+  ConciergeOrchestrator,
+  DEFAULT_OPENING_DISCLOSURE,
+  type DisclosureReceipt,
+  type HangupReceipt,
+  type HoldMonitorReceipt,
+  OrchestrationRejected,
+  type OutboundCall,
+  type OutboundDialReceipt,
+  OutboundVoicePolicyError,
+  OutboundVoicePoolService,
+  OutboundVoiceProvider,
+  OutboundVoiceRejected,
+  ProviderBoundaryError,
+  type ConciergeSender,
+  type VoiceActor,
+  type VoicemailReceipt,
+  conciergeOrchestratorLive,
+  outboundVoiceInitial,
+  outboundVoicePoolLive,
+} from "@repo/concierge"
+import {
+  type PhiEnclaveRejected,
+  PhiRouteDenied,
+  detectPhiLeak,
+  isEndpointZoneOneBaa,
+  phiEnclaveInitial,
+  phiEnclaveLive,
+} from "@repo/platform"
+import { type ActorRole, type AuditLogRejected } from "@repo/shared"
+import { Schemas as EnclaveSchemas } from "../gen/cloud__enclave.effect.vibe"
+import {
+  calleeParty,
+  carrierSender,
+  conciergeAi,
+  conciergeProviderObserver,
+  conciergeSender,
+  voiceBridgeSender,
+  voiceCarrierSystem,
+  voiceEndSender,
+} from "./callers.auth.vibe"
+import {
+  type EnclaveDependencies,
+  auditedDeny,
+  decodeBodyWith,
+  enclaveJson,
+  forbiddenActorDeny,
+  hasTrustedSystemActor,
+  resolveAuditActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type ConciergeVoiceBodySchema,
+  type EnclaveDbClient,
+  type EnclaveDbQueryable,
+  type EnclaveEnv,
+  decodeConciergeTaskBody,
+  decodeConciergeVoiceBody,
+} from "./enclaveSchemas.ts"
+import {
+  type AuditPersistenceSink,
+  type EnclaveDbError,
+  appendPersistedAudit,
+  createAuditPersistenceSink,
+  loadConciergeTaskState,
+  loadConciergeTasks,
+  loadConciergeVoiceHistory,
+  loadConciergeVoiceState,
+  loadHouseholdCarePlan,
+  loadPhiEnclaveState,
+  persistConciergeTaskState,
+  persistConciergeVoiceState,
+  persistedAuditLogLayer,
+  withCarrierHouseholdTransaction,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+import { makeBaaOutboundVoiceProvider } from "./voiceProvider.vibe"
+
+function publicVoiceSnapshot(state: OutboundCall) {
+  return {
+    phase: state.phase,
+    callerIdSource: state.callerIdSource,
+    attestation: state.attestation,
+    brandedActive: state.brandedActive,
+    brandedReason: state.brandedReason,
+    dedicatedAgentNumberIssued: state.dedicatedAgentNumberIssued,
+    openingDisclosurePlayed: state.openingDisclosurePlayed,
+    consent: state.consent,
+    persistentNotesEnabled: state.persistentNotesEnabled,
+    rawAudioRetentionSeconds: state.rawAudioRetentionSeconds,
+    llmActive: state.llmActive,
+    holdMinutes: state.holdMinutes,
+    conferenceBridged: state.conferenceBridged,
+    voicemailLeft: state.voicemailLeft,
+    voicemailMessage: state.voicemailMessage,
+    inboundRejectedCount: state.inboundRejectedCount,
+    redialRoutedCount: state.redialRoutedCount,
+  }
+}
+
+export effect function handleConciergeTasksGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const tasks = try loadConciergeTasks(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      tasks,
+    })
+  })
+}
+
+export effect function handleConciergeTasksPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeConciergeTaskBody)
+  const trustedSystem = hasTrustedSystemActor(request, env)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (body.action === "observeProviderOutcome" && !trustedSystem) {
+      return try forbiddenActorDeny(
+        tx,
+        caller.householdId,
+        "Phi",
+        "concierge.task.observeProviderOutcome.role_denied",
+        "observeProviderOutcome",
+        "ProviderObserver",
+      )
+    }
+    const taskState = try loadConciergeTaskState(tx, caller.householdId, body.taskId)
+    const conciergeActor = body.action === "observeProviderOutcome"
+      ? conciergeProviderObserver
+      : conciergeSender(caller, taskState.phase)
+    if (conciergeActor === undefined) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `concierge.task.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+        error: "concierge_task_rejected",
+        taskId: body.taskId,
+        action: body.action,
+      })
+    }
+    const carePlan = body.action === "intake" ? try loadHouseholdCarePlan(tx, caller.householdId) : undefined
+    const auditSink = createAuditPersistenceSink()
+    provide Layer.provideMerge(conciergeOrchestratorLive(taskState), persistedAuditLogLayer(tx, caller.householdId, auditSink)) {
+      const orch = try ConciergeOrchestrator
+      return effect {
+        const step = match (body) {
+          when { action: "intake", let vaultSlice, let budgetCapCents }:
+            try orch.intake({
+              householdId: caller.householdId,
+              carePlan: carePlan ?? "Independent",
+              vaultSlice,
+              budgetCapCents,
+              requestsVault: body.requestsVault ?? false,
+              by: conciergeActor,
+            });
+          when { action: "beginAiExecution" }:
+            try orch.beginAiExecution(caller.householdId, conciergeActor);
+          when { action: "presentQuote", let amountCents, let evidenceRef }:
+            try orch.presentQuote({ householdId: caller.householdId, amountCents, evidenceRef, by: conciergeActor });
+          when { action: "approveQuote", let rev }:
+            try orch.approveQuote({ householdId: caller.householdId, rev, by: conciergeActor });
+          when { action: "submitApprovedTask", let rev }:
+            try orch.submitApprovedTask({ householdId: caller.householdId, rev, by: conciergeActor });
+          when { action: "escalateToHuman" }:
+            try orch.escalateToHuman(caller.householdId, conciergeActor);
+          when { action: "observeProviderOutcome", let confirmed, let confirmationRef }:
+            try orch.observeProviderOutcome({
+              householdId: caller.householdId,
+              confirmed,
+              confirmationRef,
+              by: conciergeProviderObserver,
+            });
+          when { action: "cancelTask" }:
+            try orch.cancelTask(caller.householdId, conciergeActor);
+        }
+        try persistConciergeTaskState(tx, caller.householdId, body.taskId, step.state)
+        const auditSeq = auditSink.lastAuditSeq ?? (try appendPersistedAudit(tx, caller.householdId, {
+          category: "Phi",
+          resultKind: "AllowAudit",
+          actionCode: `concierge.task.${body.action}`,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditConcierge",
+        })).record.seq
+        return enclaveJson(body.action === "intake" ? 201 : 200, {
+          householdId: caller.householdId,
+          taskId: body.taskId,
+          action: body.action,
+          state: step.state,
+          out: step.out,
+          auditSeq,
+        })
+      } catch effect (err) => {
+        if (auditSink.dbFailure !== undefined) {
+          throw auditSink.dbFailure
+        }
+        if (err instanceof OrchestrationRejected) {
+          const category = body.action === "intake" && body.requestsVault === true ? "Vault" : "Phi"
+          return try auditedDeny(tx, caller.householdId, category, `concierge.task.${body.action}.rejected`, "AuditConcierge", 403, {
+            error: "concierge_task_rejected",
+            taskId: body.taskId,
+            action: body.action,
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+function voiceActionJson(
+  auditSink: AuditPersistenceSink,
+  householdId: string,
+  action: string,
+  state: OutboundCall,
+  receipt?: unknown,
+): Response {
+  return enclaveJson(200, {
+    householdId,
+    action,
+    state: publicVoiceSnapshot(state),
+    ...(receipt === undefined ? {} : { receipt }),
+    auditSeq: auditSink.lastAuditSeq ?? null,
+  })
+}
+
+type VoiceExternalPlan =
+  | {
+      readonly kind: "dial"
+      readonly expectedPhase: OutboundCall["phase"]
+      readonly expectedCallRef: string | undefined
+      readonly expectedCallSeq: number | undefined
+      readonly baaExecuted: boolean
+      readonly source: CallerIdSource
+      readonly attestation: AttestationLevel
+      readonly poolDid: string
+      readonly destinationRef: string
+      readonly brandedReason: string
+      readonly deliverDisclosure: boolean
+      readonly disclosureText: string
+    }
+  | {
+      readonly kind: "disclose"
+      readonly expectedPhase: OutboundCall["phase"]
+      readonly expectedCallSeq: number | undefined
+      readonly callRef: string
+      readonly disclosureText: string
+    }
+  | {
+      readonly kind: "voicemail"
+      readonly expectedPhase: OutboundCall["phase"]
+      readonly expectedCallSeq: number | undefined
+      readonly callRef: string
+      readonly voicemailMessage: string
+    }
+  | {
+      readonly kind: "enterHoldMonitor"
+      readonly expectedPhase: OutboundCall["phase"]
+      readonly expectedCallSeq: number | undefined
+      readonly callRef: string
+    }
+  | {
+      readonly kind: "resumeFromHold"
+      readonly expectedPhase: OutboundCall["phase"]
+      readonly expectedCallSeq: number | undefined
+      readonly callRef: string
+    }
+  | {
+      readonly kind: "bridgeWarmConference"
+      readonly expectedPhase: OutboundCall["phase"]
+      readonly expectedCallSeq: number | undefined
+      readonly callRef: string
+      readonly participantRef: string
+      readonly bridgeActor: ConciergeSender<VoiceActor>
+      readonly baaExecuted: boolean
+    }
+  | {
+      readonly kind: "end"
+      readonly expectedPhase: OutboundCall["phase"]
+      readonly expectedCallRef: string | undefined
+      readonly expectedCallSeq: number | undefined
+      readonly endActor: ConciergeSender<VoiceActor>
+      readonly callRef: string | undefined
+    }
+
+type VoicePrepareOutcome =
+  | { readonly kind: "responded"; readonly response: Response }
+  | { readonly kind: "external"; readonly plan: VoiceExternalPlan }
+
+interface VoiceExternalReceipts {
+  readonly dial?: OutboundDialReceipt
+  readonly disclosure?: DisclosureReceipt
+  readonly holdMonitor?: HoldMonitorReceipt
+  readonly conferenceBridge?: ConferenceBridgeReceipt
+  readonly voicemail?: VoicemailReceipt
+  readonly hangup?: HangupReceipt
+}
+
+type VoiceDomainError =
+  | OutboundVoicePolicyError
+  | OutboundVoiceRejected
+  | PhiRouteDenied
+  | PhiEnclaveRejected
+  | ProviderBoundaryError
+  | AuditLogRejected
+  | EnclaveDbError
+
+function voiceStartCall(body: typeof ConciergeVoiceBodySchema.Type, persistedState: OutboundCall): OutboundCall {
+  return body.action === "dial" && persistedState.phase === "CallEnded"
+    ? {
+        ...outboundVoiceInitial,
+        inboundRejectedCount: persistedState.inboundRejectedCount,
+        redialRoutedCount: persistedState.redialRoutedCount,
+      }
+    : persistedState
+}
+
+function unexpectedProviderCall(operation: string): ProviderBoundaryError {
+  return new ProviderBoundaryError({
+    provider: "CompletedReceiptVoiceProvider",
+    operation,
+    reason: `Unexpected provider operation "${operation}" during DB commit phase`,
+  })
+}
+
+function makeCompletedReceiptVoiceProvider(receipts: VoiceExternalReceipts = {}) {
+  return Layer.succeed(OutboundVoiceProvider, {
+    effect dialFromSharedPool() {
+      if (receipts.dial === undefined) throw unexpectedProviderCall("dialFromSharedPool")
+      return receipts.dial
+    },
+    effect playDisclosure() {
+      if (receipts.disclosure === undefined) throw unexpectedProviderCall("playDisclosure")
+      return receipts.disclosure
+    },
+    effect setHoldMonitor() {
+      if (receipts.holdMonitor === undefined) throw unexpectedProviderCall("setHoldMonitor")
+      return receipts.holdMonitor
+    },
+    effect bridgeConference() {
+      if (receipts.conferenceBridge === undefined) throw unexpectedProviderCall("bridgeConference")
+      return receipts.conferenceBridge
+    },
+    effect leaveVoicemail() {
+      if (receipts.voicemail === undefined) throw unexpectedProviderCall("leaveVoicemail")
+      return receipts.voicemail
+    },
+    effect hangup() {
+      if (receipts.hangup === undefined) throw unexpectedProviderCall("hangup")
+      return receipts.hangup
+    },
+  })
+}
+
+effect function mapVoiceActionError(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  err: VoiceDomainError,
+  auditSink?: AuditPersistenceSink,
+) {
+  if (auditSink?.dbFailure !== undefined) {
+    throw auditSink.dbFailure
+  }
+  if (err instanceof OutboundVoicePolicyError) {
+    return try auditedDeny(db, householdId, "VoiceCall", `concierge.voice.policy_blocked.${err.violation}`, "AuditEnclaveService", 422, {
+      error: "outbound_voice_policy_blocked",
+      violation: err.violation,
+      detail: err.detail,
+    })
+  }
+  if (err instanceof OutboundVoiceRejected) {
+    return try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.rejected", "AuditEnclaveService", 403, {
+      error: "outbound_voice_rejected",
+    })
+  }
+  if (err instanceof PhiRouteDenied) {
+    return try auditedDeny(db, householdId, "VoiceCall", `concierge.voice.phi_denied.${err.reason}`, "AuditEnclaveService", 403, {
+      error: "outbound_voice_phi_denied",
+      reason: err.reason,
+    })
+  }
+  if (err instanceof ProviderBoundaryError) {
+    return try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.provider_boundary_blocked", "AuditEnclaveService", 503, {
+      error: "outbound_voice_provider_error",
+      reason: err.reason,
+    })
+  }
+  throw err
+}
+
+effect function runDialTransitions(
+  body: Extract<typeof ConciergeVoiceBodySchema.Type, { readonly action: "dial" }>,
+  householdId: string,
+  ownerHousehold: number,
+  kmsHousehold: number,
+  baaExecuted: boolean,
+  source: CallerIdSource,
+  attestation: AttestationLevel,
+) {
+  const voice = try OutboundVoicePoolService
+  const dialed = try voice.placeOutboundCall({
+    householdId,
+    enclaveHouseholdId: ownerHousehold,
+    kmsHouseholdId: kmsHousehold,
+    voiceEndpoint: "TelnyxBaaSip",
+    baaExecuted,
+    source,
+    attestation,
+    poolDid: body.poolDid,
+    destinationRef: body.destinationRef,
+    brandedReason: body.brandedReason,
+    phiDetail: body.phiDetail ?? "",
+    by: conciergeAi,
+  })
+  let latest = dialed.state
+  if (body.deliverDisclosure === true) {
+    const disclosed = try voice.deliverOpeningDisclosure({
+      householdId,
+      disclosureText: body.disclosureText ?? DEFAULT_OPENING_DISCLOSURE,
+      by: conciergeAi,
+    })
+    latest = disclosed.state
+  }
+  if (body.consentChoice !== undefined) {
+    latest = try voice.recordCalleeConsent(householdId, body.consentChoice, calleeParty)
+  }
+  return { state: latest, receipt: dialed.receipt }
+}
+
+effect function rejectVoicePrepared(db: EnclaveDbQueryable, householdId: string) {
+  const response = try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.rejected", "AuditEnclaveService", 403, {
+    error: "outbound_voice_rejected",
+  })
+  return { kind: "responded" as const, response }
+}
+
+effect function prepareVoiceActionInTx(
+  body: typeof ConciergeVoiceBodySchema.Type,
+  env: EnclaveEnv,
+  db: EnclaveDbQueryable,
+  householdId: string,
+  callerRole: ActorRole,
+  trustedSystem: boolean,
+): VoicePrepareOutcome!(EnclaveDbError | PhiEnclaveRejected | AuditLogRejected) {
+  if (body.action === "inbound") {
+    const response = try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.inbound_forbidden", "AuditEnclaveService", 403, {
+      error: "outbound_voice_rejected",
+    })
+    return { kind: "responded", response }
+  }
+  if (body.action === "advanceHoldTick" && !trustedSystem) {
+    const response = try forbiddenActorDeny(
+      db,
+      householdId,
+      "VoiceCall",
+      "concierge.voice.advanceHoldTick.role_denied",
+      "advanceHoldTick",
+      "CarrierSystem",
+    )
+    return { kind: "responded", response }
+  }
+  const allowsHouseholdVoiceAction =
+    body.action === "end" ||
+    body.action === "bridgeWarmConference" ||
+    body.action === "escalateCallToHuman"
+  if (body.action !== "advanceHoldTick" && !allowsHouseholdVoiceAction && callerRole !== "ConciergeAgent") {
+    const response = try auditedDeny(db, householdId, "VoiceCall", `concierge.voice.${body.action}.role_denied`, "AuditEnclaveService", 403, {
+      error: "outbound_voice_rejected",
+    })
+    return { kind: "responded", response }
+  }
+  const persisted = try loadConciergeVoiceState(db, householdId)
+  const startCall = voiceStartCall(body, persisted.state)
+
+  if (body.action === "consent" || body.action === "advanceHoldTick" || body.action === "escalateCallToHuman") {
+    const escalateActor = body.action === "escalateCallToHuman" ? voiceEndSender(callerRole) : undefined
+    if (body.action === "escalateCallToHuman" && escalateActor === undefined) {
+      const response = try forbiddenActorDeny(
+        db,
+        householdId,
+        "VoiceCall",
+        "concierge.voice.escalateCallToHuman.role_denied",
+        "escalateCallToHuman",
+        "ConciergeAi",
+      )
+      return { kind: "responded", response }
+    }
+    const auditSink = createAuditPersistenceSink()
+    const voiceDeps = Layer.mergeAll(
+      makeCompletedReceiptVoiceProvider(),
+      phiEnclaveLive(phiEnclaveInitial),
+      persistedAuditLogLayer(db, householdId, auditSink),
+    )
+    provide Layer.provideMerge(outboundVoicePoolLive(startCall), voiceDeps) {
+      const voice = try OutboundVoicePoolService
+      return effect {
+        const next = body.action === "consent"
+          ? try voice.recordCalleeConsent(householdId, body.consentChoice, calleeParty)
+          : body.action === "advanceHoldTick"
+            ? try voice.advanceHoldTick(householdId, body.minutes, voiceCarrierSystem)
+            : try voice.escalateCallToHuman(householdId, escalateActor ?? conciergeAi)
+        try persistConciergeVoiceState(db, householdId, next, persisted.callRef, persisted.callSeq)
+        const response = voiceActionJson(auditSink, householdId, body.action, next)
+        return { kind: "responded" as const, response }
+      } catch effect (err) => {
+        const response = try mapVoiceActionError(db, householdId, err, auditSink)
+        return { kind: "responded" as const, response }
+      }
+    }
+  }
+
+  if (body.action === "enterHoldMonitor") {
+    if (startCall.phase !== "ActiveConversation" || persisted.callRef === undefined) {
+      return try rejectVoicePrepared(db, householdId)
+    }
+    return {
+      kind: "external",
+      plan: {
+        kind: "enterHoldMonitor",
+        expectedPhase: persisted.state.phase,
+        expectedCallSeq: persisted.callSeq,
+        callRef: persisted.callRef,
+      },
+    }
+  }
+
+  if (body.action === "resumeFromHold") {
+    if (startCall.phase !== "HoldMonitor" || persisted.callRef === undefined) {
+      return try rejectVoicePrepared(db, householdId)
+    }
+    return {
+      kind: "external",
+      plan: {
+        kind: "resumeFromHold",
+        expectedPhase: persisted.state.phase,
+        expectedCallSeq: persisted.callSeq,
+        callRef: persisted.callRef,
+      },
+    }
+  }
+
+  if (body.action === "bridgeWarmConference") {
+    const bridgeActor = voiceBridgeSender(callerRole)
+    if (bridgeActor === undefined) {
+      const response = try forbiddenActorDeny(
+        db,
+        householdId,
+        "VoiceCall",
+        "concierge.voice.bridgeWarmConference.role_denied",
+        "bridgeWarmConference",
+        "SeniorOwner",
+      )
+      return { kind: "responded", response }
+    }
+    if (
+      (startCall.phase !== "ActiveConversation" && startCall.phase !== "HumanTransferred") ||
+      !startCall.openingDisclosurePlayed ||
+      persisted.callRef === undefined
+    ) {
+      return try rejectVoicePrepared(db, householdId)
+    }
+    const baaExecuted = env.TELNYX_BAA_EXECUTED === "true" && env.ZONE1_BAA_EXECUTED === "true"
+    const phiDenied = try verifyVoicePhiBoundary(db, householdId, env, "LiveKitBaaSfu", baaExecuted)
+    if (phiDenied !== undefined) return { kind: "responded", response: phiDenied }
+    return {
+      kind: "external",
+      plan: {
+        kind: "bridgeWarmConference",
+        expectedPhase: persisted.state.phase,
+        expectedCallSeq: persisted.callSeq,
+        callRef: persisted.callRef,
+        participantRef: body.participantRef,
+        bridgeActor,
+        baaExecuted,
+      },
+    }
+  }
+
+  if (body.action === "end") {
+    const endActor = voiceEndSender(callerRole)
+    if (endActor === undefined || startCall.phase === "CallIdle" || startCall.phase === "CallEnded") {
+      return try rejectVoicePrepared(db, householdId)
+    }
+    return {
+      kind: "external",
+      plan: {
+        kind: "end",
+        expectedPhase: persisted.state.phase,
+        expectedCallRef: persisted.callRef,
+        expectedCallSeq: persisted.callSeq,
+        endActor,
+        callRef: persisted.callRef,
+      },
+    }
+  }
+
+  if (body.action === "voicemail") {
+    const callbackDisplay = body.callbackDisplay.trim()
+    if (detectPhiLeak(callbackDisplay)) {
+      const response = try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.policy_blocked.PhiDetectedInVoicemail", "AuditEnclaveService", 422, {
+        error: "outbound_voice_policy_blocked",
+        violation: "PhiDetectedInVoicemail",
+        detail: "Voicemail callback message must contain zero PHI",
+      })
+      return { kind: "responded", response }
+    }
+    if ((startCall.phase !== "Dialing" && startCall.phase !== "Disclosing") || callbackDisplay.length === 0) {
+      return try rejectVoicePrepared(db, householdId)
+    }
+    if (persisted.callRef === undefined) {
+      const response = try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.provider_boundary_blocked", "AuditEnclaveService", 503, {
+        error: "outbound_voice_provider_error",
+        reason: "Active call reference is missing",
+      })
+      return { kind: "responded", response }
+    }
+    return {
+      kind: "external",
+      plan: {
+        kind: "voicemail",
+        expectedPhase: persisted.state.phase,
+        expectedCallSeq: persisted.callSeq,
+        callRef: persisted.callRef,
+        voicemailMessage: callbackDisplay,
+      },
+    }
+  }
+
+  if (body.action === "disclose") {
+    if (startCall.phase !== "Dialing") {
+      return try rejectVoicePrepared(db, householdId)
+    }
+    const disclosureText = (body.disclosureText ?? DEFAULT_OPENING_DISCLOSURE).trim()
+    if (disclosureText.length === 0 || persisted.callRef === undefined) {
+      const response = try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.provider_boundary_blocked", "AuditEnclaveService", 503, {
+        error: "outbound_voice_provider_error",
+        reason: disclosureText.length === 0 ? "disclosureText must be non-empty" : "Active call reference is missing",
+      })
+      return { kind: "responded", response }
+    }
+    return {
+      kind: "external",
+      plan: {
+        kind: "disclose",
+        expectedPhase: persisted.state.phase,
+        expectedCallSeq: persisted.callSeq,
+        callRef: persisted.callRef,
+        disclosureText,
+      },
+    }
+  }
+
+  return try prepareVoiceDialInTx(body, env, db, householdId, persisted, startCall)
+}
+
+effect function verifyVoicePhiBoundary(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  env: EnclaveEnv,
+  endpoint: "LiveKitBaaSfu" | "TelnyxBaaSip",
+  baaExecuted: boolean,
+): (Response | undefined)!(EnclaveDbError | PhiEnclaveRejected | AuditLogRejected) {
+  const { state: enclaveState, kmsBoundToHousehold } = try loadPhiEnclaveState(db, householdId, env)
+  if (baaExecuted && isEndpointZoneOneBaa(endpoint) && enclaveState.hdekStatus === "HdekActive" && kmsBoundToHousehold) {
+    return undefined
+  }
+  const reason = !baaExecuted
+    ? "MissingExecutedBaa"
+    : !kmsBoundToHousehold
+      ? "CrossTenantKmsMismatch"
+      : "HdekNotActive"
+  return try auditedDeny(db, householdId, "VoiceCall", `concierge.voice.phi_denied.${reason}`, "AuditEnclaveService", 403, {
+    error: "outbound_voice_phi_denied",
+    reason,
+  })
+}
+
+effect function prepareVoiceDialInTx(
+  body: Extract<typeof ConciergeVoiceBodySchema.Type, { readonly action: "dial" }>,
+  env: EnclaveEnv,
+  db: EnclaveDbQueryable,
+  householdId: string,
+  persisted: { readonly state: OutboundCall; readonly callRef: string | undefined; readonly callSeq: number | undefined },
+  startCall: OutboundCall,
+): VoicePrepareOutcome!(EnclaveDbError | PhiEnclaveRejected | AuditLogRejected) {
+  const brandedReason = body.brandedReason.trim()
+  if (detectPhiLeak(brandedReason)) {
+    const response = try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.policy_blocked.PhiDetectedInBrandedReason", "AuditEnclaveService", 422, {
+      error: "outbound_voice_policy_blocked",
+      violation: "PhiDetectedInBrandedReason",
+      detail: "Branded Calling reason must contain zero PHI",
+    })
+    return { kind: "responded", response }
+  }
+  const source: CallerIdSource = body.source ?? "SharedAttestedPoolDid"
+  const attestation: AttestationLevel = body.attestation ?? "StirShakenA"
+  if (
+    startCall.phase !== "CallIdle" ||
+    source !== "SharedAttestedPoolDid" ||
+    attestation !== "StirShakenA" ||
+    brandedReason.length === 0 ||
+    (body.consentChoice !== undefined && body.deliverDisclosure !== true)
+  ) {
+    return try rejectVoicePrepared(db, householdId)
+  }
+  const baaExecuted = env.TELNYX_BAA_EXECUTED === "true"
+  const phiDenied = try verifyVoicePhiBoundary(db, householdId, env, "TelnyxBaaSip", baaExecuted)
+  if (phiDenied !== undefined) return { kind: "responded", response: phiDenied }
+  const disclosureText = (body.disclosureText ?? DEFAULT_OPENING_DISCLOSURE).trim()
+  if (body.deliverDisclosure === true && disclosureText.length === 0) {
+    const response = try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.provider_boundary_blocked", "AuditEnclaveService", 503, {
+      error: "outbound_voice_provider_error",
+      reason: "disclosureText must be non-empty",
+    })
+    return { kind: "responded", response }
+  }
+  return {
+    kind: "external",
+    plan: {
+      kind: "dial",
+      expectedPhase: persisted.state.phase,
+      expectedCallRef: persisted.callRef,
+      expectedCallSeq: persisted.callSeq,
+      baaExecuted,
+      source,
+      attestation,
+      poolDid: body.poolDid,
+      destinationRef: body.destinationRef,
+      brandedReason,
+      deliverDisclosure: body.deliverDisclosure === true,
+      disclosureText,
+    },
+  }
+}
+
+effect function executeExternalVoicePlan(
+  plan: VoiceExternalPlan,
+  env: EnclaveEnv,
+  deps: EnclaveDependencies,
+) {
+  const providerLayer = deps.voiceProvider ?? makeBaaOutboundVoiceProvider(env)
+  provide providerLayer {
+    const provider = try OutboundVoiceProvider
+    if (plan.kind === "dial") {
+      const dial = try provider.dialFromSharedPool({
+        poolDid: plan.poolDid,
+        attestation: "StirShakenA",
+        destinationRef: plan.destinationRef,
+        brandedReason: plan.brandedReason,
+      })
+      if (!plan.deliverDisclosure) {
+        const receipts: VoiceExternalReceipts = { dial }
+        return receipts
+      }
+      const disclosure = provider.playDisclosure(dial.callRef, plan.disclosureText) catch effect (err) => {
+        provider.hangup(dial.callRef) catch effect (hangupErr) => {
+          try logError(JSON.stringify({ event: "voice_cleanup_hangup_failed", callRef: dial.callRef, reason: hangupErr.reason }))
+        }
+        throw err
+      }
+      const receipts: VoiceExternalReceipts = { dial, disclosure }
+      return receipts
+    }
+    if (plan.kind === "disclose") {
+      const disclosure = try provider.playDisclosure(plan.callRef, plan.disclosureText)
+      const receipts: VoiceExternalReceipts = { disclosure }
+      return receipts
+    }
+    if (plan.kind === "voicemail") {
+      const voicemail = try provider.leaveVoicemail(plan.callRef, plan.voicemailMessage)
+      const receipts: VoiceExternalReceipts = { voicemail }
+      return receipts
+    }
+    if (plan.kind === "enterHoldMonitor") {
+      const holdMonitor = try provider.setHoldMonitor(plan.callRef, true)
+      const receipts: VoiceExternalReceipts = { holdMonitor }
+      return receipts
+    }
+    if (plan.kind === "resumeFromHold") {
+      const holdMonitor = try provider.setHoldMonitor(plan.callRef, false)
+      const receipts: VoiceExternalReceipts = { holdMonitor }
+      return receipts
+    }
+    if (plan.kind === "bridgeWarmConference") {
+      const conferenceBridge = try provider.bridgeConference(plan.callRef, plan.participantRef)
+      const receipts: VoiceExternalReceipts = { conferenceBridge }
+      return receipts
+    }
+    if (plan.callRef === undefined) {
+      const emptyReceipts: VoiceExternalReceipts = {}
+      return emptyReceipts
+    }
+    const hangup = try provider.hangup(plan.callRef)
+    const receipts: VoiceExternalReceipts = { hangup }
+    return receipts
+  }
+}
+
+effect function hangupOrphanedDialCall(callRef: string, env: EnclaveEnv, deps: EnclaveDependencies) {
+  const providerLayer = deps.voiceProvider ?? makeBaaOutboundVoiceProvider(env)
+  provide providerLayer {
+    const provider = try OutboundVoiceProvider
+    provider.hangup(callRef) catch effect (hangupErr) => {
+      try Effect.logWarning(
+        JSON.stringify({
+          event: "voice_orphaned_dial_hangup_failed",
+          callRef,
+          reason: hangupErr.reason,
+        }),
+      )
+    }
+  }
+}
+
+effect function commitVoiceActionInTx(
+  body: typeof ConciergeVoiceBodySchema.Type,
+  plan: VoiceExternalPlan,
+  receipts: VoiceExternalReceipts,
+  db: EnclaveDbQueryable,
+  householdId: string,
+  env: EnclaveEnv,
+) {
+  const persisted = try loadConciergeVoiceState(db, householdId)
+  const expectedCallRef =
+    plan.kind === "disclose" ||
+    plan.kind === "voicemail" ||
+    plan.kind === "enterHoldMonitor" ||
+    plan.kind === "resumeFromHold" ||
+    plan.kind === "bridgeWarmConference"
+      ? plan.callRef
+      : plan.expectedCallRef
+  if (
+    persisted.state.phase !== plan.expectedPhase ||
+    persisted.callRef !== expectedCallRef ||
+    persisted.callSeq !== plan.expectedCallSeq
+  ) {
+    return try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.state_conflict", "AuditEnclaveService", 409, {
+      error: "outbound_voice_state_conflict",
+    })
+  }
+  const phiLoaded =
+    body.action === "dial" || body.action === "bridgeWarmConference"
+      ? try loadPhiEnclaveState(db, householdId, env)
+      : undefined
+  const enclaveState = phiLoaded?.state ?? phiEnclaveInitial
+  const startCall = voiceStartCall(body, persisted.state)
+  const auditSink = createAuditPersistenceSink()
+  const voiceDeps = Layer.mergeAll(
+    makeCompletedReceiptVoiceProvider(receipts),
+    phiEnclaveLive(enclaveState),
+    persistedAuditLogLayer(db, householdId, auditSink),
+  )
+  provide Layer.provideMerge(outboundVoicePoolLive(startCall), voiceDeps) {
+    const voice = try OutboundVoicePoolService
+    return effect {
+      if (body.action === "end" && plan.kind === "end") {
+        const ended = try voice.endCall(householdId, plan.endActor)
+        try persistConciergeVoiceState(db, householdId, ended.state, undefined, persisted.callSeq)
+        return voiceActionJson(auditSink, householdId, "end", ended.state, receipts.hangup ?? null)
+      }
+      if (body.action === "voicemail" && plan.kind === "voicemail") {
+        const left = try voice.leaveZeroPhiVoicemail({
+          householdId,
+          callbackDisplay: body.callbackDisplay,
+          by: conciergeAi,
+        })
+        try persistConciergeVoiceState(db, householdId, left.state, persisted.callRef, persisted.callSeq)
+        return voiceActionJson(auditSink, householdId, "voicemail", left.state, receipts.voicemail ?? null)
+      }
+      if (body.action === "disclose" && plan.kind === "disclose") {
+        const disclosed = try voice.deliverOpeningDisclosure({
+          householdId,
+          disclosureText: plan.disclosureText,
+          by: conciergeAi,
+        })
+        try persistConciergeVoiceState(db, householdId, disclosed.state, persisted.callRef, persisted.callSeq)
+        return voiceActionJson(auditSink, householdId, "disclose", disclosed.state, receipts.disclosure ?? null)
+      }
+      if (body.action === "enterHoldMonitor" && plan.kind === "enterHoldMonitor") {
+        const held = try voice.enterHoldMonitor(householdId, conciergeAi)
+        try persistConciergeVoiceState(db, householdId, held.state, persisted.callRef, persisted.callSeq)
+        return voiceActionJson(auditSink, householdId, "enterHoldMonitor", held.state, receipts.holdMonitor ?? null)
+      }
+      if (body.action === "resumeFromHold" && plan.kind === "resumeFromHold") {
+        const resumed = try voice.resumeFromHold(householdId, conciergeAi)
+        try persistConciergeVoiceState(db, householdId, resumed.state, persisted.callRef, persisted.callSeq)
+        return voiceActionJson(auditSink, householdId, "resumeFromHold", resumed.state, receipts.holdMonitor ?? null)
+      }
+      if (body.action === "bridgeWarmConference" && plan.kind === "bridgeWarmConference" && phiLoaded !== undefined) {
+        const kmsHousehold = phiLoaded.kmsBoundToHousehold ? enclaveState.ownerHousehold : enclaveState.ownerHousehold + 1
+        const bridged = try voice.bridgeWarmConference({
+          householdId,
+          enclaveHouseholdId: enclaveState.ownerHousehold,
+          kmsHouseholdId: kmsHousehold,
+          baaExecuted: plan.baaExecuted,
+          participantRef: plan.participantRef,
+          by: plan.bridgeActor,
+        })
+        try persistConciergeVoiceState(db, householdId, bridged.state, persisted.callRef, persisted.callSeq)
+        return voiceActionJson(auditSink, householdId, "bridgeWarmConference", bridged.state, receipts.conferenceBridge ?? null)
+      }
+      if (body.action === "dial" && plan.kind === "dial" && phiLoaded !== undefined) {
+        const kmsHousehold = phiLoaded.kmsBoundToHousehold ? enclaveState.ownerHousehold : enclaveState.ownerHousehold + 1
+        const dialed = try runDialTransitions(
+          body,
+          householdId,
+          enclaveState.ownerHousehold,
+          kmsHousehold,
+          plan.baaExecuted,
+          plan.source,
+          plan.attestation,
+        )
+        try persistConciergeVoiceState(db, householdId, dialed.state, dialed.receipt.callRef, undefined)
+        return voiceActionJson(auditSink, householdId, "dial", dialed.state, dialed.receipt)
+      }
+      return try auditedDeny(db, householdId, "VoiceCall", "concierge.voice.state_conflict", "AuditEnclaveService", 409, {
+        error: "outbound_voice_state_conflict",
+      })
+    } catch effect (err) => {
+      return try mapVoiceActionError(db, householdId, err, auditSink)
+    }
+  }
+}
+
+export effect function handleConciergeVoiceGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      return try auditedDeny(tx, caller.householdId, "VoiceCall", "concierge.voice.read.role_denied", "AuditEnclaveService", 403, {
+        error: "outbound_voice_rejected",
+      })
+    }
+    const history = try loadConciergeVoiceHistory(tx, caller.householdId)
+    const latest = history[0]
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      currentCall: latest === undefined ? publicVoiceSnapshot(outboundVoiceInitial) : publicVoiceSnapshot(latest.state),
+      callSeq: latest?.callSeq ?? null,
+      callRef: latest?.callRef ?? null,
+      history: history.map((entry) => ({
+        callSeq: entry.callSeq ?? null,
+        callRef: entry.callRef ?? null,
+        state: publicVoiceSnapshot(entry.state),
+      })),
+    })
+  })
+}
+
+export effect function handleConciergeVoicePost(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const body = try decodeBodyWith(request, decodeConciergeVoiceBody)
+  const trustedSystem = hasTrustedSystemActor(request, env)
+  const isDirectTxAction =
+    body.action === "consent" || body.action === "advanceHoldTick" || body.action === "escalateCallToHuman"
+  const prepared = try withHouseholdTransaction(
+    db,
+    account,
+    (caller, tx) => prepareVoiceActionInTx(body, env, tx, caller.householdId, caller.actorRole, trustedSystem),
+    isDirectTxAction ? {} : { lock: "shared" },
+  )
+  if (prepared.kind === "responded") {
+    return prepared.response
+  }
+  const externalOutcome = (effect {
+    const receipts = try executeExternalVoicePlan(prepared.plan, env, deps)
+    return { ok: true as const, receipts }
+  }) catch (err) => ({ ok: false as const, error: err })
+  if (!externalOutcome.ok) {
+    return try withHouseholdTransaction(db, account, (caller, tx) =>
+      auditedDeny(tx, caller.householdId, "VoiceCall", "concierge.voice.provider_boundary_blocked", "AuditEnclaveService", 503, {
+        error: "outbound_voice_provider_error",
+        reason: externalOutcome.error.reason,
+      }),
+    )
+  }
+  const dialedCallRef = prepared.plan.kind === "dial" ? externalOutcome.receipts.dial?.callRef : undefined
+  const committed = (withHouseholdTransaction(db, account, (caller, tx) =>
+    commitVoiceActionInTx(body, prepared.plan, externalOutcome.receipts, tx, caller.householdId, env),
+  )) catch effect (err) => {
+    if (dialedCallRef !== undefined) {
+      try hangupOrphanedDialCall(dialedCallRef, env, deps)
+    }
+    throw err
+  }
+  if (dialedCallRef !== undefined && committed.status >= 400) {
+    try hangupOrphanedDialCall(dialedCallRef, env, deps)
+  }
+  return committed
+}
+
+export effect function handleCarrierVoiceWebhook(
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  householdId: string,
+) {
+  const configuredSecret = Option.getOrUndefined(
+    Schema.decodeUnknownOption(EnclaveSchemas.SecretCarrierWebhookSecret)(env.CARRIER_WEBHOOK_SECRET?.trim() ?? ""),
+  )
+  const presentedSecret = Option.getOrUndefined(
+    Schema.decodeUnknownOption(EnclaveSchemas.SecretCarrierWebhookSecret)(request.headers.get("x-grace-carrier-secret")?.trim() ?? ""),
+  )
+  const carrier = carrierSender(configuredSecret, presentedSecret)
+  if (carrier === undefined) {
+    return enclaveJson(401, { error: "carrier_authentication_required" })
+  }
+  const body = try decodeBodyWith(request, decodeConciergeVoiceBody)
+  if (body.action !== "inbound") {
+    return enclaveJson(403, { error: "carrier_action_forbidden" })
+  }
+  return try withCarrierHouseholdTransaction(db, householdId, (tx) => effect {
+    const persisted = try loadConciergeVoiceState(tx, householdId)
+    const auditSink = createAuditPersistenceSink()
+    const voiceDeps = Layer.mergeAll(
+      makeCompletedReceiptVoiceProvider(),
+      phiEnclaveLive(phiEnclaveInitial),
+      persistedAuditLogLayer(tx, householdId, auditSink),
+    )
+    provide Layer.provideMerge(outboundVoicePoolLive(persisted.state), voiceDeps) {
+      const voice = try OutboundVoicePoolService
+      return effect {
+        const next = try voice.handlePoolInboundCall(householdId, body.inboundKind, carrier)
+        try persistConciergeVoiceState(tx, householdId, next, persisted.callRef, persisted.callSeq)
+        return voiceActionJson(auditSink, householdId, "inbound", next)
+      } catch effect (err) => {
+        return try mapVoiceActionError(tx, householdId, err, auditSink)
+      }
+    }
+  })
+}

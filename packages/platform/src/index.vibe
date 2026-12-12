@@ -1,0 +1,25 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+import { deviceHardeningLive } from "./deviceHardening.vibe"
+import { nonSamdGuardrailLive } from "./nonSamdGuardrail.vibe"
+import { phiEnclaveLive } from "./phiEnclave.vibe"
+import { wellnessRhythmLive } from "./wellnessRhythm.vibe"
+import { zoneTwoScrubberLive } from "./zoneTwoScrubber.vibe"
+
+export type { Sender as PlatformSender } from "../gen/_machine.ts"
+export { sentBy as platformSentBy } from "./actors.auth.vibe"
+export * from "./zoneTwoSchemas.ts"
+export * from "./nonSamdClassifier.ts"
+export * from "./phiEnclave.vibe"
+export * from "./zoneTwoScrubber.vibe"
+export * from "./nonSamdGuardrail.vibe"
+export * from "./deviceHardening.vibe"
+export * from "./wellnessRhythm.vibe"
+
+export const platformLive = () =>
+  Layer.mergeAll(
+    phiEnclaveLive(),
+    zoneTwoScrubberLive(),
+    nonSamdGuardrailLive(),
+    deviceHardeningLive(),
+    wellnessRhythmLive(),
+  )

@@ -21,7 +21,10 @@ const graceCloudProxyTarget = process.env.GRACE_CLOUD_API_ORIGIN || "http://loca
 
 export default defineConfig({
   plugins: [vibelang(), react(), tailwindcss(), ...vibestackVite()],
-  resolve: { conditions: ["eliza-source", ...defaultClientConditions] },
+  resolve: {
+    dedupe: ["effect", "vibelang-runtime", "react", "react-dom"],
+    conditions: ["eliza-source", ...defaultClientConditions],
+  },
   build: {
     rollupOptions: {
       output: { manualChunks },
@@ -33,6 +36,7 @@ export default defineConfig({
     proxy: { "/api": { target: graceCloudProxyTarget, changeOrigin: true, ws: true } },
   },
   preview: {
+    proxy: {},
     strictPort: false,
   },
 });

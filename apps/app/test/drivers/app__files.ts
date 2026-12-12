@@ -6,7 +6,7 @@ export const options: Options = {
   ...tabletWalks,
   receipts: {
     saveFiles: ["save-files"],
-    deletePhoto: ["delete-photo"],
+    deleteFile: ["delete-photo"],
     sharePhoto: ["share-photo"],
     findFiles: ["findFile"],
   },

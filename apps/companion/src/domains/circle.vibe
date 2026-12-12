@@ -1,0 +1,241 @@
+// spec/companion/todayDigest.md, "A primary caregiver changes the care plan only outside Independent"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+import {
+  canChangeCarePlanMode,
+  canCircleClosed,
+  canRecordOutcome,
+  canRenameSeniorProfile,
+  canUpdateTabletHealth,
+  type CarePlanMode,
+  type Machine as TodayDigestMachine,
+} from "../../gen/companion__todayDigest.effect.vibe"
+import {
+  canChangeCarePlanMode as canCircleChangeCarePlanMode,
+  canChooseCallsHer,
+  canCloseHelpAlert,
+  canCloseHomeHazard,
+  canInviteMember,
+  canOfferSeniorPhoto,
+  canRequestManagedPlan,
+  canRevokeMember,
+  canSetPhoto,
+  canSetScreenControl,
+  canSetScreenView,
+  type ActorRole,
+  type Machine as CareCircleMachine,
+} from "../../gen/shared__careCircle.effect.vibe"
+import { cloudRelayAckSender, tabletHostAckSender } from "../actors.auth.vibe"
+import {
+  ALL_CAREGIVER_ROLES,
+  ALL_HOUSEHOLD_AREAS,
+  PRIMARY_ROLES,
+  REMINDER_ROLES,
+  resolveMemberId,
+  type CaregiverRole,
+} from "../companionTypes.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import { recordTodayDigestReceipt } from "../receipts.vibe"
+import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
+
+interface InviteCircleMemberInput {
+  readonly memberId: string
+  readonly name: string
+  readonly role: ActorRole
+}
+
+export function makeCircleActions(
+  sessionSvc: CompanionSession.Shape,
+  today: TodayDigestMachine.Shape,
+  circle: CareCircleMachine.Shape,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    effect hydrateHousehold() {
+      const circleExit = try exit(enclave.fetchCircle())
+      let session = try sessionSvc.get()
+      if (Exit.isSuccess(circleExit)) {
+        const snap = circleExit.value
+        if (session.kind !== "Connected" && snap.householdId.trim() !== "") {
+          const caregiverMember = snap.members.find(
+            (m) =>
+              m.role === "PrimaryCaregiver" ||
+              m.role === "CaregiverEditor" ||
+              m.role === "FamilyMember" ||
+              m.role === "CareHelper",
+          )
+          const restoredRole: CaregiverRole =
+            caregiverMember?.role === "CaregiverEditor" ||
+            caregiverMember?.role === "FamilyMember" ||
+            caregiverMember?.role === "CareHelper"
+              ? caregiverMember.role
+              : "PrimaryCaregiver"
+          session = { kind: "Connected", role: restoredRole, areas: ALL_HOUSEHOLD_AREAS }
+          try sessionSvc.set(session)
+        }
+        if (session.kind === "Connected") {
+          const nextMode = snap.carePlan === "Independent" || snap.carePlan === "Collaborative" || snap.carePlan === "ManagedMemorySupport"
+            ? snap.carePlan
+            : undefined
+          if (nextMode !== undefined) {
+            const by = try exit(actorFor(sessionSvc, "circle", PRIMARY_ROLES))
+            if (Exit.isSuccess(by) && canChangeCarePlanMode(try today.get(), nextMode, by.value)) {
+              try exit(today.send({ type: "changeCarePlanMode", nextMode }, by.value))
+            }
+          }
+        }
+      }
+      if (session.kind !== "Connected") return
+      const digestExit = try exit(enclave.fetchDigest())
+      if (Exit.isSuccess(digestExit)) {
+        const snap = digestExit.value
+        const by = try exit(actorFor(sessionSvc, "today", PRIMARY_ROLES))
+        if (Exit.isSuccess(by) && snap.seniorName.trim() !== "" && canRenameSeniorProfile(try today.get(), snap.seniorName, by.value)) {
+          try exit(today.send({ type: "renameSeniorProfile", nextName: snap.seniorName }, by.value))
+        }
+        const host = tabletHostAckSender({ verifiedByEnclave: true })
+        if (host !== undefined && snap.online) {
+          const current = try today.get()
+          const nextSeen = Math.max(current.health.lastSeenMin, 1)
+          if (canUpdateTabletHealth(current, snap.batteryPct, nextSeen, current.health.lastGraceTalkMin, current.health.onCall, current.health.stuckTask, host)) {
+            try exit(
+              today.send(
+                {
+                  type: "updateTabletHealth",
+                  batteryPct: snap.batteryPct,
+                  lastSeenMin: nextSeen,
+                  graceTalkMin: current.health.lastGraceTalkMin,
+                  onCall: current.health.onCall,
+                  stuckTask: current.health.stuckTask,
+                },
+                host,
+              ),
+            )
+          }
+        }
+      }
+    },
+    effect changeCarePlan(nextMode: CarePlanMode) {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed((try today.get()).careMode !== nextMode, "That plan is already on.")
+      try ensureAllowed(
+        canChangeCarePlanMode(try today.get(), nextMode, by),
+        "Only she can change this plan while it is Independent.",
+      )
+      try enclave.changeCarePlan(nextMode)
+      const proven = try today.send({ type: "changeCarePlanMode", nextMode }, by)
+      try recordTodayDigestReceipt("change-care-plan", proven)
+      if (canCircleChangeCarePlanMode(try circle.get(), nextMode, by)) {
+        try circle.send({ type: "changeCarePlanMode", targetPlan: nextMode }, by)
+      }
+    },
+    effect requestManagedPlan() {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed(
+        canRequestManagedPlan(try circle.get(), by),
+        "Managed care can be requested only while the plan is Together.",
+      )
+      try enclave.syncCircleAction({ action: "requestManagedPlan" })
+      try circle.send({ type: "requestManagedPlan" }, by)
+    },
+    effect inviteCircleMember(input: InviteCircleMemberInput) {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      const memberId = input.memberId.trim()
+      const name = input.name.trim()
+      try ensureAllowed(
+        canInviteMember(try circle.get(), memberId, name, input.role, by),
+        "Enter a unique name and role to invite.",
+      )
+      try enclave.syncCircleAction({ action: "invite", memberId, name, role: input.role })
+      try circle.send({ type: "inviteMember", memberId, name, role: input.role }, by)
+    },
+    effect revokeCircleMember(memberId: string) {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed(
+        canRevokeMember(try circle.get(), memberId, by),
+        "That member can't be removed.",
+      )
+      try enclave.syncCircleAction({ action: "revoke", memberId })
+      try circle.send({ type: "revokeMember", memberId }, by)
+    },
+    effect setMemberScreenView(memberId: string, allowed: boolean) {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed(
+        canSetScreenView(try circle.get(), memberId, allowed, by),
+        "Only she can change who sees her screen unless the plan is Managed.",
+      )
+      try enclave.syncCircleAction({ action: "setScreenView", memberId, allowed })
+      try circle.send({ type: "setScreenView", memberId, allowed }, by)
+    },
+    effect setMemberScreenControl(memberId: string, allowed: boolean) {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed(
+        canSetScreenControl(try circle.get(), memberId, allowed, by),
+        "Only she can change who controls her screen unless the plan is Managed, and only while video calling is on.",
+      )
+      try enclave.syncCircleAction({ action: "setScreenControl", memberId, allowed })
+      try circle.send({ type: "setScreenControl", memberId, allowed }, by)
+    },
+    effect chooseCallsHer(word: string) {
+      const by = try actorFor(sessionSvc, "circle", ALL_CAREGIVER_ROLES)
+      const currentCircle = try circle.get()
+      const memberId = resolveMemberId(try sessionSvc.get(), currentCircle)
+      const trimmed = word.trim()
+      try ensureAllowed(
+        canChooseCallsHer(currentCircle, memberId, trimmed, by),
+        "Choose a name that isn't blank or already in use.",
+      )
+      try enclave.syncCircleAction({ action: "chooseCallsHer", memberId, word: trimmed })
+      try circle.send({ type: "chooseCallsHer", memberId, word: trimmed }, by)
+    },
+    effect setMyCallingPhoto(hash: string) {
+      const by = try actorFor(sessionSvc, "circle", ALL_CAREGIVER_ROLES)
+      const currentCircle = try circle.get()
+      const memberId = resolveMemberId(try sessionSvc.get(), currentCircle)
+      const trimmed = hash.trim()
+      try ensureAllowed(canSetPhoto(currentCircle, memberId, trimmed, by), "Choose a new photo first.")
+      try enclave.syncCircleAction({ action: "setPhoto", memberId, hash: trimmed })
+      try circle.send({ type: "setPhoto", memberId, hash: trimmed }, by)
+    },
+    effect offerSeniorPhoto(hash: string) {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      const trimmed = hash.trim()
+      try ensureAllowed(
+        canOfferSeniorPhoto(try circle.get(), trimmed, by),
+        "Choose a new photo to offer her.",
+      )
+      try enclave.syncCircleAction({ action: "offerSeniorPhoto", hash: trimmed })
+      try circle.send({ type: "offerSeniorPhoto", hash: trimmed }, by)
+    },
+    effect closeHomeHazard() {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed(canCloseHomeHazard(try circle.get(), by), "No open home problem to close.")
+      try enclave.syncCircleAction({ action: "closeHomeHazard" })
+      try circle.send({ type: "closeHomeHazard" }, by)
+      const relay = cloudRelayAckSender({ verifiedByEnclave: true })
+      if (relay !== undefined && canCircleClosed(try today.get(), "HomeProblem", relay)) {
+        try today.send({ type: "circleClosed", concern: "HomeProblem" }, relay)
+      }
+    },
+    effect closeHelpAlert() {
+      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed(canCloseHelpAlert(try circle.get(), by), "No open help request to close.")
+      try enclave.syncCircleAction({ action: "closeHelpAlert" })
+      try circle.send({ type: "closeHelpAlert" }, by)
+      const relay = cloudRelayAckSender({ verifiedByEnclave: true })
+      if (relay !== undefined && canCircleClosed(try today.get(), "HelpAsked", relay)) {
+        try today.send({ type: "circleClosed", concern: "HelpAsked" }, relay)
+      }
+    },
+    effect markReminderDone(seq: number) {
+      try actorFor(sessionSvc, "today", REMINDER_ROLES)
+      const host = tabletHostAckSender({ verifiedByEnclave: true })
+      try ensureAllowed(
+        host !== undefined && canRecordOutcome(try today.get(), seq, "Done", true, host),
+        "That reminder can't be marked done right now.",
+      )
+      try enclave.syncCalendar({ action: "markReminderDone", data: { seq, caregiverMarked: true } })
+      if (host !== undefined) {
+        try today.send({ type: "recordOutcome", seq, went: "Done", caregiverMarked: true }, host)
+      }
+    },
+  }
+}

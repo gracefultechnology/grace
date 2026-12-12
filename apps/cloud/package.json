@@ -4,8 +4,10 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "build": "(node -e \"process.exit(process.env.TURBO_HASH ? 0 : 1)\" || pnpm -w all //#gen) && pnpm --dir ../../vendor/eliza --filter @repo/design-system run build && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud-worker run build && vibelang -p tsconfig.json && pnpm run bundle:worker",
+    "build": "(node -e \"process.exit(process.env.TURBO_HASH ? 0 : 1)\" || pnpm -w all //#gen) && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud --filter @repo/design-system run build && pnpm --dir ../../vendor/eliza --filter @elizaos/cloud-worker run build && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && vibelang -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.mkdirSync('dist/src/migrations',{recursive:true});for(const f of fs.readdirSync('src/migrations').filter(n=>n.endsWith('.sql')))fs.copyFileSync('src/migrations/'+f,'dist/src/migrations/'+f)\" && pnpm run bundle:worker",
+    "bundle:enclave": "esbuild dist/src/server.js dist/src/enclaveMigrate.js --bundle --format=esm --platform=node --external:pg-native --banner:js=\"import { createRequire as __graceCreateRequire } from 'node:module'; const require = __graceCreateRequire(import.meta.url);\" --outdir=dist/enclave && node -e \"require('node:fs').cpSync('dist/src/migrations','dist/enclave/migrations',{recursive:true})\"",
     "bundle:worker": "esbuild deploy/hosted.mjs --bundle --format=esm --platform=node --conditions=workerd,worker --external:cloudflare:* --external:pg-native --banner:js=\"import { createRequire as __graceCreateRequire } from 'node:module'; const require = __graceCreateRequire('/worker.mjs');\" --outfile=dist/bundle/worker.mjs",
+    "start": "node dist/src/server.js",
     "typecheck": "vibelang --noEmit -p . && tsc --noEmit -p deploy/tsconfig.json",
     "test": "vitest run",
     "test:deploy": "ALCHEMY_FAST_DISTILLED=1 vitest run --config deploy/vitest.config.ts",
@@ -14,11 +16,14 @@
     "bundle": "pnpm build && bundle() { VITE_GRACE_CLOUD_API_ORIGIN=\"$2\" VITE_GRACE_CLOUD_WEB_ORIGIN=\"$3\" pnpm --filter @repo/app build --outDir \"../cloud/.wrangler/assets/$1\" --emptyOutDir && cp -R ../../vendor/eliza/packages/cloud-worker/dist/pages/. \".wrangler/assets/$1/\"; } && bundle staging https://api-staging.graceforseniors.com https://app-staging.graceforseniors.com && bundle production https://api.graceforseniors.com https://app.graceforseniors.com",
     "deploy": "pnpm bundle && pnpm --filter @repo/app test:browser test/browser.browser.test.tsx -t 'Browse and return to the page I left' && ALCHEMY_FAST_DISTILLED=1 alchemy --fast-distilled deploy --config alchemy.run.ts --stage production --adopt --yes --no-input",
     "deploy:plan": "pnpm build && ALCHEMY_FAST_DISTILLED=1 alchemy --fast-distilled plan --config alchemy.run.ts --adopt",
-    "deploy:alchemy": "pnpm bundle && ALCHEMY_FAST_DISTILLED=1 alchemy --fast-distilled deploy --config alchemy.run.ts --adopt --yes --no-input",
+    "deploy:alchemy": "pnpm bundle && pnpm --filter @repo/app test:browser test/browser.browser.test.tsx -t 'Browse and return to the page I left' && ALCHEMY_FAST_DISTILLED=1 alchemy --fast-distilled deploy --config alchemy.run.ts --adopt --yes --no-input",
     "migrate": "pnpm build && node --env-file-if-exists=.dev.vars dist/src/migrate.js"
   },
   "dependencies": {
     "@elizaos/cloud-worker": "link:../../vendor/eliza/packages/cloud-worker",
+    "@repo/concierge": "workspace:*",
+    "@repo/platform": "workspace:*",
+    "@repo/shared": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13",
     "@effect/platform-node": "4.1.1"
@@ -31,7 +36,7 @@
     "esbuild": "catalog:",
     "wrangler": "4.164.0",
     "vibelang": "0.0.13",
-    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.4/vibestack-0.4.4.tgz",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.5/vibestack-0.4.5.tgz",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

@@ -1,0 +1,411 @@
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
+import {
+  DeviceHardeningRejected,
+  DeviceHardeningService,
+  NonSamdGuardrailService,
+  NonSamdRejected,
+  WellnessRhythmRejected,
+  WellnessRhythmService,
+  deviceHardeningLive,
+  nonSamdGuardrailLive,
+  wellnessRhythmLive,
+} from "@repo/platform"
+import {
+  deviceEnclaveAttesterSender,
+  deviceOwnerAgentSender,
+  devicePrimaryAdminSender,
+  deviceTheftSupportSender,
+  nonSamdB2bAdminSender,
+  nonSamdGraceRuntimeSender,
+  wellnessPrimaryAdminSender,
+  wellnessSchedulerSender,
+  wellnessSeniorSender,
+  wellnessUpdaterSender,
+} from "./callers.auth.vibe"
+import {
+  InvalidRequestBody,
+  auditedDeny,
+  decodeBodyWith,
+  enclaveJson,
+  forbiddenActorDeny,
+  hasTrustedSystemActor,
+  resolveAuditActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import {
+  type EnclaveDbClient,
+  type EnclaveEnv,
+  type ReminderItem,
+  decodeComplianceB2bBody,
+  decodeDeviceHardeningBody,
+  decodeRemindersBody,
+  decodeWellnessBody,
+} from "./enclaveSchemas.ts"
+import {
+  appendPersistedAudit,
+  loadDeviceHardeningState,
+  loadHouseholdB2bEnrolled,
+  loadRemindersState,
+  loadWellnessState,
+  persistDeviceHardeningState,
+  persistRemindersState,
+  persistWellnessState,
+  setHouseholdB2bEnrolled,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+export effect function handleRemindersGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const loaded = try loadRemindersState(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      revision: loaded.revision,
+      reminders: loaded.reminders,
+    })
+  })
+}
+
+export effect function handleRemindersPost(request: Request, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeRemindersBody)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const mayManageReminder =
+      caller.actorRole === "SeniorOwner" ||
+      caller.actorRole === "PrimaryCaregiver" ||
+      caller.actorRole === "CaregiverEditor" ||
+      caller.actorRole === "CareHelper"
+    if (!mayManageReminder) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", `reminders.${body.action}.role_denied`, body.action, "CareHelper")
+    }
+    const current = try loadRemindersState(tx, caller.householdId)
+    let nextReminders: readonly ReminderItem[]
+    if (body.action === "replaceAll") {
+      nextReminders = body.reminders
+    } else if (body.action === "upsert") {
+      const filtered = current.reminders.filter((item) => item.id !== body.reminder.id)
+      nextReminders = [...filtered, body.reminder]
+    } else if (body.action === "complete") {
+      nextReminders = current.reminders.map((item) =>
+        item.id === body.id ? { ...item, done: true, outcome: "Done" as const } : item,
+      )
+    } else if (body.action === "skip") {
+      nextReminders = current.reminders.map((item) =>
+        item.id === body.id ? { ...item, done: false, outcome: "Skipped" as const } : item,
+      )
+    } else if (body.action === "snooze") {
+      nextReminders = current.reminders.map((item) =>
+        item.id === body.id ? { ...item, snoozedUntilIso: body.snoozedUntilIso, snoozes: (item.snoozes ?? 0) + 1 } : item,
+      )
+    } else {
+      nextReminders = current.reminders.filter((item) => item.id !== body.id)
+    }
+    const saved = try persistRemindersState(tx, caller.householdId, nextReminders, body.expectedRevision)
+    if (saved.conflict) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `reminders.${body.action}.conflict`, "AuditEnclaveService", 409, {
+        error: "reminders_conflict",
+        expectedRevision: body.expectedRevision,
+        currentRevision: saved.currentRevision,
+      })
+    }
+    const audit = try appendPersistedAudit(tx, caller.householdId, {
+      category: "Phi",
+      resultKind: "AllowAudit",
+      actionCode: `reminders.${body.action}`,
+      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+    })
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      action: body.action,
+      revision: saved.revision,
+      reminders: saved.reminders,
+      auditSeq: audit.record.seq,
+    })
+  })
+}
+
+export effect function handleWellnessGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const loaded = try loadWellnessState(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      revision: loaded.revision,
+      state: loaded.state,
+    })
+  })
+}
+
+export effect function handleWellnessPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeWellnessBody)
+  const trustedSystem = hasTrustedSystemActor(request, env)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const isSchedulerAction = body.action === "offerCheckIn" || body.action === "resetDailyCheckIns"
+    if (isSchedulerAction && !trustedSystem) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", `wellness.${body.action}.role_denied`, body.action, "ProactiveScheduler")
+    }
+    const isPrimaryOnlyAction = body.action === "setCarePlanTier" || body.action === "applyApprovedTileChange"
+    if (isPrimaryOnlyAction && caller.actorRole !== "PrimaryCaregiver" && !trustedSystem) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", `wellness.${body.action}.role_denied`, body.action, "PrimaryAdmin")
+    }
+    const isSeniorOnlyAction =
+      body.action === "setProactiveOptOut" ||
+      body.action === "snoozeCheckIn" ||
+      body.action === "completeCheckIn" ||
+      body.action === "openModule" ||
+      body.action === "closeModule"
+    if (isSeniorOnlyAction && caller.actorRole !== "SeniorOwner") {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", `wellness.${body.action}.role_denied`, body.action, "SeniorParticipant")
+    }
+    if (
+      (body.action === "setQuietHours" || body.action === "toggleModule") &&
+      caller.actorRole !== "SeniorOwner" &&
+      caller.actorRole !== "PrimaryCaregiver"
+    ) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", `wellness.${body.action}.role_denied`, body.action, "PrimaryAdmin")
+    }
+    if (
+      body.action === "attemptCallOverlay" &&
+      caller.actorRole !== "PrimaryCaregiver" &&
+      !trustedSystem
+    ) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", "wellness.attemptCallOverlay.role_denied", "attemptCallOverlay", "PrimaryAdmin")
+    }
+
+    const loaded = try loadWellnessState(tx, caller.householdId)
+    provide wellnessRhythmLive(loaded.state) {
+      const wellness = try WellnessRhythmService
+      return effect {
+        const actor =
+          isSchedulerAction
+            ? wellnessSchedulerSender
+            : body.action === "attemptCallOverlay" && trustedSystem
+              ? wellnessUpdaterSender
+              : caller.actorRole === "SeniorOwner"
+                ? wellnessSeniorSender
+                : wellnessPrimaryAdminSender
+        const step = match (body) {
+          when { action: "setQuietHours", let active }: try wellness.setQuietHours(active, actor);
+          when { action: "setProactiveOptOut", let optedOut }: try wellness.setProactiveOptOut(optedOut, wellnessSeniorSender);
+          when { action: "offerCheckIn" }: try wellness.offerCheckIn(wellnessSchedulerSender);
+          when { action: "snoozeCheckIn" }: try wellness.snoozeCheckIn(wellnessSeniorSender);
+          when { action: "completeCheckIn" }: try wellness.completeCheckIn(wellnessSeniorSender);
+          when { action: "resetDailyCheckIns" }: try wellness.resetDailyCheckIns(wellnessSchedulerSender);
+          when { action: "setCarePlanTier", let tier }: try wellness.setCarePlanTier(tier, wellnessPrimaryAdminSender);
+          when { action: "toggleModule", let modKind, let enable }: try wellness.toggleModule(modKind, enable, actor);
+          when { action: "openModule", let modKind }: try wellness.openModule(modKind, wellnessSeniorSender);
+          when { action: "closeModule" }: try wellness.closeModule(wellnessSeniorSender);
+          when { action: "applyApprovedTileChange", let nextCount }: try wellness.applyApprovedTileChange(nextCount, wellnessPrimaryAdminSender);
+          when { action: "attemptCallOverlay", let modKind }: try wellness.attemptCallOverlay(modKind, actor);
+        }
+        const revision = try persistWellnessState(tx, caller.householdId, step.state)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Phi",
+          resultKind: "AllowAudit",
+          actionCode: `wellness.${body.action}`,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          action: body.action,
+          revision,
+          state: step.state,
+          out: step.out,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof WellnessRhythmRejected) {
+          return try auditedDeny(tx, caller.householdId, "Phi", `wellness.${body.action}.rejected`, "AuditEnclaveService", 403, {
+            error: "wellness_rejected",
+            action: body.action,
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+export effect function handleDeviceHardeningGet(url: URL, db: EnclaveDbClient, account: string) {
+  const deviceId = url.searchParams.get("deviceId")?.trim() || "primary-tablet"
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      return try forbiddenActorDeny(tx, caller.householdId, "Auth", "device.hardening.read.role_denied", "read", "PrimaryAdmin")
+    }
+    const loaded = try loadDeviceHardeningState(tx, caller.householdId, deviceId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      deviceId: loaded.deviceId,
+      revision: loaded.revision,
+      state: loaded.state,
+    })
+  })
+}
+
+export effect function handleDeviceHardeningPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeDeviceHardeningBody)
+  const trustedSystem = hasTrustedSystemActor(request, env)
+  const deviceId = body.deviceId ?? "primary-tablet"
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const isAttesterAction = body.action === "issueAttestedLease" || body.action === "failAttestation"
+    if (isAttesterAction && !trustedSystem) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Auth", `device.hardening.${body.action}.role_denied`, body.action, "EnclaveAttester")
+    }
+    const isWipeAdminAction = body.action === "destroyHardwareKeystore" || body.action === "destroyKeystoreThenErase"
+    if (isWipeAdminAction && caller.actorRole !== "PrimaryCaregiver" && !trustedSystem) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Auth", `device.hardening.${body.action}.role_denied`, body.action, "PrimaryAdmin")
+    }
+    if (body.action === "remoteLockStolen" && caller.actorRole !== "PrimaryCaregiver" && !trustedSystem) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Auth", "device.hardening.remoteLockStolen.role_denied", "remoteLockStolen", "PrimaryAdmin")
+    }
+    const isDeviceAgentAction =
+      body.action === "enroll" ||
+      body.action === "unlockVault" ||
+      body.action === "startRemoteControl" ||
+      body.action === "advanceIdle" ||
+      body.action === "recordActivity" ||
+      body.action === "eraseLocalFiles"
+    if (isDeviceAgentAction && caller.actorRole !== "SeniorOwner" && caller.actorRole !== "PrimaryCaregiver" && !trustedSystem) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Auth", `device.hardening.${body.action}.role_denied`, body.action, "DeviceOwnerAgent")
+    }
+
+    const loaded = try loadDeviceHardeningState(tx, caller.householdId, deviceId)
+    provide deviceHardeningLive(loaded.state) {
+      const device = try DeviceHardeningService
+      return effect {
+        const step = match (body) {
+          when { action: "enroll", let platform }: try device.enroll(platform, deviceOwnerAgentSender);
+          when { action: "issueAttestedLease", let att, let avbOk }:
+            try device.issueAttestedLease({ att, avbOk, by: deviceEnclaveAttesterSender });
+          when { action: "failAttestation" }: try device.failAttestation(deviceEnclaveAttesterSender);
+          when { action: "unlockVault" }: try device.unlockVault(deviceOwnerAgentSender);
+          when { action: "startRemoteControl" }: try device.startRemoteControl(deviceOwnerAgentSender);
+          when { action: "advanceIdle", let deltaSec }: try device.advanceIdle(deltaSec, deviceOwnerAgentSender);
+          when { action: "recordActivity" }: try device.recordActivity(deviceOwnerAgentSender);
+          when { action: "remoteLockStolen", let offlineSpan }:
+            try device.remoteLockStolen(offlineSpan, trustedSystem ? deviceTheftSupportSender : devicePrimaryAdminSender);
+          when { action: "destroyHardwareKeystore" }: try device.destroyHardwareKeystore(devicePrimaryAdminSender);
+          when { action: "eraseLocalFiles" }: try device.eraseLocalFiles(deviceOwnerAgentSender);
+          when { action: "destroyKeystoreThenErase" }: try device.destroyKeystoreThenErase(devicePrimaryAdminSender);
+        }
+        const revision = try persistDeviceHardeningState(tx, caller.householdId, deviceId, step.state)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Auth",
+          resultKind: "AllowAudit",
+          actionCode: `device.hardening.${body.action}`,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return enclaveJson(200, {
+          householdId: caller.householdId,
+          deviceId,
+          action: body.action,
+          revision,
+          state: step.state,
+          out: step.out,
+          auditSeq: audit.record.seq,
+        })
+      } catch effect (err) => {
+        if (err instanceof DeviceHardeningRejected) {
+          return try auditedDeny(tx, caller.householdId, "Auth", `device.hardening.${body.action}.rejected`, "AuditEnclaveService", 403, {
+            error: "device_hardening_rejected",
+            action: body.action,
+          })
+        }
+        throw err
+      }
+    }
+  })
+}
+
+effect function executeB2bExportInTx(
+  tx: Parameters<typeof loadHouseholdB2bEnrolled>[0],
+  householdId: string,
+  actorRole: Parameters<typeof resolveAuditActor>[0],
+  questionnaireId: string,
+  requestedScored: boolean,
+) {
+  const b2bEnrolled = try loadHouseholdB2bEnrolled(tx, householdId)
+  provide nonSamdGuardrailLive() {
+    const guard = try NonSamdGuardrailService
+    return effect {
+      if (b2bEnrolled) {
+        try guard.switchChannel("B2bClinicianProgram", nonSamdB2bAdminSender)
+      }
+      const exported = try guard.exportB2bQuestionnaire({
+        questionnaireId,
+        requestedScored,
+        by: nonSamdGraceRuntimeSender,
+      })
+      const audit = try appendPersistedAudit(tx, householdId, {
+        category: "Phi",
+        resultKind: "AllowAudit",
+        actionCode: "compliance.b2b_questionnaire.exported",
+        by: resolveAuditActor(actorRole) ?? "AuditEnclaveService",
+      })
+      return enclaveJson(200, {
+        householdId,
+        questionnaireId: questionnaireId.trim(),
+        scored: false,
+        rawCaptureOnly: true,
+        channel: exported.state.channel,
+        state: exported.state,
+        out: exported.out,
+        auditSeq: audit.record.seq,
+      })
+    } catch effect (err) => {
+      if (err instanceof NonSamdRejected) {
+        return try auditedDeny(tx, householdId, "Phi", "compliance.b2b_questionnaire.rejected", "AuditEnclaveService", 403, {
+          error: "b2b_questionnaire_export_rejected",
+          b2bEnrolled,
+          requestedScored,
+        })
+      }
+      throw err
+    }
+  }
+}
+
+export effect function handleComplianceB2bQuestionnaireGet(url: URL, db: EnclaveDbClient, account: string) {
+  const questionnaireId = url.searchParams.get("questionnaireId")?.trim() ?? ""
+  if (questionnaireId.length === 0) {
+    throw new InvalidRequestBody({ detail: "missing_questionnaire_id" })
+  }
+  const scoredParam = url.searchParams.get("requestedScored")?.trim().toLowerCase() ?? "false"
+  if (scoredParam !== "true" && scoredParam !== "false") {
+    throw new InvalidRequestBody({ detail: "invalid_requested_scored" })
+  }
+  const requestedScored = scoredParam === "true"
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", "compliance.b2b_questionnaire.role_denied", "export", "PrimaryCaregiver")
+    }
+    return try executeB2bExportInTx(tx, caller.householdId, caller.actorRole, questionnaireId, requestedScored)
+  })
+}
+
+export effect function handleComplianceB2bQuestionnairePost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeComplianceB2bBody)
+  const trustedSystem = hasTrustedSystemActor(request, env)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (body.action === "setChannel") {
+      if (!trustedSystem) {
+        return try forbiddenActorDeny(tx, caller.householdId, "Auth", "compliance.b2b_questionnaire.setChannel.role_denied", "setChannel", "B2bProgramAdmin")
+      }
+      const enrolled = body.channel === "B2bClinicianProgram"
+      try setHouseholdB2bEnrolled(tx, caller.householdId, enrolled)
+      const audit = try appendPersistedAudit(tx, caller.householdId, {
+        category: "Auth",
+        resultKind: "AllowAudit",
+        actionCode: `compliance.b2b_channel.${body.channel}`,
+        by: "AuditEnclaveService",
+      })
+      return enclaveJson(200, {
+        householdId: caller.householdId,
+        channel: body.channel,
+        b2bEnrolled: enrolled,
+        auditSeq: audit.record.seq,
+      })
+    }
+    if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", "compliance.b2b_questionnaire.role_denied", "export", "PrimaryCaregiver")
+    }
+    return try executeB2bExportInTx(tx, caller.householdId, caller.actorRole, body.questionnaireId, body.requestedScored ?? false)
+  })
+}

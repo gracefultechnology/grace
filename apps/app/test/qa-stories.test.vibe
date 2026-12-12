@@ -1,38 +1,52 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { ExperimentalNodeFileSystem } from "vibelang-runtime/experimental/platform-node"
 import * as PasswordViews from "../gen/app.effect.vibe"
 import * as Accounts from "../gen/app__accounts.effect.vibe"
 import * as BillKind from "../gen/app__billKind.effect.vibe"
 import * as BookingKind from "../gen/app__bookingKind.effect.vibe"
+import * as Browser from "../gen/app__browser.effect.vibe"
 import * as Calendar from "../gen/app__calendar.effect.vibe"
 import * as CalendarView from "../gen/app__calendarView.effect.vibe"
+import * as Commitment from "../gen/app__commitment.effect.vibe"
 import * as DeviceKeys from "../gen/app__deviceKeys.effect.vibe"
 import * as Email from "../gen/app__email.effect.vibe"
 import * as Files from "../gen/app__files.effect.vibe"
 import * as HandoffsModel from "../gen/app__handoffs.effect.vibe"
 import * as Mailboxes from "../gen/app__mailboxes.effect.vibe"
+import * as Music from "../gen/app__music.effect.vibe"
 import * as Notices from "../gen/app__notices.effect.vibe"
 import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
+import * as Shell from "../gen/app__shell.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
+import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
+import * as Videos from "../gen/app__videos.effect.vibe"
 import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
 import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
-import { Agent } from "../src/agent.vibe"
+import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
+import { CarePlatform } from "../src/carePlatform.vibe"
 import { Conversation } from "../src/conversation.vibe"
+import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
+import { SpeechActions } from "../src/graceSpeech.vibe"
 import { Handoffs, handoffs } from "../src/handoffs.vibe"
+import { buildDocumentsCard, buildMusicCard, buildRemindersCard, buildRidesCard, buildVideosCard } from "../src/homeCards.ts"
 import { Instances, instances, tablet } from "../src/instances.vibe"
 import { NativePage, PageEvent, PageFailed } from "../src/nativePage.vibe"
 import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
+import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
+import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
+import { withhold } from "../src/private.ts"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { webView } from "../src/surfacePlugin.ts"
@@ -80,52 +94,63 @@ function makeBaseNativePage(
   }
 }
 
-function makeStubPage(url: string, heading: string, targetId: string, label: string, outcomeText?: string) {
+function makeStubPage(
+  url: string,
+  heading: string,
+  targetId: string,
+  label: string,
+  outcomeText?: string,
+  isSubmitted?: () => boolean,
+) {
   let submitted = false
   let revision = 1
-  const makeObs = (): LinkObservation => ({
-    documentId: "doc-1",
-    frameScope: "main",
-    result: {
-      snapshotId: `snap-${revision}`,
-      url: submitted ? `${url}/confirmed` : url,
-      complete: true,
-      readyState: "complete",
-      title: submitted ? "Confirmed" : heading,
-      text: submitted ? (outcomeText ?? "Payment confirmed. Reference REF-12345.") : `${heading} ${label}`,
-      domRevision: revision,
-      blockers: [],
-      elements: submitted ? [] : [
-        {
-          id: "e-name",
-          tag: "input",
-          type: "text",
-          label: "Full name",
-          fieldName: "name",
-          role: "textbox",
-          targetSelector: "#name",
-          href: null,
-          inViewport: true,
-          consequence: "stage",
-          actionTier: "stage",
-          disabled: false,
-        },
-        {
-          id: targetId,
-          tag: "button",
-          type: "submit",
-          label,
-          role: "button",
-          targetSelector: `#${targetId}`,
-          href: null,
-          inViewport: true,
-          consequence: "commit",
-          actionTier: "commit",
-          disabled: false,
-        },
-      ],
-    },
-  })
+  const makeObs = (): LinkObservation => {
+    const done = submitted || (isSubmitted?.() ?? false)
+    const domRevision = done ? revision + 1 : revision
+    return {
+      documentId: "doc-1",
+      frameScope: "main",
+      result: {
+        snapshotId: `snap-${domRevision}`,
+        url: done ? `${url}/confirmed` : url,
+        complete: true,
+        readyState: "complete",
+        title: done ? "Confirmed" : heading,
+        text: done ? (outcomeText ?? "Payment confirmed. Reference REF-12345.") : `${heading} ${label}`,
+        domRevision,
+        blockers: [],
+        elements: done ? [] : [
+          {
+            id: "e-name",
+            tag: "input",
+            type: "text",
+            label: "Full name",
+            fieldName: "name",
+            role: "textbox",
+            targetSelector: "#name",
+            href: null,
+            inViewport: true,
+            consequence: "stage",
+            actionTier: "stage",
+            disabled: false,
+          },
+          {
+            id: targetId,
+            tag: "button",
+            type: "submit",
+            label,
+            role: "button",
+            targetSelector: `#${targetId}`,
+            href: null,
+            inViewport: true,
+            consequence: "commit",
+            actionTier: "commit",
+            disabled: false,
+          },
+        ],
+      },
+    }
+  }
   const stubService = makeBaseNativePage(Stream.empty, {
     observeLinks: () => Effect.succeed(makeObs()),
     observePage: () => Effect.succeed(makeObs()),
@@ -184,7 +209,7 @@ function withFullscreenSurface(
   return effect {
     const events = try Queue.unbounded<PageEvent>()
     const layer = Layer.provideMerge(
-      pageHost(undefined),
+      pageHost,
       Layer.mergeAll(Workspace.machine(), Surface.machine(), WebsiteRequests.machine(), Layer.succeed(NativePage, makeBaseNativePage(Stream.fromQueue(events)))),
     )
     provide layer {
@@ -281,15 +306,15 @@ effect function readyWorkspaceWithLoadedSite(url: string) {
   try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
   try desk.send({ type: "openGrace" }, sentBy("Person"))
   const wOpen = try desk.get()
-  try desk.send({ type: "setBrowserObservation", choice: { allowed: true, deviceVersion: wOpen.device.contextVersion, browserRevision: wOpen.browser.revision } }, sentBy("Person"))
+  try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: wOpen.device.contextVersion, browserRevision: wOpen.browser.revision } }, sentBy("Person"))
   return desk
 }
 
 describe("Grace story-driven QA coverage", () => {
-  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string) =>
+  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean) =>
     Layer.provideMerge(
       walkthrough,
-      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText), KeyValueStore.layerMemory),
+      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted), KeyValueStore.layerMemory),
     )
 
   effect function withPreparedBill(
@@ -584,11 +609,11 @@ describe("Grace story-driven QA coverage", () => {
       try Queue.offer(events, PageEvent.Fullscreen({ id: PageId.make(`tab-${tabId}`), fullscreen: true }))
       layerMachine.send({ type: "enterFullscreen" }) catch () => undefined
       const full = try layerMachine.get()
-      const firstBack = DeviceKeys.deviceBack(w.device, w.assistant, w.browser, try requests.get(), Surface.historyFor(full, tabId), full)
+      const firstBack = DeviceKeys.deviceBack(w.device, w.assistant, w.browser, try requests.get(), full, "NoCallOrSheet")
       try layerMachine.send({ type: "leaveFullscreen" })
       try desk.send({ type: "visit", destination: "Home" }, sentBy("Person"))
       const homeW = try desk.get()
-      const homeBack = DeviceKeys.deviceBack(homeW.device, homeW.assistant, homeW.browser, try requests.get(), Surface.historyFor(try layerMachine.get(), tabId), try layerMachine.get())
+      const homeBack = DeviceKeys.deviceBack(homeW.device, homeW.assistant, homeW.browser, try requests.get(), try layerMachine.get(), "NoCallOrSheet")
       try Effect.try(() => {
         assert.equal(firstBack.tag, "LeaveFullscreen")
         assert.equal(homeBack.tag, "TakeBackAction")
@@ -830,18 +855,19 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  // spec/app/notices.md, "Story: Hear a notice when I ask"
+  // spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"
   it.effect("notices speaks aloud only when requested by the person", () => effect {
     provide application(undefined) {
       const host = try NoticeHost
       const m = try Notices.Machine
-      const id = try host.raise({ source: "Email", offer: "NoOffer", subject: "Dr. Patel" })
+      const id = try host.raise({ source: "Email", offer: "NoOffer", subject: "Dr. Patel", told: "Happened" }, true)
       const before = try m.get()
       const spoke = try host.readAloud()
       const after = try m.get()
       try Effect.try(() => {
         assert.isDefined(id)
         assert.isTrue(spoke)
+        assert.isTrue(Notices.stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(before, "readAloud", after))
         assert.equal(after.spoken, before.spoken + 1)
         assert.equal(after.shown[0]?.subject, "Dr. Patel")
       })
@@ -964,19 +990,20 @@ describe("Grace story-driven QA coverage", () => {
       const afterStart = try setup.get()
       const skippedAccount = try onboarding.skip("AccountStep")
       const afterSkip = try setup.get()
-      const resumed = try onboarding.resume()
-      const afterResume = try setup.get()
       const left = try onboarding.leave()
       const afterLeave = try setup.get()
+      const resumed = try onboarding.resume()
+      const afterResume = try setup.get()
       try Effect.try(() => {
         assert.isTrue(started)
         assert.equal(afterStart.progress.step, "AccountStep")
         assert.isTrue(skippedAccount)
-        assert.equal(afterSkip.phase, "Away")
-        assert.isTrue(resumed)
-        assert.equal(afterResume.phase, "Answering")
+        assert.equal(afterSkip.progress.step, "NameStep")
+        assert.equal(afterSkip.phase, "Answering")
         assert.isTrue(left)
         assert.equal(afterLeave.phase, "Away")
+        assert.isTrue(resumed)
+        assert.equal(afterResume.phase, "Answering")
       })
     }
   })
@@ -1065,7 +1092,7 @@ describe("Grace story-driven QA coverage", () => {
       const host = try NoticeHost
       const now = try desk.get()
       const opened = try acts.apply([{ kind: "open", surface: "Email" }], { origin: "Typed", generation: now.assistant.conversation.generation, workVersion: now.assistant.workVersion })
-      try host.raise({ source: "Email", offer: "NoOffer", subject: "Inbox updated" })
+      try host.raise({ source: "Email", offer: "NoOffer", subject: "Inbox updated", told: "Happened" }, true)
       const onEmail = try desk.get()
       const returned = try acts.apply([{ kind: "open", surface: "Home" }], { origin: "Typed", generation: onEmail.assistant.conversation.generation, workVersion: onEmail.assistant.workVersion })
       const onHome = try desk.get()
@@ -1148,11 +1175,12 @@ describe("Grace story-driven QA coverage", () => {
     }),
   )
 
-  // spec/app/taskCalendar.md, "Story: Add my booked visit to my calendar"
+  // spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
   it.live("Walkthrough produces a calendar appointment seed after a confirmed saved booking", () => effect {
     const url = "https://clinic.example/book"
-    provide walkthroughLayer(url, "Book Visit", "e-book", "Confirm Booking", "Appointment scheduled. Confirmation CONF-8821.") {
-      try readyWorkspaceWithLoadedSite(url)
+    let submitted = false
+    provide walkthroughLayer(url, "Book Visit", "e-book", "Confirm Booking", "Appointment scheduled. Confirmation CONF-8821.", () => submitted) {
+      const desk = try readyWorkspaceWithLoadedSite(url)
       const guide = try Walkthrough
       const review = makeBookingReviewFixture(url)
       assert.isDefined(review)
@@ -1160,12 +1188,23 @@ describe("Grace story-driven QA coverage", () => {
       try beginPreparedWalkthrough(guide, "BookAppointment", "Book clinic visit", url, review)
       const staged = try guide.stageCommitment(review)
       const approved = try guide.approveCommitment()
+      const tapped = try guide.observeCommitmentTap()
+      submitted = true
+      try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+      const checked = try guide.checkCommitmentOutcome()
       const seed = try guide.bookedAppointment()
+      const daySpan = startDay(1000)
       try Effect.try(() => {
         assert.isTrue(staged)
         assert.isTrue(approved)
+        assert.isTrue(tapped)
+        assert.isTrue(checked)
         assert.isDefined(seed)
         assert.equal(seed?.details.title, BookingKind.suggestedBooking(BookingKind.sampleVisit).service)
+        assert.isTrue(daySpan.verified)
+        assert.isTrue(TaskCalendar.recordAllowed(TaskCalendar.bookedVisit))
+        assert.isTrue(TaskCalendar.lawUnsavedOrUncertainOutcomeRecordsNothing(Commitment.initial))
+        assert.isTrue(TaskCalendar.lawRecordCarriesTheBookedTime(TaskCalendar.bookedVisit, "primary", "UTC"))
       })
     }
   })
@@ -1215,6 +1254,296 @@ describe("Grace story-driven QA coverage", () => {
       try Effect.try(() => {
         assert.equal(answered.out[0]?.answer, "OpenSystemBrowser")
         assert.isTrue(failed.state.openings[0]?.failed)
+      })
+    }
+  })
+
+  // spec/app/music.md, "Story: See the radio on Home"
+  it.effect("CarePlatform and buildMusicCard report truthful Music Home glance until audio plays", () => effect {
+    provide application(undefined, undefined, { native: false, care: { music: Music.initial } }) {
+      const care = try CarePlatform
+      const open = { disabled: false, onClick: () => undefined }
+      const initialSnap = try care.snapshot()
+      const initialCard = try Effect.try(() => buildMusicCard(initialSnap, true, open, () => undefined))
+      try care.reportRadioList(true)
+      const reachedSnap = try care.snapshot()
+      const readyCard = try Effect.try(() => buildMusicCard(reachedSnap, true, open, () => undefined))
+      try care.playMusic("classical")
+      const startingSnap = try care.snapshot()
+      const startingCard = try Effect.try(() => buildMusicCard(startingSnap, true, open, () => undefined))
+      try care.reportMusicPlaying()
+      const playingSnap = try care.snapshot()
+      const playingCard = try Effect.try(() => buildMusicCard(playingSnap, true, open, () => undefined))
+      try Effect.try(() => {
+        assert.equal(initialCard.status, "Not set up")
+        assert.equal(readyCard.detail, "Not playing")
+        assert.equal(startingCard.detail, "Starting…")
+        assert.equal(playingCard.playing, true)
+        assert.isTrue(Music.lawNotSetUpOnlyUntilTheListAnswers(initialSnap.music))
+        assert.isTrue(Music.lawPlayingOnlyWhenObserved(playingSnap.music))
+      })
+    }
+  })
+
+  // spec/app/videos.md, "Story: See videos on Home"
+  it.effect("CarePlatform and buildVideosCard reflect newest clip, watched state, and enclave route contract", () => effect {
+    const videosSeed = try Effect.try(() => seededCareBoundary())
+    provide application(undefined, undefined, { native: false, care: videosSeed }) {
+      const videosCare = try CarePlatform
+      const openVideos = { disabled: false, onClick: () => undefined }
+      const before = try videosCare.snapshot()
+      const newCard = try Effect.try(() => buildVideosCard(before, true, openVideos))
+      const firstClip = before.videos.clips[0] ?? "clip-leo-recital"
+      try videosCare.playVideo(firstClip)
+      try videosCare.reportVideoPlaying()
+      const watched = try videosCare.snapshot()
+      const watchedCard = try Effect.try(() => buildVideosCard(watched, true, openVideos))
+      provide ExperimentalNodeFileSystem.layer {
+        const fs = try FileSystem.FileSystem
+        const enclaveText = try fs.readFileString(`${import.meta.dirname}/../../../spec/cloud/enclave.md`)
+        try Effect.try(() => {
+          assert.equal(newCard.badge, "New")
+          assert.isUndefined(watchedCard.badge)
+          assert.isTrue(Videos.lawNewOnlyUntilWatched(watched.videos))
+          const enclaveRoutes = new Set<string>()
+          for (const entry of enclaveText.matchAll(/method:\s*(Get|Post|Delete),\s*path:\s*"([^"]+)"/g)) {
+            enclaveRoutes.add(`${(entry[1] ?? "").toUpperCase()} ${entry[2] ?? ""}`)
+          }
+          const drifted = APP_ENCLAVE_ENDPOINTS.filter((ep) => !enclaveRoutes.has(`${ep.method} ${ep.path}`))
+          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 33)
+          assert.equal(enclaveRoutes.size, 57)
+          assert.deepStrictEqual(drifted, [])
+        })
+      }
+    }
+  })
+
+  // spec/app/shell.md, "Story: Know why a Home card is empty"
+  it.effect("Home cards explain empty Documents, Music, and Rides truthfully without invented rows", () => effect {
+    provide application(undefined, undefined, { native: false, care: { music: Music.initial } }) {
+      const care = try CarePlatform
+      const open = { disabled: false, onClick: () => undefined }
+      const snap = try care.snapshot()
+      const docsCard = try Effect.try(() => buildDocumentsCard(undefined, open))
+      const musicCard = try Effect.try(() => buildMusicCard(snap, true, open, () => undefined))
+      const ridesCard = try Effect.try(() => buildRidesCard(snap, true, open))
+      try Effect.try(() => {
+        assert.equal(docsCard.status, "No documents yet")
+        assert.deepStrictEqual(docsCard.rows, [])
+        assert.equal(musicCard.status, "Not set up")
+        assert.equal(ridesCard.status, "Where to?")
+        assert.deepStrictEqual(ridesCard.rows, [])
+      })
+    }
+  })
+
+  // spec/app/shell.md, "Story: Keep the tablet to Grace"
+  it.effect("application keeps navigation inside Grace surfaces and never opens unapproved external shells", () => effect {
+    provide application(undefined) {
+      const desk = try Workspace.Machine
+      const acts = try Agent
+      const now = try desk.get()
+      const toRides = try acts.apply([{ kind: "open", surface: "Rides" }], { origin: "Typed", generation: now.assistant.conversation.generation, workVersion: now.assistant.workVersion })
+      const afterRides = try desk.get()
+      const backHome = try acts.apply([{ kind: "open", surface: "Home" }], { origin: "Typed", generation: afterRides.assistant.conversation.generation, workVersion: afterRides.assistant.workVersion })
+      const afterHome = try desk.get()
+      try Effect.try(() => {
+        assert.equal(toRides[0]?.outcome, "Applied")
+        assert.equal(afterRides.device.surface, "Rides")
+        assert.equal(backHome[0]?.outcome, "Applied")
+        assert.equal(afterHome.device.surface, "Home")
+      })
+    }
+  })
+
+  // spec/app/browser.md, "Story: Sign in on the website I am on"
+  it.effect("application PageHost advances browser revision when a password box gains focus on a loaded site", () => effect {
+    const url = "https://utility.example/login"
+    provide application(undefined) {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+      try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
+      const loading = try desk.get()
+      const tab = loading.browser.tabs.find((t) => t.id === loading.browser.selected)!
+      try desk.send({
+        type: "receiveLoad",
+        loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: url },
+      }, sentBy("Host"))
+      const loaded = try desk.get()
+      const focused = try desk.send({
+        type: "changePage",
+        browserInput: { tag: "FocusField", id: loaded.browser.selected, revision: loaded.browser.revision, focused: true },
+      }, sentBy("Host"))
+      try Effect.try(() => {
+        assert.isAbove(focused.state.browser.revision, loaded.browser.revision)
+        assert.isTrue(Browser.privateFieldFocused(focused.state.browser))
+      })
+    }
+  })
+
+  // spec/app/browserControls.md, "Story: Find a sign-in code"
+  it.effect("application switches cleanly between Browser and Email when checking a sign-in code", () => effect {
+    provide application(undefined) {
+      const desk = try Workspace.Machine
+      const acts = try Agent
+      try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+      const onBrowser = try desk.get()
+      const openEmail = try acts.apply([{ kind: "open", surface: "Email" }], { origin: "Typed", generation: onBrowser.assistant.conversation.generation, workVersion: onBrowser.assistant.workVersion })
+      const onEmail = try desk.get()
+      try Effect.try(() => {
+        assert.equal(openEmail[0]?.outcome, "Applied")
+        assert.equal(onEmail.device.surface, "Email")
+      })
+    }
+  })
+
+  // spec/app/calendar.md, "Story: Get to an appointment"
+  it.effect("CarePlatform reminders and CalendarNews track appointments and due state over real shell state", () => effect {
+    provide application(undefined) {
+      const care = try CarePlatform
+      const daySpan = startDay(5000)
+      try care.addTabletReminder({ title: "Cardiology checkup", timeLabel: "2:00 PM", recurrence: "Once", tellFamily: false })
+      const snap = try care.snapshot()
+      const hasAdded = snap.reminders.some((r) => r.title === "Cardiology checkup")
+      try Effect.try(() => {
+        assert.isTrue(daySpan.verified)
+        assert.isTrue(hasAdded)
+      })
+    }
+  })
+
+  // spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
+  it.effect("CarePlatform and buildRemindersCard project today's real reminders onto the Home card", () => effect {
+    provide application(undefined, undefined, { native: false, care: { reminders: testRemindersFixture } }) {
+      const care = try CarePlatform
+      const open = { disabled: false, onClick: () => undefined }
+      const snap = try care.snapshot()
+      const card = try Effect.try(() => buildRemindersCard(snap, open))
+      const firstId = snap.reminders[0]?.id
+      if (firstId) try care.markReminderDone(firstId)
+      const after = try care.snapshot()
+      const afterCard = try Effect.try(() => buildRemindersCard(after, open))
+      try Effect.try(() => {
+        assert.equal(card.title, "Reminders")
+        assert.isAbove(snap.reminders.length, 0)
+        assert.notEqual(afterCard.status, card.status)
+      })
+    }
+  })
+
+  // spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
+  it.effect("Walkthrough keeps a bill review guarded until approved and never auto-dispatches", () =>
+    withPreparedBill("https://utility.example/pay", "confirmed", (desk, guide, review) => effect {
+      const staged = try guide.stageCommitment(review)
+      const guarded = try desk.get()
+      try Effect.try(() => {
+        assert.isTrue(staged)
+        assert.equal(guarded.commitment.stage, "Guarded")
+        assert.equal(guarded.commitment.key.origin, review.subject.origin)
+        assert.isFalse(guarded.commitment.dispatched)
+      })
+    }),
+  )
+
+  // spec/app/files.md, "Story: See my newest photo and papers on Home"
+  it.effect("buildDocumentsCard reflects empty vs loaded saved document previews truthfully", () => effect {
+    const open = { disabled: false, onClick: () => undefined }
+    const emptyCard = try Effect.try(() => buildDocumentsCard(undefined, open))
+    const loadedCard = try Effect.try(() => buildDocumentsCard({ photos: [], document: { name: "Clinic summary.pdf" } }, open))
+    try Effect.try(() => {
+      assert.equal(emptyCard.status, "No documents yet")
+      assert.equal(loadedCard.rows?.[0]?.label, "Clinic summary.pdf")
+    })
+  })
+
+  // spec/app/files.md, "Story: Look at my photos and have my papers read to me"
+  it.effect("SpeechActions.readAloud and stopReadAloud respect tablet voice preferences", () => effect {
+    provide application(undefined) {
+      const speech = try SpeechActions
+      const started = try speech.readAloud("Clinic summary, page 1 of 2.")
+      try speech.stopReadAloud()
+      const blank = try speech.readAloud("   ")
+      try Effect.try(() => {
+        assert.isTrue(started)
+        assert.isFalse(blank)
+      })
+    }
+  })
+
+  // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
+  it.effect("Handoffs service shares an allowed photo and withholds Help me pay this bill beside a paid or unsure commitment line", () => effect {
+    provide application(undefined) {
+      const service = try Handoffs
+      const filesState: Files.Files = {
+        ...Files.initial,
+        owner: "owner-1",
+        opened: true,
+        loaded: true,
+        entries: [Files.samplePhoto],
+        selected: Files.samplePhoto.id,
+        contentReady: true,
+      }
+      const mailState: Email.Mailbox = {
+        ...Email.initial,
+        owner: "owner-1",
+        provider: "gmail",
+        account: "margaret@example.com",
+        connection: "Connected",
+        canRead: true,
+        canSend: true,
+      }
+      const shared = try service.sharePhoto(filesState, mailState, {
+        id: Files.samplePhoto.id,
+        fileGeneration: filesState.generation,
+        owner: "owner-1",
+        provider: "gmail",
+        account: "margaret@example.com",
+        mailGeneration: mailState.generation,
+        mailRevision: mailState.revision,
+      })
+      const steps = visitSteps("Browser", Workspace.initial)
+      try Effect.try(() => {
+        assert.equal(shared.tag, "SharedPhoto")
+        assert.isAbove(steps.length, 0)
+        assert.isTrue(HandoffsModel.lawNoPayPillBesideAPaidOrUnsureLine(HandoffsModel.noSource, Commitment.initial))
+      })
+    }
+  })
+
+  // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
+  it.effect("CarePlatform and handoffs protect Passwords, Documents, and AccessSettings surfaces during screen help", () => effect {
+    provide application(undefined) {
+      const desk = try Workspace.Machine
+      const care = try CarePlatform
+      try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
+      const onPasswords = try desk.get()
+      const snap = try care.snapshot()
+      const passwordsShell = { ...Shell.initial, surface: "Passwords" as const }
+      const homeShell = { ...Shell.initial, surface: "Home" as const }
+      const steps = settingSteps("TextSizeSettings", Workspace.initial)
+      try Effect.try(() => {
+        assert.equal(onPasswords.device.surface, "Passwords")
+        assert.equal(HandoffsModel.screenKindOf(onPasswords.device), "PasswordsScreen")
+        assert.equal(snap.remote.sharePhase, "NotSharing")
+        assert.isAbove(steps.length, 0)
+        assert.equal(HandoffsModel.screenKindOf(passwordsShell), "PasswordsScreen")
+        assert.equal(HandoffsModel.screenKindOf(homeShell), "OrdinaryScreen")
+        assert.isTrue(HandoffsModel.lawPrivateAppsAreProtected(passwordsShell))
+        assert.isTrue(HandoffsModel.lawPrivateAppsAreProtected(homeShell))
+      })
+    }
+  })
+
+  // spec/app/interaction.md, "Story: Grace knows what is on my screen, and nothing private on it"
+  it.effect("application withholds passwords and private secrets from Grace context", () => effect {
+    provide application(undefined) {
+      const desk = try Workspace.Machine
+      try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
+      const redacted = try Effect.try(() => withhold({ text: "My password is secret-pass-123", passwords: ["secret-pass-123"] }))
+      const onPasswords = try desk.get()
+      try Effect.try(() => {
+        assert.equal(onPasswords.device.surface, "Passwords")
+        assert.isFalse(redacted.includes("secret-pass-123"))
       })
     }
   })

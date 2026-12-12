@@ -30,9 +30,11 @@ export const graceTests = ({ root, commands, provide, browser = {}, reporters }:
         ? {
             ...entry,
             ...(browser.plugins && { plugins: browser.plugins }),
-            optimizeDeps: { ...entry.optimizeDeps, include: [...(entry.optimizeDeps?.include ?? []), "effect/crypto", "effect/References", "effect/testing", "pdf-lib"] },
+            optimizeDeps: { ...entry.optimizeDeps, include: [...(entry.optimizeDeps?.include ?? []), "effect/crypto", "effect/Duration", "effect/References", "effect/testing", "pdf-lib"] },
             test: {
               ...entry.test,
+              fileParallelism: true,
+              maxWorkers: 3,
               ...(browser.include && { include: browser.include }),
               ...(browser.globalSetup && { globalSetup: browser.globalSetup }),
               browser: { ...entry.test.browser, connectTimeout: 180_000, commands },
@@ -41,7 +43,11 @@ export const graceTests = ({ root, commands, provide, browser = {}, reporters }:
         : entry);
     return {
       ...config,
-      resolve: { ...config.resolve, conditions: ["eliza-source", ...defaultClientConditions] },
+      resolve: {
+        ...config.resolve,
+        dedupe: [...(config.resolve?.dedupe ?? []), "effect", "vibelang-runtime", "react", "react-dom"],
+        conditions: ["eliza-source", ...defaultClientConditions],
+      },
       test: { ...config.test, ...(reporters && { reporters }), projects, provide, globalSetup: [fileURLToPath(new URL("setup.vibe", import.meta.url))] },
     };
   });

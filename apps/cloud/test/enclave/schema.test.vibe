@@ -1,0 +1,403 @@
+// spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { assert, describe, it } from "@effect/vitest"
+import { NodeFileSystem } from "@effect/platform-node"
+import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
+import { HttpClientRequest } from "effect/http"
+import { Machine, Schemas, instances, machine } from "../../gen/cloud__enclave.effect.vibe"
+import { verifyCarrierWebhookSecret } from "../../src/enclave/carrierAuth.egress.vibe"
+import { createHttpCryptoShredPort } from "../../src/enclave/cryptoShred.egress.vibe"
+import { enclaveCallerDigest, withEnclaveSessionBearer } from "../../src/enclave/session.egress.vibe"
+import { verifyEnclaveSystemSecret } from "../../src/enclave/systemAuth.egress.vibe"
+import { postTelnyxBaaJson } from "../../src/enclave/telnyx.egress.vibe"
+import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
+import { jsonResponse, sessionToken } from "../../src/enclaveRequest.ts"
+import { NoEnclaveRoute, admitEnclaveRoute, enclaveMutationRoutes, handleEnclaveRequest, handleEnclaveRequestWithGateway } from "../../src/enclaveRoutes.vibe"
+import { applyGraceMigrations, graceMigrationsDirectory, revokeGraceAppCloudReads, setGraceAppCredential } from "../../src/graceMigrations.vibe"
+import { NotThisSender } from "../../src/kinds/endpoint.vibe"
+import { createStoreEnclaveDbClient } from "../../src/server.vibe"
+
+module node {
+  import http from "node:http"
+
+  /** @throws {never} */
+  export async function startEgressEchoServer() {
+    const seenAuth: string[] = []
+    const seenBodies: unknown[] = []
+    const server = http.createServer(async (req, res) => {
+      const parts: Buffer[] = []
+      for await (const part of req) {
+        parts.push(Buffer.isBuffer(part) ? part : Buffer.from(String(part)))
+      }
+      seenAuth.push(req.headers.authorization ?? "")
+      const raw = Buffer.concat(parts).toString("utf8")
+      if (raw.length > 0) {
+        try { seenBodies.push(JSON.parse(raw) as unknown) } catch { seenBodies.push(raw) }
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { call_control_id: "cc-1" } }))
+    })
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve) })
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      url: `http://127.0.0.1:${String(port)}`,
+      seenAuth,
+      seenBodies,
+      close: () => {
+        server.close()
+        server.closeAllConnections()
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function xmlResponse(status: number, body: string): Response {
+    return new Response(body, { status, headers: { "content-type": "application/xml" } })
+  }
+}
+
+import { startEgressEchoServer, xmlResponse } from node
+
+const household = "hh_schema"
+const member = { account: "acc_schema_primary", householdId: household }
+const vaultColumns = "(household_id, item_id, envelope_kind, origin, dek_iv_hex, wrapped_dek_hex, wrapped_dek_tag_hex, item_iv_hex, ciphertext_hex, auth_tag_hex)"
+
+effect function expectDeep(actual: unknown, expected: unknown) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+}
+
+effect function run(sql: string, params: readonly unknown[] = []) {
+  const store = try Store
+  return try store.transaction(effect (tx) => try tx.query(sql, params))
+}
+
+effect function connectedAs<A, E, R>(role: string, body: A!E!R) {
+  try run(`SET SESSION AUTHORIZATION ${role}`)
+  const result = try body
+  try run("SET SESSION AUTHORIZATION postgres")
+  return result
+}
+
+effect function runAs(role: string, householdId: string, sql: string, params: readonly unknown[] = []) {
+  const store = try Store
+  return try store.transaction(effect (tx) => {
+    try tx.query("SET LOCAL ROLE grace_app")
+    try tx.query("SELECT set_config('app.current_household_id', $1, true), set_config('app.current_actor_role', $2, true)", [householdId, role])
+    return try tx.query(sql, params)
+  })
+}
+
+effect function ownDatabase() {
+  try run("CREATE ROLE grace_owner LOGIN CREATEROLE NOSUPERUSER NOBYPASSRLS")
+  const database = toText((try run("SELECT current_database() AS name"))[0]?.name)
+  try run(`ALTER DATABASE "${database}" OWNER TO grace_owner`)
+}
+
+effect function applyFirstFour() {
+  const fs = try FileSystem.FileSystem
+  const directory = try fs.makeTempDirectoryScoped()
+  const names = (try fs.readDirectory(graceMigrationsDirectory())).filter((name) => /^020[0-3]_/.test(name)).sort()
+  for (const name of names) {
+    try fs.copyFile(`${graceMigrationsDirectory()}/${name}`, `${directory}/${name}`)
+  }
+  try applyGraceMigrations(1, directory)
+}
+
+effect function post(path: string, body: unknown, shred = false) {
+  const store = try Store
+  const url = new URL(`https://enclave.example.test/api/product/enclave/${path}`)
+  const request = try HttpClientRequest.toWeb(try HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJson(body)))
+  return try promise(() => handleEnclaveRequest(
+    request,
+    url,
+    { ENCLAVE_ZONE_MODE: "two-zone-hipaa", WEB_ORIGIN: "https://app.example.test", PUBLIC_API_ORIGIN: "https://api.example.test", ZONE1_BAA_EXECUTED: "true" },
+    createStoreEnclaveDbClient(store),
+    member,
+    shred ? { cryptoShredPort: { shredHousehold: () => Promise.resolve({ kmsScheduledDeletion: true, s3ObjectsPurged: true }) } } : {},
+  ))
+}
+
+describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")`, () => {
+  it.effect("migrates as an owner that cannot bypass RLS, holds the audit chain, and a shred empties every household table", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      try ownDatabase()
+      try connectedAs("grace_owner", scoped(applyFirstFour()))
+      for (const name of ["hh_old_a", "hh_old_b"]) {
+        try runAs("EnclaveSystem", name, "INSERT INTO grace_households (household_id, account_key) VALUES ($1, $1)", [name])
+      }
+      try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
+
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_grace_screen_permissions.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
+      try expectDeep(
+        try run("SELECT proname FROM pg_proc WHERE proname = 'app_current_break_glass_active'"),
+        [],
+      )
+      const legacyConstraintsBlocked = [
+        try exit(run("INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ('hh_old_a', 'legacy_resp', 'EmergencyResponder', 'ActiveMember', 'test', 'acc_legacy_resp')")),
+        try exit(run("INSERT INTO grace_audit_log (household_id, seq, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex) VALUES ('hh_old_a', 99, 'BreakGlass', 'AllowAudit', 'AuditSenior', 'legacy', 'now', repeat('0', 64), repeat('a', 64))")),
+        try exit(run("INSERT INTO grace_audit_log (household_id, seq, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex) VALUES ('hh_old_a', 100, 'Auth', 'AllowAudit', 'AuditResponder', 'legacy', 'now', repeat('0', 64), repeat('b', 64))")),
+      ]
+      try expectDeep(legacyConstraintsBlocked.map(Exit.isFailure), [true, true, true])
+      try expectDeep(
+        try run("SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS forced FROM pg_class WHERE relname LIKE 'grace\\_%' AND relkind = 'r'"),
+        [{ forced: true }],
+      )
+      try expectDeep(
+        [
+          try runAs("EnclaveSystem", "hh_old_a", "SELECT enclave_tenant_num AS num FROM grace_households"),
+          try runAs("EnclaveSystem", "hh_old_b", "SELECT enclave_tenant_num AS num FROM grace_households"),
+          try runAs("EnclaveSystem", "hh_old_a", "SELECT indexed_for_rag, agent_context_allowed FROM grace_documents"),
+        ],
+        [[{ num: 1 }], [{ num: 2 }], [{ indexed_for_rag: false, agent_context_allowed: false }]],
+      )
+      try run("INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'quarantined_row', 'GeneralDocument', 'SeniorAndCaregiver', 'QuarantinedSecret', decode('deadbeef','hex')), ('hh_old_a', 'archived_row', 'GeneralDocument', 'SeniorAndCaregiver', 'ArchivedDoc', decode('deadbeef','hex'))")
+      try expectDeep(
+        (try runAs("SeniorOwner", "hh_old_a", "SELECT document_id FROM grace_documents ORDER BY document_id")).map((r) => r.document_id),
+        ["doc"],
+      )
+
+      const badCredential = try exit(setGraceAppCredential("postgres://grace_owner:secret@db/grace"))
+      try expectDeep(Exit.isFailure(badCredential), true)
+      try connectedAs("grace_owner", setGraceAppCredential("postgres://grace_app:a%20pass%27word@db/grace"))
+      const stored = toText((try run("SELECT rolpassword AS secret FROM pg_authid WHERE rolname = 'grace_app'"))[0]?.secret)
+      try expectDeep(/^SCRAM-SHA-256\$4096:[^$]+\$[^:]+:.+$/.test(stored ?? ""), true)
+
+      try run("INSERT INTO grace_households (household_id, account_key) VALUES ($1, $2)", [household, member.account])
+      try run("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ($1, 'alias/grace-hdek-' || $1)", [household])
+      try run("INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'test', $2)", [household, member.account])
+      try expectDeep((try connectedAs("grace_app", post("audit", { category: "Auth", resultKind: "AllowAudit", actionCode: "schema.seed", sealBatch: true }))).status, 201)
+
+      const badEntry = "INSERT INTO grace_audit_log (household_id, seq, category, result_kind, actor, action_code, timestamp_iso, prev_hash_hex, entry_hash_hex) VALUES ($1, (SELECT MAX(seq) + $2::int FROM grace_audit_log), 'Auth', 'AllowAudit', 'AuditSenior', 'forged', 'now', $3, repeat('b', 64))"
+      const head = toText((try run("SELECT entry_hash_hex AS hash FROM grace_audit_log ORDER BY seq DESC LIMIT 1"))[0]?.hash)
+      const seal = "INSERT INTO grace_audit_merkle_batches (household_id, upto_seq, merkle_root_hex, sealed_by) VALUES ($1, 1, repeat('a', 64), 'PrimaryCaregiver')"
+      const refused = [
+        try exit(runAs("PrimaryCaregiver", household, badEntry, [household, 2, head])),
+        try exit(runAs("PrimaryCaregiver", household, badEntry, [household, 1, "0".repeat(64)])),
+        try exit(runAs("PrimaryCaregiver", household, seal, [household])),
+      ]
+      try expectDeep(refused.map(Exit.isFailure), [true, true, true])
+      try expectDeep(try runAs("ConciergeAgent", household, "SELECT item_id FROM grace_vault_envelopes"), [])
+
+      const audit = [household, 1, "c".repeat(64)]
+      const temporary = "CREATE TEMP TABLE grace_audit_log (household_id text, seq bigint, entry_hash_hex text)"
+      try expectDeep(Exit.isFailure(try exit(runAs("PrimaryCaregiver", household, temporary))), true)
+      const database = toText((try run("SELECT current_database() AS name"))[0]?.name)
+      try run(`GRANT TEMPORARY ON DATABASE "${database}" TO grace_app`)
+      try runAs("PrimaryCaregiver", household, temporary)
+      try runAs("PrimaryCaregiver", household, "INSERT INTO pg_temp.grace_audit_log SELECT household_id, MAX(seq), $2::text FROM public.grace_audit_log WHERE household_id = $1 GROUP BY household_id", [household, audit[2]])
+      try expectDeep(Exit.isFailure(try exit(runAs("PrimaryCaregiver", household, badEntry.replaceAll("grace_audit_log", "public.grace_audit_log"), audit))), true)
+      try run("DROP TABLE pg_temp.grace_audit_log")
+      try run(`REVOKE TEMPORARY ON DATABASE "${database}" FROM grace_app`)
+
+      try run("CREATE TABLE accounts (id text)")
+      try run("CREATE TABLE sessions (id text)")
+      try run("GRANT SELECT ON accounts, sessions TO grace_app")
+      try revokeGraceAppCloudReads()
+      try expectDeep(try run("SELECT has_table_privilege('grace_app', 'accounts', 'SELECT') AS accounts, has_table_privilege('grace_app', 'sessions', 'SELECT') AS sessions"), [{ accounts: false, sessions: false }])
+
+      const hex = "ab".repeat(16)
+      const iv = "ab".repeat(12)
+      try run(`INSERT INTO grace_vault_envelopes ${vaultColumns} VALUES ($1, 'bank', 'sealedItem', 'https://bank.test', $2, $3, $3, $2, $3, $3)`, [household, iv, hex])
+      try run("INSERT INTO grace_vault_recovery (household_id, enclave_share_ciphertext_hex, enclave_share_commitment_hex) VALUES ($1, 'ab', repeat('a', 64))", [household])
+      try run("INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, ciphertext_blob) VALUES ($1, 'doc', 'GeneralDocument', 'CaregiverOnly', 'x')", [household])
+      try run("INSERT INTO grace_concierge_tasks (household_id, task_id, phase, care_plan_mode, context_slice, budget_cap_cents) VALUES ($1, 'task', 'Intake', 'Independent', 'NoSlice', 0)", [household])
+      try run("INSERT INTO grace_concierge_voice_calls (household_id, call_ref) VALUES ($1, 'call')", [household])
+      try run("INSERT INTO grace_calling_sessions (household_id, state_json) VALUES ($1, '{}'::jsonb)", [household])
+      try run("INSERT INTO grace_concierge_verticals (household_id, vertical, state_json) VALUES ($1, 'rides', '{}'::jsonb)", [household])
+      try run("INSERT INTO grace_companion_sync (household_id, area, revision, data_json) VALUES ($1, 'digest', 1, '{}'::jsonb)", [household])
+      try run("INSERT INTO grace_reminders_state (household_id, state_json, revision) VALUES ($1, '{\"reminders\":[]}'::jsonb, 1)", [household])
+      try run("INSERT INTO grace_wellness_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 1)", [household])
+      try run("INSERT INTO grace_device_hardening_state (household_id, device_id, state_json, revision) VALUES ($1, 'primary-tablet', '{}'::jsonb, 1)", [household])
+      try run("INSERT INTO grace_push_tokens (household_id, member_id, device_id, platform, token) VALUES ($1, 'primary', 'ios-1', 'apns', 'tok-apns-1')", [household])
+
+      const kept = ["grace_audit_log", "grace_audit_merkle_batches", "grace_household_keys", "grace_households"]
+      const purged = (try run("SELECT table_name AS name FROM information_schema.columns WHERE column_name = 'household_id' AND table_schema = 'public' ORDER BY 1"))
+        .map((row) => toText(row.name) ?? "")
+        .filter((name) => !kept.includes(name))
+      effect function rowCounts() {
+        const counts: Record<string, unknown> = {}
+        for (const name of purged) {
+          counts[name] = (try run(`SELECT COUNT(*) > 0 AS present FROM ${name} WHERE household_id = $1`, [household]))[0]?.present
+        }
+        return counts
+      }
+      try expectDeep(try rowCounts(), Object.fromEntries(purged.map((name) => [name, true])))
+
+      try expectDeep((try connectedAs("grace_app", post("privacy/shred", {}, true))).status, 200)
+      try expectDeep(try rowCounts(), Object.fromEntries(purged.map((name) => [name, false])))
+      try expectDeep((try run("SELECT COUNT(*) > 1 AS kept FROM grace_audit_log WHERE household_id = $1", [household]))[0]?.kept, true)
+    }
+  })
+})
+
+describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
+  it.effect("lowers all 57 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+    provide machine() {
+      assert.strictEqual(instances.EnclaveEndpoint.length, 57)
+      assert.strictEqual(enclaveMutationRoutes.length, 30)
+      assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
+
+      const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")
+      assert.deepStrictEqual(audit.receipts.map((item) => item.effect), ["/api/product/enclave/audit", "worm-audit-append"])
+      const phi = try admitEnclaveRoute("POST", "/api/product/enclave/phi/route", "SignedInSession")
+      assert.deepStrictEqual(phi.receipts.map((item) => item.effect), ["/api/product/enclave/phi/route", "phi-access"])
+      const zoneTwo = try admitEnclaveRoute("POST", "/api/product/enclave/zone2/dispatch", "SignedInSession")
+      assert.deepStrictEqual(zoneTwo.receipts.map((item) => item.effect), ["/api/product/enclave/zone2/dispatch", "zone2-dispatch"])
+      const shred = try admitEnclaveRoute("POST", "/api/product/enclave/privacy/shred", "SignedInSession")
+      assert.deepStrictEqual(shred.receipts.map((item) => item.effect), ["/api/product/enclave/privacy/shred", "crypto-shred-kms", "crypto-shred-s3"])
+      const carrier = try admitEnclaveRoute("POST", "/api/product/enclave/concierge/voice/carrier", "CarrierWebhook")
+      assert.deepStrictEqual(carrier.receipts.map((item) => item.effect), ["/api/product/enclave/concierge/voice/carrier"])
+
+      assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/concierge/voice/carrier", "SignedInSession") catch (err) => err instanceof NotThisSender)
+      assert.isTrue(admitEnclaveRoute("POST", "/api/product/enclave/phi/route", "CarrierWebhook") catch (err) => err instanceof NotThisSender)
+      assert.isTrue(admitEnclaveRoute("GET", "/api/product/enclave/health", "SignedInSession") catch (err) => err instanceof NoEnclaveRoute)
+
+      const finalState = try (try Machine).get()
+      assert.deepStrictEqual(finalState, {
+        auditWrites: 1,
+        phiAdmissions: 1,
+        zoneTwoDispatches: 1,
+        shredExecutions: 1,
+        householdMutations: 0,
+        conciergeMutations: 0,
+        companionSyncs: 0,
+        carrierWebhooks: 1,
+      })
+    }
+  })
+
+  it.effect("keeps app and companion enclaveClient paths aligned with spec/cloud/enclave.md EnclaveEndpoint instances", () => effect {
+    provide NodeFileSystem.layer {
+      const fs = try FileSystem.FileSystem
+      const appSource = try fs.readFileString(`${import.meta.dirname}/../../../app/src/enclaveClient.vibe`)
+      const companionSource = try fs.readFileString(`${import.meta.dirname}/../../../companion/src/enclaveClient.vibe`)
+      const literalPaths = [
+        ...Array.from(appSource.matchAll(/"(\/api\/product\/enclave\/[a-z0-9/-]+)"/g), (match) => match[1] ?? ""),
+        ...Array.from(companionSource.matchAll(/"(\/api\/product\/enclave\/[a-z0-9/-]+)"/g), (match) => match[1] ?? ""),
+      ]
+      assert.isTrue(literalPaths.length >= 20)
+      const modeledPaths = new Set<string>(instances.EnclaveEndpoint.map((endpoint) => endpoint.path))
+      const unmodeled = literalPaths.filter((path) => !modeledPaths.has(path))
+      assert.deepStrictEqual(unmodeled, [])
+    }
+  })
+
+  it.effect("does not file compliance receipts or advance gateway counters when a route handler rejects a request", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined }), machine()) {
+      try applyGraceMigrations(1)
+      const store = try Store
+      const url = new URL("https://enclave.example.test/api/product/enclave/audit")
+      const badReq = try HttpClientRequest.toWeb(
+        HttpClientRequest.bodyText(
+          HttpClientRequest.post(url.toString(), { headers: { "content-type": "application/json" } }),
+          JSON.stringify({ invalid: true }),
+          "application/json",
+        ),
+      )
+      const outcome = try handleEnclaveRequestWithGateway(
+        badReq,
+        url,
+        { ENCLAVE_ZONE_MODE: "two-zone-hipaa", WEB_ORIGIN: "https://app.example.test", PUBLIC_API_ORIGIN: "https://api.example.test", ZONE1_BAA_EXECUTED: "true" },
+        createStoreEnclaveDbClient(store),
+        { account: "acc_unseeded" },
+      )
+      assert.strictEqual(outcome.response.status, 400)
+      assert.deepStrictEqual(outcome.receipts, [])
+      const stateAfterReject = try (try Machine).get()
+      assert.strictEqual(stateAfterReject.auditWrites, 0)
+    }
+  })
+})
+
+describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks (spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks")', () => {
+  it.effect("routes enclave session tokens, carrier/system secrets, Telnyx, and KMS/S3 API keys exclusively through their egress modules", () => effect {
+    const rawSession = "eliza_session_" + "e".repeat(43)
+    const brandedSession = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSessionToken)(rawSession)
+    const prepared = withEnclaveSessionBearer(HttpClientRequest.get("https://api.example.test/api/v1/user"), brandedSession)
+    assert.strictEqual(prepared.headers.authorization, `Bearer ${rawSession}`)
+    assert.strictEqual(enclaveCallerDigest(brandedSession), sha256HexUtf8(rawSession))
+
+    const healthUrl = "https://enclave.example.test/api/product/enclave/health"
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: `Bearer ${rawSession}` } }))), rawSession)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `__Host-eliza-session=${rawSession}` } }))), rawSession)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `eliza-session=${rawSession}` } }))), rawSession)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `__Host-eliza-session=${rawSession}; __Host-eliza-session=${rawSession}` } }))), undefined)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: "Bearer invalid", cookie: `__Host-eliza-session=${rawSession}` } }))), undefined)
+    const rawDevice = "eliza_mobile_" + "d".repeat(64)
+    const deviceBearer = try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: `Bearer ${rawDevice}` } }))
+    assert.strictEqual(sessionToken(deviceBearer), undefined)
+    assert.strictEqual(sessionToken(deviceBearer, true), rawDevice)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { cookie: `__Host-eliza-session=${rawDevice}` } })), true), undefined)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: `Bearer ${rawDevice.slice(0, -1)}G` } })), true), undefined)
+    assert.strictEqual(sessionToken(try HttpClientRequest.toWeb(HttpClientRequest.get(healthUrl, { headers: { authorization: `Bearer eliza_lease_${"l".repeat(43)}` } })), true), undefined)
+
+    const carrierConfigured = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("carrier-secret-fixture")
+    const carrierMatch = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("carrier-secret-fixture")
+    const carrierWrong = try Schema.decodeUnknownEffect(Schemas.SecretCarrierWebhookSecret)("wrong-secret-fixture")
+    assert.isTrue(verifyCarrierWebhookSecret(carrierConfigured, carrierMatch))
+    assert.isFalse(verifyCarrierWebhookSecret(carrierConfigured, carrierWrong))
+
+    const systemConfigured = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("system-secret-fixture")
+    const systemMatch = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("system-secret-fixture")
+    const systemWrong = try Schema.decodeUnknownEffect(Schemas.SecretEnclaveSystemSecret)("wrong-system-fixture")
+    assert.isTrue(verifyEnclaveSystemSecret(systemConfigured, systemMatch))
+    assert.isFalse(verifyEnclaveSystemSecret(systemConfigured, systemWrong))
+
+    const seenRequests: Array<{ readonly method: string; readonly url: string; readonly auth: string; readonly amzDate: string; readonly body: string }> = []
+    const stubFetch: typeof fetch = async (input, init) => {
+      const headers = Headers.fromInput(init?.headers)
+      const url = input instanceof URL ? input.toString() : typeof input === "string" ? input : input.url
+      const method = init?.method ?? "GET"
+      const body = typeof init?.body === "string" ? init.body : ""
+      seenRequests.push({
+        method,
+        url,
+        auth: headers.authorization ?? "",
+        amzDate: headers["x-amz-date"] ?? "",
+        body,
+      })
+      if (method === "GET" && url.includes("list-type=2")) {
+        return xmlResponse(
+          200,
+          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>households/hh_egress/doc-1.bin</Key></Contents></ListBucketResult>`,
+        )
+      }
+      if (method === "POST" && url.includes("?delete")) {
+        return xmlResponse(
+          200,
+          `<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>households/hh_egress/doc-1.bin</Key></Deleted></DeleteResult>`,
+        )
+      }
+      return jsonResponse(200, { KeyState: "PendingDeletion" })
+    }
+    const port = createHttpCryptoShredPort(
+      {
+        WEB_ORIGIN: "https://app.example.test",
+        PUBLIC_API_ORIGIN: "https://api.example.test",
+        KMS_ENDPOINT_URL: "http://127.0.0.1:4101",
+        S3_ENDPOINT_URL: "http://127.0.0.1:4102",
+        KMS_API_KEY: "AKIAKMSFIXTURE:kms-secret-fixture",
+        S3_API_KEY: "AKIAS3FIXTURE:s3-secret-fixture",
+      },
+      stubFetch,
+    )
+    assert.isDefined(port)
+    const receipt = try promise(() => port.shredHousehold({ householdId: "hh_egress", kmsKeyArn: "arn:aws:kms:us-east-1:000000000000:key/hdek-hh_egress" }))
+    assert.deepStrictEqual(receipt, { kmsScheduledDeletion: true, s3ObjectsPurged: true })
+    assert.strictEqual(seenRequests.length, 3)
+    assert.isTrue(seenRequests.every((r) => r.auth.startsWith("AWS4-HMAC-SHA256 ") && r.amzDate.length === 16))
+    assert.isTrue((seenRequests[0]?.auth ?? "").includes("/kms/aws4_request"))
+    assert.isFalse((seenRequests[0]?.body ?? "").includes("householdId"))
+    assert.isTrue((seenRequests[1]?.url ?? "").includes("list-type=2"))
+    assert.isTrue((seenRequests[1]?.auth ?? "").includes("/s3/aws4_request"))
+    assert.isTrue((seenRequests[2]?.url ?? "").includes("?delete"))
+    assert.isTrue((seenRequests[2]?.body ?? "").includes("<Key>households/hh_egress/doc-1.bin</Key>"))
+
+    const echo = try promise(() => startEgressEchoServer())
+    try ensuring(effect {
+      const telnyxKey = try Schema.decodeUnknownEffect(Schemas.SecretTelnyxApiKey)("telnyx-secret-fixture")
+      try postTelnyxBaaJson("dialFromSharedPool", echo.url, telnyxKey, "/v2/calls", { connection_id: "c1", from: "+15550100001", to: "+15550100099", record: "none" })
+      assert.deepStrictEqual(echo.seenAuth, ["Bearer telnyx-secret-fixture"])
+    }, Effect.sync(() => echo.close()))
+  })
+})

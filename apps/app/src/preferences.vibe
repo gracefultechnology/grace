@@ -3,7 +3,7 @@ import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { initial, machine, Machine as Workspaces, canSavePreferences, type admits as workspaceAdmits, type Event as WorkspaceEvent, type Workspace } from "../gen/app__workspace.effect.vibe"
 import {
-  Schemas, apply as applyPreferences, type DisplayPreferences, type ValidSettings, effectiveBrightness,
+  Schemas, apply as applyPreferences, defaults, type DisplayPreferences, type ValidSettings, effectiveBrightness,
   graceDeviceBrightnessCall, graceDeviceGetCall, graceDeviceVolumeCall, graceRecordsReadCall, graceRecordsWriteCall,
   muteChoice, restart, speechRatePercent, volumeChoice,
 } from "../gen/app__preferences.effect.vibe"
@@ -16,23 +16,34 @@ import { webView } from "./surfacePlugin.ts"
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const StoredOptions = Schema.Struct({ revision: Revision, value: Schema.optional(Schema.NullOr(Schema.String)) })
 schema WrittenOptions { revision: Revision }
+const StoredRecord = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 const Options = Schema.fromJsonString(Schemas.ValidSettings)
 const sameSettings = Schema.toEquivalence(Schemas.DisplayPreferences)
+
+effect function decodeStoredSettings(value: string): ValidSettings!unknown {
+  const direct = Schema.decodeUnknownOption(Options)(value)
+  if (Option.isSome(direct)) return direct.value
+  const raw = try Schema.decodeUnknownEffect(StoredRecord)(value)
+  return try Schema.decodeUnknownEffect(Schemas.ValidSettings)({ localPiiRedaction: defaults.localPiiRedaction, ...raw })
+}
 
 effect function record(port: PreferenceRecords) {
   const raw = try runNativeCall(graceRecordsReadCall.instance, nativePlatformFor(graceRecordsReadCall.instance), () => timeout(tryPromise(() => port.read({ name: "preferences" })), "2 seconds"))
   return try Schema.decodeUnknownEffect(StoredOptions)(raw)
 }
 
-export const preferenceWorkspace = (port: PreferenceRecords | undefined) => port === undefined ? machine() : Layer.unwrap(effect {
-  const start = effect {
-    const { value } = try record(port)
-    if (!value) return initial
-    const saved: ValidSettings = try Schema.decodeUnknownEffect(Options)(value)
-    return { ...initial, preferences: restart({ ...initial.preferences, durable: saved }, "PreferenceStore") }
-  } catch () => initial
-  return machine(start)
-})
+export const preferenceWorkspace = (port: PreferenceRecords | undefined, videoCallingEnabled = false) => {
+  const flagged: Workspace = { ...initial, device: { ...initial.device, videoCallingEnabled } }
+  return port === undefined ? machine(flagged) : Layer.unwrap(effect {
+    const start = effect {
+      const { value } = try record(port)
+      if (!value) return flagged
+      const saved: ValidSettings = try decodeStoredSettings(value)
+      return { ...flagged, preferences: restart({ ...flagged.preferences, durable: saved }, "PreferenceStore") }
+    } catch () => flagged
+    return machine(start)
+  })
+}
 
 function speakSample(rate: number, volume: number, name?: string) {
   const host = webView.window
@@ -61,7 +72,7 @@ export effect function sampleVoice(name?: string) {
       const rate = speechRatePercent({ ...current.preferences.session, pace: item.effect.pace }) / 100
       const spoke = Effect.try(() => speakSample(rate, item.effect.volume, name)) catch () => false
       if (!spoke) {
-        notices.raise({ source: "Settings", offer: "NoOffer", subject: "The tablet couldn’t play a voice sample." }) catch () => undefined
+        notices.raise({ source: "Settings", offer: "NoOffer", subject: "The tablet couldn’t play a voice sample.", told: "WentWrong" }, false) catch () => undefined
       }
     }
   }
@@ -182,7 +193,7 @@ export const applyDeviceChoices = (port: PreferenceDevice | undefined) => Layer.
     } catch () => undefined
     confirmed = applied
     if (!applied && requested && sameChoice((try workspace.get()).preferences.session, choice)) {
-      notices.raise({ source: "Settings", offer: "NoOffer", subject: "The tablet couldn’t apply that setting." }) catch () => undefined
+      notices.raise({ source: "Settings", offer: "NoOffer", subject: "The tablet couldn’t apply that setting.", told: "WentWrong" }, false) catch () => undefined
     }
   })
 })

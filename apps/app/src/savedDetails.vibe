@@ -167,7 +167,7 @@ const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
       return true
     },
     forgetAll: effect () => {
-      const next = machine.send({ type: "forgetAll" }, sentBy("MemoryUser")) catch () => undefined
+      const next = machine.send({ type: "forgetAll", answer: "ForgetEverything" }, sentBy("MemoryUser")) catch () => undefined
       if (next === undefined) return false
       try persist()
       return true

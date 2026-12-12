@@ -1,0 +1,177 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyNonHipaaEligibleAwsServices",
+      "Effect": "Deny",
+      "NotAction": [
+        "acm:*",
+        "artifact:*",
+        "autoscaling:*",
+        "backup:*",
+        "bedrock:*",
+        "cloudtrail:*",
+        "cloudwatch:*",
+        "config:*",
+        "ec2:*",
+        "ecr:*",
+        "ecs:*",
+        "elasticloadbalancing:*",
+        "events:*",
+        "guardduty:*",
+        "iam:*",
+        "kms:*",
+        "logs:*",
+        "organizations:*",
+        "polly:*",
+        "rds:*",
+        "route53:*",
+        "s3:*",
+        "secretsmanager:*",
+        "securityhub:*",
+        "ses:*",
+        "sns:*",
+        "sqs:*",
+        "ssm:*",
+        "sts:*",
+        "support:*",
+        "tag:*",
+        "textract:*",
+        "transcribe:*",
+        "vpc-lattice:*",
+        "wafv2:*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyUnapprovedRegionsOutsideUsHipaa",
+      "Effect": "Deny",
+      "NotAction": [
+        "artifact:*",
+        "iam:*",
+        "organizations:*",
+        "route53:*",
+        "sts:*",
+        "support:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": [
+            "us-east-1",
+            "us-west-2"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DenyUnencryptedRds",
+      "Effect": "Deny",
+      "Action": [
+        "rds:CreateDBInstance",
+        "rds:CreateDBCluster",
+        "rds:RestoreDBInstanceFromS3"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "BoolIfExists": {
+          "rds:StorageEncrypted": "false"
+        }
+      }
+    },
+    {
+      "Sid": "DenyPublicRdsInstances",
+      "Effect": "Deny",
+      "Action": [
+        "rds:CreateDBInstance",
+        "rds:CreateDBInstanceReadReplica",
+        "rds:ModifyDBInstance",
+        "rds:RestoreDBInstanceFromDBSnapshot",
+        "rds:RestoreDBInstanceFromS3",
+        "rds:RestoreDBInstanceToPointInTime"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "Bool": {
+          "rds:PubliclyAccessible": "true"
+        }
+      }
+    },
+    {
+      "Sid": "DenyS3UploadsWithoutKms",
+      "Effect": "Deny",
+      "Action": "s3:PutObject",
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "s3:x-amz-server-side-encryption": "false"
+        },
+        "StringNotEquals": {
+          "s3:x-amz-server-side-encryption": "aws:kms"
+        }
+      }
+    },
+    {
+      "Sid": "DenyDisablingCoreSecurityAndAuditControls",
+      "Effect": "Deny",
+      "Action": [
+        "cloudtrail:DeleteTrail",
+        "cloudtrail:StopLogging",
+        "cloudtrail:UpdateTrail",
+        "config:DeleteConfigurationRecorder",
+        "config:StopConfigurationRecorder",
+        "ec2:DeleteFlowLogs",
+        "guardduty:DeleteDetector",
+        "guardduty:DisassociateFromMasterAccount",
+        "guardduty:StopMonitoringMembers",
+        "kms:DisableKeyRotation",
+        "organizations:LeaveOrganization",
+        "securityhub:DisableSecurityHub",
+        "wafv2:DisassociateWebACL"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyChangingPublicAccessBlocks",
+      "Effect": "Deny",
+      "Action": [
+        "s3:PutAccountPublicAccessBlock",
+        "s3:PutBucketPublicAccessBlock"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "${deploy_role_arn}"
+        }
+      }
+    },
+    {
+      "Sid": "DenyNonHouseholdKmsKeyDeletion",
+      "Effect": "Deny",
+      "Action": "kms:ScheduleKeyDeletion",
+      "Resource": "*",
+      "Condition": {
+        "StringNotEqualsIfExists": {
+          "aws:ResourceTag/GraceKeyScope": "household-hdek"
+        }
+      }
+    },
+    {
+      "Sid": "DenyTamperingGraceKeyScopeTag",
+      "Effect": "Deny",
+      "Action": [
+        "kms:TagResource",
+        "kms:UntagResource"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEqualsIgnoreCase": {
+          "aws:TagKeys": "GraceKeyScope"
+        },
+        "ArnNotLike": {
+          "aws:PrincipalArn": "${deploy_role_arn}"
+        }
+      }
+    }
+  ]
+}

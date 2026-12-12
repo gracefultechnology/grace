@@ -1,4 +1,4 @@
-// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"
+// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
 import { Exit } from "effect";
 import { type Notices as NoticesState, settingsNeedsYou } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";

@@ -1,0 +1,381 @@
+// spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { isAllowedProviderUrl } from "@repo/concierge"
+import {
+  Schemas,
+  declassifyKmsApiKeyPresent,
+  declassifyS3ApiKeyPresent,
+  declassifyToKmsBearerHeader,
+  declassifyToS3BearerHeader,
+  type SecretKmsApiKey,
+  type SecretS3ApiKey,
+} from "../../gen/cloud__enclave.effect.vibe"
+import type { EnclaveEnv } from "../enclaveSchemas.ts"
+
+module node {
+  import { createHash } from "node:crypto"
+
+  const TEXT_ENCODER = new TextEncoder()
+
+  export interface AwsSigV4Credentials {
+    readonly accessKeyId: string
+    readonly secretAccessKey: string
+    readonly sessionToken?: string
+    readonly region: string
+  }
+
+  export interface SignedAwsRequest {
+    readonly method: "GET" | "POST"
+    readonly url: URL
+    readonly service: "kms" | "s3"
+    readonly headers?: Readonly<Record<string, string>>
+    readonly body?: string
+    readonly rawSecret?: string
+    readonly accessKeyId?: string
+    readonly secretAccessKey?: string
+    readonly sessionToken?: string
+    readonly region: string
+    readonly timeoutMs: number
+    readonly now?: Date
+  }
+
+  function resolveAwsCredentials(input: SignedAwsRequest): AwsSigV4Credentials {
+    const sessionToken = input.sessionToken?.trim() || undefined
+    const rawSecret = input.rawSecret?.trim()
+    if (rawSecret !== undefined && rawSecret.length > 0) {
+      const sep = rawSecret.indexOf(":")
+      if (sep > 0 && sep < rawSecret.length - 1) {
+        return {
+          accessKeyId: rawSecret.slice(0, sep),
+          secretAccessKey: rawSecret.slice(sep + 1),
+          ...(sessionToken === undefined ? {} : { sessionToken }),
+          region: input.region,
+        }
+      }
+      return {
+        accessKeyId: input.accessKeyId?.trim() || "AKIA_GRACE_ENCLAVE",
+        secretAccessKey: rawSecret,
+        ...(sessionToken === undefined ? {} : { sessionToken }),
+        region: input.region,
+      }
+    }
+    return {
+      accessKeyId: input.accessKeyId?.trim() ?? "",
+      secretAccessKey: input.secretAccessKey?.trim() ?? "",
+      ...(sessionToken === undefined ? {} : { sessionToken }),
+      region: input.region,
+    }
+  }
+
+  function toHex(bytes: Uint8Array): string {
+    return Buffer.from(bytes).toString("hex")
+  }
+
+  async function sha256Hex(input: string | Uint8Array): Promise<string> {
+    const data = typeof input === "string" ? TEXT_ENCODER.encode(input) : new Uint8Array(input)
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", data)
+    return toHex(new Uint8Array(digest))
+  }
+
+  async function hmacSha256(key: Uint8Array, message: string): Promise<Uint8Array<ArrayBuffer>> {
+    const keyBytes = new Uint8Array(key)
+    const cryptoKey = await globalThis.crypto.subtle.importKey(
+      "raw",
+      keyBytes,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    )
+    const sig = await globalThis.crypto.subtle.sign("HMAC", cryptoKey, TEXT_ENCODER.encode(message))
+    return new Uint8Array(sig)
+  }
+
+  function encodeRfc3986(value: string): string {
+    return encodeURIComponent(value).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)
+  }
+
+  function canonicalUriFor(url: URL): string {
+    return url.pathname
+      .split("/")
+      .map((segment) => encodeRfc3986(decodeURIComponent(segment)))
+      .join("/")
+  }
+
+  function canonicalQueryFor(url: URL): string {
+    const entries: Array<readonly [string, string]> = []
+    url.searchParams.forEach((value, key) => {
+      entries.push([encodeRfc3986(key), encodeRfc3986(value)])
+    })
+    entries.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])))
+    return entries.map(([k, v]) => `${k}=${v}`).join("&")
+  }
+
+  function formatAmzDate(date: Date): { readonly amzDate: string; readonly dateStamp: string } {
+    const iso = date.toISOString().replace(/[:-]|\.\d{3}/g, "")
+    return {
+      amzDate: iso,
+      dateStamp: iso.slice(0, 8),
+    }
+  }
+
+  /** @throws {never} */
+  export function md5Base64(body: string): string {
+    return createHash("md5").update(body, "utf8").digest("base64")
+  }
+
+  /** @throws {Error} */
+  export async function signAwsSigV4Headers(input: SignedAwsRequest): Promise<Readonly<Record<string, string>>> {
+    const credentials = resolveAwsCredentials(input)
+    const bodyText = input.body ?? ""
+    const payloadHash = await sha256Hex(bodyText)
+    const { amzDate, dateStamp } = formatAmzDate(input.now ?? new Date())
+    const normalized: Record<string, string> = {
+      host: input.url.host,
+      "x-amz-content-sha256": payloadHash,
+      "x-amz-date": amzDate,
+    }
+    if (credentials.sessionToken !== undefined && credentials.sessionToken.length > 0) {
+      normalized["x-amz-security-token"] = credentials.sessionToken
+    }
+    for (const [k, v] of Object.entries(input.headers ?? {})) {
+      normalized[k.toLowerCase()] = v.trim().replace(/\s+/g, " ")
+    }
+    const sortedKeys = Object.keys(normalized).sort()
+    const canonicalHeaders = sortedKeys.map((k) => `${k}:${normalized[k] ?? ""}\n`).join("")
+    const signedHeaders = sortedKeys.join(";")
+    const canonicalRequest = [
+      input.method,
+      canonicalUriFor(input.url),
+      canonicalQueryFor(input.url),
+      canonicalHeaders,
+      signedHeaders,
+      payloadHash,
+    ].join("\n")
+    const credentialScope = `${dateStamp}/${credentials.region}/${input.service}/aws4_request`
+    const stringToSign = [
+      "AWS4-HMAC-SHA256",
+      amzDate,
+      credentialScope,
+      await sha256Hex(canonicalRequest),
+    ].join("\n")
+    const kDate = await hmacSha256(TEXT_ENCODER.encode(`AWS4${credentials.secretAccessKey}`), dateStamp)
+    const kRegion = await hmacSha256(kDate, credentials.region)
+    const kService = await hmacSha256(kRegion, input.service)
+    const kSigning = await hmacSha256(kService, "aws4_request")
+    const signature = toHex(await hmacSha256(kSigning, stringToSign))
+    return {
+      ...normalized,
+      authorization: `AWS4-HMAC-SHA256 Credential=${credentials.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    }
+  }
+
+  /** @throws {Error} */
+  export async function executeSignedAwsHttp(
+    request: SignedAwsRequest,
+    fetchImpl?: typeof fetch,
+  ): Promise<Response> {
+    const signedHeaders = await signAwsSigV4Headers(request)
+    const doFetch = fetchImpl ?? globalThis.fetch
+    return doFetch(request.url, {
+      method: request.method,
+      headers: signedHeaders,
+      ...(request.body === undefined ? {} : { body: request.body }),
+      redirect: "error",
+      signal: AbortSignal.timeout(request.timeoutMs),
+    })
+  }
+}
+
+import { executeSignedAwsHttp, md5Base64 } from node
+
+export interface HttpCryptoShredReceipt {
+  readonly kmsScheduledDeletion: boolean
+  readonly s3ObjectsPurged: boolean
+}
+
+export interface HttpCryptoShredPort {
+  shredHousehold(input: {
+    readonly householdId: string
+    readonly kmsKeyArn: string
+  }): Promise<HttpCryptoShredReceipt>
+}
+
+const DEFAULT_SHRED_TIMEOUT_MS = 8_000
+const MAX_LIST_PAGES = 1000
+const DELETE_BATCH_SIZE = 1000
+const KMS_BASE_HEADERS: Readonly<Record<string, string>> = {
+  "content-type": "application/x-amz-json-1.1",
+  "x-amz-target": "TrentService.ScheduleKeyDeletion",
+}
+
+function parseAllowedOrigin(raw: string | undefined): URL | undefined {
+  const origin = raw?.trim()
+  if (!origin) return undefined
+  const url = URL.parse(origin)
+  return url && isAllowedProviderUrl(url) ? url : undefined
+}
+
+function parseKmsKey(raw: string | undefined): SecretKmsApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretKmsApiKey)(trimmed))
+  return decoded !== undefined && declassifyKmsApiKeyPresent(decoded) ? decoded : undefined
+}
+
+function parseS3Key(raw: string | undefined): SecretS3ApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretS3ApiKey)(trimmed))
+  return decoded !== undefined && declassifyS3ApiKeyPresent(decoded) ? decoded : undefined
+}
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replaceAll("&apos;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&gt;", ">")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&amp;", "&")
+}
+
+function escapeXml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;")
+}
+
+function parseListObjectsV2Xml(xml: string): { readonly keys: readonly string[]; readonly nextContinuationToken: string | undefined } {
+  const keys: string[] = []
+  for (const match of xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)) {
+    const rawKey = match[1]
+    if (rawKey !== undefined && rawKey.length > 0) {
+      keys.push(decodeXmlEntities(rawKey))
+    }
+  }
+  const truncated = /<IsTruncated>\s*true\s*<\/IsTruncated>/i.test(xml)
+  const tokenMatch = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(xml)
+  const nextContinuationToken = truncated && tokenMatch?.[1] ? decodeXmlEntities(tokenMatch[1]) : undefined
+  return { keys, nextContinuationToken }
+}
+
+function buildDeleteObjectsXml(keys: readonly string[]): string {
+  const objects = keys.map((key) => `<Object><Key>${escapeXml(key)}</Key></Object>`).join("")
+  return `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>true</Quiet>${objects}</Delete>`
+}
+
+export function createHttpCryptoShredPort(
+  env: EnclaveEnv,
+  fetchImpl?: typeof fetch,
+): HttpCryptoShredPort | undefined {
+  const kmsUrl = parseAllowedOrigin(env.KMS_ENDPOINT_URL)
+  const s3Url = parseAllowedOrigin(env.S3_ENDPOINT_URL)
+  if (kmsUrl === undefined || s3Url === undefined) return undefined
+  const bucket = env.S3_PHI_BUCKET?.trim() || "grace-phi-enclave"
+  const region = env.AWS_REGION?.trim() || "us-east-1"
+  const kmsKey = parseKmsKey(env.KMS_API_KEY)
+  const s3Key = parseS3Key(env.S3_API_KEY)
+  const hasAmbientAwsCreds =
+    (env.AWS_ACCESS_KEY_ID?.trim().length ?? 0) > 0 &&
+    (env.AWS_SECRET_ACCESS_KEY?.trim().length ?? 0) > 0
+  if ((kmsKey === undefined && !hasAmbientAwsCreds) || (s3Key === undefined && !hasAmbientAwsCreds)) {
+    return undefined
+  }
+  const sharedAwsMeta = {
+    ...(env.AWS_ACCESS_KEY_ID === undefined ? {} : { accessKeyId: env.AWS_ACCESS_KEY_ID }),
+    ...(env.AWS_SECRET_ACCESS_KEY === undefined ? {} : { secretAccessKey: env.AWS_SECRET_ACCESS_KEY }),
+    ...(env.AWS_SESSION_TOKEN === undefined ? {} : { sessionToken: env.AWS_SESSION_TOKEN }),
+    region,
+  }
+
+  return {
+    async shredHousehold({ householdId, kmsKeyArn }) {
+      const kmsRes = await executeSignedAwsHttp(
+        {
+          method: "POST",
+          url: new URL("/", kmsUrl),
+          service: "kms",
+          headers: KMS_BASE_HEADERS,
+          body: JSON.stringify({
+            KeyId: kmsKeyArn,
+            PendingWindowInDays: 7,
+          }),
+          ...sharedAwsMeta,
+          ...(kmsKey === undefined ? {} : { rawSecret: declassifyToKmsBearerHeader(kmsKey) }),
+          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+        },
+        fetchImpl,
+      )
+      if (!kmsRes.ok) {
+        await kmsRes.body?.cancel().catch(() => undefined)
+        throw new Error(`KMS ScheduleKeyDeletion failed with HTTP ${String(kmsRes.status)}`)
+      }
+      await kmsRes.body?.cancel().catch(() => undefined)
+
+      const prefix = `households/${householdId}/`
+      const bucketPath = `/${encodeURIComponent(bucket)}`
+      let continuationToken: string | undefined
+      for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+        const listUrl = new URL(bucketPath, s3Url)
+        listUrl.searchParams.set("list-type", "2")
+        listUrl.searchParams.set("prefix", prefix)
+        if (continuationToken !== undefined) {
+          listUrl.searchParams.set("continuation-token", continuationToken)
+        }
+        const listRes = await executeSignedAwsHttp(
+          {
+            method: "GET",
+            url: listUrl,
+            service: "s3",
+            ...sharedAwsMeta,
+            ...(s3Key === undefined ? {} : { rawSecret: declassifyToS3BearerHeader(s3Key) }),
+            timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+          },
+          fetchImpl,
+        )
+        if (!listRes.ok) {
+          await listRes.body?.cancel().catch(() => undefined)
+          throw new Error(`S3 ListObjectsV2 failed with HTTP ${String(listRes.status)}`)
+        }
+        const listXml = await listRes.text()
+        const parsed = parseListObjectsV2Xml(listXml)
+        for (let offset = 0; offset < parsed.keys.length; offset += DELETE_BATCH_SIZE) {
+          const batch = parsed.keys.slice(offset, offset + DELETE_BATCH_SIZE)
+          const deleteXml = buildDeleteObjectsXml(batch)
+          const deleteUrl = new URL(`${bucketPath}?delete`, s3Url)
+          const deleteRes = await executeSignedAwsHttp(
+            {
+              method: "POST",
+              url: deleteUrl,
+              service: "s3",
+              headers: {
+                "content-type": "application/xml",
+                "content-md5": md5Base64(deleteXml),
+              },
+              body: deleteXml,
+              ...sharedAwsMeta,
+              ...(s3Key === undefined ? {} : { rawSecret: declassifyToS3BearerHeader(s3Key) }),
+              timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+            },
+            fetchImpl,
+          )
+          if (!deleteRes.ok) {
+            await deleteRes.body?.cancel().catch(() => undefined)
+            throw new Error(`S3 DeleteObjects failed with HTTP ${String(deleteRes.status)}`)
+          }
+          const deleteResultXml = await deleteRes.text()
+          if (/<Error>/.test(deleteResultXml)) {
+            throw new Error("S3 DeleteObjects reported object deletion errors")
+          }
+        }
+        if (parsed.nextContinuationToken === undefined) {
+          break
+        }
+        continuationToken = parsed.nextContinuationToken
+      }
+
+      return { kmsScheduledDeletion: true, s3ObjectsPurged: true }
+    },
+  }
+}

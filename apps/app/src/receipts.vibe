@@ -1,28 +1,43 @@
-// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/network.md, "Story: Join the network I choose"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/network.md, "Story: Join the network I choose"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
 import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
 import { decodeEvent as decodeVaultEvent, machine as vaultMachine, Machine as VaultMachine, type Event as VaultEvent, type VaultActor } from "../gen/app.effect.vibe"
 import { decodeEvent as decodeAccountsEvent, machine as accountsMachine, Machine as AccountsMachine, type AccountActor, type Event as AccountsEvent } from "../gen/app__accounts.effect.vibe"
-import { browseAction, decodeEvent as decodeBrowserEvent, machine as browserMachine, Machine as BrowserMachine, navigateAction, privateSignInAction } from "../gen/app__browser.effect.vibe"
+import { browseAction, decodeEvent as decodeBrowserEvent, machine as browserMachine, Machine as BrowserMachine, navigateAction } from "../gen/app__browser.effect.vibe"
 import { decodeEvent as decodeCalendarEntryEvent, dismissReminderAction, machine as calendarEntryMachine, Machine as CalendarEntryMachine, type CalendarActor } from "../gen/app__calendar.effect.vibe"
 import { decodeEvent as decodeCalendarEvent, machine as calendarMachine, Machine as CalendarMachine, type CalendarView, type Event as CalendarEvent, type NotAnEvent as CalendarNotAnEvent, type Rejected as CalendarRejected, type ViewActor } from "../gen/app__calendarView.effect.vibe"
 import { decodeEvent as decodeConversationEvent, machine as conversationMachine, Machine as ConversationMachine, type ConversationActor, type Event as ConversationEvent } from "../gen/app__conversation.effect.vibe"
 import { decodeEvent as decodeMailEvent, machine as mailMachine, Machine as MailMachine, type Event as MailEvent, type MailActor, type Mailbox, type NotAnEvent as MailNotAnEvent, type Rejected as MailRejected } from "../gen/app__email.effect.vibe"
 import { decodeEvent as decodeFilesEvent, findFileAction, machine as filesMachine, Machine as FilesMachine, type Event as FileEvent, type FileActor } from "../gen/app__files.effect.vibe"
+import { decodeEvent as decodeLocalPiiEvent, machine as localPiiMachine, Machine as LocalPiiMachine, type Event as LocalPiiEvent, type PiiActor } from "../gen/app__localPii.effect.vibe"
+import { decodeEvent as decodeMailChoicesEvent, machine as mailChoicesMachine, Machine as MailChoicesMachine, type Event as MailChoicesEvent } from "../gen/app__mailboxes.effect.vibe"
+import type { MemoryActor } from "../gen/app__memory.effect.vibe"
+import { decodeEvent as decodeMusicEvent, machine as musicMachine, Machine as MusicMachine, playMusicAction, type Event as MusicEvent, type MusicActor } from "../gen/app__music.effect.vibe"
 import { decodeEvent as decodeNetworkEvent, machine as networkMachine, Machine as NetworkMachine, type Event as NetworkEvent, type NetworkActor } from "../gen/app__network.effect.vibe"
 import { decodeEvent as decodeNoticesEvent, machine as noticesMachine, Machine as NoticesMachine, type Event as NoticeEvent, type NoticeActor } from "../gen/app__notices.effect.vibe"
 import { decodeEvent as decodePreferenceEvent, machine as preferencesMachine, Machine as PreferencesMachine, type Event as PreferenceEvent, type PreferenceActor } from "../gen/app__preferences.effect.vibe"
+import { type admits as prepAdmits, decodeEvent as decodePrepEvent, machine as prepMachine, Machine as PrepMachine, type Event as PrepEvent } from "../gen/app__prep.effect.vibe"
+import { decodeEvent as decodeProposalEvent, machine as proposalMachine, Machine as ProposalMachine, type Event as ProposalEvent, type ProposalActor } from "../gen/app__proposal.effect.vibe"
+import { decodeEvent as decodeSavedDetailsEvent, machine as savedDetailsMachine, Machine as SavedDetailsMachine, type Event as SavedDetailsEvent } from "../gen/app__savedDetails.effect.vibe"
 import { decodeEvent as decodeSetupEvent, machine as setupMachine, Machine as SetupMachine, type Event as SetupEvent } from "../gen/app__setup.effect.vibe"
+import { decodeEvent as decodeSurfaceEvent, machine as surfaceMachine, Machine as SurfaceMachine, type Event as SurfaceEvent } from "../gen/app__surface.effect.vibe"
 import { decodeEvent as decodeUpdatesEvent, machine as updatesMachine, Machine as UpdatesMachine, type Event as UpdatesEvent, type UpdateActor } from "../gen/app__updates.effect.vibe"
+import { decodeEvent as decodeVideosEvent, machine as videosMachine, Machine as VideosMachine, playVideoAction, type Event as VideoEvent, type VideoActor } from "../gen/app__videos.effect.vibe"
 import { decodeEvent as decodeWebsiteEvent, machine as websiteMachine, Machine as WebsiteMachine, type Event as WebsiteEvent, type WebsiteActor } from "../gen/app__websiteRequests.effect.vibe"
 import { decodeEvent as decodeWorkspaceEvent, machine as workspaceMachine, Machine as WorkspaceMachine, type Event as WorkspaceEvent, type WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { dispatchAgentAction, dispatchUnownedAgentAction } from "./kinds/agentAction.vibe"
 
+type PrepActor = (typeof prepAdmits)[PrepEvent["type"]][number]
+
 type MailSendReceipt = Receipt<"app__email", "send-mail", MailEvent["type"]>
 type CalendarReceipt = Receipt<"app__calendarView", "calendar-store" | "calendar-delete", CalendarEvent["type"]>
+type FilesReceipt = Receipt<"app__files", "save-files" | "delete-photo" | "share-photo" | "findFile", FileEvent["type"]>
+type MusicReceipt = Receipt<"app__music", "play-music" | "choose-stations", MusicEvent["type"]>
+type VideosReceipt = Receipt<"app__videos", "play-video" | "set-video-captions", VideoEvent["type"]>
+type SavedDetailsReceipt = Receipt<"app__savedDetails", "remember-detail" | "forget-detail" | "forget-all", SavedDetailsEvent["type"]>
 type PreferenceReceipt = Receipt<"app__preferences", "save-preferences", PreferenceEvent["type"]>
 type SetupReceipt = Receipt<"app__setup", "confirm-tablet-sign-in" | "password-backup-submit", SetupEvent["type"]>
-type WorkspaceReceipt = Receipt<"app__workspace", "save-preferences" | "submit-commitment" | "speech-socket-open" | "approveCommitment" | "approveSpokenCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", WorkspaceEvent["type"]>
+type WorkspaceReceipt = Receipt<"app__workspace", "save-preferences" | "submit-commitment" | "speech-socket-open" | "confirmCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", WorkspaceEvent["type"]>
 type AccountsReceipt = Receipt<"app__accounts", "connect-account" | "remove-account", AccountsEvent["type"]>
 type NetworkReceipt = Receipt<"app__network", "join-wifi" | "forget-wifi", NetworkEvent["type"]>
 type WebsiteReceipt = Receipt<"app__websiteRequests", "answer-website-request" | "clear-browsing-data", WebsiteEvent["type"]>
@@ -56,7 +71,7 @@ export effect function recordSetupReceipt<E extends SetupEvent>(proof: Accepted<
   return try record("app__setup", name, proof)
 }
 
-export effect function recordWorkspaceReceipt<E extends WorkspaceEvent>(name: "save-preferences" | "submit-commitment" | "speech-socket-open" | "approveCommitment" | "approveSpokenCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", proof: Accepted<"app__workspace", E>): Receipt<"app__workspace", "save-preferences" | "submit-commitment" | "speech-socket-open" | "approveCommitment" | "approveSpokenCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", E["type"]>!! {
+export effect function recordWorkspaceReceipt<E extends WorkspaceEvent>(name: "save-preferences" | "submit-commitment" | "speech-socket-open" | "confirmCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", proof: Accepted<"app__workspace", E>): Receipt<"app__workspace", "save-preferences" | "submit-commitment" | "speech-socket-open" | "confirmCommitment" | "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment", E["type"]>!! {
   return try record("app__workspace", name, proof)
 }
 
@@ -78,6 +93,18 @@ export effect function recordVaultReceipt<E extends VaultEvent>(name: "vault-unl
 
 export effect function recordConversationReceipt<E extends ConversationEvent>(name: "speech-socket-open", proof: Accepted<"app__conversation", E>): Receipt<"app__conversation", "speech-socket-open", E["type"]>!! {
   return try record("app__conversation", name, proof)
+}
+
+export effect function recordMusicReceipt<E extends MusicEvent>(name: "play-music" | "choose-stations", proof: Accepted<"app__music", E>): Receipt<"app__music", "play-music" | "choose-stations", E["type"]>!! {
+  return try record("app__music", name, proof)
+}
+
+export effect function recordVideosReceipt<E extends VideoEvent>(name: "play-video" | "set-video-captions", proof: Accepted<"app__videos", E>): Receipt<"app__videos", "play-video" | "set-video-captions", E["type"]>!! {
+  return try record("app__videos", name, proof)
+}
+
+effect function recordSavedDetailsReceipt<E extends SavedDetailsEvent>(name: "remember-detail" | "forget-detail" | "forget-all", proof: Accepted<"app__savedDetails", E>): Receipt<"app__savedDetails", "remember-detail" | "forget-detail" | "forget-all", E["type"]>!! {
+  return try record("app__savedDetails", name, proof)
 }
 
 export service MailboxDriver {
@@ -138,6 +165,32 @@ export const calendarDriver = Layer.effect(CalendarDriver, effect {
   }
 })
 
+export const filesMachineLayer = filesMachine()
+
+export effect function readFiles() {
+  return try (try FilesMachine).get()
+}
+
+export effect function receiveFiles(raw: unknown, actor: FileActor) {
+  const files = try FilesMachine
+  const event = try decodeFilesEvent(raw)
+  if (event.type === "findFiles" && actor === findFileAction.instance.as) {
+    const proven = try dispatchAgentAction(findFileAction, event, sentBy(findFileAction.instance.as), (ev, by) => files.send(ev, by))
+    const receipts: readonly FilesReceipt[] = [try recordFilesReceipt("findFile", proven)]
+    return { state: proven.state, out: proven.out, receipts }
+  }
+  const proven = try files.receive(event, sentBy(actor))
+  const receipts: readonly FilesReceipt[] = event.type === "saveFiles"
+    ? [try recordFilesReceipt("save-files", proven)]
+    : event.type === "deleteFile"
+      ? [try recordFilesReceipt("delete-photo", proven)]
+      : event.type === "sharePhoto"
+        ? [try recordFilesReceipt("share-photo", proven)]
+        : event.type === "findFiles"
+          ? [try recordFilesReceipt("findFile", proven)]
+          : []
+  return { state: proven.state, out: proven.out, receipts }
+}
 export const preferencesMachineLayer = preferencesMachine()
 
 export effect function readPreferences() {
@@ -182,13 +235,9 @@ export effect function receiveWorkspace(raw: unknown, actor: WorkspaceActor) {
   const proven = try workspace.receive(event, sentBy(actor))
   const receipts: readonly WorkspaceReceipt[] = event.type === "savePreferences"
     ? [try recordWorkspaceReceipt("save-preferences", proven)]
-    : event.type === "submitCommitment"
+    : event.type === "confirmCommitment"
       ? [try recordWorkspaceReceipt("submit-commitment", proven)]
-      : event.type === "approveCommitment"
-        ? [try recordWorkspaceReceipt("approveCommitment", proven)]
-        : event.type === "approveSpokenCommitment"
-          ? [try recordWorkspaceReceipt("approveSpokenCommitment", proven)]
-          : []
+      : []
   return { state: proven.state, out: proven.out, receipts }
 }
 
@@ -290,28 +339,125 @@ export effect function receiveVault(raw: unknown, actor: VaultActor) {
   return { state: proven, receipts }
 }
 
-export const filesMachineLayer = filesMachine()
+export const musicMachineLayer = musicMachine()
 
-export const readFiles = () => Effect.flatMap(FilesMachine, (m) => m.get())
+export effect function readMusic() {
+  return try (try MusicMachine).get()
+}
 
-export effect function receiveFiles(raw: unknown, actor: FileActor) {
-  const files = try FilesMachine
-  const event = try decodeFilesEvent(raw)
-  if (event.type === "findFiles" && actor === findFileAction.instance.as) {
-    const proven = try dispatchAgentAction(findFileAction, event, sentBy(findFileAction.instance.as), (ev, by) => files.send(ev, by))
-    return { state: proven.state, out: proven.out, receipts: [try recordFilesReceipt("findFile", proven)] }
+export effect function receiveMusic(raw: unknown, actor: MusicActor) {
+  const music = try MusicMachine
+  const event = try decodeMusicEvent(raw)
+  if (event.type === "play" && actor === playMusicAction.instance.as) {
+    const proven = try dispatchAgentAction(playMusicAction, event, sentBy(playMusicAction.instance.as), (ev, by) => music.send(ev, by))
+    const receipts: readonly MusicReceipt[] = [try recordMusicReceipt("play-music", proven)]
+    return { state: proven, receipts }
   }
-  const proven = try files.receive(event, sentBy(actor))
-  const receipts = event.type === "saveFiles"
-    ? [try recordFilesReceipt("save-files", proven)]
-    : event.type === "deletePhoto"
-      ? [try recordFilesReceipt("delete-photo", proven)]
-      : event.type === "sharePhoto"
-        ? [try recordFilesReceipt("share-photo", proven)]
-        : event.type === "findFiles"
-          ? [try recordFilesReceipt("findFile", proven)]
-          : []
+  const proven = try music.receive(event, sentBy(actor))
+  const receipts: readonly MusicReceipt[] = event.type === "play"
+    ? [try recordMusicReceipt("play-music", proven)]
+    : event.type === "chooseStations"
+      ? [try recordMusicReceipt("choose-stations", proven)]
+      : []
+  return { state: proven, receipts }
+}
+
+export const videosMachineLayer = videosMachine()
+
+export effect function readVideos() {
+  return try (try VideosMachine).get()
+}
+
+export effect function receiveVideos(raw: unknown, actor: VideoActor) {
+  const videos = try VideosMachine
+  const event = try decodeVideosEvent(raw)
+  if (event.type === "playVideo" && actor === playVideoAction.instance.as) {
+    const proven = try dispatchAgentAction(playVideoAction, event, sentBy(playVideoAction.instance.as), (ev, by) => videos.send(ev, by))
+    const receipts: readonly VideosReceipt[] = [try recordVideosReceipt("play-video", proven)]
+    return { state: proven, receipts }
+  }
+  const proven = try videos.receive(event, sentBy(actor))
+  const receipts: readonly VideosReceipt[] = event.type === "playVideo"
+    ? [try recordVideosReceipt("play-video", proven)]
+    : event.type === "setCaptions"
+      ? [try recordVideosReceipt("set-video-captions", proven)]
+      : []
+  return { state: proven, receipts }
+}
+export const mailboxesMachineLayer = mailChoicesMachine()
+
+export effect function readMailboxes() {
+  return try (try MailChoicesMachine).get()
+}
+
+export effect function receiveMailboxes(raw: unknown) {
+  const mailboxes = try MailChoicesMachine
+  const event = try decodeMailChoicesEvent(raw)
+  const proven = try mailboxes.receive(event)
+  const receipts: readonly Receipt<"app__mailboxes", never, MailChoicesEvent["type"]>[] = []
+  return { state: proven, receipts }
+}
+
+export const prepMachineLayer = prepMachine()
+
+export effect function readPrep() {
+  return try (try PrepMachine).get()
+}
+
+export effect function receivePrep(raw: unknown, actor: PrepActor) {
+  const prep = try PrepMachine
+  const event = try decodePrepEvent(raw)
+  const proven = try prep.receive(event, sentBy(actor))
+  const receipts: readonly Receipt<"app__prep", never, PrepEvent["type"]>[] = []
   return { state: proven.state, out: proven.out, receipts }
+}
+
+export const proposalMachineLayer = proposalMachine()
+
+export effect function readProposal() {
+  return try (try ProposalMachine).get()
+}
+
+export effect function receiveProposal(raw: unknown, actor: ProposalActor) {
+  const proposal = try ProposalMachine
+  const event = try decodeProposalEvent(raw)
+  const proven = try proposal.receive(event, sentBy(actor))
+  const receipts: readonly Receipt<"app__proposal", never, ProposalEvent["type"]>[] = []
+  return { state: proven, receipts }
+}
+
+export const savedDetailsMachineLayer = savedDetailsMachine()
+
+export effect function readSavedDetails() {
+  return try (try SavedDetailsMachine).get()
+}
+
+export effect function receiveSavedDetails(raw: unknown, actor: MemoryActor) {
+  const details = try SavedDetailsMachine
+  const event = try decodeSavedDetailsEvent(raw)
+  const proven = try details.receive(event, sentBy(actor))
+  const receipts: readonly SavedDetailsReceipt[] = event.type === "rememberDetail"
+    ? [try recordSavedDetailsReceipt("remember-detail", proven)]
+    : event.type === "forgetDetail"
+      ? [try recordSavedDetailsReceipt("forget-detail", proven)]
+      : event.type === "forgetAll"
+        ? [try recordSavedDetailsReceipt("forget-all", proven)]
+        : []
+  return { state: proven.state, out: proven.out, receipts }
+}
+
+export const surfaceMachineLayer = surfaceMachine()
+
+export effect function readSurface() {
+  return try (try SurfaceMachine).get()
+}
+
+export effect function receiveSurface(raw: unknown) {
+  const surface = try SurfaceMachine
+  const event = try decodeSurfaceEvent(raw)
+  const proven = try surface.receive(event)
+  const receipts: readonly Receipt<"app__surface", never, SurfaceEvent["type"]>[] = []
+  return { state: proven, receipts }
 }
 
 export const browserMachineLayer = browserMachine()
@@ -327,10 +473,6 @@ export effect function receiveBrowser(raw: unknown) {
   }
   if (event.type === "goBack") {
     const proven = try dispatchUnownedAgentAction(browseAction, event, (ev) => browser.send(ev))
-    return { state: proven, receipts: [] as const }
-  }
-  if (event.type === "openPrivateSignIn") {
-    const proven = try dispatchUnownedAgentAction(privateSignInAction, event, (ev) => browser.send(ev))
     return { state: proven, receipts: [] as const }
   }
   return { state: try browser.receive(event), receipts: [] as const }
@@ -362,4 +504,18 @@ export effect function receiveUpdates(raw: unknown, actor: UpdateActor) {
   const proven = try updates.receive(event, sentBy(actor))
   const receipts: readonly Receipt<"app__updates", never, UpdatesEvent["type"]>[] = []
   return { state: proven, receipts }
+}
+
+export const localPiiMachineLayer = localPiiMachine()
+
+export effect function readLocalPii() {
+  return try (try LocalPiiMachine).get()
+}
+
+export effect function receiveLocalPii(raw: unknown, actor: PiiActor) {
+  const pii = try LocalPiiMachine
+  const event = try decodeLocalPiiEvent(raw)
+  const proven = try pii.receive(event, sentBy(actor))
+  const receipts: readonly Receipt<"app__localPii", never, LocalPiiEvent["type"]>[] = []
+  return { state: proven.state, out: proven.out, receipts }
 }

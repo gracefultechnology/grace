@@ -1,0 +1,139 @@
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"
+
+import {
+  Machine,
+  machine,
+  NotAnEvent,
+  NotAState,
+  Rejected,
+  Schemas,
+  type admits,
+  callingGlance,
+  decodeEvent,
+  decodeState,
+  evaluateRemoteCommand,
+  initial,
+  maxKillTeardownMs,
+  maxPeople,
+  managedCountdownSec,
+  ringTimeoutSec,
+  type Call,
+  type CallDevice,
+  type CallEffect,
+  type CallingGlance,
+  type CallPhase,
+  type CallStepResult,
+  type CommandStatus,
+  type EndReason,
+  type Event as CallEvent,
+  type GraceSteps,
+  type KillTrigger,
+  type ScreenKind,
+  type ScreenMsg,
+  type ScreenTarget,
+  type SecretCallContext,
+  type SharePhase,
+} from "../gen/shared__calling.effect.vibe"
+import type { Receipt, Sender } from "../gen/_machine.ts"
+import { sentBy } from "./actors.auth.vibe"
+import { recordCallingReceipt } from "./receipts.vibe"
+
+type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]>
+type CallReceipt = Receipt<"shared__calling", "call-ring-connect", CallEvent["type"]>
+
+export type CallingStepWithReceipts = {
+  readonly state: Call
+  readonly out: readonly CallEffect[]
+  readonly receipts: readonly CallReceipt[]
+}
+
+export const sealCallContext = (value: string): SecretCallContext =>
+  Schema.decodeUnknownSync(Schemas.SecretCallContext)(value)
+
+export {
+  NotAnEvent as CallingNotAnEvent,
+  NotAState as CallingNotAState,
+  Rejected as CallingRejected,
+  callingGlance,
+  decodeState as decodeCallState,
+  evaluateRemoteCommand,
+  initial as initialCall,
+  maxKillTeardownMs,
+  maxPeople,
+  managedCountdownSec,
+  ringTimeoutSec,
+}
+export type {
+  Call,
+  CallDevice,
+  CallEffect,
+  CallEvent,
+  CallingGlance,
+  CallPhase,
+  CallStepResult,
+  CommandStatus,
+  EndReason,
+  GraceSteps,
+  KillTrigger,
+  ScreenKind,
+  ScreenMsg,
+  ScreenTarget,
+  SecretCallContext,
+  SharePhase,
+}
+
+export service CallingService {
+  static readonly key = "@repo/shared/CallingService"
+  state(): Call!!
+  send<E extends CallEvent>(event: E, by: By<E["type"]>): CallStepResult!Rejected
+  receive(input: unknown, by: By<CallEvent["type"]>): CallStepResult!(Rejected | NotAnEvent)
+  receiveWithReceipts(input: unknown, by: By<CallEvent["type"]>): CallingStepWithReceipts!(Rejected | NotAnEvent)
+}
+
+function isCallRingConnectEvent(type: CallEvent["type"]): boolean {
+  return type === "placeCall" || type === "answerCall" || type === "startSharing" || type === "stopSharing"
+}
+
+export const callingLive = (start?: Call) =>
+  Layer.provide(
+    Layer.effect(
+      CallingService,
+      effect {
+        const svc = try Machine
+        effect function receiveTracked(input: unknown, by: By<CallEvent["type"]>) {
+          const event = try decodeEvent(input)
+          const proven = try svc.receive(event, by)
+          const receipts: readonly CallReceipt[] = isCallRingConnectEvent(event.type)
+            ? [try recordCallingReceipt(proven)]
+            : []
+          return { state: proven.state, out: proven.out, receipts }
+        }
+        return {
+          state: svc.get,
+          send: (event, by) =>
+            effect {
+              const proven = try svc.send(event, by)
+              if (isCallRingConnectEvent(event.type)) {
+                try recordCallingReceipt(proven)
+              }
+              return proven
+            },
+          receive: (input, by) =>
+            effect {
+              const { state, out } = try receiveTracked(input, by)
+              return { state, out }
+            },
+          receiveWithReceipts: receiveTracked,
+        }
+      },
+    ),
+    machine(start),
+  )
+
+export effect function readCallingService() {
+  return try (try CallingService).state()
+}
+
+export effect function receiveCallingService(raw: unknown, actor: CallDevice) {
+  return try (try CallingService).receiveWithReceipts(raw, sentBy(actor))
+}

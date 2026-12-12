@@ -213,15 +213,21 @@ export function resolveCloudflareCredentials(options: {
   );
 }
 
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 export function createCloudflareClient(options: CloudflareClientOptions = {}): CloudflareClient {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 45_000;
   const maxRetries = Math.max(0, options.maxRetries ?? 2);
-  const apiBase = (
+  const apiBase = stripTrailingSlashes(
     options.baseUrl ??
-    process.env.CLOUDFLARE_API_BASE_URL ??
-    "https://api.cloudflare.com/client/v4"
-  ).replace(/\/+$/u, "");
+      process.env.CLOUDFLARE_API_BASE_URL ??
+      "https://api.cloudflare.com/client/v4",
+  );
   let cachedCreds: CloudflareCredentials | null = null;
   let cachedAccountId = "";
   let totalCalls = 0;
@@ -255,13 +261,23 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
     method: "GET" | "POST",
     body?: Record<string, unknown>,
   ): Promise<Record<string, unknown>> => {
+    const targetUrl = new URL(url);
+    const isAllowedOrigin =
+      targetUrl.origin === "https://api.cloudflare.com" ||
+      ((targetUrl.protocol === "http:" || targetUrl.protocol === "https:") && isLoopbackBaseUrl(targetUrl.origin));
+    if (!isAllowedOrigin) {
+      throw new Error(`Refusing to send Cloudflare credentials to unexpected origin: ${targetUrl.origin}`);
+    }
     let lastError = "unknown Cloudflare API failure";
     let refreshedAuth = false;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       const creds = getCreds(refreshedAuth);
       refreshedAuth = false;
+      if (creds.source === "wrangler" && targetUrl.origin !== "https://api.cloudflare.com") {
+        throw new Error(`Refusing to send Wrangler OAuth token to unexpected origin: ${targetUrl.origin}`);
+      }
       try {
-        const res = await fetchImpl(url, {
+        const res = await fetchImpl(targetUrl.toString(), {
           method,
           headers: {
             Authorization: `Bearer ${Redacted.value(creds.token)}`,
@@ -345,10 +361,14 @@ export function createCloudflareClient(options: CloudflareClientOptions = {}): C
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       const creds = getCreds(refreshedAuth);
       refreshedAuth = false;
+      const targetUrl = new URL(url);
+      if (creds.source === "wrangler" && targetUrl.origin !== "https://api.cloudflare.com") {
+        throw new Error(`Refusing to send Wrangler OAuth token to unexpected origin: ${targetUrl.origin}`);
+      }
       const headers = new Headers(init?.headers);
       headers.set("Authorization", `Bearer ${Redacted.value(creds.token)}`);
       if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-      const res = await fetchImpl(url, {
+      const res = await fetchImpl(targetUrl.toString(), {
         ...init,
         method: init?.method ?? "POST",
         headers,
