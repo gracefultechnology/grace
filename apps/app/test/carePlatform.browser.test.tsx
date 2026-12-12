@@ -88,7 +88,7 @@ it('Reach all five Home pages and real surfaces while keeping the left rail clea
   const next = page.getByRole("button", { name: "More apps" });
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 2", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: /^Video calling\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
   await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
 
   await act(() => userEvent.click(next));
@@ -100,7 +100,7 @@ it('Reach all five Home pages and real surfaces while keeping the left rail clea
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Benefits\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
   await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /Emergency|SOS/i }).query()).toBeNull();
 
@@ -135,7 +135,7 @@ it('Reach all five Home pages and real surfaces while keeping the left rail clea
 it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePill, hardware chord and local voice (spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
   const privacy = fakePrivateView();
   const caregiver = caregiverRequests();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, privateView: privacy.plugin, care: { call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, privateView: privacy.plugin, care: { videoCallingEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
   await mount(runtime);
 
   await expect.element(page.getByRole("button", { name: /Stop Sharing/ })).not.toBeInTheDocument();
@@ -167,7 +167,7 @@ it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePi
   const managed = caregiverRequests();
   const managedRuntime = ManagedRuntime.make(application(undefined, undefined, {
     native: false, privateView: privacy.plugin,
-    care: { remoteRequests: managed.stream, call: { ...afterVoice.remote, managedPrimary: "anna" } },
+    care: { videoCallingEnabled: true, remoteRequests: managed.stream, call: { ...afterVoice.remote, managedPrimary: "anna" } },
   }));
   await mount(managedRuntime);
   await managed.request(managedRuntime);
@@ -204,7 +204,7 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
     },
   };
   const caregiver = caregiverRequests();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake, care: { call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake, care: { videoCallingEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
   await mount(runtime);
 
   const rail = page.getByRole("navigation", { name: "Rail" });
@@ -259,7 +259,7 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
 
 it('Agent refuses consent care actions while ReplyControls tap executes (spec/shared/calling.md, "Story: Help on the screen during a call")', async () => {
   const caregiver = caregiverRequests();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { videoCallingEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
   await mount(runtime);
 
   await caregiver.request(runtime);

@@ -1,5 +1,5 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
-import { benefitsGlance, homePaused, personOf } from "@repo/shared";
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+import { homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { musicGlance } from "../gen/app__music.ts";
 import { videoGlance } from "../gen/app__videos.ts";
@@ -81,14 +81,13 @@ export function buildRemindersCard(
   const helperName = primaryHelperNameOf(snapshot.circle);
   const doneCount = snapshot.reminders.filter((r) => r.outcome === "Done").length;
   const due = snapshot.reminders.filter((r) => r.outcome === "Reminded");
-  const lowMeds = snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7);
   return {
     title: "Reminders",
     status: snapshot.reminders.length > 0
       ? `${doneCount} of ${snapshot.reminders.length} done today`
       : "Nothing planned today",
-    badge: due.length > 0 ? `${due.length} due` : lowMeds.length > 0 ? "Refill soon" : undefined,
-    badgeTone: due.length > 0 ? "signal" : "warn",
+    badge: due.length > 0 ? `${due.length} due` : undefined,
+    badgeTone: "signal",
     rows: snapshot.reminders.slice(0, 2).map((r) => ({
       id: r.id,
       label: r.title,
@@ -223,64 +222,6 @@ export function buildDocumentsCard(
     rows: doc ? [{ id: doc.name, label: doc.name, detail: "Saved paper" }] : [],
     ...open,
   };
-}
-
-export function buildBenefitsCard(
-  snapshot: CarePlatformSnapshot,
-  online: boolean,
-  open: { readonly disabled: boolean; readonly onClick: () => void },
-): HomeServiceCardProps {
-  if (!online) {
-    return { title: "Benefits", status: "Needs the internet", rows: [], ...open };
-  }
-  const glance = benefitsGlance(snapshot.benefits);
-  if (glance.tag === "BenefitsNotSetUp") {
-    return { title: "Benefits", status: "Not set up", rows: [], ...open };
-  }
-  if (glance.tag === "NothingCheckedYet") {
-    return { title: "Benefits", status: "Nothing checked yet", rows: [], ...open };
-  }
-  if (glance.tag === "MayQualifyFor") {
-    return {
-      title: "Benefits",
-      status: `${glance.mayCount} program${glance.mayCount === 1 ? "" : "s"} may help`,
-      badge: `${glance.mayCount} may help`,
-      badgeTone: "ok",
-      rows: [],
-      ...open,
-    };
-  }
-  if (glance.tag === "QuestionsToAnswer") {
-    return {
-      title: "Benefits",
-      status: `${glance.questions} question${glance.questions === 1 ? "" : "s"} to answer`,
-      badge: "In progress",
-      badgeTone: "info",
-      rows: [],
-      ...open,
-    };
-  }
-  if (glance.tag === "WaitingToHear") {
-    return {
-      title: "Benefits",
-      status: `${glance.sentCount} application${glance.sentCount === 1 ? "" : "s"} waiting`,
-      badge: "Waiting",
-      badgeTone: "info",
-      rows: [],
-      ...open,
-    };
-  }
-  if (glance.tag === "WaitsOnHer") {
-    return {
-      title: "Benefits",
-      status: "Application ready for your tap",
-      badge: "Ready",
-      badgeTone: "signal",
-      rows: [],
-      ...open,
-    };
-  }
-  return { title: "Benefits", status: "All checked", rows: [], ...open };
 }
 
 type OpenCard = { readonly disabled: boolean; readonly onClick: () => void };

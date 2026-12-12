@@ -1,16 +1,19 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 import type { Deliveries, Medicines, Rides, Services, TripPurpose } from "@repo/concierge"
 import type { DeviceHardening, NonSamdGuard, WellnessEnrichment } from "@repo/platform"
-import { type Benefits, type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
+import { type AuditLog, type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
 import type { Music } from "../../gen/app__music.effect.vibe"
 import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
 import type { Videos } from "../../gen/app__videos.effect.vibe"
+import type { LiveCallView } from "./liveCall.ts"
 import type { TabletReminder } from "./reminders.ts"
+import type { RemotePointer } from "./screenControl.ts"
 
 export type LiveKitConnection = {
   readonly url: string
   readonly roomName: string
   readonly token: string
+  readonly transport?: "livekit"
 }
 
 export type VideoClipInfo = {
@@ -31,8 +34,10 @@ export type RideBookingDraft = {
 export type CarePlatformSnapshot = {
   readonly remote: Call
   readonly livekit: LiveKitConnection | null
+  readonly liveCall: LiveCallView
+  readonly remotePointer: RemotePointer | null
   readonly circle: CareCircle
-  readonly benefits: Benefits
+  readonly auditLog: AuditLog
   readonly music: Music
   readonly stationUrls: Readonly<Record<string, string>>
   readonly videos: Videos

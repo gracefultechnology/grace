@@ -190,20 +190,22 @@ export function ActiveHazardSheet() {
             </>
           ) : (
             <>
-              <Button
-                variant="prominent"
-                size="pill"
-                disabled={!online}
-                onClick={() => {
-                  void run((care) => care.closeHelpAlert());
-                  void run((care) => care.placeCall(primaryId));
-                  void send({ type: "visit", destination: "VideoCalling" });
-                }}
-              >
-                <Video size={22} aria-hidden />
-                {caregiverCallButtonLabel(helperName)}
-              </Button>
-              <Button variant="tinted" size="pill" onClick={() => void run((care) => care.closeHelpAlert())}>
+              {remote.videoCallingEnabled ? (
+                <Button
+                  variant="prominent"
+                  size="pill"
+                  disabled={!online}
+                  onClick={() => {
+                    void run((care) => care.closeHelpAlert());
+                    void run((care) => care.placeCall(primaryId));
+                    void send({ type: "visit", destination: "VideoCalling" });
+                  }}
+                >
+                  <Video size={22} aria-hidden />
+                  {caregiverCallButtonLabel(helperName)}
+                </Button>
+              ) : null}
+              <Button variant={remote.videoCallingEnabled ? "tinted" : "prominent"} size="pill" onClick={() => void run((care) => care.closeHelpAlert())}>
                 Close
               </Button>
             </>

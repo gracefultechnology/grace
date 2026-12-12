@@ -36,6 +36,7 @@ import { mailing } from "./mail.vibe"
 import { nativePage } from "./nativePage.vibe"
 import { activeAccountPlugin, type SurfacePlugin, type WiFiPlugin, type PasswordBackupPlugin, type PrivateViewPlugin, privateViewPlugin, webView } from "./surfacePlugin.ts"
 import { carePlatform, type CareBoundary } from "./carePlatform.vibe"
+import { videoCallingFlag } from "./videoCallingFlag.ts"
 import { websiteTask } from "./websiteTask.vibe"
 import { walkthrough } from "./walkthrough.vibe"
 import { pageCues } from "./pageCues.vibe"
@@ -140,7 +141,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const storage = fileStorage(platform.native, platform.files ?? filesPlugin)
   const kept = Layer.orDie(Layer.provide(Layer.provideMerge(instances, accounts), tabletStorage))
   const records = platform.native ? platform.preferences ?? preferenceRecords : undefined
-  const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records), websiteRequests()))
+  const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoCallingFlag(platform.care?.videoCallingEnabled)), websiteRequests()))
   const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), machines)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)

@@ -315,9 +315,8 @@ function details(e: ProviderEvent, startAt: number, endAt: number, timezone: str
 
 function sameReminder(a: EntryDetails["reminder"], b: EntryDetails["reminder"]) {
   return a === b || (
-    a.planId === b.planId && a.category === b.category && a.tellFamily === b.tellFamily && a.photoRef === b.photoRef &&
-    a.days.length === b.days.length && a.days.every((d, i) => d === b.days[i]) &&
-    a.medIds.length === b.medIds.length && a.medIds.every((m, i) => m === b.medIds[i])
+    a.planId === b.planId && a.tellFamily === b.tellFamily && a.photoRef === b.photoRef &&
+    a.days.length === b.days.length && a.days.every((d, i) => d === b.days[i])
   )
 }
 

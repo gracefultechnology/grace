@@ -72,7 +72,6 @@ const surfaceName: Record<Surface, string> = {
   Reminders: "Reminders",
   Music: "Music",
   Videos: "Videos",
-  Benefits: "Benefits",
   Rides: "Rides",
   Delivery: "Delivery",
   Services: "Services",
@@ -144,8 +143,8 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
   const helperName = primaryHelperNameOf(s.circle)
   return match (action) {
     when { kind: "morningCheckIn", let mood }: careActionStep("Reminders", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn });
-    when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.sharePhase === "ShareAsked" });
-    when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.sharePhase) });
+    when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.videoCallingEnabled && s.remote.sharePhase === "ShareAsked" });
+    when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: s.remote.videoCallingEnabled && isRemoteSessionStoppable(s.remote.sharePhase) });
     when { kind: "playMusic" }: (() => {
       const requested = action.station ?? action.stationId
       const matched = requested !== undefined
@@ -165,7 +164,7 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
         "VideoCalling",
         caregiverCallButtonLabel(target?.name ?? callee),
         (care) => target ? care.placeCall(target.id) : care.snapshot(),
-        { available: target !== undefined && s.remote.phase !== "Live" },
+        { available: s.remote.videoCallingEnabled && target !== undefined && s.remote.phase !== "Live" },
       )
     })();
     when { kind: "callFamily", let who }: (() => {
@@ -174,7 +173,7 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
         "VideoCalling",
         caregiverCallButtonLabel(personOf(s.circle, targetId).name || who),
         (care) => care.placeCall(targetId),
-        { available: s.remote.callable.includes(targetId) && s.remote.phase !== "Live" },
+        { available: s.remote.videoCallingEnabled && s.remote.callable.includes(targetId) && s.remote.phase !== "Live" },
       )
     })();
     when { kind: "reportHomeHazard", let hazard }: careActionStep(
@@ -195,15 +194,14 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
       (care) => care.askSusanForHelp(true),
       { openSurface: false, urgent: true },
     );
-    when { kind: "addReminder", let title, let category, let timeLabel, let recurrence, let tellFamily }: careActionStep(
+    when { kind: "addReminder", let title }: careActionStep(
       "Reminders",
       "Add reminder: " + title,
       (care) => care.addTabletReminder({
         title,
-        category: category ?? "Custom",
-        timeLabel: timeLabel ?? "9:00 am",
-        recurrence: recurrence ?? "Once",
-        tellFamily: tellFamily ?? false,
+        timeLabel: action.timeLabel ?? "9:00 am",
+        recurrence: action.recurrence ?? "Once",
+        tellFamily: action.tellFamily ?? false,
       }),
       { available: title.trim() !== "" },
     );

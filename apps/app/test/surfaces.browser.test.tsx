@@ -1,4 +1,4 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
@@ -25,10 +25,10 @@ async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: 
   await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
 }
 
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Video calling uses real media elements without Answer preview, sends Bearer auth to enclave, and updates People who help", async () => {
   const enclave = fakeEnclave();
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
 
   await openHomeApp(2, /^Video calling\b/, "Video calling");
 
@@ -66,40 +66,41 @@ it("Video calling uses real media elements without Answer preview, sends Bearer 
   await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People who help" })));
   await expect.element(page.getByText("Susan").first()).toBeVisible();
   await expect.element(page.getByText("David")).toBeVisible();
+  await expect.element(page.getByText("Can see my screen").first()).toBeVisible();
+  await expect.element(page.getByText("Can control my screen").first()).toBeVisible();
   const callingPost = enclave.requests.find((r) => r.path === "/api/product/enclave/calling" && r.method === "POST");
   expect(callingPost).toBeDefined();
   expect(callingPost?.authorization).toBe("Bearer test-enclave-session-token");
   expect(JSON.parse(callingPost?.body ?? "{}")).toHaveProperty("event");
 });
 
-// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
-it("Reminders due actions, adding with weekday picker, editing, delete-confirm/Undo, and Medicine refills", async () => {
+// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
+it("Generic reminders support due actions, adding with weekday picker, editing, and delete-confirm/Undo without hardcoded medicines", async () => {
   const enclave = fakeEnclave();
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await openHomeApp(2, /^Reminders\b/, "Reminders");
+  expect(document.querySelector('section[aria-label="Medicines"]')).toBeNull();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "I did it" })));
   await expect.element(page.getByText(/Done just now/).first()).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Add" })));
+  expect(page.getByRole("radiogroup", { name: "Kind of reminder" }).query()).toBeNull();
   await act(() => userEvent.type(page.getByLabelText("What"), "Afternoon stretch"));
   await act(() => userEvent.click(page.getByRole("radio", { name: "Some days" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Save reminder" })));
   await expect.element(page.getByText("Afternoon stretch")).toBeVisible();
 
-  const refillButtons = page.getByRole("button", { name: "Refill" });
-  await act(() => userEvent.click(refillButtons.first()));
-  await expect.element(page.getByRole("button", { name: "It came" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "It came" })));
   const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
-  expect(snap.medicines.meds[0]?.daysSupplyRemaining).toBeGreaterThan(5);
+  const added = snap.reminders.find((r) => r.title === "Afternoon stretch");
+  expect(added?.tellFamily).toBe(false);
 });
 
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
 it("Music uses real audio element with StreamFailed retry and Videos uses real video element without Finish video button", async () => {
   const enclave = fakeEnclave();
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
@@ -216,16 +217,10 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(page.getByText("Clinic Summary.pdf")).toBeVisible();
 });
 
-// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
-it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet, and Remembered", async () => {
+// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet, and Remembered", async () => {
   const enclave = fakeEnclave();
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
-
-  await openHomeApp(4, /^Benefits\b/, "Benefits");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Start the questions" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "What counts?" })));
-  await expect.element(page.getByText(/depend on where you live/i)).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Benefits" })));
 
   await openHomeApp(4, /^Rides\b/, "Rides");
   await act(() => userEvent.click(page.getByRole("button", { name: "Check price" }).first()));
@@ -275,4 +270,34 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
   await expect.element(page.getByText("Eleanor")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
   await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Eleanor/)).toBeVisible();
+});
+
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
+  const enclave = fakeEnclave();
+  await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
+
+  const rail = page.getByRole("navigation", { name: "Rail" });
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People who help" })));
+  await expect.element(page.getByText("Can see my screen").first()).toBeVisible();
+  expect(page.getByText("Can control my screen").query()).toBeNull();
+  await expect.element(page.getByText("Invite someone to help")).toBeVisible();
+  await expect.element(page.getByText("Spending limits")).toBeVisible();
+  await expect.element(page.getByText("Activity log")).toBeVisible();
+
+  await act(() => userEvent.type(page.getByLabelText("Name"), "Claire"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Send invite" })));
+  await expect.element(page.getByText("Claire")).toBeVisible();
+  await expect.element(page.getByText("circle member invited")).toBeVisible();
+  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/calling")).toBe(false);
 });

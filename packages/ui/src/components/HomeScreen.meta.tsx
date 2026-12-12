@@ -48,13 +48,6 @@ const documentsCard = {
   rows: [{ id: "visit", label: "Visit form.pdf", detail: "From Dr. Patel" }],
 };
 
-const benefitsCard = {
-  title: "Benefits",
-  status: "2 programs may help",
-  badge: "2 matches",
-  badgeTone: "ok" as const,
-};
-
 const deliveryCard = {
   title: "Delivery",
   status: "Groceries & refills",
@@ -80,7 +73,6 @@ const home: HomeScreenProps = {
   music: musicCard,
   videos: videosCard,
   documents: documentsCard,
-  benefits: benefitsCard,
   rides: ridesCard,
   delivery: deliveryCard,
   services: servicesCard,

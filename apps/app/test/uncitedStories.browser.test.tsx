@@ -18,7 +18,7 @@ import "../src/main.css";
 actOnScreen();
 
 async function openOnlineInternet() {
-  const runtime = ManagedRuntime.make(application(undefined));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { videoCallingEnabled: true } }));
   await mount(runtime);
   await setTabletOnline(runtime, true);
   await act(() => userEvent.click(page.getByRole("button", { name: /^Internet\b/ })));
@@ -30,7 +30,7 @@ async function openOnlineInternet() {
 it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens AskPopover without sending a request", async () => {
   Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
   onTestFinished(() => { Reflect.deleteProperty(navigator, "onLine"); });
-  const runtime = ManagedRuntime.make(application(undefined));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { videoCallingEnabled: true } }));
   await mount(runtime);
   await act(() => {
     window.dispatchEvent(new Event("offline"));
@@ -67,8 +67,8 @@ it("Due reminder wakes into its takeover sheet and appointment notices appear on
   await mount(runtime);
   await setTabletOnline(runtime, true);
 
-  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.triggerReminderDue("rem-morning-pills"))));
-  const dueDialog = page.getByRole("dialog", { name: "Morning pills" });
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.triggerReminderDue("rem-morning-stretch"))));
+  const dueDialog = page.getByRole("dialog", { name: "Morning walk" });
   await expect.element(dueDialog).toBeVisible();
   await act(() => userEvent.click(dueDialog.getByRole("button", { name: "I did it" })));
   await expect.element(dueDialog).not.toBeInTheDocument();

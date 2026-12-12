@@ -39,7 +39,6 @@ const careActions = [
   action("askFamilyForHelp", {}),
   action("addReminder", {
     title: Words,
-    category: Schema.optionalKey(Schema.Literals(["Medicine", "Water", "Meal", "Walk", "Custom"])),
     timeLabel: Schema.optionalKey(Words),
     recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
     tellFamily: Schema.optionalKey(Schema.Boolean),
@@ -61,7 +60,7 @@ export const Action = Schema.Union([
   action("open", {
     surface: of<Surface>()([
       "Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings",
-      "VideoCalling", "Reminders", "Music", "Videos", "Benefits", "Rides", "Delivery", "Services", "Passwords",
+      "VideoCalling", "Reminders", "Music", "Videos", "Rides", "Delivery", "Services", "Passwords",
     ]),
   }),
   action("showSetting", {

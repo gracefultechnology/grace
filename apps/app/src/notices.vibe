@@ -62,7 +62,6 @@ function noticeAppForSurface(surface: Surface): NoticeApp {
     case "Rides": return "RidesApp"
     case "Delivery": return "DeliveryApp"
     case "Services": return "ServicesApp"
-    case "Benefits": return "BenefitsApp"
     default: return "NoApp"
   }
 }
@@ -152,7 +151,7 @@ effect function attachCareNoticeSync(
       }
 
       const desiredAsks = new Map<string, { kind: AskKind; app: NoticeApp; subject: string }>()
-      if (snapshot.remote.missedFrom !== "") {
+      if (snapshot.remote.videoCallingEnabled && snapshot.remote.missedFrom !== "") {
         const callerName = personOf(snapshot.circle, snapshot.remote.missedFrom).name || snapshot.remote.missedFrom
         desiredAsks.set(`missed:${snapshot.remote.missedFrom}`, {
           kind: "MissedCall",
